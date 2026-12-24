@@ -133,11 +133,19 @@
     var look = 0
     private(set) var drawnLook = 0
     private var landed: String?
-    private var loading = false
+    private let pager = EditorPager()
+    private var loading: Bool { pager.asking != nil }
 
     init(_ text: String, wraps: Bool = false) async throws {
       engine = try TextEngine(text)
       self.wraps = wraps
+      pager.shown = { [weak self] in
+        self.flatMap { surface in
+          surface.engine.view.flatMap {
+            .init(visibleFrom: surface.visibleFrom, visibleLines: 20, of: $0)
+          }
+        }
+      }
       try await settle()
     }
 
@@ -155,10 +163,12 @@
     func draw() {
       guard let view = engine.view, let page = view.viewport else { return }
       caret.follow("file-1", in: client)
+      pager.follow("file-1", in: client)
       let content = "\(view.pageIdentity):\(look)"
       let drawing = caret.drawing(
         of: view.pageRead, isOnScreen: drawnContent == content && drawnTo == page.toLine)
       if drawing == .keepsText { return }
+      pager.drew(page)
       let target = client.editorNavigationTarget.flatMap { $0.id == landed ? nil : $0 }
       top =
         wraps
@@ -181,23 +191,8 @@
         caret.landed(on: position(range.location)?.line)
         visibleFrom = target.position.line > 10 ? target.position.line - 10 : 0
       }
-      readAhead(view, page)
-    }
-
-    private func readAhead(_ view: EditorFileView, _ page: FileReadResult) {
       visibleFrom = min(visibleFrom, page.file.lineCount - 1)
-      guard !loading, client.readsEditorPages("file-1"),
-        let from = EditorViewportPaging.requestedStart(
-          visibleFrom: visibleFrom, visibleLines: 20, loadedFrom: page.fromLine,
-          loadedTo: page.toLine, totalLines: page.file.lineCount,
-          askedLines: view.viewportRequestedLines)
-      else { return }
-      loading = true
-      Task {
-        defer { loading = false }
-        try await client.loadEditorViewport(
-          fileId: "file-1", fromLine: from, scrolledOn: view.pageRead)
-      }
+      pager.needsPage()
     }
 
     private func select(_ range: NSRange) {

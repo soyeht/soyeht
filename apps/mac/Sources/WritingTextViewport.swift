@@ -15,7 +15,11 @@ struct WritingTextViewport: WritingScrollViewport {
 
   @MainActor final class Coordinator: NSObject, NSTextViewDelegate, WritingViewportCoordinator {
     var parent: WritingTextViewport
-    private let textView = WritingImagePasteTextView()
+    /// TextKit 1: the page is laid out in full, and its height known, when it is drawn.
+    private let textView = WritingImagePasteTextView(usingTextLayoutManager: false)
+    private let caret = EditorCaretKeeper()
+    private let pager = EditorPager()
+    private var pageView: WritingPageView?
     private var text = WritingViewportText()
     private var renderedFont: WritingFont?
     private var renderedTheme: TerminalColorTheme?
@@ -25,14 +29,24 @@ struct WritingTextViewport: WritingScrollViewport {
     init(_ parent: WritingTextViewport) { self.parent = parent }
 
     func makeScrollView() -> NSScrollView {
-      let scroll = NSScrollView.writingScrollView(holding: textView)
+      let scroll = NSScrollView.writingScrollView()
+      let pageView = WritingPageView(holding: textView, in: scroll, followsWidth: true)
+      self.pageView = pageView
       scroll.contentView.postsBoundsChangedNotifications = true
       NotificationCenter.default.addObserver(
         self, selector: #selector(viewportDidScroll(_:)),
         name: NSView.boundsDidChangeNotification, object: scroll.contentView)
       scrollView = scroll
       configureTextView()
-      textView.onClick = { [weak self] in self?.text.placed() }
+      textView.onClick = { [weak self] in self?.placeCaret() }
+      textView.onCompose = { [weak self] in
+        guard let self else { return false }
+        return parent.client.keeps({}, for: caret)
+      }
+      textView.onComposed = { [weak self] in Task { self?.redraw() } }
+      pager.shown = { [weak self] in
+        self.flatMap { $0.pageView?.shown(of: $0.parent.view, as: $0.text) }
+      }
       textView.onCopy = { [weak self] in
         guard let self else { return }
         parent.client.didCopy(
@@ -44,36 +58,48 @@ struct WritingTextViewport: WritingScrollViewport {
       return scroll
     }
 
-    func update(_ scrollView: NSScrollView) {
-      guard parent.view.viewport != nil else { return }
+    func update(_ scrollView: NSScrollView) { redraw() }
+
+    private func redraw() {
+      // Text being composed is not in the page: the update waits for the end of the composition.
+      guard let page = parent.view.viewport, !textView.hasMarkedText() else { return }
       textView.follow(parent.view)
+      pager.follow(page.file.fileId, in: parent.client)
       let taken = text.take(
         parent.view, selection: textView.selectedRange(),
-        target: parent.client.editorNavigationTarget)
+        target: parent.client.editorNavigationTarget, caret: caret, in: parent.client)
+      let landing = text.landing() ? taken : nil
       if taken != nil || renderedFont != parent.document.font
         || renderedTheme != SoyehtThemeStore.shared.activeTheme
       {
         renderedFont = parent.document.font
         renderedTheme = SoyehtThemeStore.shared.activeTheme
-        render(selection: taken ?? textView.selectedRange())
+        render(
+          selection: taken ?? textView.selectedRange(), page: taken == nil ? nil : page,
+          landing: landing, restyles: true)
       } else if parent.activeLine != currentLine() || parent.document.focusMode != focusApplied {
         render(selection: text.clamped(textView.selectedRange()))
       }
-      if let taken, text.landing() { textView.showLanding(taken) }
+      if let landing { textView.showLanding(landing) }
       publishSelectionGeometry(deferred: true)
+      if text.holds(parent.view) { pager.drew(page) }
+      pager.needsPage()
+    }
+
+    /// The person put the caret where the text view has it.
+    private func placeCaret() {
+      caret.placed(on: text.position(utf16Offset: textView.selectedRange().location)?.line)
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
       guard !rendering else { return }
       let range = textView.selectedRange()
-      text.selected(range)
-      guard let start = text.position(utf16Offset: range.location),
-        let end = text.position(utf16Offset: NSMaxRange(range))
-      else { return }
-      parent.selection = SoyehtProtocol.TextRange(start: start, end: end)
+      placeCaret()
+      guard let selected = text.wireRange(range) else { return }
+      parent.selection = selected
       publishSelectionGeometry()
-      if parent.activeLine != start.line {
-        parent.activeLine = start.line
+      if parent.activeLine != selected.start.line {
+        parent.activeLine = selected.start.line
         render(selection: range)
       }
     }
@@ -82,22 +108,32 @@ struct WritingTextViewport: WritingScrollViewport {
       _ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange,
       replacementString: String?
     ) -> Bool {
-      let replacement = replacementString ?? ""
+      edit(affectedCharRange, replacementString ?? "")
+      return false
+    }
+
+    private func edit(_ range: NSRange, _ replacement: String) {
+      let selection = textView.selectedRange()
+      let again: EditorCaretKeeper.Key = { [weak self] in
+        if let self { edit(textView.selectedRange(), replacement) }
+      }
+      if range == selection, parent.client.keeps(again, for: caret) { return }
       let fileId = parent.view.file.fileId
       guard
-        let change = parent.client.type(replacement, over: affectedCharRange, in: &text, of: fileId)
-      else { return false }
+        let change = parent.client.type(
+          replacement, over: range, in: &text, caret: caret, of: fileId)
+      else { return }
       parent.onEditingActivity()
       let cursorPosition = text.position(utf16Offset: change.cursor) ?? change.edit.range.start
       parent.activeLine = cursorPosition.line
       parent.selection = SoyehtProtocol.TextRange(start: cursorPosition, end: cursorPosition)
       parent.selectionGeometry = nil
       render(selection: NSRange(location: change.cursor, length: 0))
-      return false
+      textView.scrollRangeToVisible(textView.selectedRange())
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-      parent.client.does(selector, in: parent.view)
+      parent.client.does(selector, of: textView, caret: caret, in: parent.view)
     }
 
     private var focusApplied: Bool {
@@ -106,17 +142,22 @@ struct WritingTextViewport: WritingScrollViewport {
     }
 
     private func currentLine() -> UInt32 {
-      text.line(utf16Offset: textView.selectedRange().location)
+      caret.away?.line ?? text.line(utf16Offset: textView.selectedRange().location)
     }
 
-    private func render(selection: NSRange) {
+    private func render(
+      selection: NSRange, page: FileReadResult? = nil, landing: NSRange? = nil,
+      restyles: Bool = false
+    ) {
       rendering = true
       let projection = WritingMarkdownProjection.render(
         source: text.source, firstLine: text.firstLine, activeLine: parent.activeLine)
       let attributed = WritingTextStyle.attributed(
         projection, font: parent.document.font, focus: parent.document.focusMode)
-      textView.textStorage?.setAttributedString(attributed)
-      textView.setSelectedRange(text.clamped(selection))
+      pageView?.replaceText(with: page, landing: landing, restyles: restyles && page == nil) {
+        textView.textStorage?.setAttributedString(attributed)
+        textView.setSelectedRange(text.clamped(selection))
+      }
       textView.needsDisplay = true
       rendering = false
       publishSelectionGeometry(deferred: true)
@@ -124,6 +165,7 @@ struct WritingTextViewport: WritingScrollViewport {
 
     @objc private func viewportDidScroll(_ notification: Notification) {
       publishSelectionGeometry()
+      pager.needsPage()
     }
 
     private func publishSelectionGeometry(deferred: Bool = false) {
@@ -163,11 +205,9 @@ struct WritingTextViewport: WritingScrollViewport {
     private func applyFormatShortcut(_ kind: WritingFormatKind) {
       let selectedRange = textView.selectedRange()
       guard selectedRange.length > 0,
-        let start = text.position(utf16Offset: selectedRange.location),
-        let end = text.position(utf16Offset: NSMaxRange(selectedRange))
+        let range = text.wireRange(selectedRange)
       else { return }
-      parent.onFormatShortcut(
-        kind, SoyehtProtocol.TextRange(start: start, end: end))
+      parent.onFormatShortcut(kind, range)
     }
 
     private func configureTextView() {
@@ -177,8 +217,8 @@ struct WritingTextViewport: WritingScrollViewport {
       textView.acceptImages(for: parent.client) { [weak self] pasteboard in
         guard let self else { return false }
         return WritingImageInsertion.insert(
-          from: pasteboard, in: textView, text: text, client: parent.client,
-          fileId: parent.view.file.fileId)
+          from: pasteboard, caret: caret, client: parent.client, fileId: parent.view.file.fileId
+        ) { [weak self] in self.flatMap { $0.text.wireRange($0.textView.selectedRange()) } }
       }
     }
   }

@@ -41,12 +41,39 @@ enum HostPathText {
     /// Runs after every click, also one that leaves the selection as it was, of which the text
     /// view tells nothing else.
     public var onClick: (() -> Void)?
+    /// Runs before text is composed (a dead key, an input method). True: it is not, because the
+    /// caret is not on screen and its page is on its way.
+    public var onCompose: (() -> Bool)?
+    /// Runs when the composition is over, however it ended.
+    public var onComposed: (() -> Void)?
     /// Runs after the selection was copied, on its way to a cut too.
     public var onCopy: (() -> Void)?
 
     open override func mouseDown(with event: NSEvent) {
       super.mouseDown(with: event)
       onClick?()
+    }
+
+    open override func setMarkedText(
+      _ string: Any, selectedRange: NSRange, replacementRange: NSRange
+    ) {
+      if !hasMarkedText(), onCompose?() == true { return }
+      composing {
+        super.setMarkedText(
+          string, selectedRange: selectedRange, replacementRange: replacementRange)
+      }
+    }
+
+    open override func unmarkText() { composing { super.unmarkText() } }
+
+    open override func insertText(_ string: Any, replacementRange: NSRange) {
+      composing { super.insertText(string, replacementRange: replacementRange) }
+    }
+
+    private func composing(_ change: () -> Void) {
+      let composed = hasMarkedText()
+      change()
+      if composed, !hasMarkedText() { onComposed?() }
     }
 
     /// What every update takes from the file: whether the text is edited, or only read, selected

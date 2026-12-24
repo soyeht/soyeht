@@ -66,10 +66,9 @@ watches the disk, keeps history); the app renders and edits.
     the file. A reload reads a full page, so it holds the lines an edit added; when the file got
     too short for the page, its last page is read, and a caret whose line is gone is at the end
     of the file. While the loaded page does not hold the caret's line, a key is never done at the
-    place the view draws the caret instead: in the code view it waits until the caret's page is
-    read and is done there. When that page does not come, or more than 1,000 keys wait for it,
-    the client says once that not everything typed was added. In a writing pane, which has one
-    page, nothing is typed until the person places the caret.
+    place the view draws the caret instead: in the code view and in a writing pane it waits until
+    the caret's page is read and is done there. When that page does not come, or more than 1,000 keys wait for it,
+    the client says once that not everything typed was added.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
@@ -165,6 +164,14 @@ watches the disk, keeps history); the app renders and edits.
     - An edit of all the text of the page, as after Select All, changes nothing while the document
       has more, and a selection does not extend to an end the page does not have. The person is
       told which lines are loaded. A copy of all of it is made, and says which lines it has.
+    - On the Mac a text or a screenplay that is scrolled near the end of its page reads the next
+      one, as the code view does (9c). The line at the top of the view stays where it is on screen
+      when the page changes. The scroll bar is that of the document: lines that are not loaded
+      count with the average height of the page that is, so it moves a little when a page comes,
+      and never because of a key. A page does not replace text that is being composed. The other
+      writing panes (presentations, the iPhone and the iPad) show the page of the caret.
+    - A writing pane has no status bar: without a connection, a key for a caret that is not on
+      the page is not typed, and the client says so at each key.
     - A pane that is loaded again (chosen again, a new connection) stays on its page.
     - A screenplay past `writingElements` or `writingScenes`, for which the engine gives no
       structure, says so with those limits in place of the page.

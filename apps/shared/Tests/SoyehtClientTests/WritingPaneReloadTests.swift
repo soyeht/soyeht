@@ -18,20 +18,67 @@
     private let kind: WritingSurfaceKind
     private var text = WritingViewportText()
     private var selection = NSRange()
+    private let keeper = EditorCaretKeeper()
+    private let pager = EditorPager()
+    /// The first line on screen once the pane was scrolled; a pane of the Mac then pages.
+    private var visibleFrom: UInt32?
 
     init(_ document: String, _ kind: WritingSurfaceKind, opened: UInt32 = 200) throws {
       engine = try TextEngine(document, opened: opened)
       self.kind = kind
+      pager.shown = { [weak self] in
+        guard let self, let visibleFrom, let view = engine.view, text.holds(view) else {
+          return nil
+        }
+        return .init(visibleFrom: visibleFrom, visibleLines: 20, of: view)
+      }
       try draw()
       selection = NSRange(location: text.source.utf16.count, length: 0)
     }
 
     var source: String { text.source }
-    var caret: [UInt32]? { place(text.position(utf16Offset: selection.location)) }
+    var caret: [UInt32]? {
+      place(keeper.away ?? text.position(utf16Offset: selection.location))
+    }
+    /// Whether the page on screen does not hold the caret.
+    var caretIsAway: Bool { keeper.away != nil }
+    var isPaging: Bool { pager.asking != nil }
 
     /// Keys one after the other, none waiting for the answer to the one before.
     func type(_ keys: String) throws {
       for key in keys { try #require(try takes(key)) }
+    }
+
+    /// Keys, which wait while the caret is not on screen.
+    func press(_ keys: String) {
+      for key in keys { press { _ = try $0.takes(key) } }
+    }
+
+    func backspace() {
+      press { pane in
+        guard let range = pane.text.deletion(at: pane.selection) else { return }
+        let client = pane.engine.client
+        let made = client.type("", over: range, in: &pane.text, caret: pane.keeper, of: "file-1")
+        pane.selection = NSRange(location: try #require(made).cursor, length: 0)
+      }
+    }
+
+    private func press(_ key: @escaping @MainActor (WritingSurface) throws -> Void) {
+      let again: EditorCaretKeeper.Key = { [weak self] in self?.press(key) }
+      if engine.client.keeps(again, for: keeper) { return }
+      do { try key(self) } catch { Issue.record(error) }
+    }
+
+    /// Puts the caret at the end of `line`, which is on screen.
+    func click(line: UInt32) throws {
+      let range = try #require(text.range(fromLine: line, throughLine: line))
+      selection = NSRange(location: NSMaxRange(range), length: 0)
+      keeper.placed(on: line)
+    }
+
+    func scroll(to line: UInt32) throws {
+      visibleFrom = line
+      try draw()
     }
 
     /// Command-A.
@@ -51,28 +98,44 @@
     private func press(_ key: Character) throws -> Int? {
       let client = engine.client
       guard kind == .screenplay else {
-        return client.type(String(key), over: selection, in: &text, of: "file-1")?.cursor
+        return client.type(String(key), over: selection, in: &text, caret: keeper, of: "file-1")?
+          .cursor
       }
       let view = try #require(engine.view)
       let edit =
         key == "\n"
         ? view.screenplayAdvance(in: text, cursor: selection.location, kind: .action, tab: false)
         : view.screenplayTyping(in: text, range: selection, replacement: String(key))
-      guard let edit, client.type(edit, in: &text, of: "file-1") else { return nil }
+      guard let edit, client.type(edit, in: &text, caret: keeper, of: "file-1") else { return nil }
       return edit.cursor
     }
 
     /// Waits until the client has read the page again after the last write, and draws it.
     func settle() async throws {
-      try await until { engine.isSettled }
+      try await drawing { $0.engine.isSettled && !$0.isPaging }
       try draw()
+    }
+
+    /// Draws each page that comes until `condition`.
+    func drawing(until condition: (WritingSurface) -> Bool) async throws {
+      try await until {
+        do { try draw() } catch { Issue.record(error) }
+        return condition(self)
+      }
     }
 
     /// The page the client holds takes the place of the text: another page, font or theme.
     func draw() throws {
       let view = try #require(engine.view)
       let target = engine.client.editorNavigationTarget
-      selection = text.take(view, selection: selection, target: target) ?? selection
+      let taken = text.take(
+        view, selection: selection, target: target, caret: keeper, in: engine.client)
+      selection = taken ?? selection
+      guard let page = view.viewport, visibleFrom != nil else { return }
+      if text.landing(), let line = caret?.first { visibleFrom = line > 10 ? line - 10 : 0 }
+      pager.follow("file-1", in: engine.client)
+      if text.holds(view) { pager.drew(page) }
+      pager.needsPage()
     }
   }
 

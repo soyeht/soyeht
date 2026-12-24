@@ -35,8 +35,8 @@ extension WritingScrollViewport {
 }
 
 extension NSScrollView {
-  /// The scroll view a writing text view sits in: the face background and overlay scrollers.
-  @MainActor static func writingScrollView(holding textView: NSTextView) -> NSScrollView {
+  /// The scroll view a writing text sits in: the face background and overlay scrollers.
+  @MainActor static func writingScrollView() -> NSScrollView {
     let scroll = NSScrollView()
     scroll.drawsBackground = true
     scroll.backgroundColor = NSColor(MacTheme.face)
@@ -44,7 +44,6 @@ extension NSScrollView {
     scroll.autohidesScrollers = true
     scroll.scrollerStyle = .overlay
     scroll.borderType = .noBorder
-    scroll.documentView = textView
     return scroll
   }
 }
@@ -102,11 +101,19 @@ extension NSTextView {
 }
 
 extension EngineClient {
-  /// Does a command of the text view that goes to an end of the document the page does not reach.
-  func does(_ selector: Selector, in file: EditorFileView) -> Bool {
-    WritingEndCommand(selector: NSStringFromSelector(selector)).map {
-      does($0, in: file.file.fileId)
-    } ?? false
+  /// Takes a command from the text view when the page on screen is not the one it is for: it goes
+  /// to an end of the document the page does not reach, or its place is the caret and that is not
+  /// on screen. Moves, deletions and line breaks all come through here.
+  func does(
+    _ selector: Selector, of textView: NSTextView, caret: EditorCaretKeeper, in file: EditorFileView
+  ) -> Bool {
+    let command = NSStringFromSelector(selector)
+    if EditorCaretKeeper.startsFromCaret(command), !caret.movesOnPage(command),
+      keeps({ [weak textView] in textView?.doCommand(by: selector) }, for: caret)
+    {
+      return true
+    }
+    return WritingEndCommand(selector: command).map { does($0, in: file.file.fileId) } ?? false
   }
 }
 

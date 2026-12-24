@@ -28,7 +28,9 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
 
   @MainActor final class Coordinator: NSObject, UITextViewDelegate {
     var parent: PhoneWritingTextEditor
+    private let caret = EditorCaretKeeper()
     private var text = WritingViewportText()
+    private var rendering = false
     private var renderedFont: WritingFont?
     private var renderedTheme: TerminalColorTheme?
 
@@ -46,6 +48,10 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       textView.onCopy = { [weak self, weak textView] in
         guard let self, let textView else { return }
         parent.client.didCopy(textView.selectedRange, of: text, in: parent.view.file.fileId)
+      }
+      textView.onDelete = { [weak self, weak textView] in
+        guard let self, let textView else { return false }
+        return keeps("", in: textView)
       }
       textView.isEditable = true
       textView.isSelectable = true
@@ -69,32 +75,67 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       let theme = SoyehtThemeStore.shared.activeTheme
       let taken = text.take(
         parent.view, selection: textView.selectedRange,
-        target: parent.client.editorNavigationTarget)
+        target: parent.client.editorNavigationTarget, caret: caret, in: parent.client)
+      // This pane does not page as it is scrolled, so it shows the page of the caret.
+      if taken != nil { caret.bringBack() }
       let needsStyle = renderedFont != parent.document.font || renderedTheme != theme
       guard taken != nil || needsStyle else { return }
-      let selection = taken ?? textView.selectedRange
-      textView.attributedText = NSAttributedString(string: text.source, attributes: attributes())
-      textView.selectedRange = text.clamped(selection)
-      textView.typingAttributes = attributes()
+      render(in: textView, selection: taken ?? textView.selectedRange)
       textView.accessibilityLabel = "\(parent.accessibilityName), text document"
       renderedFont = parent.document.font
       renderedTheme = theme
       if text.landing() { textView.showLanding() }
     }
 
+    private func render(in textView: UITextView, selection: NSRange) {
+      rendering = true
+      textView.attributedText = NSAttributedString(string: text.source, attributes: attributes())
+      textView.selectedRange = text.clamped(selection)
+      textView.typingAttributes = attributes()
+      rendering = false
+    }
+
+    /// Keeps a key while the caret is not on screen. Then the text view does not take it: it is
+    /// put into the text here once the caret's page came. Nothing in `replacement` is Backspace.
+    private func keeps(_ replacement: String, in textView: UITextView) -> Bool {
+      parent.client.keeps(
+        { [weak self, weak textView] in
+          if let self, let textView { type(replacement, in: textView) }
+        }, for: caret)
+    }
+
+    private func type(_ replacement: String, in textView: UITextView) {
+      let selection = textView.selectedRange
+      let range = replacement.isEmpty ? text.deletion(at: selection) : selection
+      guard let range, !keeps(replacement, in: textView),
+        let change = parent.client.type(
+          replacement, over: range, in: &text, caret: caret, of: parent.view.file.fileId)
+      else { return }
+      parent.onEditingActivity()
+      render(in: textView, selection: NSRange(location: change.cursor, length: 0))
+      textView.scrollRangeToVisible(textView.selectedRange)
+    }
+
     func textView(
       _ textView: UITextView, shouldChangeTextIn range: NSRange,
       replacementText: String
     ) -> Bool {
+      if range == textView.selectedRange, keeps(replacementText, in: textView) { return false }
       let fileId = parent.view.file.fileId
-      guard parent.client.type(replacementText, over: range, in: &text, of: fileId) != nil
+      guard
+        parent.client.type(replacementText, over: range, in: &text, caret: caret, of: fileId) != nil
       else { return false }
       parent.onEditingActivity()
       return true
     }
 
+    /// The person put the caret where the text view has it.
+    private func placeCaret(in textView: UITextView) {
+      caret.placed(on: text.position(utf16Offset: textView.selectedRange.location)?.line)
+    }
+
     func textViewDidChangeSelection(_ textView: UITextView) {
-      text.selected(textView.selectedRange)
+      if !rendering { placeCaret(in: textView) }
       parent.onSelectionActivity(textView.selectedRange.length > 0)
     }
 
@@ -183,6 +224,13 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
   var onEndCommand: ((WritingEndCommand) -> Bool)?
   /// Runs after the selection was copied.
   var onCopy: (() -> Void)?
+  /// Keeps a Backspace while the caret is not on screen, and says whether it did: at the start of
+  /// the text, where the text view then has its own, UIKit tells the delegate of none.
+  var onDelete: (() -> Bool)?
+
+  override func deleteBackward() {
+    if onDelete?() != true { super.deleteBackward() }
+  }
 
   override func copy(_ sender: Any?) {
     super.copy(sender)

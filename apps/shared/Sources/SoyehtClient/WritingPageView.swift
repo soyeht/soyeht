@@ -1,0 +1,211 @@
+#if os(macOS)
+  import AppKit
+  import SoyehtProtocol
+
+  /// Holds the text view of a writing pane at the place its page has in the document, between the
+  /// space of the lines that are not loaded. When another page takes the place of the text, or its
+  /// lines wrap anew, the line at the top of the visible part stays where it is on screen.
+  @MainActor public final class WritingPageView: NSView {
+    private let textView: NSTextView
+    private weak var clip: NSClipView?
+    private let followsWidth: Bool
+    private var geometry = WritingPageGeometry()
+    /// The text and its place are being changed: a scroll that comes of it is not the person's.
+    private var isPlacing = false
+    private var lineStarts: [Int]?
+    /// Where the text goes once the pane has a size.
+    private var unplaced: Place?
+    /// The least height of the page of a pane that draws one.
+    public var minimumHeight: CGFloat = 0
+
+    /// Becomes the document of `scroll`. With `followsWidth` the text has the width of the pane.
+    public init(holding textView: NSTextView, in scroll: NSScrollView, followsWidth: Bool) {
+      self.textView = textView
+      self.followsWidth = followsWidth
+      clip = scroll.contentView
+      super.init(frame: textView.frame)
+      autoresizesSubviews = false
+      addSubview(textView)
+      scroll.documentView = self
+      for view in [textView, scroll.contentView] {
+        view.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(
+          self, selector: #selector(sizeChanged(_:)), name: NSView.frameDidChangeNotification,
+          object: view)
+      }
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    public override var isFlipped: Bool { true }
+
+    /// A click beside the text is one in the text view, as when that was the whole document.
+    public override func mouseDown(with event: NSEvent) {
+      let point = convert(event.locationInWindow, from: nil)
+      if point.y >= textView.frame.minY, point.y < textView.frame.maxY {
+        textView.mouseDown(with: event)
+      }
+    }
+
+    // MARK: What is on screen
+
+    /// Whether the text is laid out at its place, so that the lines on screen are known.
+    private var isPlaced: Bool { !isPlacing && unplaced == nil && hasSize }
+
+    private var hasSize: Bool { clip.map { $0.bounds.width > 0 && $0.bounds.height > 0 } ?? false }
+
+    /// The part of the text view that is on screen, in its own coordinates. It goes past the text
+    /// where lines are not loaded.
+    public var visibleText: NSRect { clip.map { textView.convert($0.bounds, from: $0) } ?? .zero }
+
+    /// The first line on screen, and how many there are.
+    var visibleLines: (from: UInt32, count: UInt32) {
+      guard let bounds = clip?.bounds else { return (0, 1) }
+      let from = line(at: bounds.minY)
+      return (from, max(from, line(at: bounds.maxY)) - from + 1)
+    }
+
+    /// The lines on screen for the pager, or nil while they are not those of the page of `view`:
+    /// the text is being given its place, or that page is not drawn.
+    public func shown(of view: EditorFileView, as text: WritingViewportText) -> EditorPager.Shown? {
+      guard isPlaced, text.holds(view) else { return nil }
+      let lines = visibleLines
+      return EditorPager.Shown(visibleFrom: lines.from, visibleLines: lines.count, of: view)
+    }
+
+    // MARK: Changing the text
+
+    /// Runs `change`, which gives the text view its new text, and gives that its place: that of
+    /// `page`, or the one the text had. The caret of a jump, `landing`, is brought on screen.
+    /// `restyles` says that every line may have another height.
+    public func replaceText(
+      with page: FileReadResult? = nil, landing: NSRange? = nil, restyles: Bool = false,
+      _ change: () -> Void
+    ) {
+      guard !isPlacing else { return change() }
+      let top = page != nil || restyles ? visibleTop(before: page) : nil
+      isPlacing = true
+      defer { isPlacing = false }
+      change()
+      lineStarts = nil
+      let measures = page.map { geometry.place($0) } ?? false
+      guard hasSize else {
+        unplaced =
+          landing.map { Place(line: line(ofCharacter: $0.location), offset: 0) } ?? top ?? unplaced
+        return
+      }
+      fit(measures: measures || restyles)
+      if let landing {
+        textView.scrollRangeToVisible(landing)
+      } else if let top {
+        scroll(to: top)
+      }
+    }
+
+    @objc private func sizeChanged(_ notification: Notification) {
+      guard !isPlacing, hasSize, let clip else { return }
+      let rewraps = unplaced != nil || followsWidth && textView.frame.width != clip.bounds.width
+      let top = rewraps ? unplaced ?? visibleTop(before: nil) : nil
+      unplaced = nil
+      isPlacing = true
+      defer { isPlacing = false }
+      fit(measures: rewraps)
+      if let top { scroll(to: top) }
+    }
+
+    /// Lays out all of the page, whose height is needed, and gives every view its place.
+    private func fit(measures: Bool) {
+      guard let clip, let layout = textView.layoutManager, let container = textView.textContainer
+      else { return }
+      if followsWidth, textView.frame.width != clip.bounds.width {
+        textView.setFrameSize(NSSize(width: clip.bounds.width, height: textView.frame.height))
+      }
+      layout.ensureLayout(for: container)
+      if measures { geometry.measure(height: layout.usedRect(for: container).height) }
+      let rest = clip.bounds.height - geometry.above - geometry.below
+      textView.minSize.height = max(minimumHeight, rest)
+      textView.sizeToFit()
+      geometry.pageHeight = textView.frame.height
+      textView.setFrameOrigin(NSPoint(x: 0, y: geometry.above))
+      setFrameSize(NSSize(width: textView.frame.width, height: geometry.height))
+    }
+
+    // MARK: The line at the top
+
+    /// A place on screen: how far below the top of `line` it is.
+    private struct Place {
+      let line: UInt32
+      let offset: CGFloat
+    }
+
+    /// What is at the top of the visible part, or the start of `page` when it is the first of its
+    /// document here.
+    private func visibleTop(before page: FileReadResult?) -> Place? {
+      if let page, page.file.fileId != geometry.fileId {
+        return Place(line: page.fromLine, offset: page.fromLine == 0 ? -textInset : 0)
+      }
+      guard let y = clip?.bounds.minY else { return nil }
+      let line = line(at: y)
+      return Place(line: line, offset: y - top(of: line))
+    }
+
+    private var textInset: CGFloat { textView.textContainerOrigin.y }
+
+    private func scroll(to place: Place) {
+      guard let clip else { return }
+      let y = top(of: place.line) + place.offset
+      guard abs(clip.bounds.minY - y) > 0.25 else { return }
+      let last = max(0, frame.height - clip.bounds.height)
+      clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(max(0, y), last)))
+      clip.enclosingScrollView?.reflectScrolledClipView(clip)
+    }
+
+    private func line(at y: CGFloat) -> UInt32 {
+      let inPage = y - textView.frame.minY
+      guard inPage >= 0, inPage < textView.frame.height, let layout = textView.layoutManager,
+        let container = textView.textContainer, layout.numberOfGlyphs > 0
+      else { return geometry.line(at: y) }
+      let glyph = layout.glyphIndex(for: NSPoint(x: 0, y: inPage - textInset), in: container)
+      return line(ofCharacter: layout.characterIndexForGlyph(at: glyph))
+    }
+
+    private func line(ofCharacter character: Int) -> UInt32 {
+      let starts = starts()
+      var (low, high) = (0, starts.count)
+      while high - low > 1 {
+        let middle = (low + high) / 2
+        if starts[middle] <= character { low = middle } else { high = middle }
+      }
+      return geometry.firstLine + UInt32(low)
+    }
+
+    private func top(of line: UInt32) -> CGFloat {
+      let starts = starts()
+      guard line >= geometry.firstLine, Int(line - geometry.firstLine) < starts.count,
+        let layout = textView.layoutManager
+      else { return geometry.top(of: line) }
+      let start = starts[Int(line - geometry.firstLine)]
+      let rect =
+        start < (textView.string as NSString).length
+        ? layout.lineFragmentRect(
+          forGlyphAt: layout.glyphIndexForCharacter(at: start), effectiveRange: nil)
+        : layout.extraLineFragmentRect
+      return textView.frame.minY + textInset + rect.minY
+    }
+
+    /// Where each line of the text begins.
+    private func starts() -> [Int] {
+      if let lineStarts { return lineStarts }
+      let text = textView.string as NSString
+      var starts = [0]
+      while let last = starts.last {
+        let rest = NSRange(location: last, length: text.length - last)
+        let end = text.range(of: "\n", range: rest)
+        if end.location == NSNotFound { break }
+        starts.append(NSMaxRange(end))
+      }
+      lineStarts = starts
+      return starts
+    }
+  }
+#endif

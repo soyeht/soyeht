@@ -615,13 +615,17 @@
   @MainActor @Test func aWritingPaneKeepsTheCaretOnTheLineReturnAddedAtTheEnd() async throws {
     let engine = try TextEngine(lastOfFourteen)
     var text = WritingViewportText()
-    _ = text.take(try #require(engine.view), selection: NSRange())
+    let keeper = EditorCaretKeeper()
+    let view = try #require(engine.view)
+    _ = text.take(view, selection: NSRange(), caret: keeper, in: engine.client)
     var caret = NSRange(location: text.source.utf16.count, length: 0)
     func type(_ keys: String) async throws {
-      let made = engine.client.type(keys, over: caret, in: &text, of: "file-1")
+      let made = engine.client.type(
+        keys, over: caret, in: &text, caret: keeper, of: "file-1")
       let typed = NSRange(location: try #require(made).cursor, length: 0)
       try await until { engine.isSettled }
-      let taken = text.take(try #require(engine.view), selection: typed)
+      let view = try #require(engine.view)
+      let taken = text.take(view, selection: typed, caret: keeper, in: engine.client)
       caret = try #require(taken)
     }
     try await type("\n")
@@ -631,32 +635,37 @@
   }
 
   /// A page is full at 2,000 lines: the line added is on none the writing pane reads.
-  @Test func aWritingPaneTypesNothingWhereTheCaretOnlyFellBackTo() throws {
+  @MainActor @Test func aWritingPaneTypesNothingWhereTheCaretOnlyFellBackTo() throws {
     let page = largeFilePage(total: 2_001, from: 0)
+    let client = EngineClient(socket: "/tmp/sn-writing-caret/engine.sock")
+    client.connected = true
+    client.acceptEditorRead(page)
+    let file = try #require(client.editorFiles[page.file.fileId])
     var text = WritingViewportText()
-    _ = text.show(page, selection: NSRange())
-    let end = text.source.utf16.count
-    let made = text.replace(NSRange(location: end, length: 0), with: "\n")
-    let added = try #require(made)
-    let shown = text.show(page, selection: NSRange(location: added.cursor, length: 0))
-    #expect(shown == NSRange(location: end, length: 0))
-    #expect(place(text.away) == [2_000, 0])
-    text.selected(shown)
-    let refused = text.replace(shown, with: "A")
+    let caret = EditorCaretKeeper()
+    _ = text.take(file, selection: NSRange(), caret: caret, in: client)
+    let end = NSRange(location: text.source.utf16.count, length: 0)
+    let made = text.replace(end, with: "\n")
+    let typed = NSRange(location: try #require(made).cursor, length: 0)
+    client.acceptEditorRead(page)
+    let again = try #require(client.editorFiles[page.file.fileId])
+    let shown = text.take(again, selection: typed, caret: caret, in: client)
+    #expect(shown == nil, "the page is on screen already")
+    var other = again
+    other.viewport?.file.revision = "2"
+    let fallback = NSRange(location: 0, length: 0)
+    #expect(text.take(other, selection: typed, caret: caret, in: client) == fallback)
+    #expect(place(caret.away) == [2_000, 0])
+
+    // A key at the caret waits; none is typed at the place the text view fell back to.
+    #expect(client.keeps({}, for: caret))
+    let refused = client.type("A", over: fallback, in: &text, caret: caret, of: file.file.fileId)
     #expect(refused == nil)
-    // Nor is a screenplay's element made there: a key, Return or Tab, or the element menu.
-    let file = EditorFileView(file: page.file, viewport: page)
-    #expect(file.screenplayTyping(in: text, range: shown, replacement: "A") == nil)
-    #expect(file.screenplayAdvance(in: text, cursor: end, kind: .action, tab: false) == nil)
-    #expect(file.screenplayLine(in: text, range: shown, words: "A", as: .action) == nil)
-    // A click where the caret is drawn already moves nothing, and is their choice all the same.
-    var clicked = text
-    clicked.placed()
-    let after = clicked.replace(shown, with: "A")
-    #expect(after?.edit.range.start.line == 1_999)
-    // The person puts the caret on a line that is there.
-    text.selected(NSRange(location: 0, length: 0))
-    let typed = text.replace(NSRange(location: 0, length: 0), with: "A")
-    #expect(typed != nil)
+    let element = try #require(other.screenplayTyping(in: text, range: fallback, replacement: "A"))
+    #expect(!client.type(element, in: &text, caret: caret, of: file.file.fileId))
+    // A click there moves nothing, and is their choice all the same.
+    caret.placed(on: 0)
+    let after = client.type("A", over: fallback, in: &text, caret: caret, of: file.file.fileId)
+    #expect(after?.edit.range.start.line == 0)
   }
 #endif
