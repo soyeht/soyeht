@@ -107,15 +107,13 @@
 
   /// The file changed while this client was away, and another client saw the engine take the change
   /// before this one is back, so what was typed here is an edit of a text the engine has not got.
-  @MainActor @Test func whatWasTypedOnATextThatChangedMeanwhileStaysHereAndOffTheDisk()
-    async throws
-  {
+  @MainActor @Test func whatWasTypedOnATextThatChangedStaysHereAndOffTheDisk() async throws {
     guard let (fixture, client, observer, file, fileId) = try await openNotes() else { return }
     defer { fixture.tearDown(client, observer) }
-    let revision = observer.editorFiles[fileId]?.file.diskRevision
 
     client.stop()
     client.type("!", after: 3, in: fileId)
+    let revision = observer.editorFiles[fileId]?.file.diskRevision
     try "theirs\n".write(to: file, atomically: true, encoding: .utf8)
     try await until { observer.editorFiles[fileId]?.file.diskRevision != revision }
     client.start()
