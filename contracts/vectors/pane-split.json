@@ -1,0 +1,74 @@
+{
+  "description": "What a split of a pane opens, shared by the Mac and iOS (PaneSplitPolicy) and the desktop client (State::split_request). `place` is the place the pane is shown in: the Web place shows web panes alone. `pane` is the pane split: its mode, the harness of its agent session, its address, its private flag and the project file it shows. `opens` is the new pane: its kind, the agent's harness, the address it is asked for (null is blank) and its private flag. A writing pane outside the Web place is not listed: the Mac asks what its companion is and the desktop client has no such question.",
+  "cases": [
+    {
+      "name": "a terminal beside a terminal",
+      "place": "agents",
+      "pane": { "mode": "terminal" },
+      "opens": { "kind": "terminal" }
+    },
+    {
+      "name": "a terminal beside an editor",
+      "place": "agents",
+      "pane": { "mode": "editor" },
+      "opens": { "kind": "terminal" }
+    },
+    {
+      "name": "a terminal beside a web pane shown among the agents",
+      "place": "agents",
+      "pane": { "mode": "web", "url": "https://example.test/page", "private": true },
+      "opens": { "kind": "terminal" }
+    },
+    {
+      "name": "a terminal beside an agent pane with no session yet",
+      "place": "agents",
+      "pane": { "mode": "agent" },
+      "opens": { "kind": "terminal" }
+    },
+    {
+      "name": "an agent of the same harness beside an agent",
+      "place": "agents",
+      "pane": { "mode": "agent", "harness": "h" },
+      "opens": { "kind": "agent", "harness": "h" }
+    },
+    {
+      "name": "a web pane at the same address",
+      "place": "web",
+      "pane": { "mode": "web", "url": "https://example.test/page" },
+      "opens": { "kind": "web", "url": "https://example.test/page", "private": false }
+    },
+    {
+      "name": "a private web pane splits into a private one",
+      "place": "web",
+      "pane": { "mode": "web", "url": "https://example.test/page", "private": true },
+      "opens": { "kind": "web", "url": "https://example.test/page", "private": true }
+    },
+    {
+      "name": "a blank web pane splits into a blank one",
+      "place": "web",
+      "pane": { "mode": "web" },
+      "opens": { "kind": "web", "url": null, "private": false }
+    },
+    {
+      "name": "a project's file shown as a page splits into a blank one",
+      "place": "web",
+      "pane": {
+        "mode": "web",
+        "url": "http://127.0.0.1:4000/index.html",
+        "projectPath": "index.html"
+      },
+      "opens": { "kind": "web", "url": null, "private": false }
+    },
+    {
+      "name": "a private project file splits into a private blank page",
+      "place": "web",
+      "pane": {
+        "mode": "web",
+        "url": "http://127.0.0.1:4000/index.html",
+        "projectPath": "index.html",
+        "private": true
+      },
+      "opens": { "kind": "web", "url": null, "private": true }
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 use super::*;
-use crate::segments::{Log, Record};
+use crate::segments::{Log, Record, SharedRecord};
 use std::fs;
 use uuid::Uuid;
 
@@ -61,7 +61,14 @@ impl Drop for Pane {
 fn write(log: &mut Log, count: usize) {
     let offset = log.next_offset();
     let bytes = vec![b'x'; count];
-    log.append_unsynced(Record::Data { offset, bytes }).unwrap();
+    append(log, vec![Record::Data { offset, bytes }.into()]);
+}
+
+/// The three steps of a write, with nothing between them.
+fn append(log: &mut Log, records: Vec<SharedRecord>) {
+    let append = log.prepare(records).unwrap();
+    append.write().unwrap();
+    log.commit(&append).unwrap();
 }
 
 #[test]
@@ -120,6 +127,11 @@ fn a_size_is_written_from_where_it_took_effect_whenever_it_is_told() {
     // Two sizes with nothing between them: the second is what the output had.
     assert!(log.note_size(size(4, 56)));
     assert_eq!(log.sizes_since(0), [size(0, 80), size(4, 56)]);
+    // No file is touched here, and the program may write nothing more: a write with no records.
+    assert_eq!(pane.lines(), ["0 80 24"]);
+    assert!(log.owes_size());
+    append(&mut log, Vec::new());
+    assert!(!log.owes_size());
     assert_eq!(pane.open().sizes_since(0), log.sizes_since(0));
     // Told of output that is not here yet, in two steps.
     log.note_size(size(12, 100));
@@ -129,6 +141,37 @@ fn a_size_is_written_from_where_it_took_effect_whenever_it_is_told() {
     write(&mut log, 5);
     let newest = [size(12, 100), size(18, 90)];
     assert!(pane.open().sizes_since(0).ends_with(&newest));
+}
+
+/// The write runs with no access to the log, which goes on being told of sizes meanwhile.
+#[test]
+fn a_size_told_while_a_write_is_on_its_way_is_of_the_next_write() {
+    let pane = Pane::new();
+    let mut log = pane.begun();
+    log.note_size(size(10, 119));
+    let records = |log: &Log| {
+        let bytes = vec![b'x'; 10].into();
+        let offset = log.next_offset();
+        vec![SharedRecord::Data { offset, bytes }]
+    };
+    let on_its_way = log.prepare(records(&log)).unwrap();
+    // One of output the write has, and one of output still to come.
+    log.note_size(size(15, 56));
+    log.note_size(size(20, 90));
+    let told = [size(10, 119), size(15, 56), size(20, 90)];
+    assert_eq!(log.sizes_since(10), told);
+    on_its_way.write().unwrap();
+    log.commit(&on_its_way).unwrap();
+    assert_eq!(log.sizes_since(10), told);
+    assert_eq!(pane.lines(), ["0 80 24", "10 119 24"]);
+    assert!(log.owes_size());
+
+    // A write that fails takes no size along: the one made again does.
+    drop(log.prepare(records(&log)).unwrap());
+    assert!(log.owes_size());
+    write(&mut log, 10);
+    assert_eq!(pane.open().sizes_since(10), told);
+    assert_eq!(pane.lines().len(), 4);
 }
 
 #[test]

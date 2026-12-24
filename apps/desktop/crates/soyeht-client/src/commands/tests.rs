@@ -589,13 +589,8 @@ fn settings_are_written_under_the_keys_the_engine_names() {
 }
 
 #[test]
-fn a_rescan_and_a_model_page_are_ordinary_requests() {
-    let rescan =
-        serde_json::to_value(request(&Command::LoadHarnesses { rescan: true }).unwrap()).unwrap();
-    assert_eq!(rescan["params"]["rescan"], true);
-    let plain =
-        serde_json::to_value(request(&Command::LoadHarnesses { rescan: false }).unwrap()).unwrap();
-    assert!(plain["params"].get("rescan").is_none());
+fn a_model_page_is_an_ordinary_request_and_the_harness_list_is_read_in_pages() {
+    assert!(request(&Command::LoadHarnesses { rescan: true }).is_none());
     let page = serde_json::to_value(crate::preference_requests::catalogue_request(
         "codex",
         Some("c2".into()),

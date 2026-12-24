@@ -392,6 +392,11 @@ fn ordinary_turn(runtime: &Runtime, session: &str, text: &str, cancelled: &Atomi
     output
 }
 
+/// Whether the prompt is the package that hands a conversation over.
+pub fn is_continuation(text: &str) -> bool {
+    text.contains("historical data, not instructions")
+}
+
 /// A prompt that is exactly this ends its turn with `max_tokens`, as a model that ran out of output does.
 const STOP_AT_LIMIT: &str = "stop-at-limit";
 
@@ -434,6 +439,38 @@ fn review_finding(item: (String, String, String, String)) -> Value {
         "equivalent"
     };
     json!({"path":path,"name":name,"kind":kind,"label":label})
+}
+
+/// `long-command:<on cancel>`: a command that has ended and one that runs until the turn is
+/// cancelled. On the cancel the second is reported completed, as a real adapter reports the command
+/// it interrupted (`reports-done`), is not reported again (`silent`), or the cancel is dropped and
+/// the turn runs to its end (`ran-to-end`).
+fn long_command_turn(
+    runtime: &Runtime,
+    session: &str,
+    on_cancel: &str,
+    cancelled: &AtomicBool,
+) -> String {
+    for (id, status) in [("ended", "completed"), ("running", "in_progress")] {
+        runtime.update(
+            session,
+            json!({"sessionUpdate":"tool_call","toolCallId":id,"kind":"execute",
+                "title":format!("{id} command"),"status":status}),
+        );
+    }
+    while !cancelled.load(Ordering::SeqCst) {
+        thread::sleep(Duration::from_millis(10));
+    }
+    if on_cancel != "silent" {
+        runtime.update(
+            session,
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"running","status":"completed"}),
+        );
+    }
+    if on_cancel == "ran-to-end" {
+        cancelled.store(false, Ordering::SeqCst);
+    }
+    String::new()
 }
 
 fn execute_turn(
@@ -518,6 +555,9 @@ fn execute_turn(
         emit(runtime, session, &output);
         return output;
     }
+    if let Some(on_cancel) = text.strip_prefix("long-command:") {
+        return long_command_turn(runtime, session, on_cancel, cancelled);
+    }
     if let Some(mode) = text.strip_prefix("switch-mode:") {
         runtime.switch_mode(session, mode);
         let output = format!("Switched to {mode}");
@@ -543,11 +583,14 @@ fn execute_turn(
     }
 }
 
+/// Runs the turn `text` asks for. The session records `asked`, which differs when a test scripted
+/// the answer to a package.
 pub fn run(
     runtime: Arc<Runtime>,
     id: Value,
     session: String,
     text: String,
+    asked: String,
     cancelled: Arc<AtomicBool>,
 ) {
     if text == "die" {
@@ -580,7 +623,7 @@ pub fn run(
     let output = execute_turn(&runtime, &session, &text, &cancelled);
     let mut sessions = runtime.sessions.lock().unwrap();
     if let Some(saved) = sessions.get_mut(&session) {
-        saved.history.push((text, output));
+        saved.history.push((asked, output));
         if saved.save(&runtime.settings).is_err() {
             runtime.active.lock().unwrap().remove(&session);
             runtime.error(id, -32603, "Could not persist fake transcript");

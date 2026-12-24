@@ -4,13 +4,17 @@ use super::*;
 use crate::{
     core::Core,
     outbox,
+    screen::Screen,
     test_panes::{self, Answering, human_client, insert_terminal_pane, notifications, pty_spawn},
     test_paths::Folder,
 };
 use serde_json::{Value, json};
 use soyeht_protocol::method;
 use soyeht_ptyd::wire::{Instance, Response};
-use std::sync::Mutex;
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 struct Rig {
     core: Core,
@@ -19,7 +23,7 @@ struct Rig {
     told: outbox::Receiver,
     /// The position the supervisor says a size took effect at; one that does not say it when none.
     position: Arc<Mutex<Option<u64>>>,
-    _folder: Folder,
+    folder: Folder,
 }
 
 impl Rig {
@@ -44,14 +48,16 @@ impl Rig {
             reader,
             told,
             position,
-            _folder: Folder::new(directory),
+            folder: Folder::new(directory),
         }
     }
 
     fn write(&mut self, output: &str) {
         let screen = &mut self.core.panes.get_mut(&self.pane).unwrap().screen;
         let bytes = output.as_bytes().to_vec();
-        screen.append_data(screen.next_offset(), bytes).unwrap();
+        screen
+            .append_data_flushed(screen.next_offset(), bytes)
+            .unwrap();
     }
 
     /// Gives the pane a size, which takes effect at `position` of what its process has written.
@@ -142,6 +148,30 @@ fn a_client_that_follows_is_told_each_change_once() {
             "size": {"fromOffset": "28", "cols": 56, "rows": 40}})]
     );
     assert_eq!(rig.replayed(json!("tail")), sizes([("28", 56)]));
+}
+
+/// The engine read what the program drew for its new size before the supervisor's answer came, and
+/// the program writes nothing more before the engine ends.
+#[test]
+fn a_size_told_after_its_output_is_written_is_there_for_the_next_engine() {
+    let mut rig = Rig::new();
+    let pane = rig.pane.clone();
+    rig.core.panes.get_mut(&pane).unwrap().screen.recording = true;
+    rig.write("0123456789redrawn");
+    rig.resize(56, Some(10));
+    let limit = Instant::now() + Duration::from_secs(30);
+    let written = |core: &mut Core| {
+        let screen = &mut core.panes.get_mut(&pane).unwrap().screen;
+        !screen.recorder().unwrap().has_waiting()
+    };
+    while !written(&mut rig.core) {
+        assert!(Instant::now() < limit, "the size was never written");
+        std::thread::sleep(Duration::from_millis(1));
+        rig.core.apply_background();
+    }
+    let next = Screen::open(&rig.folder.join("sessions").join(&pane), true).unwrap();
+    let (from, cols, rows) = (10, 56, 40);
+    assert_eq!(next.sizes_since(0), [Size { from, cols, rows }]);
 }
 
 #[test]

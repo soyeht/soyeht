@@ -18,6 +18,7 @@ struct NewPaneSheet: View {
   @State private var form = NewPaneForm()
   @State private var showsAgentPicker = false
   @State private var submitting = false
+  @State private var promptWidth = Double.infinity
   @FocusState private var promptFocused: Bool
 
   /// The form with the kind the mode switch shows.
@@ -32,6 +33,7 @@ struct NewPaneSheet: View {
   }
   private var catalogue: AgentCatalogue? { client.agentCatalogues[form.harness] }
   private var effortOption: ConfigOption? { client.effortOption(harness: form.harness) }
+  private var hintRoom: Double? { NewPanePromptLayout.shortcutHintRoom(fieldWidth: promptWidth) }
 
   var body: some View {
     VStack(spacing: MacTheme.Space.x8) {
@@ -68,7 +70,7 @@ struct NewPaneSheet: View {
                   .focused($promptFocused)
                   // Return creates the pane, as it sends in the agent's own composer.
                   .onSubmit(create)
-                  .padding(.trailing, PaneLayoutContentMetrics.newPanePromptTrailingInset)
+                  .padding(.trailing, hintRoom ?? 0)
                   .keepsHostPathsOut(of: $form.prompt, for: client)
                   .accessibilityLabel("Ask anything")
                   .accessibilityHint("Type the first message for the new agent")
@@ -76,6 +78,7 @@ struct NewPaneSheet: View {
                   Text("Ask anything. Choose a directory and an agent below.")
                     .font(MacTheme.ui(MacTheme.TypeScale.body))
                     .foregroundStyle(MacTheme.muted)
+                    .padding(.trailing, hintRoom ?? 0)
                     .allowsHitTesting(false)
                 }
                 HStack {
@@ -86,7 +89,15 @@ struct NewPaneSheet: View {
                     .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
                     .foregroundStyle(MacTheme.muted)
                     .accessibilityLabel("Focus new agent message")
+                    // Not drawn where it does not fit; its shortcut still works.
+                    .opacity(hintRoom == nil ? 0 : 1)
+                    .allowsHitTesting(hintRoom != nil)
                 }
+              }
+              .onGeometryChange(for: Double.self) {
+                Double($0.size.width)
+              } action: {
+                promptWidth = $0
               }
               .contentShape(Rectangle())
               .onTapGesture { promptFocused = true }

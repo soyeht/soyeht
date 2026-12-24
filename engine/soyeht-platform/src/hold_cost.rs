@@ -8,6 +8,7 @@
 //! for work another thread does, and work on a thread that holds no lock is not timed at all.
 
 use std::{
+    borrow::Cow,
     cell::RefCell,
     time::{Duration, Instant},
 };
@@ -25,6 +26,9 @@ pub enum Cost {
     /// A SQLite `COMMIT` statement, the write of an explicit transaction that waits for the disk.
     /// It is the whole of the disk wait only for transactions; see [`Cost::Sql`].
     Commit,
+    /// The checkpoint that SQLite runs inside a commit once the log is long. SQLite has ended the
+    /// statement by then, so it is in neither [`Cost::Commit`] nor [`Cost::Sql`].
+    Checkpoint,
     /// A read or an append of a terminal's segment file.
     Segment,
     /// A call of the editor's file port.
@@ -32,12 +36,16 @@ pub enum Cost {
 }
 
 /// The time a hold spent on each [`Cost`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Costs {
     pub sql: Duration,
     pub commit: Duration,
+    pub checkpoint: Duration,
     pub segment: Duration,
     pub file: Duration,
+    /// The longest [`step`] of the hold and its name, if it had one. Its time holds what the other
+    /// costs say of it, and what none of them sees.
+    pub longest_step: Option<(Cow<'static, str>, Duration)>,
 }
 
 impl Costs {
@@ -45,6 +53,7 @@ impl Costs {
         let total = match cost {
             Cost::Sql => &mut self.sql,
             Cost::Commit => &mut self.commit,
+            Cost::Checkpoint => &mut self.checkpoint,
             Cost::Segment => &mut self.segment,
             Cost::File => &mut self.file,
         };
@@ -86,7 +95,9 @@ pub fn finish() -> Costs {
     })
 }
 
-fn charging() -> bool {
+/// Whether this thread holds a lock that is being measured. Work that waits for as long as a disk
+/// takes asks this and refuses to run there.
+pub fn is_holding() -> bool {
     ACCOUNT.with(|account| account.borrow().is_some())
 }
 
@@ -101,7 +112,7 @@ fn with_account(change: impl FnOnce(&mut Account)) {
 /// Runs `work` and charges its time to `cost`, when this thread holds a lock that is being
 /// measured. A call inside another `timed` call is not charged again.
 pub fn timed<T>(cost: Cost, work: impl FnOnce() -> T) -> T {
-    if !charging() {
+    if !is_holding() {
         return work();
     }
     let mut outermost = false;
@@ -116,6 +127,28 @@ pub fn timed<T>(cost: Cost, work: impl FnOnce() -> T) -> T {
         account.timing = account.timing.saturating_sub(1);
         if outermost {
             account.costs.add(cost, took);
+        }
+    });
+    value
+}
+
+/// Runs `work`, one named part of a hold that does many things, and remembers the longest.
+pub fn step<T>(name: &'static str, work: impl FnOnce() -> T) -> T {
+    step_named(|| Cow::Borrowed(name), work)
+}
+
+/// [`step`] with a name that has to be made: it is asked for only when the step is the longest.
+pub fn step_named<T>(name: impl FnOnce() -> Cow<'static, str>, work: impl FnOnce() -> T) -> T {
+    if !is_holding() {
+        return work();
+    }
+    let started = Instant::now();
+    let value = work();
+    let took = started.elapsed();
+    with_account(|account| {
+        let longest = &mut account.costs.longest_step;
+        if longest.as_ref().is_none_or(|(_, before)| took > *before) {
+            *longest = Some((name(), took));
         }
     });
     value
@@ -207,5 +240,19 @@ mod tests {
         let open = ACCOUNT.with(|account| account.borrow().as_ref().map(|a| a.statements.len()));
         assert_eq!(open, Some(OPEN_STATEMENTS));
         finish();
+    }
+
+    #[test]
+    fn a_hold_names_its_longest_step() {
+        assert_eq!(step("unmeasured", || 7), 7);
+        start();
+        step("short", || ());
+        step_named(|| "long".into(), || thread::sleep(PAUSE));
+        step_named(|| panic!("the name of a short step is not made"), || ());
+        let (name, took) = finish().longest_step.unwrap();
+        assert_eq!(name, "long");
+        assert!(took >= PAUSE, "{took:?}");
+        start();
+        assert_eq!(finish().longest_step, None);
     }
 }

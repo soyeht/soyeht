@@ -55,7 +55,7 @@ pub(crate) struct Parked {
     switch: Option<SwitchDraft>,
     web_shown: HashSet<String>,
     focus_request: Option<String>,
-    trust_sheet_holds_keys: bool,
+    sheet_holds_keys: bool,
     pairing_ui: PairingUi,
     /// The move open on one of its panes, which goes on while another machine is in view, and
     /// what hears it.
@@ -82,7 +82,7 @@ impl Parked {
             switch: None,
             web_shown: HashSet::new(),
             focus_request: None,
-            trust_sheet_holds_keys: false,
+            sheet_holds_keys: false,
             pairing_ui: PairingUi::default(),
             moving: None,
             move_updates: None,
@@ -109,10 +109,7 @@ impl Parked {
         swap(&mut self.switch, &mut window.switch);
         swap(&mut self.web_shown, &mut window.web_shown);
         swap(&mut self.focus_request, &mut window.focus_request);
-        swap(
-            &mut self.trust_sheet_holds_keys,
-            &mut window.trust_sheet_holds_keys,
-        );
+        swap(&mut self.sheet_holds_keys, &mut window.sheet_holds_keys);
         swap(&mut self.pairing_ui, &mut window.pairing_ui);
         swap(&mut self.moving, &mut window.moving);
         swap(&mut self.move_updates, &mut window.move_updates);
@@ -485,14 +482,14 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
     cx.notify();
 }
 
-/// Ends the open moves that have the machine `id` as an end, whose engine was `replaced`: their
+/// Ends the open moves that have the machine `id` as an end, whose `engine` left the window: their
 /// handle of it reaches the new engine, which knows nothing of them, or none once `id` is removed.
-fn end_moves_of(window: &mut Workbench, id: &MachineId, replaced: Option<&str>) {
+fn end_moves_of(window: &mut Workbench, id: &MachineId, engine: Option<&str>) {
     if let Some((Some(held), _)) = moving_of(window, id) {
         // Its panes go with the old engine; the other end is told.
         held.abandon();
     }
-    let Some(replaced) = replaced else {
+    let Some(engine) = engine else {
         return;
     };
     let parked = window.machines.parked.values_mut();
@@ -501,7 +498,7 @@ fn end_moves_of(window: &mut Workbench, id: &MachineId, replaced: Option<&str>) 
     for (moving, updates) in std::iter::once(in_view).chain(parked) {
         if moving
             .as_mut()
-            .is_some_and(|held| held.engine_changed(replaced))
+            .is_some_and(|held| held.engine_changed(engine))
         {
             (*moving, *updates) = (None, None);
         }
@@ -570,7 +567,7 @@ pub(crate) mod testing {
         }
     }
 
-    fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
+    pub(crate) fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
         serde_json::from_value(value).unwrap()
     }
 

@@ -398,6 +398,14 @@ impl State {
                 self.fail_request(ticket);
                 Vec::new()
             }
+            Event::SwitchRefused {
+                pane_id,
+                cause,
+                reason,
+            } => {
+                self.switch_refused(&pane_id, &cause, reason);
+                Vec::new()
+            }
             Event::TranscriptFailed { pane_id } => self.transcript_failed(&pane_id),
             Event::LayoutRejected { workspace_id } => {
                 self.restore_confirmed_layout(&workspace_id);

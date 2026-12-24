@@ -9,6 +9,7 @@
 //! start nor a request waits for it: the folder is looked at every two seconds
 //! until the stream is live, and read once more when it goes live.
 
+use super::deletion::Deletions;
 use crate::file_events::{Burst, EventStream};
 use soyeht_protocol::Skill;
 use std::{
@@ -54,6 +55,8 @@ pub struct Watches {
     kick: Arc<tokio::sync::Notify>,
     /// Never start event streams: every folder is looked at on the probe.
     polling_only: bool,
+    /// The skills whose folder is being removed.
+    pub(super) deletions: Deletions,
 }
 
 impl Watches {
