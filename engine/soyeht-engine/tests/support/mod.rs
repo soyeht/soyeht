@@ -21,6 +21,7 @@ use std::{
 use uuid::Uuid;
 
 mod avatars;
+mod engine_logs;
 mod language_servers;
 mod locked_adapter;
 mod processes;
@@ -37,6 +38,7 @@ pub use waiting::{
 #[allow(unused_imports)] // each test crate uses the part it needs
 pub use {
     avatars::create_avatar,
+    engine_logs::kept_logs,
     processes::*,
     ticker::{Ticker, longest_gap},
 };
@@ -501,7 +503,10 @@ impl Drop for Rig {
         let _ = self.ptyd.wait();
         // With `contract-checks` the engine logs every event or result the contract does not
         // describe; a background publication fails no request, so this is where it fails a test.
-        let mismatches = contract_mismatches(&self.path);
+        let mismatches = engine_logs::contract_mismatches(&self.path);
+        if thread::panicking() || !mismatches.is_empty() {
+            engine_logs::keep(&self.path);
+        }
         let _ = fs::remove_dir_all(&self.path);
         assert!(
             thread::panicking() || mismatches.is_empty(),
@@ -509,21 +514,6 @@ impl Drop for Rig {
             mismatches.join("\n")
         );
     }
-}
-
-/// The `engine.contract_mismatch` lines of the engine log and its rotated files.
-fn contract_mismatches(path: &Path) -> Vec<String> {
-    let rotated = (1..=4).map(|index| format!("engine.log.{index}"));
-    std::iter::once("engine.log".to_owned())
-        .chain(rotated)
-        .filter_map(|name| fs::read_to_string(path.join(name)).ok())
-        .flat_map(|log| {
-            log.lines()
-                .filter(|line| line.contains("engine.contract_mismatch"))
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        })
-        .collect()
 }
 
 /// Restarts the engine and its agents, then waits until the native replay has
