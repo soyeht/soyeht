@@ -64,7 +64,7 @@ import SoyehtProtocol
     for client in holding { client.keepsRefusedEdits = true }
     defer { for client in holding { client.keepsRefusedEdits = false } }
     await EngineClient.sendUnsentEdits(of: holding, within: bound)
-    let names = holding.flatMap(\.unsentEditNames).sorted()
+    let names = EngineClient.unsentEditNames(holding.flatMap(\.unsentEditPaths))
     guard !names.isEmpty else { return true }
     let refusals = Set(holding.flatMap(\.unsentEditRefusals)).sorted()
     return await ask(.quitLosingEdits(in: names, refusals: refusals)) == .confirm
@@ -91,9 +91,17 @@ extension QuestionPresentation {
 }
 
 extension EngineClient {
-  /// The files whose last changes only this app has, by name.
-  var unsentEditNames: [String] {
-    filesWithUnsentEdits.map { WorkspaceFolderPolicy.name(of: $0.path) }.sorted()
+  /// The files whose last changes only this app has, by their paths.
+  var unsentEditPaths: [String] { filesWithUnsentEdits.map(\.path) }
+
+  /// What each file of `paths` is called among them, sorted: its name, behind its folder when
+  /// another of them has that name.
+  static func unsentEditNames(_ paths: [String]) -> [String] {
+    let names = paths.map(WorkspaceFolderPolicy.name(of:))
+    let counts = Dictionary(names.map { ($0, 1) }, uniquingKeysWith: +)
+    return zip(paths, names).map { path, name in
+      counts[name] == 1 ? name : WorkspaceFolderPolicy.nameInFolder(of: path)
+    }.sorted()
   }
 
   var unsentEditRefusals: [String] {
@@ -103,7 +111,7 @@ extension EngineClient {
   /// What a person about to let this client go is told when files hold changes that only this app
   /// has; nil when none does. `loss` says what loses them.
   public func unsentEditsNote(_ loss: String) -> String? {
-    let names = unsentEditNames
+    let names = Self.unsentEditNames(unsentEditPaths)
     return names.isEmpty ? nil : "\(Self.unsentEditsSentence(names)) \(loss)"
   }
 

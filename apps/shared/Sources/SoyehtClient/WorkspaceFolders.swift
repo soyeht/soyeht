@@ -66,9 +66,19 @@ public enum WorkspaceFolderPolicy {
   /// `/` is read by `/` alone, since a backslash is a character of its names. Foundation's path
   /// methods read only this computer's separator, and are not for an engine's path.
   public static func name(of path: String) -> String {
+    parts(of: path).last ?? path
+  }
+
+  /// `name(of:)` behind the folder the file is in (`lib/a.txt`), to tell apart files that share a
+  /// name. A file at the top of its folder stays its name.
+  static func nameInFolder(of path: String) -> String {
+    let parts = parts(of: path).suffix(2)
+    return parts.isEmpty ? path : parts.joined(separator: "/")
+  }
+
+  private static func parts(of path: String) -> [String] {
     let posix = path.hasPrefix("/")
-    let parts = path.split(whereSeparator: { $0 == "/" || (!posix && $0 == "\\") })
-    return parts.last.map(String.init) ?? path
+    return path.split(whereSeparator: { $0 == "/" || (!posix && $0 == "\\") }).map(String.init)
   }
 
   /// `tail`, a path written with `/`, inside the folder `path` of an engine, written with the

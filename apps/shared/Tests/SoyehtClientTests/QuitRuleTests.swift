@@ -31,6 +31,14 @@ import Testing
   return engine
 }
 
+/// The path of a file of the vector, which is its name when it gives none.
+private func path(of file: JsonValue) throws -> String {
+  let name = try need(file["file"].string, "file")
+  let path: String = try file["path"] == .null ? name : need(file["path"].string, "path")
+  #expect(WorkspaceFolderPolicy.name(of: path) == name, "\(path) is not a path of \(name)")
+  return path
+}
+
 /// The files of a case of `contracts/vectors/quit-unsent-edits.json`, each with an engine and a
 /// client of its own.
 @MainActor private final class HeldFiles {
@@ -38,14 +46,14 @@ import Testing
 
   /// Makes the file hold a change, and its engine do what `send` says when the quit sends it.
   func hold(_ file: JsonValue) async throws {
-    try ContractVector.expectKeys(file, ["file", "send", "words"], "a held file")
-    let name = try need(file["file"].string, "file")
+    try ContractVector.expectKeys(file, ["file", "path", "send", "words"], "a held file")
+    let at = try path(of: file)
     let engine: FakeFileEngine
-    if let known = engines[name] {
+    if let known = engines[at] {
       engine = known
     } else {
-      engine = FakeFileEngine(lines: ["one"], path: "src/\(name)")
-      engines[name] = engine
+      engine = FakeFileEngine(lines: ["one"], path: at)
+      engines[at] = engine
       try await engine.open()
       // An answer that cannot be read leaves the edit here with no try of its own.
       engine.unreadableAnswer = ClientFailure.invalidFrame
@@ -70,7 +78,7 @@ import Testing
     engines.filter { !$0.value.client.filesWithUnsentEdits.isEmpty }.keys.sorted()
   }
 
-  func lines(of name: String) -> [String] { engines[name]?.lines ?? [] }
+  func lines(of path: String) -> [String] { engines[path]?.lines ?? [] }
 }
 
 @MainActor @Test func aQuitIsDecidedAsTheOtherClientsDecideIt() async throws {
@@ -85,7 +93,8 @@ import Testing
         request, ["held", "asked", "answer", "quits", "stillHeld"], name)
       let held = try need(request["held"].array, "held")
       for file in held { try await files.hold(file) }
-      #expect(files.held == held.compactMap { $0["file"].string }.sorted(), "\(name)")
+      let paths = try held.map { try path(of: $0) }
+      #expect(files.held == paths.sorted(), "\(name)")
       let message: String? =
         try request["asked"] == .null ? nil : need(request["asked"].string, "asked")
       if message != nil {
@@ -108,7 +117,7 @@ import Testing
       #expect(said == [message].compactMap { $0 }, "\(name)")
       let stillHeld = try ContractVector.strings(request["stillHeld"], "stillHeld")
       #expect(files.held == stillHeld, "\(name)")
-      for file in held.compactMap({ $0["file"].string }) where !stillHeld.contains(file) {
+      for file in paths where !stillHeld.contains(file) {
         #expect(files.lines(of: file) == ["one!"], "\(name): \(file) is in its engine")
       }
     }
@@ -119,7 +128,9 @@ import Testing
   let vector = try ContractVector.load("quit-unsent-edits")
   #expect(vector["quitFilesNamed"] == .integer(Int64(ClientPolicy.capsQuitFilesNamed)))
   for example in ContractVector.cases(vector, "sentences") {
-    let names = try ContractVector.strings(example["files"], "files")
+    let files = try need(example["files"].array, "files")
+    for file in files { try ContractVector.expectKeys(file, ["file", "path"], "a file") }
+    let names = EngineClient.unsentEditNames(try files.map { try path(of: $0) })
     let said = names.isEmpty ? nil : EngineClient.unsentEditsSentence(names)
     #expect(said == example["sentence"].string, "\(example["name"].string ?? "")")
   }

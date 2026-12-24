@@ -167,7 +167,8 @@ watches the disk, keeps history); the app renders and edits.
     all of it arrived, or when there was none. An edit the engine refuses in that time has not
     arrived, and is not dropped, in a writing document either. Text an input method is still
     composing is committed first. Otherwise one question, over whatever sheet is up, gives the
-    engine's words for what it refused and names the files (`x-clientPolicy.caps.quitFilesNamed` of them, then how many more).
+    engine's words for what it refused and names the files (`x-clientPolicy.caps.quitFilesNamed` of them, then how many more; files
+    that share a name each behind its folder).
     Keeping the app open is the primary answer, given by Return and Escape; only the button that
     says so quits and loses the text. A logout or restart waits for that answer. Removing a
     saved machine, and going on with a changed engine of one, say in their questions which files

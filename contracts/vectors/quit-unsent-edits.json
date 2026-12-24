@@ -1,35 +1,46 @@
 {
-  "description": "Quitting while typed text is not in its file (contract 09, item 14b), for every client: QuitRule in Swift. `quitFilesNamed` is the cap of the same name in `x-clientPolicy`. `sentences`: what is said about the files whose last changes only the app has, `files` being their names in the order shown; `sentence` is null when nothing is said. `quits`: requests to quit, one after another in the same run of the app. `held` lists every file that holds changes only the app has when the request comes, each with what the send made at the quit does: `sent` (the file is in the engine within the time), `notSent` (it is not: the time ran out or the engine could not be reached) or `refused` (the engine refuses it, with `words`). `asked` is the whole message of the question, null when nothing is asked: the sentence for the files that are not in the engine, their names sorted, then each distinct wording of a refusal, sorted, then `quitUnsentLoss`, joined by one space. `answer` is the person's, when asked: `keep` leaves the app open, `quit` quits anyway. `quits` is whether the app quits, and `stillHeld` the files whose changes the app still holds after the request: nothing is ever dropped to let a quit go. Which answer is the default and which keys give each one belong to each toolkit and are not here.",
+  "description": "Quitting while typed text is not in its file (contract 09, item 14b), for every client: QuitRule in Swift. `quitFilesNamed` is the cap of the same name in `x-clientPolicy`. A file is given by `file`, its name, and `path`, its path in its folder, left out when it is at the top of it; its path is what tells it from another. It is shown by its name, and, when another of the files said has that name, behind the folder it is in (`lib/a.txt`); what is shown is sorted. `sentences`: what is said about the files whose last changes only the app has; `sentence` is null when nothing is said. `quits`: requests to quit, one after another in the same run of the app. `held` lists every file that holds changes only the app has when the request comes, each with what the send made at the quit does: `sent` (the file is in the engine within the time), `notSent` (it is not: the time ran out or the engine could not be reached) or `refused` (the engine refuses it, with `words`). `asked` is the whole message of the question, null when nothing is asked: the sentence for the files that are not in the engine, then each distinct wording of a refusal, sorted, then `quitUnsentLoss`, joined by one space. `answer` is the person's, when asked: `keep` leaves the app open, `quit` quits anyway. `quits` is whether the app quits, and `stillHeld` the paths of the files whose changes the app still holds after the request, sorted: nothing is ever dropped to let a quit go. Which answer is the default and which keys give each one belong to each toolkit and are not here.",
   "quitFilesNamed": 3,
   "sentences": [
     { "name": "no file", "files": [], "sentence": null },
     {
       "name": "one file",
-      "files": ["a.txt"],
+      "files": [{ "file": "a.txt" }],
       "sentence": "The last changes to a.txt are not in the file yet."
     },
     {
       "name": "two files",
-      "files": ["a.txt", "b.txt"],
+      "files": [{ "file": "a.txt" }, { "file": "b.txt" }],
       "sentence": "The last changes to a.txt, b.txt are not in the file yet."
     },
     {
       "name": "as many files as are named",
-      "files": ["a.txt", "b.txt", "c.txt"],
+      "files": [{ "file": "a.txt" }, { "file": "b.txt" }, { "file": "c.txt" }],
       "sentence": "The last changes to a.txt, b.txt, c.txt are not in the file yet."
     },
     {
       "name": "one file more than is named",
-      "files": ["a.txt", "b.txt", "c.txt", "d.txt"],
+      "files": [{ "file": "a.txt" }, { "file": "b.txt" }, { "file": "c.txt" }, { "file": "d.txt" }],
       "sentence": "The last changes to a.txt, b.txt, c.txt and 1 more are not in the file yet."
     },
     {
       "name": "many files",
-      "files": [
-        "a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt", "g.txt", "h.txt", "i.txt", "j.txt",
-        "k.txt", "l.txt"
-      ],
+      "files": [{ "file": "a.txt" }, { "file": "b.txt" }, { "file": "c.txt" }, { "file": "d.txt" }, { "file": "e.txt" }, { "file": "f.txt" }, { "file": "g.txt" }, { "file": "h.txt" }, { "file": "i.txt" }, { "file": "j.txt" }, { "file": "k.txt" }, { "file": "l.txt" }],
       "sentence": "The last changes to a.txt, b.txt, c.txt and 9 more are not in the file yet."
+    },
+    {
+      "name": "two files that share a name are named with their folders",
+      "files": [
+        { "file": "a.txt", "path": "src/a.txt" },
+        { "file": "b.txt", "path": "src/b.txt" },
+        { "file": "a.txt", "path": "lib/a.txt" }
+      ],
+      "sentence": "The last changes to b.txt, lib/a.txt, src/a.txt are not in the file yet."
+    },
+    {
+      "name": "of two files that share a name, one at the top of its folder stays its name",
+      "files": [{ "file": "a.txt", "path": "app/lib/a.txt" }, { "file": "a.txt" }],
+      "sentence": "The last changes to a.txt, lib/a.txt are not in the file yet."
     }
   ],
   "quits": [
@@ -119,6 +130,23 @@
           "answer": "keep",
           "quits": false,
           "stillHeld": ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]
+        }
+      ]
+    },
+    {
+      "name": "files that share a name are named with their folders, among those not sent",
+      "requests": [
+        {
+          "held": [
+            { "file": "a.txt", "path": "src/a.txt", "send": "notSent" },
+            { "file": "b.txt", "path": "src/b.txt", "send": "notSent" },
+            { "file": "a.txt", "path": "lib/a.txt", "send": "notSent" },
+            { "file": "b.txt", "path": "lib/b.txt", "send": "sent" }
+          ],
+          "asked": "The last changes to b.txt, lib/a.txt, src/a.txt are not in the file yet. Only Soyeht has them: quitting loses them, and they cannot be brought back.",
+          "answer": "keep",
+          "quits": false,
+          "stillHeld": ["lib/a.txt", "src/a.txt", "src/b.txt"]
         }
       ]
     },
