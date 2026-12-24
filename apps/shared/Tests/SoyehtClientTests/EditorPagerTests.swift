@@ -39,6 +39,15 @@
     func letRun() async { for _ in 0..<200 { await Task.yield() } }
   }
 
+  /// A view that was scrolled to line 1,600, and the read of the page it needs, held.
+  @MainActor private func pageOnItsWay() async throws -> (PagedView, HeldRead) {
+    let (view, read) = (try PagedView(), HeldRead())
+    view.engine.beforeRead = { _ in try await read.hold() }
+    view.scroll(to: 1_600)
+    try await until { read.isAsked }
+    return (view, read)
+  }
+
   @MainActor @Test func aPageIsReadOnceWhileTheViewScrolls() async throws {
     let view = try PagedView()
     let read = HeldRead()
@@ -56,11 +65,7 @@
 
   /// The view scrolled on while its page was read. Another is asked for when that page is drawn.
   @MainActor @Test func theNextPageIsAskedForWhenTheOneOnItsWayIsDrawn() async throws {
-    let view = try PagedView()
-    let read = HeldRead()
-    view.engine.beforeRead = { _ in try await read.hold() }
-    view.scroll(to: 1_600)
-    try await until { read.isAsked }
+    let (view, read) = try await pageOnItsWay()
     view.scroll(to: 6_000)
     view.engine.beforeRead = nil
     read.resume()
@@ -96,11 +101,7 @@
   }
 
   @MainActor @Test func theEndOfAReadForAnotherFileChangesNothing() async throws {
-    let view = try PagedView()
-    let read = HeldRead()
-    view.engine.beforeRead = { _ in try await read.hold() }
-    view.scroll(to: 1_600)
-    try await until { read.isAsked }
+    let (view, read) = try await pageOnItsWay()
     view.pager.follow("file-2", in: view.engine.client)
     var asked: [UInt32] = []
     view.pager.onRequest = { asked.append($0) }

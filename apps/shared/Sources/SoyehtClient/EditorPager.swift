@@ -45,11 +45,11 @@ import SoyehtProtocol
 
   /// Starts anew for another file.
   public func follow(_ fileId: String, in client: EngineClient) {
+    if self.fileId != fileId {
+      (self.fileId, asking, failed) = (fileId, nil, nil)
+      asked &+= 1
+    }
     self.client = client
-    guard self.fileId != fileId else { return }
-    self.fileId = fileId
-    (asking, failed) = (nil, nil)
-    asked &+= 1
   }
 
   /// `page` is on screen. The view may ask for the next one.
@@ -77,7 +77,8 @@ import SoyehtProtocol
       }
       guard asked == request else { return }
       asking = nil
-      // A page drawn while this request waited its turn could not ask for the next one.
+      // A page drawn while this request waited its turn could not ask for the next one. The
+      // client asks again only for a command that drew nothing, on the page it was dropped on.
       if let now = self.shown?(), now.pageRead != shown.pageRead { needsPage() }
     }
   }

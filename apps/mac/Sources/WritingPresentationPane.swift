@@ -282,7 +282,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     coordinator.parent.viewportRegistry?.detach(scrollView, paneId: coordinator.parent.paneId)
   }
 
-  @MainActor final class Coordinator: NSObject, WritingTextCoordinator {
+  @MainActor final class Coordinator: WritingTextDelegate, WritingTextCoordinator {
     var parent: WritingPresentationViewport
     var client: EngineClient { parent.client }
     var file: EditorFileView { parent.view }
@@ -326,19 +326,8 @@ private struct WritingPresentationViewport: NSViewRepresentable {
       parent.activeLine = position.line
     }
 
-    func textView(
-      _ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?
-    ) -> Bool {
-      edit(range, replacementString ?? "")
-      return false
-    }
-
-    func edit(_ range: NSRange, _ replacement: String) {
-      if waits(range, replacement) { return }
-      guard
-        let change = parent.client.type(
-          replacement, over: range, in: &text, caret: caret, of: fileId)
-      else { return }
+    override func edit(_ range: NSRange, _ replacement: String) {
+      guard let change = type(replacement, over: range) else { return }
       parent.onEditingActivity()
       parent.activeLine =
         change.edit.range.start.line &+ UInt32(clamping: replacement.filter { $0 == "\n" }.count)

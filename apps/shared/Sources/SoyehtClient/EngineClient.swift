@@ -170,8 +170,12 @@ public final class EngineClient {
   @ObservationIgnored var editorRefreshGeneration: [String: UInt64] = [:]
   /// Moves when a page of a file is asked for and when it is taken.
   @ObservationIgnored var editorPageTurns: [String: UInt64] = [:]
+  /// What the turns and generations above are numbered from: a number is never given out twice.
+  @ObservationIgnored var editorReadClock: UInt64 = 0
   /// How many pages a command of the person is waiting for, by file.
   @ObservationIgnored var editorCommandReads: [String: Int] = [:]
+  /// The line a scroll asked for while a command was reading, and the page it was worked out from.
+  @ObservationIgnored var editorDroppedScrolls: [String: (line: UInt32, page: UInt64)] = [:]
   @ObservationIgnored lazy var writingCounts = WritingCounts(self)
   @ObservationIgnored let socket: String
   @ObservationIgnored let credential: DeviceCredential?
@@ -261,6 +265,7 @@ public final class EngineClient {
     editorRefreshGeneration.removeAll()
     editorPageTurns.removeAll()
     editorCommandReads.removeAll()
+    editorDroppedScrolls.removeAll()
     writingCounts.stop()
     for replica in replicas { replica.cancelInFlight() }
     for task in webHostTasks.values { task.cancel() }

@@ -156,6 +156,11 @@
 
     private var currentPosition: TextPosition? { caret.away ?? position(ranges[0].location) }
 
+    /// The first and the last end of the selection in the file.
+    var selection: [[UInt32]] {
+      [ranges[0].location, NSMaxRange(ranges[0])].compactMap { place(position($0)) }
+    }
+
     private func position(_ offset: Int) -> TextPosition? {
       EditorEditing.textPosition(text: text, viewportStartLine: start, utf16Offset: offset)
     }
@@ -189,7 +194,8 @@
         landed = target.id
         ranges = [range]
         caret.landed(on: position(range.location)?.line)
-        visibleFrom = target.position.line > 10 ? target.position.line - 10 : 0
+        let line = position(target.revealed(in: range).location)?.line ?? 0
+        visibleFrom = line > 10 ? line - 10 : 0
       }
       visibleFrom = min(visibleFrom, page.file.lineCount - 1)
       pager.needsPage()
@@ -247,6 +253,24 @@
           in: EditorDisplayWindow.viewport(page, top: start))
       else { return }
       select(NSRange(location: offset, length: 0))
+    }
+
+    /// Shift+Command+Down.
+    func selectToEnd() {
+      if EditorCaretKeeper.startsFromCaret("moveToEndOfDocumentAndModifySelection:"),
+        caret.holds({ [weak self] in self?.selectToEnd() })
+      {
+        return
+      }
+      EditorDocumentBoundary.end.move(
+        client, from: engine.view?.viewport, shift: true,
+        { ranges[0].length = text.utf16.count - ranges[0].location },
+        {
+          guard let start = position(ranges[0].location),
+            let end = position(NSMaxRange(ranges[0]))
+          else { return nil }
+          return SoyehtProtocol.TextRange(start: start, end: end)
+        })
     }
 
     private func insertion(_ key: String) -> EditorInputPlan? {
