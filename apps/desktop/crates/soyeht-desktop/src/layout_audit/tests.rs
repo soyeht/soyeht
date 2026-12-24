@@ -20,6 +20,44 @@ use soyeht_protocol::client_policy::MACHINE_REMOVE_MOVE_OPEN;
 
 const VECTORS: &str = include_str!("../../../../../../contracts/vectors/layout-overlap.json");
 
+/// What the frame reads: for each glyph in sight, the glyphs that are level with it inside the
+/// same clip, left to right. A space paints nothing, so there is none. The marks of a frame are
+/// not in reading order (the renderer draws the glyphs of one kind together), and the text of a
+/// menu shares its heights with what is beside it, which the clip keeps apart.
+fn lines_read(frame: &Frame) -> Vec<String> {
+    let in_sight = |index: &usize| {
+        let mark = &frame.marks[*index];
+        mark.rect.intersect(&mark.mask).is_some_and(|seen| {
+            !frame
+                .covers
+                .iter()
+                .any(|cover| cover.order > mark.order && cover.rect.contains(&seen))
+        })
+    };
+    let seen: Vec<usize> = (0..frame.marks.len())
+        .filter(|index| frame.glyphs[*index].is_some())
+        .filter(in_sight)
+        .collect();
+    seen.iter()
+        .map(|anchor| {
+            let at = &frame.marks[*anchor];
+            let mut line: Vec<&usize> = seen
+                .iter()
+                .filter(|other| {
+                    let mark = &frame.marks[**other];
+                    let shared =
+                        at.rect.bottom().min(mark.rect.bottom()) - at.rect.y.max(mark.rect.y);
+                    mark.mask == at.mask && shared >= 0.5 * at.rect.h.min(mark.rect.h)
+                })
+                .collect();
+            line.sort_by(|a, b| frame.marks[**a].rect.x.total_cmp(&frame.marks[**b].rect.x));
+            line.iter()
+                .filter_map(|index| frame.glyphs[**index])
+                .collect()
+        })
+        .collect()
+}
+
 /// The text a mark belongs to, for a finding to say where it is: the marks on its line that run
 /// into it, left to right.
 fn line_of(frame: &Frame, index: usize) -> String {
@@ -121,6 +159,20 @@ fn audit(size: (f32, f32)) -> Vec<String> {
                         frame.panes.len(),
                         scene.bodies
                     ));
+                }
+                // The smallest window scrolls a long menu, as it does its panes.
+                if size.0 >= 1000.0 && !scene.shows.is_empty() {
+                    let lines = lines_read(&frame);
+                    report.extend(
+                        scene
+                            .shows
+                            .iter()
+                            .filter(|text| {
+                                let inked: String = text.split_whitespace().collect();
+                                !lines.iter().any(|line| line.contains(&inked))
+                            })
+                            .map(|text| format!("{}: {text:?} is not painted", scene.name)),
+                    );
                 }
                 report.extend(
                     collisions(&frame, &window, &rules)
