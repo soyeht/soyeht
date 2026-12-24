@@ -1,3 +1,5 @@
+mod producers;
+
 use crate::{
     agents::mode_ceiling::ModeCeiling,
     core::Core,
@@ -131,6 +133,16 @@ impl Rig {
         state.active.as_ref().map(|prompt| prompt.text.as_str())
     }
 
+    /// The `draft` the last `pane.updated` event of the pane told clients.
+    fn told_draft(&mut self) -> bool {
+        let events = self.core.store.replay(0).unwrap().1;
+        let told = events
+            .iter()
+            .rev()
+            .find(|found| found.method == event::PANE_UPDATED);
+        told.unwrap().params["pane"]["agent"]["draft"] == true
+    }
+
     fn shows_draft(&self) -> bool {
         let pane = &self.core.panes[PANE].stored.pane;
         pane.agent.as_ref().unwrap().draft
@@ -194,6 +206,20 @@ fn a_draft_whose_reports_stop_is_ended_once() {
     assert_eq!(rig.writes(), writes);
     assert_eq!(rig.queued_events(), [true, false]);
     rig.end();
+}
+
+#[test]
+fn a_pane_is_updated_when_its_draft_lapses() {
+    // With a process, whose advance pass ends the hold, and with none.
+    for mut rig in [Rig::running(), Rig::new()] {
+        rig.draft(true);
+        rig.tick();
+        assert!(rig.told_draft());
+        rig.pass(10_000);
+        rig.tick();
+        assert!(!rig.told_draft());
+        rig.end();
+    }
 }
 
 #[test]
