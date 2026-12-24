@@ -71,7 +71,7 @@ public final class AgentPromptDrafts {
         try await client.deliverPrompt(paneId, text: sent.prompt, attachments: sent.files)
       } catch {
         restore(typed: typed, files: sent.files, to: paneId, client: client)
-        client.problem = error.localizedDescription
+        client.tell(error)
         return
       }
       do { try await client.loadAgentPane(paneId, replacing: false) } catch {

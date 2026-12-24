@@ -23,3 +23,38 @@ public enum EditorGutter {
     max(minimum, (Double(digits(lineCount)) * digitWidth).rounded(.up) + 2 * inset)
   }
 }
+
+#if os(macOS)
+  import AppKit
+
+  extension EditorGutter {
+    /// How far below its top a line of code has its baseline: what TextKit does with the fixed
+    /// line height of `EditorTextLayout.paragraphStyle`, asked of TextKit itself. The gutter
+    /// puts each number on it; a smaller font placed by its own top sat above its line.
+    @MainActor public static func baseline(font: NSFont, lineHeight: CGFloat) -> CGFloat {
+      let paragraph = EditorTextLayout.paragraphStyle(
+        lineHeight: lineHeight, characterWidth: 0, wraps: false)
+      let storage = NSTextStorage(
+        string: "0", attributes: [.font: font, .paragraphStyle: paragraph])
+      let manager = NSLayoutManager()
+      let container = NSTextContainer()
+      manager.addTextContainer(container)
+      storage.addLayoutManager(manager)
+      manager.ensureLayout(for: container)
+      return manager.location(forGlyphAt: 0).y
+    }
+
+    /// Draws a line number that ends at `trailing` and stands on `baseline`.
+    public static func drawNumber(
+      _ number: String, trailing: CGFloat, baseline: CGFloat,
+      attributes: [NSAttributedString.Key: Any]
+    ) {
+      let text = number as NSString
+      let width = text.size(withAttributes: attributes).width
+      // Without `usesLineFragmentOrigin` the rectangle's origin is the baseline's.
+      text.draw(
+        with: NSRect(x: trailing - width, y: baseline, width: width, height: 0), options: [],
+        attributes: attributes, context: nil)
+    }
+  }
+#endif
