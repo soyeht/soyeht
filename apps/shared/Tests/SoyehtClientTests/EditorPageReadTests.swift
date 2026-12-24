@@ -93,6 +93,12 @@
             visible: [])))
     }
 
+    /// A scroll's page request whose read is on its way to the engine.
+    func scrollInFlight(to line: UInt32) async throws -> (load: Task<Void, any Error>, read: Call) {
+      let load = scroll(to: line)
+      return (load, try await next(.fileRead))
+    }
+
     /// What the view asks for as it scrolls.
     func scroll(to line: UInt32) -> Task<Void, any Error> {
       Task { try await client.loadEditorViewport(fileId: "file-1", fromLine: line) }
@@ -166,8 +172,7 @@
 
   @MainActor @Test func aKeyTypedWhileTheNextPageIsReadIsNotTakenOffTheScreen() async throws {
     let engine = HeldEngine()
-    let load = engine.scroll(to: 1_500)
-    let first = try await engine.next(.fileRead)
+    let (load, first) = try await engine.scrollInFlight(to: 1_500)
     engine.type()
     try engine.answer(first, from: 1_500)
     await engine.settle()
@@ -183,8 +188,7 @@
   /// when it arrives.
   @MainActor @Test func aPageAskedBeforeAKeyIsNotTakenAfterTheWriteIsAcknowledged() async throws {
     let engine = HeldEngine()
-    let load = engine.scroll(to: 1_500)
-    let first = try await engine.next(.fileRead)
+    let (load, first) = try await engine.scrollInFlight(to: 1_500)
     engine.type()
     try await engine.answerWrite()
     try await until { engine.revision == "4" }
@@ -202,8 +206,7 @@
   /// Keeping a draft and `:%s` write without the key queue.
   @MainActor @Test func aPageAskedBeforeADirectWriteIsNotTaken() async throws {
     let engine = HeldEngine()
-    let load = engine.scroll(to: 1_500)
-    let first = try await engine.next(.fileRead)
+    let (load, first) = try await engine.scrollInFlight(to: 1_500)
     let kept = Task {
       try await engine.client.keepEditorDraft(fileId: "file-1", baseRevision: "3")
     }
@@ -220,8 +223,7 @@
 
   @MainActor @Test func theLaterOfTwoScrollReadsWinsAndTheEarlierGivesUp() async throws {
     let engine = HeldEngine()
-    let earlier = engine.scroll(to: 1_500)
-    let first = try await engine.next(.fileRead)
+    let (earlier, first) = try await engine.scrollInFlight(to: 1_500)
     let later = engine.scroll(to: 3_000)
     let second = try await engine.next(.fileRead)
     try engine.answer(first, from: 1_500)
@@ -278,8 +280,7 @@
   /// A jump within the loaded page reads nothing, and still wins over pages on their way.
   @MainActor @Test func aJumpWithinThePageIsNotReplacedByAPageAskedBeforeIt() async throws {
     let engine = HeldEngine()
-    let scroll = engine.scroll(to: 1_500)
-    let first = try await engine.next(.fileRead)
+    let (scroll, first) = try await engine.scrollInFlight(to: 1_500)
     let far = engine.goTo(19_998)
     let second = try await engine.next(.fileRead)
     try await engine.scroll(to: 3_000).value
@@ -419,8 +420,7 @@
 
   @MainActor @Test func aRefusedPageReadOvertakenByAKeyIsAskedAgain() async throws {
     let engine = HeldEngine()
-    let load = engine.scroll(to: 1_500)
-    let first = try await engine.next(.fileRead)
+    let (load, first) = try await engine.scrollInFlight(to: 1_500)
     engine.type()
     first.answer.resume(throwing: ClientFailure.timeout)
     try await engine.answerWrite()
