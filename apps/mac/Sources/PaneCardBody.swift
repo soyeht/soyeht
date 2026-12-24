@@ -12,7 +12,7 @@ struct PaneCardBody: View {
 
   var body: some View {
     if pane.mode == .web {
-      WebPaneSurface(client: client, host: webHost, pane: pane)
+      WebPaneSurface(client: client, host: webHost, pane: pane, isVisible: isVisible)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else if pane.mode == .agent {
       agentBody

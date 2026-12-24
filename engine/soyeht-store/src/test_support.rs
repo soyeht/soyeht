@@ -15,6 +15,7 @@ use std::{
 
 thread_local! {
     static STATEMENTS: Cell<u64> = const { Cell::new(0) };
+    static THREAD_COMMITS: Cell<u64> = const { Cell::new(0) };
     static FLUSHED: RefCell<Option<Vec<PathBuf>>> = const { RefCell::new(None) };
 }
 
@@ -45,12 +46,19 @@ static COMMITS: AtomicU64 = AtomicU64::new(0);
 /// Counts a commit of any connection a store opened, in a transaction or not.
 pub(crate) fn commit_made() {
     COMMITS.fetch_add(1, Ordering::Relaxed);
+    THREAD_COMMITS.with(|count| count.set(count.get() + 1));
 }
 
 /// Commits made by every store of this process since it began, for a test that counts the
 /// durable writes of a code path.
 pub fn commits_made() -> u64 {
     COMMITS.load(Ordering::Relaxed)
+}
+
+/// Commits made on this thread since it began: what `commits_made` counts, without the commits of
+/// the tests that run beside this one.
+pub fn commits_made_here() -> u64 {
+    THREAD_COMMITS.with(Cell::get)
 }
 
 /// Statements started by stores opened on this thread, since the thread began.
@@ -67,6 +75,17 @@ impl DatabaseProbe {
         let connection = Connection::open(directory.join("soyeht.db"))?;
         connection.busy_timeout(Duration::from_secs(5))?;
         Ok(Self { connection })
+    }
+
+    /// How many pages the write-ahead log has.
+    pub fn log_pages(&self) -> Result<i64> {
+        Ok(crate::checkpoint::log_pages(&self.connection)?.0)
+    }
+
+    /// Keeps the log from starting again while this probe lives, so that it only grows.
+    pub fn keep_log(&self) -> Result<()> {
+        let read = "BEGIN; SELECT count(*) FROM events";
+        Ok(self.connection.execute_batch(read)?)
     }
 
     /// Makes the store refuse to write a move, or lets it again.

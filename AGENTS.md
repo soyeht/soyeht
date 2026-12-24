@@ -313,8 +313,11 @@ ADR when you change a boundary.
   (`parse`, `try_from`, `from_utf8`, `parse_from_rfc3339`, ... the `CONVERSIONS` of the script;
   the call does no IO, and `None` says all it can fail with), and a site that carries a
   `// ignored: <reason>` comment at the end of its line or alone on the line(s) directly above
-  it, saying why dropping the error is correct. `uv run python scripts/check_swallowed_errors.py`
-  lists every counted site, and `--exempt` the others with the form that exempts them.
+  it, saying why dropping the error is correct. Test code is not counted: crate
+  `tests/`, inline `#[cfg(test)]` items, modules declared `#[cfg(test)] mod x;` with their
+  submodules, the file names of `IGNORED_FILES`, and Swift `Tests` directories.
+  `uv run python scripts/check_swallowed_errors.py` lists every counted site, and `--exempt` the
+  others with the form that exempts them.
 - The four counts of `central_objects` may not grow: the engine files that hold an inherent
   `impl Core`, including a path-qualified one such as `impl crate::core::Core`, the `pub`,
   `pub(crate)` and `pub(super)` fields of `struct Core`, the shared-client files with an
@@ -393,7 +396,8 @@ non-blank lines of Rust files under a `tests` or `benches` directory, of Rust mo
 `androidTest` source set; of TypeScript `*.test.ts` and `test` directories. Generated files
 never count, and neither do the shared vectors of `contracts/vectors/` (JSON), `scripts/e2e*.py`
 or a test-support module that no `#[cfg(test)] mod x;` declares. (`check_quality.py` and
-`check_swallowed_errors.py` tell test code from production code by their own path lists;
+`check_swallowed_errors.py` find those modules with the same function,
+`hardening_gate.test_module_files`, but keep their own lists of directories and file names;
 sharing one is a follow-up.) More than 400 needs a line in the PR body that says why:
 `Test growth allowance: <N> lines because <reason>`, with N from the net to the net plus
 10% (at least 50) and a reason of at least three words. The pre-merge gate reads it from the
@@ -422,8 +426,9 @@ The tick sleeps until the earliest deadline its subsystems report (`tick_due.rs`
 by an event, so new work in `poll_output` reports when it needs the tick, or starts only from an
 event that raises it (ADR 0147, step 1b); `tests/tick_deadlines.rs` runs the engine with the
 ceiling at a minute to show that none relies on the safety net.
-A walk of a folder or the read of a whole program starts with `disk_walk::refuse_under_lock`, which
-fails on a thread that holds the lock; `disk_walk::Accepted` lists the walks ADR 0079 accepts there.
+The helpers that walk a project folder, hash a program or prepare a harness, listed in ADR 0079
+("Enforcement"), refuse a thread that holds the lock (`disk_walk::refuse_under_lock`); a new helper of
+that kind does too. `disk_walk::Accepted` lists the walks the ADR accepts there.
 `tests/blocking_io_rule.rs` and `tests/core_lock.rs` enforce this; the first counts the callers
 of `pty_request` that have not moved yet, and the count may not grow.
 
