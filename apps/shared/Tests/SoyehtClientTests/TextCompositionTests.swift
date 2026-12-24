@@ -237,24 +237,29 @@
     #expect(pane.engine.isSettled && pane.engine.sent.isEmpty)
   }
 
-  /// Each way a composition ends is told once, and not before.
-  @MainActor @Test(arguments: ["insert", "unmark", "give up"])
-  func theEndOfACompositionIsTold(way: String) {
+  /// Each way a composition ends is told once, and not before. Only the marked text leaves the
+  /// text view, and not the text on either side of it, which no pane draws again here.
+  @MainActor
+  @Test(arguments: [("insert", "a日bc"), ("unmark", "aにほんbc"), ("give up", "abc")])
+  func theEndOfACompositionIsTold(way: String, left: String) {
     let textView = HostFileTextView(usingTextLayoutManager: false)
     textView.string = "abc"
     var composed = 0
     textView.onComposed = { composed += 1 }
+    textView.onCommit = { [weak textView] in #expect(textView?.string == "abc") }
     textView.setSelectedRange(NSRange(location: 1, length: 0))
 
-    textView.compose("´")
+    textView.compose("にほん")
+    #expect(textView.string == "aにほんbc")
     #expect(textView.hasMarkedText())
     #expect(composed == 0)
     switch way {
-    case "insert": textView.insertText("é", replacementRange: atSelection)
+    case "insert": textView.insertText("日", replacementRange: atSelection)
     case "unmark": textView.unmarkText()
     default: textView.compose("")
     }
     #expect(!textView.hasMarkedText())
+    #expect(textView.string == left)
     #expect(composed == 1)
   }
 
