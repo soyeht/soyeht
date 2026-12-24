@@ -76,8 +76,8 @@ use crate::{
 use serde_json::Value;
 use soyeht_acp::Message;
 use soyeht_protocol::{
-    HarnessSetupReason, HarnessSetupState, ProbeCapability, PromptItem, TranscriptMessage,
-    Workspace, event, ndjson::Decoder,
+    HarnessSetupReason, HarnessSetupState, Pane, PaneState, ProbeCapability, PromptItem,
+    TranscriptMessage, Workspace, event, ndjson::Decoder,
 };
 use soyeht_store::{
     agents::{self, AgentModelRefusal, NativeRequest, Outgoing},
@@ -155,6 +155,12 @@ pub struct Changes {
 
 pub fn native_error(error: soyeht_acp::Error) -> errors::Error {
     errors::invalid(error.to_string())
+}
+
+/// The pane runs a turn that waits for nobody.
+fn show_working(pane: &mut Pane) {
+    pane.state = PaneState::Working;
+    pane.phrase = "Agent is working".into();
 }
 
 fn outgoing_messages(
