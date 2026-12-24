@@ -1,5 +1,7 @@
 //! Browser composition owned by the engine.
 
+#[cfg(test)]
+mod agent_program_tests;
 mod commands;
 mod host;
 mod host_state;
@@ -28,9 +30,9 @@ use crate::{
     ports::{PortScanObservation, PortScanPort},
 };
 use serde_json::Value;
-use soyeht_protocol::{LocalServer, ServersLocalListResult, event, method};
+use soyeht_protocol::{LocalServer, PaneState, ServersLocalListResult, event, method};
 use soyeht_web::LocalServerScan;
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 const REFRESH_INTERVAL_MS: i64 = 5_000;
 const SCAN_JOB: &str = "local_servers";
@@ -87,11 +89,16 @@ impl Service {
         Some(self.scan.clone())
     }
 
-    fn finish(&mut self, observation: PortScanObservation) -> Result<Refresh> {
+    fn finish(
+        &mut self,
+        observation: PortScanObservation,
+        agent_programs: &BTreeSet<u32>,
+    ) -> Result<Refresh> {
         let mut servers =
             LocalServerScan::parse_lsof(&observation.listeners, &observation.directories, &[])?
                 .into_servers();
-        servers.retain(|server| server.pid != self.own_pid);
+        servers
+            .retain(|server| server.pid != self.own_pid && !agent_programs.contains(&server.pid));
         let changed = servers != self.servers;
         self.servers.clone_from(&servers);
         Ok(Refresh { servers, changed })
@@ -167,8 +174,29 @@ impl Core {
         .map_err(|_| errors::internal("Local server list serialization failed"))
     }
 
+    /// The processes that are an agent's program now: that of each open agent pane with a
+    /// process that has not ended, and the candidate of each harness switch in flight. A port
+    /// of one serves the harness, so the list of local servers leaves it out (contract 11).
+    /// Only that process: a port a child of it holds is listed, as a server the agent starts
+    /// for the person must be.
+    pub(crate) fn agent_program_pids(&self) -> BTreeSet<u32> {
+        self.agents
+            .iter()
+            .filter_map(|(id, _)| self.panes.get(id))
+            // A pid kept from a process that is gone may be another program's by now.
+            .filter(|pane| {
+                !pane.stored.closed
+                    && pane.stored.instance_id.is_some()
+                    && pane.stored.pane.state != PaneState::Dead
+            })
+            .filter_map(|pane| pane.stored.pane.pid)
+            .chain(self.agents.candidate_pids())
+            .collect()
+    }
+
     fn record_local_servers(&mut self, observation: PortScanObservation) -> Result<()> {
-        let refresh = self.web.finish(observation)?;
+        let agent_programs = self.agent_program_pids();
+        let refresh = self.web.finish(observation, &agent_programs)?;
         if refresh.changed {
             self.transient_event(
                 event::SERVERS_LOCAL_CHANGED,
@@ -226,9 +254,11 @@ mod tests {
             calls: 0,
         }));
         let mut refresh_if_due = |now_ms| {
-            service
-                .claim_refresh(now_ms)
-                .map(|scanner| service.finish(scan(&scanner).unwrap()).unwrap())
+            service.claim_refresh(now_ms).map(|scanner| {
+                service
+                    .finish(scan(&scanner).unwrap(), &BTreeSet::new())
+                    .unwrap()
+            })
         };
         let first = refresh_if_due(100).unwrap();
         assert!(first.changed);
@@ -258,7 +288,9 @@ mod tests {
             calls: 0,
         }));
         let scanner = service.claim_refresh(100).unwrap();
-        let refresh = service.finish(scan(&scanner).unwrap()).unwrap();
+        let refresh = service
+            .finish(scan(&scanner).unwrap(), &BTreeSet::new())
+            .unwrap();
         let ports: Vec<u32> = refresh.servers.iter().map(|server| server.port).collect();
         assert_eq!(ports, [3000]);
     }
