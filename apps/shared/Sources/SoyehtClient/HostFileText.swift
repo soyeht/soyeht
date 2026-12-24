@@ -15,15 +15,8 @@ enum HostPathText {
   /// or a paste does and typing does not.
   static func files(added new: String, to old: String, from files: () -> [URL]) -> [URL] {
     let (before, after) = (Array(old), Array(new))
-    var head = 0
-    while head < min(before.count, after.count), before[head] == after[head] { head += 1 }
-    var tail = 0
-    while tail < min(before.count, after.count) - head,
-      before[before.count - 1 - tail] == after[after.count - 1 - tail]
-    {
-      tail += 1
-    }
-    let put = after[head..<(after.count - tail)]
+    let same = TextDifference.ends(before, after)
+    let put = after[same.head..<(after.count - same.tail)]
     guard put.count > 1, put.contains("/") else { return [] }
     func count(_ path: String, in text: String) -> Int {
       text.components(separatedBy: path).count

@@ -23,13 +23,16 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
 
   func updateUIView(_ textView: UITextView, context: Context) {
     context.coordinator.parent = self
-    context.coordinator.update(textView)
+    context.coordinator.redraw()
   }
 
-  @MainActor final class Coordinator: NSObject, UITextViewDelegate {
+  @MainActor final class Coordinator: NSObject, UITextViewDelegate, WritingTextCoordinator {
     var parent: PhoneWritingTextEditor
-    private let caret = EditorCaretKeeper()
-    private var text = WritingViewportText()
+    var client: EngineClient { parent.client }
+    var file: EditorFileView { parent.view }
+    let textView = PhoneWritingTextView()
+    let caret = EditorCaretKeeper()
+    var text = WritingViewportText()
     private var rendering = false
     private var renderedFont: WritingFont?
     private var renderedTheme: TerminalColorTheme?
@@ -39,20 +42,8 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
     }
 
     func makeTextView() -> UITextView {
-      let textView = PhoneWritingTextView()
       textView.delegate = self
-      textView.onEndCommand = { [weak self] in
-        guard let self else { return false }
-        return parent.client.does($0, in: parent.view.file.fileId)
-      }
-      textView.onCopy = { [weak self, weak textView] in
-        guard let self, let textView else { return }
-        parent.client.didCopy(textView.selectedRange, of: text, in: parent.view.file.fileId)
-      }
-      textView.onDelete = { [weak self, weak textView] in
-        guard let self, let textView else { return false }
-        return keeps("", in: textView)
-      }
+      listen()
       textView.isEditable = true
       textView.isSelectable = true
       textView.isScrollEnabled = true
@@ -67,27 +58,21 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       return textView
     }
 
-    func update(_ textView: UITextView) {
-      guard parent.view.viewport != nil else { return }
-      if textView.isEditable != parent.view.takesEdits {
-        textView.isEditable = parent.view.takesEdits
-      }
+    func redraw() {
+      guard let (_, taken, landing) = takePage() else { return }
       let theme = SoyehtThemeStore.shared.activeTheme
-      let taken = text.take(
-        parent.view, selection: textView.selectedRange,
-        target: parent.client.editorNavigationTarget, caret: caret, in: parent.client)
       // This pane does not page as it is scrolled, so it shows the page of the caret.
       if taken != nil { caret.bringBack() }
       let needsStyle = renderedFont != parent.document.font || renderedTheme != theme
       guard taken != nil || needsStyle else { return }
-      render(in: textView, selection: taken ?? textView.selectedRange)
+      render(selection: taken ?? textView.selectedRange)
       textView.accessibilityLabel = "\(parent.accessibilityName), text document"
       renderedFont = parent.document.font
       renderedTheme = theme
-      if text.landing() { textView.showLanding() }
+      if landing != nil { textView.showLanding() }
     }
 
-    private func render(in textView: UITextView, selection: NSRange) {
+    private func render(selection: NSRange) {
       rendering = true
       textView.attributedText = NSAttributedString(string: text.source, attributes: attributes())
       textView.selectedRange = text.clamped(selection)
@@ -95,24 +80,13 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       rendering = false
     }
 
-    /// Keeps a key while the caret is not on screen. Then the text view does not take it: it is
-    /// put into the text here once the caret's page came. Nothing in `replacement` is Backspace.
-    private func keeps(_ replacement: String, in textView: UITextView) -> Bool {
-      parent.client.keeps(
-        { [weak self, weak textView] in
-          if let self, let textView { type(replacement, in: textView) }
-        }, for: caret)
-    }
-
-    private func type(_ replacement: String, in textView: UITextView) {
-      let selection = textView.selectedRange
-      let range = replacement.isEmpty ? text.deletion(at: selection) : selection
-      guard let range, !keeps(replacement, in: textView),
-        let change = parent.client.type(
-          replacement, over: range, in: &text, caret: caret, of: parent.view.file.fileId)
-      else { return }
-      parent.onEditingActivity()
-      render(in: textView, selection: NSRange(location: change.cursor, length: 0))
+    func edit(_ range: NSRange, _ replacement: String) {
+      let change = type(replacement, over: range)
+      if change != nil { parent.onEditingActivity() }
+      // The text view has what it changed itself, and a refused change goes off the screen again.
+      guard !showsDocument else { return }
+      let cursor = change.map { NSRange(location: $0.cursor, length: 0) }
+      render(selection: cursor ?? textView.selectedRange)
       textView.scrollRangeToVisible(textView.selectedRange)
     }
 
@@ -120,17 +94,15 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       _ textView: UITextView, shouldChangeTextIn range: NSRange,
       replacementText: String
     ) -> Bool {
-      if range == textView.selectedRange, keeps(replacementText, in: textView) { return false }
-      let fileId = parent.view.file.fileId
-      guard
-        parent.client.type(replacementText, over: range, in: &text, caret: caret, of: fileId) != nil
-      else { return false }
-      parent.onEditingActivity()
-      return true
+      mayChange(range, replacementText)
+    }
+
+    func textViewDidChange(_ textView: UITextView) {
+      if !rendering { sendChange() }
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
-      if !rendering { text.place(caret, at: textView.selectedRange) }
+      if !rendering { placeCaret() }
       parent.onSelectionActivity(textView.selectedRange.length > 0)
     }
 
@@ -212,9 +184,39 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
   var onEndCommand: ((WritingEndCommand) -> Bool)?
   /// Runs after the selection was copied.
   var onCopy: (() -> Void)?
+  /// Runs before text is composed (a dead key, an input method). False: it is not.
+  var onCompose: (() -> Bool)?
+  /// Runs when the composition is over, unless its text was inserted, which the delegate hears.
+  var onComposed: (() -> Void)?
   /// Keeps a Backspace while the caret is not on screen, and says whether it did: at the start of
   /// the text, where the text view then has its own, UIKit tells the delegate of none.
   var onDelete: (() -> Bool)?
+  private(set) var isMarking = false
+  private var isInserting = false
+
+  override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+    if markedTextRange == nil, markedText?.isEmpty == false, onCompose?() == false { return }
+    ending {
+      isMarking = true
+      defer { isMarking = false }
+      super.setMarkedText(markedText, selectedRange: selectedRange)
+    }
+  }
+
+  override func unmarkText() { ending { super.unmarkText() } }
+
+  override func insertText(_ text: String) {
+    let wasInserting = isInserting
+    isInserting = true
+    defer { isInserting = wasInserting }
+    super.insertText(text)
+  }
+
+  private func ending(_ change: () -> Void) {
+    let composed = markedTextRange != nil
+    change()
+    if composed, markedTextRange == nil, !isInserting { onComposed?() }
+  }
 
   override func deleteBackward() {
     if onDelete?() != true { super.deleteBackward() }
@@ -247,6 +249,41 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       !command.extendsSelection ? end : command.end == .start ? selected.end : selected.start
     selectedTextRange = textRange(from: kept, to: end)
     scrollRangeToVisible(selectedRange)
+  }
+}
+
+extension PhoneWritingTextView: WritingTextView {
+  var shownText: String { text }
+  var shownSelection: NSRange {
+    get { selectedRange }
+    set { selectedRange = newValue }
+  }
+  var hasComposition: Bool { isMarking || markedTextRange != nil }
+
+  func takeEdits(as file: EditorFileView) {
+    if isEditable != file.takesEdits { isEditable = file.takesEdits }
+  }
+}
+
+extension WritingTextCoordinator where TextView == PhoneWritingTextView {
+  /// The phone's panes paint their text view with its text.
+  func takePalette() {}
+
+  /// Hears from the text view what its delegate is not told.
+  func listen() {
+    // A prediction is drawn as composed text, and is not the person's.
+    textView.inlinePredictionType = .no
+    textView.onEndCommand = { [weak self] in
+      guard let self else { return false }
+      return client.does($0, in: fileId)
+    }
+    textView.onCopy = { [weak self] in self?.copied() }
+    textView.onDelete = { [weak self] in self?.keeps("") ?? false }
+    textView.onCompose = { [weak self] in self?.mayCompose() ?? true }
+    textView.onComposed = { [weak self] in
+      self?.sendChange()
+      Task { self?.redraw() }
+    }
   }
 }
 

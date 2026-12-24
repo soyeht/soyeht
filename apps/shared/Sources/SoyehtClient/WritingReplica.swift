@@ -417,7 +417,7 @@ extension EngineClient {
   /// a key would go to a place that is off by that edit. False too for an edit of all the text
   /// while the document has more, and at the start of the text while the caret is not on screen:
   /// the text view only draws its own there, and what goes elsewhere (a drop) has its place.
-  private func mayType(
+  func mayType(
     in text: WritingViewportText, over range: NSRange, caret: EditorCaretKeeper,
     of fileId: String
   ) -> Bool {

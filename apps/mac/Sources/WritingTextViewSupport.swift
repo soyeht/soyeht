@@ -103,7 +103,7 @@ extension NSTextView {
   }
 }
 
-extension WritingTextCoordinator {
+extension WritingTextCoordinator where TextView: HostFileTextView {
   func takePalette() { textView.applyWritingPalette() }
 }
 

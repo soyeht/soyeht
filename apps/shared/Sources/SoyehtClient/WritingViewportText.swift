@@ -89,6 +89,28 @@ public struct WritingViewportText: Sendable {
     )
   }
 
+  /// Whether `shown` is this text as it is stored: an accent of its own is not one on a letter.
+  func isExactly(_ shown: String) -> Bool { (source as NSString).isEqual(to: shown) }
+
+  /// The edit that makes this text `shown`, which a text view has with its caret at `caret`. Nil
+  /// when `shown` is this text.
+  func change(to shown: String, caret: Int) -> (range: NSRange, text: String)? {
+    guard !isExactly(shown) else { return nil }
+    let (old, new) = (Array(source.utf16), Array(shown.utf16))
+    var (head, tail) = TextDifference.ends(old, new)
+    // Of equal letters the new one is that before the caret.
+    while tail > 0, new.count - tail < caret, old[head] == new[head] {
+      (head, tail) = (head + 1, tail - 1)
+    }
+    // A character of two units is not cut in two.
+    if head > 0, UTF16.isLeadSurrogate(old[head - 1]) { head -= 1 }
+    if tail > 0, UTF16.isTrailSurrogate(old[old.count - tail]) { tail -= 1 }
+    return (
+      NSRange(location: head, length: old.count - tail - head),
+      String(decoding: new[head..<(new.count - tail)], as: UTF16.self)
+    )
+  }
+
   /// What Backspace takes away at `selection`, or nil at the start of the text.
   public func deletion(at selection: NSRange) -> NSRange? {
     guard selection.length == 0 else { return selection }
