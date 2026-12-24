@@ -166,6 +166,9 @@ device that revokes itself is still sent one frame, the answer to that call, and
 closes. Only the frame being written at that moment, and what the system's own buffers already held,
 can arrive before the answer. The answer has 5 seconds from the revocation to be written, and the
 close at most 2 more: a device that does not read loses the connection without it.
+Called again for a device that is already revoked it answers the same and changes nothing: no second
+`device.revoked` event, and the 24 hours its node is refused (below) still run from the first
+revocation. Another device of the same node has its own time.
 **The person's code (ADR 0164).** On a system that cannot attest the app, the engine asks for
 an action no program of the same user can fake. The rule is chosen by platform alone, never by a
 failed attestation: `SignedApp` on macOS (everything in this section as written), `PersonsCode`
@@ -269,6 +272,19 @@ the device name's length). The Mac writes neither, and a device with none is not
   reviewer's), so the list cannot miss one; a pane the person or an agent made, or that the engine
   opened on its own for a queued task, is nobody's, and so is one made before this was recorded.
 
+`soyeht device revoke ID [--close-panes]` is the same at a terminal, for a machine with no window
+(contract 22, section 3). It asks nothing, so a script can run it. It calls `device.revoke`, then
+`device.panes.list`, and answers `device` (the device revoked; only its id if it was revoked before)
+and `openPanes`, which keep running; with `--close-panes` it closes them with `pane.close` and answers
+`closedPanes` too. An unknown id is an error that changes nothing. A pane that could not be closed, or
+a list that could not be read, is said in `incomplete` with a failing exit status: the device is revoked
+by then, and a second run finishes the rest: it lists the panes still open and, with `--close-panes`,
+closes them. Two edges. A request the engine had already begun before the revocation and finishes later
+(a task review that was reading the repository) may open its pane after the list was read, and a second
+run has it. A command run inside one of the panes it closes ends with that pane. It has no power of its
+own: who may revoke is the engine's rule (§2.2), and where only the signed app may (a Mac) it prints
+the engine's refusal and changes nothing.
+
 **The desktop client's pairing view (ADR 0164, slice 5).** The Windows and Linux app draws the place
 "iPhone or iPad" of the rail: the paired devices, each with Revoke (after "Revoke this device's
 access?"), the requests that wait while the sheet is closed with Deny, and the button "Pair a phone",
@@ -297,8 +313,9 @@ refusal under them, in place of a code. `contracts/vectors/pairing-approval.json
 Only the signed Soyeht app opens the window, decides a request or revokes a device, on every
 system where the engine attests it (ADR 0162, 0163): a shell, the command line, a script or a terminal a paired device opened on
 the local endpoint gets `forbidden_role` and no window opens, so it cannot put an approval prompt
-with a name of its own in front of the person. Neither the command line nor the MCP program has a
-command for any of the three. Where the engine cannot tell the app from another program and has no other rule, which today
+with a name of its own in front of the person. The MCP program has no
+command for any of the three, and the command line has one only to revoke (`soyeht device revoke`,
+above), which gets that refusal there. Where the engine cannot tell the app from another program and has no other rule, which today
 is Windows, no connection counts as the app, so a pairing is started or approved and a
 device revoked nowhere on that system until its app can prove itself (ADR 0162, which holds the open
 question). A paired device may revoke only itself (ADR 0128). Attestation does not stop a program of
