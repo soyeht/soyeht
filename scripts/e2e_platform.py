@@ -69,9 +69,12 @@ def user_cache_directory():
 
 def living_members(group):
     """The processes of `group` that are not dead, as `pid (program)`. One that is dead and whose
-    parent has not collected it is still listed by the system, in state Z."""
-    listing = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,stat=,comm="], capture_output=True,
-                             text=True, check=True, timeout=PS_SECONDS).stdout
+    parent has not collected it is still listed by the system, in state Z. `ucomm` is the program's
+    short name on every system: `comm` is its whole path on macOS, which has no place in a log."""
+    listing = subprocess.run(
+        ["ps", "-A", "-o", "pid=", "-o", "pgid=", "-o", "stat=", "-o", "ucomm="],
+        capture_output=True, text=True, errors="replace", check=True, timeout=PS_SECONDS,
+        env={**os.environ, "LC_ALL": "C"}).stdout
     members = (line.split(None, 3) for line in listing.splitlines())
     return [f"{pid} ({' '.join(program)})" for pid, its_group, state, *program in members
             if int(its_group) == group and not state.startswith("Z")]
@@ -80,16 +83,22 @@ def living_members(group):
 def signal_group(group, number):
     """Signal the process group a child of ours leads, by its id. One with nobody left to signal is
     done, and that has two answers: there is no such group, or, on macOS, `EPERM` for a group whose
-    every process is dead and not collected yet. `EPERM` can also be the truth, so the group is
-    looked at: a living process is an error that names it, and without the look the refusal stands."""
+    every process is dead and not collected yet. `EPERM` can also be the truth, as it always is on
+    the other systems, so on macOS the group is looked at: a living process is an error that names
+    it, and without the look the refusal stands."""
+    if group <= 1 or group == os.getpgrp():
+        # 0 is the caller's own group, and on Linux 1 is every process it may signal.
+        raise ValueError(f"{group} is not the group of a child")
     try:
         os.killpg(group, number)
     except ProcessLookupError:
         pass  # the group is gone already
     except PermissionError as refused:
+        if not MACOS:
+            raise
         try:
             living = living_members(group)
-        except (OSError, subprocess.SubprocessError) as unseen:
+        except (OSError, ValueError, subprocess.SubprocessError) as unseen:
             raise refused from unseen
         if living:
             raise PermissionError(errno.EPERM, f"process group {group} cannot be signalled and "
