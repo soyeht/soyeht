@@ -78,7 +78,8 @@ up off the lock too, since its disk can be a slow one.
   before a byte is written. A job then writes and flushes every file, and only
   its last step, under the lock, checks the message again and queues it. The job
   belongs to the engine and not to the connection: a phone that goes away
-  meanwhile has sent its message, and then nothing limits how long the files take.
+  meanwhile has sent its message. Once the engine has seen that it is gone, which is
+  when it next has something to tell it, nothing limits how long the files take.
   The requests behind it on the connection wait, so two messages keep their order.
   A message without files from another connection, or one sent after a reconnect,
   can be queued before it.

@@ -407,6 +407,7 @@ fn the_files_of_a_message_go_when_its_pane_closes_before_it_is_queued() {
 fn a_message_whose_client_went_away_is_sent_once_its_file_is_written() {
     let rig = Rig::new();
     let (mut client, pane) = rig.agent();
+    client.call("events.subscribe", json!({"since":"0"}));
     let mut other = rig.client();
     let gate = Gate::close(&rig, "pane.prompt");
     client.send(
@@ -425,7 +426,13 @@ fn a_message_whose_client_went_away_is_sent_once_its_file_is_written() {
     };
     let before = closed();
     drop(client);
+    // It learns that when it has something to tell the phone: here, that the person writes a draft.
+    let mut told = 0;
     wait_until("the engine sees that the phone is gone", || {
+        told += 1;
+        let draft = json!({"paneId":pane,"active":told % 2 == 1,
+            "idempotencyKey":format!("draft-{told}")});
+        other.call("pane.draft", draft);
         closed() > before
     });
     drop(gate);
