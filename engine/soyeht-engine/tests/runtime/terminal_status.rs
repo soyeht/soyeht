@@ -90,7 +90,7 @@ fn a_harness_that_asks_first_is_answered_and_gets_nothing_else() {
         rest.display()
     ));
     let shown = scene.wait_shown("idle", "osc");
-    assert_eq!(shown["terminalHarness"]["name"], "Claude Code");
+    assert_eq!(shown["terminalHarness"]["name"], "Claude");
     scene.type_line("typedq");
     scene.wait_shown("working", "osc");
     assert_eq!(fs::read_to_string(&rest).unwrap(), "typed");
