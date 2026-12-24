@@ -156,7 +156,7 @@ fn a_give_back_the_store_refuses_is_tried_again_later_and_less_often() {
     let store = DatabaseProbe::open(&directory).unwrap();
     store.refuse_move_writes(true).unwrap();
     let start = core.now_ms();
-    let mut look = |core: &mut Core, after_ms: i64| {
+    let look = |core: &mut Core, after_ms: i64| {
         core.clock = Arc::new(FixedClock(start + after_ms));
         crate::moves::advance(core).unwrap();
         core.move_progress().give_back.attempts()
