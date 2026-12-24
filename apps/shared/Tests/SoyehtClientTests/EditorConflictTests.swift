@@ -114,6 +114,13 @@ private func conflict(draftRevision: String = "2", diskRevision: String) throws 
   client.editorFiles["file-1"]?.file.conflicted == true
 }
 
+/// No question is left, and the page on screen is the disk text.
+@MainActor private func expectDiskTextShown(_ client: EngineClient, of engine: ConflictEngine) {
+  #expect(!asks(client))
+  #expect(client.editorFiles["file-1"]?.conflict == nil)
+  #expect(client.editorFiles["file-1"]?.viewport?.lines.first?.text == engine.diskText)
+}
+
 @MainActor @Test func keepingTheDraftIsASaveThatNamesIt() async throws {
   let engine = ConflictEngine()
   let client = try client(of: engine)
@@ -203,9 +210,7 @@ func aRefusedChoiceReadsTheFileAgainAndKeepsTheQuestionOpen(changed: String) asy
 
   #expect(engine.methods == [.fileSave, .fileRead])
   #expect(try #require(engine.requests.first).params["keep"].string == "disk")
-  #expect(!asks(client))
-  #expect(client.editorFiles["file-1"]?.conflict == nil)
-  #expect(client.editorFiles["file-1"]?.viewport?.lines.first?.text == engine.diskText)
+  expectDiskTextShown(client, of: engine)
 }
 
 /// The other device chose first, or the same choice is sent again after a lost answer: what
@@ -221,9 +226,7 @@ func aRefusedChoiceReadsTheFileAgainAndKeepsTheQuestionOpen(changed: String) asy
     try await client.resolveEditorConflict(keeping: keep, of: shown)
 
     #expect(engine.methods == [.fileSave, .fileRead])
-    #expect(!asks(client))
-    #expect(client.editorFiles["file-1"]?.conflict == nil)
-    #expect(client.editorFiles["file-1"]?.viewport?.lines.first?.text == engine.diskText)
+    expectDiskTextShown(client, of: engine)
   }
 }
 
@@ -274,8 +277,8 @@ func aRefusedChoiceReadsTheFileAgainAndKeepsTheQuestionOpen(changed: String) asy
 
   try await client.resolveEditorConflict(keeping: .disk, of: engine.file)
 
+  expectDiskTextShown(client, of: engine)
   #expect(client.editorFiles["file-1"]?.viewport?.fromLine == 0)
-  #expect(client.editorFiles["file-1"]?.viewport?.lines.first?.text == engine.diskText)
 }
 
 @MainActor @Test func theDraftKeptOnAnotherDeviceEndsTheQuestionHere() async throws {
@@ -374,10 +377,8 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
 
   await client.loadEditorPane("editor-pane")
 
-  #expect(!asks(client))
-  #expect(client.editorFiles["file-1"]?.conflict == nil)
+  expectDiskTextShown(client, of: engine)
   #expect(client.editorFiles["file-1"]?.viewport?.fromLine == 0)
-  #expect(client.editorFiles["file-1"]?.viewport?.lines.first?.text == engine.diskText)
 }
 
 @MainActor @Test func theDiskTextKeptOnAnotherDeviceEndsTheQuestionHere() async throws {
@@ -396,9 +397,7 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
   await client.editorRefreshTasks["file-1"]?.value
 
   #expect(engine.methods == [.fileRead])
-  #expect(!asks(client))
-  #expect(client.editorFiles["file-1"]?.conflict == nil)
-  #expect(client.editorFiles["file-1"]?.viewport?.lines.first?.text == engine.diskText)
+  expectDiskTextShown(client, of: engine)
 }
 
 @MainActor private func type(_ text: String, into client: EngineClient) async {

@@ -156,34 +156,16 @@
     #expect(client.editorNavigationTarget?.position.column == 4)
     _ = try await client.writeEditorFile(
       fileId: opened.file.fileId, baseRevision: opened.file.revision,
-      edits: [
-        TextEdit(
-          range: TextRange(
-            start: TextPosition(line: 0, column: 12),
-            end: TextPosition(line: 0, column: 13)),
-          text: "2")
-      ])
+      edits: lastDigit("2"))
     let edited = try await client.readEditorFile(
       fileId: opened.file.fileId, fromLine: 0, lineCount: 1)
     #expect(edited.lines.first?.text == "let value = 2")
     client.enqueueEditorEdits(
       fileId: opened.file.fileId,
-      edits: [
-        TextEdit(
-          range: TextRange(
-            start: TextPosition(line: 0, column: 12),
-            end: TextPosition(line: 0, column: 13)),
-          text: "3")
-      ])
+      edits: lastDigit("3"))
     client.enqueueEditorEdits(
       fileId: opened.file.fileId,
-      edits: [
-        TextEdit(
-          range: TextRange(
-            start: TextPosition(line: 0, column: 12),
-            end: TextPosition(line: 0, column: 13)),
-          text: "4")
-      ])
+      edits: lastDigit("4"))
     try await until { client.editorFiles[opened.file.fileId]?.file.revision == "4" }
     let queued = try await client.readEditorFile(
       fileId: opened.file.fileId, fromLine: 0, lineCount: 1)
@@ -206,13 +188,7 @@
     _ = try await client.writeEditorFile(
       fileId: opened.file.fileId,
       baseRevision: try #require(client.editorFiles[opened.file.fileId]?.file.revision),
-      edits: [
-        TextEdit(
-          range: TextRange(
-            start: TextPosition(line: 0, column: 12),
-            end: TextPosition(line: 0, column: 13)),
-          text: "5")
-      ])
+      edits: lastDigit("5"))
     try await until { client.editorFiles[opened.file.fileId]?.file.dirty == false }
     _ = try await client.revertEditorFile(
       opened.file.fileId, versionId: savedFour.versionId,
@@ -223,13 +199,7 @@
     _ = try await client.writeEditorFile(
       fileId: opened.file.fileId,
       baseRevision: try #require(client.editorFiles[opened.file.fileId]?.file.revision),
-      edits: [
-        TextEdit(
-          range: TextRange(
-            start: TextPosition(line: 0, column: 12),
-            end: TextPosition(line: 0, column: 13)),
-          text: "6")
-      ])
+      edits: lastDigit("6"))
     try "let value = 7\n".write(to: source, atomically: true, encoding: .utf8)
     try await until { client.editorFiles[opened.file.fileId]?.file.conflicted == true }
     let draft = try await client.previewEditorFile(fileId: opened.file.fileId, source: .draft)
@@ -253,13 +223,7 @@
     _ = try await client.writeEditorFile(
       fileId: fileId,
       baseRevision: try #require(client.editorFiles[fileId]?.file.revision),
-      edits: [
-        TextEdit(
-          range: TextRange(
-            start: TextPosition(line: 0, column: 12),
-            end: TextPosition(line: 0, column: 13)),
-          text: "8")
-      ])
+      edits: lastDigit("8"))
     try "let value = 9\n".write(to: source, atomically: true, encoding: .utf8)
     try await until { client.editorFiles[fileId]?.file.conflicted == true }
     let shown = try await client.previewEditorFile(fileId: fileId, source: .disk)
@@ -277,6 +241,13 @@
     #expect(client.editorFiles[fileId]?.file.conflicted == false)
     #expect(client.editorFiles[fileId]?.viewport?.lines.first?.text == "let value = 0")
     #expect(try String(contentsOf: source, encoding: .utf8) == "let value = 0\n")
+  }
+
+  /// The edit that changes the number the one line of the fixture ends with.
+  private func lastDigit(_ digit: String) -> [TextEdit] {
+    let start = TextPosition(line: 0, column: 12)
+    let end = TextPosition(line: 0, column: 13)
+    return [TextEdit(range: TextRange(start: start, end: end), text: digit)]
   }
 
   /// Find runs in the engine over the whole file and selects the match;
