@@ -584,6 +584,11 @@ pub fn run(
         );
     }
     echo_prompt(&runtime, &session, &text, "early");
+    // An agent that is slow to say anything: its first output waits while this file is there.
+    let held = runtime.settings.directory.join("first-output.hold");
+    while held.exists() && !cancelled.load(Ordering::SeqCst) {
+        thread::sleep(Duration::from_millis(10));
+    }
     if text != "silent-no-output" {
         runtime.update(&session,json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Checking the test request."}}));
     }

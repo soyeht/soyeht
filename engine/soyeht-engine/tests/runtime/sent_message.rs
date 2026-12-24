@@ -91,6 +91,8 @@ fn follow_a_message(attachments: &Value, configuration_pending: bool) {
     for echo in ["early", "late", "never"] {
         let mut held = Held::new(echo);
         let pane = held.pane.clone();
+        let silence = held.rig.path.join("native/first-output.hold");
+        fs::write(&silence, b"").unwrap();
         let changing = configuration_pending.then(|| {
             let id = held.client.send(
                 "pane.config.set",
@@ -111,8 +113,15 @@ fn follow_a_message(attachments: &Value, configuration_pending: bool) {
             assert!(answer["error"].is_null(), "{answer}");
         }
 
+        // The agent has said nothing yet: the row and the update that names the prompt are there.
         held.started(&prompt);
-        let message = said(&transcript_items(&mut held.client, &pane));
+        let silent = transcript_items(&mut held.client, &pane);
+        assert!(
+            silent.iter().all(|item| item["role"] != "assistant"),
+            "echo {echo}: {silent:?}"
+        );
+        assert_eq!(held.client.pane(&pane)["state"], "working");
+        let message = said(&silent);
         assert_eq!(message.len(), 1, "echo {echo}: {message:?}");
         assert_eq!(message[0]["text"], HELD_TURN);
         assert_eq!(message[0]["promptId"], prompt);
@@ -120,6 +129,7 @@ fn follow_a_message(attachments: &Value, configuration_pending: bool) {
         assert_eq!(files, attachments.as_array().unwrap().len());
         assert!(held.waiting().is_empty());
 
+        fs::remove_file(&silence).unwrap();
         wait_until("the agent thinks", || {
             transcript_items(&mut held.client, &pane)
                 .iter()
