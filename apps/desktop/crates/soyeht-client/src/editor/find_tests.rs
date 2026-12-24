@@ -158,7 +158,11 @@ fn a_search_on_its_way_when_the_person_types_counts_and_leaves_the_caret() {
     let first = search(&mut state, "two", true);
     type_text(&mut state, "x");
     let typed_at = caret(&state);
+    // About the text before the edit: neither its count nor its refusal is taken.
     found(&mut state, &first, 0, 4);
+    assert_eq!(bar(&state), (None, None));
+    fails(&mut state, &first, &refused(ErrorKind::StaleVersion));
+    assert_eq!(bar(&state), (None, None));
     assert_eq!(caret(&state), typed_at);
     let again = taken(&mut state, 2);
     found(&mut state, &again, 0, 5);
