@@ -11,6 +11,8 @@ import os
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import check_editor_performance
@@ -45,11 +47,11 @@ def scratch_root() -> Path:
     return Path(os.environ.get(SCRATCH_ROOT_ENV) or tempfile.gettempdir())
 
 
-def remove_stale_worktrees(root: Path, keep: Path | None = None) -> None:
-    """Leftovers of a run that was killed; the lock says no other run is alive. The persistent
-    worktree (`keep`) is not one, wherever it is."""
+def remove_stale_worktrees(root: Path, keep: Path | None = None, prefix: str = WORKTREE_PREFIX) -> None:
+    """Leftovers of a run that was killed; the lock says no other run is alive, of the kind that names its
+    worktrees `prefix`. The persistent worktree (`keep`) is not one, wherever it is."""
     git(root, "worktree", "prune", check=False)
-    for stale in scratch_root().glob(f"{WORKTREE_PREFIX}*"):
+    for stale in scratch_root().glob(f"{prefix}*"):
         if keep and (stale.resolve() == keep or stale.resolve() in keep.parents):
             continue
         shutil.rmtree(stale, ignore_errors=True)
@@ -126,3 +128,23 @@ def prepare_persistent_worktree(root: Path, worktree: Path, sha: str) -> None:
             create_persistent_worktree(root, worktree, sha)
     except (RuntimeError, OSError) as error:
         raise InfrastructureError(f"cannot prepare the worktree {worktree}: {error}") from None
+
+
+@contextmanager
+def checked_out(root: Path, sha: str, persistent: Path | None, keep: bool,
+                prefix: str = WORKTREE_PREFIX) -> Iterator[tuple[Path, Path]]:
+    """The commit in a worktree (`persistent`, or a temporary one) and a scratch directory of the run. Both
+    temporary ones go at the end, unless `keep`."""
+    scratch = Path(tempfile.mkdtemp(prefix=prefix, dir=scratch_root()))
+    worktree = persistent or scratch / "tree"
+    try:
+        if persistent:
+            prepare_persistent_worktree(root, worktree, sha)
+        else:
+            git(root, "worktree", "add", "--detach", str(worktree), sha)
+        yield worktree, scratch
+    finally:
+        if not persistent and not keep:
+            git(root, "worktree", "remove", "--force", str(worktree), check=False)
+        if not keep:
+            shutil.rmtree(scratch, ignore_errors=True)

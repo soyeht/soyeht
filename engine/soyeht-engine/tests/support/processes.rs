@@ -119,3 +119,14 @@ pub fn cpu_seconds(pid: u32) -> f64 {
     });
     days.parse::<f64>().unwrap() * 86_400.0 + seconds
 }
+
+/// Keeps the developer's git configuration from `command`: the engine under test and a test's own
+/// git must not depend on what it names (`git lfs install` makes a filter of a program required,
+/// say). Git for Windows keeps the settings of its own installation in the system file
+/// (`core.autocrlf`), so only there that file stays.
+pub fn without_developer_git_config(command: &mut std::process::Command) {
+    command.env("GIT_CONFIG_GLOBAL", "/dev/null");
+    if cfg!(not(windows)) {
+        command.env("GIT_CONFIG_SYSTEM", "/dev/null");
+    }
+}
