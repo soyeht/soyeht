@@ -45,9 +45,9 @@ pub trait Hooks: Send + Sync {
         None
     }
 
-    /// Runs where a request does its disk work, just before it: on a thread that does not hold the
-    /// Core lock (ADR 0079). `method` is the request's. A test holds one request there and sees
-    /// that the others, and terminal output, go on.
+    /// Runs where a request does its disk work, or counts a whole document, just before it: on a
+    /// thread that does not hold the Core lock (ADR 0079). `method` is the request's. A test holds
+    /// one request there and sees that the others, and terminal output, go on.
     fn before_disk_work(&self, _method: &str) {}
 
     /// The file that says an administrator manages the servers of Claude Code (ADR 0165), in place
