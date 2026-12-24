@@ -46,6 +46,10 @@ public enum WindowCommand: Equatable, Sendable {
   func fieldComing()
   /// The window asked for a sheet, or no longer does: no key reaches it until the sheet is attached.
   func sheetAsked()
+  /// The pane with the keyboard is closing: a key is not for it any more, and for nobody else.
+  func paneCloses()
+  /// The engine refused to close it. It has the keyboard back while it is the one the person sees.
+  func paneStays(selected: Bool)
   /// What drew it is out of the window, a moment later.
   func overlayLeft(_ overlay: WindowOverlay)
   /// The menu of a pane is gone. The form of a new one has the keys again, unless a pane has them.

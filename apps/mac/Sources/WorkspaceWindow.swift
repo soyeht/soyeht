@@ -298,7 +298,10 @@ struct WorkspaceWindow: View {
     }
   }
   private func closePane(_ paneId: String) {
-    Task { @MainActor in await client.closePaneSavingEdits(paneId) }
+    menu.paneCloses(paneId)
+    Task { @MainActor in
+      if await !client.closePaneSavingEdits(paneId) { menu.paneStays(paneId) }
+    }
   }
   /// The close of a workspace that waits for its answer. A workspace with no pane has nothing to
   /// lose and closes at once (`PaneClosePolicy`, shared with the iPhone).
@@ -319,6 +322,7 @@ struct WorkspaceWindow: View {
     let replacement = WorkspaceTabStripPolicy.selectionAfterClosing(
       workspaceId: workspaceId, orderedWorkspaceIds: order)
     if wasSelected {
+      if let paneId = client.selectedPaneId { menu.paneCloses(paneId) }
       if let replacement {
         selectWorkspace(replacement)
       } else {

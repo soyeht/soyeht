@@ -158,13 +158,18 @@ extension EngineClient {
   /// all the same: the replica has dropped the unsent edits, reported `problem` and read the
   /// file again, so a pane kept open would show text the engine never took (the Mac's text view
   /// can still hold the typed characters, but they no longer match the file), and a second
-  /// close would lose them just as well.
-  public func closePaneSavingEdits(_ paneId: String) async {
-    guard let pane = panes.first(where: { $0.paneId == paneId }) else { return }
+  /// close would lose them just as well. Returns false when the engine refused to close an editor
+  /// tab; for another kind of pane the answer comes later, as `problem`.
+  @discardableResult
+  public func closePaneSavingEdits(_ paneId: String) async -> Bool {
+    guard let pane = panes.first(where: { $0.paneId == paneId }) else { return true }
     switch pane.mode {
     case .editor:
       do { try await closeEditorTab(paneId) } catch {
-        if !absorbMissingPane(paneId, error) { problem = error.localizedDescription }
+        if !absorbMissingPane(paneId, error) {
+          problem = error.localizedDescription
+          return false
+        }
       }
     case .writing:
       if let fileId = editorFiles.values.first(where: { $0.file.paneId == paneId })?.file.fileId {
@@ -174,5 +179,6 @@ extension EngineClient {
     case .terminal, .agent, .web:
       closePane(paneId)
     }
+    return true
   }
 }

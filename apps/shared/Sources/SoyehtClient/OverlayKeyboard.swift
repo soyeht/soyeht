@@ -184,6 +184,8 @@
     private var typedAhead: [NSEvent] = []
     /// What had the keyboard when a pane asked for a field of its own, until the field has it.
     private var awaiting: Holder?
+    /// What had the keyboard in a pane that is closing.
+    private var closing: Holder?
     private var watch: NSKeyValueObservation?
     private var monitor: Any?
 
@@ -194,7 +196,9 @@
 
     required init?(coder: NSCoder) { nil }
 
-    override var acceptsFirstResponder: Bool { rule.keyboardOverlay != nil || awaiting != nil }
+    override var acceptsFirstResponder: Bool {
+      rule.keyboardOverlay != nil || awaiting != nil || closing != nil
+    }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
       super.viewWillMove(toWindow: newWindow)
@@ -218,8 +222,8 @@
     func overlayOpened(_ overlay: WindowOverlay) {
       // The form of a new pane can come up under an overlay, which keeps the keyboard.
       guard let window, rule.keyboardOverlay == overlay else { return }
-      holders[overlay] = awaiting ?? Self.holder(of: window)
-      (givenBack, chosen) = (nil, nil)
+      holders[overlay] = awaiting ?? closing ?? Self.holder(of: window)
+      (givenBack, chosen, closing) = (nil, nil, nil)
       stopAwaiting()
       // A popover of a pane has a window of its own, and the keyboard with it.
       if let key = NSApp.keyWindow, key.parent === window { window.makeKey() }
@@ -300,6 +304,21 @@
 
     func sheetAsked() {
       if rule.asksForSheet, let window { startWatching(window) } else { stopWatchingIfIdle() }
+    }
+
+    func paneCloses() {
+      guard let window, rule.keyboardOverlay == nil, let holder = Self.holder(of: window),
+        holder.takesText
+      else { return }
+      closing = holder
+      window.makeFirstResponder(self)
+    }
+
+    func paneStays(selected: Bool) {
+      guard let holder = closing else { return }
+      closing = nil
+      guard let window, window.firstResponder === self else { return }
+      if !selected || !give(holder, in: window) { window.makeFirstResponder(nil) }
     }
 
     func paneMenuClosed() { keyboardMoved(byClick: false) }
@@ -481,7 +500,14 @@
     /// Nothing in the overlay has the keyboard. Tab gives it to the overlay's first field, and
     /// Return is the overlay's (`overlayReturn`). A field that is about to have it gets the rest.
     override func keyDown(with event: NSEvent) {
-      guard let overlay = rule.keyboardOverlay else { return }
+      guard let overlay = rule.keyboardOverlay else {
+        // For nobody while the pane closes. Once it is gone, neither is this view.
+        guard let window else { return }
+        if let pane = closing?.responder, Self.isShown(pane, in: window) { return }
+        closing = nil
+        window.makeFirstResponder(nil)
+        return
+      }
       if event.keyCode == 48 {
         window?.makeFirstResponder(views(of: overlay).first(where: \.canBecomeKeyView) ?? self)
       } else if overlay.startsInField {

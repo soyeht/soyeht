@@ -6,7 +6,8 @@
 
   private let escape: UInt16 = 53
 
-  /// The find bar of an editor and a sheet, which have the keyboard a moment after they are asked for.
+  /// The find bar of an editor and a sheet, which have the keyboard a moment after they are asked for,
+  /// and a pane that is still there a moment after it was closed.
   /// In the suite of the overlays: they run one at a time.
   extension OverlayKeyboardTests {
     /// Whatever changes a document starts with a key its text gets.
@@ -77,6 +78,37 @@
       desk.select("a")
       try desk.press("X")
       #expect(text.keys == 1 && text.string.contains("X"))
+    }
+
+    /// A file with nothing to ask closes at once for the person, and later for the engine.
+    @Test func noKeyReachesAPaneThatIsClosing() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let (text, other) = (try #require(desk.editor("a")), try #require(desk.editor("b")))
+      desk.select("a")
+      desk.window.makeFirstResponder(text)
+      desk.menu.paneCloses("a")
+      for key in ["4", "2"] { try desk.press(key) }
+      #expect(text.string == "file a" && text.keys == 0 && other.keys == 0)
+      desk.menu.paneStays("a")
+      try desk.press("X")
+      #expect(text.string.contains("X") && text.keys == 1, "the engine refused")
+      desk.menu.paneCloses("a")
+      desk.select("b")
+      desk.menu.paneStays("a")
+      #expect(desk.window.firstResponder === desk.window, "a tab nobody sees gets no key")
+      desk.select("a")
+      desk.window.makeFirstResponder(text)
+
+      desk.menu.paneCloses("a")
+      desk.model.editors = ["b"]
+      #expect(await desk.until { desk.editor("a") == nil })
+      try desk.press("4")
+      #expect(text.keys == 1 && other.keys == 0)
+      #expect(desk.window.firstResponder === desk.window, "nobody has it, and no view holds it")
+      desk.window.makeFirstResponder(other)
+      try desk.press("X")
+      #expect(other.string.contains("X"))
     }
   }
 #endif

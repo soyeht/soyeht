@@ -90,7 +90,12 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
 A new overlay is a case of `WindowOverlay` drawn with `windowOverlay(_:in:)`. A flag of its own would
 leave the keyboard with the panes.
 
-Two things that are no overlay also have the keyboard later than the command that asks for them.
+Two things that are no overlay also have the keyboard later than the command that asks for them, and a
+closing pane has it longer. On screen, before this record, the first letter typed with no pause after
+Command-F was in the file in 1 try of 3, and replaced a selected word in 1 of 3. Digits after Control-G
+were in a file of 40 lines in 3 of 3 with no pause, in 1 of 3 after 0.1 s and in none after 0.3 s; in one of
+200,000 lines they still were once after 0.6 s. A file closed with Shift-Command-W took the next letters in
+1 of 3.
 
 - **The editor's find bar** is part of its pane. `openFind` takes the keyboard from the text in the same
   call (`fieldComing`), and `OverlayKeyboardView` keeps the keys for the field, as for the palette's. If the
@@ -101,3 +106,7 @@ Two things that are no overlay also have the keyboard later than the command tha
   first responder, so AppKit gives it the keyboard back. This covers closing a pane or a workspace and
   pairing. The other sheets open from a button of a pane or from the engine; a key pressed in the moment
   before one of those is attached still goes to the pane.
+- **A pane that closes** is there until what was typed is saved and the engine has answered. The close takes
+  the keyboard from it in the same call (`paneCloses`), and keys are for nobody until the pane is gone. An
+  editor tab the engine refuses to close has it back, unless the tab beside it is already shown. A writing pane closed by its own button does not say
+  so yet.

@@ -201,6 +201,17 @@ public final class PaneMenuAvailability {
     return panesTakeKeys
   }
 
+  /// The person closed `paneId`. It is gone when what was typed is saved and the engine has answered;
+  /// a key typed before that would still be written into its document.
+  public func paneCloses(_ paneId: String) {
+    if paneId == window.facts?.selectedPaneId { keyboard?.paneCloses() }
+  }
+
+  /// The close was refused. The tab beside it may already be the one that is shown.
+  public func paneStays(_ paneId: String) {
+    keyboard?.paneStays(selected: paneId == window.facts?.selectedPaneId)
+  }
+
   /// "Move to…" acts where the pane commands do, while the engine in view answers, and only on a
   /// pane that can move (contract 26).
   public var offersMove: Bool { isEnabled && engineAnswers && moves.values.contains(.enabled) }
