@@ -18,16 +18,20 @@
   private struct Tabs: View {
     let client: EngineClient
     let kinds: [TabKind]
+    /// Panes beside each other, which are all shown.
+    var beside = false
+    var covered = false
 
     var body: some View {
       ZStack {
         ForEach(kinds, id: \.self) { kind in
-          let shown = kind.paneId == client.selectedPaneId
+          let shown = beside || kind.paneId == client.selectedPaneId
           content(kind, shown: shown)
             .paneKeyboard(of: kind.paneId, in: client, shown: shown)
             .opacity(shown ? 1 : 0)
         }
       }
+      .environment(\.terminalKeyboardInputEnabled, !covered)
     }
 
     @ViewBuilder private func content(_ kind: TabKind, shown: Bool) -> some View {
@@ -46,21 +50,26 @@
   @MainActor private final class TabWindow {
     let client = PaneInteriorFixture.client()
     let window: NSWindow
+    /// Stands for the field of an overlay.
+    let field = NSTextField(frame: NSRect(x: 20, y: 20, width: 200, height: 30))
     private let kinds: [TabKind]
+    private let beside: Bool
     private let host: NSHostingView<Tabs>
 
     /// The first of `kinds` is shown.
-    init(_ kinds: TabKind...) {
+    init(_ kinds: TabKind..., beside: Bool = false) {
       PaneInteriorRendering.registerFonts()
       _ = NSApplication.shared
       self.kinds = kinds
+      self.beside = beside
       client.selectedPaneId = kinds[0].paneId
       window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled],
         backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
-      host = NSHostingView(rootView: Tabs(client: client, kinds: kinds))
+      host = NSHostingView(rootView: Tabs(client: client, kinds: kinds, beside: beside))
       window.contentView = host
+      host.addSubview(field)
       host.layoutSubtreeIfNeeded()
     }
 
@@ -83,7 +92,8 @@
     /// The field of the agent's composer.
     var composer: NSView? {
       first(NSView.self, in: host) {
-        ($0 as? NSTextField)?.isEditable == true
+        guard $0 !== field else { return false }
+        return ($0 as? NSTextField)?.isEditable == true
           || (($0 as? NSTextView)?.isEditable == true && !($0 is HostFileTextView))
       }
     }
@@ -97,29 +107,37 @@
     }
 
     /// Waits until the tabs are drawn as they are selected.
-    func drawn() async throws {
+    func drawn(covered: Bool = false) async throws {
+      host.rootView.covered = covered
       host.layoutSubtreeIfNeeded()
       try await waitUntil {
         self.kinds.filter { $0 != .agent }.allSatisfy { kind in
           let keyboard =
             kind == .terminal ? self.terminal?.keyboard : self.text(kind)?.keyboard
-          return keyboard?.state.shown == (kind.paneId == self.client.selectedPaneId)
+          guard let state = keyboard?.state else { return false }
+          let selected = kind.paneId == self.client.selectedPaneId
+          return state.selected == selected && state.shown == (selected || self.beside)
+            && state.allowed == !covered
         }
       }
       for _ in 0..<5 { await Task.yield() }
     }
   }
 
-  /// A pane key, or a click on a tab, shows the other tab. The keys that follow go to it, also one
-  /// that comes before it is drawn, and none to the text that is behind it now: it would be saved.
+  /// A pane key, or a click on a tab, shows the other tab or goes to the pane beside. The keys that
+  /// follow go to it, also one that comes before it is drawn, and none to the pane left: a text
+  /// would be saved, a terminal could run them.
   @MainActor
   @Test(
     arguments: [
       (TabKind.writing, TabKind.editor), (.editor, .writing), (.terminal, .editor),
       (.terminal, .writing), (.editor, .terminal), (.writing, .terminal),
-    ])
-  func aTabTakesTheKeysInTheStepThatShowsIt(from front: TabKind, to other: TabKind) async throws {
-    let tabs = TabWindow(front, other)
+    ], [false, true])
+  func aTabTakesTheKeysInTheStepThatShowsIt(_ move: (TabKind, TabKind), beside: Bool)
+    async throws
+  {
+    let (front, other) = move
+    let tabs = TabWindow(front, other, beside: beside)
     defer { tabs.window.close() }
     try await tabs.drawn()
     #expect(tabs.hasKeyboard(front))
@@ -127,6 +145,7 @@
 
     tabs.client.select(other.paneId)
     #expect(tabs.hasKeyboard(other))
+    #expect(tabs.terminal?.takesKeys != (front == .terminal))
     try tabs.window.type("k")
     try await tabs.drawn()
     #expect(tabs.hasKeyboard(other))
@@ -164,6 +183,20 @@
     try await tabs.drawn()
     try tabs.window.type("y")
     #expect(tabs.text(other)?.string.contains("y") == false)
+  }
+
+  /// The palette opens over the panes and closes, by Escape, while its field may still be there.
+  @MainActor @Test(arguments: [TabKind.editor, .writing, .terminal])
+  func aPaneHasTheKeyboardBackWhenAnOverlayCloses(_ kind: TabKind) async throws {
+    let tabs = TabWindow(kind)
+    defer { tabs.window.close() }
+    try await tabs.drawn()
+    #expect(tabs.hasKeyboard(kind))
+    try await tabs.drawn(covered: true)
+    #expect(!tabs.hasKeyboard(kind))
+    #expect(tabs.window.makeFirstResponder(tabs.field))
+    try await tabs.drawn()
+    #expect(tabs.hasKeyboard(kind))
   }
 
   /// The last guard, should the keyboard stay in a text behind another tab all the same.

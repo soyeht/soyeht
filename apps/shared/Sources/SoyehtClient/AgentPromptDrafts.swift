@@ -117,9 +117,15 @@ public final class AgentPromptDrafts {
     return created
   }
 
-  /// Notes whether the pane's composer has the keyboard, as its view goes away.
-  func keepFocus(_ focused: Bool, for paneId: String) {
-    if focused { composersWithFocus.insert(paneId) } else { composersWithFocus.remove(paneId) }
+  /// Notes that the pane's composer took the keyboard, or lost it. One that lost it because
+  /// another pane was `selected` had it to the end: the text of that pane takes the keyboard
+  /// before or after this composer goes away.
+  func keepFocus(_ focused: Bool, for paneId: String, selected: Bool) {
+    if focused {
+      composersWithFocus.insert(paneId)
+    } else if selected {
+      composersWithFocus.remove(paneId)
+    }
   }
 
   /// Whether the composer had the keyboard when it went away; asking takes the note back.

@@ -194,9 +194,19 @@ private func reply(_ paneId: String, _ text: String, complete: Bool) throws -> J
 
 @MainActor @Test func aComposerThatHadTheKeyboardIsNotedOnceAndAClosedPaneLeavesNoNote() {
   let drafts = AgentPromptDrafts()
-  drafts.keepFocus(true, for: "v")
+  drafts.keepFocus(true, for: "v", selected: true)
   #expect(drafts.takeFocus(for: "v") && !drafts.takeFocus(for: "v"), "the note is taken once")
-  drafts.keepFocus(true, for: "v")
+  drafts.keepFocus(true, for: "v", selected: true)
   drafts.discard("v")
   #expect(!drafts.takeFocus(for: "v"), "a closed pane leaves no note")
+}
+
+@MainActor @Test func aComposerLosesItsNoteOnlyWhileItsPaneIsSelected() {
+  let drafts = AgentPromptDrafts()
+  drafts.keepFocus(true, for: "v", selected: true)
+  drafts.keepFocus(false, for: "v", selected: false)
+  #expect(drafts.takeFocus(for: "v"), "the text of the tab shown in its place took the keyboard")
+  drafts.keepFocus(true, for: "v", selected: true)
+  drafts.keepFocus(false, for: "v", selected: true)
+  #expect(!drafts.takeFocus(for: "v"), "the person left the composer for its own pane")
 }

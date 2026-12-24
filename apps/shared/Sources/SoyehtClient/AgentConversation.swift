@@ -260,6 +260,8 @@ extension AgentConversationView where HarnessControl == EmptyView {
         }
       }
       .onChange(of: promptFocused) { _, focused in
+        client.drafts.keepFocus(
+          focused, for: paneId, selected: client.selectedPaneId == paneId)
         // The field was drawn anew and took the keyboard: it selects what is typed, and the next
         // key would replace it. The cursor goes after the draft.
         guard focused, placeCaretAtEnd else { return }
@@ -269,7 +271,6 @@ extension AgentConversationView where HarnessControl == EmptyView {
     #endif
     .onDisappear {
       #if os(macOS)
-        client.drafts.keepFocus(promptFocused, for: paneId)
         client.drafts.caret(for: paneId).reset()
       #endif
       if !prompt.isEmpty { client.setDraft(paneId, active: false) }
