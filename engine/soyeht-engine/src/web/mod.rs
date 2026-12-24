@@ -29,7 +29,7 @@ use crate::{
     ports::{PortScanObservation, PortScanPort},
 };
 use serde_json::Value;
-use soyeht_protocol::{LocalServer, ServersLocalListResult, event, method};
+use soyeht_protocol::{LocalServer, PaneState, ServersLocalListResult, event, method};
 use soyeht_web::LocalServerScan;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -187,6 +187,18 @@ impl Core {
             servers: self.web.servers().to_vec(),
         })
         .map_err(|_| errors::internal("Local server list serialization failed"))
+    }
+
+    /// The processes that run an agent's program now: that of each agent pane whose process
+    /// has not ended, and the candidate of each harness switch in flight.
+    pub(crate) fn agent_program_pids(&self) -> BTreeSet<u32> {
+        self.agents
+            .iter()
+            .filter_map(|(id, _)| self.panes.get(id))
+            .filter(|pane| pane.stored.pane.state != PaneState::Dead)
+            .filter_map(|pane| pane.stored.pane.pid)
+            .chain(self.agents.candidate_pids())
+            .collect()
     }
 
     fn record_local_servers(&mut self, scanned: Scanned) -> Result<()> {

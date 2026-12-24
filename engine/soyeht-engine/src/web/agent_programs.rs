@@ -8,8 +8,7 @@
 //! harness port shown by mistake is noise and a project server hidden by mistake is a lost
 //! feature.
 
-use crate::{core::Core, errors::Result};
-use soyeht_protocol::PaneState;
+use crate::errors::Result;
 use soyeht_web::LocalServerScan;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,20 +37,6 @@ pub(super) fn is_an_agents(
         || groups
             .get(&pid)
             .is_some_and(|group| programs.contains(group))
-}
-
-impl Core {
-    /// The processes that run an agent's program now: that of each agent pane whose process
-    /// has not ended, and the candidate of each harness switch in flight.
-    pub(crate) fn agent_program_pids(&self) -> BTreeSet<u32> {
-        self.agents
-            .iter()
-            .filter_map(|(id, _)| self.panes.get(id))
-            .filter(|pane| pane.stored.pane.state != PaneState::Dead)
-            .filter_map(|pane| pane.stored.pane.pid)
-            .chain(self.agents.candidate_pids())
-            .collect()
-    }
 }
 
 #[cfg(all(test, unix))]
@@ -158,28 +143,28 @@ mod tests {
     #[test]
     fn the_agents_own_program_is_left_out() {
         let (agent, person) = (Program::start(), Program::start());
-        let listeners = [(agent.pid(), 4096), (person.pid(), 8765)];
+        let listeners = [(agent.pid(), 4200), (person.pid(), 8765)];
         assert_eq!(listed(&agent, &listeners, |_| {}), [8765]);
     }
 
     #[test]
     fn what_runs_in_the_group_of_the_agents_program_is_left_out() {
         let (agent, person) = (Program::start(), Program::start());
-        let listeners = [(agent.helper, 4096), (person.pid(), 8765)];
+        let listeners = [(agent.helper, 4200), (person.pid(), 8765)];
         assert_eq!(listed(&agent, &listeners, |_| {}), [8765]);
     }
 
     #[test]
     fn a_server_the_agent_started_in_a_group_of_its_own_stays() {
         let agent = Program::start();
-        let listeners = [(agent.helper, 4096), (agent.command, 5173)];
+        let listeners = [(agent.helper, 4200), (agent.command, 5173)];
         assert_eq!(listed(&agent, &listeners, |_| {}), [5173]);
     }
 
     #[test]
     fn a_server_started_in_a_terminal_pane_stays() {
         let (agent, shell) = (Program::start(), Program::start());
-        let listeners = [(agent.pid(), 4096), (shell.command, 8765)];
+        let listeners = [(agent.pid(), 4200), (shell.command, 8765)];
         let ports = listed(&agent, &listeners, |core| {
             let root = std::path::PathBuf::from(&core.panes["agent"].stored.pane.cwd);
             let id = insert_terminal_pane(core, &root, "terminal", false);
@@ -192,17 +177,17 @@ mod tests {
     #[test]
     fn an_agent_that_ended_filters_nothing() {
         let agent = Program::start();
-        let listeners = [(agent.pid(), 4096), (agent.helper, 4097)];
+        let listeners = [(agent.pid(), 4200), (agent.helper, 4201)];
         assert_eq!(listed(&agent, &listeners, |_| {}), Vec::<u32>::new());
         let ended = listed(&agent, &listeners, |core| {
             core.panes.get_mut("agent").unwrap().stored.pane.state =
                 soyeht_protocol::PaneState::Dead;
         });
-        assert_eq!(ended, [4096, 4097]);
+        assert_eq!(ended, [4200, 4201]);
         let gone = listed(&agent, &listeners, |core| {
             core.panes.remove("agent");
         });
-        assert_eq!(gone, [4096, 4097]);
+        assert_eq!(gone, [4200, 4201]);
     }
 
     #[test]
@@ -216,7 +201,7 @@ mod tests {
         ended.kill().unwrap();
         ended.wait().unwrap();
         assert!(group_of(ended.id()).is_err());
-        let listeners = [(agent.pid(), 4096), (ended.id(), 3000)];
+        let listeners = [(agent.pid(), 4200), (ended.id(), 3000)];
         assert_eq!(listed(&agent, &listeners, |_| {}), [3000]);
     }
 }
