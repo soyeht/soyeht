@@ -23,6 +23,11 @@ import Testing
   #expect(
     AgentPaneStatusPresentation.title(
       state: .idle, needsAuthentication: false, hasSession: true) == "idle")
+  // A switch of agent is starting, not ready, whatever the agent it leaves says.
+  #expect(
+    AgentPaneStatusPresentation.title(
+      state: .starting, needsAuthentication: true, hasSession: true, switching: true)
+      == "starting")
 }
 
 @Test func visibleAgentTranscriptHydrationIncludesNewlyShownPaneWithoutDuplicates() {
@@ -283,9 +288,7 @@ import Testing
         restored: true)))
   #expect(client.agentPanes[paneId]?.harnessSwitch?.phase == .failed)
   #expect(client.agentPanes[paneId]?.harnessSwitch?.reason == "Candidate stopped")
-  #expect(
-    client.agentPanes[paneId]?.notice
-      == "The switch failed. The original agent is still running.")
+  #expect(client.agentPanes[paneId]?.harnessSwitch?.restored == true)
 }
 
 @MainActor @Test func pairedDeviceStartsAgentAuthenticationLikeTheMac() throws {
