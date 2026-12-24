@@ -1,5 +1,7 @@
 import CoreGraphics
 import Foundation
+import SoyehtProtocol
+import SoyehtTheme
 import SwiftUI
 import Testing
 import os
@@ -7,97 +9,59 @@ import os
 @testable import SoyehtAvatar
 @testable import SoyehtClient
 
-private let seen = AvatarSight(onScreen: true, appActive: true)
-private let behind = AvatarSight(onScreen: true, appActive: false)
-private let gone = AvatarSight(onScreen: false, appActive: true)
 private let states: [AvatarState] = [.idle, .listening, .thinking, .speaking]
 
-@Test func theRuleOfWhichFacesMoveAndHowFastIsThisTable() {
-  let long = Double.infinity
-  let table: [(AvatarState, AvatarSight, Bool, Bool, Double, AvatarPace)] = [
-    (.idle, seen, false, false, long, .idle),
-    (.idle, behind, false, false, long, .still),
-    (.idle, seen, false, false, 0, .attentive),
-    (.idle, behind, false, false, 1.4, .attentive),
-    (.idle, behind, false, false, 1.5, .still),
-    (.idle, seen, false, false, 1.5, .idle),
-    (.listening, seen, false, false, long, .attentive),
-    (.listening, behind, false, false, long, .attentive),
-    (.thinking, seen, false, false, long, .attentive),
-    (.thinking, behind, false, false, long, .attentive),
-    (.speaking, seen, false, false, long, .speaking),
-    (.speaking, behind, false, false, long, .speaking),
-    (.idle, seen, true, false, long, .still),
-    (.speaking, seen, true, false, long, .still),
-    (.listening, behind, false, true, long, .still),
-    (.idle, gone, false, false, 0, .none),
-    (.speaking, gone, false, false, 0, .none),
-    (.thinking, gone, true, true, long, .none),
+@Test func theRuleOfWhichFacesMoveAndHowFastIsTheSharedVector() throws {
+  let paces: [String: AvatarPace] = [
+    "none": .none, "still": .still, "idle": .idle, "attentive": .attentive, "speaking": .speaking,
   ]
-  for (row, (state, sight, reduces, holds, since, pace)) in table.enumerated() {
-    #expect(
-      AvatarPace.of(
-        state: state, sight: sight, reducesMotion: reduces, holdsStill: holds, sinceChange: since)
-        == pace, "row \(row)")
-  }
-  // Three ways a face used to move with nobody to see it, from what a view knows to the timer.
-  let room = CGSize(width: 100, height: 100)
-  let gaps: [(CGSize, ScenePhase, Bool, AvatarPace)] = [
-    // A phone's scene that is not the active one.
-    (room, .inactive, false, .none),
-    // A pane too small for the avatar.
-    (.zero, .active, false, .none),
-    // Reduce Motion.
-    (room, .active, true, .still),
-  ]
-  let settings = AvatarStageSettings(
-    logger: Logger(subsystem: "com.soyeht.next.tests", category: "avatar"))
-  for (row, (size, scene, reduces, pace)) in gaps.enumerated() {
-    let onScreen = AvatarSight.onScreen(
-      visible: true, size: size, scene: scene, inactiveSceneHides: true)
+  let cases = ContractVector.cases(try ContractVector.load("avatar-pace"), "cases")
+  #expect(cases.count >= 20)
+  for item in cases {
+    let name = try item.text("name")
+    try ContractVector.expectKeys(
+      item,
+      [
+        "name", "state", "onScreen", "appActive", "reducedMotion", "held", "sinceChange", "pace",
+      ], name)
     let made = AvatarPace.of(
-      state: .idle, sight: AvatarSight(onScreen: onScreen, appActive: true),
-      reducesMotion: reduces, holdsStill: false, sinceChange: .infinity)
-    #expect(made == pace, "gap \(row)")
-    #expect(made.interval(settings) == nil, "gap \(row)")
-  }
-  // Nothing unseen ever moves, whatever else holds.
-  for state in states {
-    for reduces in [false, true] {
-      for since in [0, long] {
-        let sight = AvatarSight(onScreen: false, appActive: reduces)
-        #expect(
-          AvatarPace.of(
-            state: state, sight: sight, reducesMotion: reduces, holdsStill: false,
-            sinceChange: since) == AvatarPace.none)
-      }
-    }
+      state: try need(AvatarState(rawValue: item.text("state")), "state"),
+      sight: AvatarSight(
+        onScreen: try item.flag("onScreen"), appActive: try item.flag("appActive")),
+      reducesMotion: try item.flag("reducedMotion"), holdsStill: try item.flag("held"),
+      sinceChange: item["sinceChange"].double ?? .infinity)
+    #expect(made == (try need(paces[item.text("pace")], "pace")), "\(name)")
   }
 }
 
-@Test func aStageIsOnScreenWhenItsHostItsRoomAndItsSceneSaySo() {
+@Test func whatAViewKnowsSaysWhetherTheStageIsOnScreenAndItsAppActive() {
   let room = CGSize(width: 100, height: 100)
-  let table: [(Bool, CGSize, ScenePhase, Bool, Bool)] = [
-    (true, room, .active, false, true),
-    (true, room, .active, true, true),
-    (false, room, .active, false, false),
-    (true, .zero, .active, false, false),
-    (true, CGSize(width: 100, height: 0), .active, false, false),
-    (true, CGSize(width: 0, height: 100), .active, false, false),
-    // A Mac's window is seen in a scene that is not the active one; a phone's is not.
-    (true, room, .inactive, false, true),
-    (true, room, .inactive, true, false),
-    (true, room, .background, false, false),
-    (true, room, .background, true, false),
+  // visible, room, scene, the host says active, an inactive scene is behind; on screen, active.
+  let table: [(Bool, CGSize, ScenePhase, Bool, Bool, Bool, Bool)] = [
+    (true, room, .active, true, false, true, true),
+    (true, room, .active, true, true, true, true),
+    (true, room, .active, false, false, true, false),
+    (false, room, .active, true, false, false, true),
+    (true, .zero, .active, true, false, false, true),
+    (true, CGSize(width: 100, height: 0), .active, true, false, false, true),
+    (true, CGSize(width: 0, height: 100), .active, true, false, false, true),
+    // A Mac says by other means whether its app is active. A phone behind an alert, Control
+    // Center or the app switcher still shows the stage, in an app that is not the active one.
+    (true, room, .inactive, true, false, true, true),
+    (true, room, .inactive, true, true, true, false),
+    (true, room, .background, true, false, false, true),
+    (true, room, .background, true, true, false, false),
   ]
-  for (row, (visible, size, scene, hides, shown)) in table.enumerated() {
+  for (row, (visible, size, scene, host, behind, onScreen, active)) in table.enumerated() {
     #expect(
-      AvatarSight.onScreen(visible: visible, size: size, scene: scene, inactiveSceneHides: hides)
-        == shown, "row \(row)")
+      AvatarSight.of(
+        visible: visible, size: size, scene: scene, appActive: host,
+        inactiveSceneIsBehind: behind) == AvatarSight(onScreen: onScreen, appActive: active),
+      "row \(row)")
   }
 }
 
-@Test func theIntervalsOfThePacesAreTheStagesAndOneIdleRate() {
+@Test func theIntervalsOfThePacesAreThePolicysAndTheStages() {
   let logger = Logger(subsystem: "com.soyeht.next.tests", category: "avatar")
   let standard = AvatarStageSettings(logger: logger)
   #expect(AvatarPace.none.interval(standard) == nil)
@@ -174,7 +138,7 @@ private let states: [AvatarState] = [.idle, .listening, .thinking, .speaking]
   if state == .speaking { stage.speaks { Float(0.15 + 0.14 * sin($0 * 25)) } }
   stage.show(appActive: appActive)
   try await stage.settled()
-  _ = try await stage.run(seconds: AvatarPace.settleSeconds + 0.5)
+  _ = try await stage.run(seconds: ClientPolicy.avatarSettleSeconds + 0.5)
   let pictures = try await stage.run(seconds: 10)
   stage.hide()
   return Double(pictures) / 10
@@ -200,21 +164,27 @@ private let states: [AvatarState] = [.idle, .listening, .thinking, .speaking]
   try await waitUntil { stage.clock.sleepers == 1 }
   let alive = try await stage.run(seconds: 5)
   #expect(alive >= 40)
-  // And goes to rest at once when the person leaves for another app.
+  // And goes to rest at once when the person leaves for another app, where it is: the runtime is
+  // not stepped further, so the head does not jump to another place.
+  let engine = try await stage.model.engine()
+  let moving = try #require(await engine.stepped)
   stage.show(appActive: false)
   try await waitUntil { !stage.model.isRunning }
   #expect(stage.clock.sleepers == 0)
   #expect(stage.model.shownFrame?.acting.eye.lid == .open)
+  #expect(stage.model.shownFrame?.acting.pose == moving.acting.pose)
   stage.hide()
 }
 
-@MainActor @Test func aFaceThatSpeaksListensOrThinksMovesWhileTheAppIsNotActive() async throws {
+@MainActor @Test func behindAnotherAppAFaceThatSpeaksOrListensKeepsItsPaceAndOneThatThinksGoesSlow()
+  async throws
+{
   let speaking = try await rate(.speaking, appActive: false)
   #expect((55.0...60.2).contains(speaking), "\(speaking)")
   let listening = try await rate(.listening, appActive: false)
   #expect((28.0...30.2).contains(listening), "\(listening)")
   let thinking = try await rate(.thinking, appActive: false)
-  #expect((13.0...22.0).contains(thinking), "\(thinking)")
+  #expect((7.0...10.2).contains(thinking), "\(thinking)")
 }
 
 @MainActor @Test func aFaceNobodySeesAsksForNoFrameAndKeepsNoTimerInAnyState() async throws {
@@ -266,15 +236,29 @@ private let states: [AvatarState] = [.idle, .listening, .thinking, .speaking]
   stage.show(appActive: false)
   try await stage.settled()
   _ = try await stage.run(seconds: 1)
+  var shown = try #require(stage.model.shownFrame?.weights)
+  let closed = AvatarMorphWeights(
+    visemes: Array(repeating: 0, count: AvatarMorphWeights.visemeCount))
+  let open = distance(shown, closed)
+  #expect(open > 0.4, "\(open)")
   stage.model.voice = nil
   stage.model.state = .idle
   try await waitUntil { stage.clock.sleepers == 1 }
-  // The mouth closes through the frames in between, and then the face is still.
-  let settling = try await stage.run(seconds: 1)
-  #expect(settling >= 15, "\(settling)")
-  _ = try await stage.run(seconds: 2)
-  #expect(!stage.model.isRunning && stage.clock.sleepers == 0)
-  #expect(stage.model.shownFrame?.weights.visemes.allSatisfy { $0 == 0 } == true)
+  // The mouth closes through the pictures in between, and the last one, which forces it closed,
+  // finds it so already.
+  var changes: [Double] = []
+  while stage.model.isRunning {
+    stage.clock.wake()
+    try await waitUntil { stage.clock.sleepers == 1 || !stage.model.isRunning }
+    let now = try #require(stage.model.shownFrame?.weights)
+    changes.append(distance(now, shown))
+    shown = now
+  }
+  #expect(changes.count >= 30, "\(changes.count)")
+  #expect(try #require(changes.max()) < 0.75 * open, "\(changes.max() ?? 0) of \(open)")
+  #expect(try #require(changes.last) < 0.1, "\(changes.last ?? 0)")
+  #expect(shown == closed)
+  #expect(stage.clock.sleepers == 0)
   let atRest = try await stage.run(seconds: 30)
   #expect(atRest == 0)
   stage.hide()
@@ -343,8 +327,88 @@ private func distance(_ a: AvatarMorphWeights, _ b: AvatarMorphWeights) -> Doubl
     for _ in 0..<(20 + Int(seed)) {
       _ = await engine.frame(dt: 0.1, state: .idle, allowed: 1)
     }
-    let picture = try #require(await engine.stillFrame(state: .idle))
-    #expect(picture.frame.acting.eye.lid == .open, "seed \(seed)")
-    #expect(picture.frame.acting.eye.gaze == .center, "seed \(seed)")
+    // Once where the face is, and once a second further on.
+    for resting in [true, false] {
+      let picture = try #require(await engine.stillFrame(state: .idle, resting: resting))
+      #expect(picture.frame.acting.eye.lid == .open, "seed \(seed)")
+      #expect(picture.frame.acting.eye.gaze == .center, "seed \(seed)")
+    }
   }
 }
+
+/// Holds the engine's actor, so that a test can act while a picture is being asked for.
+private final class EngineGate: Sendable {
+  private let entered = OSAllocatedUnfairLock(initialState: false)
+  private let release = DispatchSemaphore(value: 0)
+  var isHeld: Bool { entered.withLock { $0 } }
+  func open() { release.signal() }
+  func block() {
+    entered.withLock { $0 = true }
+    release.wait()
+  }
+}
+
+extension AvatarStageEngine {
+  fileprivate func hold(_ gate: EngineGate) { gate.block() }
+}
+
+@MainActor @Test func aStillPictureThatNobodyWasShownIsMadeAgain() async throws {
+  let stage = try Stage()
+  stage.model.reducesMotion = true
+  stage.show()
+  try await stage.settled()
+  try await waitUntil { !stage.model.isRunning }
+  stage.hide()
+  stage.model.state = .thinking
+  let engine = try await stage.model.engine()
+  let gate = EngineGate()
+  let held = Task { await engine.hold(gate) }
+  try await waitUntil { gate.isHeld }
+  stage.show()
+  // The loop has asked for the still picture and waits for the engine.
+  try await waitUntil { !stage.model.unseen }
+  let cancelled = try #require(stage.model.loop)
+  stage.hide()
+  gate.open()
+  await held.value
+  await cancelled.value
+  stage.show()
+  try await waitUntil { !stage.model.isRunning }
+  #expect(stage.model.shownFrame?.acting.state == .thinking)
+  stage.hide()
+}
+
+#if os(macOS)
+  @MainActor @Test func aPaneWhoseFacePackageChangesStopsTheOldModelAndStartsTheNewOne()
+    async throws
+  {
+    let (old, new) = (try Stage(), try Stage(seed: 2))
+    let session = AvatarPaneSession(
+      paneId: "p", workspaceId: "w", avatarId: "a1", host: AvatarPaneFakeHost(), stage: old.model,
+      preferences: scratchDefaults("avatar-pace"),
+      makeLoop: {
+        VoiceLoopController(
+          audio: FakeAudio(), recognizer: { LoopFakeRecognizer() }, synthesizer: FakeVoice(),
+          activity: ScriptedActivity())
+      })
+    let (host, window) = offscreenHost(
+      AvatarPaneStage(
+        session: session,
+        style: .pane(SoyehtThemeColorSet(palette: TerminalColorTheme.neoMilk.palette)),
+        background: .clear
+      ).environment(\.scenePhase, .active))
+    /// SwiftUI reports a view's appearance on its own turns of the main loop.
+    func laidOut(_ done: @MainActor () -> Bool) async throws {
+      try await waitUntil {
+        host.layoutSubtreeIfNeeded()
+        return done()
+      }
+    }
+    try await laidOut { old.model.isRunning }
+    session.replaceStage(new.model)
+    try await laidOut { new.model.isRunning && !old.model.isRunning }
+    withExtendedLifetime(window) {}
+    session.close()
+    new.hide()
+  }
+#endif

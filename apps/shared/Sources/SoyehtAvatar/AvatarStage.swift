@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Observation
 import SoyehtAvatarRaster
+import SoyehtProtocol
 import SwiftUI
 import os
 
@@ -86,8 +87,9 @@ public struct AvatarStageSettings: Sendable {
   public let logger: Logger
 
   public static let standardMaxSide = 512
-  public static let standardInterval = 1.0 / 30
-  public static let standardSpeakingInterval = 1.0 / 60
+  public static let standardInterval = 1.0 / Double(ClientPolicy.avatarStepsPerSecond)
+  public static let standardSpeakingInterval =
+    1.0 / Double(ClientPolicy.avatarSpeakingStepsPerSecond)
 
   public init(
     logger: Logger, maxSide: Int = standardMaxSide, interval: Double = standardInterval,
@@ -138,6 +140,9 @@ actor AvatarStageEngine {
   private let loaded: AvatarLoadedPackage
   private var pacer: AvatarFramePacer
   private var redraw = AvatarRedraw()
+  private let speakingInterval: Double
+  /// The last frame the runtime stepped.
+  private(set) var stepped: AvatarFrame?
   private let logger: Logger
   private let clock = ContinuousClock()
   private let started: ContinuousClock.Instant
@@ -145,6 +150,7 @@ actor AvatarStageEngine {
   init(loaded: AvatarLoadedPackage, seed: UInt64, settings: AvatarStageSettings) throws {
     self.loaded = loaded
     logger = settings.logger
+    speakingInterval = settings.speakingInterval
     renderer = try loaded.renderer(maxSide: settings.maxSide)
     runtime = AvatarRuntime(package: loaded.package, tune: AvatarTune(), seed: seed)
     pacer = AvatarFramePacer(
@@ -176,6 +182,7 @@ actor AvatarStageEngine {
   ) -> AvatarStagePicture? {
     let before = Self.cpuSeconds()
     let frame = runtime.step(dt: dt, state: state, audio: audio)
+    stepped = frame
     guard redraw.needsPicture(frame, dt: dt) else { return nil }
     let picture = draw(frame)
     let cost = Self.cpuSeconds() - before
@@ -208,12 +215,19 @@ actor AvatarStageEngine {
   }
 
   /// The face of a state with no motion in it (Reduce Motion, a face at rest): the runtime is
-  /// stepped to where it would be a second after the state began, and one picture is drawn. It
+  /// stepped to where it would be a second after the state began, and one picture is drawn. A
+  /// face that was moving up to now (`resting`) is not stepped: it stays where it is. The picture
   /// may stay for hours, so it is never of a blink, and a face that waits looks ahead with its
   /// mouth at rest.
-  func stillFrame(state: AvatarState) -> AvatarStagePicture? {
-    var frame = runtime.step(dt: 0.1, state: state, audio: nil)
-    for _ in 1..<10 { frame = runtime.step(dt: 0.1, state: state, audio: nil) }
+  func stillFrame(state: AvatarState, resting: Bool = false) -> AvatarStagePicture? {
+    var frame: AvatarFrame
+    if resting, let stepped, stepped.acting.state == state {
+      frame = stepped
+    } else {
+      frame = runtime.step(dt: 0.1, state: state, audio: nil)
+      for _ in 1..<10 { frame = runtime.step(dt: 0.1, state: state, audio: nil) }
+      stepped = frame
+    }
     frame.acting.eye.lid = .open
     if state == .idle {
       frame.acting.eye.gaze = .center
@@ -230,12 +244,14 @@ actor AvatarStageEngine {
   /// through the last second of the audio at once, so that nothing on screen moves towards where
   /// it should already be.
   func currentFrame(state: AvatarState, audio: AvatarAudio?) -> AvatarStagePicture? {
-    let step = 1.0 / 60
-    var frame = runtime.step(dt: step, state: state, audio: audio.map { $0.earlier(by: 1) })
-    for left in (0..<59).reversed() {
-      frame = runtime.step(
-        dt: step, state: state, audio: audio.map { $0.earlier(by: Double(left) * step) })
+    let step = speakingInterval
+    let steps = max(Int((1 / step).rounded()), 1)
+    var frame = runtime.step(
+      dt: step, state: state, audio: audio?.earlier(by: Double(steps - 1) * step))
+    for left in (0..<(steps - 1)).reversed() {
+      frame = runtime.step(dt: step, state: state, audio: audio?.earlier(by: Double(left) * step))
     }
+    stepped = frame
     redraw = AvatarRedraw()
     // Drawn whatever the rule says; it is told, so that the next step is compared with this one.
     _ = redraw.needsPicture(frame, dt: 0)
@@ -323,14 +339,14 @@ public final class AvatarStageModel {
   private(set) var loadsStarted = 0
   /// The views that show the model to somebody, and whether each says the app is active.
   private var viewers: [UUID: Bool] = [:]
-  private var loop: Task<Void, Never>?
+  private(set) var loop: Task<Void, Never>?
   /// The wait between two steps, which a change of anything the pace reads cuts short.
   private var nap: Task<Void, any Error>?
   /// The seconds of steps since the state changed.
   private var sinceChange = Double.infinity
   /// Nobody has seen the model since its last picture, or it has none: the next one is made as
   /// of now.
-  private var unseen = true
+  private(set) var unseen = true
   /// The state the picture on screen was made still for, or nil when it was not.
   private var stillState: AvatarState?
   /// What the picture on screen drew.
@@ -388,7 +404,7 @@ public final class AvatarStageModel {
 
   /// The engine, loaded once: a view that goes and comes back while the package is still being
   /// read waits for the same load, and a package that was refused is not read again.
-  private func engine() async throws -> AvatarStageEngine {
+  func engine() async throws -> AvatarStageEngine {
     if loading == nil {
       loadsStarted += 1
       let (source, settings) = (source, settings)
@@ -428,13 +444,14 @@ public final class AvatarStageModel {
       let pace = pace
       let picture: AvatarStagePicture?
       if pace == .still {
+        // A face that moved on screen up to this step comes to rest where it is.
+        let resting = !reducesMotion && !holdsStill && !unseen && stillState == nil
         unseen = false
         if stillState != state || image == nil {
-          picture = await engine.stillFrame(state: state)
+          picture = await engine.stillFrame(state: state, resting: resting)
         } else {
           picture = nil
         }
-        stillState = state
       } else if unseen {
         unseen = false
         stillState = nil
@@ -445,7 +462,7 @@ public final class AvatarStageModel {
         stillState = nil
         picture = await engine.frame(
           dt: dt, state: state, audio: voice?()?.audio,
-          allowed: pace == .speaking ? settings.speakingInterval : settings.interval)
+          allowed: pace.interval(settings) ?? settings.interval)
       }
       guard !Task.isCancelled else { return }
       if let picture {
@@ -453,6 +470,8 @@ public final class AvatarStageModel {
         pictureSize = picture.size
         shownFrame = picture.frame
       }
+      // Only here: a loop that was cancelled while the still picture was made has shown nothing.
+      if pace == .still { stillState = state }
       // The pace of now, which is another one when something changed while the frame was made.
       guard let interval = self.pace.interval(settings) else {
         if stillState == self.state {
@@ -499,11 +518,9 @@ public struct AvatarStageView: View {
   }
 
   private var sight: AvatarSight {
-    AvatarSight(
-      onScreen: AvatarSight.onScreen(
-        visible: visible, size: size, scene: scenePhase,
-        inactiveSceneHides: AvatarSight.inactiveSceneHides),
-      appActive: appActive)
+    AvatarSight.of(
+      visible: visible, size: size, scene: scenePhase, appActive: appActive,
+      inactiveSceneIsBehind: AvatarSight.inactiveSceneIsBehind)
   }
 
   private func report(_ sight: AvatarSight) {

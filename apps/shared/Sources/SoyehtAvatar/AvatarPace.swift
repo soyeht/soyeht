@@ -1,4 +1,5 @@
 import CoreGraphics
+import SoyehtProtocol
 import SwiftUI
 
 /// What the views that show a stage know of the person's sight of it. A view only reports this;
@@ -9,21 +10,24 @@ struct AvatarSight: Equatable, Sendable {
   /// The app that shows it is the one the person works in.
   var appActive: Bool
 
-  /// Whether the scene of a phone or an iPad hides what it holds when it is not the active one.
-  /// A Mac's window is seen while another app is in front.
+  /// Whether a phone or an iPad whose scene is not the active one has something else in front of
+  /// it: an alert, Control Center, the app switcher. The stage is still seen there. A Mac says
+  /// whether its app is active by other means.
   #if os(iOS)
-    static let inactiveSceneHides = true
+    static let inactiveSceneIsBehind = true
   #else
-    static let inactiveSceneHides = false
+    static let inactiveSceneIsBehind = false
   #endif
 
-  /// Whether a stage is on screen: the host says its window and its pane are (`visible`), the
-  /// pane gave it some room, and its scene shows it.
-  static func onScreen(
-    visible: Bool, size: CGSize, scene: ScenePhase, inactiveSceneHides: Bool
-  ) -> Bool {
-    visible && size.width > 0 && size.height > 0 && scene != .background
-      && (scene == .active || !inactiveSceneHides)
+  /// What a view knows, as the rule's two inputs. A stage is on screen when the host says its
+  /// window and its pane are (`visible`), the pane gave it some room and its scene is not in the
+  /// background.
+  static func of(
+    visible: Bool, size: CGSize, scene: ScenePhase, appActive: Bool, inactiveSceneIsBehind: Bool
+  ) -> AvatarSight {
+    AvatarSight(
+      onScreen: visible && size.width > 0 && size.height > 0 && scene != .background,
+      appActive: appActive && (scene == .active || !inactiveSceneIsBehind))
   }
 }
 
@@ -34,22 +38,15 @@ enum AvatarPace: Equatable, Sendable {
   case none
   /// One picture of the state, and then nothing until something changes.
   case still
-  /// The slow life of a face that waits.
+  /// The slow life of a face that waits, and of one that thinks behind another app.
   case idle
-  /// A face that listens or thinks, and one that has just changed state.
+  /// A face that listens or thinks, and one that has just begun to wait.
   case attentive
   /// The mouth moves.
   case speaking
 
-  /// Pictures a second of a face that waits. Its sway and its breath move a point of the largest
-  /// picture a few pixels a second, so at this rate under a pixel between two pictures; it is
-  /// between the two rates of drawn animation, 12 ("on twos") and 8 ("on threes").
-  static let idlePerSecond = 10.0
-  /// For how long after a change of state an idle face still moves as an attentive one, in
-  /// seconds: the head goes to its place, and the mouth closes and comes to rest.
-  static let settleSeconds = 1.5
-
-  /// `sinceChange` is the seconds of frames since the state last changed where the person saw it.
+  /// The rule, whose cases are `contracts/vectors/avatar-pace.json`. `sinceChange` is the seconds
+  /// of steps since the state last changed where the person saw it.
   static func of(
     state: AvatarState, sight: AvatarSight, reducesMotion: Bool, holdsStill: Bool,
     sinceChange: Double
@@ -58,9 +55,11 @@ enum AvatarPace: Equatable, Sendable {
     if reducesMotion || holdsStill { return .still }
     switch state {
     case .speaking: return .speaking
-    case .listening, .thinking: return .attentive
+    case .listening: return .attentive
+    case .thinking: return sight.appActive ? .attentive : .idle
     case .idle:
-      if sinceChange < settleSeconds { return .attentive }
+      // The head goes to its place and the mouth closes and comes to rest before it slows.
+      if sinceChange < ClientPolicy.avatarSettleSeconds { return .attentive }
       return sight.appActive ? .idle : .still
     }
   }
@@ -69,7 +68,8 @@ enum AvatarPace: Equatable, Sendable {
   func interval(_ settings: AvatarStageSettings) -> Double? {
     switch self {
     case .none, .still: nil
-    case .idle: max(settings.interval, 1 / Self.idlePerSecond)
+    // Its sway and breath move a point of the largest picture under a pixel between two of these.
+    case .idle: max(settings.interval, 1 / Double(ClientPolicy.avatarIdleStepsPerSecond))
     case .attentive: settings.interval
     case .speaking: settings.speakingInterval
     }

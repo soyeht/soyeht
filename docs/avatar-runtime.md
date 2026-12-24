@@ -294,29 +294,34 @@ the host passes in: the target has no log of its own). There is one loop however
 the model. A package that did not load leaves a failure the views show by its kind (`failureText`,
 no path) and the log records.
 
-**When a face moves** (`AvatarPace` and `AvatarSight` on the Apple clients). A view only reports
-what it knows: whether the stage is on screen (its window neither covered nor minimised, the app
-not hidden, its pane in the tree that is shown and given some room; on iPhone and iPad its scene
-the active one, on the other systems not in the background), whether the app is the active one,
+**When a face moves** (`AvatarPace` and `AvatarSight` on the Apple clients; the cases of the rule are
+`contracts/vectors/avatar-pace.json` and its numbers are `x-clientPolicy.avatar`). A view only
+reports what it knows: whether the stage is on screen (its window neither covered nor minimised, the
+app not hidden, its pane in the tree that is shown and given some room, its scene not in the
+background), whether the app is the active one (on iPhone and iPad also not when its scene is
+inactive: an alert, Control Center or the app switcher is in front, and the stage is still seen),
 and whether Reduce Motion is on. The rule then says, first row that holds:
 
 | the face | it moves |
 | --- | --- |
 | not on screen, in any state | not at all: no frame, no loop and no timer (the voice goes on) |
 | with Reduce Motion, or held still by its host | one picture per state, then no loop |
-| speaking | every 1/60 s, whether the app is active or not |
-| listening or thinking | every 1/30 s, whether the app is active or not |
-| idle, for 1.5 s after a change of state | every 1/30 s: the head goes to its place, the mouth closes |
-| idle, the app active | 10 pictures a second (`AvatarPace.idlePerSecond`) |
+| speaking | at the speaking rate (60 steps a second), whether the app is active or not |
+| listening | at the full rate (30 steps a second), whether the app is active or not |
+| thinking, the app active | at the full rate |
+| thinking, the app not active | at the idle rate (10 steps a second) |
+| idle, for 1.5 s after a change of state | at the full rate: the head goes to its place, the mouth closes |
+| idle, the app active | at the idle rate |
 | idle, the app not active | one picture at rest, then no loop |
 
 A picture that stays (Reduce Motion, rest) is never of a blink, and at rest the face looks ahead
-with its mouth at rest. A stage that somebody sees again draws first the face of that moment: the
-runtime goes through the last second of the audio before the picture is drawn, so nothing on
-screen moves towards where it should already be. A change of state ends the wait between two
-steps, so a face at 10 pictures a second starts to speak at once. At 10 a second a blink is a step
-of closed lids and a step of half-closed ones, 0.2 s as at 30, without the half-closed drawing
-that comes first at 30. The Windows and Linux app does not follow this table yet.
+with its mouth at rest; a face that was moving comes to rest where it is. A stage that somebody sees
+again draws first the face of that moment: the runtime goes through the last second of the audio
+before the picture is drawn, so nothing on screen moves towards where it should already be. A change
+of state ends the wait between two steps, so a face at the idle rate starts to speak at once. At 10
+steps a second a blink is a step of closed lids and a step of half-closed ones, 0.2 s as at 30,
+without the half-closed drawing that comes first at 30. The Windows and Linux app does not follow
+this table yet.
 
 **Which frames are drawn** (`AvatarRedraw` on the Apple clients, `Redraw` of `soyeht-avatar-raster`
 on Windows and Linux; the cases are `contracts/vectors/avatar-redraw.json`, which both pass). The

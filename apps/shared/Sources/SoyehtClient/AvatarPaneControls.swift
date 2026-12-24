@@ -146,7 +146,10 @@ public struct AvatarPaneStage: View {
   public var body: some View {
     ZStack {
       if let model = session.stage {
+        // A face package that changed is another model: its own view, so that the old model
+        // loses its viewer and stops, and the new one gets one.
         AvatarStageView(model: model, visible: visible, appActive: appActive)
+          .id(ObjectIdentifier(model))
         if let text = model.failureText { caption(text) }
       } else {
         caption(session.faceCaption)

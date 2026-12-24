@@ -427,6 +427,11 @@ public enum ClientPolicy {
     public static let voiceAddressPrefixes = "http://|https://|www."
     public static let voiceAddressOpeners = "([{<\"'"
     public static let voiceRepliesRemembered = 64
+    public static let avatarStepsPerSecond = 30
+    public static let avatarSpeakingStepsPerSecond = 60
+    public static let avatarIdleStepsPerSecond = 10
+    public static let avatarSettleMs = 1500
+    public static let avatarSettleSeconds: Double = 1.5
     public static let watchVersion = 1
     public static let watchMinVersion = 1
     public static let watchIdChars = 128
