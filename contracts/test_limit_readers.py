@@ -36,10 +36,13 @@ DECLARED = re.compile(r"^pub const (\w+):", re.M)
 THROUGH_THE_MODULE = re.compile(r"\blimits::(\{[^}]*\}|\w+)")
 CONSTANT = re.compile(r"\b[A-Z][A-Z0-9_]*\b")
 
-# Enforced by the Swift client at the file named. The engine does not read this one: its own cap on
-# pending web commands, `WEB_WAITER_LIMIT` in `web/host.rs`, is a typed 128.
+# A change that adds a Rust reader of a limit listed here removes the entry in that same change.
+#
+# Enforced by the Swift client in the module named, in whichever of its files. The engine does not
+# read this one: its own cap on pending web commands, `WEB_WAITER_LIMIT` in `web/host.rs`, is a
+# typed 128.
 ENFORCED_BY_SWIFT = {
-    "WEB_COMMAND_WAITERS": "apps/shared/Sources/SoyehtClient/EngineClient.swift",
+    "WEB_COMMAND_WAITERS": "apps/shared/Sources/SoyehtClient",
 }
 # Enforced by the `maxLength` of the request fields named, which repeats the number: the engine
 # validates the parameters of every request against the schema.
@@ -53,8 +56,6 @@ ENFORCED_BY_THE_SCHEMA = {
 NO_READER_YET = {
     "PROBE_TIMEOUT_SEC": "no reader yet: engine/soyeht-engine/src/agents/driver.rs types the "
     "same 10 seconds as PROBE_DEADLINE_MS",
-    "DIAGNOSTIC_MESSAGE_CHARS": "no reader yet: engine/soyeht-lsp/src/model.rs types 4096, and "
-    "counts bytes where the contract says characters",
     "MOVE_KEEP_DAYS": "no reader yet: no production code calls soyeht_vcs::carry::expire, so the "
     "references of a move are never removed",
 }
@@ -107,9 +108,11 @@ class LimitReaderTests(unittest.TestCase):
         )
 
     def test_the_swift_client_reads_the_limit_where_it_is_said_to(self):
-        for name, file in ENFORCED_BY_SWIFT.items():
-            code = blank_comments((ROOT / file).read_text(encoding="utf-8"))
-            self.assertRegex(code, rf"\bProtocolLimits\.{lower_camel(name.lower())}\b", file)
+        for name, module in ENFORCED_BY_SWIFT.items():
+            read = re.compile(rf"\bProtocolLimits\.{lower_camel(name.lower())}\b")
+            files = production_files(ROOT, module, ".swift")
+            codes = (blank_comments(path.read_text(encoding="utf-8")) for path in files)
+            self.assertTrue(any(map(read.search, codes)), f"no file of {module} reads {name}")
 
     def test_the_request_schema_repeats_the_number(self):
         for name, fields in ENFORCED_BY_THE_SCHEMA.items():
