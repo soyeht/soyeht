@@ -14,7 +14,7 @@ use crate::{
         machines::{self, testing},
     },
 };
-use gpui::{ClipboardItem, Context};
+use gpui::Context;
 use serde_json::{Value, json};
 use soyeht_client::{Event, keep_awake::text, machines::MachineId};
 use soyeht_protocol::client_policy::{MACHINE_REMOVE_MOVE_OPEN, PaneShortcut};
@@ -631,7 +631,9 @@ fn a_closed_pause_stays_closed_and_its_pane_shows_the_move() -> Result<(), Strin
 /// text and asks to be closed.
 fn pastes_and_closes_aria(window: &mut super::Render) -> Result<(bool, bool), String> {
     let mut done = (false, false);
-    window.update(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string("pasted".into())))?;
+    window.update(|_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("pasted".into()))
+    })?;
     window.press(&shortcuts::PASTE.binding())?;
     window.press(&shortcuts::pane_binding(PaneShortcut::ClosePane))?;
     window.update(|wb, _, cx| {
