@@ -102,7 +102,7 @@ fn a_tool_update_carries_the_call_and_completes_with_it() {
     assert!(message.complete);
     let mut view = AgentView::default();
     view.merge(message).unwrap();
-    assert_eq!(view.ticker(None), ["\u{2713} Ran ls"]);
+    assert_eq!(view.ticker(None, None), ["\u{2713} Ran ls"]);
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn a_tool_status_this_build_does_not_know_is_under_way_and_keeps_its_title() {
     ] {
         let call = tool(status);
         assert_eq!(progress(&call.status), reached);
-        assert_eq!(action::describe(&call), text);
+        assert_eq!(action::describe(&call, None), text);
     }
     assert_eq!(tool("paused").status, ToolStatus::Unknown);
 }

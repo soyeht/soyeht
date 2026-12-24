@@ -49,6 +49,7 @@ export const clientPolicy = {
     "webLinks": 128,
     "modelPages": 32,
     "tickerHistory": 3,
+    "tickerSubjectChars": 60,
     "inboxSummaryChars": 120,
     "heldMessages": 300,
     "heldMoveNotes": 32,
