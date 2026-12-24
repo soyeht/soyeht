@@ -92,7 +92,8 @@ impl Look {
 }
 
 /// Takes the faint text out of every row that starts with `mark` and holds nothing else, and out
-/// of the indented rows such a text goes on to.
+/// of the indented rows such a text goes on to. That is every such row of the screen, not only the
+/// input line: a prompt is read from the last row with the mark, so no other row is taken for it.
 fn without_ghost(screen: &vt100::Screen, mark: char, rows: &mut [String]) {
     let mut at = 0;
     while at < rows.len() {
@@ -111,7 +112,8 @@ fn without_ghost(screen: &vt100::Screen, mark: char, rows: &mut [String]) {
 
 /// Whether the row holds text from the column `from` on, all of it faint: the one other cell may
 /// be the first, drawn in reverse, which is how a program that hides the terminal's cursor draws
-/// its own over a placeholder.
+/// its own over a placeholder. A draft of one letter under that cursor with faint text after it is
+/// drawn the same way, and reads as empty too.
 fn faint(screen: &vt100::Screen, row: usize, from: u16) -> bool {
     let row = u16::try_from(row).unwrap_or(u16::MAX);
     let mut text = (from..screen.size().1)

@@ -332,7 +332,8 @@ input too. A change of `idle` is announced by `pane.view.changed`.
 - **An empty line may show text.** Both programs write a placeholder where nothing was typed, and
   Claude Code also a suggestion of what to say next, in faint text with its own cursor drawn over
   the first character. A line that holds nothing else is read as empty: the mark alone, also when
-  such a text goes on to further rows. Text a person typed is not faint. The screens of the real
+  such a text goes on to further rows. Text a person typed is not faint; a draft of one letter
+  under the cursor with faint text after it would read as empty too. The screens of the real
   programs (empty at the start, after a turn and after a draft was cleared, and with a draft) are
   fixtures.
 - **Two writes, checked twice.** The engine checks under the hold of the Core lock that takes the
