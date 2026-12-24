@@ -485,8 +485,19 @@ impl Sheet {
         };
         candidate.readiness = readiness;
         candidate.too_large = too_large;
-        // The first computer that is ready is the choice, until the person picks another.
-        if self.chosen.is_none() && matches!(candidate.readiness, Readiness::Ready(_)) {
+        self.preselect();
+    }
+
+    /// Until the person picks a computer, the choice is the first of the list that is ready, once
+    /// every one before it has answered: never the one that answers first, and it does not move
+    /// from one computer to another under the person's hand.
+    fn preselect(&mut self) {
+        let mut answered = self
+            .candidates
+            .iter()
+            .take_while(|candidate| candidate.readiness != Readiness::Checking);
+        let first = answered.position(|c| matches!(c.readiness, Readiness::Ready(_)));
+        if let Some(index) = first.filter(|_| self.chosen.is_none()) {
             self.choose(index);
         }
     }

@@ -589,6 +589,10 @@
    "paneId": "t1",
    "workspaceId": "ws-cinema",
    "name": "build",
+   "terminalHarness": {
+    "id": "registry.claude-acp",
+    "name": "Claude"
+   },
    "cwd": "/home/dev/soyeht",
    "mode": "terminal",
    "state": "idle",
@@ -2100,6 +2104,7 @@
     }
    ],
    "authMethods": [],
+   "startsInTerminal": true,
    "setupState": "ready"
   },
   {
@@ -2172,6 +2177,7 @@
     }
    ],
    "authMethods": [],
+   "startsInTerminal": true,
    "setupState": "ready"
   },
   {
@@ -2183,6 +2189,7 @@
    "capabilities": [],
    "options": [],
    "authMethods": [],
+   "startsInTerminal": true,
    "setupState": "not_checked"
   },
   {
