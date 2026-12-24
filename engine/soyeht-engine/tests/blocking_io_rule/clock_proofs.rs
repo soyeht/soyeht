@@ -41,54 +41,11 @@ const LEFT: &[Listed] = &[
         "a follow-up that holds the stand-in at a gate",
     ),
     (
-        "keep_awake/tests.rs",
-        "the_end_of_the_engine_does_not_wait_for_a_system_that_is_slow_to_let_go",
-        1,
-        "pull request #676, which rewrites it",
-    ),
-    (
         "last_follow_ups.rs",
         "a_supervisor_that_does_not_answer_holds_the_exit_for_one_bound_not_one_a_round",
         1,
         "a follow-up that loosens it: the exit is bounded in time, but 500 ms of slack fails on a \
          stalled host, and a supervisor that takes 8 s leaves room for more",
-    ),
-    (
-        "supervisor_handle/tests.rs",
-        "a_call_that_times_out_breaks_the_handle_and_no_late_answer_is_read_as_another",
-        2,
-        "pull request #636, which rewrites it",
-    ),
-    (
-        "supervisor_handle/tests.rs",
-        "a_slow_supervisor_holds_up_neither_the_tick_nor_a_request_that_does_not_need_it",
-        3,
-        "pull request #636, which rewrites it",
-    ),
-    (
-        "supervisor_handle/tests.rs",
-        "a_turn_that_never_ran_does_not_hold_the_ones_after_it",
-        1,
-        "pull request #636, which rewrites it",
-    ),
-    (
-        "supervisor_handle/tests.rs",
-        "an_input_job_waits_for_the_supervisor_off_the_lock_after_the_sends_ahead_of_it",
-        1,
-        "pull request #636, which rewrites it",
-    ),
-    (
-        "supervisor_handle/tests.rs",
-        "the_tick_drops_a_broken_link_at_once_and_a_request_under_the_lock_fails_fast",
-        1,
-        "pull request #636, which rewrites it",
-    ),
-    (
-        "supervisor_handle/tests.rs",
-        "typing_does_not_wait_for_a_free_worker",
-        1,
-        "a follow-up that holds the workers at a gate: the bound is what shows the input did not \
-         wait for one",
     ),
 ];
 

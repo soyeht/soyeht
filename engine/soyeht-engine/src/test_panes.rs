@@ -206,7 +206,7 @@ impl<F: FnMut(Request) -> soyeht_ptyd::Result<Response> + Send> SupervisorPort f
 /// it. It is shorter than the time the engine gives a request to the supervisor
 /// (`supervisor_handle::DEADLINE`), so a caller that waits for a held request is found even
 /// though the engine would give up on the request by itself.
-const GATE_HANG: Duration = Duration::from_secs(20);
+pub(crate) const GATE_HANG: Duration = Duration::from_secs(20);
 const _: () = assert!(GATE_HANG.as_secs() < crate::supervisor_handle::DEADLINE.as_secs());
 
 /// A gate that a test double waits at until the test opens it. A call that returns while the gate
