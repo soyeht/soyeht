@@ -150,6 +150,21 @@
         "user@host project",
         ""
       ]
+    },
+    {
+      "name": "a replay with no sizes is laid out at the size of the screen",
+      "rows": 4,
+      "cols": 10,
+      "stretches": [
+        {
+          "output": "twelve wide!\r\nnow"
+        }
+      ],
+      "screen": [
+        "twelve wid",
+        "e!",
+        "now"
+      ]
     }
   ]
 }

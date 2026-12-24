@@ -13,15 +13,18 @@
   /// they were written at.
   private struct SentReplay {
     var output = Data()
-    var sizes: [StreamSize] = []
+    /// The engine sends no list when it knows no size.
+    var sizes: [StreamSize]?
 
     init(_ item: JsonValue, rows: Int) throws {
       for stretch in item["stretches"].array ?? [] {
         if let cols = stretch["cols"].int {
-          sizes.append(
-            StreamSize(
-              fromOffset: String(output.count), cols: UInt32(cols),
-              rows: UInt32(stretch["rows"].int ?? rows)))
+          sizes =
+            (sizes ?? []) + [
+              StreamSize(
+                fromOffset: String(output.count), cols: UInt32(cols),
+                rows: UInt32(stretch["rows"].int ?? rows))
+            ]
         }
         output += Data(try #require(stretch["output"].string).utf8)
       }
