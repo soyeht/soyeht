@@ -55,8 +55,9 @@ response is the end of the whole turn. So a switch lasted as long as the new age
 9. **Each stage of a switch has a log line** (`engine.harness_switch_stage`: the process started,
    `initialize` answered, `authenticate` answered when it is asked, the session created, the package
    sent, accepted), and a failure its own (`engine.harness_switch_failed`, with the kind). Each has the
-   time since the stage before (`durationMs`) and since the request (`totalMs`), and nothing else: a
-   warm switch still takes tens of seconds, and nothing said where.
+   time since the stage before (`durationMs`) and since the switch began (`totalMs`), which is after
+   the program of the new harness was found and read, and nothing else: a warm switch still takes
+   tens of seconds, and nothing said where.
 
 No method, event, field or error code changes, only the moment the events go out.
 

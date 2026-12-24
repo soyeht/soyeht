@@ -52,16 +52,17 @@ impl CandidatePhase {
     }
 }
 
-/// The clock of one switch: when it was asked for, and when it reached its last stage.
+/// The clock of one switch: when it began, and when it reached its last stage. It begins once the
+/// program of the new harness was found and read, which happens before the request takes the pane.
 pub(super) struct Stages {
-    asked: Instant,
+    began: Instant,
     last: Instant,
 }
 
 impl Stages {
     pub(super) fn start(now: Instant) -> Self {
         Self {
-            asked: now,
+            began: now,
             last: now,
         }
     }
@@ -80,11 +81,11 @@ impl Stages {
             .emit();
     }
 
-    /// A line with the time since the stage before (`durationMs`) and since the request (`totalMs`).
+    /// A line with the time since the stage before (`durationMs`) and since the start (`totalMs`).
     fn line(&mut self, name: &str, now: Instant) -> Line {
         let line = Line::new(name)
             .field("durationMs", (now - self.last).as_millis())
-            .field("totalMs", (now - self.asked).as_millis());
+            .field("totalMs", (now - self.began).as_millis());
         self.last = now;
         line
     }
@@ -97,14 +98,14 @@ mod tests {
 
     #[test]
     fn each_line_has_the_time_of_its_stage_and_of_the_switch() {
-        let asked = Instant::now();
-        let mut stages = Stages::start(asked);
-        let first = stages.line("stage", asked + Duration::from_millis(300));
+        let began = Instant::now();
+        let mut stages = Stages::start(began);
+        let first = stages.line("stage", began + Duration::from_millis(300));
         assert_eq!(
             first.json(),
             r#"{"event":"stage","durationMs":"300","totalMs":"300"}"#
         );
-        let second = stages.line("stage", asked + Duration::from_millis(1_000));
+        let second = stages.line("stage", began + Duration::from_millis(1_000));
         assert_eq!(
             second.json(),
             r#"{"event":"stage","durationMs":"700","totalMs":"1000"}"#
