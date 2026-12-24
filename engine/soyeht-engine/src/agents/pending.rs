@@ -1,12 +1,12 @@
 use crate::{
     core::Core,
-    dispatch::Outcome,
+    dispatch::{Outcome, uses_native_rpc_result},
     errors::{self, Result},
     model::{self, Waiter},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use soyeht_protocol::{RpcError, method};
+use soyeht_protocol::RpcError;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserOperation {
@@ -39,16 +39,13 @@ impl Core {
         params: &Value,
         result: Value,
     ) -> Result<Outcome> {
-        if matches!(
-            method,
-            method::PANE_CONFIG_SET | method::PANE_HARNESS_SWITCH
-        ) {
+        if uses_native_rpc_result(method) {
             return self.native_rpc_result(connection, request_id, method, params, result);
         }
         Ok(Outcome::Reply(result))
     }
 
-    fn native_rpc_result(
+    pub fn native_rpc_result(
         &mut self,
         connection: &str,
         id: Value,

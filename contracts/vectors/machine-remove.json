@@ -1,0 +1,59 @@
+{
+  "description": "What \"Remove\" does about a saved machine (contract 26, section 10.2), for every client that keeps a list of machines: MachineRemoval in Swift, RemovalRule in Rust. `machine` is the machine's state: `connected` answers; `connecting`, `notReachable` and `needsPerson` (it waits for a sign-in) are away; `revoked`, `changed` (another engine answers) and `sameEngine` (another entry's engine) can decide nothing here; `moveOpen` is whether a move that starts on it is not over and this window could finish or cancel it. `ask` is the ordinary question; `askWithWarning` is the question with `machineRemoveMoveAway`; `refuse` says `machineRemoveMoveOpen` and changes nothing.",
+  "cases": [
+    {
+      "name": "the machine answers and no move is open",
+      "machine": "connected",
+      "moveOpen": false,
+      "expected": "ask"
+    },
+    {
+      "name": "the machine answers and a move that starts on it is open",
+      "machine": "connected",
+      "moveOpen": true,
+      "expected": "refuse"
+    },
+    {
+      "name": "the machine is away and no move is open",
+      "machine": "notReachable",
+      "moveOpen": false,
+      "expected": "ask"
+    },
+    {
+      "name": "the machine is away and a move that starts on it is open",
+      "machine": "notReachable",
+      "moveOpen": true,
+      "expected": "askWithWarning"
+    },
+    {
+      "name": "the machine is being reached and a move is open",
+      "machine": "connecting",
+      "moveOpen": true,
+      "expected": "askWithWarning"
+    },
+    {
+      "name": "the machine waits for a sign-in and a move is open",
+      "machine": "needsPerson",
+      "moveOpen": true,
+      "expected": "askWithWarning"
+    },
+    {
+      "name": "the machine revoked this computer",
+      "machine": "revoked",
+      "moveOpen": true,
+      "expected": "ask"
+    },
+    {
+      "name": "another engine answers on the machine",
+      "machine": "changed",
+      "moveOpen": true,
+      "expected": "ask"
+    },
+    {
+      "name": "the machine is another route to an engine of the window",
+      "machine": "sameEngine",
+      "moveOpen": true,
+      "expected": "ask"
+    }
+  ]
+}

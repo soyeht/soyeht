@@ -21,8 +21,9 @@ use soyeht_protocol::{
     AgentCommand, AttentionItem, EngineCapability, EngineReadinessResult, EventName, HarnessInfo,
     LoopConfig, Pane, PaneClosedEvent, PaneCreatedEvent, PaneUpdatedEvent,
     ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult, UsageReading,
-    WebNavigatedEvent, Workspace, WorkspaceClosedEvent, WorkspaceCreatedEvent,
-    WorkspaceLayoutUpdatedEvent, WorkspacePaneLayoutAxis, WorkspaceRenamedEvent,
+    WebAgentDrivingEvent, WebNavigatedEvent, Workspace, WorkspaceClosedEvent,
+    WorkspaceCreatedEvent, WorkspaceLayoutUpdatedEvent, WorkspacePaneLayoutAxis,
+    WorkspaceRenamedEvent,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -76,11 +77,20 @@ pub struct State {
     screens: HashMap<String, TerminalScreen>,
     gaps: HashSet<String>,
     pub(crate) agents: HashMap<String, AgentView>,
+    /// What the person has not seen of each pane's last turn, and the panes the window draws
+    /// (`unseen`).
+    pub(crate) unseen: HashMap<String, crate::needs_you::Unseen>,
+    in_view: InView<'static>,
     /// The message each pane sent or received a moment ago, for its header.
     pub(crate) message_flows: crate::message_flow::MessageFlows,
     /// The question an agent put to the person about a web pane (may it use the signed-in
     /// session of this site?), by pane: a web pane has no agent view to hold it.
     pub(crate) web_permissions: HashMap<String, soyeht_protocol::PermissionRequest>,
+    /// The web panes the engine has said an agent drove since this client started. A snapshot
+    /// says nothing of it, so it outlives one.
+    pub(crate) agent_driven: HashSet<String>,
+    /// The web panes an agent drives now, each with the site the engine named.
+    pub(crate) agent_driving: HashMap<String, Option<String>>,
     /// The loop of each pane that has one.
     pub(crate) loops: HashMap<String, LoopConfig>,
     /// The tasks of every workspace, in the order they arrived.
@@ -158,8 +168,12 @@ impl Default for State {
             screens: HashMap::new(),
             gaps: HashSet::new(),
             agents: HashMap::new(),
+            unseen: HashMap::new(),
+            in_view: InView::default(),
             message_flows: crate::message_flow::MessageFlows::default(),
             web_permissions: HashMap::new(),
+            agent_driven: HashSet::new(),
+            agent_driving: HashMap::new(),
             loops: HashMap::new(),
             tasks: Vec::new(),
             task_details: HashMap::new(),
@@ -479,6 +493,10 @@ impl State {
         self.workspaces = snapshot.workspaces;
         self.replace_restarted(&snapshot.panes);
         self.panes = snapshot.panes;
+        // An "off" sent while this client was away is lost, and nothing replays what drives on
+        // connect: the next command's "on" sets it again.
+        self.agent_driving.clear();
+        self.adopt_unseen();
         self.forget_requests();
         self.screens.retain(|id, _| {
             self.panes
@@ -641,6 +659,10 @@ impl State {
                 self.web_navigated(serde_json::from_value::<WebNavigatedEvent>(params)?);
                 Vec::new()
             }
+            EventName::WebAgentDriving => {
+                self.web_driving(serde_json::from_value::<WebAgentDrivingEvent>(params)?);
+                Vec::new()
+            }
             // The engine lost the supervisor that holds the terminals and is getting it back
             // (ADR 0108): the terminals look alive and take no input until it does.
             EventName::PtydLost => self.supervisor_link(false),
@@ -679,6 +701,8 @@ mod moves;
 pub use moves::{Arrival as MoveArrival, Record as MoveRecord, Unfinished};
 pub mod problem;
 mod trust;
+mod unseen;
+pub use unseen::InView;
 mod writing;
 pub(crate) use layout_draft::same_panes;
 pub use writing::Companion;

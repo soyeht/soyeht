@@ -48,6 +48,7 @@ pub enum Error {
     WorkspaceFolderMissing(String),
     PushUnavailable(String),
     PairingCodeInvalid(String),
+    ConnectionLimitReached(String),
     TerminalOnly(String),
     HarnessBusy(String),
     FolderUnanswered(String),
@@ -156,6 +157,7 @@ constructor!(stale_adapter, StaleAdapter);
 constructor!(workspace_folder_missing, WorkspaceFolderMissing);
 constructor!(push_unavailable, PushUnavailable);
 constructor!(pairing_code_invalid, PairingCodeInvalid);
+constructor!(connection_limit_reached, ConnectionLimitReached);
 constructor!(folder_unanswered, FolderUnanswered);
 
 /// The failure to open a workspace's root folder: `workspace_folder_missing` when the folder is gone
@@ -328,6 +330,7 @@ pub fn kind(error: &Error) -> ErrorKind {
         Error::WorkspaceFolderMissing(_) => ErrorKind::WorkspaceFolderMissing,
         Error::PushUnavailable(_) => ErrorKind::PushUnavailable,
         Error::PairingCodeInvalid(_) => ErrorKind::PairingCodeInvalid,
+        Error::ConnectionLimitReached(_) => ErrorKind::ConnectionLimitReached,
         Error::TerminalOnly(_) => ErrorKind::TerminalOnly,
         Error::HarnessBusy(_) => ErrorKind::HarnessBusy,
         Error::FolderUnanswered(_) => ErrorKind::FolderUnanswered,
@@ -449,6 +452,7 @@ fn message(error: &Error) -> String {
         | Error::WorkspaceFolderMissing(message)
         | Error::PushUnavailable(message)
         | Error::PairingCodeInvalid(message)
+        | Error::ConnectionLimitReached(message)
         | Error::TerminalOnly(message)
         | Error::HarnessBusy(message)
         | Error::FolderUnanswered(message)

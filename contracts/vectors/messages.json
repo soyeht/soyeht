@@ -14764,6 +14764,7 @@
   {"name": "EngineCapability:session-move", "type": "EngineCapability", "value": "session-move"},
   {"name": "SnapshotSection:moves", "type": "SnapshotSection", "value": "moves"},
   {"name": "ErrorKind:move_refused", "type": "ErrorKind", "value": "move_refused"},
+  {"name": "ErrorKind:connection_limit_reached", "type": "ErrorKind", "value": "connection_limit_reached"},
   {"name": "move-refused-error-data", "type": "ErrorData", "value": {"kind": "move_refused", "moveReason": "turn_running", "side": "source"}},
   {"name": "Pane:moving", "type": "Pane", "value": {"paneId": "00000000-0000-4000-8000-000000000001", "workspaceId": "00000000-0000-4000-8000-000000000003", "name": "Reviewer", "cwd": "/tmp/soyeht-test", "mode": "agent", "state": "idle", "source": "protocol", "confidence": 0.5, "phrase": "example", "generation": 1, "cols": 1, "rows": 1, "record": false, "move": {"moveId": "00000000-0000-4000-8000-000000000002", "state": "prepared", "peer": {"engineId": "00000000-0000-4000-8000-000000000005", "name": "Linux box"}}}},
   {"name": "request:move.check", "type": "RequestEnvelope", "value": {"jsonrpc": "2.0", "id": "move-check-1", "method": "move.check", "params": {"paneId": "00000000-0000-4000-8000-000000000001"}}},

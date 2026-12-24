@@ -43,7 +43,7 @@ pub(super) fn move_sheet(
     let subtitle = match &card.stage {
         // The branch is pushed from the pane's computer: its pane is what the page names.
         Stage::Choosing | Stage::Pushing => SharedString::from(ui.pane_name.clone()),
-        _ => SharedString::from(card.candidate().map(|c| c.name.clone()).unwrap_or_default()),
+        _ => alone(card.candidate().map_or("", |chosen| &chosen.name)),
     };
     let body = match &card.stage {
         Stage::Choosing => choosing_page(cx, palette, card),
@@ -246,7 +246,7 @@ fn computer_row(
     )
     .child(
         texts()
-            .child(div().child(SharedString::from(candidate.name.clone())))
+            .child(div().child(alone(&candidate.name)))
             .children(state),
     )
     .children(again.then(|| {
@@ -259,6 +259,11 @@ fn computer_row(
         row.own_press().on_click(pressed(Act::Computer(index), cx))
     })
     .into_any_element()
+}
+
+/// A computer's name on a line of its own, where the words for one with no name take a capital.
+fn alone(name: &str) -> SharedString {
+    fill("{machine}", &[("machine", name)]).into()
 }
 
 /// A line that says why a computer cannot take the session, or what to look at: the caption's
