@@ -15,19 +15,20 @@ public struct UnfinishedMove: Sendable {
 
   /// Where the other end of the move is among `engineIds`, when this window can finish it: the
   /// carrier starts from this computer's end of a move, so the move must be the source's here and
-  /// the computer it went to one the window reaches. The banner shows its buttons by this and the
-  /// sheet opens by it: one rule.
+  /// the computer it went to one the window reaches.
   public func otherEnd(among engineIds: [String]) -> Int? {
     guard side == .source, let peer else { return nil }
     return engineIds.firstIndex(of: peer.engineId)
   }
 }
 
-/// What the banner of a pane says and whether it has the buttons.
+/// What the banner of a pane says and offers.
 public struct MoveBanner: Sendable {
   public let move: UnfinishedMove
-  /// Finish and Cancel the move are offered: this window reaches the move's other end.
-  public let canFinish: Bool
+  /// The buttons (`MoveAction.offered`).
+  public let actions: [MoveAction]
+  /// Why nothing changes yet, while the machine in view does not answer.
+  public let note: String?
 }
 
 /// The moves of this engine's sessions that are not final, as the snapshot lists them and the
@@ -119,23 +120,16 @@ public struct MoveOpenMoves: Sendable {
     }
   }
 
-  /// The banner of `paneId`: its unfinished move, preferring one this window can finish (the other
-  /// end is among `engineIds`). Any other is told without buttons, as the desktop client tells it.
-  public func banner(of paneId: String, reaching engineIds: [String], here: String) -> MoveBanner? {
-    let moves = unfinished(here: here).filter { $0.paneId == paneId }
-    guard
-      let move = moves.first(where: { $0.otherEnd(among: engineIds) != nil }) ?? moves.first
-    else { return nil }
-    return MoveBanner(move: move, canFinish: move.otherEnd(among: engineIds) != nil)
-  }
-
-  /// Whether the banner offers `moveId` to be finished later, which is what lets a paused sheet be
-  /// closed. A source that is `committing` is not: it resolves on its own to `committed`, which no
-  /// banner shows, so closing then would leave the session running nowhere with no way back.
-  public func finishable(_ moveId: String, reaching engineIds: [String]) -> Bool {
-    unfinished().contains {
-      $0.moveId == moveId && $0.otherEnd(among: engineIds) != nil
-        && ($0.state == .preparing || $0.state == .prepared)
+  /// The banner of `paneId`: its unfinished move, preferring one this window can finish. `ends` says
+  /// where the ends of a move to an engine are for the window.
+  @MainActor
+  func banner(of paneId: String, here: String, ends: (String?) -> MoveEnds) -> MoveBanner? {
+    let banners = unfinished(here: here).filter { $0.paneId == paneId }.map { move in
+      let ends = ends(move.peer?.engineId)
+      return MoveBanner(
+        move: move, actions: MoveAction.offered(side: move.side, state: move.state, ends: ends),
+        note: ends.silentSource)
     }
+    return banners.first { $0.actions.contains(.finish) } ?? banners.first
   }
 }

@@ -102,6 +102,12 @@ func act(_ carrier: MoveCarrier, _ rig: MoveRig, _ scenario: JsonValue, _ action
     return describe(await carrier.finish(control, moveId: id, choice: choice, decision: .cancel))
   case "force":
     return describe(await carrier.finish(control, moveId: id, choice: choice, decision: .force))
+  case "cancelAlone":
+    return describe(
+      await carrier.finish(control, moveId: id, choice: choice, decision: .cancelAlone))
+  case "forceAlone":
+    return describe(
+      await carrier.finish(control, moveId: id, choice: choice, decision: .forceAlone))
   default:
     Issue.record("unknown action \(action)")
     return .null
@@ -199,6 +205,46 @@ struct MoveSilentSourceTests {
                  "source move.cancel", "source move.cancel", "source move.cancel",
                  "source move.cancel"],
        "states": {"source": "prepared", "target": "cancelled"}}
+      """)
+  }
+
+  private static let silent =
+    #"{"on": "source move.status", "do": "disconnect", "times": 100000}"#
+  /// The first ask, and one more each second until a request's time has passed.
+  private static let asks = Array(
+    repeating: #""source move.status""#, count: ClientPolicy.requestTimeoutMs / 1000 + 1
+  ).joined(separator: ", ")
+
+  @Test("a silent source is asked for a request's time, with the other computer or without it")
+  func silentAtTheRead() async throws {
+    for (name, start, action) in [
+      (
+        "cancelling a move whose source does not answer stops asking after a request's time",
+        #"{"source": "prepared", "target": "arrived"}"#, "cancel"
+      ),
+      (
+        "a source that does not answer is asked for a request's time and then left to the person",
+        #"{"source": "prepared"}"#, "cancelAlone"
+      ),
+    ] {
+      try await expect(
+        """
+        {"name": "\(name)", "start": \(start), "faults": [\(Self.silent)],
+         "actions": ["\(action)"], "outcomes": [{"kind": "paused", "at": "cancelling_here"}],
+         "calls": [\(Self.asks)], "states": {"source": "prepared"}}
+        """)
+    }
+  }
+
+  @Test("the person's cancel ends that wait at once, with the same pause")
+  func givingUpOnTheRead() async throws {
+    try await expect(
+      """
+      {"name": "the person cancels the wait for the source after Cancel the move: the cancel is not done here yet",
+       "start": {"source": "prepared", "target": "arrived"}, "faults": [\(Self.silent)],
+       "person": {"cancelAfter": {"call": "source move.status", "count": 2}},
+       "actions": ["cancel"], "outcomes": [{"kind": "paused", "at": "cancelling_here"}],
+       "calls": ["source move.status", "source move.status"], "states": {"source": "prepared"}}
       """)
   }
 

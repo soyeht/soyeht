@@ -641,7 +641,19 @@ answer changes by itself. While it waits the sheet says which end it waits for: 
 the source is still busy after that, the pause says this computer is still finishing the move
 (`movePausedCommitting`), the target is already cancelled, and "Cancel the move" asks the source
 again; a target still busy after the wait leaves the pause that says the cancel is not done there
-yet (`movePausedCancelling`). A source that does not answer the cancel after the target was cancelled leaves the pause that says this computer did not answer.
+yet (`movePausedCancelling`).
+
+**A cancel the source does not take** leaves the source holding the move, so it never ends as a failure
+with "Try again", which would begin another move of the same session:
+
+- When the person cancels, the source is asked where the move is for `requestTimeoutMs` at most,
+  counted from the first ask, and not until it answers. After that, or when the person gives up the
+  wait, the pause says that this computer did not answer (`movePausedCancellingHere`) and "Cancel the
+  move" asks it again. "Finish" waits for the source until the person gives up.
+- A source that answers and then does not answer its own `move.cancel` (after `partRetries` tries)
+  leaves the same pause.
+- One that answers its own cancel with `pane_busy`, because the commit began after it was read, leaves
+  the pause that says it is still finishing the move (`movePausedCommitting`).
 
 The source cannot check `targetCancelled`, because it does not know the target; it records it with
 the client in the move's events. It is a rule for the carrier and a record for the review, not a
@@ -1059,6 +1071,8 @@ and can finish it from the engines' states alone.
     (section 10.5);
   - the other computer is not a machine of the window, because it was removed or its engine was replaced:
     `movePausedComputerGone`.
+
+  Return and Escape close it: the answer they give never changes the move.
 - **Which computers the Mac gives a move.** `MachineRegistry.moveRoute` (`apps/shared`) is the one
   source of "Move to…", of the banner of section 10.5 and its Finish, of "Bring it back" and of the
   name of the computer in view. The machine in view, whose pane it is, is the source, and every
@@ -1078,8 +1092,9 @@ and can finish it from the engines' states alone.
     engine gives in `welcome`. When there is none it is `moveAnotherComputer`, because the other end
     shows it on its own machine; in this window the words still say `moveThisComputer`.
   - A machine that is removed, or whose changed engine the person confirms, takes its handle with
-    it: a move that is open on the old one is not carried to the new engine, and its sheet says that
-    the computer does not answer.
+    it: a move that is open on the old one is not carried to the new engine. Its sheet says that the
+    computer does not answer while the move runs, and once it is paused that this window no longer
+    reaches it (`movePausedComputerGone`), with what the source can do alone (section 10.5).
   - "Open there" is still dimmed on the Mac, with `moveOpenThereNotYet`: the person chooses the
     machine in the list of machines.
 - **The sheet.** A list of the person's other machines, each with its state (ready, or the refusal of
@@ -1106,11 +1121,14 @@ and can finish it from the engines' states alone.
   answers `pane_busy`, which says `movePushBusy`. The button is not offered a second time in the
   same sheet: a second push would not make the move smaller. The Windows and Linux app and the Mac
   offer both.
-- **Progress.** The sheet becomes the progress, and the pane's header carries a chip with the phase
-  so the person can close the sheet: "Stopping the agent", "Packing the work", "Sending 12 of 40
+- **Progress.** The sheet becomes the progress: "Stopping the agent", "Packing the work", "Sending 12 of 40
   MB", "Setting it up on {machine}", "Starting the agent". A failure says what happened, then
   "Nothing was lost: the session is still here" (`moveNothingLost`) when the source is `released`, or
-  "Try again" and "Cancel the move" when it is `prepared`.
+  "Try again" and "Cancel the move" when it is `prepared`. On the Windows and Linux app the sheet of a
+  running move can be closed too: the pane's header carries a chip with the phase, which opens it
+  again. The Mac has no chip: the sheet of a running move stays until the move ends or the person
+  cancels, and the way back to a closed paused sheet is the banner or the record of the pane (section
+  10.5).
 - **The result.** The source pane turns into the record with **Open there** and **Bring it back**.
   The arrival, on the target, opens with the transcript up to the move, a marker "Moved here from
   {machine}, {time}", and a line that says `native` or `package`, what was left behind, any warning
@@ -1164,13 +1182,13 @@ and the client shows the pause that says so: a move the source holds only `prepa
 (or that the client has not yet read) waits at its copy, a `committing` or `committed` one waits at
 the target that does not answer, and a move the source has `released`, or does not know, is cancelled.
 
-On the Mac a paused sheet may be closed only when the person can find the move again outside it; on
-the Windows and Linux app it always closes, and says what stays open where nothing else would show
-the move (section 10.2). The banner finds a move the source holds `preparing` or `prepared` whose
-other end the client reaches: it reopens the sheet on that move's page with Finish and Cancel the
-move. A move the source committed (the session runs nowhere, and a committed source is the record)
-is found on the pane that became its record, whose card has "Bring it back"; a client that does not
-offer that button yet keeps the paused sheet of a committed move open until the person answers.
+The sheet of a paused move always closes (section 10.2), so the pane is where the person finds the
+move again. The banner tells a move the source holds `preparing`, `prepared` or `committing`, and
+reopens the sheet on that move's page. A move the source committed (the session runs nowhere, and a
+committed source is the record) is found on the pane that became its record. Both stay on the pane
+while the source does not answer, from the last thing it told, and on the Mac they say so
+(`moveUnreachable`, with the source's name). On the Mac the banner is drawn over the window for the
+selected pane, and the record is a card of the pane that a short pane never gives up (ADR 0190).
 
 **What the banner and the record offer** depends on whether the other computer is a machine of the
 window. One that is and does not answer still is, and the client asks it first. One that is not is
@@ -1193,11 +1211,10 @@ comes before every such release, also from a paused sheet and also after the lea
 
 The rules of this part are the `alone` section of `contracts/vectors/move.json`: what each state
 offers, the question, the time left, what a paused sheet offers and the carrier's calls. The Windows and
-Linux app passes it. The Mac does not yet: its banner has no buttons when the other computer is not in
-the window, and its record keeps "Bring it back" dimmed with `moveBringBackNeedsComputer`.
+Linux app and the Mac pass it.
 
-While the sheet of a running move is hidden, the pane's chip shows it again, also when the source fell
-silent before it told a phase.
+On the Windows and Linux app, while the sheet of a running move is hidden the pane's chip shows it
+again, also when the source fell silent before it told a phase.
 
 Known gap (slice M4 closes it): until `move.status` carries the manifest, a client that did not
 receive the source's `move.updated` event `prepared` (it connected after it, and the event cursor

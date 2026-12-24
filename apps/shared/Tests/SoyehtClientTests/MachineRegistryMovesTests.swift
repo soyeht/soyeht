@@ -157,7 +157,7 @@
           eventId: "1", at: "", moveId: "m", side: .source, state: .prepared, paneId: "p",
           peer: peer))
       let banner = try #require(MoveSheetEntry.banner(for: "p", in: local))
-      #expect(banner.canFinish)
+      #expect(banner.actions.contains(.finish))
       var asked: [String] = []
       func answer(_ client: EngineClient, _ name: String, _ side: MoveSide, _ state: MoveState)
         throws
