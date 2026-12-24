@@ -198,7 +198,8 @@ step 1b).
 - The walks of the engine (`ProjectRoot::list`, `fingerprint`, `remove` and `trash`,
   `enumerate_project_files`), the digest of a harness's program and the preparation of a harness
   that runs in a terminal (`terminal_harness::launch::start`, with the manifest it reads for the
-  release) refuse a thread that holds the lock too (`disk_walk::refuse_under_lock`).
+  release) refuse a thread that holds the lock too (`disk_walk::refuse_under_lock`). The other
+  folder reads of the engine call the file system directly and are not refused.
   `disk_walk::Accepted` names the walks accepted under the lock: the listing of a watched project
   folder and the plan of a replacement (see "What still runs under the lock").
 - `tests/blocking_io_rule.rs` scans every crate that runs inside the engine.
@@ -218,6 +219,10 @@ step 1b).
   whose apply releases its providers when the read is late, and the usage
   schedule takes the lock through `core_lock` only to choose and to commit
   (ADR 0077 owns the usage sources).
+- `tests/blocking_io_rule.rs` also holds the table of every place in those crates that lists or
+  removes a folder (`FOLDER_WALKS`), each with what runs it, and of the engine's calls that reach
+  one in `soyeht-skills` (`CALLS_THAT_WALK`). A new one fails until it is written there with its
+  reason.
 - `tests/core_lock.rs` holds a fake usage source blocked for 5 s while a
   shell prints a line every 20 ms. It measures the longest gap between
   terminal frames that reach a second client. It also measures the latency of
@@ -257,7 +262,8 @@ under the lock, and each is bounded:
   lock, ADR 0097), the listing of a watched project folder and of one skill folder after a file
   event (ADR 0075), writing documents, settings and registry files. `project.tree.list`, and what a
   harness needs from the disk before it starts (its program is read whole for its digest), run off
-  the lock, and so does `project.entry.delete`, permanent or to the trash (ADR 0097).
+  the lock, and so do `project.entry.delete`, permanent or to the trash (ADR 0097), and
+  `skills.delete`.
 - `file.search` with a replacement still plans and writes under the lock, so
   the editor buffers, the disk and the replacement journal stay consistent.
   A plain search runs off the lock.

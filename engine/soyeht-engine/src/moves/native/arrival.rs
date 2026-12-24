@@ -76,8 +76,13 @@ impl VersionCheck {
         let Some(source) = self.source.as_deref() else {
             return false;
         };
-        let Ok(prepared) = registry::prepare(&self.directory, &self.harness) else {
-            return false;
+        let prepared = match registry::prepare(&self.directory, &self.harness) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                // The harness may not be here. Whatever it was, the move goes on from the package.
+                soyeht_platform::log::failure("engine.move_harness_unread", &error);
+                return false;
+            }
         };
         let (launch, digest) = prepared.into_parts();
         self.known
