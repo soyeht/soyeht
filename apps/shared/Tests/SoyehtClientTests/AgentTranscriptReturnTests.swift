@@ -79,17 +79,7 @@
       return steady >= 3
     }
 
-    var transcript: NSScrollView? {
-      var found: [NSScrollView] = []
-      func walk(_ view: NSView) {
-        if let scrollView = view as? NSScrollView { found.append(scrollView) }
-        view.subviews.forEach(walk)
-      }
-      walk(host)
-      return found.max {
-        ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0)
-      }
-    }
+    var transcript: NSScrollView? { transcriptScrollView(in: host) }
 
     /// Whether anything but the background is drawn in the last lines of the transcript.
     var drawsItsEnd: Bool {
@@ -206,18 +196,14 @@
     func row(_ index: Int) -> some View {
       Color.clear.frame(height: 30).onAppear { made.rows.insert(index) }
     }
-    let host = NSHostingView(
-      rootView: ScrollView {
+    let (_, window) = offscreenHost(
+      ScrollView {
         AgentTranscriptStack(hasOlder: true) {
           ForEach(0..<count - newest, id: \.self) { row($0) }
         } newest: {
           ForEach(count - newest..<count, id: \.self) { row($0) }
         }
-      }.frame(width: 300, height: 300))
-    host.frame = CGRect(x: 0, y: 0, width: 300, height: 300)
-    let window = NSWindow(
-      contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
-    window.contentView = host
+      }, side: 300)
     defer { window.contentView = NSView() }
     await settle { made.rows.isSuperset(of: count - newest..<count) }
     #expect(made.rows.isSuperset(of: count - newest..<count))

@@ -195,17 +195,7 @@ import Testing
       try await settle()
     }
 
-    private var transcript: NSScrollView? {
-      var found: [NSScrollView] = []
-      func walk(_ view: NSView) {
-        if let scrollView = view as? NSScrollView { found.append(scrollView) }
-        view.subviews.forEach(walk)
-      }
-      walk(host)
-      return found.max {
-        ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0)
-      }
-    }
+    private var transcript: NSScrollView? { transcriptScrollView(in: host) }
 
     var offset: CGFloat { transcript?.contentView.bounds.origin.y ?? 0 }
     private var height: CGFloat { transcript?.documentView?.frame.height ?? 0 }
