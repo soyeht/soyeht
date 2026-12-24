@@ -93,6 +93,37 @@
             visible: [])))
     }
 
+    /// A scroll's page request whose read is on its way to the engine.
+    func scrollInFlight(to line: UInt32) async throws -> (load: Task<Void, any Error>, read: Call) {
+      let load = scroll(to: line)
+      return (load, try await next(.fileRead))
+    }
+
+    /// A scroll while a command reads is dropped: it ends at once and sends nothing.
+    func dropScroll(to line: UInt32) async throws {
+      let before = reads
+      let dropped = scroll(to: line)
+      await settle()
+      // Waiting for a read it should not have sent would hang here.
+      try #require(reads == before)
+      try await dropped.value
+    }
+
+    /// A Go to Line whose page read is on its way to the engine.
+    func goToInFlight(_ line: UInt32) async throws -> (jump: Task<Void, any Error>, read: Call) {
+      let jump = goTo(line)
+      return (jump, try await next(.fileRead))
+    }
+
+    /// A find jump to `line` whose page read is on its way to the engine.
+    func findInFlight(_ line: UInt32) async throws -> (
+      jump: Task<FileFindResult, any Error>, read: Call
+    ) {
+      let jump = find()
+      try await answerFind(line: line)
+      return (jump, try await next(.fileRead))
+    }
+
     /// What the view asks for as it scrolls.
     func scroll(to line: UInt32) -> Task<Void, any Error> {
       Task { try await client.loadEditorViewport(fileId: "file-1", fromLine: line) }
@@ -166,8 +197,7 @@
 
   @MainActor @Test func aKeyTypedWhileTheNextPageIsReadIsNotTakenOffTheScreen() async throws {
     let engine = HeldEngine()
-    let load = engine.scroll(to: 1_500)
-    let first = try await engine.next(.fileRead)
+    let (load, first) = try await engine.scrollInFlight(to: 1_500)
     engine.type()
     try engine.answer(first, from: 1_500)
     await engine.settle()
@@ -183,8 +213,7 @@
   /// when it arrives.
   @MainActor @Test func aPageAskedBeforeAKeyIsNotTakenAfterTheWriteIsAcknowledged() async throws {
     let engine = HeldEngine()
-    let load = engine.scroll(to: 1_500)
-    let first = try await engine.next(.fileRead)
+    let (load, first) = try await engine.scrollInFlight(to: 1_500)
     engine.type()
     try await engine.answerWrite()
     try await until { engine.revision == "4" }
@@ -202,8 +231,7 @@
   /// Keeping a draft and `:%s` write without the key queue.
   @MainActor @Test func aPageAskedBeforeADirectWriteIsNotTaken() async throws {
     let engine = HeldEngine()
-    let load = engine.scroll(to: 1_500)
-    let first = try await engine.next(.fileRead)
+    let (load, first) = try await engine.scrollInFlight(to: 1_500)
     let kept = Task {
       try await engine.client.keepEditorDraft(fileId: "file-1", baseRevision: "3")
     }
@@ -220,8 +248,7 @@
 
   @MainActor @Test func theLaterOfTwoScrollReadsWinsAndTheEarlierGivesUp() async throws {
     let engine = HeldEngine()
-    let earlier = engine.scroll(to: 1_500)
-    let first = try await engine.next(.fileRead)
+    let (earlier, first) = try await engine.scrollInFlight(to: 1_500)
     let later = engine.scroll(to: 3_000)
     let second = try await engine.next(.fileRead)
     try engine.answer(first, from: 1_500)
@@ -238,13 +265,8 @@
 
   @MainActor @Test func aScrollDuringGoToLineIsDroppedAndTheLineIsReached() async throws {
     let engine = HeldEngine()
-    let goTo = engine.goTo(19_998)
-    let read = try await engine.next(.fileRead)
-    let scroll = engine.scroll(to: 1_500)
-    await engine.settle()
-    // Waiting for a read it should not have sent would hang here.
-    try #require(engine.reads == 1)
-    try await scroll.value
+    let (goTo, read) = try await engine.goToInFlight(19_998)
+    try await engine.dropScroll(to: 1_500)
     try engine.answer(read, from: 19_498)
     try await goTo.value
     #expect(try engine.textAtTarget().hasPrefix("line 19998\n"))
@@ -260,10 +282,8 @@
 
   @MainActor @Test func theSecondOfTwoGoToLinesWins() async throws {
     let engine = HeldEngine()
-    let earlier = engine.goTo(19_998)
-    let first = try await engine.next(.fileRead)
-    let later = engine.goTo(9_999)
-    let second = try await engine.next(.fileRead)
+    let (earlier, first) = try await engine.goToInFlight(19_998)
+    let (later, second) = try await engine.goToInFlight(9_999)
     try engine.answer(first, from: 19_498)
     await engine.settle()
     #expect(engine.shownFrom == 0)
@@ -278,11 +298,9 @@
   /// A jump within the loaded page reads nothing, and still wins over pages on their way.
   @MainActor @Test func aJumpWithinThePageIsNotReplacedByAPageAskedBeforeIt() async throws {
     let engine = HeldEngine()
-    let scroll = engine.scroll(to: 1_500)
-    let first = try await engine.next(.fileRead)
-    let far = engine.goTo(19_998)
-    let second = try await engine.next(.fileRead)
-    try await engine.scroll(to: 3_000).value
+    let (scroll, first) = try await engine.scrollInFlight(to: 1_500)
+    let (far, second) = try await engine.goToInFlight(19_998)
+    try await engine.dropScroll(to: 3_000)
     // The jump replaces the scroll position, so the request dropped above is forgotten.
     try await engine.goTo(5).value
     try engine.answer(first, from: 1_500)
@@ -298,12 +316,8 @@
   /// A command that fails draws nothing, so the view would not ask again by itself.
   @MainActor @Test func aScrollDroppedForACommandThatFailsIsAskedAgain() async throws {
     let engine = HeldEngine()
-    let goTo = engine.goTo(19_998)
-    let read = try await engine.next(.fileRead)
-    let scroll = engine.scroll(to: 1_500)
-    await engine.settle()
-    try #require(engine.reads == 1)
-    try await scroll.value
+    let (goTo, read) = try await engine.goToInFlight(19_998)
+    try await engine.dropScroll(to: 1_500)
     read.answer.resume(throwing: ClientFailure.timeout)
     await #expect(throws: ClientFailure.self) { try await goTo.value }
     try await engine.answerRead(from: 1_500)
@@ -312,13 +326,8 @@
 
   @MainActor @Test func aScrollDuringAFindJumpIsDroppedAndTheHitIsReached() async throws {
     let engine = HeldEngine()
-    let jump = engine.find()
-    try await engine.answerFind(line: 19_998)
-    let read = try await engine.next(.fileRead)
-    let scroll = engine.scroll(to: 1_500)
-    await engine.settle()
-    try #require(engine.reads == 1)
-    try await scroll.value
+    let (jump, read) = try await engine.findInFlight(19_998)
+    try await engine.dropScroll(to: 1_500)
     try engine.answer(read, from: 19_498)
     // The matches of the page the hit is on.
     try await engine.answerFind(line: 19_998)
@@ -329,9 +338,7 @@
 
   @MainActor @Test func aKeyTypedDuringAFindJumpStaysOnScreen() async throws {
     let engine = HeldEngine()
-    let jump = engine.find()
-    try await engine.answerFind(line: 19_998)
-    let read = try await engine.next(.fileRead)
+    let (jump, read) = try await engine.findInFlight(19_998)
     engine.type()
     try engine.answer(read, from: 19_498)
     await engine.settle()
@@ -373,8 +380,7 @@
   /// Undo and Replace All read through the same path and name no target of their own here.
   @MainActor @Test func aLineWhosePageLostToALaterCommandDoesNotMoveTheCaretLater() async throws {
     let engine = HeldEngine()
-    let goTo = engine.goTo(19_998)
-    let first = try await engine.next(.fileRead)
+    let (goTo, first) = try await engine.goToInFlight(19_998)
     let replaced = Task { try await engine.client.reloadEditorPage("file-1", showing: 3_000) }
     let second = try await engine.next(.fileRead)
     try engine.answer(first, from: 19_498)
@@ -419,8 +425,7 @@
 
   @MainActor @Test func aRefusedPageReadOvertakenByAKeyIsAskedAgain() async throws {
     let engine = HeldEngine()
-    let load = engine.scroll(to: 1_500)
-    let first = try await engine.next(.fileRead)
+    let (load, first) = try await engine.scrollInFlight(to: 1_500)
     engine.type()
     first.answer.resume(throwing: ClientFailure.timeout)
     try await engine.answerWrite()
