@@ -679,7 +679,7 @@ impl Core {
     /// (ADR 0079). A failing subsystem is reported under its own name and
     /// never stops the terminal drain or the subsystems after it.
     pub fn poll_output(&mut self) -> Result<()> {
-        step("background", || self.apply_background());
+        self.apply_background();
         self.isolated("editor", Self::advance_editor);
         self.isolated("project_tree", Self::advance_project_tree);
         self.isolated("skills", Self::advance_skills);

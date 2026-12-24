@@ -122,7 +122,7 @@ impl Usage {
         self.by
             .iter()
             .find(|((name, method), _)| *name == purpose && method.is_empty())
-            .map(|(_, aggregate)| aggregate.costs)
+            .map(|(_, aggregate)| aggregate.costs.clone())
     }
 
     /// When the window in progress is over, if there is one.

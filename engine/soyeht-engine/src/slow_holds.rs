@@ -16,6 +16,7 @@
 use crate::lock_usage::{Observation, Usage, millis};
 use soyeht_platform::{hold_cost::Costs, log::Line};
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     sync::{Mutex, OnceLock, PoisonError},
     time::Instant,
@@ -82,7 +83,7 @@ impl SlowHolds {
         if held_ms > run.counted_worst_ms {
             run.counted_worst_ms = held_ms;
             run.counted_worst_method = observation.method;
-            run.counted_worst_costs = observation.costs;
+            run.counted_worst_costs = observation.costs.clone();
         }
         run.counted_worst_wait_ms = run.counted_worst_wait_ms.max(waited_ms);
         None
@@ -142,15 +143,26 @@ fn hold_line(observation: &Observation) -> Line {
 
 /// Where the time of a hold, or of several, went. One hold also names its longest step.
 pub(crate) fn cost_fields(line: Line, costs: &Costs) -> Line {
-    let step = costs.longest_step;
+    let step = costs.longest_step.as_ref();
     let line = line
         .field_opt("step", step.map(|(name, _)| name))
-        .field_opt("stepMs", step.map(|(_, took)| millis(took)));
+        .field_opt("stepMs", step.map(|(_, took)| millis(*took)));
     line.field("sqlMs", millis(costs.sql))
         .field("commitMs", millis(costs.commit))
         .field("checkpointMs", millis(costs.checkpoint))
         .field("segmentMs", millis(costs.segment))
         .field("fileMs", millis(costs.file))
+}
+
+/// The step of a hold that applies the background job `key`: `job:` and the kind of the job, which is
+/// the words its key begins with. What follows them can be an id, a path or a name.
+pub(crate) fn job_step(key: &str) -> Cow<'static, str> {
+    let is_word = |part: &&str| {
+        part.bytes()
+            .all(|byte| byte.is_ascii_lowercase() || b"_-.".contains(&byte))
+    };
+    let kind = key.split(':').take_while(is_word).collect::<Vec<_>>();
+    format!("job:{}", kind.join(":")).into()
 }
 
 #[derive(Default)]
@@ -349,6 +361,23 @@ mod tests {
     }
 
     #[test]
+    fn a_hold_that_applies_a_job_names_its_kind_and_never_what_it_is_about() {
+        for (key, step) in [
+            ("tick", "job:tick"),
+            (
+                "read:agent:418c81e2-4a82-4d6a-b314-3bf318a50439",
+                "job:read:agent",
+            ),
+            (
+                "move-clone-remove:/home/person/clone",
+                "job:move-clone-remove",
+            ),
+        ] {
+            assert_eq!(job_step(key), step);
+        }
+    }
+
+    #[test]
     fn a_summary_says_where_the_time_of_its_longest_hold_went() {
         let mut holds = SlowHolds::default();
         let hold = |held_ms, commit_ms, sql_ms| {
@@ -361,7 +390,7 @@ mod tests {
             observation.costs.commit = Duration::from_millis(commit_ms);
             observation.costs.sql = Duration::from_millis(sql_ms);
             observation.costs.checkpoint = Duration::from_millis(3);
-            observation.costs.longest_step = Some(("editor", Duration::from_millis(sql_ms)));
+            observation.costs.longest_step = Some(("editor".into(), Duration::from_millis(sql_ms)));
             observation
         };
         assert!(holds.record(&hold(1_000, 1, 1), 0).is_some());

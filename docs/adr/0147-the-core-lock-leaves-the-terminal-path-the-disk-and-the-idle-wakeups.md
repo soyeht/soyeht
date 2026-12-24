@@ -149,7 +149,8 @@ Behaviour unchanged. The guard of the lock measures every hold, not only the one
   done on a thread that holds no lock is not timed at all.
 - **What is logged, always on:** the existing `engine.core_lock_slow` line gains the wait and the
   split (`waitedMs`, `sqlMs`, `commitMs`, `checkpointMs`, `segmentMs`, `fileMs`), a tick names its longest
-  step (`step`, `stepMs`), which holds what no column sees, and a hold is also slow when the
+  step (`step`, `stepMs`), which holds what no column sees (the apply of a background job is a step,
+  `job:` and the kind of the job), and a hold is also slow when the
   wait was 100 ms or more. And, once a minute, one usage line (`core_lock_usage`) for each of the ten
   busiest purposes (a request is a purpose of its own, named by its allow-listed method): the number
   of holds, the share of the minute the lock was held, the p50 and p99 of the hold and of the wait,

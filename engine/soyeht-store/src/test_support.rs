@@ -74,6 +74,12 @@ impl DatabaseProbe {
         Ok(crate::checkpoint::log_pages(&self.connection)?.0)
     }
 
+    /// Keeps the log from starting again while this probe lives, so that it only grows.
+    pub fn keep_log(&self) -> Result<()> {
+        let read = "BEGIN; SELECT count(*) FROM events";
+        Ok(self.connection.execute_batch(read)?)
+    }
+
     pub fn age_agent(&self, pane_id: &str, cancel: bool) -> Result<()> {
         let raw: String = self.connection.query_row(
             "SELECT payload FROM agent_runtime WHERE pane_id=?1",

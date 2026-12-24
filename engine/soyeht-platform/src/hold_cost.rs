@@ -8,6 +8,7 @@
 //! for work another thread does, and work on a thread that holds no lock is not timed at all.
 
 use std::{
+    borrow::Cow,
     cell::RefCell,
     time::{Duration, Instant},
 };
@@ -35,7 +36,7 @@ pub enum Cost {
 }
 
 /// The time a hold spent on each [`Cost`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Costs {
     pub sql: Duration,
     pub commit: Duration,
@@ -44,7 +45,7 @@ pub struct Costs {
     pub file: Duration,
     /// The longest [`step`] of the hold and its name, if it had one. Its time holds what the other
     /// costs say of it, and what none of them sees.
-    pub longest_step: Option<(&'static str, Duration)>,
+    pub longest_step: Option<(Cow<'static, str>, Duration)>,
 }
 
 impl Costs {
@@ -131,6 +132,11 @@ pub fn timed<T>(cost: Cost, work: impl FnOnce() -> T) -> T {
 
 /// Runs `work`, one named part of a hold that does many things, and remembers the longest.
 pub fn step<T>(name: &'static str, work: impl FnOnce() -> T) -> T {
+    step_named(|| Cow::Borrowed(name), work)
+}
+
+/// [`step`] with a name that has to be made: it is asked for only when the step is the longest.
+pub fn step_named<T>(name: impl FnOnce() -> Cow<'static, str>, work: impl FnOnce() -> T) -> T {
     if !charging() {
         return work();
     }
@@ -139,8 +145,8 @@ pub fn step<T>(name: &'static str, work: impl FnOnce() -> T) -> T {
     let took = started.elapsed();
     with_account(|account| {
         let longest = &mut account.costs.longest_step;
-        if longest.is_none_or(|(_, before)| took > before) {
-            *longest = Some((name, took));
+        if longest.as_ref().is_none_or(|(_, before)| took > *before) {
+            *longest = Some((name(), took));
         }
     });
     value
@@ -239,8 +245,8 @@ mod tests {
         assert_eq!(step("unmeasured", || 7), 7);
         start();
         step("short", || ());
-        step("long", || thread::sleep(PAUSE));
-        step("short", || ());
+        step_named(|| "long".into(), || thread::sleep(PAUSE));
+        step_named(|| panic!("the name of a short step is not made"), || ());
         let (name, took) = finish().longest_step.unwrap();
         assert_eq!(name, "long");
         assert!(took >= PAUSE, "{took:?}");
