@@ -23,7 +23,7 @@ private func request() throws -> PairPrompt {
 
 /// A client whose engine refuses every request as an unsigned one does.
 @MainActor private func refusedClient() -> EngineClient {
-  let client = EngineClient(socket: "/tmp/sheet-failure.sock")
+  let client = EngineClient(socket: "/tmp/sheet-failure-\(UUID().uuidString.prefix(8)).sock")
   client.requestStub = { _, _ in throw refusal }
   return client
 }
@@ -49,10 +49,10 @@ private actor Held {
   let client = refusedClient()
   #expect(client.pairingSheetCode == .waiting)
   client.beginPairing()
-  await settle { client.pairingFailure.notice != nil }
+  await settle { client.pairingStart.notice != nil }
 
   #expect(
-    client.pairingFailure.notice
+    client.pairingStart.notice
       == SheetNotice(message: ClientPolicy.pairingUnavailable, reason: notSigned))
   // Neither a spinner nor the window's alert, which a sheet would hide until it closed.
   #expect(client.pairingSheetCode == .failed)
@@ -62,12 +62,12 @@ private actor Held {
 @MainActor @Test func anotherTryClearsWhatThePairingSheetSaid() async throws {
   let client = refusedClient()
   client.beginPairing()
-  await settle { client.pairingFailure.notice != nil }
+  await settle { client.pairingStart.notice != nil }
 
   let answer = try windowAnswer()
   client.requestStub = { _, _ in answer }
   client.beginPairing()
-  #expect(client.pairingFailure.notice == nil)
+  #expect(client.pairingStart.notice == nil)
   #expect(client.pairingSheetCode == .waiting)
   await settle { client.pairCode != nil }
   #expect(client.pairingSheetCode == .code)
@@ -86,7 +86,57 @@ private actor Held {
   await settle { client.problem != nil }
 
   #expect(client.problem == "\(ClientPolicy.pairingUnavailable) \(notSigned)")
-  #expect(client.pairingFailure.notice == nil)
+  #expect(client.pairingStart.notice == nil)
+}
+
+@MainActor @Test func aDecisionThatSucceedsKeepsThePairingWindowsFailure() async throws {
+  let client = refusedClient()
+  client.beginPairing()
+  await settle { client.pairingSheetCode == .failed }
+
+  client.requestStub = { _, _ in .object([:]) }
+  let prompt = try request()
+  client.pairRequests = [prompt]
+  client.decidePairing(prompt, approve: false, from: client.pairingFailure)
+  await settle { client.pairRequests.isEmpty }
+
+  // No start is in flight: neither a spinner nor the instruction to scan comes back.
+  #expect(client.pairingSheetCode == .failed)
+  #expect(client.pairingStart.notice != nil)
+}
+
+/// The sheet closed and opened again while the first window was still being asked for.
+@MainActor @Test(arguments: [true, false])
+func aSupersededPairingStartIsDropped(_ firstFails: Bool) async throws {
+  let client = refusedClient()
+  let held = Held()
+  let answer = try windowAnswer()
+  let late = try JsonValue.encoded(
+    DevicePairStartResult(
+      code: "late", expiresAt: "2026-12-23T12:00:00Z", uri: "soyeht-next://pair?host=b.example"))
+  var asked = 0
+  var answered = false
+  client.requestStub = { _, _ in
+    asked += 1
+    if asked > 1 { return answer }
+    await held.wait()
+    answered = true
+    if firstFails { throw refusal }
+    return late
+  }
+  client.beginPairing()
+  await settle { asked == 1 }
+  client.clearPairCode()
+  client.beginPairing()
+  await settle { client.pairCode != nil }
+
+  await held.release()
+  await settle { answered }
+
+  #expect(client.pairCode?.code == "code")
+  #expect(client.pairingSheetCode == .code)
+  #expect(client.pairingStart.notice == nil)
+  #expect(client.problem == nil)
 }
 
 @MainActor @Test func aDenialOrARevocationThatFailsIsSaidInThePairingSheet() async throws {

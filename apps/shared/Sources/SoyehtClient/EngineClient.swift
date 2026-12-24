@@ -105,6 +105,9 @@ public final class EngineClient {
   public internal(set) var pairCode: DevicePairStartResult?
   /// What the pairing sheet says when one of its calls did not succeed.
   @ObservationIgnored public let pairingFailure = SheetFailure()
+  /// What became of the pairing window: its own, so no other call of the sheet clears it.
+  @ObservationIgnored public let pairingStart = SheetFailure()
+  @ObservationIgnored var pairingStarts = 0
   /// Whether paired devices can reach the engine; `nil` until the engine says.
   public internal(set) var reachability: EngineReachability?
   public internal(set) var connectionActor: Actor?

@@ -147,7 +147,7 @@ struct PhoneWritingWorkspace: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") { showingNewText = false }
+          Button("Cancel") { sheetFailure.close { showingNewText = false } }
         }
         ToolbarItem(placement: .confirmationAction) {
           Button("Create") { createText() }
@@ -200,7 +200,7 @@ struct PhoneWritingWorkspace: View {
       )
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") { splitRequest = nil }
+          Button("Cancel") { sheetFailure.close { splitRequest = nil } }
         }
         ToolbarItem(placement: .confirmationAction) {
           Button("Create") { createSplit(request) }

@@ -41,7 +41,8 @@ struct PhoneWritingScenes: View {
       }
       .phoneWritingSheetScroll()
       .phoneWritingSheetNavigation("Scenes")
-      .phoneWritingDoneToolbar(minimumTarget: sheetPlan.minimumActionTarget, dismiss: dismiss)
+      .phoneWritingDoneToolbar(
+        minimumTarget: sheetPlan.minimumActionTarget, dismiss: dismiss, closing: failure)
     }
     .phoneWritingSheet(.scenes)
     .saysFailure(failure)

@@ -225,7 +225,7 @@ private struct WritingDocumentCreateSheet: View {
         .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
       SheetFailureText(failure, style: MacTheme.agentConversation)
       HStack {
-        Button("Cancel") { dismiss() }.buttonStyle(.floatingSecondary)
+        Button("Cancel") { failure.close { dismiss() } }.buttonStyle(.floatingSecondary)
         Spacer()
         Button("Create") { create() }
           .buttonStyle(.floatingPrimary)
@@ -242,11 +242,16 @@ private struct WritingDocumentCreateSheet: View {
     guard let submission = draft.submission(creating: creating) else { return }
     creating = true
     failure.run(in: client) {
-      defer { creating = false }
-      let result = try await client.createWritingDocument(
-        workspaceId: workspaceId, section: section, title: submission.title,
-        relativeFolder: submission.relativeFolder)
-      onCreated(result.pane.paneId)
+      do {
+        let result = try await client.createWritingDocument(
+          workspaceId: workspaceId, section: section, title: submission.title,
+          relativeFolder: submission.relativeFolder)
+        onCreated(result.pane.paneId)
+      } catch {
+        // Only a failure gives the button back: after a success the sheet is on its way out.
+        creating = false
+        throw error
+      }
     }
   }
 }

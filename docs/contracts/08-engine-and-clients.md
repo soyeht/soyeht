@@ -285,7 +285,9 @@ refusal under them, in place of a code. `contracts/vectors/pairing-approval.json
 **A failure in the Mac's pairing sheet.** The window's alert is not shown while a sheet is attached, so
 the sheet says the failures of its own calls, at once and in itself. A `device.pair.start` that does not
 succeed is shown as the desktop client shows it, in place of the code and of the instruction to scan:
-`pairingUnavailable`, with the engine's own words under it, and no spinner. A denial or a revocation
+`pairingUnavailable`, with the engine's own words under it, and no spinner. That stays until the
+window is asked for again, whatever else the sheet does, and the answer of a request that a later one
+superseded is dropped. A denial or a revocation
 asked from the sheet that does not succeed is said in the engine's words, and the request or the device
 stays. A call that fails after the sheet was closed is told by the window's alert, so an approval, which
 closes the sheet, is never silent. The other sheets of the Mac, iPhone and iPad that wait on the engine

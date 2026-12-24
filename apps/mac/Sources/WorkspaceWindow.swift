@@ -583,6 +583,7 @@ struct WorkspaceWindow: View {
       } else if window != .failed {
         ProgressView().frame(width: 292, height: 292)
       }
+      SheetFailureText(client.pairingStart, style: MacTheme.agentConversation)
       SheetFailureText(client.pairingFailure, style: MacTheme.agentConversation)
       if let request = client.pairRequests.first {
         PairApprovalView(request: request) { approve in

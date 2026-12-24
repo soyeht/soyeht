@@ -5,11 +5,12 @@ import SwiftUI
 extension View {
   /// The Done button that closes a writing sheet.
   func phoneWritingDoneToolbar(
-    minimumTarget: Double, dismiss: DismissAction
+    minimumTarget: Double, dismiss: DismissAction, closing failure: SheetFailure? = nil
   ) -> some View {
     toolbar {
       ToolbarItem(placement: .confirmationAction) {
         Button {
+          failure?.close()
           dismiss()
         } label: {
           PhoneWritingActionLabel(title: "Done", minimumTarget: minimumTarget)

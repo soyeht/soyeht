@@ -32,6 +32,13 @@ public struct SheetNotice: Equatable, Sendable {
     notice = nil
   }
 
+  /// The sheet's own button closes it: what a call answers while the sheet animates out is said by
+  /// the window, not to a sheet that is going.
+  public func close(then dismiss: () -> Void) {
+    close()
+    dismiss()
+  }
+
   /// Runs a call of the sheet. What it said before goes, and a failure is said by the sheet, or by
   /// the window of `client` when the sheet was closed meanwhile: in the engine's words, or under
   /// the sheet's own sentence, `headline`, when it has one.

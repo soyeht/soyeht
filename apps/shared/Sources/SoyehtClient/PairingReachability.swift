@@ -42,7 +42,7 @@ public enum PairingSheetCode: Equatable {
 extension EngineClient {
   public var pairingSheetCode: PairingSheetCode {
     if pairCode != nil { return .code }
-    return pairingFailure.notice == nil ? .waiting : .failed
+    return pairingStart.notice == nil ? .waiting : .failed
   }
 
   /// The pairing sheet's instruction, or why paired devices cannot reach this Mac.
@@ -51,14 +51,22 @@ extension EngineClient {
     return (PairingCopy.scanInstruction, false)
   }
 
+  /// Asks for a pairing window. A later call supersedes this one, whose answer is then dropped.
   public func beginPairing() {
-    pairingFailure.run(in: self, saying: ClientPolicy.pairingUnavailable) {
-      let code = try await self.mutation(
-        .devicePairStart,
-        DevicePairStartParams(idempotencyKey: UUID().uuidString)
-      ).decoded(DevicePairStartResult.self)
-      self.pairCode = code
-      if let reachability = code.reachability { self.reachability = reachability }
+    pairingStarts += 1
+    let start = pairingStarts
+    pairingStart.run(in: self, saying: ClientPolicy.pairingUnavailable) {
+      do {
+        let code = try await self.mutation(
+          .devicePairStart,
+          DevicePairStartParams(idempotencyKey: UUID().uuidString)
+        ).decoded(DevicePairStartResult.self)
+        guard start == self.pairingStarts else { return }
+        self.pairCode = code
+        if let reachability = code.reachability { self.reachability = reachability }
+      } catch {
+        if start == self.pairingStarts { throw error }
+      }
     }
   }
   /// `sheet` is the failure of the sheet the person asked from; without one the window says it.
@@ -71,6 +79,7 @@ extension EngineClient {
   /// The pairing sheet closed: its code and what it said go.
   public func clearPairCode() {
     pairCode = nil
+    pairingStart.close()
     pairingFailure.close()
   }
   public func decidePairing(

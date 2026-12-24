@@ -297,7 +297,7 @@ private struct BeatEditorSheet: View {
       .font(MacTheme.ui(MacTheme.TypeScale.control))
       SheetFailureText(failure, style: MacTheme.agentConversation)
       HStack {
-        Button("Cancel") { dismiss() }.buttonStyle(.floatingSecondary)
+        Button("Cancel") { failure.close { dismiss() } }.buttonStyle(.floatingSecondary)
         Spacer()
         Button("Save idea") { save() }
           .buttonStyle(.floatingPrimary).disabled(!valid || saving)

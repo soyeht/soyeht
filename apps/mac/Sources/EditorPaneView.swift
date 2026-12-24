@@ -550,7 +550,7 @@ private struct EditorReviewCommentSheet: View {
       SheetFailureText(failure, style: MacTheme.agentConversation)
       HStack {
         Spacer()
-        Button("Cancel") { isPresented = false }.buttonStyle(.floatingSecondary)
+        Button("Cancel") { failure.close { isPresented = false } }.buttonStyle(.floatingSecondary)
         Button("Send request", action: submit)
           .buttonStyle(.floatingPrimary).disabled(!contentReady)
       }
@@ -718,7 +718,7 @@ private struct EditorReferencesSheet: View {
         Text("References")
           .font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .bold))
         Spacer()
-        Button("Done") { isPresented = false }.buttonStyle(.paneSecondary)
+        Button("Done") { failure.close { isPresented = false } }.buttonStyle(.paneSecondary)
       }
       SheetFailureText(failure, style: MacTheme.agentConversation)
       if items.isEmpty {
