@@ -92,6 +92,8 @@
       server = try FakeEngineServer(answer: { file.answer($0) })
       wire = try await server.openedWire()
       client.channel.attach(wire)
+      // Typed text is sent only while the client is connected.
+      client.connected = true
       client.connectionActor = Actor(
         role: .human_local, client: "mac", deviceId: nil, paneId: nil)
       let (client, wire, queue, pending) = (client, wire, queue, client.channel.pending)
@@ -113,13 +115,18 @@
       }
     }
 
-    /// Another pane takes the selection, so that no connection reads this one for being selected.
-    func selectAnotherPane() {
+    /// A second pane, a terminal.
+    func addShell() {
       client.upsertPane(
         Pane(
           paneId: "pane-2", workspaceId: "workspace-1", name: "Shell", cwd: "/repo",
           mode: .terminal, state: .idle, source: .protocol, confidence: 1, phrase: "Shell",
           generation: 1, cols: 80, rows: 24, record: false))
+    }
+
+    /// Another pane takes the selection, so that no connection reads this one for being selected.
+    func selectAnotherPane() {
+      addShell()
       client.select("pane-2")
     }
 
@@ -265,32 +272,32 @@
   }
 
   @MainActor @Test(arguments: [PaneMode.editor, PaneMode.writing])
-  func aFailedSaveIsSaidAgainAfterAReconnect(mode: PaneMode) async throws {
+  func aFailedSaveIsStillSaidAfterAReconnect(mode: PaneMode) async throws {
     let pane = try await FilePane(mode)
     defer { pane.stop() }
     pane.selectAnotherPane()
     try pane.engineCannotSave(.denied)
     try await until { pane.state == .notSaved }
     let loadKey = pane.client.writingLoadKey(paneId)
-
-    // The snapshot of a new connection holds the file and not why its save failed.
-    try pane.client.applyEditorSnapshot(
-      ["files": [.encoded(pane.file.document)]], panes: pane.client.panes)
-    #expect(pane.state == .unsaved)
-    #expect(pane.notices().isEmpty)
-
-    // Settling the connection reads the selected pane only.
-    try await pane.client.settleConnection()
-    #expect(pane.state == .unsaved)
-    // A writing pane reads again because its key changed, an editor pane because its own does.
-    #expect(pane.client.writingLoadKey(paneId) != loadKey)
-    if mode == .writing {
-      try await pane.client.loadWritingPaneForItsView(paneId)
-    } else {
-      await pane.client.loadEditorPane(paneId, refreshing: false)
+    /// The snapshot of a new connection, which holds the file and not why its save failed.
+    func snapshot() throws {
+      try pane.client.applyEditorSnapshot(
+        ["files": [.encoded(pane.file.document)]], panes: pane.client.panes)
     }
+
+    // Still dirty, the file keeps the reason with its page, and no pane has to read for it.
+    try snapshot()
+    try await pane.client.settleConnection()
     #expect(pane.state == .notSaved)
     #expect(pane.notices() == [saveFailed(.denied)])
+    // A writing pane reads again for its document's structure.
+    #expect(pane.client.writingLoadKey(paneId) != loadKey)
+
+    // Saved while the connection was away: nothing failed any more.
+    try pane.file.set(dirty: false)
+    try snapshot()
+    #expect(pane.state == .saved)
+    #expect(pane.notices().isEmpty)
   }
 
   @MainActor @Test(arguments: [true, false])
@@ -310,6 +317,34 @@
     // Only that one load is skipped.
     try await pane.client.loadWritingPaneForItsView(paneId)
     #expect(reads() == 2)
+  }
+
+  @MainActor @Test(arguments: [true, false])
+  func aPaneLeftWhileTheTerminalsComeBackIsStillReadOnce(askedFirst: Bool) async throws {
+    let pane = try await FilePane(.writing)
+    defer { pane.stop() }
+    pane.client.connected = false
+    pane.addShell()
+    pane.client.select(paneId)
+    // A paired device whose board shows the shell: the connection waits for its stream.
+    let shellView = NSObject()
+    pane.client.terminalPresenters.attach(shellView, paneId: "pane-2")
+    let (client, file) = (pane.client, pane.file)
+    let subscribe = RequestMethod.paneStreamSubscribe.rawValue
+    pane.server.setAnswer { $0.method == subscribe ? nil : file.answer($0) }
+    let settle = Task { try await client.settleConnection(followsEveryTerminal: false) }
+    try await until { pane.server.requests.contains { $0.method == subscribe } }
+
+    if askedFirst { try await client.loadWritingPaneForItsView(paneId) }
+    client.select("pane-2")
+    if !askedFirst { try await client.loadWritingPaneForItsView(paneId) }
+    let held = pane.server.requests.first { $0.method == subscribe }
+    try pane.server.push(json: [
+      .object(["jsonrpc": .string("2.0"), "id": .string(held?.id ?? ""), "result": .object([:])])
+    ])
+    try await settle.value
+    #expect(pane.server.requests.filter { $0.method == RequestMethod.fileRead.rawValue }.count == 1)
+    withExtendedLifetime(shellView) {}
   }
 
   @MainActor @Test func theHeaderNeverLooksSavedWhileTheTextIsNotOnTheDisk() throws {
