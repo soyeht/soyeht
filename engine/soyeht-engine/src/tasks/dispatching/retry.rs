@@ -41,8 +41,8 @@ impl DispatchRetries {
             })
     }
 
-    /// The loop of `pane` is set again, or the pane started or closed: what it lost before does not
-    /// count any more.
+    /// The pane started, closed or had its loop set again: what it lost before does not count any
+    /// more.
     pub(crate) fn forget_lost_tasks(&mut self, pane: &str) {
         self.lost.remove(pane);
     }
@@ -74,6 +74,12 @@ pub(super) fn waiting(
         .dispatch_checkpoint(workspace, task_id)
         .map_err(errors::storage)?;
     Ok(checkpoint.filter(|checkpoint| checkpoint.stage == "worktree_created"))
+}
+
+/// The pane started for its task, so what its loop lost before does not count any more.
+pub(super) fn started(core: &mut Core, pane: &str) {
+    let retries = &mut core.supervisor_retry.dispatch_retries;
+    retries.forget_lost_tasks(pane);
 }
 
 /// The failure the dispatch of the task waits after, if it waits after one. The rows are not looked at

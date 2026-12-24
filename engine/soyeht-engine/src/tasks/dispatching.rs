@@ -346,9 +346,7 @@ impl Core {
             if !self.ensure_task_pane(&task, &pane_id, &checkpoint, harness)? {
                 return Ok(());
             }
-            self.supervisor_retry
-                .dispatch_retries
-                .forget_lost_tasks(&pane_id);
+            retry::started(self, &pane_id);
             checkpoint.stage = "pane_opened".into();
             self.store
                 .record_dispatch_checkpoint(workspace, task_id, &checkpoint)
