@@ -109,6 +109,8 @@ public final class EditorFindController {
   public private(set) var options = EditorFindOptions()
   public private(set) var result: FileFindResult?
   public private(set) var problem: String?
+  /// The engine owes the bar an answer for longer than `patience`: no count is true meanwhile.
+  private var isLate = false
   /// Bumped when the query field should take focus.
   public private(set) var fieldFocusRequest = 0
   /// Bumped when focus should return to the text.
@@ -118,6 +120,8 @@ public final class EditorFindController {
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var pending: Task<Void, Never>?
   @ObservationIgnored private var replacing = false
+  @ObservationIgnored private var waiting: Task<Void, any Error>?
+  var patience = Duration.milliseconds(ClientPolicy.editorFindWaitMs)
   /// Where the search on its way that takes the caret along started from.
   @ObservationIgnored private var going: (from: TextPosition, direction: FileFindDirection)?
 
@@ -126,8 +130,12 @@ public final class EditorFindController {
     self.fileId = fileId
   }
 
-  /// "3 of 41", "No results", the engine's complaint, or nothing yet.
-  public var status: String { Self.status(query: query, result: result, problem: problem) }
+  /// "3 of 41", "No results", why there is no count, or nothing yet.
+  public var status: String {
+    isLate
+      ? ClientPolicy.editorFindWaiting
+      : Self.status(query: query, result: result, problem: problem)
+  }
 
   static func status(query: String, result: FileFindResult?, problem: String?) -> String {
     if let problem { return problem }
@@ -153,6 +161,7 @@ public final class EditorFindController {
 
   public func close() {
     pending?.cancel()
+    answered()
     generation += 1
     isPresented = false
     result = nil
@@ -217,6 +226,7 @@ public final class EditorFindController {
     let query = options.query(query)
     let replacement = replacement
     replacing = true
+    awaitAnswer(token)
     pending = Task { [weak self, client, fileId] in
       defer { self?.replacing = false }
       do {
@@ -240,7 +250,9 @@ public final class EditorFindController {
     generation += 1
     let token = generation
     going = moving && !query.isEmpty ? (from, direction) : nil
+    waiting?.cancel()
     guard !query.isEmpty else {
+      answered()
       result = nil
       problem = nil
       return
@@ -249,6 +261,7 @@ public final class EditorFindController {
     pending = Task { [weak self] in
       do {
         if debounce { try await Task.sleep(for: .milliseconds(120)) }
+        self?.awaitAnswer(token)
         try await self?.find(query, from: from, direction: direction, token: token, moving: moving)
       } catch is CancellationError {
       } catch {
@@ -266,6 +279,7 @@ public final class EditorFindController {
       ? try await client.findInEditorFile(fileId, query: query, from: from, direction: direction)
       : try await client.recountEditorFind(fileId, query: query, from: from)
     guard generation == token else { return }
+    answered()
     going = nil
     result = found
     problem = nil
@@ -274,8 +288,32 @@ public final class EditorFindController {
 
   private func fail(_ error: Error, token: Int) {
     guard generation == token else { return }
+    answered()
     going = nil
     result = nil
-    problem = error.localizedDescription
+    problem =
+      if case ClientFailure.requestTimeout = error {
+        ClientPolicy.editorFindWaiting
+      } else {
+        error.localizedDescription
+      }
+  }
+
+  /// The bar says so when the answer takes longer than `patience`, also when what is waited for is
+  /// an edit the engine has to take first.
+  private func awaitAnswer(_ token: Int) {
+    guard generation == token else { return }
+    waiting?.cancel()
+    waiting = Task { [weak self, patience] in
+      try await Task.sleep(for: patience)
+      try Task.checkCancellation()
+      self?.problem = nil
+      self?.isLate = true
+    }
+  }
+
+  private func answered() {
+    waiting?.cancel()
+    isLate = false
   }
 }

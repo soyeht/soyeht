@@ -36,6 +36,8 @@ public enum ClientPolicy {
     public static let wakeDialFloorSeconds: Double = 5.0
     public static let renderedViewKeepAliveMs = 10000
     public static let renderedViewKeepAliveSeconds: Double = 10.0
+    public static let editorFindWaitMs = 1000
+    public static let editorFindWaitSeconds: Double = 1.0
     public static let webReadSettlePollMs = 80
     public static let webReadSettlePollSeconds: Double = 0.08
     public static let webReadDeadlineShare: Double = 0.8
@@ -109,6 +111,7 @@ public enum ClientPolicy {
     public static let editorNotConnected = "Not connected. Your changes are kept here."
     public static let editorNotConnectedCaretAway = "Not connected. Your changes are kept. Click in the text to type."
     public static let editorKeysNotTyped = "Not everything you typed was added, because the text around the caret could not be loaded. Click in the text and type again."
+    public static let editorFindWaiting = "The engine has not answered yet."
     public static let editorEditsStale = "The file changed before your last changes were saved."
     public static let editorEditsPaused = "Typing is paused. Copy what you need first."
     public static let editorEditsPausedRetry = "Typing is paused. Try again, or copy what you need first."

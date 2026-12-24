@@ -196,7 +196,7 @@
   }
 
   /// A read that waits until the test answers it.
-  @MainActor private final class HeldRead {
+  @MainActor final class HeldRead {
     private var answer: CheckedContinuation<Void, any Error>?
     var isAsked: Bool { answer != nil }
     func hold() async throws { try await withCheckedThrowingContinuation { answer = $0 } }

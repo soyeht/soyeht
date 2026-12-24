@@ -42,5 +42,38 @@
       surface.draw()
       #expect(surface.position == [80, 0])
     }
+
+    /// The engine owes the answer to the search, or to an edit that has to be in the file first.
+    @Test(arguments: [RequestMethod.fileFind, .fileWrite])
+    func theBarSaysWhyThereIsNoCountWhileTheEngineDoesNotAnswer(owed: RequestMethod) async throws {
+      let surface = try await CaretSurface(numberedLines(100))
+      let (client, answer) = (surface.engine.client, HeldRead())
+      let engine = try #require(client.requestStub)
+      client.requestStub = { method, params in
+        if method == owed, !answer.isAsked { try await answer.hold() }
+        return try await engine(method, params)
+      }
+      try surface.click(line: 10, column: 0)
+      surface.type("X")
+      let find = EditorFindController(client: client, fileId: "file-1")
+      find.patience = .zero
+      find.present(replace: false, selection: nil, selectedText: "line 81")
+      try await until { answer.isAsked && !find.status.isEmpty }
+      #expect(find.status == ClientPolicy.editorFindWaiting)
+      #expect(find.problem == nil)
+      answer.resume()
+      try await until { find.hasMatches }
+      #expect(find.status == "1 of 1")
+    }
+
+    @Test func aSearchThatGotNoAnswerInTimeSaysSo() async throws {
+      let surface = try await CaretSurface(numberedLines(100))
+      surface.engine.client.requestStub = { method, _ in
+        throw ClientFailure.requestTimeout(method.rawValue)
+      }
+      let find = find("line 81", on: surface)
+      try await until { find.problem != nil }
+      #expect(find.status == ClientPolicy.editorFindWaiting)
+    }
   }
 #endif

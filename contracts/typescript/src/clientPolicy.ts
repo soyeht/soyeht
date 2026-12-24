@@ -17,7 +17,8 @@ export const clientPolicy = {
     "bridgeGreetingMs": 45000,
     "machineProbeMs": 3000,
     "wakeDialFloorMs": 5000,
-    "renderedViewKeepAliveMs": 10000
+    "renderedViewKeepAliveMs": 10000,
+    "editorFindWaitMs": 1000
   },
   "webRead": {
     "settlePollMs": 80,
@@ -255,6 +256,7 @@ export const clientPolicy = {
     "editorNotConnected": "Not connected. Your changes are kept here.",
     "editorNotConnectedCaretAway": "Not connected. Your changes are kept. Click in the text to type.",
     "editorKeysNotTyped": "Not everything you typed was added, because the text around the caret could not be loaded. Click in the text and type again.",
+    "editorFindWaiting": "The engine has not answered yet.",
     "editorEditsStale": "The file changed before your last changes were saved.",
     "editorEditsPaused": "Typing is paused. Copy what you need first.",
     "editorEditsPausedRetry": "Typing is paused. Try again, or copy what you need first.",

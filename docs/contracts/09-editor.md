@@ -52,7 +52,9 @@ watches the disk, keeps history); the app renders and edits.
 9b. In-file find and replace (`Cmd+F`, `Cmd+Option+F`, `Cmd+G`,
     `Cmd+Shift+G`, Escape) over the whole file with case, whole-word and
     regex toggles, a match count, and Replace All as one undo step (ADR 0073). While the bar is
-    open the matches are counted again after an edit; that moves neither the caret nor the view.
+    open the matches are counted again after an edit and on a new connection; that moves neither
+    the caret nor the view. When it cannot count, the bar says why in place of the count: with no
+    answer after `editorFindWaitMs` of `x-clientPolicy`, that the engine has not answered yet.
 9c. The view follows the caret after typing, deleting, pasting and Vim motions (in a visual
     selection, the end being moved; with several carets, the first). Without soft wrap (the
     default, ADR 0074) a long line scrolls sideways; with View > Soft Wrap (`Cmd+Option+Z`) it
