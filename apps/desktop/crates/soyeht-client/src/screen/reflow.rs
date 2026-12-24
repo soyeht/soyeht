@@ -315,6 +315,19 @@ pub(super) fn rebuilt(
     (next, cut)
 }
 
+/// The sequences that draw the rows of `screen` again where they are on one of `rows` by `cols`,
+/// with the cursor where it was.
+pub(super) fn rows_in_place(screen: &vt100::Screen, rows: u16, cols: u16) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (index, row) in (1..=rows).zip(screen.rows_formatted(0, cols)) {
+        out.extend_from_slice(format!("\x1b[{index};1H\x1b[m").as_bytes());
+        out.extend_from_slice(&row);
+    }
+    let (row, column) = screen.cursor_position();
+    out.extend_from_slice(format!("\x1b[{};{}H", row + 1, column + 1).as_bytes());
+    out
+}
+
 /// The first and the last row of the logical line `line` is in.
 fn chain_around(lines: &mut Lines, line: usize) -> (usize, usize) {
     let mut first = line;

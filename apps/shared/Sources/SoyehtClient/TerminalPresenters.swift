@@ -278,12 +278,13 @@ extension EngineClient: TerminalStreamControl {
         deliverTerminalOutput(to: delivery.paneId, bytes: Data(head), reset: false)
         rest = rest.dropFirst(head.count)
       }
-      tellTerminalSize(change.grid, paneId: delivery.paneId)
+      tellTerminalSize(
+        delivery.isReplay ? .replayed(change.grid) : .live(change.grid), paneId: delivery.paneId)
     }
     deliverTerminalOutput(to: delivery.paneId, bytes: Data(rest), reset: false)
   }
-  func tellTerminalSize(_ grid: TerminalGrid?, paneId: String) {
-    terminalSinks.written(at: grid, paneId: paneId, selectedPaneId: selectedPaneId)
+  func tellTerminalSize(_ size: TerminalOutputSize, paneId: String) {
+    terminalSinks.tell(size, paneId: paneId, selectedPaneId: selectedPaneId)
   }
   var terminalOutputSinkCount: Int { terminalSinks.count }
   /// The pane's stream is gone: a subscribe waiting for its replay stops waiting.

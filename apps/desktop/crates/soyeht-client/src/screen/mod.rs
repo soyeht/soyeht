@@ -114,6 +114,15 @@ pub struct TerminalScreen {
     fault_after: Cell<Option<usize>>,
 }
 
+/// What a change of size does with the screen of a program that draws all of it.
+#[derive(Clone, Copy)]
+enum Alternate {
+    /// The program learns the size and draws it again.
+    Cleared,
+    /// The program is not told of the size, so what it drew stays, cut where it does not fit.
+    Kept,
+}
+
 /// The label a contained parser panic logs under; the payload of a panic can carry output text.
 struct ParserPanic;
 
@@ -203,6 +212,10 @@ impl TerminalScreen {
     /// at the new width (see `reflow`), also while a program is on the alternate screen, which
     /// draws itself again when it learns the size.
     pub fn resize(&mut self, rows: u16, cols: u16) {
+        self.resize_with(rows, cols, Alternate::Cleared);
+    }
+
+    fn resize_with(&mut self, rows: u16, cols: u16, alternate: Alternate) {
         self.start_again_if_damaged();
         let (rows, cols) = Self::fitted(rows, cols);
         if (rows, cols) == self.size() {
@@ -210,7 +223,7 @@ impl TerminalScreen {
         }
         // Always by `refit`, which reflows the text: the parser's own `set_size` cuts every row at
         // the new width and keeps nothing of what it cut.
-        if crash::caught(|| self.refit(rows, cols)).is_err() {
+        if crash::caught(|| self.refit(rows, cols, alternate)).is_err() {
             self.recover(rows, cols);
             return;
         }
@@ -294,8 +307,13 @@ impl TerminalScreen {
     /// Replaces the screen by the same one at the new size. The parser stays, so that output
     /// that is cut in the middle of a sequence goes on across the resize, and the pen and the
     /// place of a scrolled view stay too.
-    fn refit(&mut self, rows: u16, cols: u16) {
-        let alternate = self.parser.screen().alternate_screen();
+    fn refit(&mut self, rows: u16, cols: u16, kept: Alternate) {
+        let screen = self.parser.screen();
+        let alternate = screen.alternate_screen();
+        let drawn = match kept {
+            Alternate::Kept if alternate => reflow::rows_in_place(screen, rows, cols),
+            _ => Vec::new(),
+        };
         let mut old = vt100::Parser::new(1, 1, 0);
         std::mem::swap(old.screen_mut(), self.parser.screen_mut());
         if alternate {
@@ -307,6 +325,7 @@ impl TerminalScreen {
         let (mut next, cut) = reflow::rebuilt(&mut old, (rows, cols), self.cut.take());
         if alternate {
             next.process(b"\x1b[?1049h");
+            next.process(&drawn);
         } else {
             next.screen_mut().set_scrollback(view);
         }

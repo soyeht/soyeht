@@ -51,7 +51,7 @@
           streamId: "stream", paneId: paneId, generation: 1, firstRetainedOffset: "0",
           nextOffset: "0", binaryPaneRef: 1))
       client.claimTerminalOutput(
-        paneId: paneId, owner: surface, sizes: { [surface] in surface.history.written(at: $0) },
+        paneId: paneId, owner: surface, sizes: { [surface] in surface.history.written($0) },
         sink: { [surface] bytes, reset in surface.receive(bytes, reset: reset) })
     }
 
@@ -176,9 +176,9 @@
     let host = NSHostingView(rootView: Tab(client: reader.client, isOpen: false))
     window.contentView = host
     host.layoutSubtreeIfNeeded()
-    try await Task.sleep(for: .milliseconds(50))
+    try await waitUntil { reader.client.terminalViewRegistry.identity(for: paneId) != nil }
     let mounted = reader.client.terminalViewRegistry.surface(for: paneId) { reader.surface }.view
-    #expect(mounted.window === window)
+    try await waitUntil { mounted.window === window }
     var replay = SentReplay()
     replay.output = Data("old".utf8)
     replay.sizes = [StreamSize(fromOffset: "0", cols: 200, rows: 40)]
@@ -188,9 +188,7 @@
     let first = { mounted.getTerminal().getLine(row: 0)?.translateToString(trimRight: true) }
     #expect(first() == "")
     host.rootView = Tab(client: reader.client, isOpen: true)
-    host.layoutSubtreeIfNeeded()
-    try await Task.sleep(for: .milliseconds(50))
-    #expect(first() == "old")
+    try await waitUntil { first() == "old" }
   }
 
   /// Hidden tabs whose programs write after a connection draw one for each frame, so the longest
@@ -221,6 +219,57 @@
     }
   }
 
+  /// A pane that is resized while its history waits, by the person on another device: what its
+  /// program writes then waits too, and is drawn at its own size. A size of a process that is gone
+  /// is not taken.
+  @MainActor @Test func aSizeThatChangesWhileOutputWaitsIsThatOfTheOutputAfterIt() throws {
+    let reader = try Reader(cols: 40, rows: 6)
+    reader.surface.history.turns = TerminalHistoryTurns { _, _ in }
+    var replay = SentReplay()
+    replay.output = Data("old\r\n".utf8)
+    replay.sizes = [StreamSize(fromOffset: "0", cols: 11, rows: 6)]
+    try reader.start(replay)
+    try reader.send(replay.output, at: 0)
+    try reader.finish(at: 5)
+    func resize(to cols: UInt32, generation: UInt32, at offset: Int) throws {
+      try reader.notify(
+        .streamResized,
+        StreamResizedEvent(
+          streamId: "stream", generation: generation,
+          size: StreamSize(fromOffset: String(offset), cols: cols, rows: 6)))
+    }
+    // The cursor goes to the last column, whatever it is: the text says the size.
+    let line = Data("aaaaaaaaaa\u{1b}[99Gb\r\n".utf8)
+    try resize(to: 30, generation: 2, at: 5)
+    try reader.send(line, at: 5)
+    try resize(to: 10, generation: 1, at: 5 + line.count)
+    try reader.send(line, at: 5 + line.count)
+    #expect(reader.shown(1) == [""])
+    reader.show()
+    #expect(reader.shown(3) == ["old", "aaaaaaaaaab", "aaaaaaaaab"])
+    // Nothing waits now: live output is drawn at the size of the view.
+    try resize(to: 20, generation: 1, at: 5 + 2 * line.count)
+    try reader.send(Data(String(repeating: "c", count: 30).utf8), at: 5 + 2 * line.count)
+    reader.surface.flushOutput()
+    #expect(reader.shown(4).last == String(repeating: "c", count: 30))
+  }
+
+  @Test func sizesPastTheEndWaitAndTheOldestGiveWay() throws {
+    var position = StreamPosition(streamId: "stream", reference: 1, generation: 1)
+    let past = (100..<200).map { StreamSize(fromOffset: String($0), cols: UInt32($0), rows: 24) }
+    _ = try position.start(
+      StreamReplayStartEvent(
+        streamId: "stream", generation: 1, fromOffset: "0", toOffset: "4", reset: true,
+        sizes: [StreamSize(fromOffset: "2", cols: 80, rows: 24)] + past))
+    #expect(position.sizes.count == StreamPosition.mostSizes)
+    position.next = 4
+    let oldest = 200 - StreamPosition.mostSizes
+    #expect(
+      position.sizeChanges(inLast: 4)
+        == [TerminalSizeChange(at: 2, grid: TerminalGrid(cols: oldest, rows: 24))])
+    #expect(position.sizes.map(\.grid.cols) == Array((oldest + 1)..<200))
+  }
+
   /// The size a history is drawn at is not asked of the engine.
   @MainActor @Test func aReplayOfAnotherSizeResizesNoPane() throws {
     let reader = try Reader(cols: 56, rows: 10)
@@ -243,12 +292,12 @@
     let view = TerminalGrid(cols: 10, rows: 4)
     var history = TerminalHistory()
     for cols in 20..<120 {
-      history.written(at: TerminalGrid(cols: cols, rows: 4), view: view)
+      history.written(.replayed(TerminalGrid(cols: cols, rows: 4)), view: view)
       if cols.isMultiple(of: 2) { #expect(history.hold(Data("line\r\n".utf8))) }
     }
-    history.written(at: nil, view: view)
+    history.written(.replayOver, view: view)
     let stretches = history.takeWhole()
-    #expect(stretches.count <= ProtocolLimits.terminalSizes + 1)
+    #expect(stretches.count <= ProtocolLimits.terminalSizes)
     #expect(stretches.map(\.bytes.count).reduce(0, +) == 50 * 6)
   }
 
@@ -259,7 +308,7 @@
         streamId: "stream", generation: 1, fromOffset: "0", toOffset: "1", reset: true,
         sizes: [StreamSize(fromOffset: "0", cols: .max, rows: 0)]))
     position.next = 1
-    let sizes = try position.sizeChanges(inLast: 1).map(\.grid)
+    let sizes = position.sizeChanges(inLast: 1).map(\.grid)
     #expect(sizes == [TerminalGrid(cols: ProtocolLimits.paneMaxCells, rows: 1)])
   }
 

@@ -168,15 +168,12 @@ public enum PaneInteriorFont {
   @MainActor
   final class MacTerminalViewRegistry {
     private var surfaces: [String: TerminalSurface] = [:]
-    /// Shared by the surfaces: one of them draws at a time.
-    private let historyTurns = TerminalHistoryTurns()
 
     func surface(
       for paneId: String, make: () -> TerminalSurface
     ) -> (view: TerminalSurface, isNew: Bool) {
       if let surface = surfaces[paneId] { return (surface, false) }
       let surface = make()
-      surface.history.turns = historyTurns
       surfaces[paneId] = surface
       return (surface, true)
     }
@@ -234,7 +231,7 @@ public enum PaneInteriorFont {
       view.setAccessibilityLabel("Terminal pane")
       view.updateKeyboardInputEnabled(keyboardInputEnabled)
       client.claimTerminalOutput(
-        paneId: paneId, owner: view, sizes: { [weak view] in view?.history.written(at: $0) },
+        paneId: paneId, owner: view, sizes: { [weak view] in view?.history.written($0) },
         sink: { [weak view] bytes, reset in view?.receive(bytes, reset: reset) })
       context.coordinator.attach(view, refresh: registered.isNew)
       return view

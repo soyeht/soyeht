@@ -88,33 +88,42 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
 
   func attach(_ view: TerminalView, refresh: Bool = true) {
     view.terminalDelegate = self
+    guard let paneId else {
+      let output = output(to: view)
+      client.claimTerminalOutput(owner: self, sizes: output.sizes, sink: output.sink)
+      if refresh { client.refreshTerminal() }
+      return
+    }
+    #if os(macOS)
+      // The Mac's surface claims its pane itself, with a history of its own.
+      if refresh { client.refreshTerminal(paneId) }
+    #else
+      // A board draws several terminals, each taking its own pane's output, and asks for the
+      // pane's screen itself.
+      let output = output(to: view)
+      client.claimTerminalOutput(
+        paneId: paneId, owner: self, sizes: output.sizes, sink: output.sink)
+      client.attachBoardTerminal(paneId: paneId, owner: self)
+    #endif
+  }
+
+  /// What feeds `view` the output of its pane.
+  private func output(
+    to view: TerminalView
+  ) -> (sizes: TerminalOutputSinks.Sizes, sink: (Data, Bool) -> Void) {
     let history = TerminalHistoryDrawing(view)
     history.isShown = view.window != nil
     self.history = history
-    let sink: (Data, Bool) -> Void = { [weak self, weak view] bytes, reset in
-      guard let self, let view else { return }
-      feeding = true
-      defer { feeding = false }
-      if reset { view.getTerminal().resetToInitialState() }
-      if !history.keeps(bytes, reset: reset) { view.feed(byteArray: Array(bytes)[...]) }
-    }
-    let sizes: TerminalOutputSinks.Sizes = { history.written(at: $0) }
-    if paneId == nil {
-      client.claimTerminalOutput(owner: self, sizes: sizes, sink: sink)
-    } else {
-      #if !os(macOS)
-        // A board draws several terminals, each taking its own pane's output, and asks for the
-        // pane's screen itself. The Mac surface claims its pane itself.
-        if let paneId {
-          client.claimTerminalOutput(paneId: paneId, owner: self, sizes: sizes, sink: sink)
-          client.attachBoardTerminal(paneId: paneId, owner: self)
-          return
-        }
-      #endif
-    }
-    if refresh {
-      if let paneId { client.refreshTerminal(paneId) } else { client.refreshTerminal() }
-    }
+    return (
+      sizes: { history.written($0) },
+      sink: { [weak self, weak view] bytes, reset in
+        guard let self, let view else { return }
+        feeding = true
+        defer { feeding = false }
+        if reset { view.getTerminal().resetToInitialState() }
+        if !history.keeps(bytes, reset: reset) { view.feed(byteArray: Array(bytes)[...]) }
+      }
+    )
   }
 
   /// The view came on screen or left it. On a phone and a tablet that is having a window: the

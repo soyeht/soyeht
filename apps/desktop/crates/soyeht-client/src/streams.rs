@@ -5,7 +5,8 @@
 use crate::{Error, Result};
 use soyeht_protocol::{
     StreamGapEvent, StreamInfo, StreamReplayDoneEvent, StreamReplayStartEvent, StreamResizedEvent,
-    StreamSize, limits::PANE_MAX_CELLS,
+    StreamSize,
+    limits::{PANE_MAX_CELLS, TERMINAL_SIZES},
 };
 use std::collections::{HashMap, VecDeque};
 
@@ -30,6 +31,12 @@ pub enum StreamOutput {
         pane_id: String,
         size: Option<(u16, u16)>,
     },
+    /// The live bytes that follow are written for a terminal of `size` (rows, columns). It matters
+    /// where they wait behind a replay; elsewhere they are drawn at the size the pane has.
+    Resized {
+        pane_id: String,
+        size: (u16, u16),
+    },
 }
 
 impl StreamOutput {
@@ -39,10 +46,14 @@ impl StreamOutput {
             Self::Reset { pane_id }
             | Self::Bytes { pane_id, .. }
             | Self::Gap { pane_id }
-            | Self::WrittenAt { pane_id, .. } => pane_id,
+            | Self::WrittenAt { pane_id, .. }
+            | Self::Resized { pane_id, .. } => pane_id,
         }
     }
 }
+
+/// The most sizes that wait for their bytes: those of a replay, and one that changes meanwhile.
+const MOST_WAITING: usize = TERMINAL_SIZES + 1;
 
 #[derive(Debug, Clone)]
 struct Position {
@@ -50,8 +61,10 @@ struct Position {
     reference: u32,
     generation: u32,
     next: Option<u64>,
-    /// The sizes of a replay that is on its way, the ones its bytes have not reached yet.
-    sizes: Option<VecDeque<(u64, (u16, u16))>>,
+    /// The sizes the bytes have not reached yet, by where each one begins.
+    sizes: VecDeque<(u64, (u16, u16))>,
+    /// A replay is on its way: its end was not said yet.
+    replaying: bool,
 }
 
 impl Position {
@@ -66,22 +79,37 @@ impl Position {
             return Err(Error::Invalid("replay start does not continue the stream"));
         }
         self.next = Some(from);
-        let sizes = event.sizes.iter().flatten().map(size_of);
-        self.sizes = Some(sizes.collect::<Result<_>>()?);
+        self.sizes.clear();
+        for size in event.sizes.iter().flatten() {
+            self.expect_size(size)?;
+        }
+        self.replaying = true;
         Ok(event.reset)
+    }
+
+    /// Output of `size` begins where it says. Past the most that wait, the oldest output takes the
+    /// size of the output after it, as in the engine.
+    fn expect_size(&mut self, size: &StreamSize) -> Result<()> {
+        let (from, size) = size_of(size)?;
+        match self.sizes.back_mut() {
+            // Nothing was written at the one before.
+            Some(last) if last.0 >= from => last.1 = size,
+            _ => self.sizes.push_back((from, size)),
+        }
+        if self.sizes.len() > MOST_WAITING
+            && let Some((oldest, _)) = self.sizes.pop_front()
+            && let Some(next) = self.sizes.front_mut()
+        {
+            next.0 = oldest;
+        }
+        Ok(())
     }
 
     /// `bytes`, which end at the position now, cut where the size they were written at changes.
     fn stretches(&mut self, pane_id: &str, mut bytes: Vec<u8>) -> Vec<StreamOutput> {
         let mut outputs = Vec::new();
         let end = self.next.unwrap_or_default();
-        while let Some((from, size)) = self.sizes.as_mut().and_then(|sizes| {
-            sizes
-                .front()
-                .is_some_and(|(from, _)| *from < end)
-                .then(|| sizes.pop_front())
-                .flatten()
-        }) {
+        while let Some((from, size)) = self.sizes.pop_front_if(|(from, _)| *from < end) {
             let rest = usize::try_from(end - from).unwrap_or(usize::MAX);
             let later = bytes.split_off(bytes.len().saturating_sub(rest));
             if !bytes.is_empty() {
@@ -90,9 +118,12 @@ impl Position {
                     bytes,
                 });
             }
-            outputs.push(StreamOutput::WrittenAt {
-                pane_id: pane_id.to_owned(),
-                size: Some(size),
+            let pane_id = pane_id.to_owned();
+            outputs.push(if self.replaying {
+                let size = Some(size);
+                StreamOutput::WrittenAt { pane_id, size }
+            } else {
+                StreamOutput::Resized { pane_id, size }
             });
             bytes = later;
         }
@@ -175,7 +206,8 @@ impl TerminalStreams {
                 reference: info.binary_pane_ref,
                 generation: info.generation,
                 next: None,
-                sizes: None,
+                sizes: VecDeque::new(),
+                replaying: false,
             },
         );
         self.pane_by_reference
@@ -223,15 +255,13 @@ impl TerminalStreams {
         Ok(position.stretches(&pane_id, bytes))
     }
 
-    /// The size of the output changed. It matters to a replay only: live output is drawn at the
-    /// size the pane has, which is the one it is written at.
+    /// The size of the output changes where `event` says.
     pub fn resized(&mut self, event: &StreamResizedEvent) -> Result<()> {
         let owner = self.pane_by_stream.get(&event.stream_id).cloned();
         if let Some((_, position)) = self.tracked(owner)
             && event.generation == position.generation
-            && let Some(sizes) = &mut position.sizes
         {
-            sizes.push_back(size_of(&event.size)?);
+            position.expect_size(&event.size)?;
         }
         Ok(())
     }
@@ -260,7 +290,7 @@ impl TerminalStreams {
         if position.next.map(|next| next.to_string()).as_deref() != Some(&event.next_offset) {
             return Err(Error::Invalid("replay ended at an unexpected offset"));
         }
-        position.sizes = None;
+        position.replaying = false;
         let size = None;
         Ok(Some(StreamOutput::WrittenAt { pane_id, size }))
     }
@@ -356,6 +386,7 @@ mod tests {
         let one = |output: &StreamOutput| match output {
             StreamOutput::Bytes { bytes, .. } => String::from_utf8(bytes.clone()).unwrap(),
             StreamOutput::WrittenAt { size, .. } => format!("{size:?}"),
+            StreamOutput::Resized { size, .. } => format!("live {size:?}"),
             other => format!("{other:?}"),
         };
         outputs.iter().map(one).collect()
@@ -405,10 +436,50 @@ mod tests {
         let over = streams.finish(&done).unwrap();
         assert_eq!(told(&[over.unwrap()]), ["None"]);
 
-        // Live output is of the size the pane has.
-        streams.resized(&changed(30, 50)).unwrap();
+        // One of another generation is of a process that is gone.
+        let mut stale = changed(30, 45);
+        stale.generation = 2;
+        streams.resized(&stale).unwrap();
         let live = streams.accept(7, 3, 30, b"k".to_vec()).unwrap();
         assert_eq!(told(&live), ["k"]);
+        streams.resized(&changed(31, 50)).unwrap();
+        let live = streams.accept(7, 3, 31, b"l".to_vec()).unwrap();
+        assert_eq!(told(&live), ["live (40, 50)", "l"]);
+    }
+
+    #[test]
+    fn sizes_past_the_end_wait_and_the_oldest_give_way() {
+        let mut streams = TerminalStreams::default();
+        streams.install(&info("p1", "s1", 7)).unwrap();
+        let mut replay = start("s1", 0, 4, true);
+        // One begins inside the replay, and the rest at places its output never reaches.
+        let mut sizes = vec![size(2, 80, 24)];
+        sizes.extend((100..200).map(|from| size(from, u32::try_from(from).unwrap(), 24)));
+        replay.sizes = Some(sizes);
+        streams.start(&replay).unwrap();
+        assert_eq!(streams.positions["p1"].sizes.len(), MOST_WAITING);
+        let oldest = 200 - MOST_WAITING;
+        let bytes = streams.accept(7, 3, 0, b"abcd".to_vec()).unwrap();
+        assert_eq!(
+            told(&bytes),
+            [
+                "ab".to_owned(),
+                format!("Some((24, {oldest}))"),
+                "cd".into()
+            ]
+        );
+        // Two that begin at one place are one: the last.
+        for cols in [60, 61] {
+            streams
+                .resized(&StreamResizedEvent {
+                    stream_id: "s1".into(),
+                    generation: 3,
+                    size: size(300, cols, 24),
+                })
+                .unwrap();
+        }
+        assert_eq!(streams.positions["p1"].sizes.back(), Some(&(300, (24, 61))));
+        assert!(streams.positions["p1"].sizes.len() <= MOST_WAITING);
     }
 
     #[test]

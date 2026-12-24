@@ -138,7 +138,7 @@ impl Recorder {
                     StreamOutput::Bytes { bytes, .. } => dirty.bytes += bytes.len(),
                     StreamOutput::Reset { .. } => dirty.markers.push("reset"),
                     StreamOutput::Gap { .. } => dirty.markers.push("gap"),
-                    StreamOutput::WrittenAt { .. } => {}
+                    StreamOutput::WrittenAt { .. } | StreamOutput::Resized { .. } => {}
                 }
             }
             Event::Connected(_) => self.mark_all("connected", at),

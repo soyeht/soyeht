@@ -477,7 +477,7 @@ public final class EngineClient {
     case .streamResized: try terminalStreams.resized(params.decoded(StreamResizedEvent.self))
     case .streamReplayDone:
       if let paneId = try terminalStreams.finish(params.decoded(StreamReplayDoneEvent.self)) {
-        tellTerminalSize(nil, paneId: paneId)
+        tellTerminalSize(.replayOver, paneId: paneId)
         replayGate.replayEnded(paneId)
       }
     case .devicePairRequested, .devicePaired, .deviceRevoked:

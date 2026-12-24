@@ -4,12 +4,14 @@
 //! drawn in one step when a view shows the pane: no frame shows a size the view does not have, and
 //! a pane nobody looks at costs nothing.
 
-use super::TerminalScreen;
+use super::{Alternate, TerminalScreen};
 
 use soyeht_protocol::limits::{TAIL_BYTES, TERMINAL_SIZES};
 
-/// How far what waits may pass a whole tail before its oldest output is dropped.
-const SLACK_BYTES: usize = TAIL_BYTES / 4;
+/// What a pane nobody looks at may keep waiting: a whole tail and a quarter. Past it the output is
+/// drawn in the pane's turn (`State::draw_one_overdue_history`), and none is dropped: what a program
+/// says once, as that it draws the whole screen, would be lost with it.
+const MOST_WAITING_BYTES: usize = TAIL_BYTES + TAIL_BYTES / 4;
 
 /// Output written at one size (rows, columns).
 struct Stretch {
@@ -27,18 +29,15 @@ pub(super) struct Held {
 }
 
 impl Held {
-    /// Output of `size` follows. A size nothing was written at is dropped.
+    /// Output of `size` follows. A size nothing was written at is dropped, and past the sizes a
+    /// replay may have the oldest output takes the size of the output after it, as in the engine:
+    /// each size costs a layout of all that is drawn so far.
     fn begin(&mut self, size: (u16, u16)) {
         self.stretches.pop_if(|last| last.bytes.is_empty());
         self.stretches.push(Stretch {
             size,
             bytes: Vec::new(),
         });
-    }
-
-    /// Past the sizes a replay may have, takes the oldest output to have the size of the output after
-    /// it, as the engine does: each size costs a layout of all that is drawn so far.
-    fn merge_oldest(&mut self) {
         if self.stretches.len() > TERMINAL_SIZES {
             let mut oldest = self.stretches.remove(0).bytes;
             let next = &mut self.stretches[0].bytes;
@@ -46,40 +45,32 @@ impl Held {
             *next = oldest;
         }
     }
-
-    /// Drops the oldest output past a whole tail, up to the end of a line: a replay asked for now
-    /// would not have it either.
-    fn drop_oldest(&mut self) {
-        let mut extra = self.bytes.saturating_sub(TAIL_BYTES);
-        while let Some(oldest) = self.stretches.first_mut() {
-            if oldest.bytes.len() <= extra {
-                extra -= oldest.bytes.len();
-                self.stretches.remove(0);
-                continue;
-            }
-            let line_end = oldest.bytes[extra..].iter().position(|byte| *byte == b'\n');
-            oldest
-                .bytes
-                .drain(..line_end.map_or(extra, |at| extra + at + 1));
-            break;
-        }
-        self.bytes = self.stretches.iter().map(|kept| kept.bytes.len()).sum();
-    }
 }
 
 impl TerminalScreen {
-    /// What is fed next was written for a terminal of `size` (rows, columns), or, with `None`, for the
-    /// size this screen has: the replay is over.
+    /// What a replay brings next was written for a terminal of `size` (rows, columns). `None`: the
+    /// replay is over. What the program writes after it is of the last size said, until `resized_to`
+    /// says another.
     pub fn written_at(&mut self, size: Option<(u16, u16)>) {
-        let own = self.size();
-        let size_or_own = size.map_or(own, |(rows, cols)| Self::fitted(rows, cols));
-        if !self.held.stretches.is_empty() || size_or_own != own {
-            self.held.begin(size_or_own);
-            if size.is_some() {
-                self.held.merge_oldest();
+        if let Some((rows, cols)) = size {
+            let size = Self::fitted(rows, cols);
+            if self.is_holding() || size != self.size() {
+                self.held.begin(size);
             }
-            self.held.whole = size.is_none();
         }
+        self.held.whole = size.is_none();
+    }
+
+    /// The program's terminal has `size` (rows, columns) from here on. Output that is drawn as it
+    /// comes is drawn at the size of the screen, so it matters only to output that waits.
+    pub fn resized_to(&mut self, (rows, cols): (u16, u16)) {
+        if self.is_holding() {
+            self.held.begin(Self::fitted(rows, cols));
+        }
+    }
+
+    fn is_holding(&self) -> bool {
+        !self.held.stretches.is_empty()
     }
 
     /// Keeps `bytes` when they belong to a replay that waits, or come after it. False when they do
@@ -90,25 +81,37 @@ impl TerminalScreen {
         };
         stretch.bytes.extend_from_slice(bytes);
         self.held.bytes += bytes.len();
-        if self.held.bytes > TAIL_BYTES + SLACK_BYTES {
-            self.held.drop_oldest();
-        }
         true
+    }
+
+    /// Whether more waits than may.
+    pub(crate) fn is_overdue(&self) -> bool {
+        self.held.bytes > MOST_WAITING_BYTES
     }
 
     /// Draws the replay that waits, if all of it is here. A view asks for it before it shows the
     /// screen (`State::shown_screen`).
     pub(crate) fn draw_whole_replay(&mut self) {
-        if !self.held.whole {
-            return;
+        if self.held.whole && self.is_holding() {
+            self.draw_held();
         }
+    }
+
+    /// Draws what waits. The rest of a replay that is not whole yet waits again, at its size.
+    pub(crate) fn draw_held(&mut self) {
         let held = std::mem::take(&mut self.held);
-        let (rows, cols) = self.size();
+        let own = self.size();
+        let mut last = own;
         for Stretch { size, bytes } in held.stretches {
-            self.resize(size.0, size.1);
+            self.resize_with(size.0, size.1, Alternate::Kept);
             self.feed_now(&bytes);
+            last = size;
         }
-        self.resize(rows, cols);
+        self.resize_with(own.0, own.1, Alternate::Kept);
+        if !held.whole && last != own {
+            self.held.begin(last);
+        }
+        self.held.whole = held.whole;
     }
 }
 
@@ -249,21 +252,62 @@ mod tests {
     }
 
     #[test]
-    fn a_hidden_pane_that_writes_without_end_keeps_its_newest_tail() {
+    fn a_size_that_changes_while_output_waits_is_that_of_the_output_after_it() {
         let mut screen = TerminalScreen::new(4, 10);
+        screen.resized_to((4, 30));
+        screen.feed(b"twelve wide!\r\n");
+        assert_eq!(screen.contents().lines().next(), Some("twelve wid"));
+
+        screen.reset();
         screen.written_at(Some((4, 20)));
         screen.feed(b"old\r\n");
         screen.written_at(None);
-        let line = "line\r\n".repeat(1000);
-        for _ in 0..2 * TAIL_BYTES / line.len() {
-            screen.feed(line.as_bytes());
-            assert!(screen.held.bytes <= TAIL_BYTES + SLACK_BYTES);
-        }
-        assert!(screen.held.bytes >= TAIL_BYTES - line.len());
-        assert!(screen.held.stretches[0].bytes.starts_with(b"line"));
-        screen.feed(b"end");
+        // The end of the row is column 20, then 12, where the last cell of the text gives way.
+        screen.feed(b"a\x1b[99Gb\r\n");
+        screen.resized_to((4, 12));
+        screen.feed(b"twelve wide!\x1b[99G.");
+        let sizes: Vec<_> = screen.held.stretches.iter().map(|one| one.size).collect();
+        assert_eq!(sizes, [(4, 20), (4, 12)]);
+        screen.resize(4, 40);
         screen.draw_whole_replay();
-        assert!(screen.contents().ends_with("end"));
+        let shown = screen.contents();
+        assert_eq!(shown.lines().nth(1).map(str::len), Some(20));
+        assert_eq!(shown.lines().nth(2), Some("twelve wide."));
+    }
+
+    #[test]
+    fn a_program_that_draws_the_whole_screen_keeps_it_when_its_size_is_not_the_views() {
+        for (rows, cols, second) in [(6, 40, "a second row"), (4, 8, "a second")] {
+            let mut screen = TerminalScreen::new(rows, cols);
+            screen.written_at(Some((5, 20)));
+            screen.feed(b"$ edit\r\n\x1b[?1049h\x1b[H\x1b[1mfirst\x1b[m\r\na second row\x1b[1;3H");
+            screen.written_at(None);
+            screen.draw_whole_replay();
+            assert_eq!(screen.size(), (rows, cols));
+            assert!(screen.alternate_screen());
+            let shown = screen.contents();
+            assert_eq!(shown.lines().collect::<Vec<_>>(), ["first", second]);
+            assert!(screen.row_runs(0)[0].bold);
+            assert_eq!(screen.parser.screen().cursor_position(), (0, 2));
+        }
+    }
+
+    #[test]
+    fn a_replay_past_what_may_wait_is_drawn_and_its_rest_waits_at_its_size() {
+        let mut screen = TerminalScreen::new(4, 10);
+        screen.written_at(Some((4, 20)));
+        let line = b"line\r\n".repeat(1000);
+        while !screen.is_overdue() {
+            screen.feed(&line);
+        }
+        screen.draw_held();
+        assert!(!screen.is_overdue());
+        assert_eq!(screen.size(), (4, 10));
+        screen.feed(b"twelve wide!");
+        screen.written_at(None);
+        assert!(!screen.contents().contains("twelve"));
+        screen.draw_whole_replay();
+        assert!(screen.contents().contains("twelve wid"));
     }
 
     #[test]

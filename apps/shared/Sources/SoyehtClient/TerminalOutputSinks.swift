@@ -11,9 +11,8 @@ final class TerminalOutputSinks {
     var sizes: Sizes?
   }
 
-  /// Told, between the bytes of a replay, the size the ones that follow were written at, and nil
-  /// when the replay is over (`TerminalHistory`).
-  typealias Sizes = (TerminalGrid?) -> Void
+  /// Told, between the bytes, the size the ones that follow were written at (`TerminalHistory`).
+  typealias Sizes = (TerminalOutputSize) -> Void
 
   private var selectedSink: ((Data, Bool) -> Void)?
   private var selectedSizes: Sizes?
@@ -56,9 +55,9 @@ final class TerminalOutputSinks {
     targets[paneId] = Target(owner: ObjectIdentifier(owner), sink: sink, sizes: sizes)
   }
 
-  func written(at grid: TerminalGrid?, paneId: String, selectedPaneId: String?) {
-    targets[paneId]?.sizes?(grid)
-    if paneId == selectedPaneId { selectedSizes?(grid) }
+  func tell(_ size: TerminalOutputSize, paneId: String, selectedPaneId: String?) {
+    targets[paneId]?.sizes?(size)
+    if paneId == selectedPaneId { selectedSizes?(size) }
   }
 
   /// Whether `owner` held the pane's sink, which is now released.

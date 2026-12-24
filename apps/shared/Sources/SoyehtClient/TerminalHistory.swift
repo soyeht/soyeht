@@ -8,6 +8,16 @@ struct TerminalSizeChange: Equatable {
   var grid: TerminalGrid
 }
 
+/// The size the output that follows was written at.
+enum TerminalOutputSize: Equatable {
+  /// That of the next stretch of a replay.
+  case replayed(TerminalGrid)
+  /// The replay ended, and the program's own output follows.
+  case replayOver
+  /// The program's terminal changed to this one.
+  case live(TerminalGrid)
+}
+
 /// A replay is drawn at the sizes it was written at (ADR 0224). A program writes for the size its
 /// terminal has, so each stretch of the history is laid out at its own and the result is fitted to
 /// the view. From the first stretch of another size on, a replay waits here until all of it is here,
@@ -33,19 +43,29 @@ struct TerminalHistory {
     return true
   }
 
-  /// What is received next was written at `grid`, or, with nil, at the size the view has: the
-  /// replay is over. A size nothing was written at is dropped, and past the sizes a replay may have
-  /// the oldest output is taken to have the size of the output after it, as in the engine: each size
-  /// costs a layout of all that is drawn so far.
-  mutating func written(at grid: TerminalGrid?, view: TerminalGrid) {
-    guard !held.isEmpty || (grid ?? view) != view else { return }
-    if held.last?.bytes.isEmpty == true { held.removeLast() }
-    if held.count >= ProtocolLimits.terminalSizes, grid != nil {
-      held[1].bytes = held[0].bytes + held[1].bytes
-      held.removeFirst()
+  /// What is received next has `size`. What a program writes after a replay is of the last size
+  /// said, until another is.
+  mutating func written(_ size: TerminalOutputSize, view: TerminalGrid) {
+    switch size {
+    case .replayed(let grid):
+      if !held.isEmpty || grid != view { begin(grid) }
+      isWhole = false
+    case .replayOver: isWhole = true
+    // Output that is drawn as it comes is drawn at the size of the view.
+    case .live(let grid): if !held.isEmpty { begin(grid) }
     }
-    held.append(Stretch(grid: grid ?? view, bytes: Data()))
-    isWhole = grid == nil
+  }
+
+  /// Output of `grid` follows. A size nothing was written at is dropped, and past the sizes a replay
+  /// may have the oldest output takes the size of the output after it, as in the engine: each size
+  /// costs a layout of all that is drawn so far.
+  private mutating func begin(_ grid: TerminalGrid) {
+    if held.last?.bytes.isEmpty == true { held.removeLast() }
+    held.append(Stretch(grid: grid, bytes: Data()))
+    if held.count > ProtocolLimits.terminalSizes {
+      let oldest = held.removeFirst()
+      held[0].bytes = oldest.bytes + held[0].bytes
+    }
   }
 
   /// The replay that waits, if all of it is here, for `draw`.
@@ -71,8 +91,8 @@ struct TerminalHistory {
 /// When one terminal view draws a replay that waits: at once if it is shown, else when it is, or in
 /// its turn after its program wrote. The view says only whether it is shown.
 @MainActor final class TerminalHistoryDrawing {
-  /// Where a view that is not shown waits for its turn; the views of one window share it.
-  var turns = TerminalHistoryTurns()
+  /// Where a view that is not shown waits for its turn.
+  var turns = TerminalHistoryTurns.shared
   /// Whether a person sees the view.
   var isShown = false {
     didSet { if isShown { draw() } }
@@ -98,10 +118,10 @@ struct TerminalHistory {
     return true
   }
 
-  /// What is received next was written at `grid`, or, with nil, at the size of the view.
-  func written(at grid: TerminalGrid?) {
+  /// What is received next has `size`.
+  func written(_ size: TerminalOutputSize) {
     guard let terminal = view?.getTerminal() else { return }
-    history.written(at: grid, view: TerminalGrid(cols: terminal.cols, rows: terminal.rows))
+    history.written(size, view: TerminalGrid(cols: terminal.cols, rows: terminal.rows))
     if isShown { draw() }
   }
 
@@ -131,6 +151,9 @@ struct TerminalHistory {
 /// for a bell to ring when it rings, one for each display frame: with many of them after a
 /// connection, the person waits for one at most.
 @MainActor final class TerminalHistoryTurns {
+  /// The one of the app: every terminal draws on the same thread.
+  static let shared = TerminalHistoryTurns()
+
   private let scheduleFrame: TerminalOutputCoalescer.FrameTimer
   private var waiting: [@MainActor () -> Void] = []
   private var isScheduled = false

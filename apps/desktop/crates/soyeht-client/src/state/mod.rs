@@ -280,6 +280,15 @@ impl State {
         Some(screen)
     }
 
+    /// Draws the history of one pane nobody looks at, if more of it waits than may. Called once in
+    /// each turn of the loop that applies events, so that the loop is held for one history at most.
+    pub fn draw_one_overdue_history(&mut self) {
+        let overdue = self.screens.values_mut().find(|screen| screen.is_overdue());
+        if let Some(screen) = overdue {
+            screen.draw_held();
+        }
+    }
+
     pub fn screen_mut(&mut self, pane_id: &str) -> Option<&mut TerminalScreen> {
         self.screens.get_mut(pane_id)
     }

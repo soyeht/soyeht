@@ -160,7 +160,9 @@ impl Core {
                     if refusal.is_some() {
                         replica.refused = refusal;
                     }
-                    replica.state.apply(event)
+                    let effects = replica.state.apply(event);
+                    replica.state.draw_one_overdue_history();
+                    effects
                 };
                 let Some(engine) = weak.upgrade() else {
                     break;

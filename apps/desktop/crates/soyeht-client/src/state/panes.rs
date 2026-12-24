@@ -167,6 +167,11 @@ impl State {
                     screen.written_at(size);
                 }
             }
+            StreamOutput::Resized { pane_id, size } => {
+                if let Some(screen) = self.screens.get_mut(&pane_id) {
+                    screen.resized_to(size);
+                }
+            }
         }
     }
 }

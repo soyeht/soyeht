@@ -344,6 +344,7 @@ fn apply_from(
             let effects = parked.state.apply(event);
             carry_out(&machine.engine, &mut parked.state, place, effects);
         }
+        parked.state.draw_one_overdue_history();
         // Only the list of machines and its marks can have changed on screen.
         if shown {
             cx.notify();
