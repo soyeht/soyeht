@@ -79,6 +79,6 @@ pub(super) fn popover(
             "Start race".to_owned(),
             palette,
             cx,
-            move |this, cx| this.start_race(&pane, cx),
+            move |this, _, cx| this.start_race(&pane, cx),
         ))
 }

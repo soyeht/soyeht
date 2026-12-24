@@ -167,18 +167,13 @@ impl State {
                     event.to_harness,
                     Phase::Failed,
                 );
-                if let Some(view) = self.agents.get_mut(&event.pane_id) {
-                    if let Some(switch) = view.harness_switch.as_mut() {
-                        switch.reason = Some(event.reason);
-                    }
-                    view.notice = Some(
-                        if event.restored {
-                            "The switch failed. The original agent is still running."
-                        } else {
-                            "The switch failed."
-                        }
-                        .to_owned(),
-                    );
+                if let Some(switch) = self
+                    .agents
+                    .get_mut(&event.pane_id)
+                    .and_then(|view| view.harness_switch.as_mut())
+                {
+                    switch.reason = Some(event.reason);
+                    switch.restored = event.restored;
                 }
                 Vec::new()
             }
@@ -212,7 +207,13 @@ impl State {
                 to,
                 phase,
                 reason: None,
+                restored: false,
             });
+            if phase == Phase::Switching {
+                view.switches_started = view.switches_started.wrapping_add(1);
+            }
+            // The engine took the request: what became of it is what the pane says.
+            view.switch_request = None;
         }
     }
 }
@@ -220,22 +221,8 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        Event,
-        snapshot::Snapshot,
-        testing::{agent_pane, workspace},
-    };
+    use crate::{Event, testing::state_with_agent as state_with};
     use serde_json::json;
-
-    fn state_with(session: Value) -> State {
-        let mut state = State::default();
-        state.apply(Event::Connected(Snapshot {
-            workspaces: vec![workspace("w")],
-            panes: vec![agent_pane("a", "w", session)],
-            ..Snapshot::default()
-        }));
-        state
-    }
 
     fn notify(state: &mut State, name: EventName, params: Value) -> Vec<Effect> {
         state.apply(Event::Notification { name, params })
@@ -291,14 +278,15 @@ mod tests {
         notify(&mut state, EventName::PaneHarnessSwitchFailed, failed);
         let view = state.agent("a");
         assert_eq!(
-            view.and_then(|view| view.harness_switch.as_ref())
-                .map(|v| (v.phase, v.reason.clone())),
-            Some((Phase::Failed, Some("Not signed in.".into())))
+            view.and_then(|view| view.harness_switch.as_ref()).map(|v| (
+                v.phase,
+                v.reason.clone(),
+                v.restored
+            )),
+            Some((Phase::Failed, Some("Not signed in.".into()), true))
         );
-        assert_eq!(
-            view.and_then(|view| view.notice.as_deref()),
-            Some("The switch failed. The original agent is still running.")
-        );
+        // The pane's card says it, so the note at the top of the transcript does not.
+        assert_eq!(view.and_then(|view| view.notice.as_deref()), None);
     }
 
     #[test]
