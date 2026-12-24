@@ -35,23 +35,21 @@ fn the_computer_is_kept_awake_while_the_agent_works_and_for_the_grace_after() {
     let idle = (json!("paused"), json!("no_agent_working"), false);
     assert_eq!(state(&mut client), idle);
 
-    // A turn that goes on until it is cancelled.
-    client.call(
-        "pane.prompt",
-        json!({"paneId":pane,"text":"silent","idempotencyKey":"work"}),
-    );
+    // A turn that the test ends itself. A cancel would not do: the lock is taken for a prompt that
+    // still waits in the queue too, where there is no turn to cancel yet, and an agent that answers
+    // a cancel too late is stopped.
+    let session = start_held_turn(&mut client, &pane);
     wait_until("the lock was not taken for the turn", || {
         state(&mut client) == (json!("held"), Value::Null, false)
     });
 
-    let stopped = Instant::now();
-    client.call(
-        "pane.cancel",
-        json!({"paneId":pane,"idempotencyKey":"stop"}),
-    );
-    wait_until("the turn did not end", || {
-        client.pane(&pane)["state"] == "idle"
+    wait_until("the agent did not begin the turn", || {
+        rig.held_turn(&session, "started").exists()
     });
+
+    let stopped = Instant::now();
+    fs::write(rig.held_turn(&session, "release"), b"go on").unwrap();
+    client.wait_state(&pane, "idle");
     wait_until("the grace was not told", || {
         state(&mut client) == (json!("held"), Value::Null, true)
     });

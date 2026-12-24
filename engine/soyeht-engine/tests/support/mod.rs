@@ -32,7 +32,8 @@ mod waiting;
 // Each test program reads a part of what the rig offers.
 #[allow(unused_imports)]
 pub use waiting::{
-    create_agent_pane, transcript_items, wait_for_user_message, wait_until, waits_while_held,
+    HELD_TURN, create_agent_pane, start_held_turn, transcript_items, wait_for_user_message,
+    wait_until, waits_while_held,
 };
 #[allow(unused_imports)] // each test crate uses the part it needs
 pub use {
