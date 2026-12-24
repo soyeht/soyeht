@@ -182,7 +182,8 @@ watches the disk, keeps history); the app renders and edits.
       client says so, with the file.
     - The pane of a writing document offers no choice in a conflict and shows no refusal: it
       says that the file changed (item 15), its draft goes on over the conflict, and an edit the
-      engine refuses is told and dropped.
+      engine refuses is told and dropped. While as much waits as the client keeps, its header
+      says that the text is not saved.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently. Whatever ends the conflict
