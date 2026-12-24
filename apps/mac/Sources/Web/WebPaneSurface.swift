@@ -9,12 +9,14 @@ struct WebPaneSurface: View {
   @Bindable var client: EngineClient
   let host: MacWebHost
   let pane: Pane
+  let isVisible: Bool
   @State private var address: String
 
-  init(client: EngineClient, host: MacWebHost, pane: Pane) {
+  init(client: EngineClient, host: MacWebHost, pane: Pane, isVisible: Bool) {
     self.client = client
     self.host = host
     self.pane = pane
+    self.isVisible = isVisible
     _address = State(initialValue: pane.url ?? "")
   }
 
@@ -70,13 +72,13 @@ struct WebPaneSurface: View {
   {
     if let viewport, viewport.preset != .responsive {
       ScrollView([.horizontal, .vertical]) {
-        HostedWebView(session: session, url: pane.url)
+        HostedWebView(session: session, url: pane.url, isVisible: isVisible)
           .frame(width: CGFloat(viewport.width), height: CGFloat(viewport.height))
       }
       .background(MacTheme.face)
       .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.control, style: .continuous))
     } else {
-      HostedWebView(session: session, url: pane.url)
+      HostedWebView(session: session, url: pane.url, isVisible: isVisible)
         .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.control, style: .continuous))
     }
   }
@@ -650,12 +652,14 @@ private struct WebObservationPanel: View {
 private struct HostedWebView: NSViewRepresentable {
   let session: MacWebSession
   let url: String?
+  let isVisible: Bool
 
   func makeNSView(context: Context) -> WKWebView {
     session.webView
   }
 
   func updateNSView(_ webView: WKWebView, context: Context) {
+    session.onScreen = isVisible
     session.loadIfNeeded(url)
   }
 }

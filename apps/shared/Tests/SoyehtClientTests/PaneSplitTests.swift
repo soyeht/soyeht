@@ -47,7 +47,8 @@ private func pane(_ id: String, mode: PaneMode = .terminal, cwd: String = "/repo
     case .paneCreate:
       seen.created += 1
       let id = "n\(seen.created)"
-      client.panes.append(pane(id))
+      let mode = params["mode"].string.flatMap(PaneMode.init(rawValue:))
+      client.panes.append(pane(id, mode: mode ?? .terminal))
       return .object(["paneId": .string(id)])
     case .workspaceLayoutSet:
       seen.layoutSets += 1
@@ -138,6 +139,41 @@ private func pane(_ id: String, mode: PaneMode = .terminal, cwd: String = "/repo
   #expect(request["mode"].string == PaneMode.agent.rawValue)
   #expect(request["harness"].string == "claude")
   #expect(request["cwd"].string == "/private/tmp/loadtest")
+}
+
+@MainActor @Test func splittingInTheWebPlaceOpensAWebPaneNoAgentHasTouched() async throws {
+  let seen = Seen()
+  var page = pane("a", mode: .web)
+  page.url = "https://example.test/page"
+  page.incognito = true
+  let client = splitClient(workspacePath: "/repo", panes: [page], seen: seen)
+  client.webPanes["a"] = WebPaneView(
+    agentDriving: true, drivingDomain: "example.test", agentHasDriven: true)
+
+  let made = try await client.split("a", axis: .horizontal, sizing: sizing, in: .web)
+
+  #expect(seen.requests(.paneCreate).count == 1)
+  guard case .object(let request)? = seen.requests(.paneCreate).first else {
+    Issue.record("no pane was asked for")
+    return
+  }
+  #expect(request.keys.sorted() == ["idempotencyKey", "incognito", "mode", "url", "workspaceId"])
+  #expect(request["mode"]?.string == PaneMode.web.rawValue)
+  #expect(request["url"]?.string == "https://example.test/page")
+  #expect(request["incognito"] == .bool(true))
+  #expect(client.webPanes[made]?.agentDriving != true)
+  #expect(client.webPanes[made]?.agentHasDriven != true)
+  let tree = try #require(await storedTree(seen, client))
+  #expect(tree.paneIdsInCanonicalOrder == ["a", made])
+}
+
+@Test func inTheWebPlaceAProjectsPageSplitsIntoABlankPage() {
+  var page = pane("a", mode: .web)
+  page.url = "http://127.0.0.1:4000/index.html"
+  page.projectPath = "index.html"
+  #expect(
+    PaneSplitPolicy.kind(splitting: page, in: .web) == .web(url: nil, incognito: false))
+  #expect(PaneSplitPolicy.kind(splitting: page, in: .agents) == .terminal)
 }
 
 @MainActor @Test func aWritingPaneIsNotSplitWithoutTheChooser() async throws {

@@ -42,6 +42,12 @@ In the Mac's address field the local server's name shows only while the whole
 address fits beside it, and an address longer than the field ends in an
 ellipsis. Multiple web panes are ordinary panes; there is no tab strip inside the pane.
 
+A click, scroll or key is a person's input in a pane only when it reaches that pane's own page while
+the page is on screen: a page behind another tab or covered takes none, whoever holds the keyboard.
+In the Web place, which shows web panes alone, the header's split opens another web pane beside the
+one it is on, private if that one is and at its address (blank for a project's file, §5b). It is a
+new pane for every agent rule: no agent drives it, and it has no hand-back state.
+
 ## 4. Pick element → agent (screen 13b)
 Turning "Pick element" on injects a script that highlights the element under
 the pointer; `Esc` turns it off; `Shift`-click adds to a multi-selection (up
