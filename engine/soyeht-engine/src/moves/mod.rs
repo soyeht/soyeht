@@ -50,7 +50,7 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    ErrorData, ErrorKind, MoveRefusal, MoveSide, RpcError, error_code, limits, method,
+    ErrorData, ErrorKind, MoveRefusal, MoveSide, MoveState, RpcError, error_code, limits, method,
     move_rules::SECRET_NAMES,
 };
 use soyeht_vcs::carry::{Author, Limits, Rules};
@@ -79,6 +79,8 @@ pub(crate) struct Progress {
     expiry_ms: i64,
     /// When `clone::sweep` last looked for a clone no move owns; none since the engine started.
     sweep_ms: Option<i64>,
+    /// The pace of a commit's give-back the store would not take.
+    give_back: commit::Retry,
 }
 
 impl Progress {
@@ -144,9 +146,23 @@ pub(crate) fn working(core: &Core) -> bool {
     core.background.any_under("move-")
 }
 
-/// The work of the tick: the packing and the fences of the moves that begin here, and the end of
-/// the moves nobody carries on.
+/// Whether an open pane says its move is in `state`, which the tick asks before the store.
+fn any_pane_is(core: &Core, state: MoveState) -> bool {
+    core.panes.values().any(|running| {
+        running
+            .stored
+            .pane
+            .r#move
+            .as_ref()
+            .is_some_and(|held| held.state == state)
+    })
+}
+
+/// The work of the tick: the packing and the fences of the moves that begin here, the commits no
+/// read is under way for, and the end of the moves nobody carries on.
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
+    // First, so that no other step's failure keeps a row `committing`.
+    commit::advance(core);
     prepare::advance(core)?;
     native::settle::settle(core)?;
     stage::expire(core)?;
