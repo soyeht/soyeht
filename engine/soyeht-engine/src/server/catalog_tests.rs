@@ -77,7 +77,8 @@ async fn a_blocked_catalog_worker_does_not_hold_the_next_rpc_on_the_same_socket(
     gate.send(()).unwrap();
     assert_eq!(worker.await.unwrap(), "harness.list");
     task.abort();
-    // The aborted task still owns a handle to the core until it has been dropped.
+    // ignored: the task was aborted, so its end is a cancellation. It is awaited because it owns a
+    // handle to the core until it has been dropped.
     let _ = task.await;
     crate::test_paths::remove_after(core, directory);
 }
