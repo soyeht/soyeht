@@ -27,7 +27,7 @@ fn config_root(host: &dyn Host) -> Option<PathBuf> {
 }
 
 const SESSION_LABEL: &str = "Current session";
-const WEEKLY_LABEL: &str = "Weekly";
+const WEEKLY_LABEL: &str = super::WEEKLY_NAME;
 
 /// The windows of an OAuth or web usage response. Each window is
 /// `{"utilization": <percent>, "resets_at": <ISO 8601>}` or `null`.
