@@ -20,19 +20,8 @@ public enum FileState: Equatable, Sendable {
     case attention
   }
 
-  public init(_ view: EditorFileView?) {
-    guard let view else {
-      self = .loading
-      return
-    }
-    if view.file.conflicted {
-      self = .conflict
-    } else if view.saveStatus.failure != nil {
-      self = .notSaved
-    } else {
-      self = view.file.dirty ? .unsaved : .saved
-    }
-  }
+  /// `EditorFileView.headerStatus`, or `loading` while there is no file.
+  public init(_ view: EditorFileView?) { self = view?.headerStatus ?? .loading }
 
   /// The word a header writes after the name of the file.
   public var word: String {
