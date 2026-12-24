@@ -1,6 +1,9 @@
 //! What the pane of a dispatch needs before it starts.
 
-use super::{required_harness, retry};
+use super::{
+    required_harness,
+    retry::{self, Step},
+};
 use crate::{
     agents::{
         mode_ceiling::ModeCeiling,
@@ -22,26 +25,30 @@ pub(super) fn read_harness(core: &mut Core, task: &Task, id: &str) -> Result<()>
     let (due, last) = core
         .supervisor_retry
         .dispatch_retries
-        .last(task, core.now_ms());
+        .last(Step::Pane, task, core.now_ms());
     if due {
         let claimed = task.clone();
         let (directory, id) = (core.directory.clone(), id.to_owned());
         let hooks = Arc::clone(&core.hooks);
         core.spawn_background(
-            retry::job(task),
+            Step::Pane.job(task),
             move || {
                 hooks.before_disk_work(method::TASK_NEXT);
                 registry::prepare(&directory, &id)
             },
             move |core, prepared| {
                 let (workspace, task_id) = (&claimed.workspace_id, &claimed.task_id);
-                let advanced = match retry::waiting(core, workspace, task_id)? {
+                let advanced = match Step::Pane.waiting(core, workspace, task_id)? {
                     Some(checkpoint) => prepared.and_then(|harness| {
                         core.advance_task_dispatch(workspace, task_id, checkpoint, Some(harness))
                     }),
                     None => Ok(()),
                 };
-                retry::settle(core, &claimed, advanced)
+                match advanced {
+                    Ok(()) => retry::succeeded(core, Step::Pane, &claimed),
+                    Err(error) => drop(retry::failed(core, Step::Pane, &claimed, error)?),
+                }
+                Ok(())
             },
         )?;
     }

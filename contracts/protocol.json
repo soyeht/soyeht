@@ -3575,9 +3575,24 @@
     "AgentListParams": {
       "type": "object", "properties": {}, "required": [], "additionalProperties": true
     },
+    "AgentListItem": {
+      "type": "object",
+      "description": "A pane `agent.list` names: the fields of `AgentMessageSource` and, for a terminal pane, whether it takes a message and why the engine cannot type one there.",
+      "properties": {
+        "paneId": { "$ref": "#/$defs/Id" },
+        "name": { "type": "string" },
+        "harness": { "type": "string" },
+        "kind": { "$ref": "#/$defs/AgentMessageKind" },
+        "workspaceName": { "type": "string", "description": "The name of the workspace the pane is in, reduced to one line like the pane's own name." },
+        "canReceive": { "type": "boolean", "description": "Whether `agent.message` accepts a message for the pane. Present on a `terminal` item; an engine that leaves it out there takes no message for a terminal pane." },
+        "reason": { "$ref": "#/$defs/AgentMessageReason" }
+      },
+      "required": ["paneId", "name", "harness"],
+      "additionalProperties": true
+    },
     "AgentListResult": {
       "type": "object",
-      "properties": { "items": { "type": "array", "items": { "$ref": "#/$defs/AgentMessageSource" } } },
+      "properties": { "items": { "type": "array", "items": { "$ref": "#/$defs/AgentListItem" } } },
       "required": ["items"], "additionalProperties": true
     },
     "AgentMessageParams": {
@@ -3597,9 +3612,21 @@
       "properties": {
         "promptId": { "$ref": "#/$defs/Id" },
         "queued": { "type": "boolean" },
-        "messageId": { "type": "string", "minLength": 1, "maxLength": 16 }
+        "messageId": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "delivery": { "$ref": "#/$defs/AgentMessageDelivery" },
+        "reason": { "$ref": "#/$defs/AgentMessageReason" }
       },
       "required": ["promptId", "queued"], "additionalProperties": true
+    },
+    "AgentMessageDelivery": {
+      "type": "string",
+      "enum": ["typing_now", "waiting", "held"],
+      "description": "What becomes of a message to a terminal pane when `agent.message` answers; absent for an agent pane. In every case the engine stored it, and none of them is a delivery: this version does not type the message and no app shows it to the person, so it expires unread, and a sender tells the person itself what it says. `typing_now` (never answered by this version): nothing known keeps the engine from typing it. `waiting`: the harness is one the engine can type into once it waits at its prompt, and `reason` says what stands in the way now. `held`: the engine cannot type into this harness safely, and `reason` says why."
+    },
+    "AgentMessageReason": {
+      "type": "string",
+      "enum": ["busy", "draft", "question", "starting", "behind", "not_running", "turn_end", "by_hand", "unverified", "no_paste"],
+      "description": "Why a message to a terminal pane could not be typed now. This version stores it and types none, whatever the reason. It waits: `busy` (a turn runs, or the harness is not known to wait at its prompt), `draft` (something may be in the input line), `question` (a dialog waits for the person), `starting` (the harness is not past its start), `behind` (an earlier message is ahead), `not_running` (the harness left the pane, and the message waits for a later run of it there; a new message to such a pane is refused), `turn_end` (only the end of the next turn can take it). It is held: `by_hand` (nothing tells Soyeht the state of a harness the person started, or the supervisor cannot guard what is typed into its shell), `unverified` (nothing tells Soyeht when this harness waits, for its release or on this system), `no_paste` (its prompt was not seen to take a paste)."
     },
     "AgentProblemKind": {
       "type": "string",
@@ -5738,6 +5765,7 @@
     },
     "PaneQueuedEvent": {
       "type": "object",
+      "description": "`promptIds` is the whole queue of the pane, in order, and `n` is its length. `draft` is true while a person's unsent text holds that queue (`pane.draft`): no automatic prompt starts.",
       "properties": {
         "eventId": {
           "$ref": "#/$defs/Decimal"
@@ -16130,7 +16158,9 @@
   },
   "x-openEnums": [
     "AgentLoginPhase",
+    "AgentMessageDelivery",
     "AgentMessageKind",
+    "AgentMessageReason",
     "DeviceKind",
     "EngineReachabilityReason",
     "ErrorKind",
@@ -18453,6 +18483,9 @@
   "x-limitNotes": {
     "pairingCodeChars": "The characters of a pairing code, and of an engine's public key, in a pairing link: 32 bytes as URL-safe base64 without padding.",
     "pairingWindowSeconds": "How long a pairing code stays valid, and the longest a device waits for the person to allow access.",
+    "terminalMessagesPending": "The most messages one terminal pane has open, from every sender together. `agent.message` beyond it is `pane_busy` with the count.",
+    "terminalMessagesPerSender": "The most of those messages that one sender has. The next is `pane_busy` too, so one sender cannot fill the queue for the others.",
+    "terminalMessageTtlSec": "How long a message waits for a terminal pane before the engine gives up on it (`expired`), in seconds. A message that ended is kept as long again.",
     "agentNameChars": "The longest name (in characters) the engine puts in the header of a message between agents, and the longest it compares when a message names its recipient. A longer name is cut.",
     "deviceNameBytes": "The longest name (in UTF-8 bytes) a device gives itself when it pairs. The engine shows it to the person who allows access.",
     "editorPathBytes": "The longest path a client links as a file reference in text (`path:line`). It bounds the clients' detector; the engine does not enforce it, and `file.open` takes the path the schema allows.",
@@ -18554,6 +18587,9 @@
     "agentMessagesPerWindow": 6,
     "agentMessageWindowSec": 60,
     "agentMessageBytes": 60000,
+    "terminalMessagesPending": 50,
+    "terminalMessagesPerSender": 10,
+    "terminalMessageTtlSec": 86400,
     "agentNameChars": 40,
     "transcriptPageMessages": 200,
     "transcriptPageBytes": 524288,
@@ -18998,6 +19034,7 @@
       "bargeInMs": 350,
       "probeTimeoutMs": 1500,
       "halfDuplexTailMs": 300,
+      "startDeadlineMs": 5000,
       "watchdogMs": 3000,
       "firstBufferMs": 10000,
       "outputTickMs": 16,
@@ -19099,6 +19136,12 @@
       "terminalNotTakingInput": "The terminal is not taking input. What was typed or pasted after that point was not sent.",
       "harnessSwitchTitle": "Switch agent",
       "harnessSwitchHandover": "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.",
+      "harnessSwitchStarting": "Starting {agent}…",
+      "harnessSwitchStartingDetail": "The conversation is being handed over. You can send a message once it has started.",
+      "harnessSwitchFailed": "The switch failed.",
+      "harnessSwitchFailedRestored": "The switch failed. The original agent is still running.",
+      "signOutQuestion": "Sign out of the agent?",
+      "signOutDetail": "The agent restarts and asks for a sign-in again. The conversation is kept.",
       "harnessesLoading": "Loading agents…",
       "harnessesNone": "No other agents",
       "harnessesRescan": "Check agents again",

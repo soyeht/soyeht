@@ -68,6 +68,15 @@ pub const TERMINAL_NOT_TAKING_INPUT: &str =
     "The terminal is not taking input. What was typed or pasted after that point was not sent.";
 pub const HARNESS_SWITCH_TITLE: &str = "Switch agent";
 pub const HARNESS_SWITCH_HANDOVER: &str = "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.";
+pub const HARNESS_SWITCH_STARTING: &str = "Starting {agent}…";
+pub const HARNESS_SWITCH_STARTING_DETAIL: &str =
+    "The conversation is being handed over. You can send a message once it has started.";
+pub const HARNESS_SWITCH_FAILED: &str = "The switch failed.";
+pub const HARNESS_SWITCH_FAILED_RESTORED: &str =
+    "The switch failed. The original agent is still running.";
+pub const SIGN_OUT_QUESTION: &str = "Sign out of the agent?";
+pub const SIGN_OUT_DETAIL: &str =
+    "The agent restarts and asks for a sign-in again. The conversation is kept.";
 pub const HARNESSES_LOADING: &str = "Loading agents…";
 pub const HARNESSES_NONE: &str = "No other agents";
 pub const HARNESSES_RESCAN: &str = "Check agents again";
@@ -459,6 +468,7 @@ pub const VOICE_BUFFERED_FINALIZE_MS_PER_AUDIO_SECOND: u64 = 500;
 pub const VOICE_BARGE_IN_MS: u64 = 350;
 pub const VOICE_PROBE_TIMEOUT_MS: u64 = 1500;
 pub const VOICE_HALF_DUPLEX_TAIL_MS: u64 = 300;
+pub const VOICE_START_DEADLINE_MS: u64 = 5000;
 pub const VOICE_WATCHDOG_MS: u64 = 3000;
 pub const VOICE_FIRST_BUFFER_MS: u64 = 10000;
 pub const VOICE_OUTPUT_TICK_MS: u64 = 16;
