@@ -50,6 +50,16 @@ class ModelServerTest(unittest.TestCase):
                     self.assertIn("pong", answer)
                     self.assertEqual(end in answer, stream)
 
+    def test_every_reply_is_a_message_of_its_own(self):
+        self.server.script("ping", "pong")
+        body = {"messages": [{"role": "user", "content": "ping"}], "input": "ping"}
+        for path in ("/v1/messages", "/v1/responses"):
+            with self.subTest(path=path):
+                ids = [set(re.findall(r"msg_\w+", ask(self.server, path, {**body, "stream": stream})))
+                       for stream in (True, True, False)]
+                self.assertEqual([len(found) for found in ids], [1, 1, 1])
+                self.assertEqual(len(set.union(*ids)), 3)
+
     def test_the_newest_scripted_prompt_is_answered_and_kept_as_it_was_sent(self):
         first, second = self.server.script("one", "1"), self.server.script("two", "2")
         body = {"messages": [{"role": "user", "content": "one"},

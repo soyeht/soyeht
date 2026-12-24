@@ -81,6 +81,9 @@ class Harness:
     configure: Callable | None = None
     # `CHOSEN` or `TOLD`; empty for one that does not run here.
     bound: str = ""
+    # Whether its launch has the hooks that tell its turns, so that a message for it waits and is not
+    # held for the person (contract 29, `tells_turns` of `terminal_harness/launch.rs`).
+    tells_turns: bool = False
     # What a person types in a `TOLD` harness to start another session.
     new_session: str = ""
     # What its first screens ask before it takes a prompt, and the keys that answer: (shown, keys).
@@ -278,7 +281,7 @@ def configure_opencode(home, _workspaces, url):
 
 CLAUDE = Harness(
     "claude", ADAPTERS["claude"], "claude", configure=configure_claude,
-    bound=CHOSEN, ready="(shift+tab to cycle)", release=Release(
+    bound=CHOSEN, tells_turns=True, ready="(shift+tab to cycle)", release=Release(
         "2.1.354",
         "https://registry.npmjs.org/@anthropic-ai/claude-code-{name}/-/claude-code-{name}-{version}.tgz",
         "package/claude", {
@@ -290,7 +293,8 @@ CLAUDE = Harness(
                                   "1lEFy+nnPfIxhXETD2DwMPHw7SexmAIRKNro++yQ=="),
         }))
 CODEX = Harness(
-    "codex", ADAPTERS["codex"], "codex", configure=configure_codex, bound=TOLD, new_session="/new",
+    "codex", ADAPTERS["codex"], "codex", configure=configure_codex, bound=TOLD, tells_turns=True,
+    new_session="/new",
     # It runs no hook of the launch before the person trusts it, once for a home.
     opening=(("hooks are new or changed", "2"), ("› 2. Trust all and continue", "\r")),
     ready=f"{MODEL} default ·", release=Release(
