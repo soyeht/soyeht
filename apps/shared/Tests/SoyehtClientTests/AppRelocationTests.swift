@@ -120,6 +120,18 @@
     #expect(next.relocation.canMove)
   }
 
+  @MainActor @Test func aMoveQuestionLeftUnansweredAtQuitIsAskedAgainAtTheNextLaunch() throws {
+    let box = try MoveSandbox()
+    let first = try Launch(box: box)
+    #expect(first.relocation.asksToMove)
+
+    // The app quits under the question: no button was pressed.
+    let next = try Launch(box: box, preferences: first.preferences)
+    #expect(!first.preferences.bool(forKey: AppRelocation.declinedKey))
+    #expect(next.relocation.asksToMove)
+    #expect(!FileManager.default.fileExists(atPath: next.destination.path))
+  }
+
   @MainActor @Test func agreeingCopiesTheAppOpensTheNewOneAndQuitsThisOne() async throws {
     let launch = try Launch(box: MoveSandbox())
     await launch.relocation.move()

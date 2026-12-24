@@ -81,18 +81,18 @@ struct EditorPaneView: View {
     .paneShell()
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .accessibilityIdentifier("editor-pane")
-    .sheet(isPresented: $showHistory) {
+    .appSheet(isPresented: $showHistory) {
       if let file = view?.file { EditorHistorySheet(client: client, file: file) }
     }
-    .sheet(isPresented: $showConflict) {
+    .appSheet(isPresented: $showConflict) {
       if let file = view?.file, file.conflicted {
         EditorConflictSheet(client: client, file: file)
       }
     }
-    .sheet(isPresented: $showReferences) {
+    .appSheet(isPresented: $showReferences) {
       EditorReferencesSheet(client: client, items: references, isPresented: $showReferences)
     }
-    .sheet(isPresented: $showDiff) {
+    .appSheet(isPresented: $showDiff) {
       if let file = view?.file, let diff = currentDiff {
         EditorDiffSheet(file: file, result: diff, isPresented: $showDiff)
       }
@@ -448,7 +448,7 @@ struct EditorAgentReviewBar: View {
       }
       .padding(.horizontal, MacTheme.Space.x10).padding(.vertical, MacTheme.Space.x8)
       .background(MacTheme.canvas)
-      .sheet(isPresented: $showComment) {
+      .appSheet(isPresented: $showComment) {
         EditorReviewCommentSheet(
           client: client, line: selectedPosition?.line, comment: $commentBody,
           isPresented: $showComment, submit: submitComment)

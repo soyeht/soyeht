@@ -37,8 +37,8 @@ struct WorkspaceWindow: View {
       \.terminalKeyboardInputEnabled, editorPaletteMode == nil && !slideShow.isPresenting
     )
     .environment(\.askToClosePane, askToClosePane)
-    .sheet(isPresented: $showPairing, onDismiss: { client.clearPairCode() }) { pairing }
-    .sheet(isPresented: $addingMachine) {
+    .appSheet(isPresented: $showPairing, onDismiss: { client.clearPairCode() }) { pairing }
+    .appSheet(isPresented: $addingMachine) {
       AddMachineSheet(machines: machines, close: { addingMachine = false })
     }
     .projectTrustSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)

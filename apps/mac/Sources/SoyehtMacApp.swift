@@ -173,6 +173,7 @@ struct SoyehtMacApp: App {
         Text(verbatim: ClientPolicy.loginStartSummary + " " + ClientPolicy.loginStartLater)
       }
       .modifier(AppRelocationAlerts(relocation: appRelocation))
+      .questionsNeverHoldQuit()
   }
 
   /// Cycles the installed engines. With only one installed, the install step of another opens

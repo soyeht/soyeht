@@ -85,7 +85,7 @@ private struct ProjectTrustSheetHost: ViewModifier {
   let selectedWorkspaceId: String?
 
   func body(content: Content) -> some View {
-    content.sheet(isPresented: client.projectTrustPrompt(selected: selectedWorkspaceId)) {
+    content.appSheet(isPresented: client.projectTrustPrompt(selected: selectedWorkspaceId)) {
       ProjectTrustSheet(client: client, selectedWorkspaceId: selectedWorkspaceId)
     }
   }

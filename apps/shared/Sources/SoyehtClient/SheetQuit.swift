@@ -1,21 +1,75 @@
+// The app's one rule about questions and Quit: nothing the app asks holds Quit, and a question
+// left unanswered at Quit is not answered.
+//
+// AppKit refuses Quit, without a word and without asking the application's delegate, while a
+// window has a sheet whose `preventsApplicationTerminationWhenModal` is set. SwiftUI writes that
+// setting itself, on every sheet and alert it presents and again each time it applies one anew, and
+// what it writes unasked holds Quit for any question with more than one button. So the rule is
+// told to SwiftUI, here and nowhere else: `appSheet` presents every sheet, and
+// `questionsNeverHoldQuit` at the root of the window covers every alert and confirmation dialog.
+import SwiftUI
+
 #if os(macOS)
   import AppKit
+#endif
 
-  /// The app's one rule about sheets and Quit: a sheet never prevents it.
-  ///
-  /// AppKit refuses Quit, without a word and without asking the application's delegate, while a
-  /// window has a sheet whose `preventsApplicationTerminationWhenModal` is set, as it is by
-  /// default. The rule is installed once, where the app is assembled, and holds for every sheet
-  /// attached to any window, SwiftUI's and the system's alerts alike, so no sheet says anything
-  /// about it.
+extension View {
+  /// The one way a sheet is presented (`scripts/check_mac_questions.py`).
+  public func appSheet<Content: View>(
+    isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
+    @ViewBuilder content: @escaping () -> Content
+  ) -> some View {
+    sheet(isPresented: isPresented, onDismiss: onDismiss) {
+      content().modifier(NeverHoldsQuit())
+    }
+  }
+
+  /// The one way a sheet of an item is presented.
+  public func appSheet<Item: Identifiable, Content: View>(
+    item: Binding<Item?>, @ViewBuilder content: @escaping (Item) -> Content
+  ) -> some View {
+    sheet(item: item) { content($0).modifier(NeverHoldsQuit()) }
+  }
+
+  /// Applied to the root content of every scene of the Mac app: the alerts and confirmation
+  /// dialogs under it read the rule from the environment.
+  public func questionsNeverHoldQuit() -> some View { modifier(NeverHoldsQuit()) }
+}
+
+private struct NeverHoldsQuit: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(macOS)
+      // Before 15.4 SwiftUI has nothing to be told: `SheetsNeverPreventQuit` holds the rule.
+      if #available(macOS 15.4, *) {
+        content.dialogPreventsAppTermination(false).presentationPreventsAppTermination(false)
+      } else {
+        content
+      }
+    #else
+      content
+    #endif
+  }
+}
+
+#if os(macOS)
+  extension NSSavePanel {
+    /// The one way a file panel, open or save, is run app-modally: Quit works while it is up.
+    @MainActor public func runModalLettingQuit() -> NSApplication.ModalResponse {
+      preventsApplicationTerminationWhenModal = false
+      return runModal()
+    }
+  }
+
+  /// The rule as the window holds it, for the macOS versions whose SwiftUI cannot be told
+  /// (15.0 to 15.3): every sheet of every window is let through when it begins, and again on each
+  /// of its updates, because SwiftUI may write the setting back when it applies the sheet anew.
   public enum SheetsNeverPreventQuit {
-    /// Watches `center` for windows about to open a sheet, and for a sheet that ends, after which
-    /// one that was waiting behind it takes its place. The observations last until they are
-    /// removed from `center`; the app keeps them for as long as it runs.
+    /// Watches `center`. The observations last until they are removed from it; the app keeps them
+    /// for as long as it runs.
     @MainActor @discardableResult
     public static func install(on center: NotificationCenter = .default) -> [any NSObjectProtocol] {
-      [NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification].map { name in
-        center.addObserver(forName: name, object: nil, queue: nil) { notice in
+      let changes = [NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification].map {
+        center.addObserver(forName: $0, object: nil, queue: nil) { notice in
           guard let window = notice.object as? NSWindow else { return }
           // The notice comes before the sheets change: they are read on the next turn.
           Task { @MainActor in
@@ -23,6 +77,17 @@
           }
         }
       }
+      let updates = center.addObserver(
+        forName: NSWindow.didUpdateNotification, object: nil, queue: nil
+      ) { notice in
+        guard let window = notice.object as? NSWindow else { return }
+        // AppKit posts a window's update on the main thread.
+        MainActor.assumeIsolated {
+          guard window.sheetParent != nil else { return }
+          window.preventsApplicationTerminationWhenModal = false
+        }
+      }
+      return changes + [updates]
     }
   }
 #endif
