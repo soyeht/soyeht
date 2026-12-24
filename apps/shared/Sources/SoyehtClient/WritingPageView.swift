@@ -14,7 +14,8 @@
     private var isPlacing = false
     private var lineStarts: [Int]?
     /// The text last drawn, as it was given: AppKit changes the fonts of the one it holds.
-    private var drawn: NSAttributedString?
+    private let drawn = NSMutableAttributedString()
+    private var markdown = WritingMarkdownPage()
     /// Where the text goes once the pane has a size.
     private var unplaced: Place?
     /// The least height of the page of a pane that draws one.
@@ -104,21 +105,36 @@
       }
     }
 
-    /// Gives the text view `text`. Call it in the closure of `replaceText` only, which then gives
-    /// the view its height and its place. Only what is not there yet is changed, so a key lays out
-    /// the lines it changed and not the whole page.
-    public func show(_ text: NSAttributedString) {
+    /// Gives the text view the Markdown `source`, with the looks that `style` gives its lines. Call
+    /// it in the closure of `replaceText` only, which then gives the view its height and its place.
+    /// Only what is not there yet is styled and laid out, so a key costs its own line and not the
+    /// whole page. `anew` says that `style` gives other looks than it did.
+    public func show(
+      _ source: String, firstLine: UInt32, activeLine: UInt32, anew: Bool = false,
+      style: (WritingMarkdownProjection) -> NSAttributedString
+    ) {
       guard let storage = textView.textStorage else { return }
-      defer { drawn = text }
-      guard let drawn, (storage.string as NSString).isEqual(to: drawn.string) else {
-        return storage.setAttributedString(text)
+      if anew || !(storage.string as NSString).isEqual(to: drawn.string) {
+        for text in [storage, drawn] as [NSMutableAttributedString] {
+          text.setAttributedString(NSAttributedString())
+        }
+        markdown = WritingMarkdownPage()
       }
+      let change = markdown.update(source: source, firstLine: firstLine, activeLine: activeLine)
+      put(style(change.projection), inPlaceOf: change.range)
+    }
+
+    /// Puts `text` in the place of `range`. What both have at their ends stays as it is.
+    func put(_ text: NSAttributedString, inPlaceOf range: NSRange) {
+      let old = drawn.attributedSubstring(from: range)
       let same = TextDifference.wholeCharacters(
-        drawn.ends(sharedWith: text), drawn.string, text.string)
+        old.ends(sharedWith: text), old.string, text.string)
       let put = NSRange(location: same.head, length: text.length - same.tail - same.head)
-      let taken = NSRange(location: same.head, length: drawn.length - same.tail - same.head)
+      let taken = NSRange(
+        location: range.location + same.head, length: range.length - same.tail - same.head)
       guard put.length > 0 || taken.length > 0 else { return }
-      storage.replaceCharacters(in: taken, with: text.attributedSubstring(from: put))
+      drawn.replaceCharacters(in: range, with: text)
+      textView.textStorage?.replaceCharacters(in: taken, with: text.attributedSubstring(from: put))
     }
 
     @objc private func sizeChanged(_ notification: Notification) {
