@@ -611,8 +611,10 @@ impl Core {
     }
 
     /// Sends the next queued prompt, and shows the pane as working while one is active.
-    fn start_next_prompt(&mut self, pane: &str, mut state: State) -> Result<()> {
+    pub(super) fn start_next_prompt(&mut self, pane: &str, mut state: State) -> Result<()> {
         let mut saved = self.pane(pane)?.stored.clone();
+        // The hold of a draft whose reports stopped ends with this pass.
+        let hold_ended = state.expire_draft(self.now_ms());
         let (open, next) = next_prompt(
             &self.store,
             self.clock.as_ref(),
@@ -633,6 +635,9 @@ impl Core {
             )?;
         }
         let Some(prompt) = next else {
+            if hold_ended {
+                self.commit_draft_ended(pane, state)?;
+            }
             return Ok(());
         };
         let session = state

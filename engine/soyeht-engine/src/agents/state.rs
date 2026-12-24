@@ -171,6 +171,8 @@ pub struct State {
     pub active_output_observed: bool,
     #[serde(default)]
     pub active_silent_since_ms: Option<i64>,
+    /// Until when a person's unsent draft holds automatic work (`draft.rs`): not zero from the
+    /// begin to the end of a hold that clients were told of. Renewals are not stored.
     pub draft_until_ms: i64,
     pub cancel_at_ms: Option<i64>,
     /// The turn being cancelled is cancelled by the engine because the agent raised its mode
