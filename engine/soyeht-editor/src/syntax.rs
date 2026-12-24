@@ -120,13 +120,14 @@ impl SyntaxDocument {
 
 fn parser(language: EditorLanguage) -> Result<Option<Parser>> {
     let language = match language {
-        EditorLanguage::PlainText => return Ok(None),
+        // Markdown is prose, often a whole book in one file: to parse 924 KB of it again took 360 ms
+        // for each key, and all it colored was stray punctuation.
+        EditorLanguage::PlainText | EditorLanguage::Markdown => return Ok(None),
         EditorLanguage::Rust => tree_sitter_rust::LANGUAGE.into(),
         EditorLanguage::Swift => tree_sitter_swift::LANGUAGE.into(),
         EditorLanguage::Typescript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
         EditorLanguage::Python => tree_sitter_python::LANGUAGE.into(),
         EditorLanguage::Json => tree_sitter_json::LANGUAGE.into(),
-        EditorLanguage::Markdown => tree_sitter_md::LANGUAGE.into(),
         EditorLanguage::Shell => tree_sitter_bash::LANGUAGE.into(),
     };
     let mut parser = Parser::new();
