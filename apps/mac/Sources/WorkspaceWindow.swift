@@ -294,6 +294,7 @@ struct WorkspaceWindow: View {
       closePane(paneId)
     } else {
       paneToClose = paneId
+      menu.asks(for: \.closingPane)
     }
   }
   private func closePane(_ paneId: String) {
@@ -309,6 +310,7 @@ struct WorkspaceWindow: View {
       closeWorkspace(workspaceId)
     } else {
       workspaceToClose = workspaceId
+      menu.asks(for: \.closingWorkspace)
     }
   }
   private func closeWorkspace(_ workspaceId: String) {
@@ -339,6 +341,7 @@ struct WorkspaceWindow: View {
   private func beginPairing() {
     client.beginPairing()
     showPairing = true
+    menu.asks(for: \.pairing)
   }
   /// What `PaneMenuAvailability` is told about this window.
   private var paneFacts: PaneWindowFacts {

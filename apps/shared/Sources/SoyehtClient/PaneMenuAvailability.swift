@@ -125,7 +125,9 @@ public final class PaneMenuAvailability {
   public var newPaneRefusal: String? { engineAnswers ? nil : Self.waitsForEngine }
   nonisolated static let waitsForEngine = "Reconnecting to the engine…"
 
-  private var underSheet: Bool { window.sheet || window.facts?.asksForSheet == true }
+  var asksForSheet: Bool { window.facts?.asksForSheet == true }
+
+  private var underSheet: Bool { window.sheet || asksForSheet }
 
   /// Something is over the whole window: an overlay, or a sheet, an alert or a dialog.
   private var windowCovered: Bool { overlay != nil || underSheet }
@@ -238,7 +240,17 @@ public final class PaneMenuAvailability {
       if shownWindow != nil { closeAll() }
       shownWindow = owner
     }
+    let asked = asksForSheet
     windows[owner, default: Window()].facts = facts
+    if asksForSheet != asked { keyboard?.sheetAsked() }
+  }
+
+  /// The window asks for `sheet` in this call. The facts that say so come with its next update, and
+  /// keys can come before.
+  public func asks(for sheet: WritableKeyPath<PaneWindowFacts, Bool>) {
+    guard let shownWindow, var facts = window.facts else { return }
+    facts[keyPath: sheet] = true
+    report(facts, by: shownWindow)
   }
 
   private func closeAll() { for overlay in WindowOverlay.allCases { close(overlay) } }

@@ -42,6 +42,10 @@ public enum WindowCommand: Equatable, Sendable {
   func overlayClosed(_ overlay: WindowOverlay, returning: Bool, choosing paneId: String?)
   /// The text of an editor pane came into the window, or shows another pane.
   func paneTextShown()
+  /// A pane asked for a field of its own that is not drawn yet: the keys wait for it.
+  func fieldComing()
+  /// The window asked for a sheet, or no longer does: no key reaches it until the sheet is attached.
+  func sheetAsked()
   /// What drew it is out of the window, a moment later.
   func overlayLeft(_ overlay: WindowOverlay)
   /// The menu of a pane is gone. The form of a new one has the keys again, unless a pane has them.

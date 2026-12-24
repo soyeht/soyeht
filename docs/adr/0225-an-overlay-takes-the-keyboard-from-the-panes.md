@@ -90,6 +90,14 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
 A new overlay is a case of `WindowOverlay` drawn with `windowOverlay(_:in:)`. A flag of its own would
 leave the keyboard with the panes.
 
-Two things take the keyboard later than the command that asks for them, and are outside this rule: the
-editor's find bar, which is part of its pane, when its field is drawn, and a sheet, when AppKit attaches it.
-A key typed before that still goes to the pane.
+Two things that are no overlay also have the keyboard later than the command that asks for them.
+
+- **The editor's find bar** is part of its pane. `openFind` takes the keyboard from the text in the same
+  call (`fieldComing`), and `OverlayKeyboardView` keeps the keys for the field, as for the palette's. If the
+  keyboard goes anywhere else they are dropped, and Escape gives the text the keyboard back.
+- **A sheet** has it when AppKit attaches it, and its window is not there before. The command that asks for
+  one says so at once (`asks(for:)`), and until the sheet is attached the window drops every key. They are
+  not kept: a Return typed for a terminal would answer a question nobody has read. The text stays the
+  first responder, so AppKit gives it the keyboard back. This covers closing a pane or a workspace and
+  pairing. The other sheets open from a button of a pane or from the engine; a key pressed in the moment
+  before one of those is attached still goes to the pane.

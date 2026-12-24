@@ -24,9 +24,23 @@
     let menu = PaneMenuAvailability()
     let view = UUID()
     let model = Model()
+    let findBar: EditorFindController
 
     /// The menu's command, which reaches the window as the application's does.
     static let showPalette = Notification.Name("desk-shows-the-palette")
+
+    /// The find bar of an editor pane, as the application draws it.
+    struct FindBar: View {
+      let find: EditorFindController
+      @FocusState private var focused: Bool
+
+      var body: some View {
+        TextField("Find", text: Binding(get: { find.query }, set: { find.setQuery($0) }))
+          .focused($focused)
+          .onAppear { focused = true }
+          .onChange(of: find.fieldFocusRequest) { focused = true }
+      }
+    }
 
     @Observable final class Model {
       var composer = "draft"
@@ -55,7 +69,8 @@
 
       override func keyDown(with event: NSEvent) {
         keys += 1
-        super.keyDown(with: event)
+        // The application's text completes no word on Escape either.
+        if event.keyCode != 53 { super.keyDown(with: event) }
       }
     }
 
@@ -78,6 +93,7 @@
       @Bindable var model: Model
       let menu: PaneMenuAvailability
       let client: EngineClient
+      let find: EditorFindController
 
       var body: some View {
         ScrollView {
@@ -86,6 +102,7 @@
               TextField("Prompt", text: $model.prompt).newPaneOverlay(in: menu)
             }
             MacTerminal(client: client, paneId: "pane-a").frame(height: 120)
+            if find.isPresented { FindBar(find: find) }
             ForEach(model.editors, id: \.self) { Editor(paneId: $0).frame(height: 40) }
             TextField("Composer", text: $model.composer)
             Button("Send") { model.paneButton += 1 }
@@ -144,9 +161,10 @@
       let model: Model
       let menu: PaneMenuAvailability
       let client: EngineClient
+      let find: EditorFindController
 
       var body: some View {
-        Panes(model: model, menu: menu, client: client)
+        Panes(model: model, menu: menu, client: client, find: find)
           .frame(width: 800, height: 400)
           .windowOverlay(.needsYou, in: menu) { Overlay(model: model, focuses: true) }
           .windowOverlay(.editorPalette, in: menu) { Overlay(model: model, focuses: true) }
@@ -171,8 +189,9 @@
       window.isReleasedWhenClosed = false
       menu.report(PaneWindowFacts(destination: .agents), by: view)
       let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
+      findBar = EditorFindController(client: client, fileId: "a")
       window.contentView = NSHostingView(
-        rootView: Room(model: model, menu: menu, client: client).environment(menu))
+        rootView: Room(model: model, menu: menu, client: client, find: findBar).environment(menu))
       #expect(await until { keyboard?.window != nil && terminal != nil && composer != nil })
     }
 
