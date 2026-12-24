@@ -40,12 +40,14 @@ pub mod peer;
 pub mod pending;
 pub(crate) mod persona;
 mod pinned_adapter;
+pub(crate) mod preparation;
 mod problem;
 mod prompt_errors;
 pub mod purpose;
 pub mod questions;
 pub mod recovery;
 pub mod registry;
+mod reset;
 pub mod responses;
 pub mod roster;
 mod sign_in;
@@ -101,6 +103,8 @@ pub struct Changes {
     pub completed_user: Option<pending::Completion>,
     pub replay_messages: bool,
     pub clear_replay: bool,
+    /// The stored transcript goes: the person starts the conversation over.
+    pub clear_transcript: bool,
     pub publish_replay: bool,
     pub retire_instance: Option<(String, String)>,
     pub messages: Vec<TranscriptMessage>,
@@ -293,6 +297,17 @@ fn persist_workspace_layout(
 }
 
 impl AgentPersistence<'_> {
+    /// The replay being read is discarded, or the whole conversation is.
+    fn drop_transcripts(&self, tx: &Change<'_>) -> soyeht_store::database::Result<()> {
+        if self.changes.clear_replay {
+            agents::discard_replay(tx, self.id)?;
+        }
+        if self.changes.clear_transcript {
+            agents::clear_transcript(tx, self.id)?;
+        }
+        Ok(())
+    }
+
     fn apply(
         self,
         tx: &Change<'_>,
@@ -367,9 +382,7 @@ impl AgentPersistence<'_> {
         if self.changes.clear_failed_probes {
             tx.clear_failed_probes(&self.state.fingerprint)?;
         }
-        if self.changes.clear_replay {
-            agents::discard_replay(tx, self.id)?;
-        }
+        self.drop_transcripts(tx)?;
         for prompt in self.old_queue {
             if !self
                 .state
@@ -441,6 +454,7 @@ impl Core {
         pane.stored = saved;
         if pane.stored.closed {
             pane.screen.release();
+            self.supervisor_retry.dispatch_retries.forget_lost_tasks(id);
         }
         let model_before = self
             .agents

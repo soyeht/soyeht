@@ -76,8 +76,6 @@ pub struct AgentView {
     refilled: bool,
     /// A turn ended while the pane was not shown.
     stale: bool,
-    /// What the person has not seen of the last turn that ended (`needs_you::Unseen`).
-    unseen: Option<crate::needs_you::Unseen>,
     /// The page that covers it was asked for.
     reading: bool,
     /// A number that changes each time the pane is read again for a reason of its own (a
@@ -87,6 +85,12 @@ pub struct AgentView {
     /// How many times the page that covers it was asked for since the pane was marked: a read that
     /// does not land is asked again, a few times (`AgentView::retry_read`).
     read_tries: usize,
+    /// The session was opened again: the next newest page of the epoch replaces what is held,
+    /// as on the Mac, instead of being folded into it.
+    replacing: bool,
+    /// The read epoch at which the conversation was last replaced: a page asked for before it
+    /// is not of this conversation.
+    replaced_epoch: u64,
     /// How long the running turn has been going.
     pub turn: TurnClock,
     /// The request the agent is waiting on, if any.

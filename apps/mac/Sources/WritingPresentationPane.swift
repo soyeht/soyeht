@@ -189,7 +189,7 @@ struct WritingPresentationPane: View {
       Spacer()
       Text(WritingDisplayText.presentationFormat)
     }
-    .font(MacTheme.chrome(MacTheme.TypeScale.micro))
+    .font(MacTheme.ui(MacTheme.TypeScale.micro))
     .foregroundStyle(MacTheme.muted)
     .padding(.horizontal, MacTheme.Space.x12)
     .frame(height: PaneLayoutContentMetrics.presentationFooterHeight).background(MacTheme.face)
@@ -234,14 +234,14 @@ private struct WritingSlideThumbnail: View {
           }
         }
         Text(WritingDisplayText.slideTitle(slide.heading))
-          .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
+          .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
           .foregroundStyle(MacTheme.ink).lineLimit(2)
         if let asset = slide.imagePaths.first, let fileId {
           WritingAssetImage(client: client, fileId: fileId, asset: asset)
             .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 44)
         } else {
           Text(WritingDisplayText.slideNotes(slide.notes))
-            .font(MacTheme.chrome(MacTheme.TypeScale.micro))
+            .font(MacTheme.ui(MacTheme.TypeScale.micro))
             .foregroundStyle(MacTheme.muted).lineLimit(2)
         }
       }
@@ -351,7 +351,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     private func configure() {
       textView.configureWritingEditing(delegate: self, checksSpelling: false)
       textView.configureWritingColumn(inset: NSSize(width: 48, height: 36))
-      textView.acceptImages { [weak self] pasteboard in
+      textView.acceptImages(for: parent.client) { [weak self] pasteboard in
         guard let self else { return false }
         return WritingImageInsertion.insert(
           from: pasteboard, in: textView, text: text, client: parent.client,

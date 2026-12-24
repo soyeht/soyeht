@@ -10,7 +10,9 @@ struct WorkspaceWindow: View {
   @Environment(WebLinkPreferences.self) private var webLinkPreferences
   @Environment(CrashNotice.self) private var crashNotice
   @Bindable var client: EngineClient
+  let machines: MachineRegistry
   let webHost: MacWebHost
+  @State private var addingMachine = false
   @State private var navigation = WorkspaceNavigation()
   @State private var zoom = PaneZoom()
   @State private var paneToClose: String?
@@ -36,12 +38,15 @@ struct WorkspaceWindow: View {
     )
     .environment(\.askToClosePane, askToClosePane)
     .sheet(isPresented: $showPairing, onDismiss: { client.clearPairCode() }) { pairing }
+    .sheet(isPresented: $addingMachine) {
+      AddMachineSheet(machines: machines, close: { addingMachine = false })
+    }
     .projectTrustSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
     .avatarSettingsSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
     .modifier(
-      CloseAlerts(
+      CloseQuestions(
         paneToClose: $paneToClose, workspaceToClose: $workspaceToClose,
-        paneQuestion: paneCloseQuestion, workspaceQuestion: workspaceCloseQuestion,
+        paneClose: pendingPaneClose, workspaceClose: pendingWorkspaceClose,
         closePane: closePane, closeWorkspace: closeWorkspace)
     )
     .alert(
@@ -55,6 +60,7 @@ struct WorkspaceWindow: View {
     }
     // What an overlay draws over the pane cards says so with `coversPanes`, or is a fact of
     // `PaneWindowFacts`: otherwise a click on it selects the pane beneath (ADR 0183).
+    .overlay(alignment: .top) { MachineStripOverlay(machines: machines) }
     .overlay(alignment: .top) {
       if let workspaceId = selectedTaskWorkspaceId,
         let missing = client.missingWorkspaceFolder(in: workspaceId)
@@ -83,9 +89,11 @@ struct WorkspaceWindow: View {
         ZStack {
           Color.clear.floatingScrim().contentShape(Rectangle())
             .onTapGesture { showPreferences = false }
-          PreferencesPanel(client: client, initialUsageProvider: selectedUsageProvider)
-            .onTapGesture {}
-            .transition(.scale(scale: 0.98).combined(with: .opacity))
+          PreferencesPanel(
+            client: client, machines: machines, initialUsageProvider: selectedUsageProvider
+          )
+          .onTapGesture {}
+          .transition(.scale(scale: 0.98).combined(with: .opacity))
         }
         .zIndex(40)
       }
@@ -105,7 +113,7 @@ struct WorkspaceWindow: View {
     .background(EditorDoubleShiftMonitor { editorPaletteMode = .everywhere })
     .environment(
       \.filePathOpenAction,
-      FilePathOpenAction { workspaceId, reference in
+      FilePathOpenAction(dialect: client.filePathDialect) { workspaceId, reference in
         openFileReference(workspaceId: workspaceId, reference: reference)
       }
     )
@@ -132,23 +140,15 @@ struct WorkspaceWindow: View {
     }
     .onAppear {
       reconcileWebSessions()
-      attentionNotifications.observe(
-        client.agentAttentionRequests, workspaces: client.workspaces,
-        connected: client.connected)
+      observeAttention()
       openPendingAgentAttention()
     }
     .onChange(of: webPaneKeys) { _, _ in reconcileWebSessions() }
-    .onChange(of: client.connectionRevision) { _, _ in webHost.resynchronize() }
-    .onChange(of: client.agentAttentionRequests) { _, requests in
-      attentionNotifications.observe(
-        requests, workspaces: client.workspaces, connected: client.connected)
-    }
-    .onChange(of: client.connected) { _, _ in
-      attentionNotifications.observe(
-        client.agentAttentionRequests, workspaces: client.workspaces,
-        connected: client.connected)
-      openPendingAgentAttention()
-    }
+    // The web host is this computer's: it follows the local engine, whichever engine is in view.
+    .onChange(of: machines.local.connectionRevision) { _, _ in webHost.resynchronize() }
+    .onChange(of: machines.local.agentAttentionRequests) { _, _ in observeAttention() }
+    .onChange(of: machines.local.connected) { _, _ in observeAttention() }
+    .onChange(of: client.connected) { _, _ in openPendingAgentAttention() }
     .onChange(of: attentionNotifications.pendingRoute) { _, _ in openPendingAgentAttention() }
     .onExitCommand {
       // Escape closes Preferences, else ends the zoom; a terminal and a text field that take
@@ -156,6 +156,7 @@ struct WorkspaceWindow: View {
       if showPreferences { showPreferences = false } else { zoom.escape(keyboardOwnsIt: false) }
     }
     .modifier(NeedsYouHost(client: client, onOpen: openNeedsYouRow))
+    .modifier(MoveSheetHost(client: client, agentsPlace: navigation.destination == .agents))
     .modifier(WritingSlideShowHostModifier(client: client, coordinator: slideShow))
   }
 
@@ -177,8 +178,9 @@ struct WorkspaceWindow: View {
 
     return VStack(spacing: CGFloat(policy.paneVerticalInset)) {
       WorkspaceTopBar(
-        client: client, workspaceId: selectedTaskWorkspaceId,
-        onSelectWorkspace: selectWorkspace, onCloseWorkspace: askToCloseWorkspace,
+        client: client, machines: machines, workspaceId: selectedTaskWorkspaceId,
+        onAddMachine: { addingMachine = true }, onSelectWorkspace: selectWorkspace,
+        onCloseWorkspace: askToCloseWorkspace,
         onNewPane: presentNewPane,
         onTasks: showTasks, onToggleAppBar: { navigation.toggleAppBar() },
         leadingSpace: policy.topBarLeading(
@@ -237,27 +239,30 @@ struct WorkspaceWindow: View {
       }
     case .agents:
       PaneGrid(
-        client: client, webHost: webHost, workspaceId: selectedTaskWorkspaceId, mode: nil,
-        viewportSize: viewportSize, layoutPersistenceEnabled: !slideShow.isPresenting,
+        client: client, machines: machines, webHost: webHost,
+        workspaceId: selectedTaskWorkspaceId, mode: nil, viewportSize: viewportSize,
+        layoutPersistenceEnabled: !slideShow.isPresenting,
         newPane: newPanePresentation, zoomedPaneId: zoom.shown(focused: client.selectedPaneId),
         onClose: askToClosePane, onNewPane: presentNewPane,
         onSplit: presentSplit, onTasks: showTasks)
     case .terminal:
       PaneGrid(
-        client: client, webHost: webHost, workspaceId: selectedTaskWorkspaceId, mode: .terminal,
-        viewportSize: viewportSize, layoutPersistenceEnabled: !slideShow.isPresenting,
+        client: client, machines: machines, webHost: webHost,
+        workspaceId: selectedTaskWorkspaceId, mode: .terminal, viewportSize: viewportSize,
+        layoutPersistenceEnabled: !slideShow.isPresenting,
         onClose: askToClosePane, onNewPane: presentNewPane,
         onSplit: presentSplit, onTasks: showTasks)
     case .editor:
       PaneGrid(
-        client: client, webHost: webHost, workspaceId: selectedTaskWorkspaceId, mode: .editor,
-        viewportSize: viewportSize, layoutPersistenceEnabled: !slideShow.isPresenting,
+        client: client, machines: machines, webHost: webHost,
+        workspaceId: selectedTaskWorkspaceId, mode: .editor, viewportSize: viewportSize,
+        layoutPersistenceEnabled: !slideShow.isPresenting,
         onClose: askToClosePane, onNewPane: presentNewPane,
         onSplit: presentSplit, onTasks: showTasks)
     case .web:
       WebWorkspace(
-        client: client, webHost: webHost, workspaceId: selectedTaskWorkspaceId,
-        viewportSize: viewportSize,
+        client: client, machines: machines, webHost: webHost,
+        workspaceId: selectedTaskWorkspaceId, viewportSize: viewportSize,
         onClose: askToClosePane, onNewPane: presentNewPane, onSplit: presentSplit,
         onTasks: showTasks)
     case .phone:
@@ -285,10 +290,10 @@ struct WorkspaceWindow: View {
       client.select(pane.paneId)
     }
   }
-  /// What the person is asked before the pane they chose to close goes (`PaneClosePolicy`,
-  /// shared with the iPhone): a process asks, a document only while it holds unsaved changes.
-  private var paneCloseQuestion: CloseConfirmation? {
-    paneToClose.flatMap { client.closeConfirmation(forPane: $0) }
+  /// The close of a pane that waits for its answer. What asks is `PaneClosePolicy`, shared with
+  /// the iPhone: a process asks, a document only while it holds unsaved changes.
+  private var pendingPaneClose: PendingClose? {
+    paneToClose.map { client.pendingClose(forPane: $0) }
   }
   private func askToClosePane(_ paneId: String) {
     if client.closeConfirmation(forPane: paneId) == nil {
@@ -300,10 +305,10 @@ struct WorkspaceWindow: View {
   private func closePane(_ paneId: String) {
     Task { @MainActor in await client.closePaneSavingEdits(paneId) }
   }
-  /// What the person is asked before the workspace they chose to close goes. A workspace with no
-  /// pane has nothing to lose and closes at once (`PaneClosePolicy`, shared with the iPhone).
-  private var workspaceCloseQuestion: CloseConfirmation? {
-    workspaceToClose.flatMap { client.closeConfirmation(forWorkspace: $0) }
+  /// The close of a workspace that waits for its answer. A workspace with no pane has nothing to
+  /// lose and closes at once (`PaneClosePolicy`, shared with the iPhone).
+  private var pendingWorkspaceClose: PendingClose? {
+    workspaceToClose.map { client.pendingClose(forWorkspace: $0) }
   }
   private func askToCloseWorkspace(_ workspaceId: String) {
     if client.closeConfirmation(forWorkspace: workspaceId) == nil {
@@ -469,7 +474,12 @@ struct WorkspaceWindow: View {
       destination: navigation.destination)
   }
 
+  /// Another machine's questions say which machine they are about, which is a later slice.
+  private func observeAttention() { attentionNotifications.observe(machines.local) }
+
   private func reconcileWebSessions() {
+    // A remote engine is shown, never obeyed: no web view is drawn on its word.
+    guard client.drawsWebPanes else { return }
     webHost.reconcile(
       client.panes(mode: .web), shownWorkspaceId: selectedTaskWorkspaceId,
       destination: navigation.destination)
@@ -499,6 +509,8 @@ struct WorkspaceWindow: View {
 
   private func openPendingAgentAttention() {
     guard let route = attentionNotifications.pendingRoute else { return }
+    // The question is the local engine's: its window is shown first.
+    if client.remote.isRemote { return machines.select(.local) }
     guard client.connected else { return }
     guard
       client.agentAttentionContains(
@@ -541,11 +553,14 @@ struct WorkspaceWindow: View {
           navigation.select(.web)
         } catch { client.problem = error.localizedDescription }
       }
-    case .system(let target): NSWorkspace.shared.open(target)
+    case .system(let target):
+      client.openSystemLink(target) { NSWorkspace.shared.open($0) }
     case nil: client.problem = "Only HTTP and HTTPS links can be opened."
     }
   }
   private func selectDestination(_ destination: WorkspaceDestination) {
+    if destination == .phone && !client.canOpenPairing { return }
+    if destination == .web && client.remote.isRemote { return }
     navigation.select(destination)
     if destination != .agents { newPaneDraft = nil }
   }
@@ -647,59 +662,6 @@ struct WorkspaceWindow: View {
   }
 }
 
-private struct PairedPhoneRow: View {
-  let device: Device
-  @State private var showingFingerprint = false
-
-  var body: some View {
-    HStack(spacing: MacTheme.Space.x12) {
-      Image(systemName: "iphone")
-        .font(.system(size: 18, weight: .medium))
-        .foregroundStyle(MacTheme.accent)
-      VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
-        Text(device.name)
-          .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
-        Button {
-          showingFingerprint = true
-        } label: {
-          HStack(spacing: MacTheme.Space.x4) {
-            Text(compactFingerprint)
-              .font(MacTheme.mono(MacTheme.TypeScale.small))
-            Image(systemName: "ellipsis.circle")
-              .font(.system(size: MacTheme.TypeScale.small, weight: .medium))
-          }
-          .foregroundStyle(MacTheme.secondary)
-        }
-        .buttonStyle(.plain)
-        .help("Show full device fingerprint")
-        .accessibilityLabel("Show full fingerprint for \(device.name)")
-        .popover(isPresented: $showingFingerprint, arrowEdge: .bottom) {
-          VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
-            Text("Device fingerprint")
-              .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
-            Text(device.fingerprint)
-              .font(MacTheme.mono(MacTheme.TypeScale.small))
-              .textSelection(.enabled)
-          }
-          .padding(MacTheme.Space.x16)
-          .frame(width: 520, alignment: .leading)
-        }
-      }
-      Spacer()
-      Text(device.revoked ? "Revoked" : "Paired")
-        .font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .semibold))
-        .foregroundStyle(device.revoked ? MacTheme.danger : MacTheme.success)
-    }
-    .padding(MacTheme.Space.x14)
-    .neoRaised(radius: MacTheme.Radius.control, elevation: .chip)
-  }
-
-  private var compactFingerprint: String {
-    guard device.fingerprint.count > 17 else { return device.fingerprint }
-    return "\(device.fingerprint.prefix(8))…\(device.fingerprint.suffix(8))"
-  }
-}
-
 struct AgentAttentionBadge: View {
   let count: Int
   /// What a screen reader says; the requests waiting unless the badge counts something else.
@@ -740,41 +702,29 @@ private struct EmptyWorkspaceView: View {
   }
 }
 
-/// The questions a person answers before a pane or a workspace they chose to close goes.
-private struct CloseAlerts: ViewModifier {
+/// The questions a person answers before a pane or a workspace they chose to close goes. A
+/// question can also go by itself, and `PendingClose` says what the close becomes then.
+private struct CloseQuestions: ViewModifier {
   @Binding var paneToClose: String?
   @Binding var workspaceToClose: String?
-  let paneQuestion: CloseConfirmation?
-  let workspaceQuestion: CloseConfirmation?
+  let paneClose: PendingClose?
+  let workspaceClose: PendingClose?
   let closePane: (String) -> Void
   let closeWorkspace: (String) -> Void
 
   func body(content: Content) -> some View {
     content
-      .alert(
-        paneQuestion?.title ?? "",
-        isPresented: Binding(get: { paneToClose != nil }, set: { if !$0 { paneToClose = nil } })
-      ) {
-        Button("Cancel", role: .cancel) { paneToClose = nil }
-        Button(paneQuestion?.confirmTitle ?? "Close", role: .destructive) {
-          if let id = paneToClose { closePane(id) }
-          paneToClose = nil
-        }
-      } message: {
-        Text(paneQuestion?.message ?? "")
+      .questionSheet(paneClose?.question.map(QuestionPresentation.closing)) { answer in
+        if answer == .confirm, let id = paneToClose { closePane(id) }
+        paneToClose = nil
       }
-      .alert(
-        workspaceQuestion?.title ?? "",
-        isPresented: Binding(
-          get: { workspaceQuestion != nil }, set: { if !$0 { workspaceToClose = nil } })
-      ) {
-        Button("Cancel", role: .cancel) { workspaceToClose = nil }
-        Button(workspaceQuestion?.confirmTitle ?? "Close", role: .destructive) {
-          if let id = workspaceToClose { closeWorkspace(id) }
-          workspaceToClose = nil
-        }
-      } message: {
-        Text(workspaceQuestion?.message ?? "")
+      .questionSheet(workspaceClose?.question.map(QuestionPresentation.closing)) { answer in
+        if answer == .confirm, let id = workspaceToClose { closeWorkspace(id) }
+        workspaceToClose = nil
+      }
+      .onChange(of: paneClose) { _, now in now?.settle(&paneToClose, close: closePane) }
+      .onChange(of: workspaceClose) { _, now in
+        now?.settle(&workspaceToClose, close: closeWorkspace)
       }
   }
 }

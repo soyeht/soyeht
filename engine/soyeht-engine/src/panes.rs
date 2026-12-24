@@ -1,4 +1,5 @@
 use crate::{
+    agents::{preparation::prepare_harness, registry::PreparedHarness},
     core::{Core, persist_pane, write_pane},
     dispatch::Outcome,
     errors::{self, Result},
@@ -6,6 +7,7 @@ use crate::{
     ports::StorePort,
     screen::Screen,
     settings,
+    terminal_harness::TerminalHarnessSession,
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{
@@ -56,6 +58,20 @@ fn pane_defaults(store: &impl StorePort) -> Result<PaneDefaults> {
     Ok(PaneDefaults { cols, rows, record })
 }
 
+/// The folder a pane's process starts in, always in the platform's canonical form: a client may
+/// send any spelling of the folder, including the extended `\\?\C:\...` one that `cmd.exe` cannot
+/// start in.
+fn process_directory(requested: &str) -> Result<String> {
+    if !Path::new(requested).is_absolute() || !Path::new(requested).is_dir() {
+        return Err(errors::invalid("Pane directory must exist and be absolute"));
+    }
+    let canonical = soyeht_platform::fs::canonicalize(Path::new(requested)).map_err(errors::io)?;
+    canonical
+        .to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| errors::invalid("Working directory must be UTF-8"))
+}
+
 pub(crate) fn persist_new_pane(
     change: &soyeht_store::database::Change<'_>,
     saved: &StoredPane,
@@ -80,19 +96,21 @@ pub(crate) fn pane_created(saved: &StoredPane) -> Result<(Value, Vec<(String, Va
     ))
 }
 
-fn new_agent(
-    directory: &Path,
-    store: &impl StorePort,
-    create: &PaneCreateParams,
-) -> Result<Option<crate::agents::state::State>> {
-    if create.mode != PaneMode::Agent {
-        return Ok(None);
-    }
-    let harness = create
+/// The harness an agent pane is asked to run.
+fn agent_harness(create: &PaneCreateParams) -> Result<&str> {
+    create
         .harness
         .as_deref()
-        .ok_or_else(|| errors::invalid("Agent panes require a harness"))?;
-    let (launch, digest) = crate::agents::registry::prepare(directory, harness)?;
+        .ok_or_else(|| errors::invalid("Agent panes require a harness"))
+}
+
+fn new_agent(
+    prepared: PreparedHarness,
+    store: &impl StorePort,
+    create: &PaneCreateParams,
+) -> Result<crate::agents::state::State> {
+    let harness = agent_harness(create)?;
+    let (launch, digest) = prepared.of(harness)?;
     let mode = match &create.permission_mode {
         Some(mode) => Some(mode.clone()),
         None => settings::default_agent_mode(store, harness)?,
@@ -105,7 +123,17 @@ fn new_agent(
                 .insert(name.into(), soyeht_protocol::ConfigValue::V0(value.clone()));
         }
     }
-    Ok(Some(agent))
+    Ok(agent)
+}
+
+/// The session of a harness a terminal pane runs, and the harness's name.
+type HarnessTerminal = (TerminalHarnessSession, String);
+
+/// What the process of a new pane was prepared with, off the lock.
+pub(crate) enum Prepared {
+    Shell,
+    Terminal(HarnessTerminal),
+    Agent(PreparedHarness),
 }
 
 /// A reply and the events that go ahead of a new pane's own.
@@ -161,39 +189,37 @@ impl Core {
         create: &PaneCreateParams,
         defaults: &PaneDefaults,
         agent: Option<&crate::agents::state::State>,
-    ) -> Result<(
-        StoredPane,
-        Option<(crate::terminal_harness::TerminalHarnessSession, String)>,
-    )> {
+        terminal_harness: Option<&HarnessTerminal>,
+    ) -> Result<StoredPane> {
         let agent_mode = create.mode == PaneMode::Agent;
         let workspace = model::workspace(&self.store, &create.workspace_id)?;
-        let requested_cwd = create.cwd.as_deref().unwrap_or(&workspace.path);
-        if !Path::new(requested_cwd).is_absolute() || !Path::new(requested_cwd).is_dir() {
-            return Err(errors::invalid("Pane directory must exist and be absolute"));
-        }
-        // Always the platform's canonical form: a client may send any spelling of the folder,
-        // including the extended `\\?\C:\...` one that `cmd.exe` cannot start in.
-        let canonical =
-            soyeht_platform::fs::canonicalize(Path::new(requested_cwd)).map_err(errors::io)?;
-        let cwd = canonical
-            .to_str()
-            .ok_or_else(|| errors::invalid("Working directory must be UTF-8"))?;
-        let name = match (create.name.as_deref(), agent) {
-            (Some(name), _) => name.to_owned(),
-            (None, Some(state)) => self.default_agent_name(
+        // A harness's session was prepared for a folder and an instance, which are the pane's.
+        let (cwd, instance_key) = match terminal_harness {
+            Some((session, _)) => (
+                session.spawn.cwd.clone(),
+                session.spawn.instance_key.clone(),
+            ),
+            None => (
+                process_directory(create.cwd.as_deref().unwrap_or(&workspace.path))?,
+                Uuid::new_v4().to_string(),
+            ),
+        };
+        let name = match (create.name.as_deref(), agent, terminal_harness) {
+            (Some(name), ..) => name.to_owned(),
+            (None, Some(state), _) => self.default_agent_name(
                 &workspace.workspace_id,
                 crate::agents::naming::harness_label(&state.launch),
                 None,
             ),
-            (None, None) => "Shell".into(),
+            (None, None, Some((_, harness_name))) => format!("{harness_name} Terminal"),
+            (None, None, None) => "Shell".into(),
         };
-        let instance_key = Uuid::new_v4().to_string();
         let mode = if agent_mode {
             PaneMode::Agent
         } else {
             PaneMode::Terminal
         };
-        let mut pane = Pane {
+        let pane = Pane {
             source: if agent_mode {
                 StateSource::Protocol
             } else {
@@ -211,41 +237,14 @@ impl Core {
                 "Starting shell"
             })
         };
-        let terminal_harness = create
-            .harness
-            .as_deref()
-            .filter(|_| create.mode == PaneMode::Terminal)
-            .map(|harness| {
-                crate::terminal_harness::TerminalHarnessSession::prepare(
-                    &self.directory,
-                    harness,
-                    self.hooks.claude_managed_servers(),
-                    instance_key.clone(),
-                    pane.generation,
-                    pane.cwd.clone(),
-                    u16::try_from(pane.cols)
-                        .map_err(|_| errors::invalid("Pane columns exceed the terminal range"))?,
-                    u16::try_from(pane.rows)
-                        .map_err(|_| errors::invalid("Pane rows exceed the terminal range"))?,
-                )
-            })
-            .transpose()?;
-        if create.name.is_none()
-            && let Some((_, harness_name)) = &terminal_harness
-        {
-            pane.name = format!("{harness_name} Terminal");
-        }
-        Ok((
-            StoredPane {
-                pane,
-                closed: false,
-                instance_key,
-                instance_id: None,
-                supervisor_id: None,
-                sequence_base: 0,
-            },
-            terminal_harness,
-        ))
+        Ok(StoredPane {
+            pane,
+            closed: false,
+            instance_key,
+            instance_id: None,
+            supervisor_id: None,
+            sequence_base: 0,
+        })
     }
 
     /// Creates a pane. A pane with a process replies once the supervisor has started it, so the
@@ -265,37 +264,89 @@ impl Core {
         if let Some(created) = editor_like {
             return created.map(Outcome::Reply);
         }
-        self.create_process_pane(connection, (method::PANE_CREATE, params), &create, None)
+        if create.mode == PaneMode::Terminal
+            && let Some(harness) = create.harness.clone()
+        {
+            return self.harness_terminal_create(connection, params, create, harness);
+        }
+        if create.mode == PaneMode::Agent {
+            let harness = agent_harness(&create)?.to_owned();
+            return Ok(prepare_harness(
+                self,
+                connection,
+                method::PANE_CREATE,
+                params,
+                move |directory| crate::agents::registry::prepare(directory, &harness),
+                move |core, connection, params, prepared| {
+                    let request = (method::PANE_CREATE, params);
+                    let prepared = Prepared::Agent(prepared);
+                    core.create_process_pane(connection, request, &create, prepared, None)
+                },
+            ));
+        }
+        let request = (method::PANE_CREATE, params);
+        self.create_process_pane(connection, request, &create, Prepared::Shell, None)
+    }
+
+    /// `pane.create` of a terminal that runs a harness. The pane is made under the lock, from what is
+    /// true then: a workspace that closed meanwhile refuses it.
+    fn harness_terminal_create(
+        &mut self,
+        connection: &str,
+        params: &Value,
+        create: PaneCreateParams,
+        harness: String,
+    ) -> Result<Outcome> {
+        let defaults = pane_defaults(&self.store)?;
+        let workspace = model::workspace(&self.store, &create.workspace_id)?;
+        let managed_servers = self.hooks.claude_managed_servers();
+        let asked = create.clone();
+        Ok(prepare_harness(
+            self,
+            connection,
+            method::PANE_CREATE,
+            params,
+            move |directory| {
+                let cwd = process_directory(asked.cwd.as_deref().unwrap_or(&workspace.path))?;
+                TerminalHarnessSession::prepare(
+                    directory,
+                    &harness,
+                    managed_servers,
+                    Uuid::new_v4().to_string(),
+                    model::FIRST_GENERATION,
+                    cwd,
+                    u16::try_from(asked.cols.unwrap_or(defaults.cols))
+                        .map_err(|_| errors::invalid("Pane columns exceed the terminal range"))?,
+                    u16::try_from(asked.rows.unwrap_or(defaults.rows))
+                        .map_err(|_| errors::invalid("Pane rows exceed the terminal range"))?,
+                )
+            },
+            move |core, connection, params, prepared| {
+                let request = (method::PANE_CREATE, params);
+                let prepared = Prepared::Terminal(prepared);
+                core.create_process_pane(connection, request, &create, prepared, None)
+            },
+        ))
     }
 
     /// The agent `create` asks for, and the package the request acknowledges, after the checks that can
     /// refuse it: an unknown harness, and a package nobody acknowledged (ADR 0143: such an agent starts
     /// only once a person acknowledged that exact package, and this request's own acknowledgement
-    /// counts). `None` for a pane that is not an agent's.
+    /// counts). It is judged on the launch whose program was read.
     fn agent_to_start(
         &self,
         connection: &str,
         create: &PaneCreateParams,
-    ) -> Result<(Option<crate::agents::state::State>, Option<String>)> {
-        let agent = new_agent(&self.directory, &self.store, create)?;
-        let acknowledging = agent
-            .as_ref()
-            .map(|agent| {
-                let package = self.acknowledgement_of(
-                    connection,
-                    create.acknowledged_package.as_deref(),
-                    &agent.launch,
-                )?;
-                crate::agents::adapter_consent::require(
-                    &self.store,
-                    &agent.launch,
-                    package.as_deref(),
-                )?;
-                Ok::<_, errors::Error>(package)
-            })
-            .transpose()?
-            .flatten();
-        Ok((agent, acknowledging))
+        prepared: PreparedHarness,
+    ) -> Result<(crate::agents::state::State, Option<String>)> {
+        let agent = new_agent(prepared, &self.store, create)?;
+        let package = self.acknowledgement_of(
+            connection,
+            create.acknowledged_package.as_deref(),
+            &agent.launch,
+        )?;
+        crate::agents::adapter_consent::require(&self.store, &agent.launch, package.as_deref())?;
+        Ok((agent, package))
     }
 
     /// Whether the pane `create` describes would be refused for what it asks (see `agent_to_start`),
@@ -304,8 +355,10 @@ impl Core {
         &self,
         connection: &str,
         create: &PaneCreateParams,
+        prepared: &PreparedHarness,
     ) -> Result<()> {
-        self.agent_to_start(connection, create).map(drop)
+        self.agent_to_start(connection, create, prepared.clone())
+            .map(drop)
     }
 
     /// The pane and the agent `create` describes with no process to start for them, and the
@@ -314,11 +367,11 @@ impl Core {
     pub(crate) fn unstarted_agent_pane(
         &self,
         create: &PaneCreateParams,
+        prepared: PreparedHarness,
     ) -> Result<(StoredPane, crate::agents::state::State, Screen)> {
         let defaults = pane_defaults(&self.store)?;
-        let (agent, _) = self.agent_to_start("", create)?;
-        let agent = errors::required(agent, "An agent pane needs a harness")?;
-        let (saved, _) = self.prepare_process_pane(create, &defaults, Some(&agent))?;
+        let (agent, _) = self.agent_to_start("", create, prepared)?;
+        let saved = self.prepare_process_pane(create, &defaults, Some(&agent), None)?;
         let screen = Screen::open(
             &self.directory.join("sessions").join(&saved.pane.pane_id),
             saved.pane.record,
@@ -346,16 +399,27 @@ impl Core {
 
     /// Creates the process pane `create` describes, in one change with whatever `extras` adds. The
     /// request that asked for it is `(method, params)`, whose idempotency key makes a repeat answer
-    /// with the stored reply and start nothing.
+    /// with the stored reply and start nothing. `prepared` is what the harness of the pane was
+    /// prepared with, off the lock (`prepare_harness`).
     pub(crate) fn create_process_pane(
         &mut self,
         connection: &str,
         (request, params): (&str, &Value),
         create: &PaneCreateParams,
+        prepared: Prepared,
         extras: Option<Extras<'_>>,
     ) -> Result<Outcome> {
         let defaults = pane_defaults(&self.store)?;
-        let (mut agent, acknowledging) = self.agent_to_start(connection, create)?;
+        let harness = create.harness.is_some();
+        let (mut agent, acknowledging, terminal_harness) = match (prepared, &create.mode) {
+            (Prepared::Agent(prepared), PaneMode::Agent) => {
+                let (agent, package) = self.agent_to_start(connection, create, prepared)?;
+                (Some(agent), package, None)
+            }
+            (Prepared::Terminal(session), PaneMode::Terminal) => (None, None, Some(session)),
+            (Prepared::Shell, PaneMode::Terminal) if !harness => (None, None, None),
+            _ => return Err(errors::internal("The pane's harness was not prepared")),
+        };
         let extras = extras.map(|extras| {
             if let Some(agent) = agent.as_mut() {
                 (extras.setup)(agent);
@@ -363,8 +427,12 @@ impl Core {
             (extras.reply, extras.apply)
         });
         let acknowledged_at = self.now_ms();
-        let (saved, terminal_harness) =
-            self.prepare_process_pane(create, &defaults, agent.as_ref())?;
+        let saved = self.prepare_process_pane(
+            create,
+            &defaults,
+            agent.as_ref(),
+            terminal_harness.as_ref(),
+        )?;
         // Open storage before accepting a process creation. No child exists yet.
         let screen = Screen::open(
             &self.directory.join("sessions").join(&saved.pane.pane_id),
@@ -634,6 +702,8 @@ impl Core {
         self.agent_captures.remove(id);
         crate::terminal_harness::release(self, id);
         crate::rendered_view::forget_pane(self, id);
+        self.terminal_status_mut().forget(id);
+        self.supervisor_retry.dispatch_retries.forget_lost_tasks(id);
         self.forget_reads(&crate::read_ahead::agent(id));
         for client in self.clients.values_mut() {
             client.streams.remove(id);

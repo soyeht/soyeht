@@ -216,8 +216,9 @@ extension EngineClient {
     try await loadAgentPane(paneId, replacing: true)
   }
 
-  /// A view of the conversation of `paneId` is on screen or no longer is. A pane that no view
-  /// shows keeps the small window, and what it holds beyond it goes at once. One that is shown
+  /// A view of `paneId` (an agent's conversation, or a terminal) is on screen or no longer is, which
+  /// `PaneShownReport` tells. What was unseen of a pane that is shown is seen. An agent pane that no
+  /// view shows keeps the small window, and what it holds beyond it goes at once. One that is shown
   /// again with less than a page, and more at the engine, reads the newest page.
   func agentPaneShown(_ viewer: AgentPaneViewer, _ paneId: String, _ shown: Bool) {
     guard agentPanes.setViewer(viewer, paneId, shown: shown) else { return }
@@ -266,6 +267,7 @@ extension EngineClient {
     partials.flush()
     let paneIds = Set(panes.filter { $0.mode == .agent }.map(\.paneId))
     agentPanes.retainOnly(paneIds)
+    agentPanes.noteSnapshot(panes)
     agentTranscriptRevisions = agentTranscriptRevisions.filter { paneIds.contains($0.key) }
     agentSessionStarts = agentSessionStarts.filter { paneIds.contains($0.key) }
     agentTranscriptLoadsInFlight = agentTranscriptLoadsInFlight.filter { paneIds.contains($0.key) }
@@ -358,6 +360,8 @@ extension EngineClient {
       agentSessionStarts[event.paneId, default: 0] &+= 1
       refreshAgent(event.paneId, replacing: true)
       refreshHarnesses()
+    case .paneSessionReset:
+      try dropConversation(params.decoded(PaneSessionResetEvent.self).paneId)
     case .paneTurnEnded:
       let event = try params.decoded(PaneTurnEndedEvent.self)
       agentPanes.noteTurnEnded(event.paneId, stopReason: event.stopReason)
@@ -520,6 +524,7 @@ extension EngineClient {
 
   func loadAgentPane(_ paneId: String, replacing: Bool) async throws {
     let revision = connectionRevision
+    let conversation = agentPanes[paneId]?.conversation ?? 0
     agentPanes.beginRead(paneId)
     let result = try await request(
       .paneTranscript,
@@ -529,31 +534,14 @@ extension EngineClient {
     guard connected && connectionRevision == revision,
       panes.contains(where: { $0.paneId == paneId && $0.mode == .agent })
     else { return }
+    // A conversation started over while the page was on its way is read again by its event.
+    guard (agentPanes[paneId]?.conversation ?? 0) == conversation else { return }
     partials.flush()
     agentPanes.update(paneId) { $0.mergeTranscriptPage(result, replacing: replacing) }
     try await loadAgentQueue(paneId)
     // The pane is read when its queue is too: a failed queue read leaves it for the next one.
     agentPanes.finishRead(paneId)
     if connected && connectionRevision == revision { agentTranscriptRevisions[paneId] = revision }
-  }
-
-  func olderTranscriptParams(_ paneId: String) -> PaneTranscriptParams? {
-    guard let before = agentPanes[paneId]?.nextTranscriptCursor else { return nil }
-    return PaneTranscriptParams(
-      paneId: paneId, before: before, limit: ClientPolicy.pageSizeTranscript)
-  }
-
-  public func loadOlderAgentMessages(_ paneId: String) {
-    guard let params = olderTranscriptParams(paneId) else { return }
-    perform(onPane: paneId) {
-      let result = try await self.request(
-        .paneTranscript,
-        .encoded(params)
-      )
-      .decoded(PaneTranscriptResult.self)
-      self.partials.flush()
-      self.agentPanes.update(paneId) { $0.mergeTranscriptPage(result, replacing: false) }
-    }
   }
 
   func loadAgentQueue(_ paneId: String) async throws {
@@ -694,7 +682,7 @@ extension EngineClient {
   /// `permissionMode` is one of the harness's own mode IDs; `nil` lets the
   /// engine apply the harness's preferred mode.
   public func createAgentPaneNow(
-    directory: URL, harness: String, model: String?, effort: String?,
+    directory: String, harness: String, model: String?, effort: String?,
     permissionMode: String? = nil, selectPane: Bool = true, workspaceId pinned: String? = nil
   ) async throws -> String {
     try await createPaneNow(

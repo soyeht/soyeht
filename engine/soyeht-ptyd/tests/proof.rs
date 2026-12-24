@@ -6,7 +6,7 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use soyeht_platform::local::connect;
+use soyeht_platform::local::{Stream, connect, connect_proved, pair};
 use soyeht_protocol::frame::write_json;
 use soyeht_ptyd::{
     Error,
@@ -16,8 +16,10 @@ use soyeht_ptyd::{
 };
 use std::{
     fs,
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
+    os::fd::OwnedFd,
     path::{Path, PathBuf},
+    process::Stdio,
     thread,
     time::{Duration, Instant},
 };
@@ -61,12 +63,52 @@ fn touch(daemon: &Daemon, marker: &Path) -> Spawn {
 }
 
 /// Everything the supervisor says to a connection until it closes it or `QUIET` passes.
-fn heard(mut stream: soyeht_platform::local::Stream) -> Vec<u8> {
-    stream.set_read_timeout(Some(QUIET)).unwrap();
+fn heard(mut stream: Stream) -> Vec<u8> {
+    // The supervisor may have hung up already, and macOS then refuses to set a timeout (EINVAL).
+    // Such a connection is read without one, which cannot block: a read that would block shows
+    // a live connection, where the refusal is a failure.
+    let refused = stream.set_read_timeout(Some(QUIET)).err();
+    if refused.is_some() {
+        stream.set_nonblocking(true).unwrap();
+    }
     let mut heard = Vec::new();
     // A reset is as good as a close: the supervisor said nothing and ended the connection.
-    drop(stream.read_to_end(&mut heard));
+    let end = stream.read_to_end(&mut heard);
+    if let Some(refused) = refused {
+        assert!(
+            !matches!(&end, Err(error) if error.kind() == ErrorKind::WouldBlock),
+            "no timeout on a live connection: {refused}"
+        );
+    }
     heard
+}
+
+/// A connection that followed the exchange and sent a proof made without the secret.
+fn forge(daemon: &Daemon) -> Stream {
+    let mut forger = connect(&socket(daemon)).unwrap();
+    forger
+        .set_read_timeout(Some(ASYNC_ASSERTION_TIMEOUT))
+        .unwrap();
+    forger.write_all(&[0; 32]).unwrap();
+    let mut reply = [0; 64];
+    forger.read_exact(&mut reply).unwrap();
+    forger.write_all(&[7; 32]).unwrap();
+    forger
+}
+
+/// Writes to `stream` until it takes no more.
+fn fill(mut stream: &Stream) {
+    stream.set_nonblocking(true).unwrap();
+    for piece in [&[b'\n'; 1024][..], b"\n"] {
+        while stream.write(piece).is_ok() {}
+    }
+    stream.set_nonblocking(false).unwrap();
+}
+
+/// Whether the supervisor has said nothing to `stream` and has not ended it.
+fn is_open(mut stream: &Stream) -> bool {
+    stream.set_nonblocking(true).unwrap();
+    matches!(stream.read(&mut [0; 1]), Err(error) if error.kind() == ErrorKind::WouldBlock)
 }
 
 fn assert_still_serving(client: &mut Client) {
@@ -74,6 +116,14 @@ fn assert_still_serving(client: &mut Client) {
         client.request(Request::List).unwrap(),
         Response::Instances(_)
     ));
+}
+
+#[test]
+fn what_was_said_before_a_hang_up_is_heard_after_it() {
+    let (listening, mut speaking) = pair().unwrap();
+    speaking.write_all(b"said").unwrap();
+    drop(speaking);
+    assert_eq!(heard(listening), b"said");
 }
 
 #[test]
@@ -120,14 +170,7 @@ fn a_wrong_proof_changes_nothing_and_does_not_close_the_live_engine() {
 
     // It follows the exchange and answers with a proof made under a secret of its own, then
     // sends the hello that would raise the generation.
-    let mut forger = connect(&socket(&daemon)).unwrap();
-    forger
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
-    forger.write_all(&[0; 32]).unwrap();
-    let mut reply = [0; 64];
-    forger.read_exact(&mut reply).unwrap();
-    forger.write_all(&[7; 32]).unwrap();
+    let mut forger = forge(&daemon);
     drop(write_json(&mut forger, &hello(2)));
     assert!(heard(forger).is_empty(), "the supervisor answered");
 
@@ -153,6 +196,79 @@ fn a_wrong_proof_changes_nothing_and_does_not_close_the_live_engine() {
     input(&mut engine, &own.instance_id, "printf alive\n");
     let mut offset = 0;
     wait_text(&mut engine, &own.instance_id, &mut offset, "alive");
+}
+
+/// The threads and the descriptors of the supervisor, where the system lists them.
+fn held(daemon: &Daemon) -> Option<[usize; 2]> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let process = PathBuf::from(format!("/proc/{}", daemon.child.id()));
+    Some(["task", "fd"].map(|list| fs::read_dir(process.join(list)).unwrap().count()))
+}
+
+/// Whoever reads the supervisor's log may be slow, or stopped. That keeps no refused peer
+/// connected, holds no thread and no descriptor for each, and does not keep the engine out.
+#[test]
+fn peers_are_ended_and_the_engine_is_served_while_the_log_takes_nothing() {
+    const PEERS: usize = 64;
+    let (log, _never_read) = pair().unwrap();
+    let directory = soyeht_platform::testing::scratch_dir("stalled-log");
+    let child = Daemon::command(&directory)
+        .stderr(Stdio::from(OwnedFd::from(log.try_clone().unwrap())))
+        .spawn()
+        .unwrap();
+    let daemon = Daemon { child, directory };
+    let mut engine = daemon.connect(1);
+    fill(&log);
+    let before = held(&daemon);
+
+    for _ in 0..PEERS {
+        // One peer with a wrong proof, and one that proved and then says what is no request.
+        let mut proved = connect_proved(&socket(&daemon)).unwrap();
+        proved
+            .set_read_timeout(Some(ASYNC_ASSERTION_TIMEOUT))
+            .unwrap();
+        proved.write_all(&[1, 0, 0, 0, 2, b'{', b'}']).unwrap();
+        for mut peer in [forge(&daemon), proved] {
+            // A timeout is the supervisor holding on to the connection. A reset is an end.
+            let end = peer.read_to_end(&mut Vec::new());
+            assert!(
+                !matches!(&end, Err(error) if error.kind() == ErrorKind::WouldBlock),
+                "a connection was not ended in {ASYNC_ASSERTION_TIMEOUT:?}"
+            );
+        }
+    }
+    if let Some([threads, descriptors]) = before {
+        // One thread tells of each of the two events, whatever the number of peers.
+        eventually("the supervisor holds on to peers it has ended", || {
+            held(&daemon).is_some_and(|now| now[0] <= threads + 2 && now[1] <= descriptors)
+        });
+    }
+    assert_still_serving(&mut engine);
+    assert_still_serving(&mut daemon.connect(2));
+}
+
+/// The engine does not wait its turn behind peers that prove nothing. The order says so, not a
+/// clock: it is welcomed while every one of them is still in its own exchange. A supervisor that
+/// examined them one after another would end the last of them first, each time; a machine that is
+/// too slow for one attempt gets another.
+#[test]
+fn the_engine_is_welcomed_while_peers_that_prove_nothing_hold_their_connections() {
+    const SILENT: usize = 64;
+    let (daemon, engine) = Daemon::start();
+    drop(engine);
+    let mut generation = 1;
+    eventually("the engine waited for peers that proved nothing", || {
+        let silent: Vec<Stream> = (0..SILENT)
+            .map(|_| connect(&socket(&daemon)).unwrap())
+            .collect();
+        generation += 1;
+        let mut engine = daemon.connect(generation);
+        let in_the_way = silent.iter().filter(|peer| is_open(peer)).count();
+        assert_still_serving(&mut engine);
+        in_the_way == SILENT
+    });
 }
 
 #[test]

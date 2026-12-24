@@ -21,17 +21,20 @@ mod wake;
 pub use gate::{Admission, Gate, Held};
 pub use greeting::{Greeting, Preamble};
 pub use host_files::{folder_dialog_refusal, paths_dialect, stage_file, web_pane_refusal};
-pub use names::scrub;
+pub use names::{linger_command, scrub};
 pub use own_address::remote_own_address;
 pub(crate) use paired::{dial_failed, reason as paired_reason};
 pub use pane_links::{address_refusal, file_opening};
-pub use presence::{Named, Presence, Status};
+pub use presence::{Linger, Named, Presence, Status};
 pub use route_end::{Exit, Reason};
 pub use saved::{MachineId, Route, Saved};
 pub use set::{Cause, Machine, NotAdded, NotKept, Pairing, Removal, Set};
 pub use ssh::{RouteEnd, Ssh, connect, program};
 pub use target::Target;
 pub use wake::Clock;
+
+/// What the window calls the computer it runs on, in its list of machines.
+pub const THIS_COMPUTER: &str = "This computer";
 
 #[cfg(test)]
 mod tests;

@@ -7,6 +7,7 @@ pub mod agents;
 pub mod auth;
 pub mod avatar_builder;
 mod avatars;
+mod caller;
 #[cfg(test)]
 mod close_together_tests;
 pub mod core;
@@ -68,6 +69,8 @@ pub mod settings;
 pub mod skills;
 mod slow_holds;
 mod spawn_retry;
+#[cfg(test)]
+mod stage_laps;
 pub use soyeht_platform::log::streak;
 pub mod streams;
 pub mod supervisor_handle;
@@ -80,6 +83,7 @@ mod terminal_drain;
 mod terminal_foreground;
 mod terminal_harness;
 pub mod terminal_projection;
+mod terminal_status;
 #[cfg(feature = "test-hooks")]
 pub mod test_hooks;
 #[cfg(test)]

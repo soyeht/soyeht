@@ -1,6 +1,8 @@
 # ADR 0211: The engine answers a harness that asks whether its status reports are read
 
-- Status: accepted, not built
+- Status: accepted and built (`engine/soyeht-engine/src/terminal_status/answer.rs`). Not on Windows, where
+  nothing is written until it is measured (below); the built code has run on Linux only, with a stand-in for the
+  harness
 - Date: 2026-12-22
 - Builds on ADR 0205 (an input names the program it is for), ADR 0165 (which
   harness a terminal runs), ADR 0079 (nothing blocks under the Core lock), ADR 0122 (a feature of the
@@ -22,8 +24,8 @@ Measured on Linux with Claude Code 2.1.354:
   accepted (at 1.5 s 5 of 5 in a second round), after 2.5 s, 3 s and 5 s it was not (at 2.5 s and 5 s 0 of 25);
 - the shortest answer, the question itself (`ESC ] 7501 ; ? BEL`), works as well as one that lists states;
 - with no answer it never reports in that run, whether or not the device attributes are answered;
-- today nothing in Soyeht answers either question. No client answers the device attributes (ADR 0194, as
-  corrected), so nothing gets ahead of ours on macOS and Linux.
+- before this decision nothing in Soyeht answered either question. No client answers the device attributes (ADR
+  0194), so nothing gets ahead of ours on macOS and Linux.
 
 **The danger is an answer that nobody reads.** It stays in the terminal's input, and the next shell shows it
 as typed text. A probe printed the question by hand at a prompt and answered whenever the terminal was in raw
@@ -45,14 +47,17 @@ asked is the one that reads.
    harness killed before the write left nothing at any shell, 150 of 150 (below).
    Questions cost **at most one read of the foreground a second for a pane**, however many are printed; one that
    comes inside that second waits for the next read, and point 5 still counts from when it was read. A process that
-   was answered, or refused because time was up, gets nothing more. The read itself is not skipped for that: the
-   harness that asks may be a new one, started since. **The cost:** a real question that comes shortly after a
-   forged one is usually given up, and that run stays silent.
+   was answered, or refused because time was up, gets nothing more while it is remembered (point 5). The read itself
+   is not skipped for that: the harness that asks may be a new one, started since. **The cost:** a real question
+   that comes shortly after a forged one is usually given up, and that run stays silent.
 4. **The bytes** are fixed: `ESC ] 7501 ; ?` and the ending the question had (BEL, or `ESC \`). They hold no
    newline and nothing the program sent.
-5. **Once, and in time.** At most one answer for a process, one try. This is kept in the engine's memory. The
-   engine gives up when it could not write within 1 second of reading the question: 1.5 s was accepted, and
-   the time the bytes waited before the engine read them is not known. A question in output that the engine
+5. **Once, and in time.** One try for a process, so at most one answer. The engine keeps this in its memory, by
+   process id, for the last 16 processes it tried in the pane, answered or refused alike (`REMEMBERED` in
+   `answer.rs`). The next one pushes out the oldest, which can be answered again if it asks again. A restart of the
+   engine empties this memory; a lost link to the supervisor does not. The engine gives up when it could not write
+   within 1 second of reading the question: 1.5 s was accepted, and the time the bytes waited before the engine
+   read them is not known. A question in output that the engine
    only catches up on (after it started, or found the pane again) is not answered, since its age is not known.
    For the same reason a report read that way is not applied (contract 05, section 3.1).
 6. **It is not input of the person.** It is not a `pane.input`: it marks no draft (contract 29, R13), ends no
@@ -71,7 +76,9 @@ That run of the harness stays silent until it is started again. Nothing is retri
 it is not in the needs-you list, and a message for it is held for the person to paste (contract 29, R18, reason
 `by_hand`). Nothing is typed because an answer failed. The engine logs that it did not answer and the kind of the
 cause, as it logs its other failed calls to the supervisor: the first failure, each change of kind, and then at
-growing intervals. It never logs the bytes of the pane.
+growing intervals. A question that is passed over is not a failure and is not logged: on Windows, with a
+supervisor that lacks the guarded input, with no such harness in front, or from a process that had its one try. It
+never logs the bytes of the pane.
 
 ### When the harness dies before it reads the answer
 
@@ -144,9 +151,9 @@ If 2 or 3 fails, Claude Code started by hand has no state on Windows, and its me
 ## What a forged question can do
 
 Any program can print the question. The answer goes out only while a harness that needs it is in front, once for
-its process as long as the engine runs (after an engine restart a forged question gets one more), and holds
-nothing the program chose. The worst case is nine or ten bytes sent to a harness that did not ask, and Claude Code
-swallows them. In 110 runs, on Linux only, with the answer given at many moments, nothing of it was left in the
+its process as long as the engine remembers it (after an engine restart, or after 16 other processes of the pane
+had their try, a forged question gets one more), and holds nothing the program chose. The worst case is
+nine or ten bytes sent to a harness that did not ask, and Claude Code swallows them. In 110 runs, on Linux only, with the answer given at many moments, nothing of it was left in the
 input line and the model received exactly what was typed. A draft (15 runs), a turn at work (10) and an open
 permission dialog (15) were untouched; the host was very busy during some of these 40, and they were not repeated.
 An answer that came too late, or at the idle prompt, started no reports (0 of 40). One given 120 ms after the

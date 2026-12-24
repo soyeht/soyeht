@@ -3,13 +3,17 @@
 //! `pane.create`; the pane is announced by the `pane.created` event that every client already
 //! draws, which carries the chief as its actor. A web pane is `web.open`'s.
 
-use super::state::State;
+use super::{
+    preparation::prepare_harness,
+    registry::{self, PreparedHarness},
+    state::State,
+};
 use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
     model,
-    panes::Extras,
+    panes::{Extras, Prepared},
 };
 use serde_json::Value;
 use soyeht_platform::log;
@@ -18,8 +22,19 @@ use soyeht_protocol::{
     Role, TaskExecutor, method,
 };
 
-/// Opens the pane `raw` asks for in the workspace of the chief bound to `connection`.
+/// Opens the pane `raw` asks for in the workspace of the chief bound to `connection`. The program
+/// of an agent's harness is read off the lock (`prepare_harness`) once everything else allows the
+/// pane, and the whole request is judged again with it.
 pub(crate) fn open(core: &mut Core, connection: &str, raw: &Value) -> Result<Outcome> {
+    open_with(core, connection, raw, None)
+}
+
+fn open_with(
+    core: &mut Core,
+    connection: &str,
+    raw: &Value,
+    prepared: Option<PreparedHarness>,
+) -> Result<Outcome> {
     let mut params: AgentPaneOpenParams = model::typed_params(raw)?;
     let (actor, chief, workspace) = chief_workspace(core, connection)?;
     if params
@@ -59,9 +74,24 @@ pub(crate) fn open(core: &mut Core, connection: &str, raw: &Value) -> Result<Out
         params.harness = Some(harness);
     }
     let (create, ceiling) = pane_to_open(core, &actor, &workspace, &params)?;
-    if mode == ChiefPaneMode::Agent {
-        core.check_agent_pane(connection, &create)?;
-    }
+    let prepared = match (mode == ChiefPaneMode::Agent, prepared) {
+        (false, _) => Prepared::Shell,
+        (true, Some(prepared)) => {
+            core.check_agent_pane(connection, &create, &prepared)?;
+            Prepared::Agent(prepared)
+        }
+        (true, None) => {
+            let harness = errors::required(create.harness, "An agent pane needs a harness")?;
+            return Ok(prepare_harness(
+                core,
+                connection,
+                method::AGENT_PANE_OPEN,
+                raw,
+                move |directory| registry::prepare(directory, &harness),
+                |core, connection, raw, prepared| open_with(core, connection, raw, Some(prepared)),
+            ));
+        }
+    };
     super::chief_panes::admit(core, &chief, &workspace)?;
     if mode == ChiefPaneMode::Editor {
         let reply = core.editor_pane_create(connection, (method::AGENT_PANE_OPEN, raw), &workspace);
@@ -77,7 +107,8 @@ pub(crate) fn open(core: &mut Core, connection: &str, raw: &Value) -> Result<Out
         }),
         apply: Box::new(|_, _| Ok(())),
     });
-    core.create_process_pane(connection, (method::AGENT_PANE_OPEN, raw), &create, extras)
+    let request = (method::AGENT_PANE_OPEN, raw);
+    core.create_process_pane(connection, request, &create, prepared, extras)
         .map(|outcome| log_opened(&mode, outcome))
 }
 

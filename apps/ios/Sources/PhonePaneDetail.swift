@@ -148,8 +148,9 @@ struct PhoneTerminalPane: View {
 
   var body: some View {
     HStack {
+      PhoneTerminalHarnessLabel(pane: pane)
       Text(pane.phrase)
-      if pane.generation > 1 { Text("· new shell") }
+      if let note = TerminalHarnessModel.restartNote(pane: pane) { Text(note) }
       Spacer()
     }.font(.caption).padding(DesignTokens.Space.x12)
       .foregroundStyle(PhonePalette.secondary)
@@ -233,6 +234,22 @@ private struct PhonePaneSizeHolding: ViewModifier {
   }
 }
 
+/// The harness a terminal pane runs, before its status line; nothing for a shell.
+struct PhoneTerminalHarnessLabel: View {
+  let pane: Pane
+
+  var body: some View {
+    if let harness = TerminalHarnessBadge(pane: pane) {
+      Label(harness.title, systemImage: TerminalHarnessBadge.systemImage)
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(PhonePalette.ink)
+        .lineLimit(1)
+        .accessibilityLabel(harness.help)
+        .accessibilityIdentifier("pane-harness-\(pane.paneId)")
+    }
+  }
+}
+
 /// The terminal's text size and which screen decides the pane's size.
 struct PhoneTerminalMenu: View {
   let client: EngineClient
@@ -257,7 +274,7 @@ struct PhoneTerminalMenu: View {
       }
       Section("Pane size") {
         Button(
-          "Use the Mac's size", systemImage: mode == .followMac ? "checkmark" : "macbook"
+          "Use the computer's size", systemImage: mode == .followMac ? "checkmark" : "macbook"
         ) { choose(.followMac) }
         Button(
           "Fit to this screen", systemImage: mode == .fitThisScreen ? "checkmark" : "ipad"
@@ -347,7 +364,7 @@ struct PhoneWebPane: View {
       Button {
         openOnMac()
       } label: {
-        Label("Open on the Mac", systemImage: "macbook")
+        Label("Open on the computer", systemImage: "macbook")
           .font(.system(.headline, design: .rounded))
           .frame(maxWidth: 260)
       }

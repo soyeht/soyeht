@@ -280,7 +280,11 @@ const SUPERVISOR_WAITS: &[(&str, usize, &str)] = &[
         2,
         "the connect job and Core::open, before the Core is shared",
     ),
-    ("soyeht-engine/src/input.rs", 1, "offload: pane.input"),
+    (
+        "soyeht-engine/src/input.rs",
+        5,
+        "offloads: pane.input, and pane.view.say, whose paste, Enter and confirmations are written by two offloads that hold the pane's input turn",
+    ),
     (
         "soyeht-engine/src/spawn_retry.rs",
         4,
@@ -300,6 +304,11 @@ const SUPERVISOR_WAITS: &[(&str, usize, &str)] = &[
         "soyeht-engine/src/terminal_foreground.rs",
         1,
         "job and offload: the scan of what the terminals run",
+    ),
+    (
+        "soyeht-engine/src/terminal_status/answer.rs",
+        1,
+        "job: the answer to a harness that asks whether its reports are read",
     ),
 ];
 

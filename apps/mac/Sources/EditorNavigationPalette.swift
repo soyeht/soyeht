@@ -50,6 +50,7 @@ struct EditorNavigationPalette: View {
         .floatingField(focused: queryFocused)
         .focused($queryFocused)
         .onSubmit { submitPrimary() }
+        .keepsHostPathsOut(of: $query, for: client)
       if activeMode == .project { replacementField }
       resultList
       if let status {
@@ -87,6 +88,7 @@ struct EditorNavigationPalette: View {
     HStack(spacing: MacTheme.Space.x8) {
       TextField("Replace with", text: $replacement)
         .textFieldStyle(.plain).floatingField()
+        .keepsHostPathsOut(of: $replacement, for: client)
       Button("Replace all") { replaceAll() }
         .buttonStyle(.floatingPrimary).disabled(query.isEmpty)
     }
@@ -288,8 +290,8 @@ struct EditorNavigationPalette: View {
     guard let file = client.selectedEditorFile?.file else { return }
     Task { @MainActor in
       do {
-        _ = try await client.readEditorFile(
-          fileId: file.fileId, fromLine: symbol.selectionRange.start.line, lineCount: 200)
+        let start = symbol.selectionRange.start
+        try await client.goToEditorLine(file.fileId, line: start.line, column: start.column)
         mode = nil
       } catch { status = error.localizedDescription }
     }
@@ -310,8 +312,7 @@ struct EditorNavigationPalette: View {
     }
     Task { @MainActor in
       do {
-        _ = try await client.readEditorFile(
-          fileId: file.file.fileId, fromLine: line - 1, lineCount: 200)
+        try await client.goToEditorLine(file.file.fileId, line: line - 1)
         mode = nil
       } catch { status = error.localizedDescription }
     }

@@ -10,8 +10,9 @@ import SwiftUI
 /// a `canvas` card, the agent's reply is plain text, and a tool call is a plain row over a thin
 /// `border` line.
 ///
-/// A row is `Equatable` on its message's revision: the rows of a transcript that did not change
-/// skip their body, so a streamed reply redraws one row and not the conversation.
+/// A row is `Equatable` on its message's revision, and a thought's also on whether it is open: the
+/// rows of a transcript that did not change skip their body, so a streamed reply redraws one row
+/// and not the conversation.
 struct AgentTranscriptRow: View, Equatable {
   let message: TranscriptMessage
   let revision: UInt64
@@ -19,12 +20,29 @@ struct AgentTranscriptRow: View, Equatable {
   /// The folder of the pane's workspace, which a tool row's paths are shown relative to.
   let workspaceRoot: String?
   let style: AgentConversationStyle
-  @State private var showsThought = false
+  /// Read only by a thought's row.
+  @Binding var thoughts: AgentRowDisclosure
+  /// Whether this row was open when it was made, held as a value: rows are compared without
+  /// their bindings, and one that was opened must not be equal to the one on screen.
+  private let isOpen: Bool
+
+  init(
+    message: TranscriptMessage, revision: UInt64, workspaceId: String, workspaceRoot: String?,
+    style: AgentConversationStyle, thoughts: Binding<AgentRowDisclosure>
+  ) {
+    self.message = message
+    self.revision = revision
+    self.workspaceId = workspaceId
+    self.workspaceRoot = workspaceRoot
+    self.style = style
+    _thoughts = thoughts
+    isOpen = thoughts.wrappedValue.isExpanded(message.localId)
+  }
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.message.localId == rhs.message.localId && lhs.revision == rhs.revision
       && lhs.workspaceId == rhs.workspaceId && lhs.workspaceRoot == rhs.workspaceRoot
-      && lhs.style == rhs.style
+      && lhs.style == rhs.style && lhs.isOpen == rhs.isOpen
   }
 
   var body: some View {
@@ -39,7 +57,7 @@ struct AgentTranscriptRow: View, Equatable {
         .font(style.captionFont).foregroundStyle(style.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
       case .thought:
-        DisclosureGroup("Thought", isExpanded: $showsThought) {
+        DisclosureGroup("Thought", isExpanded: $thoughts[open: message.localId]) {
           AgentMarkdownText(
             text: message.text, streaming: !message.complete, workspaceId: workspaceId,
             style: style, ink: style.secondary
@@ -236,15 +254,14 @@ struct AgentElicitationCard: View {
     VStack(alignment: .leading, spacing: PaneInteriorMetrics.rowSpacing) {
       Label(request.title, systemImage: "list.clipboard").font(style.headingFont)
       ForEach(fields, id: \.key) { field in
-        TextField(
-          field.title,
-          text: Binding(
-            get: { values[field.key, default: ""] }, set: { values[field.key] = $0 })
-        )
-        .textFieldStyle(.plain).font(style.bodyFont)
-        .padding(.horizontal, PaneInteriorMetrics.rowSpacing)
-        .padding(.vertical, PaneInteriorMetrics.rowVerticalPadding)
-        .paneInteriorFill(style.well, radius: PaneInteriorMetrics.wellRadius)
+        let value = Binding(
+          get: { values[field.key, default: ""] }, set: { values[field.key] = $0 })
+        TextField(field.title, text: value)
+          .keepsHostPathsOut(of: value, for: client)
+          .textFieldStyle(.plain).font(style.bodyFont)
+          .padding(.horizontal, PaneInteriorMetrics.rowSpacing)
+          .padding(.vertical, PaneInteriorMetrics.rowVerticalPadding)
+          .paneInteriorFill(style.well, radius: PaneInteriorMetrics.wellRadius)
       }
       HStack {
         Button(AgentElicitationFields.cancelTitle, role: .cancel) {

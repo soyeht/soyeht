@@ -21,11 +21,13 @@ use std::{
 };
 use uuid::Uuid;
 
+mod avatars;
 mod language_servers;
 mod locked_adapter;
 mod processes;
 mod search_path;
 mod ticker;
+mod typing;
 mod waiting;
 
 // Each test program reads a part of what the rig offers.
@@ -33,6 +35,7 @@ mod waiting;
 pub use waiting::{create_agent_pane, transcript_items, wait_for_user_message, wait_until};
 #[allow(unused_imports)] // each test crate uses the part it needs
 pub use {
+    avatars::create_avatar,
     processes::*,
     ticker::{Ticker, longest_gap},
 };
@@ -97,6 +100,9 @@ impl Rig {
         warm_up_binaries();
         let path = rig_root().join(format!("sn-{}", Uuid::new_v4()));
         fs::create_dir(&path).unwrap();
+        // The rig is `ZDOTDIR` below. With no startup file there, the zsh of Ubuntu and of the
+        // hosted runners opens its first-run wizard, which takes the first key typed into a pane.
+        fs::write(path.join(".zshrc"), "").unwrap();
         install_fake_worktrunk(&path);
         language_servers::install(&path);
         let ptyd = Command::new(sibling_binary("soyeht-ptyd"))
@@ -138,6 +144,8 @@ impl Rig {
         if let Some(shell) = &self.login_shell {
             engine.env("SHELL", shell);
         }
+        without_developer_git_config(&mut engine);
+        // A test's own variables come after, so it can give the engine a configuration.
         engine.envs(self.environment.iter().map(|(name, value)| (name, value)));
         self.engine = Some(
             engine

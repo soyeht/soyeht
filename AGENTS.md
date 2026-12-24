@@ -282,17 +282,20 @@ ADR when you change a boundary.
 
 ## No duplication and no god files
 
-`scripts/check_quality.py` must match `scripts/quality_baseline.json` exactly:
+`scripts/check_quality.py` fails when a measurement is above `scripts/quality_baseline.json`
+(ADR 0221):
 
 - jscpd clones and duplicated lines per area may not grow. The areas are the engine, the
   desktop (and its views at a smaller window), the Android core and the Kotlin of the Android app
   (`android_core`, `android`; the generated `DesignTokens.kt` is not scanned), each Swift package,
   and the Python of `scripts/` and `contracts/`.
-- A new Rust, Swift or Python file may not exceed 800 lines, tests included. A file already
-  above 800 lines may not grow past its recorded cap. Split it instead. The Python measured
-  is that of `scripts/` and `contracts/` (a generated output, whose first line starts with
-  `# Generated from contracts/`, is exempt). The check does not measure TypeScript yet: the
-  rule still applies to it, but nothing enforces it.
+- A new Rust, Swift or Python file may not exceed 800 lines, tests included. A file already above
+  800 lines may not grow past its recorded cap. Split it instead. A generated output is not counted
+  by this rule in any language: its first line is the header, or its name is `generated.rs`,
+  `Generated.swift` or `generated.ts`. `contracts/generate.py --check` fails on a file that has the
+  header or one of these names and that the generator does not write. The Python measured is that of
+  `scripts/` and `contracts/`. The check does not measure TypeScript yet: the rule still applies to
+  it, but nothing enforces it.
 - Loose Swift padding, corner-radius, system font-size and font-name literals, and the
   numbers `4096` and `512` anywhere in a Rust line of the engine, `apps/desktop` or `apps/android/core` (code, test
   or comment; `limits.rs` and generated files are exempt), may not grow per file. Use a
@@ -327,6 +330,9 @@ ADR when you change a boundary.
   its message text, which can carry paths. A failure that can repeat keeps a
   `Streak` (`soyeht_platform::log::streak`): it carries the retry backoff and says when to log, which is the
   first failure and each change of kind; the caller logs the recovery when it wants to.
+  A `Streak` is for what this program retries; a failure that a peer causes, where a change of kind
+  must not buy a line, keeps a `Repeats` (`soyeht_platform::log::repeats`): the first of each kind,
+  then one line a minute with the count.
   A repeating condition that is not a failure follows the same idea: a slow Core lock hold
   logs the first, a hold twice as long, and a summary each minute with the count and the
   worst (`slow_holds.rs`).
@@ -341,10 +347,25 @@ ADR when you change a boundary.
   `scripts/check_dead_public_swift.py` does the same for a `public` declaration of `apps/shared`
   that no Swift code in `apps`, the tests or the generated `contracts/swift` refers to, with
   `scripts/dead_public_swift_allowlist.json` for the names a framework calls.
-- When a number improves, lower the baseline in the same PR:
-  `uv run python scripts/check_quality.py --print-baseline > scripts/quality_baseline.json`.
-  The check fails until you do.
-- Raising any other baseline entry needs a written reason for the exact new value in
+- A number that improves passes: the check prints it, and the change leaves the baseline alone
+  (it may still lower it, with
+  `uv run python scripts/check_quality.py --print-baseline > scripts/quality_baseline.json`).
+  The baseline is lowered after the merge: `quality:check` records what it measured,
+  `post_merge.py` puts that in the record of a green run, and `main_watch.py --apply` opens and
+  merges `main-watch/lower-baseline-<sha>`, which changes only that file. It does so after a
+  `pass` or `needs-measurement` run with no flaky step, while `origin/main` is still the measured
+  commit, and it never raises a number; a lowering left open for an older main is closed first.
+  A dry run lowers nothing unless `--lower-baseline` says so, which lowers and reverts nothing.
+  Until the lowering lands, a change can use up what an earlier one removed. And a change that
+  passed against the file before a lowering, yet lands after it, can leave main above the lowered
+  file: main turns red, the search names that change and it is reverted (it did make the number
+  worse than its base). The landing rule below is what stops it.
+- A measured path that is not there (every path of the scans and of the central objects, while the
+  file holds an entry for it), a renamed `struct Core`, and a `central_objects` count that goes
+  from above 0 to 0 are not improvements: they fail until the same change points the check at the
+  new place, or writes the 0.
+- Raising a baseline entry needs a reason for the exact new value, written by the change that
+  raises it (one `origin/main` already holds justified an earlier raise), in
   `scripts/quality_baseline_justifications.json`. `review_report.py` shows each
   reason to the reviewer.
 
@@ -379,6 +400,10 @@ sharing one is a follow-up.) More than 400 needs a line in the PR body that says
 PR, the post-merge gate from the squash commit message, as for `Verification change:`.
 `agent_precheck.py` shows the number, the removed tests and the waived weakenings before a
 push (give it the body with `--pr-text FILE`, so it reads the lines too).
+After a merge the length check reports and never fails, whatever made the function long, because two landings
+can do it together. Every function of main over 120 lines, with the landings that made it longer, is printed by
+each post-merge run, each pass of the watch and each fast plan until it is split (`post_merge_lengths.py`,
+ADR 0092).
 
 ## The Core lock
 
@@ -410,6 +435,29 @@ method with a default to `soyeht_engine::hooks::Hooks`, which `Core` receives th
 and the `soyeht-engine-test` program exist only with the `test-hooks` feature, which no default
 build enables. Unit tests pass their own hook to `Core::open_with`. `scripts/check_no_test_backdoors.py`
 enforces it, with an allowlist whose entries each need a reason.
+
+## Files of the Mac app
+
+To add, rename or delete a source file of the Mac app or of its UI test, change the file under
+`apps/mac/Sources` or `apps/mac/PerformanceUITests` and nothing else: the project takes both
+folders as file-system-synchronized folders (ADR 0222). Never list a source file in
+`project.pbxproj`, and never leave one out of its target there (Xcode's membership checkbox).
+Those folders hold Swift files only. A resource goes under `apps/mac/Resources`: a font in
+`Resources/Fonts` and an image in `Resources/Assets.xcassets` need no project edit, because the
+project takes those two folders whole; only another resource is listed in the project.
+`check_xcode_project_ids.py` enforces the rules of the two source folders. `apps/ios` still
+lists each file by hand in its project, with an object id that no other object has (the same
+script checks it). The Mac project has `objectVersion` 77, so Xcode 16 is the oldest that opens
+it.
+
+For a branch that added Mac source files by listing them, when it merges this form of the
+project: run `git merge --no-commit <main, or your base branch once it has main>`, take the
+incoming project file whole with
+`git checkout MERGE_HEAD -- apps/mac/SoyehtMac.xcodeproj/project.pbxproj`, re-apply only your
+own non-source edits to it (build settings, script phases, targets; list them with
+`git diff $(git merge-base HEAD MERGE_HEAD) HEAD -- apps/mac/SoyehtMac.xcodeproj/project.pbxproj`),
+add no entry for any file under apps/mac/Sources (being on disk is enough), and check with
+`uv run python scripts/check_xcode_project_ids.py`.
 
 ## How to add an STT engine
 
@@ -477,6 +525,10 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
 - Use only the approved fonts (`check_mac_text_fonts.py`).
 - A Mac `Text` literal that interpolates an identifier (a port, a pid, a line number) does so
   explicitly (`check_mac_identifier_text.py`).
+- A `TextField`, `TextEditor` or `SecureField` of `apps/mac` or `apps/shared` takes a dropped or
+  pasted path of this computer back out on a window of another machine: it carries
+  `.keepsHostPathsOut(of:for:)` with its own binding, or an entry with a reason in
+  `scripts/mac_path_fields_allowlist.json` (`check_mac_path_fields.py`).
 - A representable's `updateNSView`/`updateUIView` (and `make...`) writes no stored property of an
   `@Observable` class that SwiftUI observes, directly or through a method it calls: the update
   invalidates itself and the window never opens. Bookkeeping no view draws is
@@ -487,10 +539,18 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
 - Python: always `uv run python ...`, never a bare `python3`.
 - Before every push an agent runs `uv run python scripts/agent_precheck.py` (`--quick` leaves out
   the minutes-long quality scan). It needs no build and no vocabulary and reports every failure
-  at once: the cheap `always` checks of `check_all.sh --list`, the commit messages (and, with
+  at once: the cheap `always` checks of `check_all.sh --list` (their unit tests included, whatever
+  changed: some read the sources of the engine and the apps; only the slow unit tests of the gate
+  scripts wait for their script to change), the commit messages (and, with
   `--pr-text FILE`, the PR title and body you are about to give `gh pr create`) for AI
   attribution, `swift format lint --strict` (100 columns, `.swift-format`) on the changed Swift
   files, `contracts/generate.py --check` with the contracts tests, then `check_quality.py`.
+  The checks run 4 at a time (`SOYEHT_PRECHECK_JOBS`, from 1 to 16; anything else is an error)
+  with the report in the same order, and `check_quality.py` runs alone at the end; a new check must
+  be able to run beside the others, or it goes in `RUN_ALONE` or `NOT_TOGETHER` of the script with
+  its reason. The bound is there because the longest check sets the wall time long before it, and
+  checks started beyond the cores only slow tests that have deadlines of their own. The precheck
+  does not look at the host load: where several run at once, set the variable lower.
   Do not skip the forbidden-terms step: with no vocabulary it still scans messages. With a
   vocabulary (see "The vocabulary lookup" below) it runs the full scan too.
 - Fast check, also run by the pre-push hook
@@ -528,7 +588,10 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   breaks the Swift client's integration test fails before the merge, not after it. The unit tests
   of the gate scripts (`post_merge*`, `main_watch*`, `check_quality`, `gate_list`,
   `gate_timings`, `hosted_gate`) are the `gate_scripts` area: a change under
-  `scripts/`, `contracts/*.py` or `.githooks/` selects it. The fast tier leaves out the other engine
+  `scripts/`, `contracts/*.py` or `.githooks/` selects it. The tests of `check_quality` and
+  `gate_list` read sources of the engine and the apps too, but they take about 20 s each, so a source
+  change alone does not select them before the merge: the full tier after it catches what it breaks.
+  The fast tier leaves out the other engine
   integration tests (`tests/` directories; a new rule test that only reads the sources goes in
   `engine:source-rules`), the rest of the Swift tests and the dictation tests,
   the Mac and iOS app builds, the editor measurement on the VM and the ignored timing tests: they
@@ -538,12 +601,14 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   (`scripts/test_*.py`) does not. A file that another directory reads (an `include_str!`, a
   font) goes in `CROSS_READS` of `gate_plan.py`; a test fails when a read is missing. A CI
   workflow calls the script and never lists steps of its own (`test_gate_workflows.py`).
-  The hosted check runs the tier in two halves: `--pr-text skip` once per push, in parallel parts that
+  The hosted check runs the tier in two halves: `--pr-text skip` once per push to a pull request into main
+  (one into another branch waits until its base is main), in parallel parts that
   `hosted_gate.py plan` makes from the step list (`LINUX_PARTS`; every other area takes the one Mac, which
-  also repeats the engine's clippy and unit tests for a path of `MACOS_ENGINE` in `gate_plan.py`: new engine
-  code with a macOS `cfg` goes there) and that the job `merge-gate` sums up, and
+  also repeats the engine's two clippy steps, `engine:build` and the unit tests for a path of `MACOS_ENGINE` in
+  `gate_plan.py`: new engine code that names a system or processor in a `cfg`, reads `env::consts` or uses
+  `libc` goes there, and a test finds it) and that the job `merge-gate` sums up, and
   `--pr-text only` (the three `pr_text_steps`, the only ones that get the `--event-file`) again on every edit of
-  the title, body or base, in minutes and without cancelling the gate. The newest `check-all` of the head
+  the title or body, in minutes and without cancelling the gate. The newest `check-all` of the head
   commit is the verdict, once it is newer than the newest `pr-text` (ADR 0092, amendment of 2026-12-22, has
   the query for a script that lands).
   `check_all.sh --list --tier fast` shows the steps without running them. Moving a step from
@@ -551,7 +616,9 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   watches by step id and needs `Verification change: removes step <id> because <reason>` in the PR body.
 - Two guards keep a green step honest: a step that names one Rust test passes only when exactly
   that test ran (`require_one_rust_test.py`), and the e2e steps fail when the run made macOS ask
-  for a privacy permission on behalf of the engine's executables (`tcc_guard.py`).
+  for a privacy permission on behalf of the engine's executables (`tcc_guard.py`). The second one checks
+  something only where the suites run on a Mac: the local gate, the full gate without `--remote` and the
+  Mac-only run below. On Linux (the hosted check, the remote host) it has nothing to read, and passes.
 - A contributor without the vocabulary sets `SOYEHT_SKIP_FORBIDDEN_TERMS=1`: `forbidden_terms.py` then
   skips the vocabulary scan with a loud banner, still rejects AI attribution in commit messages, and
   `check_all.sh` repeats the reminder at the end. Supplied `FORBIDDEN_TERMS` always win, and
@@ -569,6 +636,19 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   (env, file or none; never the terms), so a list in the file makes a normal run, not a skipped
   one. The pre-push scan reads text diffs only; the gate's full-tree scan covers binary and UTF-16
   additions. The scanners report a file and a line, never the term.
+- Landing: the gate checked the baseline of the newest main that the gated commit held. When
+  `scripts/quality_baseline.json` on `origin/main` differs from that one, `quality:check` runs
+  again on the merge with the new main before the merge. Merge `origin/main` into the branch and
+  run `uv run python scripts/check_quality.py --if-baseline-moved <gated commit>`: it returns at
+  once when the file is the same, runs the whole check when it is not, and fails when the tree does
+  not hold the new main. The gated commit is the full id of what the gate ran on, not of the merge
+  the landing has just made: the pull request's head for a local gate, and for a hosted check the
+  main commit its merge ref was built on (or that merge commit). The landing script runs the copy
+  of the script inside the tree it is landing, with that tree as its working directory: the script
+  measures the checkout it belongs to, so another checkout's copy tests the wrong `HEAD`.
+- Besides the automatic revert of a confirmed culprit (below), one merge skips the merge gate:
+  the watch's own lowering, a change to `scripts/quality_baseline.json` alone, written from what a
+  green run on main measured.
 - Full gate, after the merge: `scripts/main_watch.py` (one pass; the coordinator runs it
   continuously) fetches `origin/main` and, when it moved, calls `scripts/post_merge.py` once
   on the newest commit. That runs `check_all.sh --tier full` in a clean worktree and writes
@@ -576,7 +656,8 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   (`$SOYEHT_MAIN_HEALTH_DIR`, else `.cache/main-health` of the main checkout; one place, `gate_base.main_health_dir`). It reads
   the `Verification change:` and `Test growth allowance:` lines from the squash commit message, as
   the pre-merge gate reads them from the PR body, so the merge must keep those lines in the commit body. When it
-  is red it reruns the failing step once (a pass is recorded as flaky and blames no commit, and
+  is red it reruns the failing step once (never `e2e:tcc-check`, which cannot be judged without the suites: main
+  stays red with no culprit until a person looks; a pass is recorded as flaky and blames no commit, and
   the steps the failed run never reached still run), then finds the culprit commit by running only the failing step on the commits since the last
   green main (`last_green.json`: a `pass`, or a `needs-measurement` run, where every step passed
   and only the editor measurement on the VM is missing). A probe first runs the steps its step
@@ -588,17 +669,32 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   host's or the environment's (a network failure during an install, a full disk, a toolchain
   update, stale programs): the run is recorded as `host`, no commit is blamed and nothing is
   reverted. A control that cannot run blames nobody either, and the note keeps the commits since. Only
-  a step that passes on the last green main and fails at the head can have a culprit.
+  a step that passes on the last green main and fails at the head can have a culprit. The search can
+  still end at a commit that cannot reach the failing step, because a busy host failed a probe: for
+  a step of the `engine` or `timing` area, a commit whose changed paths do not select the engine by the
+  rules of `gate_plan.py` (`can_break`, `CROSS_READS` and the vector readers included) is not a culprit.
+  Two lists adjust those rules for the search alone: `NOT_READ_BY_THE_ENGINE` (three files the plan selects
+  everything for, and no engine step reads) and `READ_BY_ENGINE_TESTS` (`apps/desktop/crates/`, which an
+  engine test walks: it can break the `engine` steps, never a `timing` one).
+  The run is recorded as `host`, with that commit under `cleared` and the host's load after the search.
+  Any other commit is named only when the step, run once more, passes on the commit before it and then
+  fails on it again. A failure before it is `host` and a pass on it is `flaky` (both count toward
+  `chronic`); a run that says nothing leaves the commit a candidate, which is never reverted.
   `main_watch.py --apply` then reverts a
   single confirmed culprit: a branch `main-watch/revert-<sha>`, a pull request "Revert <subject>" naming the failing step, the
   two commits and the log file (no text of the log, which is local and unscanned), merged with
   `gh pr merge --squash`. It does not revert an ambiguous culprit (candidates),
   a flaky or `host` run, a revert, or a revert that does not apply, and it never forces a push or touches
-  another branch; `--dry-run` is the default. It writes `watch.json` in the health directory, with
+  another branch; `--dry-run` is the default. The revert also reverts the baseline lowerings merged
+  after the culprit; when one does not apply, nothing is reverted (`red-not-reverted`, with the
+  reason). A revert made by hand does the same. It writes `watch.json` in the health directory, with
   the flaky steps that are `chronic` (2 or more flakes in the last 10 runs, from `flakes.json`): fix
   them, never skip them. With
   `--remote HOST --remote-root PATH` the engine, desktop, e2e and timing steps run on a Linux host
-  through `scripts/remote_gate.sh` (`docs/dev-local.md`). The plan prints a warning while
+  through `scripts/remote_gate.sh` (`docs/dev-local.md`). `post_merge.py --mac` is the Mac-only run for what
+  that leaves unchecked on macOS (the e2e suites with the TCC guard, the engine's clippy, build and tests): the
+  coordinator runs it once a day and on demand, agents do not. It writes `mac.json` in the health directory,
+  names the failing steps and the log, and never causes a revert. The plan prints a warning while
   `latest.json` says main is red, and a note while it says flaky or `host`. The editor measurement on the VM is collected separately,
   when the editor hash changes. Run `--tier full` yourself before a merge when you want
   certainty.
@@ -612,10 +708,12 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
 - Review: `gate_plan.py` prints `review: required` when a change touches the engine core
   (`soyeht-engine` `core*`, `dispatch*`, `server*`, `agents/`, and `soyeht-store`), the
   protocol and `contracts/profiles.json`, an editor, security-sensitive code (all of
-  `soyeht-platform/src`, `soyeht-ptyd`, `auth`, `pairing`, `push`, `network`,
-  `ui_attestation`, web permissions), dependencies (`Cargo.toml`, `Cargo.lock`,
-  `Package.swift`), a ratchet exception (`quality_baseline_justifications.json`,
-  `dead_pub_allowlist.json`) or the gate scripts and their tests. A required review is done by a second
+  `soyeht-platform/src`, `soyeht-ptyd`, `soyeht-vcs/src/carry` (git on a repository another machine
+  chose) with the tests of what it refuses (`carry_hooks`, `carry_refusals`, `hostile_repository`),
+  `moves` (who may start such a clone), `auth`, `pairing`, `push`, `network`, `ui_attestation`,
+  web permissions), dependencies (`Cargo.toml`, `Cargo.lock`, `Package.swift`), a ratchet exception
+  (`quality_baseline_justifications.json`, `dead_pub_allowlist.json`,
+  `mac_path_fields_allowlist.json`) or the gate scripts and their tests. A required review is done by a second
   agent before the merge. An `optional` change merges on a green fast tier with no separate
   reviewer.
 - Security tests (`docs/security-testing.md`): `security:fuzz` and `security:attacks` (fast and full

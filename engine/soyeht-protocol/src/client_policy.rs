@@ -17,6 +17,7 @@ pub const SERVICE_COMMAND_MS: u64 = 60000;
 pub const BRIDGE_START_MS: u64 = 20000;
 pub const BRIDGE_GREETING_MS: u64 = 45000;
 pub const MACHINE_PROBE_MS: u64 = 3000;
+pub const WAKE_DIAL_FLOOR_MS: u64 = 5000;
 pub const RENDERED_VIEW_KEEP_ALIVE_MS: u64 = 10000;
 pub const WEB_READ_SETTLE_POLL_MS: u64 = 80;
 pub const WEB_READ_DEADLINE_SHARE: f64 = 0.8;
@@ -196,6 +197,9 @@ pub const PAIRING_CODE_TITLE: &str = "Type this code on your computer";
 pub const PAIRING_CODE_INSTRUCTION: &str = "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:";
 pub const PAIRING_CODE_MISMATCH: &str = "If it shows another one, or none, tap Cancel.";
 pub const PAIRING_CODE_REFUSED: &str = "The code was not accepted. Start again on the computer.";
+pub const DEVICE_REVOKED: &str = "The computer no longer accepts this device.";
+pub const DEVICE_CONNECTION_LIMIT: &str =
+    "This device has too many connections open to the computer. Soyeht keeps trying.";
 pub const MACHINE_NEEDS_LOGIN: &str = "SSH could not sign in to this machine without asking you something. Sign in once in a terminal with the command below, then try again.";
 pub const MACHINE_HOST_KEY: &str = "SSH does not know this machine's key, or the key has changed. Connect once in a terminal with the command below and check it, then try again.";
 pub const MACHINE_NOT_INSTALLED: &str = "Soyeht is not installed on this machine.";
@@ -209,6 +213,7 @@ pub const MACHINE_SSH_UNUSABLE: &str = "SSH on this computer could not start: it
 pub const MACHINE_VERSION: &str =
     "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both.";
 pub const MACHINE_UNREACHABLE: &str = "This machine cannot be reached. Soyeht keeps trying.";
+pub const MACHINE_AWAY: &str = "Its workspaces and panes open here once it is connected.";
 pub const MACHINE_NOT_SOYEHT: &str = "This machine answered with something that is not Soyeht.";
 pub const MACHINE_ENGINE_CHANGED: &str = "The Soyeht on this machine is not the one this app knew: it was set up again, or another machine answered. Nothing kept for the old one is used until you confirm.";
 pub const MACHINE_ENGINE_CHANGED_CONFIRM: &str = "Use this machine";
@@ -230,10 +235,14 @@ pub const MACHINE_LOCAL_ADDRESS: &str = "This address is on that machine, not on
 pub const MACHINE_LINK_NOT_OPENED: &str = "This link was not opened. From another machine, only a web or mail address that can be checked opens here.";
 pub const MACHINE_REMOVE_STILL_LISTED: &str =
     "This computer stays in that machine's list of devices until it is revoked there.";
+pub const MACHINE_LIST_UNREADABLE: &str =
+    "The list of saved machines could not be read, so none is shown. The file was not changed.";
 pub const MACHINE_NOT_SAVED: &str =
     "This computer could not save the machine, so it was not added.";
 pub const MACHINE_REMOVE_WAITS_A_DAY: &str =
     "After you remove it, this computer cannot pair with that machine again for 24 hours.";
+pub const MACHINE_REMOVE_MOVE_OPEN: &str =
+    "A move from this machine is not over. Finish it or cancel it first, then remove the machine.";
 pub const DEVICE_KIND_PHONE: &str = "phone";
 pub const DEVICE_KIND_TABLET: &str = "tablet";
 pub const DEVICE_KIND_COMPUTER: &str = "computer";
@@ -241,6 +250,8 @@ pub const PAIRING_FULL_CONTROL: &str =
     "This device will be able to do everything you can do at this computer.";
 pub const MOVE_MENU: &str = "Move to…";
 pub const MOVE_NO_COMPUTERS: &str = "Add another computer to move a session to it.";
+pub const MOVE_THIS_COMPUTER: &str = "this computer";
+pub const MOVE_ANOTHER_COMPUTER: &str = "another computer";
 pub const MOVE_CHECKING: &str = "Checking…";
 pub const MOVE_READY: &str = "Ready";
 pub const MOVE_CHECK_FAILED: &str = "{machine} did not answer.";
@@ -297,6 +308,9 @@ pub const MOVE_PAUSED_CANCELLING_HERE: &str =
     "This computer did not answer the cancel, so the move is not undone here yet.";
 pub const MOVE_PAUSED_COMMITTING: &str =
     "This computer is still finishing the move to {machine}. Cancel the move again in a moment.";
+pub const MOVE_BRING_BACK_NEEDS_COMPUTER: &str =
+    "Bring it back needs {machine}, which this window does not reach.";
+pub const MOVE_OPEN_THERE_NOT_YET: &str = "A session on {machine} can't be opened from here yet.";
 pub const MOVE_WAITING_SOURCE: &str = "Waiting for this computer to finish the move.";
 pub const MOVE_WAITING_TARGET: &str = "Waiting for {machine} to finish.";
 pub const MOVE_UNREACHABLE: &str = "{machine} is not answering. Soyeht keeps trying.";

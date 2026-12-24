@@ -84,12 +84,20 @@ in `SECURITY.md` and is revisited after launch.
    in the message, because it could not check the engine's answer.
 3. The engine responds ONCE: `welcome {engineVersion, protocolVersion,
    connectionId, role, capabilities, dbId, engineProof?, machine?}` or an error
-   (`unauthorized`, `protocol_version_unsupported`) and closes. To a device,
+   (`unauthorized`, `protocol_version_unsupported`, and `connection_limit_reached`
+   for a device that already holds as many connections as section 8 allows) and closes. The
+   limit is checked only after the device's proof, so a device the engine does not know, or that
+   cannot prove itself, reads `unauthorized` whatever the number of connections. On
+   `unauthorized` a device stops dialling and the person pairs again (text `deviceRevoked`). On
+   `connection_limit_reached` the access is good: the device keeps it, says why (text
+   `deviceConnectionLimit`) and dials again with the reconnection backoff, which the refusal does
+   not start over. An engine from before this code answers the limit as `unauthorized` too: the
+   two cannot be told apart then, and the device shows the refused access. To a device,
    `engineProof = Ed25519(engine private key, bytes = "soyeht-engine-v1" ||
    nonce || clientNonce || engineId || 0x00 || deviceId)`. The device holds the
    engine's public key from pairing (§2.2) and closes the connection when the
    proof is absent or does not verify (`not_your_mac` on the device, which keeps
-   trying with backoff: only an engine's own refusal stops it). The vectors of
+   trying with backoff: only an engine's own `unauthorized` stops it). The vectors of
    `contracts/vectors/engine-proof.json` hold the bytes for both languages.
    `machine` names the computer the engine runs on, for a client that shows
    several engines (contract 22, section 6).
@@ -151,7 +159,13 @@ while the Mac's “Pair iPhone or iPad” window is open:
    reconnects with the normal handshake. Refusal reasons: `expired`,
    `consumed`, `bad_proof`, `denied`, `revoked`.
 `device.revoke {deviceId}` invalidates the token, closes open connections and
-removes that device's push tokens.
+removes that device's push tokens. From then on nothing its open connections send is applied (a
+request the engine had not begun, an attachment frame, a response) and nothing more is sent to them:
+no event, no terminal output, no replay, no answer, and what was queued for them is dropped unsent. A
+device that revokes itself is still sent one frame, the answer to that call, and then its connection
+closes. Only the frame being written at that moment, and what the system's own buffers already held,
+can arrive before the answer. The answer has 5 seconds from the revocation to be written, and the
+close at most 2 more: a device that does not read loses the connection without it.
 **The person's code (ADR 0164).** On a system that cannot attest the app, the engine asks for
 an action no program of the same user can fake. The rule is chosen by platform alone, never by a
 failed attestation: `SignedApp` on macOS (everything in this section as written), `PersonsCode`
@@ -344,6 +358,7 @@ only from the engine of its own computer (contract 22, section 7).
 | view everything in the workspace | yes | yes | own task/pane only | yes |
 | `pane.input` (type into raw terminal) | yes | yes | no | no |
 | `pane.prompt`, `pane.cancel`, permission, mode, config | yes | yes | no | no |
+| `pane.session.reset` (contract 19 section 6.1) | yes | yes | no | no |
 | `task.create/comment/subitem/block/release/request_review/complete` | yes | yes | own task only | yes |
 | `task.next` | no | no | yes | no |
 | `task.dispatch`, `task.unblock`, `task.list` | yes | yes | no | yes |
@@ -402,8 +417,13 @@ supervisor replaces with a new secret each time it starts (after its singleton l
 binds the socket) and removes when it stops. A client connects first, reads the file second, and
 refuses a file that is not owner-only. The engine's own socket (`engine.sock`) does not ask: the
 apps and the command line reach it with the kernel's word for who the peer is. A connection that
-fails the proof is dropped without a reply; the supervisor logs `local.proof_refused`. A socket with
-no secret file beside it is a supervisor from before the proof, not an absent one.
+fails the proof is dropped without a reply, and only then does the supervisor log
+`local.proof_refused`: the first at once, then one line at the end of each minute that had any, with
+their `count` and the `seconds` since the line before. The 2 s are for the whole exchange, however
+its bytes arrive. The limit of 256 is that of section 2.5: a client that would have proved the
+secret is dropped when 256 newer connections arrive during its own exchange, and must connect
+again. A socket with no secret file beside it is a supervisor from before the proof, not an absent
+one.
 
 ## 3. State snapshot and events without loss (R05)
 - **State change and event originate in the same database transaction.** Every
@@ -476,6 +496,8 @@ answered by any permission mode),
 `pane.config.set {configId, value}` → `{applied: bool, effective, sessionPreserved: bool}`,
 `pane.harness.switch {paneId, harness, model?, effort?, idempotencyKey}` →
 `{paneId, fromHarness, toHarness, newSessionId, markerSeq}`,
+`pane.session.reset {paneId, idempotencyKey}` → `{paneId}` (an avatar pane's conversation starts
+over, contract 19 section 6.1),
 `loop.set {paneId, prompt, interval, maxRounds, stopWhen, enabled}`,
 `pane.role.set {role: "chief"|"worker"}`,
 `pane.auth.start` → opens login or, on a signed-in pane, an account switch (contract 04 §7);
@@ -586,6 +608,11 @@ sends against them (ADR 0090).
   `pane.updated` or `pane.state_changed` for that pane in the same commit or after it, so a
   client that applies events in order never sees a closed pane again.
 - `pane.session_started {harness, version, sessionId, generation, options}`
+- `pane.session_reset {generation}`: the pane's conversation was started over and its transcript
+  is empty from here (contract 19 section 6.1); a client drops what it holds of it. `generation`
+  is informational. A client that was not connected gets no event: the app for Linux and Windows
+  reads again a pane whose `generation` in the snapshot changed, and the Swift replica reads again
+  every presented pane on a new connection, without comparing generations
 - `pane.state_changed {state, confidence, phrase, source}` (single enum from 05)
 - `pane.update {kind, ...}` (closed union: `agent_message_chunk`,
   `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`,
@@ -700,6 +727,7 @@ and a later request succeeds once Git is installed),
 person's panes need more open files than the limit of the supervisor allows; the pane that could
 not start says so, and a start may pass when another pane closes, ADR 0169),
 `push_unavailable` (`push.register` while the engine cannot send alerts, §2.3; nothing is stored),
+`terminal_only` (`pane.view.say` for a pane whose screen the engine cannot know: the person types in the terminal, contract 28 §5), `harness_busy` (`pane.view.say` while the engine is not told the harness waits at its prompt: the client keeps the message and sends it when the page says `idle`, contract 28 §5), `connection_limit_reached` (the `hello` of a known device that already holds the connections of section 8, §2.1),
 `pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),
 `adapter_not_acknowledged` (a built-in agent that its package runner downloads unchecked,
 `HarnessInfo.package` with `packageLocked` false, was asked to start without a person's
@@ -721,7 +749,7 @@ that workspace with a way to close it, not as a dialog (ADR 0154).
 | comments within snapshot | 20 per task (remainder through `task.comments`) |
 | retained event log | 10,000 events or 7 days |
 | output queue per connection | 8 MiB (control before terminal); overflow = `slow_consumer` |
-| connections per device | 8 |
+| connections per device | 8; one more = `connection_limit_reached` |
 | `tail` replay | 2 MiB |
 
 **Attachment chunks.** The type 3 subheader is the 16 raw bytes of the UUID

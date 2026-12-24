@@ -20,6 +20,7 @@ import post_merge_gate
 import post_merge_hosts
 import test_gate_list as gate_list
 from hosted_gate import FAILURE, SUCCESS, WAITING
+from test_gate_workflows import evaluate
 
 WORKFLOW = (hosted_gate.ROOT / ".github/workflows/check-all.yml").read_text()
 ACTION = (hosted_gate.ROOT / ".github/actions/pr-text/action.yml").read_text()
@@ -96,12 +97,14 @@ class GateStateTests(unittest.TestCase):
         self.git("checkout", "-q", "--detach", branch)
         self.git("merge", "-q", "--no-ff", "-m", "merge", self.head)
 
-    def state(self, result: str | None = None, checks: list[dict] = ()) -> tuple[str, str]:
-        event = {"pull_request": {"head": {"sha": self.head}, "base": {"sha": self.below}}}
+    def state(self, result: str | None = None, checks: list[dict] = (), compared: str | None = None,
+              event_base: str | None = None, branch: str = "main") -> tuple[str, str]:
+        event = {"pull_request": {"head": {"sha": self.head}, "base": {"sha": event_base or self.below, "ref": branch}}}
         errors = io.StringIO()
         with mock.patch.object(hosted_gate, "api", return_value=[{"check_runs": list(checks)}]), \
                 contextlib.redirect_stderr(errors):
-            return hosted_gate.gate_state(event, result, "o/r", self.root), errors.getvalue()
+            return (hosted_gate.gate_state(event, result, "o/r", self.root, compared or self.below),
+                    errors.getvalue())
 
     def test_the_result_of_this_run_or_of_the_newest_check(self):
         self.merge_onto("below")
@@ -127,6 +130,19 @@ class GateStateTests(unittest.TestCase):
             self.assertIn("below.txt", errors)
             self.assertIn("close and reopen", errors)
 
+    def test_the_base_of_a_result_is_the_one_its_gate_compared_with_and_not_the_events(self):
+        old = self.git("rev-parse", "main")
+        self.merge_onto("main")
+        # The gate compared with the branch below, so it did not see `below.txt`; the event names main.
+        state, errors = self.state("success", compared=self.below, event_base=old)
+        self.assertEqual((state, "below.txt" in errors), (FAILURE, True))
+        self.assertEqual(self.state("success", compared=old, event_base=self.below), (SUCCESS, ""))
+        event = {"pull_request": {"head": {"sha": self.head}, "base": {"sha": old}}}
+        with mock.patch.object(hosted_gate, "api", return_value=[{"check_runs": []}]):
+            for missing in (None, ""):
+                with self.assertRaisesRegex(hosted_gate.HostedGateError, "--base"):
+                    hosted_gate.gate_state(event, "success", "o/r", self.root, missing)
+
     def test_a_later_gate_of_the_same_head_that_failed_overrules_the_result_of_this_run(self):
         self.merge_onto("below")
         for later, state in (("failure", FAILURE), ("success", SUCCESS), (None, SUCCESS)):
@@ -139,6 +155,9 @@ class GateStateTests(unittest.TestCase):
         self.assertEqual(state, WAITING)
         self.assertIn("close and reopen", errors)
         self.assertEqual(self.state(checks=[check(1, None)]), (WAITING, ""))
+        state, errors = self.state(branch="below")
+        self.assertEqual(state, WAITING)
+        self.assertIn("is below. The gate starts when it is main", errors)
 
     def test_a_base_that_cannot_be_fetched_is_an_error_that_says_what_to_do(self):
         self.merge_onto("below")
@@ -158,6 +177,17 @@ class GateStateTests(unittest.TestCase):
         landed = self.commit("landed-since.txt")
         self.merge_onto("main")
         self.assertEqual(self.merged_base("main", old), landed)
+
+    def test_the_gate_compares_with_what_the_merge_goes_into_and_not_with_an_older_base(self):
+        self.git("checkout", "-q", "main")
+        landed = self.commit("landed-since.txt")
+        for branch, parent in (("main", landed), ("below", self.below)):
+            self.merge_onto(branch)
+            with self.subTest(branch=branch):
+                self.assertEqual(hosted_gate.merges_into(self.root), parent)
+        self.git("checkout", "-q", "main")
+        with self.assertRaisesRegex(hosted_gate.HostedGateError, "not the merge commit"):
+            hosted_gate.merges_into(self.root)
 
     def test_a_merge_of_another_head_or_with_the_base_before_a_retarget_is_refused(self):
         main = self.git("rev-parse", "main")
@@ -354,7 +384,7 @@ class PartsTests(unittest.TestCase):
         self.assertEqual(engine_tests, "")
         mac = next(row for row in parts if row["part"] == hosted_gate.MAC_PART)["steps"].split(",")
         self.assertLessEqual(set(hosted_gate.MAC_ENGINE_STEPS), set(mac))
-        self.assertNotIn("SOYEHT_GATE_FILES_FROM", os.environ)
+        self.assertIsNone(os.environ.get("SOYEHT_GATE_FILES_FROM"))
 
 
 class CacheTests(unittest.TestCase):
@@ -368,6 +398,7 @@ class CacheTests(unittest.TestCase):
                 mock.patch.object(hosted_gate, "api", return_value=[page]), \
                 mock.patch.object(hosted_gate, "plan", return_value=(rows, "-p x")) as plan:
             self.assertEqual(hosted_gate.main(["plan", *arguments]), 0)
+        self.planned_base = plan.call_args.args[0]
         return plan.call_args.args[1], dict(line.split("=", 1) for line in output.getvalue().splitlines())
 
     def test_main_plans_everything_only_when_a_part_has_no_cache_of_the_day(self):
@@ -376,7 +407,17 @@ class CacheTests(unittest.TestCase):
         for cached, everything in ((keys, False), (keys[1:], True), ([], True), ([key[:-1] for key in keys], True)):
             with self.subTest(cached=cached):
                 self.assertEqual(self.plan_command("--fill-caches", cached=cached)[0], everything)
-        self.assertFalse(self.plan_command("--base", OLD, cached=[])[0])
+        self.assertEqual(lines["base"], "")
+
+    def test_a_pull_request_is_planned_against_what_it_merges_into(self):
+        with mock.patch.object(hosted_gate, "merges_into", return_value=NEW):
+            everything, lines = self.plan_command("--merge", cached=[])
+        self.assertEqual((self.planned_base, everything, lines["base"]), (NEW, False, NEW))
+        self.assertIn("BASE_OID: ${{ needs.plan.outputs.base }}\n", WORKFLOW)
+        self.assertIn("    needs: [plan, merge-gate, pr-text]\n", WORKFLOW)
+        self.assertIn("          gate-base: ${{ needs.plan.outputs.base }}\n", WORKFLOW)
+        self.assertIn('gate --result "$GATE" --base "$GATE_BASE"', ACTION)
+        self.assertIn("GATE_BASE: ${{ inputs.gate-base }}\n", ACTION)
 
     def test_a_part_that_compiles_has_the_prefix_of_its_cache(self):
         rows = json.loads(self.plan_command(cached=[])[1]["parts"])
@@ -427,13 +468,6 @@ class WorkflowTests(unittest.TestCase):
             with self.subTest(named_waiting=named_waiting, gate=gate, text=text):
                 self.assertEqual(self.verdict(NAMED_WAITING=named_waiting, GATE=gate, TEXT=text) == 0, passes)
 
-    @staticmethod
-    def evaluate(expression: str, **values: str):
-        """A workflow expression of `==`, `&&` and `||`, with a value for each context it reads."""
-        for context, value in {"needs.pr-text.result": values["text"], "needs.pr-text.outputs.gate": values["gate"]}.items():
-            expression = expression.replace(context, repr(value))
-        return eval(expression.replace("&&", "and").replace("||", "or"), {"__builtins__": {}})
-
     def test_only_a_text_that_passed_waits_and_a_failed_one_is_called_check_all(self):
         name = re.search(r"\n    name: check-all\$\{\{ (.*) \}\}\n", WORKFLOW)[1]
         waiting = re.search(r"NAMED_WAITING: \$\{\{ (.*) \}\}\n", WORKFLOW)[1]
@@ -441,16 +475,14 @@ class WorkflowTests(unittest.TestCase):
             for gate in ("waiting", "success", "failure", ""):
                 with self.subTest(text=text, gate=gate):
                     waits = text == "success" and gate == "waiting"
-                    self.assertEqual(self.evaluate(name, text=text, gate=gate), " (waiting for merge-gate)" if waits else "")
-                    self.assertEqual(self.evaluate(waiting, text=text, gate=gate), waits)
+                    contexts = {"needs.pr-text.result": text, "needs.pr-text.outputs.gate": gate}
+                    self.assertEqual(evaluate(name, contexts), " (waiting for merge-gate)" if waits else "")
+                    self.assertEqual(evaluate(waiting, contexts), waits)
                     self.assertEqual(self.verdict(NAMED_WAITING=str(waits).lower(), GATE=gate, TEXT=text) == 0,
                                      text == "success" and gate in ("success", "waiting"))
 
-    def test_an_edit_starts_no_gate_and_cancels_none(self):
-        self.assertIn("group: check-all-${{ github.ref }}${{ github.event.action == 'edited' && '-text' || '' }}", WORKFLOW)
+    def test_the_gate_reads_no_text_of_the_pull_request(self):
         gate = WORKFLOW.split("\n  plan:\n")[1].split("\n  pr-text:\n")[0]
-        self.assertIn("  if: github.event.action != 'edited'\n", gate.split("\n  part:\n")[0])
-        self.assertIn("    if: always() && github.event.action != 'edited'\n", gate.split("\n  merge-gate:\n")[1])
         self.assertEqual(gate.count('--pr-text skip --only "$STEPS"'), gate.count("bash scripts/check_all.sh"))
         self.assertNotIn("FORBIDDEN_TERMS", gate)
 
@@ -464,9 +496,15 @@ class WorkflowTests(unittest.TestCase):
                     self.assertEqual(code == 0, plan == parts == "success")
 
     def test_the_name_of_the_gate_job_carries_its_base(self):
-        name = re.search(r"name: merge-gate\$\{\{ github\.event\.pull_request && format\('(.*?)', (\S+)\)", WORKFLOW)
-        self.assertEqual(name[2], "github.event.pull_request.base.sha")
-        self.assertTrue(hosted_gate.GATE_CHECK.fullmatch("merge-gate" + name[1].format(OLD)))
+        name = re.search(r"name: merge-gate\$\{\{ github\.event\.pull_request && format\('(.*?)', (\S+) \|\| '(\S+)'\)", WORKFLOW)
+        self.assertEqual(name[2], "needs.plan.outputs.base")
+        for base in (OLD, name[3]):  # the second when the plan failed: a name nobody reads would hide the failure
+            self.assertTrue(hosted_gate.GATE_CHECK.fullmatch("merge-gate" + name[1].format(base)))
+
+    def test_the_plan_and_the_parts_check_out_the_one_merge_commit_of_the_run(self):
+        jobs = WORKFLOW.split("\n  plan:\n")[1].split("\n  merge-gate:\n")[0]
+        self.assertEqual(len(re.findall(r"uses: actions/checkout@", jobs)), 2)
+        self.assertIsNone(re.search(r"^\s+ref:", jobs, re.MULTILINE), "a ref can move between two jobs")
 
     def test_the_workflow_has_no_more_rights_than_reading(self):
         self.assertEqual(re.findall(r"permissions:\n((?:  .*\n)+)", WORKFLOW), ["  contents: read\n"])

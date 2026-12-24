@@ -10,6 +10,7 @@ import os
 @main @MainActor
 struct SoyehtMacApp: App {
   @State private var client: EngineClient
+  @State private var machines: MachineRegistry
   @State private var themeStore = SoyehtThemeStore.shared
   @State private var attentionNotifications = AgentAttentionNotifications()
   @State private var editorInputPreferences = EditorInputPreferences()
@@ -28,9 +29,18 @@ struct SoyehtMacApp: App {
     host.bind(client)
     webHost = host
     _client = State(initialValue: client)
+    // The machines of this window are created once, here, with the one place the app starts `ssh`.
+    _machines = State(initialValue: Self.makeMachines(local: client))
     MacTheme.registerFonts()
     DictationEngineStore.shared.install(DictationCatalogue.registry)
     AvatarVoiceKit.installCatalogues()
+  }
+
+  private static func makeMachines(local: EngineClient) -> MachineRegistry {
+    MachineRegistry(
+      local: local,
+      store: FileMachineStore(url: ActiveProfile.dataDirectory.appending(path: "machines.json")),
+      launcher: SSHProcessLauncher(), vault: KeychainMachineVault(), wake: SystemWakeSignals())
   }
 
   var body: some Scene {
@@ -127,7 +137,7 @@ struct SoyehtMacApp: App {
   }
 
   private var workspaceContent: some View {
-    WorkspaceWindow(client: client, webHost: webHost)
+    MachineWindow(machines: machines, webHost: webHost)
       .ignoresSafeArea(.container, edges: .top)
       .frame(
         minWidth: MacPaneLayoutMetrics.minimumWindow.width,
@@ -145,22 +155,13 @@ struct SoyehtMacApp: App {
       .environment(paneMenu)
       .preferredColorScheme(themeStore.activeTheme.palette.isDark ? .dark : .light)
       .task { client.start() }
+      .task { machines.start() }
       .task { updateChecker.start() }
       .task { await engineService.refresh() }
       .task { await appRelocation.removeLeftovers() }
       .task { await crashNotice.start() }
-      .alert(
-        ClientPolicy.loginStartQuestion,
-        isPresented: Binding(
-          get: { engineService.shouldAsk && !client.connected },
-          set: { _ in })
-      ) {
-        Button(ClientPolicy.loginStartTurnOn) { Task { await engineService.enable() } }
-        Button(ClientPolicy.loginStartNotNow, role: .cancel) { engineService.decline() }
-      } message: {
-        Text(verbatim: ClientPolicy.loginStartSummary + " " + ClientPolicy.loginStartLater)
-      }
-      .modifier(AppRelocationAlerts(relocation: appRelocation))
+      .modifier(
+        AppQuestions(relocation: appRelocation, engineService: engineService, client: client))
   }
 
   /// Cycles the installed engines. With only one installed, the install step of another opens
@@ -189,49 +190,24 @@ struct SoyehtMacApp: App {
   }
 }
 
-/// The questions of a released app that runs outside Applications (ADR 0120): the one offer, the
-/// confirmation before a copy there is replaced, and the message when a move did not end in a new
-/// copy opening. Each alert is shown for as long as the state asks it; the buttons change the state.
-private struct AppRelocationAlerts: ViewModifier {
+/// The questions of the app itself: the move of a released app that runs outside Applications
+/// (ADR 0120) and, from a stable place, whether the engine starts at login. One sheet asks them,
+/// so a question that follows another takes its place.
+private struct AppQuestions: ViewModifier {
   let relocation: AppRelocation
+  let engineService: EngineServiceSetup
+  let client: EngineClient
 
   func body(content: Content) -> some View {
-    content
-      .alert(ClientPolicy.appMoveQuestion, isPresented: shown(\.asksToMove)) {
-        Button(ClientPolicy.appMoveAction) { Task { await relocation.move() } }
-        Button(ClientPolicy.loginStartNotNow, role: .cancel) { relocation.decline() }
-      } message: {
-        Text(verbatim: ClientPolicy.appMoveSummary)
+    let move = relocation.question
+    let question = move ?? engineService.question(engineConnected: client.connected)
+    content.questionSheet(question) { answer in
+      if let move {
+        await relocation.answer(answer, to: move)
+      } else {
+        await engineService.answer(answer)
       }
-      .alert(ClientPolicy.appMoveReplaceQuestion, isPresented: shown(\.asksToReplace)) {
-        Button(ClientPolicy.appMoveReplace, role: .destructive) {
-          Task { await relocation.confirmReplace() }
-        }
-        Button(ClientPolicy.cancel, role: .cancel) { relocation.cancelReplace() }
-      } message: {
-        Text(verbatim: ClientPolicy.appMoveReplaceSummary)
-      }
-      .alert(relocation.reportTitle, isPresented: shown(\.hasReport)) {
-        if relocation.offersRetry {
-          Button(ClientPolicy.tryAgain) {
-            relocation.acknowledge()
-            Task { await relocation.move() }
-          }
-        }
-        Button(ClientPolicy.ok, role: .cancel) { relocation.acknowledge() }
-      } message: {
-        Text(verbatim: messageText)
-      }
-  }
-
-  private var messageText: String {
-    guard let report = relocation.report else { return "" }
-    return relocation.offersRetry ? report + " " + ClientPolicy.appMoveFailedLater : report
-  }
-
-  /// The state decides when an alert shows; a dismissal changes it through a button.
-  private func shown(_ asks: KeyPath<AppRelocation, Bool>) -> Binding<Bool> {
-    Binding(get: { relocation[keyPath: asks] }, set: { _ in })
+    }
   }
 }
 
@@ -298,6 +274,12 @@ final class AgentAttentionNotifications {
 
   func setEnabled(_ requested: Bool) async {
     settings.setEnabled(requested ? await requestAuthorization() : false)
+  }
+
+  /// What the engine of this computer asks of the person: only it raises this computer's
+  /// notifications, whichever engine a window shows (contract 22, section 7).
+  func observe(_ local: EngineClient) {
+    observe(local.agentAttentionRequests, workspaces: local.workspaces, connected: local.connected)
   }
 
   func observe(_ requests: [AgentAttentionRequest], workspaces: [Workspace], connected: Bool) {

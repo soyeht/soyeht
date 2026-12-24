@@ -45,6 +45,9 @@ PREREQUISITES: dict[str, tuple[str, ...]] = {
     # The attack tests start the supervisor and the fake programs the workspace build leaves beside them.
     "security:attacks": ("engine:build",),
 }
+# A step that judges what the steps before it did in the same run, so it cannot be repeated on its own: with
+# only the snapshot before it, the guard compares nothing and passes.
+UNREPEATABLE = frozenset({"e2e:tcc-check"})
 REMOTE_UNSUPPORTED_EXIT = UNSUPPORTED_STEP_EXIT
 # The exit codes of the host's run that say the gate did not run there (ssh failed, the host's
 # worktree is busy, or the gate could not run), not that a step failed.
@@ -273,10 +276,22 @@ def commit_event_file(worktree: Path):
         yield event
 
 
+def for_a_landed_commit(worktree: Path, command: list[str]) -> list[str]:
+    """`command` with `--merged` when the gate of that commit has it; an older gate hands an argument that it
+    does not know to its scanners, which refuse it."""
+    gate = worktree / "scripts/check_all.sh"
+    known = gate.exists() and "--merged)" in gate.read_text(errors="replace")
+    return [*command, "--merged"] if known else command
+
+
 def run_local_gate(worktree: Path, base: str | None, only: str | None, log: Path | None,
                    timings: Path, command: list[str]) -> int:
+    # The probes of a search share one file: the steps of the last one would read as those of a gate that
+    # could not start, whose exit code would then be a failed step's (`local_exit`).
+    timings.unlink(missing_ok=True)
     with commit_event_file(worktree) as event:
-        return run_local_steps(worktree, "full", base, only, event, log, timings, command)
+        return run_local_steps(worktree, "full", base, only, event, log, timings,
+                               for_a_landed_commit(worktree, command))
 
 
 def gate_step_areas(worktree: Path, command: list[str], tier: str = "full", only: str | None = None,
@@ -506,7 +521,8 @@ def run_split_gate(worktree: Path, base: str | None, only: str | None, log: Path
     pre-merge gate does the same); both halves are reported, so a failure in one does not hide one in
     the other. The commit's title and body go to the local half as the pull request event."""
     with commit_event_file(worktree) as event:
-        code, steps = split_gate(worktree, base, only, log, timings, command, remote, event=event,
+        code, steps = split_gate(worktree, base, only, log, timings, for_a_landed_commit(worktree, command),
+                                 remote, event=event,
                                  concurrent=True, abandon_when_host_fails=True)
     if steps:
         write_json(timings, {"latest": {"steps": steps}})
