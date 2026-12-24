@@ -228,7 +228,8 @@ What this gives up, stated plainly:
 
 - **Attribution.** A launch agent whose program sits in an app bundle is listed in Login Items by
   macOS; whether it is listed under the app's name or the developer's, and which process privacy
-  prompts are attributed to, was not verified (no Developer ID, no registration).
+  prompts are attributed to, was not verified (no Developer ID, no registration). The list's name
+  is since asked for with `AssociatedBundleIdentifiers` (ADR 0114, amendment of 2026-12-23).
 - **Removal.** Dragging the app to the Trash leaves the agent registered. Its `KeepAlive` is
   conditioned on the program's existence (see the amendment), so launchd does not retry a program
   that is gone. `soyeht uninstall` (ADR 0118) is still the removal.
@@ -319,6 +320,7 @@ check's job (ADR 0122), because stopping the supervisor ends the person's termin
   (a missing entitlement for a code path I did not find) cannot be excluded. The dictation engine
   that downloads a model is the one to try first.
 - **Login Items attribution** and the privacy prompts of the programs a launch agent starts.
+  The agents now name the app (ADR 0114, amendment of 2026-12-23), not yet seen on a signed build.
   One part is now known (ADR 0114, amendment of 2026-12-15): the engine a launch agent starts is
   checked by macOS privacy as itself, with no app responsible for it, and other apps' data
   (`kTCCServiceSystemPolicyAppDataDetailed`, browsers included) is refused with no prompt. A

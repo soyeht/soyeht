@@ -4522,6 +4522,10 @@
         "packageLocked": {
           "type": "boolean",
           "description": "True when the engine installs that package once from a lockfile it carries, with every dependency checked by integrity; false when the runner downloads it and its dependencies on the first start, unchecked."
+        },
+        "startsInTerminal": {
+          "type": "boolean",
+          "description": "True when a terminal pane started with this harness now would tell which session it is (`pane.create` with `mode` terminal and `harness`, contract 28, section 3): the engine has a way to make it on this system and finds the harness's own program. Absent from an engine that does not say, where a client offers no harness for a terminal."
         }
       },
       "required": [
@@ -19474,6 +19478,7 @@
       "machineListUnreadable": "The list of saved machines could not be read, so none is shown. The file was not changed.",
       "machineNotSaved": "This computer could not save the machine, so it was not added.",
       "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
+      "machineRemoveMoveOpen": "A move from this machine is not over. Finish it or cancel it first, then remove the machine.",
       "deviceKindPhone": "phone",
       "deviceKindTablet": "tablet",
       "deviceKindComputer": "computer",
