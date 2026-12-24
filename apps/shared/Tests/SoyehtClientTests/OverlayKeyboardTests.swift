@@ -261,7 +261,9 @@
       let desk = try await Desk()
       defer { desk.close() }
       let composer = try desk.editComposer()
-      // Other work of the main actor can fill the moment between the asking and the getting: again.
+      // The moment is SwiftUI's, so it is looked for and not made. Other work of the main actor can fill
+      // it, hence the loop. On a system that gives the keyboard as it is asked for there is none, and
+      // the last line fails.
       let deadline = ContinuousClock.now + .seconds(20)
       var between = false
       while !between, ContinuousClock.now < deadline {
@@ -383,6 +385,8 @@
       window.isReleasedWhenClosed = false
       defer { window.close() }
       let (menu, view) = (PaneMenuAvailability(), UUID())
+      let reference = WindowReference()
+      reference.window = window
       menu.report(PaneWindowFacts(destination: .agents), by: view)
       window.contentView?.addSubview(OverlayKeyboardView(rule: menu))
       let text = EditorKeyCommandTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
@@ -395,7 +399,7 @@
         let before = toggles
         let took = text.performKeyEquivalent(with: softWrap)
         #expect(took == (toggles > before))
-        return [took, AgentComposerPaste.takesKey(of: ObjectIdentifier(window), in: window)]
+        return [took, reference.takesKey(of: ObjectIdentifier(window))]
       }
       #expect(acts() == [true, true])
       menu.reportSheet(attached: true, by: view)
@@ -406,27 +410,84 @@
       menu.close(.preferences)
       window.isKey = false
       #expect(acts() == [false, true], "another window is typed in")
-      #expect(!AgentComposerPaste.takesKey(of: ObjectIdentifier(menu), in: window))
+      #expect(!reference.takesKey(of: ObjectIdentifier(menu)))
     }
 
-    @Test func aMenuTakesTheKeysOfItsOwnWindowOnly() async throws {
+    /// The actions of a pane, drawn over its card: a menu in the window of the panes.
+    @Test func aPanesMenuTakesNoKeyUnderAnOverlayAndCloses() async throws {
       _ = NSApplication.shared
-      var chosen = 0
+      let menu = PaneMenuAvailability()
+      menu.report(PaneWindowFacts(destination: .agents), by: UUID())
+      var (chosen, closed) = (0, 0)
       let (own, other) = (KeyWindow(), KeyWindow())
       for window in [own, other] { window.isReleasedWhenClosed = false }
       defer { for window in [own, other] { window.close() } }
       own.contentView = NSHostingView(
-        rootView: FloatingMenu(choices: [FloatingMenuChoice("One") { chosen += 1 }]))
+        rootView: FloatingMenuOverlay(choices: [FloatingMenuChoice("One") { chosen += 1 }]) {
+          closed += 1
+        }
+        .overlaysTakeTheKeyboard(menu).environment(menu))
       own.contentView?.layoutSubtreeIfNeeded()
-      let mine = try keyPress("\r", code: enter, in: own)
+      let choose = try keyPress("\r", code: enter, in: own)
       #expect(
         await settles(within: 10000) {
-          NSApp.sendEvent(mine)
+          NSApp.sendEvent(choose)
           return chosen > 0
         })
-      let before = chosen
-      NSApp.sendEvent(try keyPress("\r", code: enter, in: other))
-      #expect(chosen == before)
+      chosen = 0
+      for key in [
+        try keyPress("\r", code: enter, in: other), try keyPress("\u{1b}", code: escape, in: other),
+      ] {
+        NSApp.sendEvent(key)
+      }
+      #expect(chosen == 0 && closed == 0, "a key of another window")
+
+      menu.open(.preferences)
+      NSApp.sendEvent(choose)
+      #expect(chosen == 0, "in the same turn, before the menu has gone")
+      #expect(await settles(within: 10000) { closed == 1 })
+      NSApp.sendEvent(try keyPress("\u{1b}", code: escape, in: own))
+      #expect(menu.overlay == nil && closed == 1, "Escape is the overlay's")
+    }
+
+    /// The window has an edit of a pane to undo and one to redo behind the overlay's field.
+    @Test func theFieldOfAnOverlayUndoesOnlyWhatWasTypedInIt() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let panes = try #require(desk.window.undoManager)
+      panes.groupsByEvent = false
+      func edit(_ change: Int) {
+        panes.beginUndoGrouping()
+        panes.registerUndo(withTarget: desk.model) { model in
+          model.paneButton = change
+          panes.registerUndo(withTarget: model) { $0.paneButton = -change }
+        }
+        panes.endUndoGrouping()
+      }
+      edit(1)
+      edit(2)
+      panes.undo()
+      #expect(desk.model.paneButton == 2 && panes.canUndo && panes.canRedo)
+      desk.menu.open(.needsYou)
+      #expect(await desk.until { desk.field("Search").map(desk.has) == true })
+      try desk.press("z")
+      #expect(desk.model.query == "z")
+      // The undo of a key is there once its event is over.
+      await desk.turn()
+      for _ in 0..<3 { NSApplication.replayInField(.undo, of: desk.window) }
+      #expect(await desk.until { desk.model.query.isEmpty }, "SwiftUI hears of it")
+      for _ in 0..<3 { NSApplication.replayInField(.redo, of: desk.window) }
+      #expect(desk.model.paneButton == 2 && panes.canUndo && panes.canRedo, "the panes' text")
+
+      panes.removeAllActions()
+      NSApplication.replayInField(.redo, of: desk.window)
+      #expect(await desk.until { desk.model.query == "z" }, "with none of a pane's to redo")
+      edit(3)
+      desk.menu.close(.needsYou)
+      #expect(await desk.leaves(.needsYou))
+      desk.menu.open(.preferences)
+      NSApplication.replayInField(.undo, of: desk.window)
+      #expect(desk.model.paneButton == 2, "an overlay with no field in use")
     }
 
     @Test func aStrayKeyPressesNoRowOfAPopover() throws {

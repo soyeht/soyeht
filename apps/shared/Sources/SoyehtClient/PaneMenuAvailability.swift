@@ -138,10 +138,11 @@ public final class PaneMenuAvailability {
   /// Whether what is typed, pasted or said may reach a pane: only while nothing modal is up.
   public var panesTakeKeys: Bool { keyboardOverlay == nil && !underSheet }
 
-  /// Whether Undo and Redo act: not while an overlay has the keyboard. The panes' text views keep
-  /// their history in the window's undo manager, and the overlay's own field goes on to that one when
-  /// it has nothing left to undo. A sheet's window has a history of its own.
-  public var allowsUndo: Bool { keyboardOverlay == nil }
+  /// Whether Undo and Redo go where AppKit sends them. Not while an overlay has the keyboard: the
+  /// panes' text views keep their history in the undo manager of the window it is in, so only the
+  /// overlay's own field undoes. A sheet, also one over an overlay, has a window and a history of its
+  /// own.
+  public var undoIsTheWindows: Bool { keyboardOverlay == nil || window.sheet }
 
   /// One cover of the window at a time: with an overlay up only its own command acts, and with a
   /// sheet none. The form of a new pane covers nothing, so an overlay may open over it.

@@ -47,9 +47,16 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
   window is the key one and the panes take keys. Being the first responder does not say that, because it
   stays one under a sheet. A local monitor hears every window's keys, so a pane's monitor asks
   `panesTakeKeys`.
-- **Undo and Redo** are off while an overlay has the keyboard (`allowsUndo`). The panes' text views keep
-  their history in the window's undo manager. An overlay's field has one of its own that goes on to the
-  window's when it has nothing left, and nothing public says where the first ends, so its undo is off too.
+- **Undo and Redo** go where AppKit sends them, except while an overlay has the keyboard
+  (`undoIsTheWindows`): the panes' text views keep their history in the undo manager of the window the
+  overlay is in. A text field's editor has a manager of its own that goes on to the window's, so under an
+  overlay Undo calls that one only while its own count is above zero. Redo there also needs the window to
+  have nothing to redo, because the field's manager takes the window's first: after an undone edit of a
+  pane, Redo in an overlay's field does nothing. A text of many lines shares the window's manager and could
+  have no undo in an overlay, so it belongs in a sheet, whose window has a history of its own: the draft of
+  a skill is one, as the editor of a custom agent is.
+- **The actions menu of a pane** is drawn in the window, so it closes when something comes over the panes,
+  and its monitors ask `panesTakeKeys`.
 - **One at a time.** With an overlay up only its own command acts; under a sheet none does. The menu items
   are disabled, and the same rule (`allows`) answers a command asked for in another way. A sheet the
   engine or an overlay raises comes on top. The order is sheet, overlay, new-pane form, panes.

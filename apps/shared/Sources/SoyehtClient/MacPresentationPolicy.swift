@@ -14,6 +14,7 @@ public enum MacSheetKind: String, CaseIterable, Equatable, Sendable {
   case moveSession
   case addMachine
   case harnessEditor
+  case skillDraft
   case avatarSettings
   case preferences
 }
@@ -97,7 +98,7 @@ public struct MacSheetLayoutPolicy: Equatable, Sendable {
     case .projectTrust: (420, nil)
     case .moveSession: (DesignTokens.Layout.taskSheetWidth, nil)
     case .addMachine: (460, nil)
-    case .harnessEditor: (560, nil)
+    case .harnessEditor, .skillDraft: (560, nil)
     case .avatarSettings: (560, 720)
     case .preferences:
       (Double(DesignTokens.Preferences.width), Double(DesignTokens.Preferences.height))

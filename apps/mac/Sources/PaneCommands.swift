@@ -60,26 +60,23 @@ struct PaneCommands: Commands {
   }
 }
 
-/// Undo and Redo: a view of its own, so that what it reads of the window is tracked.
+/// Undo and Redo, which under an overlay are its field's (`undoIsTheWindows`).
 private struct HistoryItems: View {
   let menu: PaneMenuAvailability
 
   var body: some View {
-    Group {
-      Button("Undo") {
-        guard menu.allowsUndo else { return }
-        NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
-      }
-      .keyboardShortcut("z", modifiers: .command)
-      Button("Redo") {
-        guard menu.allowsUndo else { return }
-        if !NSApp.redoWhereThereIsSomething(), menu.allows(.zoomPane) {
-          NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)
-        }
-      }
-      .keyboardShortcut(PaneShortcut.zoomPane.keyEquivalent, modifiers: PaneShortcut.modifiers)
+    Button("Undo") {
+      guard menu.undoIsTheWindows else { return NSApp.replayInOverlayField(.undo) }
+      NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
     }
-    .disabled(!menu.allowsUndo)
+    .keyboardShortcut("z", modifiers: .command)
+    Button("Redo") {
+      guard menu.undoIsTheWindows else { return NSApp.replayInOverlayField(.redo) }
+      if !NSApp.redoWhereThereIsSomething(), menu.allows(.zoomPane) {
+        NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)
+      }
+    }
+    .keyboardShortcut(PaneShortcut.zoomPane.keyEquivalent, modifiers: PaneShortcut.modifiers)
   }
 }
 

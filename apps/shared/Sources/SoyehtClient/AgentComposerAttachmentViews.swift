@@ -208,13 +208,6 @@ struct AgentAttachmentDropTarget: ViewModifier {
         && modifiers.intersection([.command, .shift, .option, .control]) == .command
     }
 
-    /// Whether a key of the window `source` is this composer's, in `window`: the monitor hears the
-    /// keys of every window, and those of what is over the panes.
-    @MainActor static func takesKey(of source: ObjectIdentifier, in window: NSWindow?) -> Bool {
-      guard let window, ObjectIdentifier(window) == source else { return false }
-      return window.panesTakeKeys
-    }
-
     private func install() {
       guard monitor == nil else { return }
       let window = window
@@ -226,7 +219,7 @@ struct AgentAttachmentDropTarget: ViewModifier {
           let source = event.window.map(ObjectIdentifier.init)
         else { return event }
         let consumed = MainActor.assumeIsolated {
-          Self.takesKey(of: source, in: window.window)
+          window.takesKey(of: source)
             && attachments.paste(AgentPasteboardContent(pasteboard: .general))
         }
         return consumed ? nil : event
@@ -241,6 +234,13 @@ struct AgentAttachmentDropTarget: ViewModifier {
 
   @MainActor final class WindowReference {
     weak var window: NSWindow?
+
+    /// Whether a key of the window `source` is for what this view is in. A local monitor hears the
+    /// keys of every window, and those meant for what is over the panes.
+    func takesKey(of source: ObjectIdentifier) -> Bool {
+      guard let window, ObjectIdentifier(window) == source else { return false }
+      return window.panesTakeKeys
+    }
   }
 
   /// Reports the window hosting a view, so that its key monitor ignores other windows.

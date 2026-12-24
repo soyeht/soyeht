@@ -17,6 +17,9 @@ struct NewPaneSheet: View {
   /// The person asked for the pane while it could not be made.
   @State private var refused = false
   @FocusState private var promptFocused: Bool
+  /// The prompt takes the keyboard when it first appears, and after the person asks for an agent here:
+  /// not when it is drawn again while they type in a pane beside the form.
+  @State private var asksForPrompt = true
   @Environment(PaneMenuAvailability.self) private var menu
 
   /// The form with the kind the mode switch shows.
@@ -68,7 +71,10 @@ struct NewPaneSheet: View {
                   .font(MacTheme.ui(MacTheme.TypeScale.body))
                   .foregroundStyle(MacTheme.ink)
                   .focused($promptFocused)
-                  .onAppear { promptFocused = true }
+                  .onAppear {
+                    if asksForPrompt { promptFocused = true }
+                    asksForPrompt = false
+                  }
                   // Return creates the pane, as it sends in the agent's own composer.
                   .onSubmit(create)
                   .padding(.trailing, PaneLayoutContentMetrics.newPanePromptTrailingInset)
@@ -222,7 +228,7 @@ struct NewPaneSheet: View {
     mode = mode == .agent ? .terminal : .agent
     if mode == .agent {
       showsAgentPicker = true
-      promptFocused = true
+      asksForPrompt = true
     }
   }
 

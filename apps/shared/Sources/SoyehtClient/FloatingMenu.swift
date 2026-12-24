@@ -90,7 +90,7 @@ public struct FloatingMenu: View {
 
   #if os(macOS)
     /// The arrows and Return, read while the menu is open. The popover's window is the key one, so
-    /// a local monitor sees them, and those of every other window, which are not the menu's;
+    /// a local monitor sees them, and others that are not the menu's (`WindowReference`);
     /// `onKeyPress` and `onMoveCommand` did not fire in it.
     private func startKeys() {
       let window = window
@@ -99,7 +99,7 @@ public struct FloatingMenu: View {
           let source = event.window.map(ObjectIdentifier.init)
         else { return event }
         let own = MainActor.assumeIsolated {
-          guard source == window.window.map(ObjectIdentifier.init) else { return false }
+          guard window.takesKey(of: source) else { return false }
           handle(key)
           return true
         }

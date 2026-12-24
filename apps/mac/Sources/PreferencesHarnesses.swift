@@ -328,26 +328,19 @@ private struct CustomHarnessEditor: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
-      HStack {
-        VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
-          Text(original == nil ? "Add custom agent" : "Edit custom agent")
-            .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
-          Text("Use an installed ACP-compatible command. No install command is ever run.")
-            .font(MacTheme.ui(MacTheme.TypeScale.caption))
-            .foregroundStyle(MacTheme.secondary)
-        }
-        Spacer()
-        Button("Cancel") { isPresented = false }.buttonStyle(.floatingSecondary)
-      }
-      field("Display name · required", text: $name, prompt: "My agent")
-      field("Command · required", text: $command, prompt: "agent-command")
-      field("Version · required", text: $version, prompt: "custom")
-      editor(
-        "Arguments · one per line", text: $arguments,
-        prompt: "acp\n--optional-flag")
-      editor(
-        "Environment · key=value per line", text: $environment,
-        prompt: "OPTION=value")
+      PreferenceSheetHeader(
+        title: original == nil ? "Add custom agent" : "Edit custom agent",
+        summary: "Use an installed ACP-compatible command. No install command is ever run."
+      ) { isPresented = false }
+      PreferenceSheetField(client, "Display name · required", text: $name, prompt: "My agent")
+      PreferenceSheetField(client, "Command · required", text: $command, prompt: "agent-command")
+      PreferenceSheetField(client, "Version · required", text: $version, prompt: "custom")
+      PreferenceSheetField(
+        client, "Arguments · one per line", text: $arguments,
+        prompt: "acp\n--optional-flag", lines: true)
+      PreferenceSheetField(
+        client, "Environment · key=value per line", text: $environment,
+        prompt: "OPTION=value", lines: true)
       Text(
         "The command inherits your login environment. PATH, HOME, USER and Soyeht profile variables cannot be overridden."
       )
@@ -388,33 +381,6 @@ private struct CustomHarnessEditor: View {
       && !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && !version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && parsedEnvironment != nil
-  }
-
-  private func field(_ label: String, text: Binding<String>, prompt: String) -> some View {
-    VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
-      Text(label).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
-        .foregroundStyle(MacTheme.secondary)
-      TextField(prompt, text: text).textFieldStyle(.plain).floatingField()
-        .keepsHostPathsOut(of: text, for: client)
-    }
-  }
-
-  private func editor(_ label: String, text: Binding<String>, prompt: String) -> some View {
-    VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
-      Text(label).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
-        .foregroundStyle(MacTheme.secondary)
-      TextEditor(text: text).font(MacTheme.mono(MacTheme.TypeScale.small)).scrollContentBackground(
-        .hidden
-      )
-      .overlay(alignment: .topLeading) {
-        if text.wrappedValue.isEmpty {
-          Text(prompt).font(MacTheme.mono(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.muted)
-            .padding(.horizontal, MacTheme.Space.x4).padding(.vertical, MacTheme.Space.x8)
-            .allowsHitTesting(false)
-        }
-      }
-      .floatingField(textArea: true).frame(height: 72).keepsHostPathsOut(of: text, for: client)
-    }
   }
 
   private func save() {

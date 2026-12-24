@@ -54,21 +54,26 @@ func anOverlayTakesTheKeyboardFromThePanesUntilItCloses(overlay: WindowOverlay) 
 }
 
 /// What a pane typed is in the undo manager of the window the overlay is in.
-@MainActor @Test func undoAndRedoAreOffWhileAnOverlayHasTheKeyboard() {
+@MainActor @Test func undoIsTheOverlaysWhileItHasTheKeyboard() {
   let (menu, _) = window()
-  #expect(menu.allowsUndo)
+  #expect(menu.undoIsTheWindows)
   for overlay in WindowOverlay.allCases {
     menu.open(overlay)
-    #expect(!menu.allowsUndo, "\(overlay)")
+    #expect(!menu.undoIsTheWindows, "\(overlay)")
+    // The editor of a skill or of a custom agent over Preferences: its window has its own.
+    menu.reportSheet(attached: true, by: view)
+    #expect(menu.undoIsTheWindows && !menu.panesTakeKeys, "a sheet over \(overlay)")
+    menu.reportSheet(attached: false, by: view)
+    #expect(!menu.undoIsTheWindows, "\(overlay) again")
     menu.close(overlay)
-    #expect(menu.allowsUndo, "\(overlay)")
+    #expect(menu.undoIsTheWindows, "\(overlay)")
   }
   menu.open(.newPane)
   menu.formGivesKeyboard(true)
-  #expect(menu.allowsUndo, "the person went back to a pane beside the form")
+  #expect(menu.undoIsTheWindows, "the person went back to a pane beside the form")
   menu.close(.newPane)
   menu.reportSheet(attached: true, by: view)
-  #expect(menu.allowsUndo, "a sheet's window has its own")
+  #expect(menu.undoIsTheWindows, "a sheet over the panes")
 }
 
 @MainActor @Test func withAnOverlayUpOnlyItsOwnCommandActs() {

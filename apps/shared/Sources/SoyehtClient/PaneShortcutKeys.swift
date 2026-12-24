@@ -83,6 +83,32 @@ extension PaneShortcut {
       Self.redo(in: keyWindow)
     }
 
+    /// Undo or Redo of the Edit menu while an overlay of the key window has the keyboard: only what was
+    /// typed in the overlay's field.
+    @MainActor public func replayInOverlayField(_ step: EditorHistoryDirection) {
+      Self.replayInField(step, of: keyWindow)
+    }
+
+    /// A text field's editor has an undo manager of its own that goes on to the window's, where the
+    /// panes' texts are: undo does when it has nothing left, and redo as soon as the window has
+    /// something to redo, so then there is no redo here.
+    @MainActor static func replayInField(_ step: EditorHistoryDirection, of window: NSWindow?) {
+      guard #available(macOS 14.4, *), let panes = window?.undoManager,
+        let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor,
+        let own = editor.undoManager, own !== panes
+      else { return }
+      switch step {
+      case .undo:
+        guard own.undoCount > 0 else { return }
+        own.undo()
+      case .redo:
+        guard own.redoCount > 0, panes.redoCount == 0 else { return }
+        own.redo()
+      }
+      // The undo manager does not say so itself, and SwiftUI would keep the text of before.
+      editor.didChangeText()
+    }
+
     /// A responder of the chain that has a `redo:` of its own (the code editor, which keeps the
     /// engine's history and no undo manager) takes it; otherwise the undo manager of what has the
     /// keyboard does, when it has something to redo.

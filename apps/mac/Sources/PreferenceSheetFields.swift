@@ -1,0 +1,68 @@
+import SoyehtClient
+import SwiftUI
+
+/// The top of a sheet of Preferences: what it is for, and Cancel.
+struct PreferenceSheetHeader: View {
+  let title: String
+  let summary: String
+  let cancel: () -> Void
+
+  var body: some View {
+    HStack {
+      VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
+        Text(title).font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
+        Text(summary).font(MacTheme.ui(MacTheme.TypeScale.caption))
+          .foregroundStyle(MacTheme.secondary)
+      }
+      Spacer()
+      Button("Cancel", action: cancel).buttonStyle(.floatingSecondary)
+    }
+  }
+}
+
+/// A text under its label in a sheet of Preferences: one line, or a small editor of `lines`.
+struct PreferenceSheetField: View {
+  private let client: EngineClient
+  private let label: String
+  @Binding private var text: String
+  private let prompt: String
+  private let lines: Bool
+
+  init(
+    _ client: EngineClient, _ label: String, text: Binding<String>, prompt: String,
+    lines: Bool = false
+  ) {
+    self.client = client
+    self.label = label
+    _text = text
+    self.prompt = prompt
+    self.lines = lines
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
+      Text(label).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
+        .foregroundStyle(MacTheme.secondary)
+      if lines {
+        editor.keepsHostPathsOut(of: $text, for: client)
+      } else {
+        TextField(prompt, text: $text).textFieldStyle(.plain).floatingField()
+          .keepsHostPathsOut(of: $text, for: client)
+      }
+    }
+  }
+
+  private var editor: some View {
+    TextEditor(text: $text).font(MacTheme.mono(MacTheme.TypeScale.small))
+      .scrollContentBackground(.hidden)
+      .overlay(alignment: .topLeading) {
+        if text.isEmpty {
+          Text(prompt).font(MacTheme.mono(MacTheme.TypeScale.small))
+            .foregroundStyle(MacTheme.muted)
+            .padding(.horizontal, MacTheme.Space.x4).padding(.vertical, MacTheme.Space.x8)
+            .allowsHitTesting(false)
+        }
+      }
+      .floatingField(textArea: true).frame(height: 72)
+  }
+}
