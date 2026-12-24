@@ -143,6 +143,8 @@ extension EngineClient: TerminalStreamControl {
     connectionRevision &+= 1
     (connected, remote.dialling) = (true, false)
     connectionText = ActiveProfile.values.connectedText
+    if problemIsLostConnection { problem = nil }
+    resumeEditorWrites()
     resumeRenderedViews()
     paneSizes.resume()
     if selectedPaneId == nil { selectedPaneId = panes.first?.paneId }
@@ -330,7 +332,7 @@ extension EngineClient: TerminalStreamControl {
             paneId: pane,
             cols: UInt32(min(cols, 1000)), rows: UInt32(min(rows, 1000)),
             idempotencyKey: UUID().uuidString))
-      } catch is CancellationError {} catch { problem = error.localizedDescription }
+      } catch is CancellationError {} catch { tell(error) }
       if resizeGenerations[pane] == generation {
         resizeTasks.removeValue(forKey: pane)
         resizeGenerations.removeValue(forKey: pane)

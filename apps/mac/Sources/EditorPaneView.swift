@@ -40,8 +40,9 @@ struct EditorPaneView: View {
   var body: some View {
     VStack(spacing: PaneLayoutContentMetrics.paneStackSpacing) {
       EditorPaneHeader(
-        file: view?.file, branch: branch, projectPanelShown: showsProjectPanel,
-        toggleProjectPanel: toggleProjectPanel, showHistory: { showHistory = true },
+        file: view?.file, branch: branch,
+        projectPanelShown: showsProjectPanel, toggleProjectPanel: toggleProjectPanel,
+        showHistory: { showHistory = true },
         showConflict: { showConflict = true }, showDiff: { showDiff = true },
         diffReady: currentDiff != nil, diffProblem: view?.diffProblem,
         state: FileState(view), headerDrag: headerDrag)
@@ -51,6 +52,15 @@ struct EditorPaneView: View {
           case .compareVersions: showConflict = true
           case .saveAgain: client.saveEditorFileAgain(view.file.fileId)
           }
+        }
+        if let refusal = view.refusal, let text = client.editorPauseText(view) {
+          EditorBanner(
+            text: text,
+            actionTitle: refusal.offersDiscard ? ClientPolicy.editorEditsDiscard : "",
+            actionHelp: "\(ClientPolicy.editorEditsDiscard) (⇧⌘⌫)",
+            retry: refusal.offersRetry
+              ? { client.retryRefusedEditorEdits(view.file.fileId) } : nil,
+            action: { client.askToDiscardRefusedEdits(in: view.file.fileId) })
         }
         EditorPaneBody(
           client: client, view: view, showsProjectPanel: showsProjectPanel,
@@ -69,6 +79,7 @@ struct EditorPaneView: View {
     .paneShell()
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .accessibilityIdentifier("editor-pane")
+    .editorDiscardSheet(client: client, view: view)
     .sheet(isPresented: $showHistory) {
       if let file = view?.file { EditorHistorySheet(client: client, file: file) }
     }
@@ -278,7 +289,9 @@ private struct EditorPaneBody: View {
             client: client, view: view, selectedPosition: selectedPosition)
         }
         EditorStatusBar(
-          view: view, selectedPosition: selectedPosition, lsp: languageStatus, diff: diff,
+          view: view,
+          connectionNotice: client.editorConnectionNotice(view, caret: selectedPosition),
+          selectedPosition: selectedPosition, lsp: languageStatus, diff: diff,
           vimEnabled: vimEnabled, vimMode: vimMode, vimCommandLine: vimCommandLine,
           onReviewTrust: client.projectTrust.isRestricted(view.file.workspaceId)
             ? { client.projectTrust.requestReview(view.file.workspaceId) } : nil)
@@ -319,7 +332,8 @@ private struct EditorCodeViewport: View {
           vimEnabled: vimEnabled, vimMode: $vimMode, vimCommandLine: $vimCommandLine,
           onDefinition: definition, onReferences: findReferences, find: find,
           softWrap: inputPreferences.softWrap,
-          onToggleSoftWrap: { inputPreferences.setSoftWrap(!inputPreferences.softWrap) }
+          onToggleSoftWrap: { inputPreferences.setSoftWrap(!inputPreferences.softWrap) },
+          onDiscardRefusedEdits: { client.askToDiscardRefusedEdits(in: view.file.fileId) }
         )
         .background(MacTheme.face)
         if view.file.language == .markdown, let viewport = view.viewport,

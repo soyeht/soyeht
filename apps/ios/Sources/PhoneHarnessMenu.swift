@@ -9,10 +9,11 @@ struct PhoneHarnessMenu: View {
   let client: EngineClient
   let paneId: String
   @State private var target: HarnessInfo?
-  @State private var requested: String?
-  @State private var failure: String?
+  /// The request on its way, and why the engine did not take the last one.
+  @State private var submission = HarnessSwitchSubmission()
   /// The account switch the person chose, asked about with the note a menu would cut short.
   @State private var accountSwitch: AgentAccountItem?
+  @State private var asked: AgentAccountItem?
 
   private var current: String? { client.panes.first { $0.paneId == paneId }?.agent?.harness }
   private var switchState: AgentHarnessSwitchView? { client.agentPanes[paneId]?.harnessSwitch }
@@ -27,7 +28,7 @@ struct PhoneHarnessMenu: View {
       .menuStyle(.button)
       .buttonStyle(.plain)
       .menuIndicator(.hidden)
-      .disabled(!client.canSwitchAgentHarness(paneId) || requested != nil)
+      .disabled(!client.canSwitchAgentHarness(paneId) || submission.requested != nil)
       .accessibilityLabel(HarnessSwitchControl.accessibilityLabel)
       .accessibilityValue(control(current: current).title)
       .accessibilityHint(HarnessSwitchControl.accessibilityHint)
@@ -58,13 +59,15 @@ struct PhoneHarnessMenu: View {
       } message: { _ in
         Text(AgentAccountActions.explanation)
       }
+      .asksBeforeSigningOut($asked, client: client, paneId: paneId)
       .alert(
         "Could not switch agent",
-        isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
+        isPresented: Binding(
+          get: { submission.refusal != nil }, set: { if !$0 { submission.clearRefusal() } })
       ) {
-        Button("OK") { failure = nil }
+        Button(ClientPolicy.ok) { submission.clearRefusal() }
       } message: {
-        Text(failure ?? "")
+        Text(submission.refusal ?? "")
       }
     }
   }
@@ -116,7 +119,7 @@ struct PhoneHarnessMenu: View {
     Section(AgentAccountActions.sectionTitle) {
       ForEach(actions.items) { item in
         Button(role: item.isDestructive ? .destructive : nil) {
-          if item.isDestructive { client.run(item, paneId: paneId) } else { accountSwitch = item }
+          if item.question != nil { asked = item } else { accountSwitch = item }
         } label: {
           Label(item.title, systemImage: item.systemImage)
         }
@@ -146,18 +149,16 @@ struct PhoneHarnessMenu: View {
   /// The running harness, or the one the pane is switching to.
   private func control(current: String) -> HarnessSwitchControl {
     HarnessSwitchModel.control(
-      current: current, switchState: switchState, requested: requested,
+      current: current, switchState: switchState, requested: submission.requested,
       harnesses: client.harnesses, paneName: client.panes.first { $0.paneId == paneId }?.name)
   }
 
   private func switchHarness(to item: HarnessInfo) {
-    guard requested == nil else { return }
-    requested = item.id
     target = nil
     Task {
-      let outcome = await client.requestAgentHarnessSwitch(paneId, to: item)
-      requested = nil
-      if case .failed(let message) = outcome { failure = message }
+      await submission.submit(item) {
+        await client.requestAgentHarnessSwitch(paneId, to: item)
+      }
     }
   }
 }
