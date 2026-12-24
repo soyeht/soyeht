@@ -70,9 +70,7 @@ fn a_replay_keeps_a_cancelled_call_cancelled_by_its_id() {
 /// A replayed call that failed, its message filled to the limit through the field `fill` writes.
 fn full_call(fill: impl Fn(&mut ToolCall, String)) -> TranscriptMessage {
     let mut full = call(2, "b", "stopped", "failed");
-    let tool = full.tool.as_mut().unwrap();
-    tool.content = Some(json!([]));
-    fill(tool, String::new());
+    fill(full.tool.as_mut().unwrap(), String::new());
     let room = limits::TRANSCRIPT_MESSAGE_BYTES - serde_json::to_string(&full).unwrap().len();
     fill(full.tool.as_mut().unwrap(), "x".repeat(room));
     assert_eq!(
@@ -91,6 +89,7 @@ fn replayed_full(full: TranscriptMessage) -> ToolCall {
 #[test]
 fn a_full_message_gives_up_its_output_to_stay_cancelled_and_keeps_its_content() {
     let tool = replayed_full(full_call(|tool, text| {
+        tool.content = Some(json!([]));
         tool.raw_output = Some(Value::String(text));
     }));
     assert_eq!(tool.status, ToolStatus::Cancelled);
