@@ -358,11 +358,14 @@ extension EngineClient {
 
   @discardableResult
   public func substituteEditorFile(
-    fileId: String, baseRevision: String, pattern: String, replacement: String,
-    everyMatch: Bool
+    fileId: String, pattern: String, replacement: String, everyMatch: Bool
   ) async throws -> FileWriteResult? {
     guard !pattern.isEmpty else {
       throw ClientFailure.editorCommand("The substitution pattern cannot be empty.")
+    }
+    try await reloadEditorFile(fileId)
+    guard let baseRevision = editorFiles[fileId]?.file.revision else {
+      throw ClientFailure.invalidSnapshot
     }
     var fromLine: UInt32 = 0
     var edits: [TextEdit] = []
@@ -532,7 +535,13 @@ extension EngineClient {
     replacement: String? = nil, caseSensitive: Bool = false,
     limit: UInt32 = UInt32(ProtocolLimits.editorSearchResults)
   ) async throws -> FileSearchResult {
-    try await mutation(
+    // A replacement writes the files themselves.
+    if replacement != nil {
+      for file in filesWithUnsentEdits where file.workspaceId == workspaceId {
+        try await settleEditorWritesFully(file.fileId)
+      }
+    }
+    return try await mutation(
       .fileSearch,
       FileSearchParams(
         workspaceId: workspaceId, scope: scope, query: query, replacement: replacement,
