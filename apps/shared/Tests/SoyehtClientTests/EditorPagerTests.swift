@@ -39,11 +39,11 @@
     func letRun() async { for _ in 0..<200 { await Task.yield() } }
   }
 
-  /// A view that was scrolled to line 1,600, and the read of the page it needs, held.
+  /// A view that was scrolled near the end of its page, and the read of the page it needs, held.
   @MainActor private func pageOnItsWay() async throws -> (PagedView, HeldRead) {
     let (view, read) = (try PagedView(), HeldRead())
     view.engine.beforeRead = { _ in try await read.hold() }
-    view.scroll(to: 1_600)
+    view.scroll(to: 1_900)
     try await until { read.isAsked }
     return (view, read)
   }
@@ -52,13 +52,13 @@
     let view = try PagedView()
     let read = HeldRead()
     view.engine.beforeRead = { _ in try await read.hold() }
-    for line in stride(from: UInt32(1_600), to: 1_700, by: 10) { view.scroll(to: line) }
+    for line in stride(from: UInt32(1_900), to: 1_980, by: 10) { view.scroll(to: line) }
     try await until { read.isAsked }
     #expect(view.engine.reads == 1)
     read.resume()
     try await until { view.pager.asking == nil }
     view.draw()
-    #expect(view.page == [1_100, 3_100])
+    #expect(view.page == [1_400, 3_400])
     await view.letRun()
     #expect(view.engine.reads == 1)
   }
@@ -84,7 +84,7 @@
   @MainActor @Test func aPageThatFailedIsNotAskedForAgainInTheSamePlace() async throws {
     let view = try PagedView()
     view.engine.beforeRead = { _ in throw ClientFailure.remote("internal_error", "no") }
-    view.scroll(to: 1_600)
+    view.scroll(to: 1_900)
     try await until { view.pager.asking == nil }
     #expect(view.engine.client.problem != nil)
     for _ in 0..<5 {
@@ -94,10 +94,10 @@
     #expect(view.engine.reads == 1)
 
     view.engine.beforeRead = nil
-    view.scroll(to: 1_601)
+    view.scroll(to: 1_901)
     try await until { view.pager.asking == nil }
     view.draw()
-    #expect(view.page == [1_101, 3_101])
+    #expect(view.page == [1_401, 3_401])
   }
 
   @MainActor @Test func theEndOfAReadForAnotherFileChangesNothing() async throws {
@@ -108,7 +108,7 @@
     view.pager.needsPage()
     read.resume()
     await view.letRun()
-    #expect(asked == [1_100])
-    #expect(view.pager.asking == 1_100)
+    #expect(asked == [1_400])
+    #expect(view.pager.asking == 1_400)
   }
 #endif
