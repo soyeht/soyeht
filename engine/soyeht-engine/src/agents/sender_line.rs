@@ -121,11 +121,11 @@ pub(super) fn message(core: &mut Core, connection: &str, params: &Value) -> Resu
         .get(connection)
         .and_then(|client| Some((client.terminal_instance.clone()?, client.process)));
     let Some((terminal, process)) = bound else {
-        return send(core, connection, params);
+        return core.send_agent_message(connection, params);
     };
     let (pid, started) = match process {
         PeerProcess::Known { pid, started } => (pid, started),
-        PeerProcess::Unnamed => return send(core, connection, params),
+        PeerProcess::Unnamed => return core.send_agent_message(connection, params),
         PeerProcess::Unknown => return Err(refusal(&Line::Hidden)),
     };
     let pane_process = core
@@ -154,14 +154,9 @@ pub(super) fn message(core: &mut Core, connection: &str, params: &Value) -> Resu
             {
                 return Ok(Outcome::Reply(result));
             }
-            send(core, &connection, &params)
+            core.send_agent_message(&connection, &params)
         },
     )))
-}
-
-fn send(core: &mut Core, connection: &str, params: &Value) -> Result<Outcome> {
-    core.agent_peer_method(connection, method::AGENT_MESSAGE, params)
-        .map(Outcome::Reply)
 }
 
 /// Why the message was not sent, and what the sender can do.

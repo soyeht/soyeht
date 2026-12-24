@@ -1,23 +1,25 @@
+pub(super) mod file_work;
+
 use super::{Changes, filesystem};
 use crate::{
     core::Core,
+    editor::agent_review::{AgentWrite, PreparedAgentWrite},
     errors::{self, Result},
     ports::StorePort,
 };
+use file_work::{FileEffect, Work};
 use serde_json::{Value, json};
 use soyeht_acp::{Message, RpcError};
 use soyeht_protocol::{ErrorKind, error_code};
 use soyeht_store::agents::{self, NativeRequest};
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 use uuid::Uuid;
 
-type NativeWriteResult = std::result::Result<
-    (
-        Value,
-        Option<crate::editor::agent_review::PreparedAgentWrite>,
-    ),
-    RpcError,
->;
+/// What a file request is to do, or why it is refused.
+type Decided = std::result::Result<Work, RpcError>;
+
+/// The key of the work on the files of one agent that no editor has open.
+const FILES_PREFIX: &str = "agent.files:";
 
 pub fn finish(
     request: &NativeRequest,
@@ -66,109 +68,93 @@ pub fn failure(message: impl Into<String>) -> RpcError {
     }
 }
 
+/// The lines a read asked for, from its first one, counted from 1.
+fn decide_read(root: &Path, path: &Path, params: &Value) -> Decided {
+    let positive = |name: &str, otherwise: usize, refusal: &str| {
+        params.get(name).map_or(Ok(otherwise), |value| {
+            value
+                .as_u64()
+                .filter(|n| *n > 0)
+                .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
+                .ok_or_else(|| failure(refusal))
+        })
+    };
+    Ok(Work::Read {
+        root: root.to_owned(),
+        path: path.to_owned(),
+        from: positive("line", 1, "Line must be a positive integer")? - 1,
+        lines: positive("limit", usize::MAX, "Line limit must be a positive integer")?,
+    })
+}
+
 impl Core {
+    /// Starts what the agent of `pane` asked of its files. Each request is decided here, on a copy
+    /// of its inputs, and its disk work runs off the lock. One piece of work of an agent runs at a
+    /// time, so its requests take effect in the order it made them: reads that follow each other go
+    /// together, a write goes alone.
     pub fn run_native_files(&mut self, pane: &str) -> Result<()> {
+        if self.agents.require(pane)?.files_under_way {
+            return Ok(());
+        }
         let requests = self
             .store
             .agent_open_requests(pane)
             .map_err(errors::storage)?;
+        let mut reads = Vec::new();
         for request in requests
             .into_iter()
             .filter(|r| r.method.starts_with("fs/"))
             .take(4)
         {
-            let state = self.agent_state(pane)?;
-            let saved = self.pane(pane)?.stored.clone();
-            let root = Path::new(&saved.pane.cwd);
-            let mut editor_write = None;
-            let result = if request.generation != saved.pane.generation
-                || !state.owns_session(request.params["sessionId"].as_str())
-            {
-                Err(failure("Native effect belongs to another session"))
-            } else if let Some(path) = request.params["path"].as_str() {
-                let path = Path::new(path);
-                match request.method.as_str() {
-                    "fs/read_text_file" => filesystem::read(root, path)
-                        .map_err(|error| failure(error.to_string()))
-                        .and_then(|text| {
-                            let start = request
-                                .params
-                                .get("line")
-                                .map(|value| {
-                                    value
-                                        .as_u64()
-                                        .filter(|n| *n > 0)
-                                        .ok_or_else(|| failure("Line must be a positive integer"))
-                                })
-                                .transpose()?
-                                .unwrap_or(1)
-                                - 1;
-                            let limit = request
-                                .params
-                                .get("limit")
-                                .map(|value| {
-                                    value.as_u64().filter(|n| *n > 0).ok_or_else(|| {
-                                        failure("Line limit must be a positive integer")
-                                    })
-                                })
-                                .transpose()?
-                                .unwrap_or(u64::MAX);
-                            let content: String = text
-                                .split_inclusive('\n')
-                                .skip(usize::try_from(start).unwrap_or(usize::MAX))
-                                .take(usize::try_from(limit).unwrap_or(usize::MAX))
-                                .collect();
-                            Ok(json!({"content":content}))
-                        }),
-                    "fs/write_text_file" => {
-                        match self.native_file_write(pane, root, path, &request) {
-                            Ok((value, write)) => {
-                                editor_write = write;
-                                Ok(value)
-                            }
-                            Err(error) => Err(error),
-                        }
+            match self.decide_file_request(pane, &request)? {
+                Err(error) => self.answer_file_request(&request, Err(error), None)?,
+                Ok(work) => {
+                    let effect = FileEffect { request, work };
+                    if effect.is_read() {
+                        reads.push(effect);
+                    } else if reads.is_empty() {
+                        return self.start_file_write(pane, effect);
+                    } else {
+                        break;
                     }
-                    _ => Err(RpcError {
-                        code: -32601,
-                        message: "Unknown filesystem method".into(),
-                        data: None,
-                    }),
                 }
-            } else {
-                Err(failure("Absolute file path is required"))
-            };
-            let result = if (Message::Response {
-                id: request.native_id.clone(),
-                result: result.clone(),
-            })
-            .encode()
-            .is_err()
-            {
-                Err(failure("File result exceeds the native message limit"))
-            } else {
-                result
-            };
-            let mut changes = Changes::default();
-            if result.is_ok()
-                && let Some(write) = editor_write
-            {
-                changes.editor_agent_write = Some(write.change);
-                changes.events.extend(write.events);
             }
-            finish(&request, result, &mut changes);
-            self.commit_agent(saved, state, changes, None, json!({}))?;
         }
-        Ok(())
+        if reads.is_empty() {
+            return Ok(());
+        }
+        self.start_file_work(pane, format!("{FILES_PREFIX}{pane}"), reads)
     }
 
-    fn native_file_write(
-        &mut self,
+    fn decide_file_request(&self, pane: &str, request: &NativeRequest) -> Result<Decided> {
+        let saved = &self.pane(pane)?.stored.pane;
+        let session = request.params["sessionId"].as_str();
+        if request.generation != saved.generation || !self.agent_state(pane)?.owns_session(session)
+        {
+            return Ok(Err(failure("Native effect belongs to another session")));
+        }
+        let Some(path) = request.params["path"].as_str() else {
+            return Ok(Err(failure("Absolute file path is required")));
+        };
+        let (root, path) = (Path::new(&saved.cwd), Path::new(path));
+        Ok(match request.method.as_str() {
+            "fs/read_text_file" => decide_read(root, path, &request.params),
+            file_work::WRITE => self.decide_file_write(pane, root, path, request),
+            _ => Err(RpcError {
+                code: -32601,
+                message: "Unknown filesystem method".into(),
+                data: None,
+            }),
+        })
+    }
+
+    fn decide_file_write(
+        &self,
         pane: &str,
         root: &Path,
         path: &Path,
         request: &NativeRequest,
-    ) -> NativeWriteResult {
+    ) -> Decided {
         let content = request.params["content"]
             .as_str()
             .ok_or_else(|| failure("Text content is required"))?;
@@ -181,28 +167,129 @@ impl Core {
                 "A repository's .git folder is not written by an agent",
             ));
         }
-        let recovering = request.public.get("started").is_some();
-        let tracked = self
-            .prepare_agent_write(pane, path, content, recovering)
+        let edit = self
+            .prepare_agent_write(pane, path, content)
             .map_err(|error| failure(error.to_string()))?;
-        if recovering {
-            if !filesystem::read(root, path).is_ok_and(|actual| actual == content) {
-                return Err(failure(
-                    "Interrupted file write could not be reconciled; inspect the file before retrying",
-                ));
-            }
-        } else {
-            self.start_native_file_effect(request)
-                .map_err(|error| failure(error.to_string()))?;
-            if let Some(write) = &tracked {
-                self.write_prepared_agent_file(&write.change, &write.current_disk, content)
-                    .map_err(|error| failure(error.to_string()))?;
-            } else {
-                filesystem::write_with_key(root, path, content, &request.request_id)
-                    .map_err(|error| write_failure(&error))?;
+        Ok(edit.map_or_else(
+            || Work::Write {
+                root: root.to_owned(),
+                path: path.to_owned(),
+                content: content.to_owned(),
+            },
+            Work::Edit,
+        ))
+    }
+
+    /// Records that the write begins, for an engine that stops before its answer, and starts it.
+    fn start_file_write(&mut self, pane: &str, effect: FileEffect) -> Result<()> {
+        // The write of a file the editor has open is the job of that file, like the editor's own
+        // save and check of it, and waits for one that runs.
+        let key = effect
+            .edit()
+            .map_or_else(|| format!("{FILES_PREFIX}{pane}"), AgentWrite::job_key);
+        if !self.background.accepts(&key) {
+            return Ok(());
+        }
+        if !file_work::write_began(&effect.request)
+            && let Err(error) = self.start_native_file_effect(&effect.request)
+        {
+            let refused = Err(failure(error.to_string()));
+            return self.answer_file_request(&effect.request, refused, None);
+        }
+        self.start_file_work(pane, key, vec![effect])
+    }
+
+    fn start_file_work(&mut self, pane: &str, key: String, effects: Vec<FileEffect>) -> Result<()> {
+        if !self.background.accepts(&key) {
+            return Ok(());
+        }
+        self.mark_files_under_way(pane, true);
+        self.background.run_alone(&key);
+        let (hooks, owner) = (Arc::clone(&self.hooks), pane.to_owned());
+        let started = self.spawn_prompt_background(
+            key,
+            move || {
+                let run = |effect: FileEffect| {
+                    hooks.before_disk_work(&effect.request.method);
+                    let result = effect.run();
+                    (effect, result)
+                };
+                Ok(effects.into_iter().map(run).collect::<Vec<_>>())
+            },
+            move |core, done| {
+                core.mark_files_under_way(&owner, false);
+                for (effect, result) in done? {
+                    core.finish_file_effect(&effect, result)?;
+                }
+                Ok(())
+            },
+            |_| true,
+        );
+        if started.is_err() {
+            self.mark_files_under_way(pane, false);
+        }
+        started
+    }
+
+    fn mark_files_under_way(&mut self, pane: &str, under_way: bool) {
+        if let Some(agent) = self.agents.get_mut(pane) {
+            agent.files_under_way = under_way;
+        }
+    }
+
+    /// Records what a write left on the disk and answers the request. The agent may be gone by now,
+    /// or its request decided without it: the editor still learns who wrote its file.
+    fn finish_file_effect(
+        &mut self,
+        effect: &FileEffect,
+        mut result: std::result::Result<Value, RpcError>,
+    ) -> Result<()> {
+        let mut written = None;
+        if result.is_ok()
+            && let Some(write) = effect.edit()
+        {
+            match self.agent_write_change(write) {
+                Ok(change) => written = change,
+                Err(error) => result = Err(failure(error.to_string())),
             }
         }
-        Ok((json!({}), tracked))
+        if self.awaits_file_answer(&effect.request)? {
+            return self.answer_file_request(&effect.request, result, written);
+        }
+        written.map_or(Ok(()), |write| self.save_agent_write(write))
+    }
+
+    fn awaits_file_answer(&self, request: &NativeRequest) -> Result<bool> {
+        let live = self.agents.has(&request.pane_id)
+            && self.panes.get(&request.pane_id).is_some_and(|pane| {
+                !pane.stored.closed && pane.stored.pane.generation == request.generation
+            });
+        if !live {
+            return Ok(false);
+        }
+        let stored = self
+            .store
+            .agent_request(&request.request_id)
+            .map_err(errors::storage)?;
+        Ok(stored.is_some_and(|stored| stored.result.is_none()))
+    }
+
+    fn answer_file_request(
+        &mut self,
+        request: &NativeRequest,
+        result: std::result::Result<Value, RpcError>,
+        written: Option<PreparedAgentWrite>,
+    ) -> Result<()> {
+        let state = self.agent_state(&request.pane_id)?;
+        let saved = self.pane(&request.pane_id)?.stored.clone();
+        let mut changes = Changes::default();
+        if let Some(write) = written {
+            changes.editor_agent_write = Some(write.change);
+            changes.events.extend(write.events);
+        }
+        finish(request, result, &mut changes);
+        self.commit_agent(saved, state, changes, None, json!({}))?;
+        Ok(())
     }
 
     fn start_native_file_effect(&mut self, request: &NativeRequest) -> Result<()> {

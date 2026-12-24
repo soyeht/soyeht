@@ -684,11 +684,13 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("soyeht-offload-timeout-{}", uuid::Uuid::new_v4()));
         let core = Arc::new(std::sync::Mutex::new(Core::open(&directory).unwrap()));
+        // The work goes on until the request has been answered.
+        let (release, gate) = std::sync::mpsc::channel::<()>();
         let offload = crate::offload::Offload::new(
             "bounded work timed out",
             Duration::from_millis(5),
-            || {
-                std::thread::sleep(Duration::from_millis(50));
+            move || {
+                gate.recv_timeout(Duration::from_secs(30)).ok();
                 Ok(())
             },
             |_, result| result.map(|()| Outcome::Queued),
@@ -698,6 +700,7 @@ mod tests {
             result,
             Err(Error::Internal(message)) if message == "bounded work timed out"
         ));
+        release.send(()).unwrap();
         drop(core);
         std::fs::remove_dir_all(directory).unwrap();
     }

@@ -4,10 +4,12 @@ use super::*;
 use crate::{
     hooks::Hooks,
     outbox,
+    terminal_foreground::tests::{Programs, program},
     test_panes::{insert_agent_pane, insert_terminal_pane, insert_workspace},
 };
 use serde_json::json;
 use soyeht_protocol::ErrorKind;
+use soyeht_store::terminal_messages;
 use std::{collections::BTreeMap, sync::Mutex};
 
 const SERVER: &str = "/home/x/.codex/packages/app-server-daemon/releases/0.179.0-x/bin/codex app-server --listen unix:// --managed-daemon";
@@ -212,7 +214,7 @@ struct Rig {
     core: Core,
     terminal: String,
     _outboxes: Vec<outbox::Receiver>,
-    _folder: crate::test_paths::Folder,
+    folder: crate::test_paths::Folder,
 }
 
 impl Rig {
@@ -230,7 +232,7 @@ impl Rig {
             core,
             terminal,
             _outboxes: vec![],
-            _folder: folder,
+            folder,
         }
     }
 
@@ -329,4 +331,35 @@ fn what_changed_while_the_parents_were_read_counts() {
     let error = late.run_inline(&mut rig.core).err().unwrap();
     assert_eq!(errors::kind(&error), ErrorKind::Unauthorized);
     assert_eq!(rig.queued(), 1);
+}
+
+/// Such a message waits twice: for the parents of its sender, then for what the terminals run.
+#[test]
+fn a_message_for_a_terminal_is_stored_once_its_sender_was_checked() {
+    for (line, stored) in [
+        (vec![(SENDER, "soyeht message"), (90, SERVER)], 0),
+        (vec![(SENDER, "soyeht message"), (PANE_SHELL, "zsh")], 1),
+    ] {
+        let mut rig = Rig::new(&line);
+        let programs = Programs::default();
+        rig.core.link_supervisor(programs.supervisor());
+        let builder = insert_terminal_pane(&mut rig.core, &rig.folder, "Builder", false);
+        let harness = program(12, "/nowhere/bin/opencode", &["opencode"]);
+        programs.set("Builder-instance", vec![harness]);
+        let connection = rig.connect(known());
+        let mut request = Rig::request("one");
+        request["params"]["targetPaneId"] = json!(builder);
+        let answer = rig.core.dispatch_inline(&connection, request);
+        match answer {
+            Ok(_) => assert_eq!(stored, 1),
+            Err(error) => {
+                assert_eq!(errors::kind(&error), ErrorKind::SenderUnidentified);
+                assert_eq!(stored, 0);
+            }
+        }
+        // The terminals are not even asked for a sender that is refused.
+        assert_eq!(programs.asked(), stored);
+        let open = terminal_messages::open_of(&rig.core.store, &builder, &rig.terminal, 0);
+        assert_eq!(open.unwrap().total, stored);
+    }
 }
