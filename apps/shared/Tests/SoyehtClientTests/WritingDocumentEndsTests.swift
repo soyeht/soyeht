@@ -131,19 +131,14 @@
   /// A document past its limits is a long one, so which lines are loaded is said as well.
   @MainActor @Test func theLineUnderAPageSaysItsLinesAndThatTheLimitWasPassed() throws {
     let view = try #require(try longPane(.screenplay).engine.view)
-    let open = document(view.file)
-    var writing = WritingDocumentView(
-      document: open,
-      structure: WritingStructureResult(
-        document: open, slides: [], scenes: [], elements: [], variants: [], beats: [],
-        wordCount: 2, truncated: false))
+    var writing = opened(view.file)
     #expect(
       WritingDisplayText.footnote(view.viewport, of: writing) == "Lines 1 to 2,000 of 3,000")
     writing.isPastLimits = true
     #expect(
       WritingDisplayText.footnote(view.viewport, of: writing)
         == "Lines 1 to 2,000 of 3,000. "
-        + WritingDisplayText.pastLimits(open.kind, isOpen: true))
+        + WritingDisplayText.pastLimits(.screenplay, isOpen: true))
   }
 
   @MainActor @Test func copyingAllOfThePageSaysWhichLinesItWas() throws {
@@ -236,6 +231,16 @@
       fileId: "file-1", range: TextRange(start: place, end: place), kind: .bold)
     #expect(engine.view?.viewport?.toLine == 2_500)
     #expect(engine.view?.viewport?.fromLine == 500)
+  }
+
+  /// A screenplay whose structure was read.
+  private func opened(_ file: FileDocument) -> WritingDocumentView {
+    let open = document(file)
+    return WritingDocumentView(
+      document: open,
+      structure: WritingStructureResult(
+        document: open, slides: [], scenes: [], elements: [], variants: [], beats: [],
+        wordCount: 2, truncated: false))
   }
 
   private func document(_ file: FileDocument) -> WritingDocument {
