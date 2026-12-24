@@ -118,21 +118,28 @@ pub(crate) fn removal(window: &Workbench, id: &MachineId) -> RemovalRule {
 /// The second press the removal of `id` waits for. It answers the question the first press showed:
 /// when the machine comes back or goes away in between, the person is asked, or refused, afresh.
 pub(crate) fn removal_key(id: &MachineId, rule: RemovalRule) -> String {
-    format!("{} {rule:?}", id.as_str())
+    format!("{} {}", id.as_str(), rule.name())
 }
 
 /// "Remove this machine", which asks for a second press: forgets a machine reached by `ssh`, and what
 /// the window kept for it goes. The machine in view, when it is the one forgotten, first gives the
 /// view back to this computer. A move to it is ended first, as when its engine changes. While an
 /// open move starts on it, [`RemovalRule`] says what the first press shows under the button: why it
-/// is not forgotten, or what is left open once it is.
-pub(crate) fn remove(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
+/// is not forgotten, or what is left open once it is. `clicks` is the click's place in a double
+/// click, by the system's own interval: only the first of one confirms, because the second was made
+/// before the question could be read.
+pub(crate) fn remove(
+    window: &mut Workbench,
+    id: &MachineId,
+    clicks: usize,
+    cx: &mut Context<Workbench>,
+) {
     if window.machines.set.target(id).is_none() {
         return;
     }
     let rule = removal(window, id);
     let key = removal_key(id, rule);
-    if rule == RemovalRule::Refuse && window.menus.is_armed(&key) {
+    if (rule == RemovalRule::Refuse || clicks > 1) && window.menus.is_armed(&key) {
         return;
     }
     if !window.menus.confirm(&key) {
@@ -167,7 +174,10 @@ mod tests {
         open_menu::Menu,
         workbench::{Workbench, machines::testing},
     };
-    use gpui::{Context, Entity, TestAppContext};
+    use gpui::{
+        Context, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+        VisualTestContext,
+    };
     use serde_json::json;
     use soyeht_client::{
         Event, Snapshot,
@@ -238,11 +248,11 @@ mod tests {
             workbench.update(cx, |this, cx| {
                 this.state.report("test", "said by the machine in view");
                 let id = this.machines.rows(None)[1].id.clone();
-                remove(this, &MachineId::local(), cx);
-                remove(this, &id, cx);
+                remove(this, &MachineId::local(), 1, cx);
+                remove(this, &id, 1, cx);
                 assert!(this.machines.has_remote(), "the first press only asks");
                 assert!(this.menus.is_armed(&removal_key(&id, RemovalRule::Ask)));
-                remove(this, &id, cx);
+                remove(this, &id, 1, cx);
                 assert!(this.machines.in_view_is_local() && !this.machines.has_remote());
                 assert!(this.machines.parked_state(&id).is_none());
                 // The replica in view is another one only when the view changed.
@@ -291,21 +301,21 @@ mod tests {
         workbench.update(cx, |this, cx| {
             let armed = |this: &Workbench, rule| this.menus.is_armed(&removal_key(&id, rule));
             for _ in 0..3 {
-                remove(this, &id, cx);
+                remove(this, &id, 1, cx);
                 assert!(armed(this, RemovalRule::Refuse), "the list says why");
             }
             // It goes away: what was refused is asked now, from the first press.
             testing::tell(this, ends(Reason::Unreachable), cx);
-            remove(this, &id, cx);
+            remove(this, &id, 1, cx);
             assert!(this.machines.has_remote() && armed(this, RemovalRule::AskWithWarning));
             // It is back between the question and the second press.
             testing::tell(this, vec![answers()], cx);
-            remove(this, &id, cx);
+            remove(this, &id, 1, cx);
             assert!(this.machines.has_remote() && armed(this, RemovalRule::Refuse));
             testing::tell(this, ends(Reason::Unreachable), cx);
             for _ in 0..2 {
                 assert!(this.machines.has_remote());
-                remove(this, &id, cx);
+                remove(this, &id, 1, cx);
             }
             assert!(!this.machines.has_remote() && this.machines.in_view_is_local());
         });
@@ -330,19 +340,76 @@ mod tests {
         window.update(|window, cx| {
             workbench.update(cx, |this, cx| {
                 testing::tell(this, ends(Reason::Unreachable), cx);
-                remove(this, &id, cx);
+                remove(this, &id, 1, cx);
                 window.focus(&this.focus, cx);
             });
         });
-        window.simulate_keystrokes("enter space enter");
+        // A row of the list has no focus handle, so no key can reach it: Tab finds none either.
+        window.simulate_keystrokes("enter space tab enter space");
         workbench.read_with(window, |this, _| {
             assert!(this.machines.has_remote() && this.menus.is_armed(&key));
         });
         window.simulate_keystrokes("escape");
         workbench.update(window, |this, cx| {
             assert!(!this.menus.any_open() && !this.menus.is_armed(&key));
-            remove(this, &id, cx);
+            remove(this, &id, 1, cx);
             assert!(this.machines.has_remote(), "a new press only asks again");
         });
+    }
+
+    /// Clicks "Remove this machine" where the list draws it; `count` is the click's place in a
+    /// double click, as the system counts it.
+    fn click_remove(window: &mut VisualTestContext, count: usize) {
+        window.run_until_parked();
+        let at = window.debug_bounds("machine-remove").unwrap().center();
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        window.simulate_event(MouseDownEvent {
+            button,
+            position: at,
+            modifiers,
+            click_count: count,
+            first_mouse: false,
+        });
+        window.simulate_event(MouseUpEvent {
+            button,
+            position: at,
+            modifiers,
+            click_count: count,
+        });
+    }
+
+    #[gpui::test]
+    fn a_double_click_only_asks_and_two_separate_clicks_remove(cx: &mut TestAppContext) {
+        for (away, double) in [(false, true), (true, true), (false, false), (true, false)] {
+            let (workbench, id) = moving_from_box(cx);
+            let rule = workbench.update(cx, |this, cx| {
+                // Away with its move open, or answering with none.
+                let told = if away {
+                    ends(Reason::Unreachable)
+                } else {
+                    vec![Event::Connected(testing::snapshot("agent"))]
+                };
+                testing::tell(this, told, cx);
+                removal(this, &id)
+            });
+            let asked = if away {
+                RemovalRule::AskWithWarning
+            } else {
+                RemovalRule::Ask
+            };
+            assert_eq!(rule, asked);
+            let window = testing::draw(cx, &workbench);
+            click_remove(window, 1);
+            if double {
+                click_remove(window, 2);
+                workbench.read_with(window, |this, _| {
+                    assert!(this.machines.has_remote(), "away: {away}");
+                    assert!(this.menus.is_armed(&removal_key(&id, rule)));
+                });
+            }
+            click_remove(window, 1);
+            let removed = workbench.read_with(window, |this, _| !this.machines.has_remote());
+            assert!(removed, "away: {away}, double: {double}");
+        }
     }
 }

@@ -409,7 +409,7 @@ fn a_machine_that_is_removed_ends_its_moves() -> Result<(), String> {
             to_the_other(wb, cx);
             open_over(wb, "aria", begun, cx);
             for _ in 0..2 {
-                machines::form::remove(wb, &studio, cx);
+                machines::form::remove(wb, &studio, 1, cx);
             }
             found.push((wb.moving.is_some(), wb.computers.others.len()));
             if wb.moving.is_some() {
@@ -445,7 +445,7 @@ fn a_machine_that_is_away_is_asked_about_with_the_move_it_leaves() -> Result<(),
         move_ui::act(wb, move_ui::Act::Close, cx);
         testing::tell(wb, vec![Event::Disconnected("lost".into())], cx);
         wb.toggle_menu(Menu::Machines, cx);
-        machines::form::remove(wb, &studio, cx);
+        machines::form::remove(wb, &studio, 1, cx);
     })?;
     let lines = painted(&seen(window.settled()?));
     if begins(&lines, MACHINE_REMOVE_MOVE_AWAY) {
@@ -477,7 +477,7 @@ fn a_machine_a_move_starts_from_is_not_removed() -> Result<(), String> {
             }
             wb.toggle_menu(Menu::Machines, cx);
             for _ in 0..3 {
-                machines::form::remove(wb, &studio, cx);
+                machines::form::remove(wb, &studio, 1, cx);
             }
             let held = machines::moving_of(wb, &studio).and_then(|(held, _)| held.as_ref());
             kept = held.is_some_and(|held| held.has_begun() && held.is_paused() == paused);
@@ -492,7 +492,7 @@ fn a_machine_a_move_starts_from_is_not_removed() -> Result<(), String> {
                 held.told(Update::Ended { index: 0, outcome });
             }
             for _ in 0..2 {
-                machines::form::remove(wb, &studio, cx);
+                machines::form::remove(wb, &studio, 1, cx);
             }
             gone = !wb.machines.has_remote();
         })?;

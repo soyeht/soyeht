@@ -120,7 +120,7 @@ mod tests {
         let (workbench, machine) = refused_at_once(cx);
         workbench.update(cx, |this, cx| {
             for _ in 0..2 {
-                form::remove(this, &machine, cx);
+                form::remove(this, &machine, 1, cx);
             }
         });
         pass(cx, PRESS_SHOWN);

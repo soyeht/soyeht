@@ -23,12 +23,23 @@ impl RemovalRule {
         if !move_open {
             return Self::Ask;
         }
+        // While a press of "Try again" still shows, the status is `Connecting` whatever the machine
+        // answered, so one that revoked this computer is asked about with the warning meanwhile.
         match machine.status() {
             Status::Connected => Self::Refuse,
             // Nothing could be decided there any more, or it is the engine of another entry.
             Status::Held(Held::Changed { .. } | Held::SameEngine) => Self::Ask,
             Status::Away(end) if end.reason == Reason::Revoked => Self::Ask,
             Status::Connecting | Status::Away(_) | Status::Down(_) => Self::AskWithWarning,
+        }
+    }
+
+    /// The rule's name, as the shared cases spell it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::AskWithWarning => "askWithWarning",
+            Self::Refuse => "refuse",
         }
     }
 
@@ -58,13 +69,7 @@ mod tests {
         for case in cases {
             let presence = machine(case["machine"].as_str().unwrap());
             let shown = RemovalRule::of(&presence, case["moveOpen"].as_bool().unwrap());
-            let wanted = match case["expected"].as_str().unwrap() {
-                "ask" => RemovalRule::Ask,
-                "askWithWarning" => RemovalRule::AskWithWarning,
-                "refuse" => RemovalRule::Refuse,
-                other => panic!("{other}"),
-            };
-            assert_eq!(shown, wanted, "{}", case["name"]);
+            assert_eq!(shown.name(), case["expected"], "{}", case["name"]);
         }
     }
 }

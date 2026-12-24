@@ -1033,12 +1033,15 @@ and can finish it from the engines' states alone.
   - the machine revoked this computer, or answers as another engine: the ordinary question, because
     nothing could be decided there any more.
 
-  A paired machine is asked to revoke this computer first, and the rule is read again if it did not:
-  a move may have opened meanwhile. The cases are `contracts/vectors/machine-remove.json`, which both
-  clients pass. An open move is one the machine's engine last told of; the Windows and Linux window
-  adds the one it carries itself, which that engine may not have told of yet. Its question is the
-  second press of the same button, and it answers what the first one showed: when the machine comes
-  back or goes away in between, the press asks, or refuses, afresh.
+  The Mac asks a paired machine to revoke this computer first, and reads the rule again if it did
+  not: a move may have opened meanwhile. The Windows and Linux window removes only the machines
+  reached by `ssh`, which have nothing to revoke. The cases are
+  `contracts/vectors/machine-remove.json`, which both clients pass. An open move is one the machine's
+  engine last told of; the Windows and Linux window adds the one it carries itself, which that engine
+  may not have told of yet. Its question is the second press of the same button, and it answers what
+  the first one showed: when the machine comes back or goes away in between, the press asks, or
+  refuses, afresh. The second click of a double click, by the system's own interval, never removes a
+  machine, with an open move or without.
 - **Which computers the Mac gives a move.** `MachineRegistry.moveRoute` (`apps/shared`) is the one
   source of "Move to…", of the banner of section 10.5 and its Finish, of "Bring it back" and of the
   name of the computer in view. The machine in view, whose pane it is, is the source, and every

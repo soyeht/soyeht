@@ -192,9 +192,6 @@ fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> 
     }
     if row.target.is_some() {
         let machine = row.id.clone();
-        let remove = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
-            machines::form::remove(this, &machine, cx)
-        };
         let rule = machines::form::removal(wb, &row.id);
         let pressed = wb
             .menus
@@ -204,7 +201,11 @@ fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> 
         } else {
             "Remove this machine"
         };
-        notes.push(pick(palette, "remove", row, text, None, cx, remove));
+        let frame = menus::item(palette, &id("machine-remove", row.id.as_str()), text)
+            .debug_selector(|| "machine-remove".to_owned());
+        notes.push(menus::on_click(frame, cx, move |this, click, cx| {
+            machines::form::remove(this, &machine, click.click_count(), cx)
+        }));
         if let Some(words) = rule.note().filter(|_| pressed) {
             notes.push(menus::note(palette, words).into_any_element());
         }
