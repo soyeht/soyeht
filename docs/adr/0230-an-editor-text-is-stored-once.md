@@ -1,4 +1,4 @@
-# ADR NNNN: An editor text is stored once, as a change of the text before it, and what holds it names it
+# ADR 0230: An editor text is stored once, as a change of the text before it, and what holds it names it
 
 - Status: proposed
 - Date: 2026-12-24
@@ -97,36 +97,52 @@ A row can be damaged on the disk, a change can be missing, and our own code can 
 place. Comparing lengths finds few of these, and the history has no other copy. So:
 
 1. **A change can be checked by itself.** It holds the CRC-32 of the bytes it takes away and of up to 32 bytes
-   on each side of its place, and the length of the text before it. Reading applies a change only where all of
-   it agrees. It costs a key a few hundred bytes to look at, whatever the size of the file.
+   on each side of its place, and the length of the text before it. Reading refuses a change where any of it
+   differs. It costs a key a few hundred bytes to look at, whatever the size of the file. **It does not find
+   every wrong place**: in text that repeats (equal lines, padded tables, minified data) the bytes at a place
+   one period away can be the same. The next check finds those.
 2. **A save reads back what it saved.** The job has the text in memory. Off the lock, on a connection that
    only reads, it reads the text of that name and compares the two. When they differ, it stores the text
    whole, under a new name, and logs that. So a mistake in how changes are made can cost no version and no
-   saved text: it is found while the right text is still there. This read is the cost of the table "What
-   reading costs", once in a save.
+   saved text, in text that repeats either: it is found while the right text is still there. This read is the
+   cost of the table "What reading costs", once in a save.
 3. **A text that a job stored or saved has a CRC-32 of the whole**, computed by the job and written once into
    its row (`sum`), by the commit that names it as the disk text or a version. The start, `file.read` with a
    version and `file.revert` check it. It finds what the disk did later, also in the whole text a draft
    follows. It reads the text once more, which was not measured. CRC-32 is what the segments of the
    transcripts use. It is against accidents: who can write the database can write the sum.
 
-A draft between two saves has the first check only. The file on the disk is then at most the autosave's wait
-behind it, unless the file cannot be saved.
+*What stays open, and is accepted.* A draft between two saves has the first check only. A change stored with a
+wrong place in text that repeats, and a crash before the autosave (500 ms after the last key), or while the
+file cannot be saved, give back a draft that is wrong and is not refused. The table below does not cover it,
+since nothing sees it. It takes a mistake in our own code, which the model test looks for, and a crash in that
+moment.
 
 *What a reader does with a refused text.* The store gives it back as refused, with the kind, inside the row
 that names it. One refused text is never an error of the whole read, and never a failed start.
 
 | Who reads | What happens |
 |---|---|
-| The start | The engine starts. A file with any refused text is not shown from the database: its first job reads the file on the disk, and the tab takes no key before that. The commit after it names the disk's text, whole and new, and no draft and no conflict. When a draft was lost by it, the person is told in the pane |
+| The start | The engine starts. A file with any refused text is not shown from the database: its first job reads the file on the disk, and the tab takes no key before that. The commit after it names the disk's text, whole and new, and no draft and no conflict. When a draft was lost by it, the row says so (`draftLost`, below) |
 | The same, and the file is not on the disk either | The tab is there as for any file that is gone (`saveFailure`), with no text. Nothing is written to the disk until the person types |
-| `file.read` with a version, `file.revert` | An error of its own, which says that this version cannot be read. The buffer stays. The versions whose changes come before the damage are read as ever; the damaged one stays in the list until it is pruned |
+| `file.read` with a version, `file.revert` | The error `file_version_unreadable`. The buffer stays. The versions whose changes come before the damage are read as ever; the damaged one stays in the list until it is pruned |
 | The review of an agent's write | The review ends without a baseline: the text stays as it is, and there is nothing left to accept or reject |
 | The job of a file whose tab is closed | Nothing is written to the disk, and what the job found is not recorded. The next opening does what a start does |
 | The pass | It leaves the row as it is and logs it once |
 
-What is told to the person needs one new optional field in the contract, and `file.read` one new kind of
-error. Both are added in contract 09 with pull request 2.
+*What the person is told.* Two additions to the contract, both in contract 09 with pull request 2. What exists
+does not fit: a `saveFailure` would show a button that saves again, and no error kind says that a version is
+in the list and cannot be read.
+
+- **`draftLost`**, an optional field of the file, beside `saveFailure`: `true`, or absent. The pane says that
+  the text that was not saved could not be read back, and that this is the file on the disk. No client is
+  connected at a start, so it is state and not only an event, and it is **stored**, in a column of
+  `editor_files` that comes with schema N: a restart before any client read it does not make the loss silent.
+  The commit that lets the draft go sets it. The first change, save or revert that a person asks for after
+  that clears it, in its own commit: it carries the revision of a file that was read with the field. An
+  agent's write, a change on the disk, and a tab closed and opened again keep it.
+- **`file_version_unreadable`**, an error kind, the answer of `file.read` with a version and of `file.revert`.
+  The other versions are not concerned, and asking again does not help.
 
 *A new text never follows a refused one*: it follows what the engine holds in memory, or it is whole. *The
 triggers and the prune never read a text.* They use names, `seq` and lengths, so a refused text goes like any
@@ -318,9 +334,10 @@ before the engine listens, and the window on Linux and Windows waits 30 s for an
 | 946 MiB, 400 files with 200 versions of 10 KB | 6.0 s | 16.2 s | 958 MiB |
 
 **So the migration (schema N) copies nothing, and the engine turns the old rows into new ones by itself: the
-open files at its first start, the others in small steps.** It is one schema version for all the pull requests
-below, so one backup. It adds the two tables, the triggers, and a name column beside each of the five:
-`disk_text_id`, `draft_text_id`, `conflict_text_id`, `text_id` of a version, `baseline_text_id`.
+open files at every start that finds one of the old form, the others in small steps.** It is one schema
+version for all the pull requests below, so one backup. It adds the two tables, the triggers, and a name
+column beside each of the five: `disk_text_id`, `draft_text_id`, `conflict_text_id`, `text_id` of a version,
+`baseline_text_id`.
 
 *A row is all old or all new.* Which one is told by one column: `disk_text_id`, `text_id` or
 `baseline_text_id` is `NULL` in an old row and never in a new one. The old columns cannot be dropped (that
@@ -341,21 +358,25 @@ draft's name exactly when there is a `draft_author`; and in a new row the old co
 
 *How a row is turned.* One function turns a row, and only these call it:
 
-1. **The start, for the open files and their reviews**, before the engine is shared, one transaction for each
-   file. A start reads all of those texts into memory already. Storing them again costs some 14 ms a MiB, from
-   the table above, so a few milliseconds for most people, and it is only once. After it, no key, save or
-   review ever meets the old form, and none of them has code for it. Two GiB of open text would take the 30 s
-   of the window. When the disk has no room for it the start fails, as it already does when it has none for
-   the backup or for the number of the start; the backup, made just before, needs more.
-2. **A write to a closed file of the old form**: opening it, or a replacement across files. Each is a job, and
-   it sends the text in steps like any whole text. A change of its path only does not touch the texts, and a
-   deletion needs no form.
-3. **The idle pass, for the rest** (closed files, versions): one text at a time. It begins when no request
-   named an editor file for ten seconds and no job of the editor runs, and before each step it looks again: a
-   request makes it stop after the step it is in. It reads the old text off the lock, in a read transaction
-   that ends before the first step, since a long one would keep the log from starting again. A step a tenth of
-   a second is 2.5 MiB a second: 1 GiB takes seven minutes. What is left is what still has no name, found by
-   an index of those rows only, so it goes on after a restart and needs no record of its own.
+1. **Every start that finds an open file of the old form**, for these files and their reviews, before the
+   engine is shared, one transaction for each file. A start that is stopped half way leaves the rest old, and
+   the next one goes on. A start reads all of those texts into memory already. Storing them again costs some
+   14 ms a MiB, from the table above, so a few milliseconds for most people, and only once for each file.
+   After it, no key, save or review ever meets the old form, and none of them has code for it. Two GiB of open
+   text would take the 30 s of the window. When the disk has no room for it the start fails, as it already
+   does when it has none for the backup or for the number of the start; the backup, made just before, needs
+   more.
+2. **A write to a closed file of the old form**: opening it, or a replacement across files. Its reviews are
+   turned with it, in the same commit. Each is a job, and it sends the text in steps like any whole text. The
+   steps come with pull request 4; until then it is stored in one commit, which costs what opening the file
+   costs today. A change of its path only does not touch the texts, and a deletion needs no form.
+3. **The idle pass, for the rest** (closed files with their reviews, and versions): one text at a time. A file
+   and its reviews get their names together, in the last step. It begins when no request named an editor file
+   for ten seconds and no job of the editor runs, and before each step it looks again: a request makes it stop
+   after the step it is in. It reads the old text off the lock, in a read transaction that ends before the
+   first step, since a long one would keep the log from starting again. A step a tenth of a second is 2.5 MiB
+   a second: 1 GiB takes seven minutes. What is left is what still has no name, found by an index of those
+   rows only, so it goes on after a restart and needs no record of its own.
 
 *The pass does not look at terminals.* It is idle for the editor and not for the engine: an agent can print
 for hours, and then it would never end. So it runs only with the barrier, where a step holds the lock for
@@ -367,8 +388,8 @@ name and empties the old column, which hands the pages of the old text to the fr
 writing the text: 28 ms after the barrier for 49 MiB, 1 ms for 924 KB. That is the longest hold of the pass.
 It happens once for each text of that size, and only while nobody uses the editor.
 
-A failure is logged by its kind and the pass waits as any failing job does. The disk needs room for one text
-at a time: the space of the old rows is used again.
+A failure is logged by its kind and the pass waits as any failing job does. The disk needs room for one file's
+texts at a time: the space of the old rows is used again.
 
 *The end of the old form.* No migration ever copies the texts: what is not acceptable at N is not acceptable
 later either, and a schema number says nothing about how long people had. There are three ends, each at its
@@ -411,6 +432,10 @@ versions that are kept.
 - One change with a wrong place, one that is missing, a piece with one byte changed: each is refused, the ones
   before it are read, the engine starts, and each row of the table above does what it says. A save whose
   stored text differs stores it whole.
+- A start stopped between two open files of the old form: the next start turns the rest, and every file reads
+  the same.
+- A lost draft is still told after two restarts with no client, and until a person's first change of the file,
+  not an agent's.
 - Stopped after any commit of a stepped text, the next start leaves no text without a name.
 - Typing without a pause through three new whole texts leaves no family longer than its bound.
 - After any random run of keys, undos, saves, reverts, conflicts, agent writes, reviews accepted and rejected
@@ -435,9 +460,9 @@ versions that are kept.
 1. The index with the size of a version (migration 044), on its own. It comes first because it is ready. A
    start makes one backup for all the migrations it runs, so who gets both in one release has one.
 2. **Schema N, the names.** Both tables, the triggers, `EditorText`, the function that turns a row and its use
-   at the start and by a writer, refused texts and what is told of them, the sum of a saved text. A new text
-   is whole; a key and an autosave behave as row 1. After #646 and #648, which change the same files. It needs
-   nothing of the barrier.
+   at the start and by a writer, refused texts with `draftLost` and `file_version_unreadable`, the sum of a
+   saved text. A new text is whole; a key and an autosave behave as row 1. After #646 and #648, which change
+   the same files. It needs nothing of the barrier.
 3. **The changes**, with their own check and the save that reads back. A key, an undo, a revert, an agent's
    write and a change from outside store changes; the new whole text at a save; the row 3 numbers. No schema
    change. Nothing of 2 is replaced: what goes is one branch, "always whole".
@@ -458,5 +483,5 @@ burst, the two together nearly all of it.
 - ADR 0047's "one history version" for each write stays. The version names the text.
 - The old form is read in one file, for as long as a database from before N may be opened. A key, a save and a
   review never see it.
-- A text the engine cannot trust is refused by itself. The engine starts, and the person is told what was
-  lost.
+- A text the engine finds damaged is refused by itself. The engine starts, and the person is told when a draft
+  was lost.
