@@ -138,18 +138,10 @@ impl Core {
             } else {
                 old_saved.pane.name.clone()
             };
-        if let Some(retired) = old_saved
-            .instance_id
-            .clone()
-            .zip(old_saved.supervisor_id.clone())
-            .map(|(instance_id, supervisor_id)| RetiredAgentProcess {
-                instance_key: old_saved.instance_key.clone(),
-                instance_id,
-                supervisor_id,
-            })
-        {
-            candidate.state.retired_processes.push(retired);
-        }
+        candidate
+            .state
+            .retired_processes
+            .extend(retired_process(&old_saved));
         let marker_message =
             transcript::handover(&mut candidate.state, candidate.saved.pane.generation)?;
         let marker_seq = marker_message.seq.clone();
@@ -199,7 +191,6 @@ impl Core {
         // Anchor the candidate generation only after that output is ingested;
         // the base captured at spawn is necessarily stale in that case.
         candidate.saved.sequence_base = self.pane(pane)?.screen.next_offset();
-        let candidate_base = candidate.saved.sequence_base;
         self.commit_agent(
             candidate.saved.clone(),
             candidate.state.clone(),
@@ -210,6 +201,12 @@ impl Core {
         if let Some(choice) = avatar_choice {
             crate::avatars::follow_switch(self, &candidate.saved.pane.workspace_id, choice);
         }
+        self.follow_candidate_output(pane, candidate)
+    }
+
+    /// The committed candidate is the pane's agent: gives its driver the output from the end of what
+    /// the switch took in.
+    fn follow_candidate_output(&mut self, pane: &str, candidate: &mut Candidate) -> Result<()> {
         self.agents
             .get_mut(pane)
             .ok_or_else(|| errors::internal("Candidate runtime disappeared after commit"))?
@@ -219,7 +216,10 @@ impl Core {
                 .get_mut(pane)
                 .ok_or_else(|| errors::internal("Candidate pane disappeared after commit"))?
                 .screen
-                .append_data(candidate_base, std::mem::take(&mut candidate.raw_output))?;
+                .append_data(
+                    candidate.saved.sequence_base,
+                    std::mem::take(&mut candidate.raw_output),
+                )?;
         }
         // Flow control only: a missed ack keeps output retained until the next one.
         let seq = self.agents.require(pane)?.state.acknowledged_offset;
@@ -340,4 +340,17 @@ impl Core {
         )?;
         Ok(())
     }
+}
+
+/// The process a pane ran, for the ledger that holds it until the tick has closed it.
+fn retired_process(saved: &crate::model::StoredPane) -> Option<RetiredAgentProcess> {
+    saved
+        .instance_id
+        .clone()
+        .zip(saved.supervisor_id.clone())
+        .map(|(instance_id, supervisor_id)| RetiredAgentProcess {
+            instance_key: saved.instance_key.clone(),
+            instance_id,
+            supervisor_id,
+        })
 }
