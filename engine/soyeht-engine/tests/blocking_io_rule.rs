@@ -643,6 +643,11 @@ const FOLDER_WALKS: &[(&str, usize, &str)] = &[
         "Store::list and Store::delete: see CALLS_THAT_WALK",
     ),
     (
+        "soyeht-store/src/backups.rs",
+        1,
+        "job: the removal of the old backups of the database, one level",
+    ),
+    (
         "soyeht-store/src/segments.rs",
         1,
         "one level of a pane's own output folder: empty for a pane being made under the lock, and read \

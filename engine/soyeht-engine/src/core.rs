@@ -297,6 +297,7 @@ impl Core {
         crate::avatars::interrupt_builds(&mut core);
         // A commit that was reading the folder when the engine stopped is asked for again.
         crate::moves::reconcile(&mut core);
+        crate::store_backups::remove_old(&mut core);
         Ok(core)
     }
 

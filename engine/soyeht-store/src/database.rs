@@ -365,10 +365,10 @@ impl Change<'_> {
 }
 
 fn backup_before_migration(connection: &Connection, directory: &Path) -> Result<()> {
-    let backups = directory.join("backups");
+    let backups = crate::backups::folder(directory);
     fs::create_dir_all(&backups)?;
     set_private_dir(&backups)?;
-    let backup = backups.join(format!("before-v{SCHEMA_VERSION}-{}.db", Uuid::new_v4()));
+    let backup = backups.join(crate::backups::file_name(SCHEMA_VERSION, Uuid::new_v4()));
     connection.backup("main", &backup, None)?;
     set_private_file(&backup)?;
     // Flushing needs a handle that can write; Windows refuses a read-only one.
