@@ -11,7 +11,7 @@ use crate::{
     errors::{self, Error, Result},
     model,
     offload::{Offload, SharedPort},
-    tasks::worktree::{CleanOutcome, WorktreePort},
+    tasks::worktree::{CleanOutcome, WorktreePort, named},
 };
 use serde_json::Value;
 use soyeht_protocol::{MoveWorktreeCleanParams, MoveWorktreeCleanResult, method};
@@ -103,10 +103,6 @@ fn target(port: &mut dyn WorktreePort, worktree: &Worktree) -> Result<Target> {
         return Ok(Target::Nothing);
     };
     // Both as the system names them: a link or a different spelling of the folder is the same.
-    let named = |path: &Path| {
-        // a path that cannot be resolved is compared as it is: it is not the repository either
-        soyeht_platform::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
-    };
     Ok(if named(&found) == named(&worktree.repository) {
         Target::Foreign
     } else {
