@@ -53,3 +53,12 @@ pub fn wake_lock(client: &mut Client) -> (Value, Value, bool) {
         release,
     )
 }
+
+/// The lines of a shell script that wait at `marker` as `testing::wait_while_held` does, and say
+/// `what` got there (`testing::Held::reached`).
+pub fn waits_while_held(marker: &Path, what: &str) -> String {
+    format!(
+        "if [ -e '{0}' ]; then cp '{0}' '{0}.{what}'; while [ -e '{0}' ]; do sleep 0.02; done; fi",
+        marker.display()
+    )
+}
