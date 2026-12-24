@@ -145,6 +145,25 @@ private func workspace(_ name: String) -> Workspace {
   #expect(client.problem == nil)
 }
 
+/// The other client's close can be told before the engine refuses this one, or after it.
+@MainActor @Test(arguments: [true, false])
+func closingAWorkspaceAlreadyGoneSaysNothing(toldFirst: Bool) async {
+  let client = EngineClient(socket: "/tmp/pane-close-workspace-gone-\(toldFirst).sock")
+  client.upsertWorkspace(workspace("repo"))
+  let told = JsonValue.object(["workspaceId": .string("w")])
+  client.requestStub = { _, _ in
+    if toldFirst { client.applyWorkspaceClosed(told) }
+    throw ClientFailure.remote(ErrorKind.not_found.rawValue, "Workspace not found")
+  }
+
+  let closed = await client.closeWorkspaceReportingFailure("w")
+  if !toldFirst { client.applyWorkspaceClosed(told) }
+
+  #expect(closed)
+  #expect(client.problem == nil)
+  #expect(client.workspaces.isEmpty)
+}
+
 private func textEdit() -> TextEdit {
   TextEdit(
     range: TextRange(
@@ -295,4 +314,116 @@ private struct PlayedClose {
 @MainActor @Test func closingAPaneThatRunsAProcessSendsOnlyTheClose() async throws {
   let closed = try await closing(.terminal, typing: false)
   #expect(closed.methods == [.paneClose])
+}
+
+/// A client that holds one document pane and its file, as it is while the close question shows.
+@MainActor private func client(
+  asking mode: PaneMode, dirty: Bool = false, conflicted: Bool = false
+) throws -> EngineClient {
+  let client = EngineClient(socket: "/tmp/pane-close-pending.sock")
+  client.upsertWorkspace(workspace("repo"))
+  try client.applyPaneCreated(
+    PaneCreatedEvent(eventId: "1", at: "2026-12-23T12:00:00Z", pane: pane("p", mode: mode)))
+  client.editorFiles["f"] = EditorFileView(
+    file: file(path: "/repo/texts/essay.md", dirty: dirty, conflicted: conflicted))
+  return client
+}
+
+@MainActor @Test func aDocumentWhoseSaveLandsOrConflictEndsIsClosedAsAsked() throws {
+  for (mode, dirty, conflicted) in [(PaneMode.writing, true, false), (.editor, false, true)] {
+    let client = try client(asking: mode, dirty: dirty, conflicted: conflicted)
+    #expect(client.pendingClose(forPane: "p").question != nil, "\(mode)")
+    client.editorFiles["f"] = EditorFileView(file: file(path: "/repo/texts/essay.md"))
+    #expect(client.pendingClose(forPane: "p") == .close, "\(mode)")
+  }
+}
+
+@MainActor @Test func aPaneThatWentAwayLeavesNothingToClose() throws {
+  for mode in [PaneMode.terminal, .agent, .web, .writing, .editor] {
+    let client = try client(asking: mode, dirty: true, conflicted: true)
+    #expect(client.pendingClose(forPane: "p").question != nil, "\(mode)")
+    client.removePane("p")
+    #expect(client.pendingClose(forPane: "p") == .drop, "\(mode)")
+  }
+}
+
+@MainActor @Test func aDocumentWhoseFileCannotBeReadIsNotClosedUnasked() throws {
+  let client = try client(asking: .writing, dirty: true)
+  client.editorFiles = [:]
+  #expect(client.pendingClose(forPane: "p") == .drop)
+}
+
+@MainActor @Test(arguments: [PaneMode.terminal, .writing, .editor])
+func closingAPaneAlreadyGoneSaysNothing(mode: PaneMode) async throws {
+  let client = try client(asking: mode)
+  client.requestStub = { _, _ in
+    throw ClientFailure.remote(ErrorKind.not_found.rawValue, "Pane not found")
+  }
+
+  await client.closePaneSavingEdits("p")
+  try await waitUntil { client.panes.isEmpty }
+
+  #expect(client.problem == nil)
+}
+
+@MainActor @Test func aWorkspaceClosedElsewhereIsNeverClosedAgain() throws {
+  // The engine publishes a `pane.closed` for each pane, then `workspace.closed`.
+  let client = try client(asking: .terminal)
+  try client.applyPaneCreated(
+    PaneCreatedEvent(eventId: "2", at: "2026-12-23T12:00:01Z", pane: pane("q", mode: .agent)))
+  var waiting: String? = "w"
+  var closed: [String] = []
+  func settle() {
+    waiting.map { client.pendingClose(forWorkspace: $0) }?.settle(&waiting) { closed.append($0) }
+  }
+
+  settle()
+  #expect(waiting == "w")
+  client.removePane("p")
+  settle()
+  #expect(waiting == "w", "a pane is left, and the question with it")
+  client.removePane("q")
+  #expect(client.pendingClose(forWorkspace: "w") == .drop)
+  settle()
+  client.applyWorkspaceClosed(.object(["workspaceId": .string("w")]))
+  #expect(client.pendingClose(forWorkspace: "w") == .drop)
+  settle()
+  #expect(waiting == nil && closed.isEmpty)
+}
+
+@MainActor @Test func eachPendingCloseIsClearedWhenItsOwnQuestionGoes() throws {
+  let client = try client(asking: .terminal)
+  client.upsertWorkspace(
+    Workspace(workspaceId: "o", name: "other", path: "/other", layout: .object([:])))
+  try client.applyPaneCreated(
+    PaneCreatedEvent(
+      eventId: "2", at: "2026-12-23T12:00:01Z",
+      pane: pane("q", mode: .agent, workspace: "o")))
+  var paneId: String? = "p"
+  var workspaceId: String? = "o"
+  var closed: [String] = []
+  func settle() {
+    paneId.map { client.pendingClose(forPane: $0) }?.settle(&paneId) { closed.append($0) }
+    workspaceId.map { client.pendingClose(forWorkspace: $0) }?.settle(&workspaceId) {
+      closed.append($0)
+    }
+  }
+
+  settle()
+  #expect(paneId == "p" && workspaceId == "o", "a question that stands keeps its id")
+  client.removePane("p")
+  settle()
+  #expect(paneId == nil && workspaceId == "o")
+  client.applyWorkspaceClosed(.object(["workspaceId": .string("o")]))
+  settle()
+  #expect(workspaceId == nil)
+  #expect(closed.isEmpty)
+}
+
+@Test func aCloseStillToHappenRunsOnceAndClearsTheId() {
+  var id: String? = "p"
+  var closed: [String] = []
+  PendingClose.close.settle(&id) { closed.append($0) }
+  PendingClose.close.settle(&id) { closed.append($0) }
+  #expect(id == nil && closed == ["p"])
 }
