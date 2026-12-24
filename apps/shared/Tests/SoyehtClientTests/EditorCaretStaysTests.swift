@@ -401,6 +401,26 @@
     }
   }
 
+  /// The click comes before what the last key started has run. The caret stays where the click
+  /// put it, and the message still owed for the keys is not taken for one about later keys.
+  @MainActor @Test func aClickRightAfterALostKeyDoesNotSilenceTheNextOne() async throws {
+    let surface = try await scrolledAway()
+    let client = surface.engine.client
+    for _ in 0...EditorCaretKeeper.keyLimit { _ = surface.caret.holds {} }
+    try surface.click(line: 6_001, column: 0)
+    try await until { client.problem != nil }
+    client.problem = nil
+
+    surface.scroll(to: 3)
+    try await surface.settle()
+    #expect(surface.caret.away?.line == 6_001)
+    surface.engine.beforeRead = { _ in throw ClientFailure.timeout }
+    surface.type("B")
+    try await until { client.problem != nil }
+    #expect(client.problem == ClientPolicy.editorKeysNotTyped)
+    #expect(surface.engine.revision == 1)
+  }
+
   @Test func onlyCommandsThatStartFromTheCaretWaitForIt() {
     for command in ["moveUp:", "deleteBackward:", "insertNewline:", "moveToEndOfLine:"] {
       #expect(EditorCaretKeeper.startsFromCaret(command))

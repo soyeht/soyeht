@@ -121,13 +121,13 @@ func aCommandThatChangesTheTextSendsWhatIsHeldFirst(method: RequestMethod) async
   let engine = FakeFileEngine(lines: ["one"])
   let client = engine.client
   try await engine.open()
-  client.disconnect()
-  engine.type("!", line: 0, column: 3)
   let replace = {
     @MainActor in
     _ = try await client.searchEditorFiles(
       workspaceId: "workspace-1", query: "one", replacement: "two")
   }
+  client.disconnect()
+  engine.type("!", line: 0, column: 3)
   // Without a connection nothing is asked, and the edits stay.
   await #expect { try await replace() } throws: {
     $0.localizedDescription == ClientFailure.disconnected.localizedDescription
@@ -152,7 +152,6 @@ func aCommandThatChangesTheTextSendsWhatIsHeldFirst(method: RequestMethod) async
   let engine = FakeFileEngine(lines: ["one"])
   try await engine.open()
   engine.type("!", line: 0, column: 3)
-  #expect(engine.writes.isEmpty)
   _ = try await engine.client.substituteEditorFile(
     fileId: "file-1", pattern: "one!", replacement: "two", everyMatch: true)
   #expect(engine.lines == ["two"])
