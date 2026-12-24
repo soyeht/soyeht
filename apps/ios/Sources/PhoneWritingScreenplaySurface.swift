@@ -191,7 +191,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
 
     func textViewDidChangeSelection(_ textView: UITextView) {
       guard !applying else { return }
-      caret.placed(on: text.position(utf16Offset: textView.selectedRange.location)?.line)
+      text.place(caret, at: textView.selectedRange)
       parent.onSelectionActivity(textView.selectedRange.length > 0)
       updateElementMenu()
     }

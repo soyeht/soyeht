@@ -129,13 +129,8 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       return true
     }
 
-    /// The person put the caret where the text view has it.
-    private func placeCaret(in textView: UITextView) {
-      caret.placed(on: text.position(utf16Offset: textView.selectedRange.location)?.line)
-    }
-
     func textViewDidChangeSelection(_ textView: UITextView) {
-      if !rendering { placeCaret(in: textView) }
+      if !rendering { text.place(caret, at: textView.selectedRange) }
       parent.onSelectionActivity(textView.selectedRange.length > 0)
     }
 
@@ -147,7 +142,7 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       _ textView: UITextView, editMenuForTextIn range: NSRange,
       suggestedActions: [UIMenuElement]
     ) -> UIMenu? {
-      guard range.length > 0, let wireRange = wireRange(range) else {
+      guard range.length > 0, let wireRange = text.wireRange(range) else {
         return UIMenu(children: suggestedActions)
       }
       let actions = PhoneWritingMetrics.chromePolicy.plan(
@@ -195,13 +190,6 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
         guard let self else { return }
         Task { @MainActor in self.parent.onDestination(kind, range) }
       }
-    }
-
-    private func wireRange(_ range: NSRange) -> SoyehtProtocol.TextRange? {
-      guard let start = text.position(utf16Offset: range.location),
-        let end = text.position(utf16Offset: NSMaxRange(range))
-      else { return nil }
-      return SoyehtProtocol.TextRange(start: start, end: end)
     }
 
     private func attributes() -> [NSAttributedString.Key: Any] {

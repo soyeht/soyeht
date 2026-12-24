@@ -63,6 +63,14 @@ public struct WritingViewportText: Sendable {
     return hasLanding
   }
 
+  /// The person put the caret where `range` starts, and that is its place in the file.
+  @MainActor @discardableResult
+  public func place(_ caret: EditorCaretKeeper, at range: NSRange) -> TextPosition? {
+    let position = position(utf16Offset: range.location)
+    caret.placed(on: position?.line)
+    return position
+  }
+
   /// Replaces `range` of `source` with `replacement`. Returns the edit to send to the engine and
   /// the offset just after the replacement, or nil, leaving the text as it was, when `range`
   /// does not lie in it.

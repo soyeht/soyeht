@@ -21,13 +21,15 @@ struct ScreenplayViewport: WritingScrollViewport {
   @Binding var smartTypeSuggestions: [String]
   let onEditingActivity: () -> Void
 
-  @MainActor final class Coordinator: NSObject, NSTextViewDelegate, WritingViewportCoordinator {
+  @MainActor final class Coordinator: NSObject, WritingTextCoordinator, WritingViewportCoordinator {
     var parent: ScreenplayViewport
-    private let textView = ScreenplayTextView(usingTextLayoutManager: false)
-    private let caret = EditorCaretKeeper()
+    var client: EngineClient { parent.client }
+    var file: EditorFileView { parent.view }
+    let textView = ScreenplayTextView(usingTextLayoutManager: false)
+    let caret = EditorCaretKeeper()
     private let pager = EditorPager()
     private var pageView: WritingPageView?
-    private var text = WritingViewportText()
+    var text = WritingViewportText()
     private var renderedTheme: TerminalColorTheme?
     private var applying = false
     private var appliedRequest: UUID?
@@ -39,21 +41,9 @@ struct ScreenplayViewport: WritingScrollViewport {
       let scroll = NSScrollView.writingScrollView()
       configure(scroll)
       pageView = WritingPageView(holding: textView, in: scroll, followsWidth: false)
-      textView.onClick = { [weak self] in self?.placeCaret() }
-      textView.onCompose = { [weak self] in
-        guard let self else { return false }
-        return parent.client.keeps({}, for: caret)
-      }
-      textView.onComposed = { [weak self] in
-        Task { if let self, let scroll = self.scrollView { self.update(scroll) } }
-      }
+      listen()
       pager.shown = { [weak self] in
         self.flatMap { $0.pageView?.shown(of: $0.parent.view, as: $0.text) }
-      }
-      textView.onCopy = { [weak self] in
-        guard let self else { return }
-        parent.client.didCopy(
-          textView.selectedRange(), of: text, in: parent.view.file.fileId)
       }
       NotificationCenter.default.addObserver(
         self, selector: #selector(viewportDidScroll(_:)),
@@ -63,22 +53,18 @@ struct ScreenplayViewport: WritingScrollViewport {
       return scroll
     }
 
+    func redraw() { if let scrollView { update(scrollView) } }
+
     func update(_ scrollView: NSScrollView) {
-      // Text being composed is not in the page: the update waits for the end of the composition.
-      guard let viewport = parent.view.viewport, !textView.hasMarkedText() else { return }
-      textView.follow(parent.view)
+      guard let (viewport, taken, landing) = takePage() else { return }
       pager.follow(viewport.file.fileId, in: parent.client)
       applyPageGeometry(scrollView)
-      let taken = text.take(
-        parent.view, selection: textView.selectedRange(),
-        target: parent.client.editorNavigationTarget, caret: caret, in: parent.client)
-      let landing = text.landing() ? taken : nil
       if taken != nil || renderedTheme != SoyehtThemeStore.shared.activeTheme {
         renderedTheme = SoyehtThemeStore.shared.activeTheme
         render(
           selection: taken ?? textView.selectedRange(), page: taken == nil ? nil : viewport,
           landing: landing)
-      } else if parent.activeLine != currentLine() || focusApplied != parent.document.focusMode {
+      } else if parent.activeLine != caretLine || focusApplied != parent.document.focusMode {
         restyle(selection: text.clamped(textView.selectedRange()))
       }
       if let landing { textView.showLanding(landing) }
@@ -102,11 +88,6 @@ struct ScreenplayViewport: WritingScrollViewport {
       publishElementMenuAnchor(deferred: true)
       if text.holds(parent.view) { pager.drew(viewport) }
       pager.needsPage()
-    }
-
-    /// The person put the caret where the text view has it.
-    private func placeCaret() {
-      caret.placed(on: text.position(utf16Offset: textView.selectedRange().location)?.line)
     }
 
     private func applyPageGeometry(_ scrollView: NSScrollView) {
@@ -141,9 +122,7 @@ struct ScreenplayViewport: WritingScrollViewport {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-      if !applying { placeCaret() }
-      guard !applying, let position = text.position(utf16Offset: textView.selectedRange().location)
-      else { return }
+      guard !applying, let position = placeCaret() else { return }
       if parent.activeLine != position.line {
         parent.activeLine = position.line
         restyle(selection: textView.selectedRange())
@@ -158,11 +137,8 @@ struct ScreenplayViewport: WritingScrollViewport {
       return false
     }
 
-    private func edit(_ range: NSRange, _ replacement: String) {
-      let again: EditorCaretKeeper.Key = { [weak self] in
-        if let self { edit(textView.selectedRange(), replacement) }
-      }
-      if range == textView.selectedRange(), parent.client.keeps(again, for: caret) { return }
+    func edit(_ range: NSRange, _ replacement: String) {
+      if waits(range, replacement) { return }
       make(parent.view.screenplayTyping(in: text, range: range, replacement: replacement))
     }
 
@@ -186,12 +162,8 @@ struct ScreenplayViewport: WritingScrollViewport {
       return storage.attribute(.screenplayFocus, at: 0, effectiveRange: nil) as? Bool ?? false
     }
 
-    private func currentLine() -> UInt32 {
-      caret.away?.line ?? text.line(utf16Offset: textView.selectedRange().location)
-    }
-
     private func advance(tab: Bool) {
-      let line = currentLine()
+      let line = caretLine
       let kind = ScreenplayInteraction.element(at: line, in: parent.structure)?.kind ?? .action
       make(
         parent.view.screenplayAdvance(
@@ -416,7 +388,7 @@ struct ScreenplayViewport: WritingScrollViewport {
   }
 }
 
-@MainActor private final class ScreenplayTextView: HostFileTextView {
+@MainActor final class ScreenplayTextView: HostFileTextView {
   var hoverHandler: ((NSPoint) -> Void)?
   private var hoverArea: NSTrackingArea?
 

@@ -220,8 +220,7 @@ extension EngineClient {
     fileId: String, lineId: String, variantId: String
   ) async throws -> WritingVariantResult {
     let key = UUID().uuidString
-    let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
-      revision in
+    let result = try await withWritingRevision(fileId, changesText: true) { revision in
       try await self.mutation(
         .writingVariantSelect,
         WritingVariantSelectParams(
@@ -237,8 +236,7 @@ extension EngineClient {
     fileId: String, lineId: String, variantId: String
   ) async throws -> WritingVariantResult {
     let key = UUID().uuidString
-    let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
-      revision in
+    let result = try await withWritingRevision(fileId, changesText: true) { revision in
       try await self.mutation(
         .writingVariantRemove,
         WritingVariantRemoveParams(
@@ -367,5 +365,118 @@ extension EngineClient {
     view.document.file = file
     writingDocuments[file.fileId] = view
     if changed { writingCounts.textChanged(file.fileId) }
+  }
+}
+
+// How a writing pane edits its text. Every surface, on each client, goes through these: a key
+// whose place is the caret waits while that is not on screen (`keeps`), and `caret` then knows
+// which page the text was edited over (`type`).
+extension EngineClient {
+  /// Keeps `key` when its place is the caret, and the page on screen does not hold the caret. It
+  /// is done once that page is. A writing pane has no status bar: without a connection, when no
+  /// page can come, the person is told at each key that it was not taken.
+  public func keeps(_ key: @escaping EditorCaretKeeper.Key, for caret: EditorCaretKeeper) -> Bool {
+    guard caret.holds(key) else { return false }
+    if caret.away != nil, !connected {
+      tell(ClientFailure.editorCommand(ClientPolicy.editorNotConnectedCaretAway))
+    }
+    return true
+  }
+
+  /// Replaces `range` of `text`, sends the edit and returns it with the offset just after the
+  /// replacement. Nil, and nothing is sent, when it changes nothing (Backspace at the start),
+  /// when `text` refuses it (`WritingViewportText.replace`), or while `text` still has an edit
+  /// the engine refused.
+  public func type(
+    _ replacement: String, over range: NSRange, in text: inout WritingViewportText,
+    caret: EditorCaretKeeper, of fileId: String
+  ) -> (edit: TextEdit, cursor: Int)? {
+    guard range.length > 0 || !replacement.isEmpty,
+      mayType(in: text, over: range, caret: caret, of: fileId),
+      let change = text.replace(range, with: replacement)
+    else { return nil }
+    send(change.edit, caret: caret, of: fileId)
+    caret.placed(on: text.line(utf16Offset: change.cursor))
+    return change
+  }
+
+  /// Makes and sends an edit of a screenplay. False, and nothing is sent, while `text` still has
+  /// an edit the engine refused.
+  public func type(
+    _ edit: ScreenplayTypingEdit, in text: inout WritingViewportText, caret: EditorCaretKeeper,
+    of fileId: String
+  ) -> Bool {
+    guard mayType(in: text, over: edit.range, caret: caret, of: fileId) else { return false }
+    text.source = edit.source
+    send(edit.wireEdit, caret: caret, of: fileId)
+    caret.placed(on: edit.activeLine)
+    return true
+  }
+
+  /// False while `text` still has an edit the engine refused, until the page without it is drawn:
+  /// a key would go to a place that is off by that edit. False too for an edit of all the text
+  /// while the document has more, and at the start of the text while the caret is not on screen:
+  /// the text view only draws its own there, and what goes elsewhere (a drop) has its place.
+  private func mayType(
+    in text: WritingViewportText, over range: NSRange, caret: EditorCaretKeeper,
+    of fileId: String
+  ) -> Bool {
+    guard caret.away == nil || range != NSRange(location: 0, length: 0) else { return false }
+    guard let view = editorFiles[fileId], view.textDiscards != text.discards else {
+      return !refusesPart(range, of: text, in: fileId)
+    }
+    answerRefusedKey(fileId)
+    return false
+  }
+
+  /// The page is noted first: without a connection the edit makes a newer one, which has it.
+  private func send(_ edit: TextEdit, caret: EditorCaretKeeper, of fileId: String) {
+    caret.edited()
+    enqueueEditorEdits(fileId: fileId, edits: [edit])
+  }
+
+  // MARK: The ends of the document (`WritingEndCommand`)
+
+  /// Does `command` when the page on screen does not reach that end of the document, and says
+  /// whether it did: the page of that end is read and the caret lands there
+  /// (`WritingViewportText.take`). A selection cannot go past the page, so the person is told.
+  /// False when the text view does the command itself.
+  public func does(_ command: WritingEndCommand, in fileId: String) -> Bool {
+    guard let page = editorFiles[fileId]?.viewport, !page.reaches(command.end) else {
+      return false
+    }
+    if command.extendsSelection {
+      tell(ClientFailure.editorCommand(WritingDisplayText.selectionPastPart(page)))
+    } else {
+      let line = command.end == .start ? 0 : page.file.lineCount
+      let column = command.end == .start ? 0 : UInt32.max
+      perform { try await self.goToEditorLine(fileId, line: line, column: column) }
+    }
+    return true
+  }
+
+  /// Whether an edit of `range` would take the text of the page for the text of the document, as
+  /// after Select All, and leave the lines that are not loaded. The person is told.
+  func refusesPart(_ range: NSRange, of text: WritingViewportText, in fileId: String) -> Bool {
+    guard let page = part(covering: range, of: text, in: fileId) else { return false }
+    tell(ClientFailure.editorCommand(WritingDisplayText.editOfPart(page)))
+    return true
+  }
+
+  /// The person copied `range`. Says which lines that was when it is all of the page and the
+  /// document has more, as after Select All.
+  public func didCopy(_ range: NSRange, of text: WritingViewportText, in fileId: String) {
+    guard let page = part(covering: range, of: text, in: fileId) else { return }
+    tell(ClientFailure.editorCommand(WritingDisplayText.copyOfPart(page)))
+  }
+
+  /// The page on screen, when `range` is all its text and the document has more.
+  private func part(
+    covering range: NSRange, of text: WritingViewportText, in fileId: String
+  ) -> FileReadResult? {
+    guard range.length > 0, range.length == text.source.utf16.count,
+      let page = editorFiles[fileId]?.viewport, page.isPart
+    else { return nil }
+    return page
   }
 }
