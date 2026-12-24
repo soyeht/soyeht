@@ -81,7 +81,6 @@ import Testing
     let caret = EditorCaretKeeper()
     var text = WritingViewportText()
     private(set) var file: EditorFileView
-    private(set) var sent: [String] = []
 
     var client: EngineClient { engine.client }
 
@@ -93,13 +92,6 @@ import Testing
       textView = StandInTextView(asks: asks)
       engine = try TextEngine(text, opened: opened)
       file = try #require(engine.view)
-      let answer = try #require(client.requestStub)
-      client.requestStub = { [weak self] method, params in
-        if method == .fileWrite {
-          self?.sent += try params.decoded(FileWriteParams.self).edits.map(\.text)
-        }
-        return try await answer(method, params)
-      }
       textView.mayCompose = { [weak self] in self?.mayCompose() ?? true }
       textView.mayChange = { [weak self] in self?.mayChange($0, $1) ?? true }
       textView.changed = { [weak self] in self?.sendChange() }
@@ -156,7 +148,7 @@ import Testing
     #expect(pane.textView.shownSelection == NSRange(location: 2, length: 0))
     try await pane.settle()
     #expect(pane.engine.text == "aébc")
-    #expect(pane.sent == ["é"])
+    #expect(pane.engine.sent == ["é"])
   }
 
   @MainActor @Test(arguments: kindsAndAnswers)
@@ -169,7 +161,7 @@ import Testing
     #expect(pane.textView.shownText == "INT. 日本\nabc")
     try await pane.settle()
     #expect(pane.engine.text == "INT. 日本\nabc")
-    #expect(pane.sent == ["日本"])
+    #expect(pane.engine.sent == ["日本"])
   }
 
   @MainActor @Test(arguments: kindsAndAnswers)
@@ -189,7 +181,7 @@ import Testing
     try await pane.settle()
     #expect(pane.textView.shownText == "axébc")
     #expect(pane.engine.text == "axébc")
-    #expect(pane.sent == ["x", "é"])
+    #expect(pane.engine.sent == ["x", "é"])
   }
 
   @MainActor @Test func aCompositionThatAPhoneGivesUpWritesNothing() async throws {
@@ -202,7 +194,7 @@ import Testing
 
     try await until { pane.text.holds(pane.file) }
     #expect(pane.textView.shownText == "axbc")
-    #expect(pane.sent == ["x"])
+    #expect(pane.engine.sent == ["x"])
   }
 
   /// A word that was corrected, a candidate that was chosen, dictated text: nobody asked.
@@ -217,7 +209,7 @@ import Testing
     try await pane.settle()
     #expect(pane.engine.text == "the cat sat down")
     #expect(pane.textView.shownText == "the cat sat down")
-    #expect(pane.sent == ["he", " down"])
+    #expect(pane.engine.sent == ["he", " down"])
   }
 
   /// All of the page is selected and the document has more. The text view asks before a key and
@@ -232,7 +224,7 @@ import Testing
       #expect(pane.textView.shownText == shown)
       #expect(!pane.textView.hasComposition)
     }
-    #expect(pane.engine.isSettled && pane.sent.isEmpty)
+    #expect(pane.engine.isSettled && pane.engine.sent.isEmpty)
     #expect(pane.client.problem != nil)
   }
 
@@ -244,7 +236,7 @@ import Testing
     pane.textView.replace(NSRange(location: 0, length: shown.utf16.count), with: "")
 
     #expect(pane.textView.shownText == shown)
-    #expect(pane.engine.isSettled && pane.sent.isEmpty)
+    #expect(pane.engine.isSettled && pane.engine.sent.isEmpty)
   }
 #endif
 

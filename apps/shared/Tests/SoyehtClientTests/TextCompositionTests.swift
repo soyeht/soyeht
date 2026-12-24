@@ -17,8 +17,6 @@
     let undo = UndoManager()
     var text = WritingViewportText()
     private(set) var file: EditorFileView
-    /// The text of each edit the engine was sent.
-    private(set) var sent: [String] = []
     /// The lines the text view said its caret was on.
     private(set) var caretLines: Set<UInt32> = []
     private var drawing = false
@@ -29,13 +27,6 @@
       engine = try TextEngine(text, opened: opened)
       file = try #require(engine.view)
       super.init()
-      let answer = try #require(client.requestStub)
-      client.requestStub = { [weak self] method, params in
-        if method == .fileWrite {
-          self?.sent += try params.decoded(FileWriteParams.self).edits.map(\.text)
-        }
-        return try await answer(method, params)
-      }
       textView.delegate = self
       textView.allowsUndo = true
       listen()
@@ -102,7 +93,7 @@
     #expect(pane.textView.selectedRange() == NSRange(location: 2, length: 0))
     try await pane.settle()
     #expect(pane.engine.text == "a\(letter)bc")
-    #expect(pane.sent == [letter])
+    #expect(pane.engine.sent == [letter])
     #expect(!pane.undo.canUndo)
   }
 
@@ -118,7 +109,7 @@
     #expect(pane.textView.string == "a日本bc")
     try await pane.settle()
     #expect(pane.engine.text == "a日本bc")
-    #expect(pane.sent == ["日本"])
+    #expect(pane.engine.sent == ["日本"])
   }
 
   @MainActor @Test func aPageThatArrivesDoesNotReplaceTextThatIsComposed() async throws {
@@ -135,7 +126,7 @@
     try await pane.settle()
     #expect(pane.textView.string == "axébc")
     #expect(pane.engine.text == "axébc")
-    #expect(pane.sent == ["x", "é"])
+    #expect(pane.engine.sent == ["x", "é"])
   }
 
   /// The page that came meanwhile is drawn when the composition ends, however it does.
@@ -151,7 +142,7 @@
     #expect(pane.textView.string == "axbc")
     try await until { pane.text.holds(pane.file) }
     #expect(pane.textView.selectedRange() == NSRange(location: 2, length: 0))
-    #expect(pane.sent == ["x"])
+    #expect(pane.engine.sent == ["x"])
   }
 
   @MainActor @Test func aCompositionTakesThePlaceOfTheSelection() async throws {
@@ -165,7 +156,7 @@
     try await pane.settle()
     #expect(pane.textView.string == "éc")
     #expect(pane.engine.text == "éc")
-    #expect(pane.sent.filter { !$0.isEmpty } == ["é"])
+    #expect(pane.engine.sent.filter { !$0.isEmpty } == ["é"])
   }
 
   /// All of the page is selected and the document has more: the selection cannot be deleted, so
@@ -185,7 +176,7 @@
     pane.press("é")
     #expect(pane.textView.string == shown)
     #expect(pane.textView.selectedRange().length == shown.utf16.count, "it is still selected")
-    #expect(pane.engine.isSettled && pane.sent.isEmpty)
+    #expect(pane.engine.isSettled && pane.engine.sent.isEmpty)
   }
 
   /// At the end of a line the marked text reaches past it, into the next one of the document.
