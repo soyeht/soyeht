@@ -120,7 +120,7 @@ public final class EditorFindController {
   @ObservationIgnored private let client: EngineClient
   @ObservationIgnored private var anchor = TextPosition(line: 0, column: 0)
   @ObservationIgnored private var generation = 0
-  @ObservationIgnored private var pending: Task<Void, Never>?
+  @ObservationIgnored private(set) var pending: Task<Void, Never>?
   @ObservationIgnored private var replacing = false
   @ObservationIgnored private var waiting: Task<Void, any Error>?
   var patience = Duration.milliseconds(ClientPolicy.editorFindWaitMs)

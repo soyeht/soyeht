@@ -77,14 +77,10 @@
       try surface.click(line: 10, column: 0)
       let find = find("line 81", on: surface)
       try await until { answer.isAsked }
+      let search = try #require(find.pending)
       find.close()
-      client.requestStub = engine
       answer.resume()
-      // Asked after it, so answered after it.
-      _ = try await client.recountEditorFind(
-        "file-1",
-        query: FileFindQuery(text: "line 81", caseSensitive: false, wholeWord: false, regex: false),
-        from: TextPosition(line: 0, column: 0))
+      await search.value
       surface.draw()
       #expect(surface.position == [10, 0])
       #expect(client.editorNavigationTarget == nil)
@@ -98,7 +94,7 @@
       }
       let find = find("line 81", on: surface)
       try await until { find.problem != nil }
-      #expect(find.status == "The engine did not respond in time.")
+      #expect(find.status == ClientFailure.timeout.localizedDescription)
     }
   }
 #endif
