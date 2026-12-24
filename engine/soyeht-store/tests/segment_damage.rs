@@ -59,6 +59,13 @@ fn kind(log: &Log) -> &str {
     &log.damage.as_ref().unwrap().kind
 }
 
+/// Checks that the next open finds nothing wrong and the chunks up to `count`.
+fn assert_opens_whole(directory: &Profile, count: u64) {
+    let log = Log::open(&directory.0).unwrap();
+    assert!(log.damage.is_none() && log.is_writable());
+    assert_holds(&log, count);
+}
+
 /// Checks that the log has the chunks up to `count` but for `lost`, which are one gap.
 fn assert_lost(log: &Log, lost: std::ops::Range<u64>, count: u64) {
     let offset = |n: u64| n * CHUNK as u64;
@@ -324,9 +331,7 @@ fn a_clean_copy_whose_place_is_empty_takes_it() {
     drop(log);
     let path = segment(&directory, 1);
     fs::rename(&path, copy_of(&path)).unwrap();
-    let log = Log::open(&directory.0).unwrap();
-    assert!(log.damage.is_none() && log.is_writable());
-    assert_holds(&log, 20);
+    assert_opens_whole(&directory, 20);
     assert!(path.exists() && !copy_of(&path).exists());
 }
 
@@ -343,9 +348,7 @@ fn a_file_the_disk_does_not_read_for_now_is_left_for_the_next_start() {
     assert_lost(&log, IN_A_FILE..2 * IN_A_FILE, 20);
     assert!(set_aside(&directory).is_empty());
 
-    let log = Log::open(&directory.0).unwrap();
-    assert!(log.damage.is_none() && log.is_writable());
-    assert_holds(&log, 20);
+    assert_opens_whole(&directory, 20);
 }
 
 /// The first file is as large as one gets, so there is room for one gap past its records.
