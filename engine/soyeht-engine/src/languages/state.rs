@@ -71,11 +71,12 @@ pub struct Server {
     /// The receipts the supervisor of this link held for the pending writes when it was made.
     #[serde(skip)]
     pub(super) held_receipts: BTreeSet<String>,
-    /// The messages passed over, for the log.
+    /// The messages of this process that were passed over, for the log: once for each run of the
+    /// same kind, and not again when a good message came in between, which would be a line for each.
     #[serde(skip, default = "Streak::once")]
     pub(super) skipped: Streak,
     /// For each file, how many of its diagnostics were too many and how many could not be read, as
-    /// the log has it.
+    /// the log has it. At most one entry for each file of `diagnostics`: they go together.
     #[serde(skip)]
     pub(super) lost_diagnostics: BTreeMap<String, (usize, usize)>,
     /// Set only in the store: the checkpoint was too large, and is without what the server said.
@@ -182,6 +183,7 @@ impl Server {
         self.client = Client::default();
         self.decoder = Decoder::default();
         self.cut = false;
+        self.skipped.succeed();
         self.forget_writes();
         if let Some(reason) = self.refusal() {
             self.state = LspState::Restricted;
@@ -280,9 +282,14 @@ impl Server {
         self.completed_order
             .retain(|context| self.completed.contains_key(context));
         if changed {
-            self.diagnostics.remove(file_id);
+            self.forget_diagnostics(file_id);
         }
         stale
+    }
+
+    pub(super) fn forget_diagnostics(&mut self, file_id: &str) {
+        self.diagnostics.remove(file_id);
+        self.lost_diagnostics.remove(file_id);
     }
 
     pub fn query(&self, context: &str) -> Option<&Query> {

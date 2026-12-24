@@ -124,8 +124,8 @@ receipt that fails on a link that was replaced meanwhile is dropped.
   oldest pending write is never replaced: this engine, or the one before it, may have sent a part of
   it. A bound that nothing here enforces: the supervisor holds the receipt of every
   part until the write is over, and it holds at most 1024 receipts for all processes together
-  (`MAX_RECEIPTS` in `soyeht-ptyd`). A process that takes a large write in very small pieces can
-  reach that, and the write then fails with `input_pending_limit`.
+  (`MAX_RECEIPTS` in `soyeht-ptyd`). A process that takes a large write in very small pieces, or
+  takes nothing many times, can reach that, and the write then fails with `input_pending_limit`.
 - **The requests a gap hides** (`recover_agent_requests_before`) are read by a job that lists
   the requests the supervisor holds and pages through the bytes of the ones the engine does not
   have (`fetch_pending`, with the bounds it always checked). The poll that meets the gap starts

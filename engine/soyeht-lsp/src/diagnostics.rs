@@ -10,8 +10,6 @@ use soyeht_protocol::{DiagnosticSeverity, limits};
 const KEPT: usize = crate::client::RESULT_LIMIT;
 /// The longest `source` of a diagnostic, in characters: its `maxLength` in the contract.
 const SOURCE_CHARS: usize = 128;
-/// The longest address of a document.
-const URI_BYTES: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Diagnostic {
@@ -36,9 +34,6 @@ pub struct Publication {
 /// `None` when it does not say which document it is about, or has no list.
 pub(crate) fn publication(params: &Value) -> Option<Publication> {
     let uri = params.get("uri")?.as_str()?;
-    if uri.len() > URI_BYTES {
-        return None;
-    }
     let values = params.get("diagnostics")?.as_array()?;
     let mut diagnostics: Vec<_> = values.iter().filter_map(diagnostic).collect();
     let unreadable = values.len() - diagnostics.len();
@@ -206,11 +201,8 @@ mod tests {
     }
 
     #[test]
-    fn a_publication_with_no_usable_address_or_list_is_none() {
-        let uri = |length: usize| format!("file:///{}", "x".repeat(length - 8));
-        assert!(publication(&json!({"uri":uri(URI_BYTES),"diagnostics":[]})).is_some());
+    fn a_publication_with_no_address_or_no_list_is_none() {
         for params in [
-            json!({"uri":uri(URI_BYTES + 1),"diagnostics":[]}),
             json!({"diagnostics":[]}),
             json!({"uri":"file:///a","diagnostics":null}),
         ] {

@@ -145,6 +145,22 @@ fn what_is_left_out_of_the_diagnostics_of_a_file_is_noted_until_nothing_is() {
     server.accept(&publishing(&[])).unwrap();
     assert!(server.diagnostics["file-1"].is_empty());
     assert!(server.lost_diagnostics.is_empty());
+
+    // They go with the diagnostics of the text before.
+    server.accept(&publishing(&many)).unwrap();
+    server.retain_current_revision("file-1", 1);
+    assert_eq!(server.lost_diagnostics.len(), 1);
+    server.retain_current_revision("file-1", 2);
+    assert!(server.diagnostics.is_empty() && server.lost_diagnostics.is_empty());
+}
+
+#[test]
+fn the_messages_a_new_process_loses_are_counted_from_the_start() {
+    let mut server = waiting_server();
+    server.accept(&[frame("{"), frame("{")].concat()).unwrap();
+    assert_eq!(server.skipped.attempts(), 2);
+    server.restart("lost").unwrap();
+    assert_eq!(server.skipped.attempts(), 0);
 }
 
 #[test]

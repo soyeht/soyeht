@@ -115,7 +115,8 @@ watches the disk, keeps history); the app renders and edits.
     files; a language request about it answers `file_too_large`. A file that grows past that while
     it is open is closed in the server, and opened there again when it is small enough.
     A message of a server that is over 1 MiB, or no JSON, costs only itself: the request it answers,
-    if there is one, answers `harness_unavailable`, and the server goes on.
+    if there is one, answers `harness_unavailable`, and the server goes on. A length over 64 MiB is
+    taken for a broken header, and the server is started again.
 13. The same LSP provides go to definition, references and the symbol list.
     The symbol list has the symbols inside others too, each after the one that holds it, whichever
     form the server answers in. A kind the clients have no name for is given as the nearest one, or

@@ -28,6 +28,10 @@ struct Skipped {
     answers: AnswerId,
 }
 
+/// The longest message that is passed over. A length above it is taken for a broken header: waiting
+/// for its end would swallow everything the server says after it.
+const PASSED_OVER_BYTES: usize = 64 * limits::JSON_BYTES;
+
 /// One message of a server.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Message {
@@ -62,7 +66,7 @@ mod base64_bytes {
 
 impl Decoder {
     /// The messages that are whole with `chunk`. It fails only when the start of the next message
-    /// cannot be found any more; a message that cannot be read is told as such.
+    /// cannot be found any more, or not in reasonable time; a message that cannot be read is told as such.
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<Message>> {
         self.bytes.extend_from_slice(chunk);
         let mut messages = Vec::new();
@@ -93,6 +97,9 @@ impl Decoder {
                 }
                 let length = content_length(&self.bytes[..end])?;
                 self.bytes.drain(..end + SEPARATOR.len());
+                if length > PASSED_OVER_BYTES {
+                    return Err(Error::MessageTooLarge);
+                }
                 if length > limits::JSON_BYTES {
                     self.skipped = Some(Skipped {
                         left: length,
@@ -242,6 +249,15 @@ mod tests {
             }
             let unreadable = Message::Unreadable { answers, kind };
             assert_eq!(read, [unreadable, Message::Value(next.clone())]);
+        }
+    }
+
+    #[test]
+    fn a_length_no_message_has_fails_and_does_not_swallow_what_follows() {
+        let header = |length: usize| format!("Content-Length: {length}\r\n\r\n");
+        for (length, read) in [(PASSED_OVER_BYTES, true), (PASSED_OVER_BYTES + 1, false)] {
+            let pushed = Decoder::default().push(header(length).as_bytes());
+            assert_eq!(pushed.is_ok(), read, "{length}: {pushed:?}");
         }
     }
 

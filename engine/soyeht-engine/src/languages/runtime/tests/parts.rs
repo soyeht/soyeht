@@ -206,17 +206,32 @@ fn typing_in_a_large_document_does_not_pile_up_writes() {
 
 #[test]
 fn an_engine_that_starts_again_in_the_middle_of_a_write_finishes_it_once() {
+    // What the engine before was told each time the process took nothing is told to this one too.
+    for ticks in [0, 1, 2] {
+        an_engine_starts_again_after(ticks);
+    }
+}
+
+fn an_engine_starts_again_after(ticks: usize) {
     let (mut core, _directory, key) = core_with_a_ready_server_and_no_link();
-    let received = link_taking(&mut core, &[usize::MAX, 0]);
+    // One part, nothing four times, nine bytes, and nothing many times.
+    let mut takes = vec![0; 20];
+    (takes[0], takes[5]) = (usize::MAX, 9);
+    let received = link_taking(&mut core, &takes);
     let mut file = open_rust_file(&mut core, "open");
     let large = "x".repeat(TERMINAL_PAYLOAD_BYTES * 3);
     edit(&mut core, &key, &mut file, &large);
     apply_until_idle(&mut core);
-    assert_eq!(received.lock().unwrap().bytes.len(), TERMINAL_PAYLOAD_BYTES);
+    for _ in 0..ticks {
+        run_the_tick(&mut core);
+    }
+    let some = if ticks == 0 { 0 } else { 9 };
+    let taken = received.lock().unwrap().bytes.len();
+    assert_eq!(taken, TERMINAL_PAYLOAD_BYTES + some);
 
     core.languages = stored(&core);
     assert!(!language(&core.languages, &key).unwrap().lost_writes());
-    run_the_tick(&mut core);
+    run_until(&mut core, 2 * takes.len());
 
     let received = received.lock().unwrap();
     assert_eq!(texts(&received.bytes), [large]);
@@ -442,8 +457,11 @@ fn a_server_dropped_in_the_middle_of_a_write_leaves_no_receipt() {
 #[test]
 fn a_document_that_outgrows_the_limit_is_closed_and_opened_again_when_it_is_smaller() {
     let (mut core, key, mut file, received) = core_with_a_document(&[]);
-    for _ in 0..2 {
-        file.revision += 1;
+    let server = language_mut(&mut core.languages, &key).unwrap();
+    server.diagnostics.insert("open".into(), Vec::new());
+    server.lost_diagnostics.insert("open".into(), (1, 0));
+    for edits in 0..2 {
+        file.revision += edits;
         file.draft_text = Some("x".repeat(soyeht_lsp::DOCUMENT_BYTES + 1).into());
         core.editor.insert(file.clone());
         let refused = core.sync_language_document(&key, &file);
@@ -451,6 +469,8 @@ fn a_document_that_outgrows_the_limit_is_closed_and_opened_again_when_it_is_smal
     }
     // Closed once: it is not open the second time.
     assert_eq!(waiting(&core, &key), [written("didClose", "open.rs", "")]);
+    let server = language(&core.languages, &key).unwrap();
+    assert!(server.diagnostics.is_empty() && server.lost_diagnostics.is_empty());
     edit(&mut core, &key, &mut file, "small");
     apply_until_idle(&mut core);
 

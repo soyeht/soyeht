@@ -470,11 +470,13 @@ impl Core {
     /// the file's any more. It is opened again when it is small enough.
     fn close_language_document(&mut self, key: &str, uri: &str) -> Result<()> {
         let server = language_mut(&mut self.languages, key)?;
-        let told = server.documents.remove(uri).is_some_and(|document| {
-            document.generation == server.generation
-                && server.state == soyeht_protocol::LspState::Ready
-        });
-        if told {
+        let Some(document) = server.documents.remove(uri) else {
+            return Ok(());
+        };
+        server.forget_diagnostics(&document.file_id);
+        if document.generation == server.generation
+            && server.state == soyeht_protocol::LspState::Ready
+        {
             self.send_language_value(key, &soyeht_lsp::did_close(uri))?;
         }
         Ok(())
