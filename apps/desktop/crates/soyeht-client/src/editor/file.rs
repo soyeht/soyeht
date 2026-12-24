@@ -9,6 +9,7 @@
 mod delivery;
 mod held;
 mod retype;
+mod search;
 
 use super::at_least;
 use super::{
@@ -26,12 +27,13 @@ use crate::{
     reconnect::Backoff,
 };
 use soyeht_protocol::{
-    EditorLanguage, FileAuthor, FileDocument, FileFindQuery, FileFindResult, FileReadResult,
-    FileUndoResult, TextPosition, TextRange, WritingFormatKind,
+    EditorLanguage, FileAuthor, FileDocument, FileReadResult, FileUndoResult, TextPosition,
+    TextRange, WritingFormatKind,
 };
 use std::collections::VecDeque;
 
 pub use held::Action;
+pub use search::Search;
 
 /// What waits for the edits on their way to the engine.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,17 +49,6 @@ enum Deferred {
         range: TextRange,
         kind: WritingFormatKind,
     },
-}
-
-/// The search the replica last asked for, and what it found.
-#[derive(Debug, Clone, Default)]
-pub struct Search {
-    seq: u64,
-    /// Whether the answer takes the selection to the match.
-    navigate: bool,
-    /// The search again once the page that holds the match has been read, for the matches on it.
-    again: Option<(FileFindQuery, bool)>,
-    pub result: Option<FileFindResult>,
 }
 
 #[derive(Debug, Clone)]
@@ -553,76 +544,5 @@ impl EditorFile {
             effects.extend(self.flush());
         }
         effects
-    }
-
-    /// Searches the whole file from `from`. The answer takes the selection to the match when
-    /// `navigate` says so.
-    pub fn find(
-        &mut self,
-        query: FileFindQuery,
-        from: TextPosition,
-        forward: bool,
-        navigate: bool,
-    ) -> Vec<Effect> {
-        let Some(page) = self.page.as_ref().filter(|_| !self.has_unsent()) else {
-            return Vec::new();
-        };
-        self.search.seq += 1;
-        self.search.navigate = navigate;
-        self.search.again = Some((query.clone(), forward));
-        vec![send(EditorCommand::Find {
-            seq: self.search.seq,
-            file_id: self.doc.file_id.clone(),
-            revision: self.doc.revision.clone(),
-            query,
-            from,
-            forward,
-            page: PageRequest {
-                file_id: self.doc.file_id.clone(),
-                from_line: page.from_line,
-                lines: page.len(),
-                attempt: 0,
-            },
-        })]
-    }
-
-    /// What the search found. The match is selected, and when the page does not hold it the
-    /// page that does is read and the search made again for the matches on it.
-    pub fn found(&mut self, seq: u64, result: FileFindResult) -> Vec<Effect> {
-        if seq != self.search.seq {
-            return Vec::new();
-        }
-        let current = result.current.clone();
-        self.search.result = Some(result);
-        let Some(found) = current.filter(|_| self.search.navigate) else {
-            return Vec::new();
-        };
-        self.search.navigate = false;
-        self.place(Selection::selecting(found.range.start, found.range.end))
-    }
-
-    /// The search again, for the matches on the page just read, which may have changed.
-    fn search_again(&mut self) -> Vec<Effect> {
-        let Some((query, forward)) = self.search.again.clone() else {
-            return Vec::new();
-        };
-        let from = self
-            .search
-            .result
-            .as_ref()
-            .and_then(|result| result.current.as_ref())
-            .map_or_else(
-                || self.selection.range().start,
-                |found| found.range.start.clone(),
-            );
-        self.find(query, from, forward, false)
-    }
-
-    /// Forgets the search: the bar was closed.
-    pub fn stop_search(&mut self) {
-        self.search = Search {
-            seq: self.search.seq + 1,
-            ..Search::default()
-        };
     }
 }

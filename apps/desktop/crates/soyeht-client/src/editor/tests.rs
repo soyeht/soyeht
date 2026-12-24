@@ -572,7 +572,7 @@ fn a_search_selects_the_match_and_ignores_the_answer_to_an_older_one() {
             .editors
             .file_of_pane_mut("e1")
             .unwrap()
-            .find(query.clone(), from.clone(), true, true);
+            .find(query.clone(), from.clone(), true);
     let super::EditorCommand::Find { seq, .. } = sent(&first)[0].clone() else {
         panic!("no search");
     };
@@ -595,7 +595,7 @@ fn a_search_selects_the_match_and_ignores_the_answer_to_an_older_one() {
         .editors
         .file_of_pane_mut("e1")
         .unwrap()
-        .find(query, from, true, true);
+        .find(query, from, true);
     state.apply(answer(seq, 1, 6));
     assert_eq!(caret(&state), TextPosition { line: 0, column: 0 });
     state.apply(answer(seq + 1, 0, 4));

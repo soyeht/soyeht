@@ -1,0 +1,231 @@
+//! The find bar's search against what the engine answers, refuses and leaves unanswered.
+
+use super::{
+    EditorCommand, EditorEvent, Unsent,
+    tests::{caret, open, read, sent, snapshot, type_text, written},
+};
+use crate::{
+    Command, Effect, Error, Event, State,
+    testing::{answer, fail_write, pane, refused},
+};
+use serde_json::json;
+use soyeht_protocol::{ErrorKind, FileFindQuery, TextPosition, client_policy::EDITOR_EDITS_HELD};
+
+/// A file of one line whose page has been read.
+fn file() -> State {
+    open(&["one two three two"], 1)
+}
+
+fn at(column: u32) -> TextPosition {
+    TextPosition { line: 0, column }
+}
+
+fn search(state: &mut State, words: &str, forward: bool) -> Vec<Effect> {
+    let query = FileFindQuery {
+        text: words.into(),
+        case_sensitive: false,
+        whole_word: false,
+        regex: false,
+    };
+    let file = state.editors.file_of_pane_mut("e1").unwrap();
+    file.find(query, at(0), forward)
+}
+
+/// The search among what is sent: its number, words, start and direction.
+fn asked(effects: &[Effect]) -> Option<(u64, String, TextPosition, bool)> {
+    sent(effects).into_iter().find_map(|command| match command {
+        EditorCommand::Find {
+            seq,
+            query,
+            from,
+            forward,
+            ..
+        } => Some((seq, query.text, from, forward)),
+        _ => None,
+    })
+}
+
+/// The engine's answer to the search of `effects`: match `index` of 2, three letters at `column`.
+fn found(state: &mut State, effects: &[Effect], index: u32, column: u32) -> Vec<Effect> {
+    let (seq, ..) = asked(effects).expect("a search");
+    state.apply(Event::Editor(EditorEvent::Found {
+        seq,
+        file_id: "main".into(),
+        result: serde_json::from_value(json!({
+            "revision": "1", "total": 2,
+            "current": {"index": index, "range": {
+                "start": {"line": 0, "column": column},
+                "end": {"line": 0, "column": column + 3}}},
+            "visible": []
+        }))
+        .unwrap(),
+    }))
+}
+
+/// The search of `effects` does not come through, for `error`.
+fn fails(state: &mut State, effects: &[Effect], error: &Error) {
+    let command = sent(effects)
+        .into_iter()
+        .find(|command| matches!(command, EditorCommand::Find { .. }))
+        .expect("a search");
+    let command = Command::Editor(command);
+    assert!(command.failure_is_shown_in_place(error), "the bar says why");
+    if let Some(event) = command.failure(error) {
+        state.apply(event);
+    }
+}
+
+/// What the bar has to show: the number of the match of how many, and why there is no count.
+fn bar(state: &State) -> (Option<(u32, u32)>, Option<&str>) {
+    let search = &state.editors.file_of_pane("e1").unwrap().search;
+    let count = search
+        .result
+        .as_ref()
+        .and_then(|result| Some((result.current.as_ref()?.index, result.total)));
+    (count, search.problem.as_deref())
+}
+
+fn taken(state: &mut State, revision: u64) -> Vec<Effect> {
+    answer(state, written("main", "e1", revision, 1))
+}
+
+#[test]
+fn a_search_that_fails_takes_the_older_count_down_and_says_why() {
+    for error in [
+        refused(ErrorKind::InvalidParams),
+        Error::Timeout("file.find"),
+        Error::Busy,
+    ] {
+        let mut state = file();
+        let first = search(&mut state, "two", true);
+        found(&mut state, &first, 0, 4);
+        assert_eq!(bar(&state), (Some((0, 2)), None));
+        let second = search(&mut state, "tw(", true);
+        fails(&mut state, &second, &error);
+        assert_eq!(bar(&state), (None, Some(error.to_string().as_str())));
+        // The next answer takes the reason down.
+        let third = search(&mut state, "two", true);
+        found(&mut state, &third, 1, 14);
+        assert_eq!(bar(&state), (Some((1, 2)), None));
+    }
+}
+
+#[test]
+fn a_failure_of_an_older_search_says_nothing_of_the_newer_one() {
+    let mut state = file();
+    let first = search(&mut state, "t", true);
+    let second = search(&mut state, "two", true);
+    fails(&mut state, &first, &refused(ErrorKind::InvalidParams));
+    assert_eq!(bar(&state), (None, None));
+    found(&mut state, &second, 0, 4);
+    assert_eq!(bar(&state), (Some((0, 2)), None));
+}
+
+#[test]
+fn words_typed_while_edits_are_on_their_way_are_searched_once_the_engine_has_them() {
+    let mut state = file();
+    let first = search(&mut state, "two", true);
+    found(&mut state, &first, 0, 4);
+    type_text(&mut state, "x");
+    assert_eq!(asked(&search(&mut state, "three", true)), None);
+    // The count of the older words is not left beside these.
+    assert_eq!(bar(&state), (None, None));
+    let effects = taken(&mut state, 2);
+    let (_, words, from, forward) = asked(&effects).expect("searched once the edit is in");
+    assert_eq!((words.as_str(), from, forward), ("three", at(0), true));
+    found(&mut state, &effects, 0, 8);
+    let file = state.editors.file_of_pane("e1").unwrap();
+    assert_eq!(file.selection.range().start, at(8));
+}
+
+#[test]
+fn a_search_on_its_way_when_the_text_changes_still_goes_to_its_match() {
+    let mut state = file();
+    let first = search(&mut state, "two", true);
+    type_text(&mut state, "x");
+    let typed_at = caret(&state);
+    // About the text before the edit: the caret stays with the person.
+    found(&mut state, &first, 0, 4);
+    assert_eq!(caret(&state), typed_at);
+    let again = taken(&mut state, 2);
+    let (_, words, from, _) = asked(&again).expect("asked again");
+    assert_eq!((words.as_str(), from), ("two", at(0)));
+    found(&mut state, &again, 0, 5);
+    assert_eq!(caret(&state), at(8));
+    // Once answered it is only counted again, which moves nothing.
+    type_text(&mut state, "y");
+    let typed_at = caret(&state);
+    let count = taken(&mut state, 3);
+    found(&mut state, &count, 1, 0);
+    assert_eq!(caret(&state), typed_at);
+}
+
+#[test]
+fn a_count_made_again_after_stepping_back_stays_on_its_match() {
+    let mut state = file();
+    let back = search(&mut state, "two", false);
+    found(&mut state, &back, 1, 14);
+    type_text(&mut state, "x");
+    let again = taken(&mut state, 2);
+    let (_, _, from, forward) = asked(&again).expect("counted again");
+    // Looking back from the match would give the one before it.
+    assert_eq!((from, forward), (at(14), true));
+}
+
+#[test]
+fn a_search_that_waits_for_edits_the_engine_is_not_taking_says_they_are_held() {
+    let mut state = file();
+    type_text(&mut state, "x");
+    let caret_before = caret(&state);
+    assert_eq!(asked(&search(&mut state, "two", true)), None);
+    assert_eq!(bar(&state), (None, None));
+    fail_write(&mut state, "main", Unsent::Late);
+    assert_eq!(bar(&state), (None, Some(EDITOR_EDITS_HELD)));
+    // And so does a search asked for while they are held.
+    assert_eq!(asked(&search(&mut state, "three", true)), None);
+    assert_eq!(bar(&state), (None, Some(EDITOR_EDITS_HELD)));
+    let effects = taken(&mut state, 2);
+    found(&mut state, &effects, 0, 8);
+    assert_eq!(bar(&state), (Some((0, 2)), None));
+    assert_eq!(caret(&state), at(8), "its match, asked for while held");
+    assert_ne!(caret_before, at(8));
+}
+
+#[test]
+fn without_a_connection_the_bar_says_so_and_counts_again_on_the_next() {
+    let gone = Error::Disconnected.to_string();
+    let mut state = file();
+    type_text(&mut state, "x");
+    search(&mut state, "two", true);
+    state.editors.connection_lost();
+    assert_eq!(bar(&state), (None, Some(gone.as_str())));
+    assert_eq!(asked(&search(&mut state, "three", true)), None);
+    assert_eq!(bar(&state), (None, Some(gone.as_str())));
+    let panes = vec![pane("e1", "w", "editor")];
+    let files = vec![super::tests::doc("main", "e1", 1, 1, false)];
+    state.apply(Event::Connected(snapshot(panes, files)));
+    let effects = taken(&mut state, 2);
+    let effects = if asked(&effects).is_some() {
+        effects
+    } else {
+        state.apply(read("main", "e1", 2, 0, &["xone two three two"], 1))
+    };
+    let typed_at = caret(&state);
+    found(&mut state, &effects, 0, 9);
+    assert_eq!(bar(&state), (Some((0, 2)), None));
+    // Nothing was left on its way, so the count moves nothing.
+    assert_eq!(caret(&state), typed_at);
+}
+
+#[test]
+fn a_search_the_file_changed_under_says_so_until_it_is_counted_again() {
+    let mut state = file();
+    let first = search(&mut state, "two", true);
+    let stale = refused(ErrorKind::StaleVersion);
+    fails(&mut state, &first, &stale);
+    assert_eq!(bar(&state), (None, Some(stale.to_string().as_str())));
+    let again = state.apply(read("main", "e1", 2, 0, &["one two three two"], 1));
+    found(&mut state, &again, 0, 4);
+    assert_eq!(bar(&state), (Some((0, 2)), None));
+    assert_eq!(caret(&state), at(0), "a count moves nothing");
+}

@@ -145,6 +145,12 @@ pub enum Failure {
         workspace_id: String,
         refusal: Refusal,
     },
+    /// A search of the find bar that was refused or got no answer: the bar says why.
+    Find {
+        file_id: String,
+        seq: u64,
+        reason: String,
+    },
 }
 
 /// Why a write is still unsent.
@@ -411,6 +417,11 @@ pub(crate) fn failure(command: &EditorCommand, error: &Error) -> Option<Event> {
         } => Failure::List {
             workspace_id: workspace_id.clone(),
             path: path.clone(),
+        },
+        EditorCommand::Find { seq, file_id, .. } => Failure::Find {
+            file_id: file_id.clone(),
+            seq: *seq,
+            reason,
         },
         _ => return None,
     };
