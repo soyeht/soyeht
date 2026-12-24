@@ -61,7 +61,7 @@ fn pane_defaults(store: &impl StorePort) -> Result<PaneDefaults> {
 /// The folder a pane's process starts in, always in the platform's canonical form: a client may
 /// send any spelling of the folder, including the extended `\\?\C:\...` one that `cmd.exe` cannot
 /// start in.
-fn process_directory(requested: &str) -> Result<String> {
+pub(crate) fn process_directory(requested: &str) -> Result<String> {
     if !Path::new(requested).is_absolute() || !Path::new(requested).is_dir() {
         return Err(errors::invalid("Pane directory must exist and be absolute"));
     }
