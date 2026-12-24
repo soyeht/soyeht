@@ -19,7 +19,7 @@
     let end: String
     private var window = Data()
     /// Bytes received since the last reset.
-    private var received = 0
+    private(set) var received = 0
     private let parser: Terminal?
 
     init(paneId: String, lastLine: String, end: String, parses: Bool = true) {
@@ -107,17 +107,20 @@
       app.refreshTerminal(surface.paneId)
     }
     // The replays come one after another and are read on the main actor, which the other tests
-    // share: how long a group takes says nothing, so the wait is for the next terminal of it.
+    // share: how long a group takes says nothing, so the wait ends when no replay moves any more.
+    // A replay moves when it is longer than it has been in this wait: one that starts again and
+    // again, on a connection that is made again and again, does not.
     func hold(_ group: [Surface], _ what: String) async {
-      var held = 0
-      while held < group.count {
-        let before = held
-        guard await settles(seconds: 40, { group.count(where: \.holdsHistory) > before }) else {
+      var longest = group.map(\.received)
+      func moved() -> Bool { zip(group, longest).contains { $0.received > $1 } }
+      func held() -> Bool { group.allSatisfy(\.holdsHistory) }
+      while !held() {
+        guard await settles(seconds: 40, { moved() || held() }) else {
           let state = group.map(\.progress).joined(separator: "; ")
-          Issue.record("\(what): no other terminal got its history in time: \(state)")
+          Issue.record("\(what): no replay moves and not every history is there: \(state)")
           return
         }
-        held = group.count(where: \.holdsHistory)
+        longest = zip(group, longest).map { max($0.received, $1) }
       }
     }
     func expectOneConnection(_ revision: UInt64, _ what: String) {

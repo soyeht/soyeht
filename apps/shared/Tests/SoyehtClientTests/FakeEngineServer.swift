@@ -143,27 +143,37 @@
     /// Ends the server and returns once its thread has left, so that nothing of it can touch a
     /// descriptor of the process again. A thread that does not leave fails the test, and keeps its
     /// descriptors: closing them under it is the fault this waits to avoid. A later stop tries again.
-    func stop(within quiet: Duration = TestDeadline.quiet) {
-      let done = lock.withLock {
+    ///
+    /// It holds its caller, mostly the main actor every test shares, so its bound is short: the
+    /// thread leaves at once unless an `answer` holds it.
+    func stop(
+      within quiet: Duration = .seconds(10), sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+      lock.withLock {
         stopped = true
         // The thread closes the connection under this lock, so the number is still its own.
         if connection >= 0 { shutdown(connection, SHUT_RDWR) }
-        return released
       }
-      if done { return }
       wakeAccept()
-      let seconds = TestDeadline.loadScaled(quiet).components.seconds
-      guard thread.wait(timeout: .now() + .seconds(Int(seconds))) == .success else {
-        Issue.record("The fake engine's thread had not left \(seconds) s after stop()")
+      let limit = TestDeadline.loadScaled(quiet)
+      guard thread.wait(timeout: .now() + limit / .seconds(1)) == .success else {
+        Issue.record(
+          "The fake engine's thread had not left \(limit) after stop()",
+          sourceLocation: sourceLocation)
         return
       }
+      // One stop alone closes the listener: closed twice, the number is another socket's by then.
+      let closes = lock.withLock {
+        defer { released = true }
+        return !released
+      }
+      guard closes else { return }
       close(listener)
       unlink(path)
-      lock.withLock { released = true }
     }
 
     /// A thread still waiting for a client gets one, and finds the server stopped. With no such
-    /// thread this reaches nobody.
+    /// thread this reaches nobody, and a listener whose backlog is full refuses it at once.
     private func wakeAccept() {
       let client = socket(AF_UNIX, SOCK_STREAM, 0)
       guard client >= 0 else { return }

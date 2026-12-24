@@ -25,24 +25,47 @@
     }
   }
 
+  /// An answer that holds the server's thread until the test lets it go.
+  private final class HeldAnswer: Sendable {
+    private let state = OSAllocatedUnfairLock(initialState: (reached: false, left: false))
+    private let held = DispatchSemaphore(value: 0)
+
+    var reached: Bool { state.withLock { $0.reached } }
+    var left: Bool { state.withLock { $0.left } }
+
+    func hold() {
+      state.withLock { $0.reached = true }
+      held.wait()
+      state.withLock { $0.left = true }
+    }
+
+    func release() { held.signal() }
+  }
+
+  /// A server whose thread is in the middle of an answer, and the wire that asked.
+  @MainActor private func serverHeld(by answer: HeldAnswer) async throws -> (
+    FakeEngineServer, Wire
+  ) {
+    let server = try FakeEngineServer(answer: { _ in
+      answer.hold()
+      return nil
+    })
+    let wire = try await server.openedWire()
+    try await wire.send(.object(["id": .string("1"), "method": .string("test")]))
+    try await waitUntil { answer.reached }
+    // The listener, and the connection it accepted.
+    #expect(descriptors(boundTo: server.path) == 2)
+    return (server, wire)
+  }
+
   /// A stopped server has no thread that could read a descriptor another test's socket now has.
   /// Its thread is in the middle of an answer when it is stopped, and `stop()` waits for it.
   @MainActor @Test func aStoppedFakeEngineHasNoThreadAndNoDescriptor() async throws {
-    let (reached, held) = (AsyncStream.makeStream(of: Void.self), DispatchSemaphore(value: 0))
-    let left = OSAllocatedUnfairLock(initialState: false)
-    let server = try FakeEngineServer(answer: { _ in
-      reached.continuation.yield()
-      held.wait()
-      left.withLock { $0 = true }
-      return .object([:])
-    })
-    let wire = try await server.openedWire()
-    #expect(descriptors(boundTo: server.path) == 2)
-    try await wire.send(.object(["id": .string("1"), "method": .string("test")]))
-    for await _ in reached.stream { break }
-    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(200)) { held.signal() }
+    let answer = HeldAnswer()
+    let (server, wire) = try await serverHeld(by: answer)
+    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(200)) { answer.release() }
     server.stop()
-    #expect(left.withLock { $0 }, "stop() returned with the server's thread still answering")
+    #expect(answer.left, "stop() returned with the server's thread still answering")
     #expect(descriptors(boundTo: server.path) == 0)
     wire.close()
   }
@@ -59,18 +82,11 @@
   /// A thread that never leaves fails the test that stops it, and keeps the descriptors it may
   /// still read.
   @MainActor @Test func aFakeEngineThatCannotStopSaysSo() async throws {
-    let (reached, held) = (AsyncStream.makeStream(of: Void.self), DispatchSemaphore(value: 0))
-    let server = try FakeEngineServer(answer: { _ in
-      reached.continuation.yield()
-      held.wait()
-      return nil
-    })
-    let wire = try await server.openedWire()
-    try await wire.send(.object(["id": .string("1"), "method": .string("test")]))
-    for await _ in reached.stream { break }
-    withKnownIssue { server.stop(within: .zero) }
+    let answer = HeldAnswer()
+    let (server, wire) = try await serverHeld(by: answer)
+    await withKnownIssue { server.stop(within: .zero) }
     #expect(descriptors(boundTo: server.path) == 2)
-    held.signal()
+    answer.release()
     server.stop()
     #expect(descriptors(boundTo: server.path) == 0)
     wire.close()
