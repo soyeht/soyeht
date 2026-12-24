@@ -592,6 +592,11 @@ const FOLDER_WALKS: &[(&str, usize, &str)] = &[
         "accepted under the lock: pane.experiment.export",
     ),
     (
+        "soyeht-engine/src/folder_list.rs",
+        1,
+        "offload: folder.list",
+    ),
+    (
         "soyeht-engine/src/immutable_file.rs",
         1,
         "one level each: under the lock today for the folder of a document's image (ADR 0147, \
