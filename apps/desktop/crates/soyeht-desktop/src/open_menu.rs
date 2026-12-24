@@ -1,8 +1,9 @@
 //! Which popup menu is open. Only one is open at a time; the rules (a second click on the
 //! button closes it, a click elsewhere closes it, Escape closes it, a harness picker's "More
-//! harnesses" entry starts collapsed) are plain state, so they are unit tests and not
-//! window behaviour.
+//! harnesses" entry and the "+" menu's terminal harnesses start collapsed) are plain state, so
+//! they are unit tests and not window behaviour.
 
+use soyeht_client::new_terminal::Listed;
 use std::time::{Duration, Instant};
 
 /// A popup menu: the control that opens it and what it belongs to.
@@ -55,11 +56,20 @@ pub enum Menu {
 /// time the button's click is the same click and must not open the menu again.
 const SAME_CLICK: Duration = Duration::from_millis(350);
 
+/// The folded entries of the open menu that the person opened.
+#[derive(Debug, Default)]
+struct Expanded {
+    /// The "More agents" entry of the open harness picker.
+    more_harnesses: bool,
+    /// The harnesses a new terminal can run, in the "+" menu, as listed when the person opened
+    /// the list; `None` while it is folded, when a terminal is a plain shell.
+    terminal_harnesses: Option<Vec<Listed>>,
+}
+
 #[derive(Debug, Default)]
 pub struct OpenMenu {
     open: Option<Menu>,
-    /// The "More agents" entry of the open harness picker is expanded.
-    more_harnesses: bool,
+    expanded: Expanded,
     /// The button of the open menu that waits for its second press.
     armed: Option<String>,
     /// What a click elsewhere closed, and when.
@@ -78,7 +88,14 @@ impl OpenMenu {
 
     /// Whether "More agents" is expanded in the open menu.
     pub fn more_harnesses(&self) -> bool {
-        self.open.is_some() && self.more_harnesses
+        self.open.is_some() && self.expanded.more_harnesses
+    }
+
+    /// What the open menu listed for a new terminal when the person opened that list; `None`
+    /// while it is folded.
+    pub fn terminal_harnesses(&self) -> Option<&[Listed]> {
+        self.open.as_ref()?;
+        self.expanded.terminal_harnesses.as_deref()
     }
 
     /// The press on the control of `menu` at `now`: opens it, or closes it when it is the open
@@ -120,7 +137,7 @@ impl OpenMenu {
 
     /// What was open inside a menu, or armed there, goes with it.
     fn start_over(&mut self) {
-        self.more_harnesses = false;
+        self.expanded = Expanded::default();
         self.armed = None;
     }
 
@@ -146,7 +163,15 @@ impl OpenMenu {
     /// Expands or collapses "More agents" in the open menu.
     pub fn toggle_more_harnesses(&mut self) {
         if self.open.is_some() {
-            self.more_harnesses = !self.more_harnesses;
+            self.expanded.more_harnesses = !self.expanded.more_harnesses;
+        }
+    }
+
+    /// Lists the harnesses a new terminal can run, `listed` now, or folds the list.
+    pub fn toggle_terminal_harnesses(&mut self, listed: Vec<Listed>) {
+        if self.open.is_some() {
+            let folded = self.expanded.terminal_harnesses.is_none();
+            self.expanded.terminal_harnesses = folded.then_some(listed);
         }
     }
 }
@@ -227,6 +252,30 @@ mod tests {
         assert!(menus.more_harnesses());
         menus.toggle_more_harnesses();
         assert!(!menus.more_harnesses());
+    }
+
+    #[test]
+    fn a_terminal_is_a_plain_shell_until_its_harnesses_are_listed_and_again_once_closed() {
+        let now = Instant::now();
+        let mut menus = OpenMenu::default();
+        let listed = vec![Listed {
+            id: "registry.some".to_owned(),
+            name: "Some".to_owned(),
+        }];
+        menus.toggle_terminal_harnesses(listed.clone());
+        assert_eq!(
+            menus.terminal_harnesses(),
+            None,
+            "nothing is open to expand"
+        );
+        menus.toggle(Menu::NewPane, now);
+        assert_eq!(menus.terminal_harnesses(), None);
+        menus.toggle_terminal_harnesses(listed.clone());
+        assert_eq!(menus.terminal_harnesses(), Some(&listed[..]));
+        assert!(!menus.more_harnesses());
+        menus.close();
+        menus.toggle(Menu::NewPane, now);
+        assert_eq!(menus.terminal_harnesses(), None);
     }
 
     #[test]

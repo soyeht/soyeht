@@ -289,11 +289,13 @@ ADR when you change a boundary.
   desktop (and its views at a smaller window), the Android core and the Kotlin of the Android app
   (`android_core`, `android`; the generated `DesignTokens.kt` is not scanned), each Swift package,
   and the Python of `scripts/` and `contracts/`.
-- A new Rust, Swift or Python file may not exceed 800 lines, tests included. A file already
-  above 800 lines may not grow past its recorded cap. Split it instead. The Python measured
-  is that of `scripts/` and `contracts/` (a generated output, whose first line starts with
-  `# Generated from contracts/`, is exempt). The check does not measure TypeScript yet: the
-  rule still applies to it, but nothing enforces it.
+- A new Rust, Swift or Python file may not exceed 800 lines, tests included. A file already above
+  800 lines may not grow past its recorded cap. Split it instead. A generated output is not counted
+  by this rule in any language: its first line is the header, or its name is `generated.rs`,
+  `Generated.swift` or `generated.ts`. `contracts/generate.py --check` fails on a file that has the
+  header or one of these names and that the generator does not write. The Python measured is that of
+  `scripts/` and `contracts/`. The check does not measure TypeScript yet: the rule still applies to
+  it, but nothing enforces it.
 - Loose Swift padding, corner-radius, system font-size and font-name literals, and the
   numbers `4096` and `512` anywhere in a Rust line of the engine, `apps/desktop` or `apps/android/core` (code, test
   or comment; `limits.rs` and generated files are exempt), may not grow per file. Use a
@@ -328,6 +330,9 @@ ADR when you change a boundary.
   its message text, which can carry paths. A failure that can repeat keeps a
   `Streak` (`soyeht_platform::log::streak`): it carries the retry backoff and says when to log, which is the
   first failure and each change of kind; the caller logs the recovery when it wants to.
+  A `Streak` is for what this program retries; a failure that a peer causes, where a change of kind
+  must not buy a line, keeps a `Repeats` (`soyeht_platform::log::repeats`): the first of each kind,
+  then one line a minute with the count.
   A repeating condition that is not a failure follows the same idea: a slow Core lock hold
   logs the first, a hold twice as long, and a summary each minute with the count and the
   worst (`slow_holds.rs`).
@@ -395,6 +400,10 @@ sharing one is a follow-up.) More than 400 needs a line in the PR body that says
 PR, the post-merge gate from the squash commit message, as for `Verification change:`.
 `agent_precheck.py` shows the number, the removed tests and the waived weakenings before a
 push (give it the body with `--pr-text FILE`, so it reads the lines too).
+After a merge the length check reports and never fails, whatever made the function long, because two landings
+can do it together. Every function of main over 120 lines, with the landings that made it longer, is printed by
+each post-merge run, each pass of the watch and each fast plan until it is split (`post_merge_lengths.py`,
+ADR 0092).
 
 ## The Core lock
 
@@ -413,6 +422,8 @@ The tick sleeps until the earliest deadline its subsystems report (`tick_due.rs`
 by an event, so new work in `poll_output` reports when it needs the tick, or starts only from an
 event that raises it (ADR 0147, step 1b); `tests/tick_deadlines.rs` runs the engine with the
 ceiling at a minute to show that none relies on the safety net.
+A walk of a folder or the read of a whole program starts with `disk_walk::refuse_under_lock`, which
+fails on a thread that holds the lock; `disk_walk::Accepted` lists the walks ADR 0079 accepts there.
 `tests/blocking_io_rule.rs` and `tests/core_lock.rs` enforce this; the first counts the callers
 of `pty_request` that have not moved yet, and the count may not grow.
 
@@ -536,6 +547,12 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   `--pr-text FILE`, the PR title and body you are about to give `gh pr create`) for AI
   attribution, `swift format lint --strict` (100 columns, `.swift-format`) on the changed Swift
   files, `contracts/generate.py --check` with the contracts tests, then `check_quality.py`.
+  The checks run 4 at a time (`SOYEHT_PRECHECK_JOBS`, from 1 to 16; anything else is an error)
+  with the report in the same order, and `check_quality.py` runs alone at the end; a new check must
+  be able to run beside the others, or it goes in `RUN_ALONE` or `NOT_TOGETHER` of the script with
+  its reason. The bound is there because the longest check sets the wall time long before it, and
+  checks started beyond the cores only slow tests that have deadlines of their own. The precheck
+  does not look at the host load: where several run at once, set the variable lower.
   Do not skip the forbidden-terms step: with no vocabulary it still scans messages. With a
   vocabulary (see "The vocabulary lookup" below) it runs the full scan too.
 - Fast check, also run by the pre-push hook
@@ -589,8 +606,9 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   The hosted check runs the tier in two halves: `--pr-text skip` once per push to a pull request into main
   (one into another branch waits until its base is main), in parallel parts that
   `hosted_gate.py plan` makes from the step list (`LINUX_PARTS`; every other area takes the one Mac, which
-  also repeats the engine's clippy and unit tests for a path of `MACOS_ENGINE` in `gate_plan.py`: new engine
-  code with a macOS `cfg` goes there) and that the job `merge-gate` sums up, and
+  also repeats the engine's two clippy steps, `engine:build` and the unit tests for a path of `MACOS_ENGINE` in
+  `gate_plan.py`: new engine code that names a system or processor in a `cfg`, reads `env::consts` or uses
+  `libc` goes there, and a test finds it) and that the job `merge-gate` sums up, and
   `--pr-text only` (the three `pr_text_steps`, the only ones that get the `--event-file`) again on every edit of
   the title or body, in minutes and without cancelling the gate. The newest `check-all` of the head
   commit is the verdict, once it is newer than the newest `pr-text` (ADR 0092, amendment of 2026-12-22, has
@@ -600,7 +618,9 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   watches by step id and needs `Verification change: removes step <id> because <reason>` in the PR body.
 - Two guards keep a green step honest: a step that names one Rust test passes only when exactly
   that test ran (`require_one_rust_test.py`), and the e2e steps fail when the run made macOS ask
-  for a privacy permission on behalf of the engine's executables (`tcc_guard.py`).
+  for a privacy permission on behalf of the engine's executables (`tcc_guard.py`). The second one checks
+  something only where the suites run on a Mac: the local gate, the full gate without `--remote` and the
+  Mac-only run below. On Linux (the hosted check, the remote host) it has nothing to read, and passes.
 - A contributor without the vocabulary sets `SOYEHT_SKIP_FORBIDDEN_TERMS=1`: `forbidden_terms.py` then
   skips the vocabulary scan with a loud banner, still rejects AI attribution in commit messages, and
   `check_all.sh` repeats the reminder at the end. Supplied `FORBIDDEN_TERMS` always win, and
@@ -638,7 +658,8 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   (`$SOYEHT_MAIN_HEALTH_DIR`, else `.cache/main-health` of the main checkout; one place, `gate_base.main_health_dir`). It reads
   the `Verification change:` and `Test growth allowance:` lines from the squash commit message, as
   the pre-merge gate reads them from the PR body, so the merge must keep those lines in the commit body. When it
-  is red it reruns the failing step once (a pass is recorded as flaky and blames no commit, and
+  is red it reruns the failing step once (never `e2e:tcc-check`, which cannot be judged without the suites: main
+  stays red with no culprit until a person looks; a pass is recorded as flaky and blames no commit, and
   the steps the failed run never reached still run), then finds the culprit commit by running only the failing step on the commits since the last
   green main (`last_green.json`: a `pass`, or a `needs-measurement` run, where every step passed
   and only the editor measurement on the VM is missing). A probe first runs the steps its step
@@ -672,7 +693,10 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   the flaky steps that are `chronic` (2 or more flakes in the last 10 runs, from `flakes.json`): fix
   them, never skip them. With
   `--remote HOST --remote-root PATH` the engine, desktop, e2e and timing steps run on a Linux host
-  through `scripts/remote_gate.sh` (`docs/dev-local.md`). The plan prints a warning while
+  through `scripts/remote_gate.sh` (`docs/dev-local.md`). `post_merge.py --mac` is the Mac-only run for what
+  that leaves unchecked on macOS (the e2e suites with the TCC guard, the engine's clippy, build and tests): the
+  coordinator runs it once a day and on demand, agents do not. It writes `mac.json` in the health directory,
+  names the failing steps and the log, and never causes a revert. The plan prints a warning while
   `latest.json` says main is red, and a note while it says flaky or `host`. The editor measurement on the VM is collected separately,
   when the editor hash changes. Run `--tier full` yourself before a merge when you want
   certainty.
