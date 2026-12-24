@@ -106,7 +106,7 @@ fn follow_a_message(attachments: &Value, configuration_pending: bool) {
         });
         let prompt = held.prompt(HELD_TURN, attachments);
         if let Some(id) = changing {
-            assert_eq!(held.waiting(), [prompt.clone()], "echo {echo}");
+            assert_eq!(held.waiting(), std::slice::from_ref(&prompt), "echo {echo}");
             assert!(said(&transcript_items(&mut held.client, &pane)).is_empty());
             fs::write(held.rig.path.join("native/config-release"), b"").unwrap();
             let answer = held.client.wait(id);
@@ -189,7 +189,7 @@ fn a_queued_message_enters_the_transcript_when_its_turn_starts_and_not_before() 
         let first = held.prompt(HELD_TURN, &json!([]));
         held.started(&first);
         let second = held.prompt("silent", &json!([]));
-        assert_eq!(held.waiting(), [second.clone()], "echo {echo}");
+        assert_eq!(held.waiting(), std::slice::from_ref(&second), "echo {echo}");
         assert_eq!(said(&transcript_items(&mut held.client, &pane)).len(), 1);
 
         held.release();

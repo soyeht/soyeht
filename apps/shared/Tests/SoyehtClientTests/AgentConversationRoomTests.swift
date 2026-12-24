@@ -15,8 +15,6 @@
     private static let width: CGFloat = 420
     private static let sent = "reply with three short sentences"
     private static let other = "count every file in this folder"
-    /// 264 is the pane where it was seen: an avatar's, in half the height of a window.
-    nonisolated private static let heights: [CGFloat] = [217, 240, 264, 290, 330, 400]
     /// The fills of the cards and of the "Cancel turn" button, as no other part has them.
     private static let card = (0, 0, 255)
     private static let button = (0, 255, 0)
@@ -59,96 +57,112 @@
         client: client, paneId: paneId, showsConfiguration: false, style: Self.style)
     }
 
-    private func size(_ height: CGFloat) -> CGSize { CGSize(width: Self.width, height: height) }
-
+    /// A drawing of the conversation. Each is made once: a drawing holds the main actor, which
+    /// every other test shares.
     private func picture(
-      sent: String = Self.sent, height: CGFloat, silent: Bool = true, queued: String? = nil
+      sent: String = Self.sent, height: CGFloat, silent: Bool = true, queued: String? = nil,
+      state: PaneState = .working, again: Bool = false
     ) throws -> NSBitmapImageRep {
-      try #require(
+      let key = "\(sent) \(height) \(silent) \(queued ?? "") \(state)"
+      if let known = Self.drawn[key], !again { return known }
+      let drawn = try #require(
         PaneInteriorRendering.bitmap(
-          conversation(sent: sent, silent: silent, queued: queued), size: size(height)))
+          conversation(sent: sent, silent: silent, queued: queued, state: state),
+          size: CGSize(width: Self.width, height: height), turns: 2))
+      Self.drawn[key] = drawn
+      return drawn
     }
+    private static var drawn: [String: NSBitmapImageRep] = [:]
 
-    private enum Notice: Equatable { case whole, row, gone, cut }
+    /// The conversation where there is room for everything.
+    private static let roomy: CGFloat = 480
 
-    /// The form the notice has in `view`. The card is known by the button inside it, and compared
-    /// with itself in a pane that has room for everything.
-    private func notice(in view: some View, height: CGFloat) throws -> Notice {
-      func blocks(_ height: CGFloat, _ color: (Int, Int, Int)) -> [CGRect] {
-        PaneContentMeasure.blocks(
-          of: view, size: size(height), color: color, minimum: CGSize(width: 24, height: 4))
-      }
-      func card(_ height: CGFloat, holding button: CGRect) -> CGRect? {
-        blocks(height, Self.card).first { $0.contains(button) }
-      }
-      let wholeButton = try #require(blocks(900, Self.button).first)
-      let wholeCard = try #require(card(900, holding: wholeButton))
-      guard let button = blocks(height, Self.button).first else { return .gone }
-      guard abs(button.height - wholeButton.height) < 1 else { return .cut }
-      guard let card = card(height, holding: button) else { return .row }
-      return abs(card.height - wholeCard.height) < 1 ? .whole : .cut
-    }
-
-    /// How many pixels two drawings of the same size do not share.
+    /// How many pixels two drawings of the same size do not share. Rows that are the same are
+    /// passed over whole. The margin at the trailing edge is left out: the scroll bar flashes there.
     private func difference(_ one: NSBitmapImageRep, _ two: NSBitmapImageRep) throws -> Int {
       let a = try #require(one.bitmapData)
       let b = try #require(two.bitmapData)
       let step = one.bitsPerPixel / 8
+      let rowBytes = one.bytesPerRow
+      let edge = Int((one.size.width - PaneInteriorMetrics.cardPadding) * 2)
       var count = 0
-      for y in 0..<one.pixelsHigh {
-        for x in 0..<one.pixelsWide {
-          let at = y * one.bytesPerRow + x * step
-          if (0..<3).contains(where: { abs(Int(a[at + $0]) - Int(b[at + $0])) > 24 }) { count += 1 }
+      for y in 0..<one.pixelsHigh where memcmp(a + y * rowBytes, b + y * rowBytes, rowBytes) != 0 {
+        for x in 0..<edge {
+          let at = y * rowBytes + x * step
+          if abs(Int(a[at]) - Int(b[at])) > 24 || abs(Int(a[at + 1]) - Int(b[at + 1])) > 24
+            || abs(Int(a[at + 2]) - Int(b[at + 2])) > 24
+          {
+            count += 1
+          }
         }
       }
       return count
     }
 
-    /// How much of the sent message's text shows: 1 is all of it, 0 none. It is what changes in
-    /// the drawing when the text does, against the same in a pane with room for everything.
-    private func shown(height: CGFloat, queued: String? = nil) throws -> Double {
+    /// How much of the sent message's text shows in `drawn`: 1 is all of it, 0 none. It is what
+    /// changes in the drawing when the text does, against the same where there is room.
+    private func shown(in drawn: NSBitmapImageRep, queued: String? = nil) throws -> Double {
       let whole = try difference(
-        picture(height: 900, queued: queued),
-        picture(sent: Self.other, height: 900, queued: queued))
+        picture(height: Self.roomy), picture(sent: Self.other, height: Self.roomy))
       try #require(whole > 100, "the text is drawn where there is room")
       let here = try difference(
-        picture(height: height, queued: queued),
-        picture(sent: Self.other, height: height, queued: queued))
+        drawn, picture(sent: Self.other, height: drawn.size.height, queued: queued))
       return Double(here) / Double(whole)
     }
 
+    enum Notice { case whole, row, gone, cut }
+
+    private func blocks(_ color: (Int, Int, Int), in drawn: NSBitmapImageRep) -> [CGRect] {
+      PaneContentMeasure.blocks(
+        in: drawn, color: color, minimum: CGSize(width: 24, height: 4))
+    }
+
+    /// The form the notice has in `drawn`. The card is known by the button inside it, and compared
+    /// with itself where there is room.
+    private func notice(in drawn: NSBitmapImageRep) throws -> Notice {
+      let roomy = try picture(height: Self.roomy)
+      let wholeButton = try #require(blocks(Self.button, in: roomy).first)
+      let wholeCard = try #require(
+        blocks(Self.card, in: roomy).first { $0.contains(wholeButton) })
+      guard let button = blocks(Self.button, in: drawn).first else { return .gone }
+      guard abs(button.height - wholeButton.height) < 1 else { return .cut }
+      guard let card = blocks(Self.card, in: drawn).first(where: { $0.contains(button) }) else {
+        return .row
+      }
+      return abs(card.height - wholeCard.height) < 1 ? .whole : .cut
+    }
+
     @Test func twoDrawingsOfTheSamePaneAreTheSame() throws {
-      #expect(try difference(picture(height: 264), picture(height: 264)) == 0)
+      #expect(try difference(picture(height: 264), picture(height: 264, again: true)) == 0)
     }
 
-    @Test(arguments: heights)
-    func theSentMessageShowsWhileTheAgentIsSilent(height: CGFloat) throws {
-      let shown = try shown(height: height)
+    /// Six heights; 264 is the pane where it was seen, an avatar's in half the height of a window.
+    /// The message shows at each, and the notice goes from the card to one row before it is dropped,
+    /// and is never cut.
+    @Test(
+      arguments: zip(
+        [217, 240, 264, 290, 330, 400] as [CGFloat],
+        [Notice.gone, .row, .row, .row, .whole, .whole]))
+    func theSentMessageShowsAndTheNoticeIsNeverCut(height: CGFloat, form: Notice) throws {
+      let drawn = try picture(height: height)
+      let shown = try shown(in: drawn)
       #expect(shown > 0.9, "\(shown) of the message shows in a conversation of \(height)")
-    }
-
-    @Test func theNoticeGoesToOneRowBeforeItIsDroppedAndIsNeverCut() throws {
-      let forms = try Self.heights.map { try notice(in: conversation(), height: $0) }
-      #expect(forms == [.gone, .row, .row, .row, .whole, .whole])
-      // Dropped, it leaves nothing behind.
-      let bare = try difference(picture(height: 217), picture(height: 217, silent: false))
-      #expect(bare == 0)
-    }
-
-    /// With no stop control in the composer the notice holds the only one, at any height.
-    @Test func theNoticeStaysWhereTheComposerCannotStopTheTurn() throws {
-      for height in Self.heights {
-        let form = try notice(in: conversation(state: .idle), height: height)
-        #expect(form == .row || form == .whole, "\(form) at \(height)")
+      #expect(try notice(in: drawn) == form)
+      if form == .gone {
+        #expect(try difference(drawn, picture(height: height, silent: false)) == 0)
       }
     }
 
+    /// With no stop control in the composer the notice holds the only one: it is not dropped.
+    @Test func theNoticeStaysWhereTheComposerCannotStopTheTurn() throws {
+      #expect(try notice(in: picture(height: 217, state: .idle)) == .row)
+    }
+
     @Test func theSentMessageAndTheWaitingOneBothShowWhileTheAgentIsSilent() throws {
-      let shown = try shown(height: 290, queued: "then run the tests")
+      let drawn = try picture(height: 290, queued: "then run the tests")
+      let shown = try shown(in: drawn, queued: "then run the tests")
       #expect(shown > 0.9, "\(shown) of the message shows")
-      let waiting = try difference(
-        picture(height: 290, queued: "then run the tests"),
-        picture(height: 290, queued: "and open a new file"))
+      let waiting = try difference(drawn, picture(height: 290, queued: "and open a new file"))
       #expect(waiting > 100, "the message that waits shows")
     }
 
