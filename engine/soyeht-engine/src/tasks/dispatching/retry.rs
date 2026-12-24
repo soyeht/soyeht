@@ -220,6 +220,8 @@ pub(super) fn failed(
         }
         return Ok(error);
     }
+    // If the task cannot be given back now, the entry stays and is due again after its pause: that try,
+    // whatever becomes of the step, settles it.
     let reason = format!("returned: its {what} {failed}: {}", error.message);
     release(core, &pane, &reason)?;
     unowned::end(core, workspace, task_id, &pane, checkpoint)?;

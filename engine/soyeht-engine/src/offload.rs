@@ -25,6 +25,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+mod inline;
+
 /// Background jobs run concurrently on this many threads; more wait in line.
 const BACKGROUND_WORKERS: usize = 4;
 /// A job whose apply failed is not started again for this long.
@@ -105,17 +108,6 @@ impl Offload {
 
     pub(crate) fn is_concurrent(&self) -> bool {
         self.concurrent
-    }
-
-    /// Runs both steps on this thread, for callers that hold no lock.
-    #[cfg(test)]
-    pub(crate) fn run_inline(self, core: &mut Core) -> Result<Outcome> {
-        let mut outcome = (self.work)()(core);
-        // A request may ask to wait again (see `resolve_offload`).
-        while let Ok(Outcome::Offload(next)) = outcome {
-            outcome = (next.work)()(core);
-        }
-        outcome
     }
 
     /// The deadline, the work, and the answer used when the work is late.
@@ -541,8 +533,8 @@ impl Core {
         self.background.activate(&key);
         #[cfg(test)]
         if self.background.inline {
-            let result = run_caught(work);
-            let applied = apply(self, result);
+            let result = inline::off_the_lock(|| run_caught(work));
+            let applied = inline::under_the_lock(|| apply(self, result));
             self.background.deactivate(&key);
             return applied;
         }
