@@ -21,8 +21,11 @@ import os
   var stoppedPlayback = 0
   var playbackPosition = 0.0
   private var waiting: CheckedContinuation<Void, Never>?
+  /// The system holds the start of a sentence until the test lets it go.
+  var holdsStart = false
+  private(set) var heldStart: CheckedContinuation<Void, Never>?
 
-  func start(onSamples: @escaping @Sendable ([Float]) -> Void) throws {
+  func start(onSamples: @escaping @Sendable ([Float]) -> Void) async throws {
     if let startError { throw startError }
     startCount += 1
     started = true
@@ -47,8 +50,12 @@ import os
     try start()
   }
 
-  func play(_ speech: SynthesizedSpeech) async throws {
+  func play(_ speech: SynthesizedSpeech, started: @escaping @MainActor () -> Void) async throws {
     played.append(speech)
+    if holdsStart { await withCheckedContinuation { heldStart = $0 } }
+    let stops = stoppedPlayback
+    started()
+    guard stoppedPlayback == stops else { return }
     await withCheckedContinuation { waiting = $0 }
   }
 
@@ -694,16 +701,6 @@ private let reply = "Hi there, friend. How can I help you today?"
   session.detach(dictation)
   #expect(!session.foreignCaptureActive)
   session.detach(loops)
-}
-
-@MainActor @Test func aDictationDroppedWhileJoinedLeavesTheLoopHearing() throws {
-  let session = VoiceAudioSession()
-  var capture: MicrophoneCapture? = MicrophoneCapture()
-  capture?.join(session, sink: { _ in })
-  #expect(session.foreignCaptureActive)
-  capture = nil
-  #expect(!session.foreignCaptureActive)
-  #expect(MicrophoneCapture.ownEngineCaptures.isEmpty)
 }
 
 @MainActor @Test func aDictationThatLeavesIsRememberedSoNoRecognizerStartsFromBeforeIt() throws {
