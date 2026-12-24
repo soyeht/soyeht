@@ -330,6 +330,9 @@ ADR when you change a boundary.
   its message text, which can carry paths. A failure that can repeat keeps a
   `Streak` (`soyeht_platform::log::streak`): it carries the retry backoff and says when to log, which is the
   first failure and each change of kind; the caller logs the recovery when it wants to.
+  A `Streak` is for what this program retries; a failure that a peer causes, where a change of kind
+  must not buy a line, keeps a `Repeats` (`soyeht_platform::log::repeats`): the first of each kind,
+  then one line a minute with the count.
   A repeating condition that is not a failure follows the same idea: a slow Core lock hold
   logs the first, a hold twice as long, and a summary each minute with the count and the
   worst (`slow_holds.rs`).
