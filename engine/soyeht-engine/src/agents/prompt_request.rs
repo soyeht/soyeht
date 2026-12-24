@@ -13,7 +13,7 @@ use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
-    job_answer::{Answer, WAIT_SLACK},
+    job_answer::{self, Answer},
     model::StoredPane,
     offload::Offload,
 };
@@ -26,7 +26,7 @@ use uuid::Uuid;
 /// up, and is not sent when its files are there at last.
 const FILES_WAIT: Duration = Duration::from_secs(10);
 const _: () = assert!(
-    FILES_WAIT.as_millis() + WAIT_SLACK.as_millis() < REQUEST_TIMEOUT_MS as u128,
+    FILES_WAIT.as_millis() + job_answer::WAIT_SLACK.as_millis() < REQUEST_TIMEOUT_MS as u128,
     "a client gives up before it is told"
 );
 
@@ -87,7 +87,7 @@ pub(crate) fn prompt(
     // The requests behind it on the connection wait: a second message comes after the first.
     Ok(Outcome::Offload(Offload::new(
         "The files of the message took too long",
-        FILES_WAIT + WAIT_SLACK,
+        FILES_WAIT + job_answer::WAIT_SLACK,
         move || Ok(done.wait(FILES_WAIT)),
         move |core, _| {
             core.apply_background();

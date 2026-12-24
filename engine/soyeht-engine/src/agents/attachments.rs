@@ -42,9 +42,8 @@ impl PreparedAttachment {
             return Ok(self);
         }
         let attachment = self.attachment;
-        let Some((path, bytes)) = host_file(attachment.path.as_deref()) else {
-            return Err(unreadable(&attachment));
-        };
+        let path = Path::new(attachment.path.as_deref().unwrap_or_default());
+        let (path, bytes) = host_file(path).map_err(|_| unreadable(&attachment))?;
         Ok(Self {
             attachment: located(attachment, &path, bytes)?,
             bytes: None,
@@ -257,12 +256,15 @@ fn unreadable(attachment: &PromptAttachment) -> errors::Error {
     ))
 }
 
-/// Where the regular file `path` really is, and its size. `None` when it cannot be read.
-fn host_file(path: Option<&str>) -> Option<(PathBuf, u64)> {
-    let canonical = soyeht_platform::fs::canonicalize(Path::new(path?)).ok()?;
-    let metadata = fs::metadata(&canonical).ok()?;
-    (metadata.is_file() && fs::File::open(&canonical).is_ok())
-        .then_some((canonical, metadata.len()))
+/// Where the regular file `path` really is, and its size. It fails when the file cannot be read.
+fn host_file(path: &Path) -> std::io::Result<(PathBuf, u64)> {
+    let canonical = soyeht_platform::fs::canonicalize(path)?;
+    let metadata = fs::metadata(&canonical)?;
+    if !metadata.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    fs::File::open(&canonical)?;
+    Ok((canonical, metadata.len()))
 }
 
 fn located(attachment: PromptAttachment, path: &Path, bytes: u64) -> Result<PromptAttachment> {
