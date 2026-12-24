@@ -8,15 +8,16 @@ use super::{
 use crate::{
     move_ui,
     open_menu::Menu,
+    shortcuts,
     workbench::{
         Workbench,
         machines::{self, testing},
     },
 };
-use gpui::Context;
+use gpui::{ClipboardItem, Context};
 use serde_json::{Value, json};
 use soyeht_client::{Event, keep_awake::text, machines::MachineId};
-use soyeht_protocol::client_policy::MACHINE_REMOVE_MOVE_OPEN;
+use soyeht_protocol::client_policy::{MACHINE_REMOVE_MOVE_OPEN, PaneShortcut};
 
 const VECTORS: &str = include_str!("../../../../../../contracts/vectors/layout-overlap.json");
 
@@ -626,9 +627,25 @@ fn a_closed_pause_stays_closed_and_its_pane_shows_the_move() -> Result<(), Strin
     Ok(())
 }
 
+/// Presses the shortcuts of "Paste" and "Close Pane", and says whether the agent pane in front took the
+/// text and asks to be closed.
+fn pastes_and_closes_aria(window: &mut super::Render) -> Result<(bool, bool), String> {
+    let mut done = (false, false);
+    window.update(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string("pasted".into())))?;
+    window.press(&shortcuts::PASTE.binding())?;
+    window.press(&shortcuts::pane_binding(PaneShortcut::ClosePane))?;
+    window.update(|wb, _, cx| {
+        let field = wb.composer_field("aria", cx);
+        let pasted = field.read(cx).draft().text().contains("pasted");
+        done = (pasted, wb.panes.of("aria").closing.is_some());
+    })?;
+    Ok(done)
+}
+
 /// Escape does what the close button of the sheet does, also when the composer under it has the
 /// keyboard: it closes a sheet that has begun nothing and a paused one, and hides a running one. A
-/// menu that is open closes first, and a hidden sheet leaves the key to the pane.
+/// menu that is open closes first, and a hidden sheet leaves the key to the pane. While the sheet is
+/// shown the shortcuts that paste into the pane in front and close it do neither.
 fn escape_closes_the_move_sheet_over_a_composer() -> Result<(), String> {
     for (begun, paused, menu, left) in [
         (false, false, false, None),
@@ -638,6 +655,7 @@ fn escape_closes_the_move_sheet_over_a_composer() -> Result<(), String> {
     ] {
         let (mut window, mut sheet) = (settled_moves_window()?, Some(true));
         window.update(|wb, window, cx| {
+            wb.focus_pane("aria", window, cx);
             open_over(wb, "aria", begun, cx);
             if paused {
                 pause(wb);
@@ -648,6 +666,7 @@ fn escape_closes_the_move_sheet_over_a_composer() -> Result<(), String> {
             wb.focus_input("aria", window, cx);
         })?;
         window.settled()?;
+        let under = pastes_and_closes_aria(&mut window)?;
         window.press("escape")?;
         window.settled()?;
         window.update(|wb, window, cx| {
@@ -655,9 +674,11 @@ fn escape_closes_the_move_sheet_over_a_composer() -> Result<(), String> {
             window.focus(&wb.focus.clone(), cx);
         })?;
         let taken = window.press("escape")?;
-        if sheet != left || taken != menu {
+        // The sheet is gone or hidden now, whatever the first Escape closed.
+        let after = pastes_and_closes_aria(&mut window)?;
+        if sheet != left || taken != menu || under != (false, false) || after != (true, true) {
             return Err(format!(
-                "Escape (begun {begun}, paused {paused}, menu {menu}) left {sheet:?}, then taken {taken}"
+                "Escape (begun {begun}, paused {paused}, menu {menu}) left {sheet:?}, then taken {taken}; pasted and closed under it {under:?}, after it {after:?}"
             ));
         }
     }
