@@ -8,6 +8,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The engine's tests of what runs off the lock do not ask the clock.
+#[path = "blocking_io_rule/clock_proofs.rs"]
+mod clock_proofs;
+
 /// Crates whose code runs inside the engine process.
 const ENGINE_CRATES: &[&str] = &[
     "soyeht-engine",

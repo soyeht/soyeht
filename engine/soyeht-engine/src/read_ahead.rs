@@ -245,19 +245,26 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_panes::{Answering, apply_until_done, quiet_read};
+    use crate::test_panes::{Answering, Gate, apply_until_done, quiet_read};
     use soyeht_ptyd::wire::{Request, Response};
     use std::{
         sync::{Arc, Mutex},
         thread,
-        time::{Duration, Instant},
+        time::Duration,
     };
 
+    /// [`core_holding`] on a supervisor that takes `delay` to answer.
     fn core_with(delay: Duration) -> (Core, std::path::PathBuf, Arc<Mutex<Vec<u64>>>) {
+        core_holding(move || thread::sleep(delay))
+    }
+
+    /// A core on a supervisor with no output that records the offsets it was asked for and
+    /// answers when `hold` returns.
+    fn core_holding(
+        hold: impl Fn() + Send + 'static,
+    ) -> (Core, std::path::PathBuf, Arc<Mutex<Vec<u64>>>) {
         let directory = crate::supervisor_link::tests::short_directory();
         let mut core = Core::open(&directory).unwrap();
-        // A supervisor with no output that records the offsets it was asked for and takes
-        // `delay` to answer.
         let asked = Arc::new(Mutex::new(Vec::new()));
         let record = Arc::clone(&asked);
         core.link_supervisor(Box::new(Answering(move |request| {
@@ -265,7 +272,7 @@ mod tests {
                 return Ok(Response::Ok);
             };
             record.lock().unwrap().push(from_seq);
-            thread::sleep(delay);
+            hold();
             Ok(quiet_read(from_seq))
         })));
         (core, directory, asked)
@@ -281,17 +288,15 @@ mod tests {
 
     #[test]
     fn a_read_waits_off_the_lock_and_the_poll_takes_it_after_the_tick_applied_it() {
-        let (mut core, directory, asked) = core_with(Duration::from_millis(300));
+        let gate = Gate::default();
+        let held = gate.clone();
+        let (mut core, directory, asked) = core_holding(move || held.wait());
 
-        let started = Instant::now();
+        // The poll returns with nothing while the supervisor cannot answer: it did not wait.
         assert!(
             core.take_read("owner", "process", 7, false)
                 .unwrap()
                 .is_none()
-        );
-        assert!(
-            started.elapsed() < Duration::from_millis(100),
-            "the poll waited for the supervisor"
         );
         // While the read is running, the poll asks for nothing more.
         assert!(
@@ -299,6 +304,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        gate.open();
 
         apply_until_done(&mut core, "read:owner");
         let read = core.take_read("owner", "process", 7, false).unwrap();

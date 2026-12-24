@@ -324,7 +324,7 @@ mod tests {
         offload::Background,
         ports::SupervisorPort,
         supervisor_link::tests::core_with_unstarted_pane,
-        test_panes::{Answering, Featured, apply_until_done},
+        test_panes::{Answering, Featured, Gate, apply_until_done},
     };
     use soyeht_platform::testing::load_scaled;
     use soyeht_ptyd::wire::Request;
@@ -348,8 +348,8 @@ mod tests {
         }
     }
 
-    /// A supervisor that takes `delay` to answer a start or a close, and records both.
-    fn slow_supervisor(delay: Duration, asked: &Asked) -> Box<dyn SupervisorPort> {
+    /// A supervisor that answers a start or a close when `hold` returns, and records both.
+    fn held_supervisor(hold: impl Fn() + Send + 'static, asked: &Asked) -> Box<dyn SupervisorPort> {
         let asked = Arc::clone(asked);
         Box::new(Answering(move |request| match request {
             Request::Spawn(config) => {
@@ -357,26 +357,36 @@ mod tests {
                     .lock()
                     .unwrap()
                     .push(format!("spawn {}", config.instance_key));
-                std::thread::sleep(delay);
+                hold();
                 Ok(Response::Instance(instance_of(config)))
             }
             Request::Close { instance_id } => {
                 asked.lock().unwrap().push(format!("close {instance_id}"));
-                std::thread::sleep(delay);
+                hold();
                 Ok(Response::Ok)
             }
             _ => Ok(Response::Ok),
         }))
     }
 
-    /// A core whose pane `p-pane` has no process, on a supervisor that takes `delay` to answer
-    /// and jobs that run on the pool, as in the engine.
-    fn slow_core(delay: Duration) -> (Core, std::path::PathBuf, Asked) {
+    /// A supervisor that takes `delay` to answer.
+    fn slow_supervisor(delay: Duration, asked: &Asked) -> Box<dyn SupervisorPort> {
+        held_supervisor(move || std::thread::sleep(delay), asked)
+    }
+
+    /// A core whose pane `p-pane` has no process, on a supervisor that answers when `hold`
+    /// returns and jobs that run on the pool, as in the engine.
+    fn held_core(hold: impl Fn() + Send + 'static) -> (Core, std::path::PathBuf, Asked) {
         let (mut core, directory, _, _) = core_with_unstarted_pane(Vec::new());
         core.background = Background::default();
         let asked = Asked::default();
-        core.link_supervisor(slow_supervisor(delay, &asked));
+        core.link_supervisor(held_supervisor(hold, &asked));
         (core, directory, asked)
+    }
+
+    /// [`held_core`] on a supervisor that takes `delay` to answer.
+    fn slow_core(delay: Duration) -> (Core, std::path::PathBuf, Asked) {
+        held_core(move || std::thread::sleep(delay))
     }
 
     const PANE: &str = "p-pane";
@@ -461,18 +471,16 @@ mod tests {
 
     #[test]
     fn a_pane_is_started_off_the_lock_and_adopts_its_process_when_the_tick_applies_it() {
-        let (mut core, directory, requests) = slow_core(Duration::from_secs(1));
+        let gate = Gate::default();
+        let held = gate.clone();
+        let (mut core, directory, requests) = held_core(move || held.wait());
 
-        let began = Instant::now();
+        // Both calls return while the supervisor cannot answer: it does once the gate opens.
         core.spawn(PANE).unwrap();
         // A second start of the same pane while one is on its way asks for nothing more.
         core.spawn(PANE).unwrap();
-        assert!(
-            began.elapsed() < Duration::from_millis(300),
-            "the start waited for the supervisor: {:?}",
-            began.elapsed()
-        );
         assert!(core.panes[PANE].stored.instance_id.is_none());
+        gate.open();
 
         apply_until_done(&mut core, START);
         assert_eq!(
@@ -538,15 +546,14 @@ mod tests {
 
     #[test]
     fn a_process_that_replaces_another_starts_after_the_close_of_the_one_it_replaces() {
-        let (mut core, directory, requests) = slow_core(Duration::from_millis(300));
-        let began = Instant::now();
+        let gate = Gate::default();
+        let held = gate.clone();
+        let (mut core, directory, requests) = held_core(move || held.wait());
+        // Both calls return while the supervisor cannot answer the close: the restart waits for
+        // it off the lock.
         core.close_process("old-process");
         core.spawn_after(PANE, Some("old-process")).unwrap();
-        assert!(
-            began.elapsed() < Duration::from_millis(250),
-            "the restart waited under the lock: {:?}",
-            began.elapsed()
-        );
+        gate.open();
 
         apply_until_done(&mut core, START);
         apply_until_done(&mut core, "close:old-process");

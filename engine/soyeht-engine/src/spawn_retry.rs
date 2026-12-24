@@ -689,24 +689,22 @@ mod tests {
         core.background = crate::offload::Background::default();
         let closed = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&closed);
-        // A supervisor that takes a second to close a process.
+        let gate = crate::test_panes::Gate::default();
+        let held = gate.clone();
+        // A supervisor that does not close a process until the test lets it.
         core.link_supervisor(Box::new(crate::test_panes::Answering(move |request| {
             if matches!(request, Request::Close { .. }) {
-                std::thread::sleep(std::time::Duration::from_secs(1));
+                held.wait();
                 count.fetch_add(1, Ordering::SeqCst);
             }
             Ok(Response::Ok)
         })));
 
-        let started = std::time::Instant::now();
+        // Both calls return while the supervisor cannot answer: it does once the gate opens.
         core.close_process("process");
         // A second close of the same process while one is on its way sends nothing more.
         core.close_process("process");
-        assert!(
-            started.elapsed() < std::time::Duration::from_millis(300),
-            "the close waited for the supervisor: {:?}",
-            started.elapsed()
-        );
+        gate.open();
 
         crate::test_panes::apply_until_done(&mut core, "close:process");
         assert_eq!(closed.load(Ordering::SeqCst), 1);
