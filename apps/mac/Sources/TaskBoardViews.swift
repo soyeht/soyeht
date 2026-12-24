@@ -5,14 +5,14 @@ import SwiftUI
 struct TaskBoard: View {
   @Bindable var client: EngineClient
   let tasks: [TaskRecord]
+  /// The columns to draw.
+  let states: [TaskState]
   let open: (TaskRecord) -> Void
-
-  private var visibleStates: [TaskState] { TaskPresentation.boardStates(tasks) }
 
   var body: some View {
     ScrollView([.horizontal, .vertical]) {
       HStack(alignment: .top, spacing: MacTheme.Space.x16) {
-        ForEach(visibleStates, id: \.rawValue) { state in
+        ForEach(states, id: \.rawValue) { state in
           TaskColumn(
             client: client, state: state, tasks: tasks.filter { $0.state == state }, open: open)
         }

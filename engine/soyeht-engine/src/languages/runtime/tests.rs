@@ -42,7 +42,7 @@ fn the_failure_of_a_write_the_server_no_longer_holds_does_not_close_the_new_serv
         .pending_writes
         .clear();
 
-    core.settle_language_write(&key, "op".into(), 4, Err(errors::ptyd_unavailable("lost")));
+    core.settle_language_write(&key, "op".into(), Err(errors::ptyd_unavailable("lost")));
     assert_ne!(
         language(&core.languages, &key).unwrap().state,
         soyeht_protocol::LspState::Unavailable
@@ -59,7 +59,7 @@ fn the_failure_of_a_write_the_server_no_longer_holds_does_not_close_the_new_serv
         .unwrap()
         .pending_writes
         .insert("op".into(), STANDARD.encode("abcd"));
-    core.settle_language_write(&key, "op".into(), 4, Err(errors::ptyd_unavailable("lost")));
+    core.settle_language_write(&key, "op".into(), Err(errors::ptyd_unavailable("lost")));
     assert_eq!(
         language(&core.languages, &key).unwrap().state,
         soyeht_protocol::LspState::Unavailable
@@ -255,10 +255,13 @@ fn a_write_that_is_on_its_way_is_not_decoded_again() {
     let (mut core, _directory, key) = core_with_a_pending_write();
     core.background.busy(&format!("lsp-write:{key}:op"));
 
-    // Not even a stored write that cannot be decoded is looked at: the tick asks for every
-    // pending write, and the ones with a job cost nothing.
-    core.deliver_language_write(&key, "op".into(), "not base64!".into())
-        .unwrap();
+    // Not even a stored write that cannot be decoded is looked at: the tick asks for the oldest
+    // write each time, and one with a job costs nothing.
+    language_mut(&mut core.languages, &key)
+        .unwrap()
+        .pending_writes
+        .insert("op".into(), "not base64!".into());
+    core.resume_language_writes(&key).unwrap();
 }
 
 #[test]
@@ -279,6 +282,40 @@ fn diagnostic_publication_is_bounded_after_wire_expansion() {
         serde_json::to_vec(&event).unwrap().len() <= soyeht_protocol::limits::JSON_BYTES - 1024
     );
     assert!(omitted > 0);
+}
+
+#[test]
+fn one_long_message_neither_stops_the_server_nor_hides_the_other_errors_of_its_file() {
+    let (mut core, _directory, key) = core_with_a_pending_write();
+    // The request keeps the server, and is answered after the publication.
+    with_a_request_for_symbols(&mut core, &key);
+    let uri = "file:///workspace/open.rs";
+    let document = crate::languages::state::OpenDocument {
+        file_id: "open".into(),
+        revision: 1,
+        generation: 1,
+    };
+    let server = language_mut(&mut core.languages, &key).unwrap();
+    server.documents.insert(uri.into(), document);
+    let limit = soyeht_protocol::limits::DIAGNOSTIC_MESSAGE_CHARS;
+    let place = json!({"line":0,"character":0});
+    let items: Vec<_> = ["short", &"x".repeat(limit + 1), "last"]
+        .map(|message| json!({"range":{"start":place,"end":place},"message":message}))
+        .into();
+    let published = json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
+        "params":{"uri":uri,"diagnostics":items}});
+    link_counting_spawns(&mut core, soyeht_lsp::encode(&published).unwrap(), false);
+
+    core.advance_language_servers();
+    core.advance_language_servers();
+
+    let server = language(&core.languages, &key).unwrap();
+    assert_eq!(server.state, soyeht_protocol::LspState::Ready);
+    let lengths: Vec<_> = server.diagnostics["open"]
+        .iter()
+        .map(|item| item.message.chars().count())
+        .collect();
+    assert_eq!(lengths, ["short".len(), limit, "last".len()]);
 }
 
 #[test]
@@ -464,9 +501,16 @@ fn link_counting_spawns(core: &mut Core, output: Vec<u8>, exited: bool) -> Spawn
             exited,
         }),
         Request::Drain { from_seq, .. } => quiet_read(from_seq),
-        Request::Input { .. } => Response::Accepted { bytes: 4 },
+        Request::Input { bytes, .. } => takes_all(&bytes),
         _ => Response::Ok,
     })
+}
+
+/// The receipt of a process that takes every byte of an input.
+fn takes_all(input: &str) -> Response {
+    Response::Accepted {
+        bytes: STANDARD.decode(input).unwrap().len(),
+    }
 }
 
 /// A file of the test's language, open in the pane the core already has.
@@ -543,12 +587,12 @@ fn a_confirmed_write_parks_the_server_unless_an_editor_of_its_language_is_open()
     // another opens before the old one closes, and is sent later.
     let (mut core, _directory, key) = core_with_a_pending_write();
     open_rust_file(&mut core, "open");
-    core.settle_language_write(&key, "op".into(), 4, Ok(Some(4)));
+    core.settle_language_write(&key, "op".into(), Ok(Some(4)));
     assert!(process_is_held(&core, &key));
 
     let (mut core, _directory, key, closed) = core_recording_closes();
     core.watch.pretend_active();
-    core.settle_language_write(&key, "op".into(), 4, Ok(Some(4)));
+    core.settle_language_write(&key, "op".into(), Ok(Some(4)));
     // Nothing needs it: it runs until the grace ends, and the tick is told when that is.
     let mut next = crate::tick_due::Next::default();
     crate::languages::watching::due(&core, &mut next);
@@ -567,7 +611,7 @@ fn a_confirmed_write_parks_the_server_unless_an_editor_of_its_language_is_open()
 #[test]
 fn a_server_needed_again_within_the_grace_forgets_it() {
     let (mut core, _directory, key, closed) = core_recording_closes();
-    core.settle_language_write(&key, "op".into(), 4, Ok(Some(4)));
+    core.settle_language_write(&key, "op".into(), Ok(Some(4)));
     open_rust_file(&mut core, "reopened");
 
     pass_the_grace(&mut core);
@@ -585,7 +629,7 @@ fn a_new_link_keeps_the_process_of_a_server_in_its_grace() {
     language_mut(&mut core.languages, &key)
         .unwrap()
         .trust_recorded = true;
-    core.settle_language_write(&key, "op".into(), 4, Ok(Some(4)));
+    core.settle_language_write(&key, "op".into(), Ok(Some(4)));
     // The process as this engine would start it now, which is what a new link adopts.
     let mut held = language_process(&core, &key, "language-process");
     held.spawn = core.language_launch(&key).unwrap().spawn;
@@ -635,7 +679,7 @@ fn a_request_ends_when_its_file_closes_or_its_server_fails() {
     server
         .pending_writes
         .insert("op".into(), STANDARD.encode("abcd"));
-    core.settle_language_write(&key, "op".into(), 4, Err(errors::ptyd_unavailable("lost")));
+    core.settle_language_write(&key, "op".into(), Err(errors::ptyd_unavailable("lost")));
     assert!(!language(&core.languages, &key).unwrap().has_pending_work());
 }
 
@@ -664,7 +708,7 @@ fn the_late_save_of_a_closed_file_does_not_start_a_parked_server() {
     let (mut core, _directory, key) = core_with_a_pending_write();
     let file = open_rust_file(&mut core, "saved-late");
     let spawns = link_counting_spawns(&mut core, Vec::new(), false);
-    core.settle_language_write(&key, "op".into(), 4, Ok(Some(4)));
+    core.settle_language_write(&key, "op".into(), Ok(Some(4)));
     core.editor.remove_pane("agent");
     parking::release_all_idle(&mut core);
     pass_the_grace(&mut core);
@@ -700,5 +744,6 @@ fn a_new_process_is_not_told_of_a_file_closed_since() {
     );
 }
 
+mod parts;
 mod pending;
 mod retry;

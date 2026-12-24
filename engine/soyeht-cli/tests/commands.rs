@@ -533,7 +533,8 @@ fn client_reconnects_after_engine_restart() {
     let before: soyeht_protocol::EngineStatusResult = client
         .request("engine.status", serde_json::json!({}))
         .unwrap();
-    let mut stopped = rig.engine.take().unwrap();
+    // The rig keeps the engine until it has ended: a failure here leaves it to the rig to stop.
+    let stopped = rig.engine.as_mut().unwrap();
     stopped.kill().unwrap();
     stopped.wait().unwrap();
     rig.engine = Some(start_engine(&rig.path));

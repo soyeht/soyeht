@@ -123,7 +123,7 @@ impl Core {
                 true
             }
             Message::Notification { method, params } => {
-                if method == "session/update" {
+                if method == soyeht_acp::session::UPDATE {
                     let observed = updates::update(
                         &self.store,
                         pane,
@@ -438,7 +438,7 @@ impl Core {
         state.probe_started_ms = None;
         state.acknowledged_offset = 0;
         state.discard_until_newline = false;
-        state.open_messages.clear();
+        state.forget_open_messages();
         state.replay_role = None;
         state.release_held_updates();
         state.phase = Phase::Initializing;
@@ -517,7 +517,12 @@ impl Core {
             .store
             .agent_open_requests(pane)
             .map_err(errors::storage)?;
+        // A file request whose work runs, or waits behind it, is answered by that work.
+        let files_under_way = self.agents.require(pane)?.files_under_way;
         for request in &open {
+            if files_under_way && request.method.starts_with("fs/") {
+                continue;
+            }
             let selected = questions::automatic(state, request, &self.pane(pane)?.stored.pane.cwd)?;
             let expired = request.expires_ms <= self.now_ms();
             if !expired && selected.is_none() {
@@ -572,8 +577,7 @@ impl Core {
         };
         if open.is_empty() && saved.pane.state == PaneState::WaitingForYou && state.active.is_some()
         {
-            saved.pane.state = PaneState::Working;
-            saved.pane.phrase = "Agent is working".into();
+            super::show_working(&mut saved.pane);
             self.commit_agent(
                 saved.clone(),
                 state.clone(),
@@ -614,8 +618,7 @@ impl Core {
             &Purpose::identified(&prompt.prompt_id),
             self.now_ms(),
         )?;
-        saved.pane.state = PaneState::Working;
-        saved.pane.phrase = "Agent is working".into();
+        super::show_working(&mut saved.pane);
         self.commit_agent(saved, state, changes, None, json!({}))?;
         Ok(())
     }

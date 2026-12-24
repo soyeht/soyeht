@@ -6,8 +6,13 @@
 //! source are not believed.
 
 use super::{Layout, layout_of, place, reason};
-use crate::{agents::registry, core::Core, errors::Result, moves::stage};
-use soyeht_protocol::{HarnessLaunch, MoveArtifact, MoveArtifactKind, MoveManifest};
+use crate::{
+    agents::registry,
+    core::Core,
+    errors::{self, Result},
+    moves::stage,
+};
+use soyeht_protocol::{ErrorKind, HarnessLaunch, MoveArtifact, MoveArtifactKind, MoveManifest};
 use std::{cell::Cell, path::PathBuf};
 
 /// What `move.start` does with the native artifact of a move.
@@ -76,8 +81,16 @@ impl VersionCheck {
         let Some(source) = self.source.as_deref() else {
             return false;
         };
-        let Ok(prepared) = registry::prepare(&self.directory, &self.harness) else {
-            return false;
+        let prepared = match registry::prepare(&self.directory, &self.harness) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                // Whatever it was, the move goes on from the package. A machine without the
+                // harness is an ordinary one.
+                if errors::kind(&error) != ErrorKind::HarnessUnavailable {
+                    soyeht_platform::log::failure("engine.move_harness_unread", &error);
+                }
+                return false;
+            }
         };
         let (launch, digest) = prepared.into_parts();
         self.known
