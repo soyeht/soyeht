@@ -649,6 +649,7 @@ async fn deleting_a_folder_saves_every_draft_under_it_and_then_deletes_it() {
     }
 }
 
+mod deletes;
 mod races;
 
 #[test]
