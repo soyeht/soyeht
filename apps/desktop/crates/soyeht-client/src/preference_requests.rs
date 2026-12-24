@@ -9,7 +9,7 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    EngineReadinessParams, EngineStatusParams, HarnessListParams, ModelListParams, ModelListResult,
+    EngineReadinessParams, EngineStatusParams, ModelListParams, ModelListResult,
     PaneAuthLogoutParams, Request, SettingsGetParams, SettingsSetParams, SkillsCreateParams,
     SkillsDeleteParams, SkillsListParams, UsageRefreshParams, client_policy, setting,
 };
@@ -44,11 +44,6 @@ pub(crate) fn request(command: &Command) -> Option<Request> {
         Command::RefreshUsage { provider } => Request::UsageRefresh(UsageRefreshParams {
             provider: provider.clone(),
             idempotency_key: key(),
-        }),
-        Command::LoadHarnesses { rescan } => Request::HarnessList(HarnessListParams {
-            cursor: None,
-            limit: None,
-            rescan: rescan.then_some(true),
         }),
         Command::LoadCatalogue { harness } => catalogue_request(harness, None),
         Command::LoadReadiness => Request::EngineReadiness(EngineReadinessParams {}),
