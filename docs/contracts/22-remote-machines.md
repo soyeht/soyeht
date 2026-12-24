@@ -412,12 +412,13 @@ person's code on Linux, ADR 0164).
 | connected | `welcome`, with the engine's proof | the machine and its workspaces | |
 | not reachable | no answer at the address the pairing named | `machineUnreachable` | by the timer |
 | no tailnet | this computer has no tailnet address | `machineNoTailnet` | when the address comes back |
-| another engine answered | the proof is absent or does not verify (`not_your_mac` on a phone), or the greeting names another engine than the paired one (`engine_identity_changed`) | `machineNotPairedEngine` | by the timer: only the paired engine's own refusal stops the route |
+| another engine answered | the proof is absent or does not verify (`not_your_mac` on a phone), or the greeting names another engine than the paired one (`engine_identity_changed`) | `machineNotPairedEngine` | by the timer: only the paired engine's own refusal of the access stops the route |
+| connection limit | the paired engine knows this computer, which already holds 8 connections to it (`connection_limit_reached`) | `deviceConnectionLimit` | by the timer |
 | revoked | the paired engine refuses the signed `hello` (`unauthorized`) | `machineRevoked` | no: the person pairs again |
 | version | `protocol_version_unsupported` | `machineVersion` | no |
 
 The client reports each of these as the end of the route, with the reasons of `ssh-route.json` and
-these: `no_tailnet`, `not_paired_engine` and `revoked`. What ends a connection, and the reason it
+these: `no_tailnet`, `not_paired_engine`, `connection_limit` and `revoked`. What ends a connection, and the reason it
 gets, are the cases of `contracts/vectors/paired-route.json`; the no-tailnet case is a failed dial
 to a tailnet address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) when the way to it from this computer
 starts from none (a datagram socket connected to the address says which address that is, and sends

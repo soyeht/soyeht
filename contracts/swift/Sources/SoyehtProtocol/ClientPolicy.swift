@@ -198,6 +198,8 @@ public enum ClientPolicy {
     public static let pairingCodeMismatch = "If it shows another one, or none, tap Cancel."
     public static let pairingCodeRefused = "The code was not accepted. Start again on the computer."
     public static let pairingUnavailable = "This computer cannot pair a phone yet."
+    public static let deviceRevoked = "The computer no longer accepts this device."
+    public static let deviceConnectionLimit = "This device has too many connections open to the computer. Soyeht keeps trying."
     public static let machineNeedsLogin = "SSH could not sign in to this machine without asking you something. Sign in once in a terminal with the command below, then try again."
     public static let machineHostKey = "SSH does not know this machine's key, or the key has changed. Connect once in a terminal with the command below and check it, then try again."
     public static let machineNotInstalled = "Soyeht is not installed on this machine."
