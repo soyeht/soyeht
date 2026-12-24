@@ -6,11 +6,12 @@
 
   /// The code view as the Mac editor builds it: TextKit 1 in a scroll view.
   @MainActor private struct Editor {
-    let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+    let scroll: NSScrollView
     let textView = NSTextView(usingTextLayoutManager: false)
     private let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
 
-    init(_ text: String, wraps: Bool = false) {
+    init(_ text: String, wraps: Bool = false, width: CGFloat = 300) {
+      scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: 200))
       scroll.documentView = textView
       textView.textContainerInset = NSSize(width: 10, height: 10)
       let cell = ("0" as NSString).size(withAttributes: [.font: font]).width
@@ -90,6 +91,22 @@
     // The engine answers with the same text; the view stays where the caret is.
     editor.render(editor.textView.string)
     #expect(try editor.caretIsVisible())
+  }
+
+  /// What the measurement fixture does after its keys, so that its screenshot shows the lines
+  /// from their start.
+  @MainActor @Test func theCaretBackAtTheLineStartBringsThePageBackToItsLeftEdge() throws {
+    let editor = Editor("// line 000000\n// line 000001", width: 900)
+    for key in 0..<240 {
+      try editor.type(key.isMultiple(of: 2) ? "x" : "y", at: 14 + key)
+    }
+    let scrolled = editor.scroll.contentView.bounds.origin
+    #expect(scrolled.x > 0)
+    // A caret already in view moves nothing.
+    EditorTextLayout.select([NSRange(location: 240, length: 0)], in: editor.textView)
+    #expect(editor.scroll.contentView.bounds.origin == scrolled)
+    EditorTextLayout.select([NSRange(location: 0, length: 0)], in: editor.textView)
+    #expect(editor.scroll.contentView.bounds.minX == 0)
   }
 
   /// The Markdown preview opening takes half of the editor's width.

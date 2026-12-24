@@ -21,7 +21,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, div, px, rgb,
 };
 use soyeht_protocol::client_policy::{
-    MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING, TRY_AGAIN,
+    MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING, MACHINE_REMOVE_MOVE_OPEN, TRY_AGAIN,
 };
 
 /// The dot that marks something not as it should be: a connection that is not up.
@@ -191,12 +191,17 @@ fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> 
         let remove = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
             machines::form::remove(this, &machine, cx)
         };
-        let text = if wb.menus.is_armed(row.id.as_str()) {
+        let pressed = wb.menus.is_armed(row.id.as_str());
+        let refused = pressed && machines::form::is_moving_from(wb, &row.id);
+        let text = if pressed && !refused {
             "Press again to remove"
         } else {
             "Remove this machine"
         };
         notes.push(pick(palette, "remove", row, text, None, cx, remove));
+        if refused {
+            notes.push(menus::note(palette, MACHINE_REMOVE_MOVE_OPEN).into_any_element());
+        }
     }
     if row.presence.changed_to().is_some() {
         let machine = row.id.clone();

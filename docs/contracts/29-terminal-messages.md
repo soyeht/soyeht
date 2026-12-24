@@ -16,7 +16,8 @@ Contract 28 section 5 keeps the rules of the phone's message and points here for
 and answers the harness that reports only after an answer (ADR 0211; not on Windows). It reads the rows a pane's
 screen shows (contract 28, section 7) and follows the record of a harness that keeps it in a server (contract
 28, section 3). The supervisor has the guarded write (ADR 0205), and a harness that Soyeht starts has the
-message tools (R9).
+message tools (R9). The needs-you list of the Mac, and of the Windows and Linux app, lists a terminal harness by
+the state it reports (contract 24, section 1.1).
 
 **Not built:** storing the messages (section 8), the gate (R11 to R13), the engine typing a message in two
 checked writes (R12, and a person's message for contract 28, section 5), and the rest of this contract.
@@ -780,7 +781,7 @@ A19. The rules without an end to end run of their own, and the kind of test that
 | --- | --- |
 | each row of H5, and its order | unit, a table over the pure function that answers W1; the row of a harness that has left also in the engine integration tests: a second run of it gets the message |
 | H4: `unconfirmed` for a pasted message, and after `needs_you` | unit, the inbox's state machine |
-| H7 and contract 24, section 1.1 | the shared cases of `contracts/vectors/needs-you.json`, passed by the Mac and the app for Windows and Linux; no answer control for such a pane, in the view tests of each client |
+| H7 and contract 24, section 1.1 | the shared cases of `contracts/vectors/needs-you.json`, passed by the Mac and the app for Windows and Linux. No answer control: the row of a terminal and the row of an agent are one type (`NeedsYouRow` in Swift, `needs_you::Row` in Rust) that carries no request and no answer, and the view of each client draws only what a row carries and gives it one action, to open its pane. Units: both kinds of row come from one list with the engine's phrase, on both clients (`theRowOfATerminalSaysTheEnginesPhraseInThePlaceOfItsPane`, `the_row_of_a_terminal_says_the_engines_phrase_in_the_place_of_its_pane`), and choosing one opens its pane, in the app for Windows and Linux (`choosing_the_row_of_a_terminal_opens_its_pane`); on the Mac that is the row view's only closure and has no test of its own |
 | H8 | engine integration: a hand-started harness is `unbound` with files of its session on disk; the phone's view model shows the raw terminal |
 | R15 and contract 05, "The version", for an npm install | unit, over recorded install layouts of each system (the manifest where the layout ends and not the nearest one, a link that is followed, a relative link, a manifest that is missing or cut short, which give no version); no program is run |
 | H9 and H10 | unit, at the limit and one byte over, and over shells and versions, an unknown one included |
@@ -804,7 +805,8 @@ Each is amended in the same pull request as the code that makes it true:
 | ADR 0211 | done: it says "built", and not on Windows | writes the answer (built) |
 | Contract 17 | a terminal harness is no longer only listed | makes a terminal pane a recipient |
 | The reasons of W1 in the schema | `not_running` | stores the messages |
-| Contract 24, section 1.1 | written with this contract; it loses "not built" | lists terminal panes, and adds the open messages to the wire |
+| Contract 24, section 1.1, all but its messages | done: it says "built" on the Mac, and on Windows and Linux | lists terminal panes (built) |
+| Contract 24, section 1.1, "A message that waits for the person" | written with this contract; it loses "not built" | adds the open messages to the wire |
 | Contract 28, section 5 | points to R11 to R13 for an agent's message; a turn may go on by a hand-over | builds the gate, and builds the hand-over |
 
 ## 17. Provisional choices, and what changes from ADR 0165

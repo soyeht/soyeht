@@ -4,6 +4,7 @@ import SwiftUI
 
 struct WebWorkspace: View {
   @Bindable var client: EngineClient
+  let machines: MachineRegistry
   let webHost: MacWebHost
   let workspaceId: String?
   let viewportSize: CGSize
@@ -18,14 +19,14 @@ struct WebWorkspace: View {
   }
 
   var body: some View {
-    if panes.isEmpty {
+    if panes.isEmpty, case .answers = machines.engineInView {
       WebEmptyState(client: client, workspaceId: workspaceId)
         .padding(EdgeInsets(top: 8, leading: 6, bottom: 6, trailing: 6))
     } else {
       PaneGrid(
-        client: client, webHost: webHost, workspaceId: workspaceId, mode: .web,
-        viewportSize: viewportSize, onClose: onClose, onNewPane: onNewPane, onSplit: onSplit,
-        onTasks: onTasks)
+        client: client, machines: machines, webHost: webHost, workspaceId: workspaceId,
+        mode: .web, viewportSize: viewportSize, onClose: onClose, onNewPane: onNewPane,
+        onSplit: onSplit, onTasks: onTasks)
     }
   }
 }
