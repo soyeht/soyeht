@@ -63,6 +63,13 @@ pub trait Hooks: Send + Sync {
         soyeht_platform::terminal::ANSWERS_STATUS_QUESTIONS
     }
 
+    /// Whether the time a harness switch has for its new agent is over before the clock says so,
+    /// which is how a test sees both sides of the deadline without waiting for it. `false` is the
+    /// shipped engine's.
+    fn switch_time_is_over(&self) -> bool {
+        false
+    }
+
     /// Whether closing the process a harness switch retired fails.
     fn fail_old_close(&self) -> bool {
         false
@@ -128,7 +135,7 @@ pub trait Hooks: Send + Sync {
 
     /// How long a harness may take to load a session a move placed before the pane gives it up
     /// and opens a new one from the package (contract 26, section 6.2), in milliseconds. A test
-    /// shortens it. The harness switch's own timeout is the shipped engine's.
+    /// shortens it.
     fn placed_session_load_ms(&self) -> u64 {
         soyeht_protocol::limits::HARNESS_SWITCH_TIMEOUT_SEC as u64 * 1000
     }

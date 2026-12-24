@@ -250,7 +250,7 @@ impl Core {
             "Retryable task has no executor",
         )?;
         let mut state = self.agent_state(pane)?;
-        if state.queue.len() >= limits::PROMPT_QUEUE_COUNT {
+        if state.queue_is_full() {
             return self.reschedule_block(&current);
         }
         let blocking = errors::invariant(

@@ -164,8 +164,10 @@ the candidate. `advance_harness_switches` starts the next step of each switch as
 - **An agent's message, a gap's requests and a switch's steps wait for the tick that applies
   them.** Each is a round trip and a thread hop later than when it was a call under the lock
   (the first page of a message goes out on the tick after the poll that found it, the next pages
-  as their receipts come back). A switch has `harnessSwitchTimeoutSec` (90 seconds) to
-  complete either way; a harness that starts cold needs more than the 30 seconds it had. The
+  as their receipts come back). The new agent of a switch has `harnessSwitchTimeoutSec` (90 seconds)
+  to start and to give its first sign of work on the continuation package; a harness that starts
+  cold needs more than the 30 seconds it had. As first written the 90 seconds also had to hold the
+  whole turn that answers the package; since ADR 0223 that turn is the pane's and has no deadline. The
   figure equals `noSignalSec` today but is its own limit: an open has no deadline and only
   turns to `no_signal` after `noSignalSec`, while the switch is abandoned and the original
   session restored at `harnessSwitchTimeoutSec`. For that long the pane is locked (no prompt,

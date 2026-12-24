@@ -381,6 +381,19 @@ fn assert_handover_replay(messages: &[Value], name: &str, later_prompt: &str) {
     );
 }
 
+/// The answer to the package is the first thing the new agent says, right after the marker.
+fn assert_continuation_reply(messages: &[Value]) {
+    let marker = messages
+        .iter()
+        .position(|message| message["kind"] == "handover")
+        .expect("the handover marker");
+    let reply = messages[marker..]
+        .iter()
+        .find(|message| message["role"] == "assistant" && message["kind"] == "message")
+        .expect("the new agent said nothing after the marker");
+    assert_eq!(reply["text"], "Continuing where the conversation stopped.");
+}
+
 fn switch_with_context_and_restart(harness: &str, name: &str) {
     let mut rig = Rig::new();
     let (mut client, pane) = rig.agent();
@@ -402,9 +415,11 @@ fn switch_with_context_and_restart(harness: &str, name: &str) {
     assert_handover_replay(&live, name, "after-switch");
     client.wait_state(&pane, "idle");
     let live = transcript_items(&mut client, &pane);
+    assert_continuation_reply(&live);
     drop(client);
     let replayed = restart_and_wait_for_replay(&mut rig, &pane, &live);
     assert_handover_replay(&replayed, name, "after-switch");
+    assert_continuation_reply(&replayed);
 }
 
 #[test]

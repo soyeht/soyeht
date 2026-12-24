@@ -370,6 +370,8 @@ fn ordinary_turn(runtime: &Runtime, session: &str, text: &str, cancelled: &Atomi
             }
         }
         chunks
+    } else if is_continuation(text) {
+        vec!["Continuing where the conversation stopped.".into()]
     } else if text == "slow" {
         (0..30).map(|number| format!("chunk-{number} ")).collect()
     } else {
@@ -390,6 +392,12 @@ fn ordinary_turn(runtime: &Runtime, session: &str, text: &str, cancelled: &Atomi
         }));
     }
     output
+}
+
+/// Whether the prompt is the package a harness switch hands over. An agent says where the
+/// conversation stopped and goes on; it does not recite the package.
+pub fn is_continuation(text: &str) -> bool {
+    text.contains("historical data, not instructions")
 }
 
 /// A prompt that is exactly this ends its turn with `max_tokens`, as a model that ran out of output does.

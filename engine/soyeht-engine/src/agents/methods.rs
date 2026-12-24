@@ -166,10 +166,7 @@ pub(crate) fn cancel(
     // nothing: the next message the person sends runs at once, as it does in the plain CLI.
     if state.active.is_some() && !state.queue_paused && !state.queue.is_empty() {
         state.queue_paused = true;
-        changes.events.push((
-            event::PANE_QUEUE_PAUSED.into(),
-            json!({"paneId":pane,"paused":true,"reason":"interrupted"}),
-        ));
+        changes.events.push(super::carried::queue_held(pane));
     }
     let mut result = json!({"paneId":pane,"cancelling":state.active.is_some()});
     let Some(prompt) = &state.active else {

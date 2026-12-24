@@ -164,6 +164,10 @@ pub struct State {
     /// not start them (it waits for sign-in). Starting one does not record it again.
     #[serde(default)]
     pub(crate) transcribed_prompts: BTreeSet<String>,
+    /// The queued prompts the package of a harness switch gave the new agent, until the turn that
+    /// answers the package ends (`agents::carried`).
+    #[serde(default)]
+    pub(crate) carried: Vec<PromptItem>,
     #[serde(default)]
     pub queue_paused: bool,
     pub active: Option<PromptItem>,
@@ -227,9 +231,6 @@ pub struct State {
     pub(crate) internal_continuation: Option<InternalContinuation>,
     #[serde(skip)]
     pub(crate) replay_user: Option<ReplayedUserMessage>,
-    /// Replay is inside the continuation turn, which the handover marker represents.
-    #[serde(skip)]
-    pub(crate) replay_continuation_turn: bool,
     #[serde(default)]
     pub(crate) retired_processes: Vec<RetiredAgentProcess>,
     /// The session a move placed for the harness to load, until it is known whether the harness
@@ -287,6 +288,7 @@ impl State {
             queue: VecDeque::new(),
             queue_revision: 0,
             transcribed_prompts: BTreeSet::new(),
+            carried: Vec::new(),
             queue_paused: false,
             active: None,
             active_output_observed: true,
@@ -316,7 +318,6 @@ impl State {
             harness_switch: None,
             internal_continuation: None,
             replay_user: None,
-            replay_continuation_turn: false,
             retired_processes: Vec::new(),
             moved_session: None,
             _clone_probe: Default::default(),
@@ -448,7 +449,7 @@ impl State {
         }
     }
 
-    fn changed_queue(&mut self) -> Result<()> {
+    pub(super) fn changed_queue(&mut self) -> Result<()> {
         self.queue_revision = self
             .queue_revision
             .checked_add(1)
@@ -504,7 +505,7 @@ impl State {
                 "Prompt must contain 1 to 65536 UTF-8 bytes",
             ));
         }
-        if self.queue.len() >= limits::PROMPT_QUEUE_COUNT {
+        if self.queue_is_full() {
             return Err(errors::pane_busy("Prompt queue is full"));
         }
         self.changed_queue()?;
@@ -545,7 +546,7 @@ impl State {
         self.prioritize_queue();
     }
 
-    fn prioritize_queue(&mut self) {
+    pub(super) fn prioritize_queue(&mut self) {
         self.queue.make_contiguous().sort_by_key(prompt_priority);
     }
 

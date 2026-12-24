@@ -27,7 +27,7 @@ fn checkpoint(previous_queue_paused: bool) -> HarnessSwitchCheckpoint {
 }
 
 /// Records a switch of the test agent to "other" that must be ready by `deadline`.
-fn arm_switch(core: &mut Core, deadline: Instant) {
+pub(super) fn arm_switch(core: &mut Core, deadline: Instant) {
     let mut state = core.agents.agent("agent").state.clone();
     state.harness_switch = Some(checkpoint(false));
     core.agents.get_mut("agent").unwrap().state = state;
@@ -53,12 +53,13 @@ fn arm_switch(core: &mut Core, deadline: Instant) {
             binary_digest: "digest".into(),
             candidate: None,
             deadline,
+            stages: Stages::start(Instant::now()),
         },
     );
 }
 
 /// The request that started the switch is waiting for its result.
-fn await_switch_result(core: &mut Core) {
+pub(super) fn await_switch_result(core: &mut Core) {
     StorePort::mutate(&mut core.store, "scope", "key", "switch", |_| {
         Ok((json!({"_nativePending": "candidate-key"}), Vec::new()))
     })
@@ -66,7 +67,7 @@ fn await_switch_result(core: &mut Core) {
 }
 
 /// A candidate process of `saved`, running the session `state` in `phase`.
-fn candidate_with(saved: StoredPane, state: State, phase: CandidatePhase) -> Candidate {
+pub(super) fn candidate_with(saved: StoredPane, state: State, phase: CandidatePhase) -> Candidate {
     Candidate {
         instance: Instance {
             instance_id: "candidate".into(),
@@ -89,6 +90,7 @@ fn candidate_with(saved: StoredPane, state: State, phase: CandidatePhase) -> Can
         state,
         decoder: Decoder::new(0),
         raw_output: Vec::new(),
+        consumed: 0,
         phase,
         default_mode: None,
         sign_in_refused: false,
@@ -162,7 +164,7 @@ fn a_switch_step_waits_for_the_supervisor_off_the_lock() {
 }
 
 /// The events the store holds under `name`.
-fn events_named(core: &mut Core, name: &str) -> Vec<soyeht_store::database::Event> {
+pub(super) fn events_named(core: &mut Core, name: &str) -> Vec<soyeht_store::database::Event> {
     core.store
         .replay(0)
         .unwrap()
@@ -175,6 +177,13 @@ fn events_named(core: &mut Core, name: &str) -> Vec<soyeht_store::database::Even
 /// A switch past its deadline with a candidate that is still starting, advanced once; the queue
 /// was `paused_before` when the switch began.
 fn expire_a_switch(core: &mut Core, paused_before: bool) {
+    // What the candidate said is read once more before it is given up for being late.
+    core.link_supervisor(Box::new(crate::test_panes::Answering(|request| {
+        Ok(match request {
+            Request::Drain { from_seq, .. } => crate::test_panes::quiet_read(from_seq),
+            _ => Response::Ok,
+        })
+    })));
     let past = Instant::now()
         .checked_sub(Duration::from_secs(1))
         .expect("the clock has run for a second");
@@ -432,7 +441,7 @@ fn commit_avatar_switch(core: &mut Core) {
     await_switch_result(core);
     let mut candidate = candidate_under_ceiling("codex", "agent", "auto");
     candidate.state.avatar = true;
-    core.commit_switch_candidate("agent", "Other", &mut candidate, &[])
+    core.commit_switch_candidate("agent", "Other", &mut candidate, None)
         .unwrap();
 }
 

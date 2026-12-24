@@ -34,7 +34,16 @@ with the explanation “in a terminal, the conversation belongs to the harness�
    applying model and effort with `session/set_config_option` when supported.
 5. The engine sends the package as the FIRST user prompt in the new session.
    (ACP has no client system-prompt field; that is why it is sent as a prompt.)
-6. Tool permissions are NOT inherited: the new harness asks again.
+6. The switch is done when the new agent takes the package: at its first output,
+   its first request or its answer, whichever comes first (contract 04, R16; ADR
+   0223). The old process is retired then. The answer to the package is the first
+   turn of the pane on the new harness: the person sees it as it is written, answers
+   its questions and can stop it. An error, the end of the process or 90 seconds
+   without any of these signs leaves the pane on the old harness.
+7. The queued prompts inside the package leave the queue at that point. If the
+   first turn does not end with an answer, they return to the front of the queue,
+   which waits for the person.
+8. Tool permissions are NOT inherited: the new harness asks again.
 
 ## The continuation package (text)
 
@@ -98,9 +107,10 @@ the new agent may read if desired.
 ## Events emitted by the engine to clients
 
 - `pane.harness_switch_started` {pane, from, to}
-- `pane.harness_switch_done` {pane, from, to, new session}
-- `pane.harness_switch_failed` {pane, from, to, reason} — the pane returns to
-  the old harness, with the old session resumed through `session/resume`.
+- `pane.harness_switch_done` {pane, from, to, new session} — the new agent has
+  taken the package and is `working` on it (`idle` when there was no package)
+- `pane.harness_switch_failed` {pane, from, to, reason} — the pane stays on
+  the old harness, whose process and session never stopped.
 
 ## What other apps do that is already in the prompt
 
@@ -135,7 +145,7 @@ the new agent may read if desired.
 4. Message count: DECIDED, 6.
 
 ## Review applied (2026-09-10, findings R16, R17)
-See contract 04, sections R16 (frozen queue, acknowledgement point, restoration) and R17 (package built from normalized messages; render only the file body after `---`; error if metadata alone exceeds 16,000 characters). Returning to the original harness remains a new switch with a package (Caio's decision).
+See contract 04, sections R16 (frozen queue, the point where the package counts as accepted, restoration) and R17 (package built from normalized messages; render only the file body after `---`; error if metadata alone exceeds 16,000 characters). Returning to the original harness remains a new switch with a package (Caio's decision).
 
 ## Open proposal (2026-09-11, from the benchmark; not a rule yet)
 Recap written by the outgoing model. One app in the benchmark asks the
