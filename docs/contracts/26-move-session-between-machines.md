@@ -984,7 +984,10 @@ and can finish it from the engines' states alone.
   cannot work: on a terminal ("In a terminal, the conversation belongs to the program that runs
   there"), on a record ("Already moved to {machine}"), when there is no other machine
   ("Add another computer to move a session to it", with the action of contract 22), or when none of
-  them can take it (below).
+  them can take it (below). The Windows and Linux app says the reason under the pointer, the Mac on a
+  line under the item of the Pane menu. The rule and its sentences are the `menu` section of
+  `contracts/vectors/move.json`, which both clients pass. While the machine in view is not connected the
+  item is dimmed with no reason, which the window already shows.
 - **Which computers the Windows and Linux app gives a move.** A move starts from **the machine in
   view**, whose pane it is, and that is not always the computer the window runs on: "Move to...", the
   banner of section 10.5 and "Bring it back" all take the machine in view as the source and every other
@@ -999,7 +1002,7 @@ and can finish it from the engines' states alone.
   that dropped stays**: it is listed and cannot be chosen (section 7.1), it is asked again on "Check
   again", and a move with its other end there can still be brought back or released by force, which
   exists for a computer that does not answer. This and the next three points are of the Windows and
-  Linux app; the Mac's are below them.
+  Linux app, except the next one, which is of the Mac too; the Mac's are below them.
 - **When a computer cannot take or give a session.** In the sheet, one that does not answer says
   `moveCheckFailed`, and one whose engine does not list `session-move` says
   `moveRefusalEngineTooOld`. The row of the menu is dimmed when no other machine is known to list
@@ -1033,7 +1036,8 @@ and can finish it from the engines' states alone.
   views observe it, so a machine added while the window is open is offered as soon as it answers.
   - "Move to…" is enabled when the machine in view is connected and offers `session-move`, the pane
     is an agent's that is no record and has no open move, and at least one other machine has
-    offered `session-move` since the window opened. The Pane menu dims the item without the reason.
+    offered `session-move` since the window opened. When it is not, the Pane menu says why. The menu
+    acts on the selected pane of any kind: one that is neither an agent's nor a terminal has no reason.
   - **A machine that dropped stays**, with what it last offered: the sheet says that it did not
     answer (`moveCheckFailed`) and asks it again, and a move with its other end there can still be
     finished, brought back or released by force. A machine that has not answered since the window
@@ -1049,8 +1053,8 @@ and can finish it from the engines' states alone.
     machine in the list of machines.
 - **The sheet.** A list of the person's other machines, each with its state (ready, or the refusal of
   section 7.1 in words with its action). The one preselected is the first of the list that is ready,
-  once those before it have answered, never the one that answers first (the Mac still takes the first
-  that answers ready, until it is given this rule). Under the chosen one the project there (the
+  once those before it have answered, never the one that answers first (the `preselected` section of
+  `contracts/vectors/move.json`, which both clients pass). Under the chosen one the project there (the
   workspace list `move.target.check` gave, the first match preselected, and the folder shown as the
   target's engine says it). Below, what goes: the branch, "{n} changed files, {m} new files, {size}";
   the conversation ("The conversation continues with its own memory" or "The last {n} messages are

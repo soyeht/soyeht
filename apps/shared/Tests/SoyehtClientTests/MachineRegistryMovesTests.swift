@@ -46,6 +46,14 @@
       return counter
     }
 
+    /// Why "Move to…" is dimmed for the pane, as the menu says it.
+    private func reason(_ client: EngineClient) -> String? {
+      guard case .disabled(let reason) = MoveSheetEntry.menu(for: "p", in: client) else {
+        return nil
+      }
+      return reason ?? "no reason"
+    }
+
     private func sheet(_ client: EngineClient) -> [String]? {
       MoveSheetEntry.model(for: "p", in: client)?.sheet.candidates.map(\.name)
     }
@@ -53,7 +61,7 @@
     @Test func withNoOtherMachineNothingIsOfferedAndTheWordsStillNameThisComputer() throws {
       let registry = try registry()
       let local = registry.local
-      #expect(!MoveSheetEntry.offered(for: "p", in: local) && sheet(local) == nil)
+      #expect(reason(local) == ClientPolicy.moveNoComputers && sheet(local) == nil)
       #expect(local.moveRoute?()?.targets.isEmpty == true)
       #expect(local.moveRoute?()?.here == "Studio")
       // The other computer keeps the name, so there it is not "this computer".
@@ -65,11 +73,15 @@
     @Test func aMachineThatHasAnsweredIsOfferedByItsNameUntilThePaneCannotMove() throws {
       let registry = try registry([("m1", "Linux box", "e1")])
       let (local, box) = (registry.local, try #require(registry.handles.first).client)
-      #expect(!MoveSheetEntry.offered(for: "p", in: local), "it has not answered yet")
+      #expect(reason(local)?.hasPrefix("Linux box is not answering.") == true)
       greet(box, name: "box", offering: [])
-      #expect(!MoveSheetEntry.offered(for: "p", in: local), "its engine is too old")
+      #expect(reason(local)?.hasPrefix("Linux box runs a version of Soyeht") == true)
       greet(box, name: "box")
       #expect(sheet(local) == ["Linux box"], "the name the person gave it")
+      #expect(reason(local) == nil)
+      greet(local, name: "Studio", offering: [])
+      #expect(reason(local)?.hasPrefix("Studio runs a version of Soyeht") == true)
+      greet(local, name: "Studio")
       // One that drops stays: the sheet says it did not answer, and its open moves are decided.
       box.disconnect()
       #expect(sheet(local) == ["Linux box"])
@@ -78,20 +90,22 @@
       pane.move = PaneMove(moveId: "m", state: .committed, peer: peer)
       local.acceptPane(pane)
       #expect(sheet(local) == nil, "the record of a session that moved")
+      #expect(reason(local) == "This session already moved to Linux box.")
       local.acceptPane(PaneLayoutFixture.pane("p", workspace: "w", mode: .agent))
       local.openMoves.apply(
         MoveUpdatedEvent(
           eventId: "1", at: "", moveId: "m", side: .source, state: .prepared, paneId: "p"))
-      #expect(sheet(local) == nil, "a move of it is open")
+      #expect(sheet(local) == nil && reason(local) == ClientPolicy.moveRefusalAlreadyMoving)
+      local.openMoves = MoveOpenMoves()
       local.connected = false
-      #expect(!MoveSheetEntry.offered(for: "p", in: local))
+      #expect(sheet(local) == nil && reason(local) == "no reason")
     }
 
     @Test func aMachineAddedWhileTheWindowIsOpenIsOfferedWithoutOpeningItAgain() async throws {
       let registry = try registry()
       let local = registry.local
       func asksAgain() -> Counter {
-        observing { #expect(!MoveSheetEntry.offered(for: "p", in: local)) }
+        observing { #expect(reason(local) != nil) }
       }
       let added = asksAgain()
       let handle = try registry.add(name: "Linux box", target: "ana@box")
