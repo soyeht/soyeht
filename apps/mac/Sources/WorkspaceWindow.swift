@@ -49,7 +49,10 @@ struct WorkspaceWindow: View {
         paneClose: pendingPaneClose, workspaceClose: pendingWorkspaceClose,
         closePane: closePane, closeWorkspace: closeWorkspace)
     )
-    .questionSheet(client.problem.map(QuestionPresentation.problem)) { _ in
+    // A failure can follow from an answer whose own sheet is still going.
+    .questionSheet(
+      QuestionTurns.shared.turn(of: client.problem.map(QuestionPresentation.problem))
+    ) { _ in
       client.problem = nil
     }
     // What an overlay draws over the pane cards says so with `coversPanes`, or is a fact of
