@@ -92,8 +92,8 @@ private struct ExperimentCaptureDialogs: ViewModifier {
               capture.isAskingDeletion = false
               capture.deleteData(pane, client: client)
             }
+            // No button here takes Return: one typed as the question comes up would delete.
             .buttonStyle(.floatingDanger)
-            .keyboardShortcut(.defaultAction)
           }
         }
         .padding(MacTheme.Space.x18)

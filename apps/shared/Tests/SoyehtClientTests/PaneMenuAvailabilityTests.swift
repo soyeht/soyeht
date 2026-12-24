@@ -64,13 +64,20 @@ private func facts(_ change: (inout PaneWindowFacts) -> Void) -> PaneWindowFacts
     return Set(PaneShortcut.allCases.filter(shown.allows))
   }
   let all = Set(PaneShortcut.allCases)
-  #expect(allowed { ($0.engineAnswers, $0.selectedPaneId) = (true, "a") } == all)
+  let ofTheEngine: Set<PaneShortcut> = [.newPane, .splitRight, .splitDown, .closePane]
   #expect(
-    allowed { $0.selectedPaneId = "a" } == all.subtracting([.newPane]), "drawn, its engine away")
+    allowed { ($0.engineAnswers, $0.hasPanes, $0.selectedPaneId) = (true, true, "a") } == all)
+  #expect(
+    allowed { ($0.hasPanes, $0.selectedPaneId) = (true, "a") } == all.subtracting(ofTheEngine),
+    "drawn, its engine away")
   #expect(allowed { $0.engineAnswers = true } == [.newPane], "no pane in the workspace")
+  #expect(
+    allowed { ($0.engineAnswers, $0.hasPanes) = (true, true) }
+      == [.newPane, .nextPane, .previousPane],
+    "the selected pane closed: the keyboard still reaches the first and the last")
   #expect(allowed { _ in } == [], "a machine that is away, with no pane")
 
-  let shown = menu { ($0.engineAnswers, $0.selectedPaneId) = (true, "a") }
+  let shown = menu { ($0.engineAnswers, $0.hasPanes, $0.selectedPaneId) = (true, true, "a") }
   shown.open(.preferences)
   #expect(!all.contains(where: shown.allows), "nothing under an overlay")
 }
@@ -84,16 +91,18 @@ private func facts(_ change: (inout PaneWindowFacts) -> Void) -> PaneWindowFacts
 }
 
 @MainActor @Test func moveToIsOfferedOnlyWhereThePaneMenuActsAndThePaneCanMove() {
-  let shown = menu()
+  let shown = menu { $0.engineAnswers = true }
   #expect(!shown.offersMove, "nobody said the pane can move")
   shown.reportMove(offered: true, by: view)
   #expect(shown.offersMove)
   shown.reportSheet(attached: true, by: view)
   #expect(!shown.offersMove, "a sheet holds the commands")
   shown.reportSheet(attached: false, by: view)
-  shown.report(PaneWindowFacts(destination: .editor), by: view)
+  shown.report(facts { ($0.destination, $0.engineAnswers) = (.editor, true) }, by: view)
   #expect(!shown.offersMove, "another place than the agents")
-  shown.report(PaneWindowFacts(destination: .agents), by: view)
+  shown.report(facts { _ in }, by: view)
+  #expect(!shown.offersMove, "the engine that would move it is away")
+  shown.report(facts { $0.engineAnswers = true }, by: view)
   // The window is rebuilt for another machine: the view that goes takes back only its own.
   shown.reportMove(offered: true, by: UUID())
   shown.reportMove(offered: false, by: view)

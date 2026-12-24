@@ -4,17 +4,32 @@
   import Testing
   @testable import SoyehtClient
 
-  @MainActor private final class Presses { var closed = 0, sent = 0 }
+  @MainActor private final class Presses {
+    var closed = 0
+    var editing = false
+  }
 
-  @MainActor private func shown(_ content: some View) async throws -> NSWindow {
+  /// The content of a sheet, saying when SwiftUI knows that something in it has the keyboard.
+  private struct Watched<Content: View>: View {
+    let presses: Presses
+    let content: Content
+    @FocusState private var focused: Bool
+
+    var body: some View {
+      content.focused($focused).onChange(of: focused) { _, now in presses.editing = now }
+    }
+  }
+
+  @MainActor private func shown(_ content: some View, _ presses: Presses) async -> NSWindow {
     _ = NSApplication.shared
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
       backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
-    window.contentView = NSHostingView(rootView: content.frame(width: 400, height: 300))
+    window.contentView = NSHostingView(
+      rootView: Watched(presses: presses, content: content).frame(width: 400, height: 300))
     window.contentView?.layoutSubtreeIfNeeded()
-    try await Task.sleep(for: .milliseconds(120))
+    #expect(await settles(within: 10000) { textView(in: window.contentView) != nil })
     return window
   }
 
@@ -32,12 +47,12 @@
     view as? NSTextView ?? view?.subviews.lazy.compactMap { textView(in: $0) }.first
   }
 
-  @MainActor private func pressEscape(in sheet: NSWindow, editing: Bool) async throws {
+  @MainActor private func pressEscape(
+    in sheet: NSWindow, editing: Bool, _ presses: Presses
+  ) async throws {
     sheet.makeFirstResponder(editing ? try #require(textView(in: sheet.contentView)) : nil)
-    // SwiftUI hears of the new focus after this turn of the run loop.
-    try await Task.sleep(for: .milliseconds(120))
+    #expect(await settles(within: 10000) { presses.editing == editing })
     sheet.sendEvent(try keyPress("\u{1b}", code: 53, in: sheet))
-    try await Task.sleep(for: .milliseconds(50))
   }
 
   @Suite("Escape in a sheet") @MainActor struct SheetEscapeTests {
@@ -46,10 +61,10 @@
       arguments: [true, false])
     func escapeClosesTheSheet(editing: Bool) async throws {
       let presses = Presses()
-      let sheet = try await shown(
-        TextEditor(text: .constant("persona")).closesOnEscape { presses.closed += 1 })
+      let sheet = await shown(
+        TextEditor(text: .constant("persona")).closesOnEscape { presses.closed += 1 }, presses)
       defer { sheet.close() }
-      try await pressEscape(in: sheet, editing: editing)
+      try await pressEscape(in: sheet, editing: editing, presses)
       #expect(presses.closed == 1)
     }
 
@@ -57,33 +72,13 @@
     func escapeClosesTheAvatarScreen(editing: Bool) async throws {
       let presses = Presses()
       let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
-      let sheet = try await shown(
+      let sheet = await shown(
         AvatarSettingsSheet(client: client, workspaceId: "w", style: .standard) {
           presses.closed += 1
-        })
+        }, presses)
       defer { sheet.close() }
-      try await pressEscape(in: sheet, editing: editing)
+      try await pressEscape(in: sheet, editing: editing, presses)
       #expect(presses.closed == 1)
-    }
-
-    /// AppKit offers a Command key of the key window to the other windows as well, on their own
-    /// terms. A pane's button must not be pressed that way by a key meant for the sheet over it.
-    @Test("A Command key in a sheet presses no button of the window under it")
-    func aCommandKeyOfASheetStaysOutOfThePanes() async throws {
-      let presses = Presses()
-      let panes = try await shown(
-        Button("Send") { presses.sent += 1 }.keyboardShortcut(.return, modifiers: .command))
-      let sheet = try await shown(TextEditor(text: .constant("persona")))
-      defer {
-        sheet.close()
-        panes.close()
-      }
-      let key = try keyPress("\r", code: 36, .command, in: sheet)
-      NSApp.sendEvent(key)
-      #expect(!sheet.performKeyEquivalent(with: key))
-      #expect(presses.sent == 0)
-      #expect(panes.performKeyEquivalent(with: key))
-      #expect(presses.sent == 1)
     }
   }
 #endif

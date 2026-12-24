@@ -16,6 +16,8 @@ public struct PaneWindowFacts: Equatable, Sendable {
   public var revokingDevice = false
   /// The engine whose panes the window shows answers.
   public var engineAnswers = false
+  /// The workspace shown has a pane.
+  public var hasPanes = false
   /// The pane the person works in, when it is one of the workspace shown.
   public var selectedPaneId: String?
 
@@ -102,10 +104,17 @@ public final class PaneMenuAvailability {
   }
 
   /// Whether one pane command can do something: read by its menu item, by its key and by what
-  /// carries it out. New Pane needs the engine in view to answer. Every other one needs a pane to
-  /// act on, whatever the engine says: a pane that is drawn stays through a lost connection.
+  /// carries it out. What the engine in view carries out needs its answer. The focus and the zoom are
+  /// the window's own, over panes that stay drawn through a lost connection; with no pane selected,
+  /// the next and the previous one are the first and the last.
   public func allows(_ command: PaneShortcut) -> Bool {
-    isEnabled && (command == .newPane ? engineAnswers : window.facts?.selectedPaneId != nil)
+    guard isEnabled, let facts = window.facts else { return false }
+    return switch command {
+    case .newPane: engineAnswers
+    case .splitRight, .splitDown, .closePane: engineAnswers && facts.selectedPaneId != nil
+    case .nextPane, .previousPane: facts.hasPanes
+    case .focusLeft, .focusRight, .focusUp, .focusDown, .zoomPane: facts.selectedPaneId != nil
+    }
   }
 
   /// Whether the engine in view answers. A button that is no pane command (the top bar's "+", the
@@ -128,6 +137,11 @@ public final class PaneMenuAvailability {
 
   /// Whether what is typed, pasted or said may reach a pane: only while nothing modal is up.
   public var panesTakeKeys: Bool { keyboardOverlay == nil && !underSheet }
+
+  /// Whether Undo and Redo act: not while an overlay has the keyboard. The panes' text views keep
+  /// their history in the window's undo manager, and the overlay's own field goes on to that one when
+  /// it has nothing left to undo. A sheet's window has a history of its own.
+  public var allowsUndo: Bool { keyboardOverlay == nil }
 
   /// One cover of the window at a time: with an overlay up only its own command acts, and with a
   /// sheet none. The form of a new pane covers nothing, so an overlay may open over it.
@@ -175,8 +189,9 @@ public final class PaneMenuAvailability {
     if newPaneForm, formGaveKeyboard != given { formGaveKeyboard = given }
   }
 
-  /// "Move to…" acts where the pane commands do, and only on a pane that can move (contract 26).
-  public var offersMove: Bool { isEnabled && !movable.isEmpty }
+  /// "Move to…" acts where the pane commands do, while the engine in view answers, and only on a
+  /// pane that can move (contract 26).
+  public var offersMove: Bool { isEnabled && engineAnswers && !movable.isEmpty }
 
   /// A click inside a pane selects it, so that a command acts on the pane the person is working
   /// in, whatever drew what is under the pointer: a text view, a terminal and a web view keep

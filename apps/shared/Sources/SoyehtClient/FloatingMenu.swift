@@ -76,6 +76,7 @@ public struct FloatingMenu: View {
   @Environment(\.dismiss) private var dismiss
   #if os(macOS)
     @State private var keys: Any?
+    @State private var window = WindowReference()
   #endif
 
   public init(width: CGFloat? = nil, casts: Bool = true, choices: [FloatingMenuChoice]) {
@@ -89,12 +90,20 @@ public struct FloatingMenu: View {
 
   #if os(macOS)
     /// The arrows and Return, read while the menu is open. The popover's window is the key one, so
-    /// a local monitor sees them; `onKeyPress` and `onMoveCommand` did not fire in it.
+    /// a local monitor sees them, and those of every other window, which are not the menu's;
+    /// `onKeyPress` and `onMoveCommand` did not fire in it.
     private func startKeys() {
+      let window = window
       keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-        guard let key = FloatingMenuKey(keyCode: event.keyCode) else { return event }
-        MainActor.assumeIsolated { handle(key) }
-        return nil
+        guard let key = FloatingMenuKey(keyCode: event.keyCode),
+          let source = event.window.map(ObjectIdentifier.init)
+        else { return event }
+        let own = MainActor.assumeIsolated {
+          guard source == window.window.map(ObjectIdentifier.init) else { return false }
+          handle(key)
+          return true
+        }
+        return own ? nil : event
       }
     }
 
@@ -151,6 +160,7 @@ public struct FloatingMenu: View {
     .fixedSize(horizontal: width == nil, vertical: true)
     .floatingSurface(.menu, casts: casts)
     #if os(macOS)
+      .background(HostWindowReader(reference: window))
       .onExitCommand { dismiss() }
       .onAppear { startKeys() }
       .onDisappear { stopKeys() }

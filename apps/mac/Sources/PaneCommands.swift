@@ -43,14 +43,7 @@ struct PaneCommands: Commands {
     // the key before the Pane menu saw it (ADR 0184), so this one redoes when it can and zooms
     // when it cannot.
     CommandGroup(replacing: .undoRedo) {
-      Button("Undo") { NSApp.sendAction(Selector(("undo:")), to: nil, from: nil) }
-        .keyboardShortcut("z", modifiers: .command)
-      Button("Redo") {
-        if !NSApp.redoWhereThereIsSomething(), menu.allows(.zoomPane) {
-          NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)
-        }
-      }
-      .keyboardShortcut(PaneShortcut.zoomPane.keyEquivalent, modifiers: PaneShortcut.modifiers)
+      HistoryItems(menu: menu)
     }
   }
 
@@ -64,6 +57,29 @@ struct PaneCommands: Commands {
     item(
       title, shortcut, post: .moveSoyehtPaneFocus,
       object: shortcut.focusDirection.map(PaneFocusMove.toward))
+  }
+}
+
+/// Undo and Redo: a view of its own, so that what it reads of the window is tracked.
+private struct HistoryItems: View {
+  let menu: PaneMenuAvailability
+
+  var body: some View {
+    Group {
+      Button("Undo") {
+        guard menu.allowsUndo else { return }
+        NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
+      }
+      .keyboardShortcut("z", modifiers: .command)
+      Button("Redo") {
+        guard menu.allowsUndo else { return }
+        if !NSApp.redoWhereThereIsSomething(), menu.allows(.zoomPane) {
+          NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)
+        }
+      }
+      .keyboardShortcut(PaneShortcut.zoomPane.keyEquivalent, modifiers: PaneShortcut.modifiers)
+    }
+    .disabled(!menu.allowsUndo)
   }
 }
 
@@ -122,6 +138,5 @@ private struct PaneCommandItem: View {
     }
     .keyboardShortcut(shortcut.keyEquivalent, modifiers: PaneShortcut.modifiers)
     .disabled(!menu.allows(shortcut))
-    .help((shortcut == .newPane ? menu.newPaneRefusal : nil) ?? "")
   }
 }

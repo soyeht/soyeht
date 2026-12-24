@@ -10,6 +10,12 @@ import Testing
 #if os(macOS)
   import AppKit
 
+  /// A window never shown is not the key one, which is the only one a pane answers Command keys in.
+  final class KeyWindow: NSWindow {
+    var isKey = true
+    override var isKeyWindow: Bool { isKey }
+  }
+
   /// Delivers a key event in AppKit's order: a Command key event goes to the window's views
   /// and then the main menu as a key equivalent; whatever is left reaches the first responder
   /// as typing.
@@ -51,7 +57,7 @@ import Testing
   /// Cmd+Option+Z on a focused editor text view toggles soft wrap once and types nothing,
   /// while Option+Z, the shortcut it replaced, is text that reaches the file.
   @MainActor @Test func softWrapKeyTogglesInTheFocusedEditorAndTypesNothing() throws {
-    let window = NSWindow(
+    let window = KeyWindow(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
       backing: .buffered, defer: false)
     let textView = EditorKeyCommandTextView(frame: window.contentView!.bounds)

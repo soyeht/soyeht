@@ -265,8 +265,14 @@ struct WorkspaceWindow: View {
     }
   }
 
-  private func selectWorkspace(_ workspaceId: String) {
+  /// Gives the form up. The rule closes first, while the form is still drawn: the keyboard goes back
+  /// from there.
+  private func dropNewPane(choosing paneId: String? = nil) {
+    menu.close(.newPane, choosing: paneId)
     newPaneDraft = nil
+  }
+  private func selectWorkspace(_ workspaceId: String) {
+    dropNewPane(choosing: client.panes(in: workspaceId).first?.paneId)
     taskWorkspaceId = workspaceId
     if let pane = client.panes(in: workspaceId).first {
       client.select(pane.paneId)
@@ -336,6 +342,7 @@ struct WorkspaceWindow: View {
     facts.closingWorkspace = workspaceCloseQuestion != nil
     facts.revokingDevice = deviceToRevoke != nil
     facts.engineAnswers = client.connected
+    facts.hasPanes = selectedTaskWorkspaceId.map { !client.panes(in: $0).isEmpty } ?? false
     if selectedOutline?.workspaceId == selectedTaskWorkspaceId {
       facts.selectedPaneId = client.selectedPaneId
     }
@@ -394,7 +401,7 @@ struct WorkspaceWindow: View {
       presentSplitChooser(anchor, axis)
       return
     }
-    newPaneDraft = nil
+    dropNewPane()
     Task { @MainActor in
       do {
         try await client.split(
@@ -457,7 +464,7 @@ struct WorkspaceWindow: View {
         guard newPaneDraft?.placeholderPaneId == draft.placeholderPaneId else { return }
         newPaneDraft?.select(kind: kind)
       },
-      onCancel: { newPaneDraft = nil },
+      onCancel: { dropNewPane() },
       onCreated: completeNewPane)
   }
   private func layoutSnapshot(_ workspaceId: String) throws -> PaneLayoutReconciliation {
@@ -569,8 +576,8 @@ struct WorkspaceWindow: View {
   private func selectDestination(_ destination: WorkspaceDestination) {
     if destination == .phone && !client.canOpenPairing { return }
     if destination == .web && client.remote.isRemote { return }
+    if destination != .agents { dropNewPane() }
     navigation.select(destination)
-    if destination != .agents { newPaneDraft = nil }
   }
   private var pairing: some View {
     ScrollView { pairingContent }.macSheetSurface(.pairing).closesOnEscape { showPairing = false }

@@ -54,6 +54,7 @@ public struct EditorShortcut: Equatable, Sendable {
     public var onToggleSoftWrap: (() -> Void)?
 
     public final override func performKeyEquivalent(with event: NSEvent) -> Bool {
+      guard mayAnswerCommandKeys else { return false }
       if window?.firstResponder === self, EditorShortcut.softWrap.matches(event),
         let onToggleSoftWrap
       {

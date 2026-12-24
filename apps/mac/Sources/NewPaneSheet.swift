@@ -68,6 +68,7 @@ struct NewPaneSheet: View {
                   .font(MacTheme.ui(MacTheme.TypeScale.body))
                   .foregroundStyle(MacTheme.ink)
                   .focused($promptFocused)
+                  .onAppear { promptFocused = true }
                   // Return creates the pane, as it sends in the agent's own composer.
                   .onSubmit(create)
                   .padding(.trailing, PaneLayoutContentMetrics.newPanePromptTrailingInset)
@@ -126,7 +127,9 @@ struct NewPaneSheet: View {
                       .foregroundStyle(MacTheme.muted)
                   }
                 }
-                .popover(isPresented: $showsAgentPicker, arrowEdge: .bottom) { agentPicker }
+                .popover(isPresented: $showsAgentPicker, arrowEdge: .bottom) {
+                  agentPicker.ignoresStrayKeys()
+                }
               } else {
                 Button(action: create) {
                   Text("Terminal")
@@ -178,11 +181,6 @@ struct NewPaneSheet: View {
       client.refreshHarnesses(rescan: true)
       selectFirstHarness()
       selectWorkspaceDirectory()
-    }
-    .task(id: mode) {
-      // The field of the first message exists once the form has been drawn for an agent.
-      await Task.yield()
-      if mode == .agent { promptFocused = true }
     }
     .overlayReturn(action: create)
     .onChange(of: refusal) { _, _ in refused = false }

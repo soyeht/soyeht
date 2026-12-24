@@ -35,6 +35,7 @@ struct PaneHarnessControl: View {
     .disabled(!client.canSwitchAgentHarness(pane.paneId))
     .popover(isPresented: $presented, arrowEdge: .bottom) {
       AgentHarnessSwitchPicker(client: client, pane: pane, isPresented: $presented)
+        .ignoresStrayKeys()
     }
     .returnsFocusToComposer(whenClosed: presented)
   }
