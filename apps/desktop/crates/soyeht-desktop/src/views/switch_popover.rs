@@ -433,11 +433,12 @@ fn confirm_button(
         harness_picker::switch_label(target),
         palette,
         cx,
-        move |this, cx| this.confirm_switch(&pane, cx),
+        move |this, clicks, cx| this.confirm_switch(&pane, clicks, cx),
     )
 }
 
-/// A full-width pill of `role` that runs `press` unless it is dimmed.
+/// A full-width pill of `role` that runs `press` unless it is dimmed, telling it how many clicks
+/// in a row this one is.
 pub(super) fn action_pill(
     key: SharedString,
     role: Role,
@@ -445,9 +446,11 @@ pub(super) fn action_pill(
     label: String,
     palette: &Palette,
     cx: &mut Context<Workbench>,
-    press: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
+    press: impl Fn(&mut Workbench, usize, &mut Context<Workbench>) + 'static,
 ) -> AnyElement {
+    let selector = key.to_string();
     role_button(palette, key, role)
+        .debug_selector(move || selector)
         .child(label)
         .w_full()
         .when(!enabled, |button| {
@@ -456,9 +459,9 @@ pub(super) fn action_pill(
                 .cursor_default()
         })
         .own_press()
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
             if enabled {
-                press(this, cx);
+                press(this, event.click_count(), cx);
             }
         }))
         .into_any_element()
@@ -491,7 +494,7 @@ fn account_section(
                 item.title,
                 palette,
                 cx,
-                move |this, cx| this.run_account_action(&pane, &action, cx),
+                move |this, clicks, cx| this.run_account_action(&pane, &action, clicks, cx),
             )
         })
         .collect();

@@ -108,6 +108,8 @@ pub struct AgentView {
     pub harness_switch: Option<HarnessSwitchView>,
     /// The request of a switch this window sent and has not seen started.
     pub switch_request: Option<switch::Request>,
+    /// How many switches of the pane were started while it was held here.
+    pub switches_started: u32,
 }
 
 impl AgentView {

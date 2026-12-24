@@ -434,7 +434,7 @@ mod tests {
                 let shown = crate::conversation::conversation(&state, "a").unwrap();
                 assert_eq!(
                     shown.notice.as_deref(),
-                    Some("The switch failed. The original agent is still running. no"),
+                    Some(format!("{} no", client_policy::HARNESS_SWITCH_FAILED_RESTORED).as_str()),
                     "{}",
                     case["name"]
                 );

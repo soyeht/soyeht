@@ -371,9 +371,11 @@ extension EngineClient {
       agentPanes[event.paneId, default: AgentPaneView()].notice = event.reason
     case .paneHarnessSwitchStarted:
       let event = try params.decoded(PaneHarnessSwitchStartedEvent.self)
-      agentPanes[event.paneId, default: AgentPaneView()].harnessSwitch =
-        AgentHarnessSwitchView(
-          fromHarness: event.fromHarness, toHarness: event.toHarness, phase: .switching)
+      var view = agentPanes[event.paneId, default: AgentPaneView()]
+      view.harnessSwitch = AgentHarnessSwitchView(
+        fromHarness: event.fromHarness, toHarness: event.toHarness, phase: .switching)
+      view.switchesStarted += 1
+      agentPanes[event.paneId] = view
     case .paneHarnessSwitchDone:
       let event = try params.decoded(PaneHarnessSwitchDoneEvent.self)
       var view = agentPanes[event.paneId, default: AgentPaneView()]

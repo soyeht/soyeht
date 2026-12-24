@@ -237,7 +237,8 @@ extension EngineClient {
   public func harnessPopoverSubject(_ paneId: String) -> HarnessPopoverSubject {
     HarnessPopoverSubject(
       agent: panes.first { $0.paneId == paneId }?.agent,
-      switching: HarnessSwitchModel.isSwitching(agentPanes[paneId]?.harnessSwitch))
+      switching: HarnessSwitchModel.isSwitching(agentPanes[paneId]?.harnessSwitch),
+      switchesStarted: agentPanes[paneId]?.switchesStarted ?? 0)
   }
 
   /// The person read why a switch failed.

@@ -189,3 +189,20 @@ fn a_refused_request_is_said_by_the_popover_or_the_failure_line_and_a_started_on
     let started_then_failed = refusal(ErrorKind::HarnessSwitchFailed, "exited");
     assert!(command.failure(&started_then_failed).is_none());
 }
+
+#[test]
+fn a_change_picked_while_the_pane_switches_is_not_sent() {
+    let mut state = connected();
+    let change = state.config_change("a", "model", "m");
+    assert!(matches!(change, Some(Command::SetConfig { .. })));
+
+    notify(&mut state, EventName::PaneHarnessSwitchStarted, json!({}));
+    assert_eq!(state.config_change("a", "model", "m"), None);
+
+    notify(
+        &mut state,
+        EventName::PaneHarnessSwitchFailed,
+        json!({"reason": "no", "restored": true}),
+    );
+    assert_eq!(state.config_change("a", "model", "m"), change);
+}

@@ -10,17 +10,15 @@ use gpui::{Context, Entity};
 use soyeht_client::{
     Command,
     account::AccountAction,
-    switch::{Draft, Presses},
+    switch::{self, Draft},
 };
 use soyeht_protocol::HarnessInfo;
-use std::time::Instant;
 
 /// What the open switch popover has chosen so far, and its search field.
 pub struct SwitchDraft {
     pub choices: Draft,
     /// The search field above the list of harnesses.
     pub search: Entity<ComposerField>,
-    pub presses: Presses,
 }
 
 impl Workbench {
@@ -36,11 +34,7 @@ impl Workbench {
         .detach();
         self.state.clear_switch_refusal(pane_id);
         let (choices, requests) = Draft::open(&self.state, pane_id);
-        self.switch = Some(SwitchDraft {
-            choices,
-            search,
-            presses: Presses::default(),
-        });
+        self.switch = Some(SwitchDraft { choices, search });
         for request in requests {
             self.send(request);
         }
@@ -79,7 +73,6 @@ impl Workbench {
         let Some(draft) = self.switch.as_mut() else {
             return;
         };
-        draft.presses.pressed(Instant::now());
         self.state.clear_switch_refusal(&draft.choices.pane_id);
         if let Some(request) = draft.choices.choose_harness(&self.state, harness) {
             self.send(request);
@@ -87,31 +80,30 @@ impl Workbench {
         cx.notify();
     }
 
-    /// A press on a control of the open popover that changes what it asks for.
-    fn press_switch(&mut self, change: impl FnOnce(&mut Draft), cx: &mut Context<Self>) {
+    /// Changes what the open popover asks for.
+    fn change_switch(&mut self, change: impl FnOnce(&mut Draft), cx: &mut Context<Self>) {
         if let Some(draft) = self.switch.as_mut() {
-            draft.presses.pressed(Instant::now());
             change(&mut draft.choices);
         }
         cx.notify();
     }
 
     pub(crate) fn choose_switch_model(&mut self, model: Option<String>, cx: &mut Context<Self>) {
-        self.press_switch(|choices| choices.choose_model(model), cx);
+        self.change_switch(|choices| choices.choose_model(model), cx);
     }
 
     pub(crate) fn choose_switch_effort(&mut self, effort: String, cx: &mut Context<Self>) {
-        self.press_switch(|choices| choices.choose_effort(effort), cx);
+        self.change_switch(|choices| choices.choose_effort(effort), cx);
     }
 
     pub(crate) fn toggle_switch_models(&mut self, cx: &mut Context<Self>) {
-        self.press_switch(Draft::toggle_models, cx);
+        self.change_switch(Draft::toggle_models, cx);
     }
 
     /// Scans the machine for installed agents again.
     pub(crate) fn rescan_harnesses(&mut self, cx: &mut Context<Self>) {
-        self.press_switch(|_| {}, cx);
         self.send(Command::LoadHarnesses { rescan: true });
+        cx.notify();
     }
 
     /// Whether the harness chosen in the popover can be switched to now.
@@ -121,8 +113,8 @@ impl Workbench {
 
     /// Confirms the switch: the pane restarts on the chosen harness and the conversation is
     /// handed over. The popover stays until the engine starts the switch or refuses it.
-    pub(crate) fn confirm_switch(&mut self, pane_id: &str, cx: &mut Context<Self>) {
-        if !self.may_end() {
+    pub(crate) fn confirm_switch(&mut self, pane_id: &str, clicks: usize, cx: &mut Context<Self>) {
+        if !switch::may_end(clicks) {
             return;
         }
         let Some(request) = self
@@ -135,13 +127,6 @@ impl Workbench {
             self.state.switch_sent(pane_id);
         }
         cx.notify();
-    }
-
-    /// Whether a control of the popover that ends something acts on this press.
-    fn may_end(&mut self) -> bool {
-        self.switch
-            .as_mut()
-            .is_none_or(|draft| draft.presses.may_end(Instant::now()))
     }
 
     /// What an open popover does about what the engine just said: it closes when its rows would
@@ -180,9 +165,10 @@ impl Workbench {
         &mut self,
         pane_id: &str,
         action: &AccountAction,
+        clicks: usize,
         cx: &mut Context<Self>,
     ) {
-        if !self.may_end() {
+        if !switch::may_end(clicks) {
             return;
         }
         if *action == AccountAction::SignOut {
@@ -208,7 +194,7 @@ impl Workbench {
 mod tests {
     use super::*;
     use crate::{pane_ui::Asked, workbench::machines::testing};
-    use gpui::TestAppContext;
+    use gpui::{MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
     use serde_json::json;
     use soyeht_client::Event;
     use soyeht_protocol::EventName;
@@ -252,7 +238,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let workbench = with_popover(cx);
-        workbench.update(cx, |this, cx| this.confirm_switch("t", cx));
+        workbench.update(cx, |this, cx| this.confirm_switch("t", 1, cx));
         cx.run_until_parked();
         assert!(open(&workbench, cx), "nothing has started yet");
         cx.read(|cx| assert!(workbench.read(cx).state.switch_is_sent("t")));
@@ -278,7 +264,7 @@ mod tests {
             reason: "Another agent operation is pending".into(),
         };
         workbench.update(cx, |this, cx| {
-            this.confirm_switch("t", cx);
+            this.confirm_switch("t", 1, cx);
             testing::tell(this, vec![refused], cx);
         });
 
@@ -291,7 +277,7 @@ mod tests {
     fn signing_out_is_asked_first(cx: &mut TestAppContext) {
         let workbench = with_popover(cx);
         workbench.update(cx, |this, cx| {
-            this.run_account_action("t", &AccountAction::SignOut, cx);
+            this.run_account_action("t", &AccountAction::SignOut, 1, cx);
         });
 
         assert!(!open(&workbench, cx), "the question takes over");
@@ -309,15 +295,45 @@ mod tests {
         });
     }
 
-    #[gpui::test]
-    fn the_second_click_of_a_double_click_does_not_sign_out(cx: &mut TestAppContext) {
-        let workbench = with_popover(cx);
-        workbench.update(cx, |this, cx| {
-            this.choose_switch_effort("low".into(), cx);
-            this.run_account_action("t", &AccountAction::SignOut, cx);
+    /// Clicks what the window draws as `selector`, as the `clicks`th click in a row.
+    fn click(
+        workbench: &Entity<Workbench>,
+        selector: &'static str,
+        clicks: usize,
+        cx: &mut TestAppContext,
+    ) {
+        let window = testing::draw(cx, workbench);
+        let position = window.debug_bounds(selector).expect(selector).center();
+        let button = MouseButton::Left;
+        window.simulate_event(MouseDownEvent {
+            position,
+            button,
+            click_count: clicks,
+            ..Default::default()
         });
+        window.simulate_event(MouseUpEvent {
+            position,
+            button,
+            click_count: clicks,
+            ..Default::default()
+        });
+        window.run_until_parked();
+    }
 
-        assert!(open(&workbench, cx));
+    #[gpui::test]
+    fn the_second_click_of_a_double_click_ends_nothing(cx: &mut TestAppContext) {
+        let workbench = with_popover(cx);
+        click(&workbench, "switch-confirm-t", 2, cx);
+        cx.read(|cx| assert!(!workbench.read(cx).state.switch_is_sent("t")));
+
+        // A choice and at once the confirm button: two clicks in two places, each a first one.
+        workbench.update(cx, |this, cx| this.choose_switch_effort("low".into(), cx));
+        click(&workbench, "switch-confirm-t", 1, cx);
+        cx.read(|cx| assert!(workbench.read(cx).state.switch_is_sent("t")));
+
+        workbench.update(cx, |this, cx| {
+            this.run_account_action("t", &AccountAction::SignOut, 2, cx);
+        });
         cx.read(|cx| {
             let asked = workbench
                 .read(cx)

@@ -13,7 +13,6 @@ struct AgentHarnessSwitchPicker: View {
   @State private var harness = ""
   @State private var model = ""
   @State private var effort = ""
-  @State private var presses = PopoverPresses()
 
   private var currentHarness: String { pane.agent?.harness ?? "" }
   private var selectedHarness: HarnessInfo? { client.harness(id: harness) }
@@ -35,7 +34,7 @@ struct AgentHarnessSwitchPicker: View {
       AgentHarnessPicker(
         client: client, harness: $harness, model: $model, effort: $effort,
         catalogue: catalogue, effortOption: effortOption, excludingHarness: currentHarness,
-        width: DesignTokens.Layout.switchPopoverWidth, height: nil, pressed: pressed)
+        width: DesignTokens.Layout.switchPopoverWidth, height: nil)
       if let refusal = submission.refusal {
         Label(refusal, systemImage: "exclamationmark.triangle")
           .font(MacTheme.ui(MacTheme.TypeScale.caption))
@@ -54,7 +53,7 @@ struct AgentHarnessSwitchPicker: View {
       .padding(.horizontal, MacTheme.Space.x14)
       .padding(.bottom, MacTheme.Space.x14)
       AgentAccountSection(client: client, pane: pane) { item in
-        guard mayEnd() else { return }
+        guard PopoverPress.mayEnd(NSApp.currentEvent) else { return }
         asked = client.chooseAccountItem(item, paneId: pane.paneId)
         isPresented = false
       }
@@ -69,10 +68,7 @@ struct AgentHarnessSwitchPicker: View {
     .onChange(of: HarnessPickerModel.availabilityKeys(client.harnesses)) { _, _ in
       selectFirstHarness()
     }
-    .onChange(of: model) { _, _ in pressed() }
-    .onChange(of: effort) { _, _ in pressed() }
     .onChange(of: harness) { _, value in
-      pressed()
       submission.clearRefusal()
       model = ""
       effort = ""
@@ -91,15 +87,10 @@ struct AgentHarnessSwitchPicker: View {
     harness = first.id
   }
 
-  private func pressed() { presses.pressed(at: ProcessInfo.processInfo.systemUptime) }
-
-  private func mayEnd() -> Bool {
-    presses.mayEnd(
-      at: ProcessInfo.processInfo.systemUptime, interval: NSEvent.doubleClickInterval)
-  }
-
   private func switchHarness() {
-    guard let target = selectedHarness, target.available, mayEnd() else { return }
+    guard let target = selectedHarness, target.available,
+      PopoverPress.mayEnd(NSApp.currentEvent)
+    else { return }
     Task { @MainActor in
       let outcome = await submission.submit(target) {
         await client.requestAgentHarnessSwitch(

@@ -3,6 +3,10 @@ import Observation
 import SoyehtProtocol
 import SwiftUI
 
+#if os(macOS)
+  import AppKit
+#endif
+
 /// The rules of the popover that switches a pane's agent: what a press may do, when the popover
 /// closes by itself, and what is asked before something ends. The Windows and Linux app has the
 /// same rules (`soyeht_client::switch`).
@@ -43,32 +47,35 @@ public struct HarnessPopoverSubject: Equatable, Sendable {
   private let harness: String?
   private let accountItems: [String]
   private let switching: Bool
+  /// Tells a switch that started and ended between two looks from none.
+  private let switchesStarted: Int
 
-  public init(agent: AgentSession?, switching: Bool) {
+  public init(agent: AgentSession?, switching: Bool, switchesStarted: Int) {
     harness = agent?.harness
     accountItems =
       AgentAccountActions(agent: agent, paneState: nil, connected: true)?.items.map(\.id) ?? []
     self.switching = switching
+    self.switchesStarted = switchesStarted
   }
 }
 
-/// The presses a popover has had, so that the second click of a double click never ends something
-/// that has just come under the pointer. Times are seconds of one monotonic clock.
-public struct PopoverPresses: Equatable, Sendable {
-  private var last: TimeInterval?
+/// Whether a control of the popover that ends something acts on a press: not on the second click
+/// of a double click, which lands on whatever has just come under the pointer.
+public enum PopoverPress {
+  /// `clicks` counts the clicks in a row, as the event tells it; a press from the keyboard or
+  /// from accessibility is none.
+  public static func mayEnd(clicks: Int) -> Bool { clicks <= 1 }
 
-  public init() {}
-
-  /// A control of the popover was pressed.
-  public mutating func pressed(at time: TimeInterval) { last = time }
-
-  /// Whether a control that ends something acts on a press at `time`: not within `interval` of
-  /// another press.
-  public mutating func mayEnd(at time: TimeInterval, interval: TimeInterval) -> Bool {
-    defer { last = time }
-    guard let last else { return true }
-    return time - last >= interval
-  }
+  #if os(macOS)
+    /// The press that `event`, the one being handled, made. Only a mouse event counts clicks:
+    /// AppKit raises when another kind is asked for them.
+    public static func mayEnd(_ event: NSEvent?) -> Bool {
+      guard let event, event.type == .leftMouseDown || event.type == .leftMouseUp else {
+        return true
+      }
+      return mayEnd(clicks: event.clickCount)
+    }
+  #endif
 }
 
 extension AgentAccountItem {
@@ -104,6 +111,16 @@ extension View {
     modifier(ClosingPopover(client: client, paneId: paneId, isPresented: isPresented))
   }
 
+  /// The popover that asks for a sign-out is open, so its question is not on screen: what was
+  /// asked before is forgotten, and asking again always shows it.
+  @MainActor public func forgetsTheQuestion(
+    _ item: Binding<AgentAccountItem?>, whenOpened isPresented: Bool
+  ) -> some View {
+    onChange(of: isPresented) { _, opened in
+      if opened { item.wrappedValue = nil }
+    }
+  }
+
   /// The question signing out asks, with Cancel.
   @MainActor public func asksBeforeSigningOut(
     _ item: Binding<AgentAccountItem?>, client: EngineClient, paneId: String
@@ -116,7 +133,7 @@ extension View {
     ) { asked in
       Button(asked.title, role: .destructive) { client.run(asked, paneId: paneId) }
         .accessibilityIdentifier("\(asked.accessibilityIdentifier)-confirm")
-      Button("Cancel", role: .cancel) {}
+      Button(ClientPolicy.cancel, role: .cancel) {}
     } message: { asked in
       Text(asked.question?.detail ?? "")
     }

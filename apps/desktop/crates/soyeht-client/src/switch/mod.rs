@@ -8,7 +8,7 @@ mod popover;
 mod status;
 
 pub use draft::Draft;
-pub use popover::{DOUBLE_CLICK, Presses, Subject};
+pub use popover::{Subject, may_end};
 pub use status::{Request, Status, StatusKind, status};
 
 pub use soyeht_protocol::client_policy::{

@@ -1,12 +1,7 @@
 //! The rules of the popover that switches a pane's agent: when it closes by itself and what a
-//! press may do. The Mac's are `HarnessPopoverSubject` and `PopoverPresses`.
+//! press may do. The Mac's are `HarnessPopoverSubject` and `PopoverPress`.
 
 use crate::{account::AccountAction, account::AccountActions, state::State};
-use std::time::{Duration, Instant};
-
-/// The longest a second click follows the first and is still its double click, as the desktop
-/// systems set it by default. The window system does not tell the application its own setting.
-pub const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 
 /// What a popover of the harness chip was opened on. Its rows keep their places while it is open:
 /// an event that would add or remove one (the pane's agent changes, a sign-in completes) or that
@@ -16,6 +11,8 @@ pub struct Subject {
     harness: Option<String>,
     account: Vec<AccountAction>,
     switching: bool,
+    /// Tells a switch that started and ended between two looks from none.
+    switches_started: u32,
 }
 
 impl State {
@@ -33,38 +30,25 @@ impl State {
                 })
                 .unwrap_or_default(),
             switching: self.is_switching(pane_id),
+            switches_started: self.agent(pane_id).map_or(0, |view| view.switches_started),
         }
     }
 }
 
-/// The presses a popover has had, so that the second click of a double click never ends
-/// something that has just come under the pointer.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Presses {
-    last: Option<Instant>,
-}
-
-impl Presses {
-    /// A control of the popover was pressed.
-    pub fn pressed(&mut self, at: Instant) {
-        self.last = Some(at);
-    }
-
-    /// Whether a control that ends something acts on a press at `at`: not within a double click
-    /// of another press.
-    pub fn may_end(&mut self, at: Instant) -> bool {
-        let free = self
-            .last
-            .is_none_or(|last| at.saturating_duration_since(last) >= DOUBLE_CLICK);
-        self.pressed(at);
-        free
-    }
+/// Whether a control of the popover that ends something acts on a press: not on the second
+/// click of a double click, which lands on whatever has just come under the pointer. `clicks`
+/// counts the clicks in a row, as the event tells it; a press from the keyboard is none.
+pub fn may_end(clicks: usize) -> bool {
+    clicks <= 1
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Event, testing::state_with_agent as holding};
+    use crate::{
+        Event,
+        testing::{cases, state_with_agent as holding, text},
+    };
     use serde_json::json;
 
     #[test]
@@ -90,19 +74,29 @@ mod tests {
                 "fromHarness": "claude", "toHarness": "codex"}),
         });
         assert_ne!(state.switch_subject("a"), opened, "a switch starts");
+        state.apply(Event::Notification {
+            name: soyeht_protocol::EventName::PaneHarnessSwitchFailed,
+            params: json!({"eventId": "2", "at": "2026-10-01T00:00:01Z", "paneId": pane.pane_id,
+                "fromHarness": "claude", "toHarness": "codex", "reason": "no",
+                "restored": true}),
+        });
+        assert_ne!(
+            state.switch_subject("a"),
+            opened,
+            "a switch that started and failed at once"
+        );
     }
 
     #[test]
     fn the_second_click_of_a_double_click_ends_nothing() {
-        let start = Instant::now();
-        let mut presses = Presses::default();
-        assert!(presses.may_end(start));
-        presses.pressed(start + DOUBLE_CLICK * 4);
-        assert!(!presses.may_end(start + DOUBLE_CLICK * 4 + DOUBLE_CLICK / 2));
-        assert!(
-            !presses.may_end(start + DOUBLE_CLICK * 5),
-            "a press that was refused is a press too"
-        );
-        assert!(presses.may_end(start + DOUBLE_CLICK * 7));
+        for case in cases("harness-switch", "endingPress") {
+            let clicks = usize::try_from(case["clicks"].as_u64().unwrap()).unwrap();
+            assert_eq!(
+                may_end(clicks),
+                case["acts"].as_bool().unwrap(),
+                "{}",
+                text(&case["name"])
+            );
+        }
     }
 }

@@ -16,8 +16,6 @@ struct AgentHarnessPicker: View {
   /// width and no height, so it is as tall as its content.
   var width = DesignTokens.Layout.harnessPickerWidth
   var height: CGFloat? = 510
-  /// Told of a press that changes none of the choices (rescan, "More agents").
-  var pressed: () -> Void = {}
   @State private var query = ""
   @State private var showingMore = false
 
@@ -64,7 +62,6 @@ struct AgentHarnessPicker: View {
           .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
           .floatingField().keepsHostPathsOut(of: $query, for: client)
         Button {
-          pressed()
           client.refreshHarnesses(rescan: true)
         } label: {
           Image(systemName: "arrow.clockwise")
@@ -115,7 +112,6 @@ struct AgentHarnessPicker: View {
             }
             if !shown.more.isEmpty {
               Button {
-                pressed()
                 showingMore.toggle()
               } label: {
                 HStack(spacing: MacTheme.Space.x6) {

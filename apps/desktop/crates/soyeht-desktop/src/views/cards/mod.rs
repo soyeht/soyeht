@@ -67,8 +67,12 @@ pub(super) fn lane(card: AnyElement) -> Div {
 
 /// A card's title: a small icon and a heavy line of text.
 fn heading(glyph: Icon, color: u32, text: impl Into<SharedString>) -> Div {
-    labelled(glyph, color, text)
-        .font_weight(FontWeight::EXTRA_BOLD)
+    titled(labelled(glyph, color, text))
+}
+
+/// `line` as a card's title.
+fn titled(line: Div) -> Div {
+    line.font_weight(FontWeight::EXTRA_BOLD)
         .text_size(px(pane_interior::HEADING_POINT_SIZE))
 }
 

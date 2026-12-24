@@ -209,20 +209,20 @@ func theSwitchEndsWithTheDoneEventWhateverThePaneDoesNext(next: PaneState) throw
   client.upsertPane(agentPane(state: .idle, agent: session()))
   try started(client)
   #expect(client.harnessPopoverSubject(paneId) != opened, "a switch starts")
+  try failed(client, restored: true, reason: "Not signed in.")
+  #expect(
+    client.harnessPopoverSubject(paneId) != opened, "a switch that started and failed at once")
 }
 
-@Test func theSecondClickOfADoubleClickEndsNothing() {
-  var presses = PopoverPresses()
-  let untouched = presses.mayEnd(at: 10, interval: 0.5)
-  presses.pressed(at: 20)
-  let onTopOfAnother = presses.mayEnd(at: 20.2, interval: 0.5)
-  let again = presses.mayEnd(at: 20.4, interval: 0.5)
-  let later = presses.mayEnd(at: 21, interval: 0.5)
-
-  #expect(untouched)
-  #expect(!onTopOfAnother)
-  #expect(!again, "a press that was refused is a press too")
-  #expect(later)
+@Test func theSecondClickOfADoubleClickEndsNothing() throws {
+  let cases = ContractVector.cases(try ContractVector.load("harness-switch"), "endingPress")
+  #expect(!cases.isEmpty)
+  for item in cases {
+    let name = item["name"].string ?? ""
+    try ContractVector.expectKeys(item, ["name", "clicks", "acts"], name)
+    let clicks = try item["clicks"].decoded(Int.self)
+    #expect(PopoverPress.mayEnd(clicks: clicks) == (item["acts"].bool == true), "\(name)")
+  }
 }
 
 @MainActor @Test func signingOutIsAskedBeforeItIsSent() throws {
@@ -240,10 +240,69 @@ func theSwitchEndsWithTheDoneEventWhateverThePaneDoesNext(next: PaneState) throw
 
 #if os(macOS)
   import AppKit
+  import Observation
   import SwiftUI
 
   @MainActor private final class Flag {
     var value = true
+  }
+
+  /// A popover's chip as the question sees it: whether it is open and what waits to be asked.
+  @MainActor @Observable private final class Chip {
+    var open = false
+    var asked: AgentAccountItem?
+  }
+
+  private struct ChipView: View {
+    @Bindable var chip: Chip
+
+    var body: some View {
+      Color.clear.forgetsTheQuestion($chip.asked, whenOpened: chip.open)
+    }
+  }
+
+  /// A question that was never shown does not stop the next one.
+  @MainActor @Test func openingThePopoverForgetsTheQuestionBefore() async throws {
+    let actions = try #require(
+      AgentAccountActions(agent: session(canSignOut: true), paneState: .idle, connected: true))
+    let signOut = try #require(actions.items.first { $0.action == .signOut })
+    let chip = Chip()
+    let (host, window) = offscreenHost(ChipView(chip: chip))
+    defer { window.contentView = nil }
+    host.layoutSubtreeIfNeeded()
+    chip.asked = signOut
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(chip.asked == signOut, "closed, it keeps what is asked")
+
+    chip.open = true
+    let forgot = await settle {
+      host.layoutSubtreeIfNeeded()
+      return chip.asked == nil
+    }
+
+    #expect(forgot)
+  }
+
+  /// A key press has no click count, and asking AppKit for one raises.
+  @MainActor @Test func aPressFromTheKeyboardActsAndADoubleClicksSecondDoesNot() throws {
+    func click(_ count: Int) throws -> NSEvent {
+      try #require(
+        NSEvent.mouseEvent(
+          with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: 0,
+          windowNumber: 0, context: nil, eventNumber: 0, clickCount: count, pressure: 0))
+    }
+    let key = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+        context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false,
+        keyCode: 49))
+
+    let (first, second) = (try click(1), try click(2))
+
+    #expect(PopoverPress.mayEnd(first))
+    #expect(!PopoverPress.mayEnd(second))
+    #expect(PopoverPress.mayEnd(key))
+    #expect(PopoverPress.mayEnd(nil))
   }
 
   @MainActor @Test func theSwitchPopoverClosesOnceTheEngineStartsTheSwitch() async throws {

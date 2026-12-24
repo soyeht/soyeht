@@ -37,6 +37,7 @@ struct PaneHarnessControl: View {
     .accessibilityIdentifier("switch-harness-\(pane.paneId)")
     .disabled(!client.canSwitchAgentHarness(pane.paneId))
     .closesWhenItsSubjectChanges(client: client, paneId: pane.paneId, isPresented: $presented)
+    .forgetsTheQuestion($asked, whenOpened: presented)
     .asksBeforeSigningOut($asked, client: client, paneId: pane.paneId)
     .popover(isPresented: $presented, arrowEdge: .bottom) {
       AgentHarnessSwitchPicker(

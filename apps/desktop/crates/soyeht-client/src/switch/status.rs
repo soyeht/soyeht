@@ -2,7 +2,7 @@
 //! words are the Mac's (`contracts/vectors/harness-switch.json`, which both clients pass).
 
 use super::{HarnessSwitchView, Phase};
-use crate::{harness_picker, state::State};
+use crate::{Command, harness_picker, state::State};
 use soyeht_protocol::{HarnessInfo, client_policy};
 
 /// Where the request of a switch from this window stands: its answer comes only when the switch
@@ -70,6 +70,17 @@ impl State {
             self.agent(pane_id)
                 .and_then(|view| view.harness_switch.as_ref()),
         )
+    }
+
+    /// The request that changes an option of the pane's agent (model, effort, permissions).
+    /// `None` while the pane switches agent, when the engine takes no change, whether it was
+    /// picked in a menu that was already open or typed.
+    pub fn config_change(&self, pane_id: &str, config_id: &str, value: &str) -> Option<Command> {
+        (!self.is_switching(pane_id)).then(|| Command::SetConfig {
+            pane_id: pane_id.to_owned(),
+            config_id: config_id.to_owned(),
+            value: value.to_owned(),
+        })
     }
 
     /// The person read why a switch failed.

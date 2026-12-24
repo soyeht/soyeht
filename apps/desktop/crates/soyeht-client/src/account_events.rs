@@ -115,6 +115,9 @@ impl State {
                 reason: None,
                 restored: false,
             });
+            if phase == Phase::Switching {
+                view.switches_started = view.switches_started.wrapping_add(1);
+            }
             // The engine took the request: what became of it is what the pane says.
             view.switch_request = None;
         }
