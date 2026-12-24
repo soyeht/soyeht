@@ -231,6 +231,27 @@
     #expect(pane.engine.isSettled && pane.engine.sent.isEmpty)
   }
 
+  /// Each way a composition ends is told once, and not before.
+  @MainActor @Test(arguments: ["insert", "unmark", "give up"])
+  func theEndOfACompositionIsTold(way: String) {
+    let textView = HostFileTextView(usingTextLayoutManager: false)
+    textView.string = "abc"
+    var composed = 0
+    textView.onComposed = { composed += 1 }
+    textView.setSelectedRange(NSRange(location: 1, length: 0))
+
+    textView.compose("´")
+    #expect(textView.hasMarkedText())
+    #expect(composed == 0)
+    switch way {
+    case "insert": textView.insertText("é", replacementRange: atSelection)
+    case "unmark": textView.unmarkText()
+    default: textView.compose("")
+    }
+    #expect(!textView.hasMarkedText())
+    #expect(composed == 1)
+  }
+
   /// At the end of a line the marked text reaches past it, into the next one of the document.
   @MainActor @Test func theCaretKeepsItsLineWhileTextIsComposed() async throws {
     let pane = try ComposedPane("abc\ndef", caretAt: 3)

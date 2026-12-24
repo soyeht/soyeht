@@ -159,7 +159,7 @@ extension EngineClient {
     let result: WritingFormatResult = try await withWritingRevision(fileId, changesText: true) {
       revision in
       if let page = self.part(covering: range, in: fileId) {
-        throw ClientFailure.editorCommand(WritingDisplayText.editOfPart(page))
+        throw ClientFailure.editorCommand(WritingDisplayText.formatOfPart(page))
       }
       return try await self.mutation(
         .writingFormat,
