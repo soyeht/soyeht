@@ -416,10 +416,14 @@ class SignalGroupTest(unittest.TestCase):
     def test_a_refusal_stands_when_the_group_cannot_be_looked_at(self):
         process = self.leader()
         self.refused()
-        for failure in (FileNotFoundError("ps"), subprocess.CalledProcessError(1, "ps"),
-                        subprocess.TimeoutExpired("ps", 60), ValueError("not a number")):
-            with self.subTest(failure=failure), \
-                    mock.patch.object(subprocess, "run", side_effect=failure), \
+        # The listings go through the real parser: an empty one, one that leaves processes out and
+        # one that is not a listing say nothing about the group.
+        listings = (subprocess.CompletedProcess("ps", 0, stdout=text)
+                    for text in ("", "1 1 Ss init\n", "not a listing\n"))
+        for answer in (FileNotFoundError("ps"), subprocess.CalledProcessError(1, "ps"),
+                       subprocess.TimeoutExpired("ps", 60), *listings):
+            with self.subTest(answer=answer), \
+                    mock.patch.object(subprocess, "run", side_effect=[answer]), \
                     self.assertRaisesRegex(PermissionError, "not permitted"):
                 platform.signal_group(process.pid, signal.SIGKILL)
 

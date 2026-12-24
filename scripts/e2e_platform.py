@@ -70,13 +70,16 @@ def user_cache_directory():
 def living_members(group):
     """The processes of `group` that are not dead, as `pid (program)`. One that is dead and whose
     parent has not collected it is still listed by the system, in state Z. `ucomm` is the program's
-    short name on every system: `comm` is its whole path on macOS, which has no place in a log."""
+    short name on every system: `comm` is its whole path on macOS, which has no place in a log.
+    A listing without this process is not one of every process, and is an error."""
     listing = subprocess.run(
         ["ps", "-A", "-o", "pid=", "-o", "pgid=", "-o", "stat=", "-o", "ucomm="],
         capture_output=True, text=True, errors="replace", check=True, timeout=PS_SECONDS,
         env={**os.environ, "LC_ALL": "C"}).stdout
-    members = (line.split(None, 3) for line in listing.splitlines())
-    return [f"{pid} ({' '.join(program)})" for pid, its_group, state, *program in members
+    processes = [line.split(None, 3) for line in listing.splitlines()]
+    if not any(int(pid) == os.getpid() for pid, *_ in processes):
+        raise ValueError("ps did not list every process")
+    return [f"{pid} ({' '.join(program)})" for pid, its_group, state, *program in processes
             if int(its_group) == group and not state.startswith("Z")]
 
 
