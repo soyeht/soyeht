@@ -102,7 +102,7 @@ public struct WritingViewportText: Sendable {
   }
 
   /// `range` of `source` in the document.
-  public func wireRange(_ range: NSRange) -> TextRange? {
+  public func wireRange(_ range: NSRange) -> SoyehtProtocol.TextRange? {
     guard let start = position(utf16Offset: range.location),
       let end = position(utf16Offset: NSMaxRange(range))
     else { return nil }
