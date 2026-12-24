@@ -1,7 +1,6 @@
-import pathlib
 import unittest
 
-from check_mac_questions import HOME, SOURCES, violations
+from check_mac_questions import HOME, repository_files, violations
 
 ROOT = """
 struct App: SwiftUI.App {
@@ -65,12 +64,7 @@ class MacQuestionsTests(unittest.TestCase):
         self.assertIn("outside it", found[0])
 
     def test_the_repository_passes(self) -> None:
-        repo = pathlib.Path(__file__).resolve().parent.parent
-        files = {
-            str(path.relative_to(repo)): path.read_text(encoding="utf-8")
-            for source in SOURCES
-            for path in (repo / source).rglob("*.swift")
-        }
+        files = repository_files()
         self.assertIn(HOME, files)
         self.assertEqual(violations(files), [])
 

@@ -16,7 +16,7 @@ import pathlib
 import re
 import sys
 
-from check_dead_public_swift import code_only
+from check_dead_public_swift import code_only, swift_files
 
 SOURCES = ("apps/mac/Sources", "apps/shared/Sources", "apps/dictation/Sources")
 HOME = "apps/shared/Sources/SoyehtClient/SheetQuit.swift"
@@ -76,16 +76,19 @@ def violations(files: dict[str, str], home: str = HOME) -> list[str]:
     return found
 
 
-def main() -> int:
+def repository_files() -> dict[str, str]:
     repo = pathlib.Path(__file__).resolve().parent.parent
-    files = {
+    return {
         str(path.relative_to(repo)): path.read_text(encoding="utf-8")
         for source in SOURCES
-        for path in sorted((repo / source).rglob("*.swift"))
+        for path in swift_files(repo, source)
     }
-    problems = violations(files)
-    for problem in problems:
-        print(problem, file=sys.stderr)
+
+
+def main() -> int:
+    problems = violations(repository_files())
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
     return 1 if problems else 0
 
 
