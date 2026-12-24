@@ -173,7 +173,8 @@ mod tests {
             super::super::prepare::write(&mut core, &row, false, None, serde_json::json!({}))
                 .unwrap();
         }
-        expire(&mut core).unwrap();
+        // Through the tick's work, which is what runs it in the engine.
+        super::super::advance(&mut core).unwrap();
         assert_eq!(references(&done), "");
         assert_eq!(references(&directory), "");
         assert_eq!(references(&open), "refs/soyeht/move/open/work");
