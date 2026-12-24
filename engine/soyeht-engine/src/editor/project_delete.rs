@@ -4,34 +4,36 @@
 //! it (the tabs that close, the stored answer) is done when it ends, whether or not anybody still
 //! waits for it.
 
-use super::{disk_effects::OFFLOAD_SLACK, project_paths::ProjectRoot, project_tree::project_error};
+use super::{disk_effects::SETTLE_WAIT, project_paths::ProjectRoot, project_tree::project_error};
 use crate::{
     caller::Caller,
     core::Core,
     dispatch::Outcome,
-    errors::{self, Error, Result},
+    errors::{self, Result},
+    job_answer::{Answer, WAIT_SLACK},
     offload::Offload,
     streak::KeyedStreaks,
 };
-use serde_json::Value;
 use soyeht_platform::log::{self, Failure as _};
 use soyeht_protocol::{
-    ErrorKind, ProjectDeleteOutcome, ProjectEntryDeleteParams, RpcError, method,
+    ErrorKind, ProjectDeleteOutcome, ProjectEntryDeleteParams, client_policy::REQUEST_TIMEOUT_MS,
+    method,
 };
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::Arc,
     time::Duration,
 };
 
 /// How long a request waits for its delete. With the two waits for a save that may come before it
-/// that is 11 s of the 12 s after which a client gives up. Only a wait that needs its slack too
-/// (`OFFLOAD_SLACK`) can take longer.
+/// it ends before a client gives up. Only a wait that needs its slack too (`WAIT_SLACK`) can take
+/// longer.
 const DELETE_WAIT: Duration = Duration::from_secs(8);
-
-/// What the delete ended with, for every request that waits for it.
-type Answer = Arc<OnceLock<std::result::Result<Value, RpcError>>>;
+const _: () = assert!(
+    DELETE_WAIT.as_millis() + 2 * SETTLE_WAIT.as_millis() < REQUEST_TIMEOUT_MS as u128,
+    "a client gives up before it is told"
+);
 
 /// A delete that has started and whose end is not applied yet.
 pub(crate) struct ProjectDelete {
@@ -100,7 +102,7 @@ pub(super) fn refuse_while_deleting(core: &mut Core, workspace_id: &str, path: &
 pub(super) fn join(core: &mut Core, caller: &Caller) -> Result<Option<Outcome>> {
     for running in &core.project_deletes().running {
         if running.caller.repeats(caller)? {
-            let (path, answer) = (running.path.clone(), Arc::clone(&running.answer));
+            let (path, answer) = (running.path.clone(), running.answer.clone());
             let job = running.job();
             return wait_for(core, &job, path, answer).map(Some);
         }
@@ -122,7 +124,7 @@ pub(super) fn start(
         caller,
         answer: Answer::default(),
     };
-    let (job, answer) = (deletion.job(), Arc::clone(&deletion.answer));
+    let (job, answer) = (deletion.job(), deletion.answer.clone());
     let (hooks, entry) = (Arc::clone(&core.hooks), path.clone());
     let permanent = request.permanent == Some(true);
     if !core.background.accepts(&job) {
@@ -158,7 +160,7 @@ fn wait_for(core: &Core, job: &str, path: String, answer: Answer) -> Result<Outc
     };
     let wait = Offload::new(
         "The delete has not ended",
-        DELETE_WAIT + OFFLOAD_SLACK,
+        DELETE_WAIT + WAIT_SLACK,
         move || Ok(done.wait(DELETE_WAIT)),
         move |core, _| {
             core.apply_background();
@@ -185,17 +187,19 @@ fn finish(core: &mut Core, job: &str, outcome: Result<ProjectDeleteOutcome>) {
             }
         }
     }
-    deletion.answer.get_or_init(|| result.map_err(errors::wire));
+    deletion.answer.give(result);
 }
 
 fn answered(path: &str, answer: &Answer) -> Result<Outcome> {
-    match answer.get() {
-        Some(Ok(result)) => Ok(Outcome::Reply(result.clone())),
-        Some(Err(error)) => Err(Error::RecordedRpc(error.clone())),
-        None => Err(errors::stale_version(format!(
+    let still_going = || {
+        Err(errors::stale_version(format!(
             "{path} is still being deleted; the project panel shows when it is gone"
-        ))),
-    }
+        )))
+    };
+    answer
+        .given()
+        .unwrap_or_else(still_going)
+        .map(Outcome::Reply)
 }
 
 /// Deletes the entry for good, or moves it to the system trash; without a trash nothing changes and

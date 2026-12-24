@@ -8,6 +8,7 @@ private let questions: [QuestionPresentation] = [
   .appMoveReport(title: "Failed", report: "No.", offersRetry: true),
   .appMoveReport(title: "Moved", report: "Open it.", offersRetry: false),
   .closing(.runningPane),
+  .removingMachine("studio", notes: []), .revokingDevice,
   .closing(CloseConfirmation(title: "Close a.rs?", message: "Stays.", isDestructive: false)),
 ]
 
@@ -101,4 +102,14 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
   #expect(question.primary == .confirm)
   #expect(question.answers == [.dismiss, .confirm])
   #expect(CloseConfirmation.runningPane.isDestructive)
+}
+
+@Test func removingAMachineSaysWhatStaysThereAndReturnKeepsIt() {
+  let notes = [ClientPolicy.machineRemoveMoveAway, ClientPolicy.machineRemoveWaitsADay]
+  let question = QuestionPresentation.removingMachine("studio", notes: notes)
+  #expect(question.title == "Remove studio?")
+  #expect(question.message.hasSuffix(notes.joined(separator: " ")))
+  #expect(question.label(of: question.primary) == ClientPolicy.cancel)
+  #expect(QuestionPresentation.revokingDevice.title == PairingCopy.revokeQuestion)
+  #expect(QuestionPresentation.revokingDevice.primary == .dismiss)
 }
