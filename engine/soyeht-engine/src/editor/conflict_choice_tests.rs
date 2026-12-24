@@ -130,18 +130,30 @@ async fn a_choice_made_on_other_texts_or_on_none_is_refused_and_loses_nothing() 
 }
 
 #[tokio::test]
+async fn a_second_outside_change_puts_the_first_one_in_history() {
+    let mut rig = Rig::in_conflict().await;
+    fs::write(rig.path(), "another\n").unwrap();
+    rig.tick_for(2_000);
+    assert!(rig.conflicted());
+    assert_eq!(rig.history(), [outside(OUTSIDE)]);
+    let shown = rig.shown();
+    rig.keep("draft", &shown).unwrap();
+    rig.tick_for(2_000);
+    assert_eq!(
+        rig.history(),
+        [mine(DRAFT), outside("another\n"), outside(OUTSIDE)]
+    );
+}
+
+/// The dispatcher refuses every file request of an agent before this rule is asked, so the test
+/// calls the request itself: the choice stays a person's if that list ever changes.
+#[tokio::test]
 async fn an_agent_may_not_choose() {
     let mut rig = Rig::in_conflict().await;
-    let shown = rig.shown();
-    let file_id = rig.file_id.clone();
-    let pane = rig
-        .fixture
-        .core
-        .editor
-        .stored(&file_id)
-        .unwrap()
-        .pane_id
-        .clone();
+    let mut params = rig.shown();
+    params["fileId"] = json!(rig.file_id);
+    let stored = rig.fixture.core.editor.stored(&rig.file_id).unwrap();
+    let pane = stored.pane_id.clone();
     let connection = rig.fixture.connection.clone();
     let client = rig.fixture.core.clients.get_mut(&connection).unwrap();
     let person = client.actor.clone();
@@ -149,11 +161,12 @@ async fn an_agent_may_not_choose() {
     agent.role = Role::Agent;
     agent.pane_id = pane;
     for keep in ["draft", "disk"] {
-        let refused = rig.keep(keep, &shown);
-        assert!(
-            matches!(refused, Err(Error::ForbiddenRole(_))),
-            "{refused:?}"
-        );
+        params["keep"] = json!(keep);
+        let refused = rig.fixture.core.file_save(&connection, &params);
+        let Err(Error::ForbiddenRole(reason)) = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(reason, "Only a person may choose between two texts");
     }
     let client = rig.fixture.core.clients.get_mut(&connection).unwrap();
     client.actor = person;

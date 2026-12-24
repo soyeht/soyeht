@@ -54,13 +54,17 @@ A person can also choose. `file.save` takes an optional `keep` (`draft` or
 was shown. `draft` makes the draft a change of the text found on the disk and
 saves it on the next tick. The draft keeps its revision, so an edit that another
 client sends at that moment is not refused. `disk` makes the text found on the
-disk the text of the file under a new revision, writes nothing, and tells the
-clients with `file.changed_on_disk`. Either way the text that is not kept goes
+disk the text of the file under a new revision and writes nothing. Both tell the
+clients with `file.changed_on_disk`, which means that the disk text the draft is
+based on is another one: they read the file again. Either way the text that is not kept goes
 into the history first. When either text changed since, or the conflict has
 ended, the choice is refused as `stale_version` and nothing changes: of two
 opposite choices the second is told so, and a repeated request is harmless.
 Only a person may choose. A `file.save` without `keep` during a conflict writes
 nothing.
+
+Another outside change during the conflict replaces the disk text of the
+conflict, so the earlier one goes into the history too.
 
 A revision names one version in the history. A text that was not saved under a
 revision of its own, as one that lost a conflict, takes the next free one, so

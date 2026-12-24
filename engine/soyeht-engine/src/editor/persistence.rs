@@ -180,10 +180,17 @@ impl Core {
         let Some(disk) = file.conflict_text.take() else {
             return Ok(());
         };
+        let events = vec![conflict_ended(&file, Vec::new())?];
         file.disk_text = disk;
         file.updated_ms = self.now_ms();
-        let versions = outside.as_slice();
-        self.persist_editor_system("keep-draft", file, versions, json!({}), Vec::new(), true)
+        self.persist_editor_system(
+            "keep-draft",
+            file,
+            outside.as_slice(),
+            json!({}),
+            events,
+            true,
+        )
     }
 
     /// The text found on the disk becomes the text of the file, and the draft ends. Nothing is
@@ -195,16 +202,12 @@ impl Core {
         let (Some(disk), Some(draft)) = (file.conflict_text.take(), file.draft_text.take()) else {
             return Ok(());
         };
-        let event = pending(&FileChangedOnDiskDraft {
-            file_id: file.file_id.clone(),
-            disk_revision: file.disk_revision.to_string(),
-            changed_lines: changed_lines(&draft, &disk),
-        })?;
+        let events = vec![conflict_ended(&file, changed_lines(&draft, &disk))?];
         file.revision = next_revision(file.revision)?;
         file.disk_text = disk;
         file.draft_author = None;
         file.updated_ms = self.now_ms();
-        self.persist_editor_system("keep-disk", file, &versions, json!({}), vec![event], false)
+        self.persist_editor_system("keep-disk", file, &versions, json!({}), events, false)
     }
 
     pub(super) fn apply_disk_change(
@@ -288,6 +291,8 @@ impl Core {
         now: i64,
     ) -> Result<()> {
         let base = file.disk_revision;
+        // The text of an earlier outside change is replaced by this one.
+        let earlier = outside_version(&file, self.timestamp());
         file.disk_revision = next_revision(file.disk_revision)?;
         file.conflict_text = Some(disk);
         file.updated_ms = now;
@@ -300,7 +305,7 @@ impl Core {
         self.persist_editor_system(
             "conflict",
             file,
-            &[],
+            earlier.as_slice(),
             json!({}),
             vec![(event::FILE_CONFLICT.into(), event)],
             true,
@@ -339,10 +344,7 @@ impl Core {
 
     /// Refuses a request that only a person makes, with `refusal`, when an agent sent it.
     pub(super) fn require_person(&self, connection: &str, refusal: &str) -> Result<()> {
-        match self.file_author(connection)?.actor.role {
-            Role::HumanLocal | Role::HumanDevice => Ok(()),
-            Role::Agent | Role::Chief => Err(errors::forbidden_role(refusal)),
-        }
+        require_person(&self.file_author(connection)?, refusal)
     }
 
     pub(crate) fn file_author(&self, connection: &str) -> Result<FileAuthor> {
@@ -360,6 +362,14 @@ impl Core {
                 .ok_or_else(|| errors::unauthorized("Bound agent pane is unavailable"))?,
         };
         Ok(FileAuthor { actor, name })
+    }
+}
+
+/// Refuses what only a person does, with `refusal`, when `author` is an agent.
+pub(crate) fn require_person(author: &FileAuthor, refusal: &str) -> Result<()> {
+    match author.actor.role {
+        Role::HumanLocal | Role::HumanDevice => Ok(()),
+        Role::Agent | Role::Chief => Err(errors::forbidden_role(refusal)),
     }
 }
 
@@ -397,6 +407,16 @@ pub(crate) fn stored_version(
         },
         content,
     }
+}
+
+/// Tells every client to read the file again: a person chose between the texts of its conflict,
+/// and `changed_lines` of the draft are other ones now.
+fn conflict_ended(file: &EditorFile, changed_lines: Vec<u32>) -> Result<(String, Value)> {
+    pending(&FileChangedOnDiskDraft {
+        file_id: file.file_id.clone(),
+        disk_revision: file.disk_revision.to_string(),
+        changed_lines,
+    })
 }
 
 /// The history version of the text another program left on the disk, while `file` is in a

@@ -49,6 +49,7 @@ mod trash;
 mod undo;
 mod write_lock;
 
+pub(crate) use persistence::require_person;
 pub(crate) use project_files::{ProjectFile, checked_wire_path, enumerate_project_files, language};
 pub use project_watch::Watches as ProjectWatches;
 pub use save_failure::ReadOnly;

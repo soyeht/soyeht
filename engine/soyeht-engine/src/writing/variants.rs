@@ -1,5 +1,5 @@
 use super::documents::{changed_event, public_document, require_revision};
-use crate::{core::Core, errors, errors::Result};
+use crate::{core::Core, editor::require_person, errors, errors::Result};
 use serde_json::Value;
 use soyeht_protocol::{
     Actor, FileAuthor, PaneState, Role, TextEdit, TextPosition, TextRange, WritingLineVariants,
@@ -10,6 +10,8 @@ use soyeht_protocol::{
 use soyeht_store::{editor::EditorFile, writing::WritingDocumentRecord};
 use soyeht_writing::VariantSet;
 use uuid::Uuid;
+
+const PERSON_ONLY: &str = "Only a person may choose screenplay line variants";
 
 impl Core {
     pub(super) fn writing_variant_request(
@@ -24,7 +26,7 @@ impl Core {
         }
         let request: WritingVariantRequestParams = parameters(params, "variant request")?;
         let author = self.file_author(connection)?;
-        require_person(&author)?;
+        require_person(&author, PERSON_ONLY)?;
         let (file, _, line) =
             self.variant_context(&request.file_id, &request.base_revision, &request.line_id)?;
         let request_id = Uuid::new_v4().to_string();
@@ -159,7 +161,7 @@ impl Core {
             return Ok(result);
         }
         let author = self.file_author(mutation.connection)?;
-        require_person(&author)?;
+        require_person(&author, PERSON_ONLY)?;
         let (file, mut record, line) =
             self.variant_context(choice.file_id, choice.base_revision, choice.line_id)?;
         let mut variants = take_variants(&mut record, &line)?;
@@ -460,15 +462,6 @@ fn variant_prompt(request: &WritingVariantRequestParams, line: &str) -> Result<S
         return Err(errors::invalid("Variant request exceeds the prompt limit"));
     }
     Ok(prompt)
-}
-
-fn require_person(author: &FileAuthor) -> Result<()> {
-    if !matches!(author.actor.role, Role::HumanLocal | Role::HumanDevice) {
-        return Err(errors::forbidden_role(
-            "Only a person may choose screenplay line variants",
-        ));
-    }
-    Ok(())
 }
 
 fn require_agent(author: &FileAuthor) -> Result<()> {
