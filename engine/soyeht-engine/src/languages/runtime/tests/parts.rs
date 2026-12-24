@@ -186,15 +186,49 @@ fn an_engine_that_starts_again_in_the_middle_of_a_write_finishes_it_once() {
 }
 
 #[test]
+fn an_edit_before_the_write_of_the_engine_before_goes_on_does_not_replace_it() {
+    for linked in [true, false] {
+        let (mut core, _directory, key) = core_with_a_ready_server_and_no_link();
+        // The first part goes out and the process takes nothing of the second.
+        let received = link_taking(&mut core, &[usize::MAX, usize::MAX, 0]);
+        let mut file = open_rust_file(&mut core, "open");
+        core.sync_language_document(&key, &file).unwrap();
+        apply_until_idle(&mut core);
+        let opened = received.lock().unwrap().bytes.len();
+        let large = "x".repeat(TERMINAL_PAYLOAD_BYTES * 3);
+        edit(&mut core, &key, &mut file, &large);
+        apply_until_idle(&mut core);
+        let sent = received.lock().unwrap().bytes.len() - opened;
+        assert_eq!(sent, TERMINAL_PAYLOAD_BYTES);
+
+        core.languages = stored(&core);
+        let link = core.ptyd.take_if(|_| !linked);
+        edit(&mut core, &key, &mut file, "after the start");
+        core.ptyd = link.or(core.ptyd.take());
+        run_the_tick(&mut core);
+
+        let received = received.lock().unwrap();
+        let sent = texts(&received.bytes);
+        assert_eq!(sent[1..], [large, "after the start".into()], "{linked}");
+        assert!(received.receipts.is_empty(), "a receipt was left behind");
+    }
+}
+
+#[test]
 fn a_write_too_large_to_store_starts_the_server_again_if_the_engine_ends_before_it_is_over() {
     let (mut core, key) = core_with_a_trusted_server();
-    link_taking(&mut core, &[0]);
+    link_taking(&mut core, &[usize::MAX, 0]);
     let mut file = open_rust_file(&mut core, "open");
+    core.sync_language_document(&key, &file).unwrap();
+    apply_until_idle(&mut core);
     edit(&mut core, &key, &mut file, &"x".repeat(900_000));
     apply_until_idle(&mut core);
     assert_eq!(state(&core, &key), (LspState::Ready, 1, 1));
 
     core.languages = stored(&core);
+    // A small text, typed before the link is back, does not hide what was lost.
+    core.lose_supervisor_link();
+    edit(&mut core, &key, &mut file, "short");
     assert!(language(&core.languages, &key).unwrap().lost_writes());
     let held = language_process(&core, &key, "language-process");
     let closed = link_recording_closes(&mut core);

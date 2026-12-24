@@ -743,7 +743,8 @@ what is missing and that nothing was installed. Features that do not need Git ke
 and a later request succeeds once Git is installed),
 `file_not_text` (a file the editor was asked to open is not UTF-8 text) and `file_too_large`
 (it exceeds the editor's size limit); a client shows both in the editor pane, not as a dialog
-(ADR 0094),
+(ADR 0094). `file_too_large` is also the answer to a language request about a file with more text
+than its language server is given (contract 09, item 12); the file stays open and editable,
 `too_many_open_files` (the supervisor had no descriptor left to start a pane's process with: the
 person's panes need more open files than the limit of the supervisor allows; the pane that could
 not start says so, and a start may pass when another pane closes, ADR 0169),

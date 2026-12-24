@@ -6,11 +6,13 @@
 //! over, so an engine that starts again sends the same parts and gets the receipts of the ones that
 //! arrived.
 //!
-//! A new change of a document takes the place of one that has not begun to go out, when nothing was
-//! asked after that one. With no link none can go out and no query is taken, so it takes the place
-//! of all of them. It gets a new operation key, because the supervisor may hold a receipt for the old
-//! one with other bytes, and so it goes out after the `didOpen` of its document; the writes of
-//! other documents keep their order among themselves, and no document's text depends on another's.
+//! A new change of a document takes the place of a pending one when nothing was asked after that
+//! one. With no link none can go out and no query is taken, so it takes the place of all of them.
+//! The oldest pending write always stays: a part of it may have gone out, from this engine or from
+//! the one before, and the process waits for the rest. The new change gets a new operation key,
+//! because the supervisor may hold a receipt for the old one with other bytes, and so it goes out
+//! after the `didOpen` of its document; the writes of other documents keep their order among
+//! themselves, and no document's text depends on another's.
 //! A server that is not ready is written nothing: it only keeps which files are open.
 
 use super::state::{OpenDocument, PENDING_WRITE_BYTES, Server};
@@ -78,11 +80,11 @@ impl Server {
         let operation_key = self.next_write_key();
         if let Some(uri) = soyeht_lsp::changed_document(value) {
             let last = self.pending_writes.keys().next_back().cloned();
-            let begun = &self.sending.write;
+            let oldest = self.pending_writes.keys().next().cloned();
             let writes = &mut self.pending_writes;
             self.pending_changes.retain(|key, changed| {
                 let useless = !linked || last.as_ref() == Some(key);
-                let replaced = useless && changed == uri && key != begun;
+                let replaced = useless && changed == uri && oldest.as_ref() != Some(key);
                 if replaced {
                     writes.remove(key);
                 }
