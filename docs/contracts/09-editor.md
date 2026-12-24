@@ -81,7 +81,14 @@ watches the disk, keeps history); the app renders and edits.
     keeps the draft and retries with a growing wait (ADR 0107).
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
-    with both versions, never overwrite silently. Whatever ends the conflict
+    with both versions, never overwrite silently. Before choosing, the person can read the disk
+    version: `file.read` with `source: "disk"` answers it a page at a time (at most
+    `editorViewportLines` lines, fewer when long lines fill the answer) and counts no lines of
+    that text, so a client asks for the page after the last line it holds and takes the
+    `invalid_params` of it as the end. The view is read-only, holds one page, shows no text of
+    an older `diskRevision` than the client was told of, offers another try when a read fails,
+    and goes away when the conflict ends. The Windows and Linux app shows it in place of the
+    text, with the choice above it. Whatever ends the conflict
     first puts the text it replaces in the local history. `file.save` with
     `keep` (`draft` or `disk`) is the person's choice between the two. It names
     both texts as the person saw them, `baseRevision` for the draft and

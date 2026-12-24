@@ -5,11 +5,12 @@ use super::refusal::{self, Refusal};
 use crate::{Error, Result, commands::key, event::Event, rpc::Rpc};
 use serde_json::Value;
 use soyeht_protocol::{
-    EditorTabsListParams, EditorTabsListResult, ErrorKind, FileAuthor, FileConflictChoice,
-    FileDocument, FileFindDirection, FileFindParams, FileFindQuery, FileFindResult, FileOpenParams,
-    FileOpenResult, FileReadParams, FileReadResult, FileSaveParams, FileSaveResult, FileUndoParams,
-    FileUndoResult, FileWriteParams, FileWriteResult, ProjectTreeListParams, ProjectTreeListResult,
-    ProjectTreeWatchParams, Request, TextEdit, TextPosition,
+    EditorContentSource, EditorTabsListParams, EditorTabsListResult, ErrorKind, FileAuthor,
+    FileConflictChoice, FileDocument, FileFindDirection, FileFindParams, FileFindQuery,
+    FileFindResult, FileOpenParams, FileOpenResult, FileReadParams, FileReadResult, FileSaveParams,
+    FileSaveResult, FileUndoParams, FileUndoResult, FileWriteParams, FileWriteResult,
+    ProjectTreeListParams, ProjectTreeListResult, ProjectTreeWatchParams, Request, TextEdit,
+    TextPosition,
     client_policy::{EDITOR_SAVE_ATTEMPTS, EDITOR_SAVE_RETRY_MS},
 };
 use std::time::Duration;
@@ -37,6 +38,8 @@ pub enum EditorCommand {
     },
     /// Read the lines of a page.
     Read(PageRequest),
+    /// Read the lines of a page of the disk text of a conflict (`file/compare.rs`).
+    ReadDisk(PageRequest),
     /// Make edits to the revision `base`: the engine refuses them when the file moved on.
     Write {
         file_id: String,
@@ -92,6 +95,7 @@ impl EditorCommand {
         matches!(
             self,
             Self::Read(_)
+                | Self::ReadDisk(_)
                 | Self::Save(_)
                 | Self::Tabs { .. }
                 | Self::List { .. }
@@ -128,6 +132,11 @@ pub enum Failure {
     /// An open that failed for a reason other than a refusal as text: it is the problem banner's,
     /// and an earlier refusal of the workspace no longer describes what the person tried.
     OpenFailed(String),
+    /// A read of the disk text; `reason` is `None` when it starts past the end of the text.
+    Disk {
+        request: PageRequest,
+        reason: Option<String>,
+    },
     /// A choice of a conflict that was not made: `stale` when the disk changed again first.
     Choice { file_id: String, stale: bool },
     /// A file the engine refused to open as text: its pane says why (`refusal`).
@@ -142,6 +151,11 @@ pub enum Failure {
 pub enum EditorEvent {
     Opened(Box<FileOpenResult>),
     Page(Box<FileReadResult>),
+    /// A page of the disk text of a conflict, asked for as `request`.
+    Disk {
+        request: PageRequest,
+        result: Box<FileReadResult>,
+    },
     Written {
         file_id: String,
         result: Box<FileWriteResult>,
@@ -197,6 +211,10 @@ fn request(command: &EditorCommand, author: &FileAuthor) -> Option<Request> {
             idempotency_key: key(),
         }),
         EditorCommand::Read(page) => Request::FileRead(read(page)),
+        EditorCommand::ReadDisk(page) => Request::FileRead(FileReadParams {
+            source: Some(EditorContentSource::Disk),
+            ..read(page)
+        }),
         EditorCommand::Write {
             file_id,
             base,
@@ -299,6 +317,10 @@ fn outcome(command: &EditorCommand, result: Value) -> Result<Option<Event>> {
         EditorCommand::Read(_) | EditorCommand::Save(_) => {
             EditorEvent::Page(Box::new(serde_json::from_value(result)?))
         }
+        EditorCommand::ReadDisk(request) => EditorEvent::Disk {
+            request: request.clone(),
+            result: Box::new(serde_json::from_value(result)?),
+        },
         EditorCommand::Write { file_id, .. } => EditorEvent::Written {
             file_id: file_id.clone(),
             result: Box::new(serde_json::from_value(result)?),
@@ -327,8 +349,9 @@ fn outcome(command: &EditorCommand, result: Value) -> Result<Option<Event>> {
 }
 
 /// What the replica learns when `command` fails in a way its pane says itself, so that the
-/// problem banner stays closed: an open the engine refused because the file is not text, and a
-/// choice of a conflict made after the disk changed again.
+/// problem banner stays closed: an open the engine refused because the file is not text, a
+/// choice of a conflict made after the disk changed again, and a read past the end of the disk
+/// text.
 pub(crate) fn refused(command: &EditorCommand, error: &Error) -> Option<Event> {
     let failure = match command {
         EditorCommand::Open {
@@ -344,6 +367,15 @@ pub(crate) fn refused(command: &EditorCommand, error: &Error) -> Option<Event> {
             Failure::Choice {
                 file_id: file_id.clone(),
                 stale: true,
+            }
+        }
+        EditorCommand::ReadDisk(request)
+            if request.from_line > 0
+                && matches!(error, Error::Remote(refusal) if refusal.data.kind == ErrorKind::InvalidParams) =>
+        {
+            Failure::Disk {
+                request: request.clone(),
+                reason: None,
             }
         }
         _ => return None,
@@ -374,6 +406,10 @@ pub(crate) fn failure(command: &EditorCommand, reason: &str) -> Option<Event> {
             from_line: *from_line,
             attempt: *attempt,
             reason: reason.to_owned(),
+        },
+        EditorCommand::ReadDisk(request) => Failure::Disk {
+            request: request.clone(),
+            reason: Some(reason.to_owned()),
         },
         EditorCommand::Open { workspace_id, .. } => Failure::OpenFailed(workspace_id.clone()),
         EditorCommand::Keep { file_id, .. } => Failure::Choice {
@@ -457,9 +493,9 @@ mod tests {
         assert_eq!((params.line, params.column), (Some(8), None));
     }
 
-    #[test]
-    fn a_page_is_read_without_pinning_a_revision() {
-        let command = EditorCommand::Read(PageRequest {
+    /// The parameters that the page read `command` makes of lines 40 to 140 is sent with.
+    fn read_params(command: fn(PageRequest) -> EditorCommand) -> FileReadParams {
+        let command = command(PageRequest {
             file_id: "f".into(),
             from_line: 40,
             lines: 100,
@@ -469,7 +505,19 @@ mod tests {
             panic!("no read");
         };
         assert_eq!((params.from_line, params.line_count), (40, 100));
-        assert!(params.revision.is_none() && params.source.is_none());
+        assert!(command.is_background() && params.revision.is_none());
+        params
+    }
+
+    #[test]
+    fn the_disk_text_of_a_conflict_is_read_from_the_disk_source() {
+        let params = read_params(EditorCommand::ReadDisk);
+        assert_eq!(params.source, Some(EditorContentSource::Disk));
+    }
+
+    #[test]
+    fn a_page_is_read_without_pinning_a_revision() {
+        assert!(read_params(EditorCommand::Read).source.is_none());
     }
 
     #[test]

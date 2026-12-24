@@ -1,7 +1,10 @@
 //! The banner of a file that changed on disk while a draft of it was open, in the editor pane and
-//! in the writing pane: what happened, the person's two choices, and the question before the disk
-//! version replaces the draft. Nothing is chosen until a button is pressed: F6 takes the keyboard
-//! from the text to the buttons, and Enter in the text stays the text's.
+//! in the writing pane: what happened, the disk version on request (`conflict/disk.rs`), the
+//! person's two choices, and the question before the disk version replaces the draft. Nothing is
+//! chosen until a button is pressed: F6 takes the keyboard from the text to the buttons, and
+//! Enter in the text stays the text's.
+
+mod disk;
 
 use super::{
     cards::{Role, button},
@@ -11,18 +14,20 @@ use super::{
     ui::{hint, pressable},
 };
 use crate::theme::{Palette, control, glyph, space};
-use gpui::{FocusHandle, KeyDownEvent, Window, transparent_black};
+use gpui::{FocusHandle, KeyDownEvent, UniformListScrollHandle, Window, transparent_black};
 use soyeht_client::{
-    editor::{ConflictView, Shown},
+    editor::{ConflictView, DiskView, EditorFile, Shown},
     pane_close::Closing,
 };
 use soyeht_protocol::{
     FileConflictChoice,
     client_policy::{
-        EDITOR_CONFLICT, EDITOR_CONFLICT_KEEP_DRAFT, EDITOR_CONFLICT_NOT_TAKEN,
-        EDITOR_CONFLICT_USE_DISK, EDITOR_CONFLICT_WAITING,
+        EDITOR_CONFLICT, EDITOR_CONFLICT_COMPARE, EDITOR_CONFLICT_KEEP_DRAFT,
+        EDITOR_CONFLICT_NOT_TAKEN, EDITOR_CONFLICT_USE_DISK, EDITOR_CONFLICT_WAITING,
     },
 };
+
+pub(super) use disk::disk_view;
 
 /// The key that takes the keyboard from a text to the choices of its conflict, and back.
 const CHOICES_KEY: &str = "f6";
@@ -30,38 +35,126 @@ const CHOICES_KEY: &str = "f6";
 /// What the question before the disk version says of the draft.
 const USE_DISK_MESSAGE: &str = "Your draft leaves this window. It is kept in the file's local history, which this app does not show.";
 
-/// The keyboard handles of the buttons a conflict draws in a pane. Each button has its own, so
-/// that one which goes never leaves the keyboard on the one that takes its place: a second Enter
-/// presses nothing the person did not go to.
+/// The keyboard handles of what a conflict draws in a pane. Each button has its own, so that one
+/// which goes never leaves the keyboard on the one that takes its place: a second Enter presses
+/// nothing the person did not go to.
 #[derive(Clone)]
 pub(crate) struct ConflictKeys {
+    compare: FocusHandle,
     keep: FocusHandle,
     disk: FocusHandle,
     cancel: FocusHandle,
     confirm: FocusHandle,
+    /// The lines of the disk text, and the buttons around them.
+    text: FocusHandle,
+    back: FocusHandle,
+    earlier: FocusHandle,
+    later: FocusHandle,
+    again: FocusHandle,
+    /// Where the lines of the disk text are scrolled to.
+    scroll: UniformListScrollHandle,
 }
 
 impl ConflictKeys {
     fn new(cx: &mut Context<Workbench>) -> Self {
         Self {
+            compare: cx.focus_handle(),
             keep: cx.focus_handle(),
             disk: cx.focus_handle(),
             cancel: cx.focus_handle(),
             confirm: cx.focus_handle(),
+            text: cx.focus_handle(),
+            back: cx.focus_handle(),
+            earlier: cx.focus_handle(),
+            later: cx.focus_handle(),
+            again: cx.focus_handle(),
+            scroll: UniformListScrollHandle::new(),
         }
     }
 
-    /// The two buttons on screen, the one that keeps the draft first.
-    fn drawn(&self, asking: bool) -> [&FocusHandle; 2] {
-        if asking {
-            [&self.cancel, &self.confirm]
+    /// The buttons of the banner on screen, in the order they are drawn.
+    fn banner_buttons(&self, view: &ConflictView) -> Vec<&FocusHandle> {
+        if view.asked.is_some() {
+            return vec![&self.cancel, &self.confirm];
+        }
+        let compare = (!view.comparing).then_some(&self.compare);
+        let choices = view.offered.then_some([&self.keep, &self.disk]);
+        compare
+            .into_iter()
+            .chain(choices.into_iter().flatten())
+            .collect()
+    }
+
+    /// The buttons of the view of the disk text on screen, in the order they are drawn.
+    fn view_buttons(&self, view: &DiskView) -> Vec<&FocusHandle> {
+        let around = [
+            (true, &self.back),
+            (view.earlier, &self.earlier),
+            (view.later, &self.later),
+            (view.failure.is_some(), &self.again),
+        ];
+        around
+            .into_iter()
+            .filter_map(|(drawn, handle)| drawn.then_some(handle))
+            .collect()
+    }
+
+    /// The button the keyboard goes to from a text: the question's "Cancel", the choice that
+    /// keeps the draft, else, of an engine that takes no choice, the disk version.
+    fn first_choice(&self, view: &ConflictView) -> Option<&FocusHandle> {
+        if view.asked.is_some() {
+            Some(&self.cancel)
+        } else if view.offered {
+            Some(&self.keep)
         } else {
-            [&self.keep, &self.disk]
+            (!view.comparing).then_some(&self.compare)
         }
     }
 
     pub(crate) fn has(&self, handle: &FocusHandle) -> bool {
-        [&self.keep, &self.disk, &self.cancel, &self.confirm].contains(&handle)
+        [
+            &self.compare,
+            &self.keep,
+            &self.disk,
+            &self.cancel,
+            &self.confirm,
+            &self.text,
+            &self.back,
+            &self.earlier,
+            &self.later,
+            &self.again,
+        ]
+        .contains(&handle)
+    }
+}
+
+/// The handles of the pane's conflict, made when first asked for.
+fn keys_of(this: &mut Workbench, pane_id: &str, cx: &mut Context<Workbench>) -> ConflictKeys {
+    this.panes
+        .of(pane_id)
+        .conflict_keys
+        .get_or_insert_with(|| ConflictKeys::new(cx))
+        .clone()
+}
+
+/// Moves the keyboard to the button after the one that has it, or before it; from outside them,
+/// to the first or the last.
+fn step_focus(
+    buttons: &[&FocusHandle],
+    back: bool,
+    window: &mut Window,
+    cx: &mut Context<Workbench>,
+) {
+    let count = buttons.len();
+    let at = buttons.iter().position(|button| button.is_focused(window));
+    let next = match at {
+        Some(at) if back => at + count - 1,
+        Some(at) => at + 1,
+        None if back => count.saturating_sub(1),
+        None => 0,
+    };
+    if let Some(button) = buttons.get(next % count.max(1)) {
+        window.focus(button, cx);
     }
 }
 
@@ -86,12 +179,7 @@ pub(super) fn conflict_banner(
     cx: &mut Context<Workbench>,
 ) -> Option<AnyElement> {
     let view = this.state.editors.file_of_pane(pane_id)?.conflict()?;
-    let keys = this
-        .panes
-        .of(pane_id)
-        .conflict_keys
-        .get_or_insert_with(|| ConflictKeys::new(cx))
-        .clone();
+    let keys = keys_of(this, pane_id, cx);
     let banner = Banner {
         pane_id,
         keys,
@@ -152,15 +240,20 @@ fn drop_question(this: &mut Workbench, pane_id: &str, cx: &mut Context<Workbench
     return_to_text(this, pane_id, cx);
 }
 
+/// Gives the keyboard back to the text of the pane, or to the disk text while it stands there.
 fn return_to_text(this: &mut Workbench, pane_id: &str, cx: &mut Context<Workbench>) {
     this.state.focus_pane(pane_id);
     this.announce_focus();
-    this.focus_request = Some(pane_id.to_owned());
+    if comparing(this, pane_id) {
+        this.field_request = Some(keys_of(this, pane_id, cx).text);
+    } else {
+        this.focus_request = Some(pane_id.to_owned());
+    }
     cx.notify();
 }
 
 /// A key while one of the banner's buttons has the keyboard. Enter and Space press the button,
-/// which GPUI does; Tab and the arrows go to the other one; Escape and F6 return to the text,
+/// which GPUI does; Tab and the arrows go to the others; Escape and F6 return to the text,
 /// leaving the conflict as it is.
 fn conflict_key(
     this: &mut Workbench,
@@ -168,27 +261,16 @@ fn conflict_key(
     window: &mut Window,
     cx: &mut Context<Workbench>,
 ) {
-    let modifiers = event.keystroke.modifiers;
-    if modifiers.control || modifiers.alt || modifiers.platform {
+    let Some(key) = plain_key(event) else {
         return;
-    }
-    match event.keystroke.key.as_str() {
+    };
+    match key {
         "tab" | "left" | "right" => {
-            let asking = question_is_open(this, pane_id);
-            let Some(keys) = this
-                .panes
-                .get(pane_id)
-                .and_then(|ui| ui.conflict_keys.as_ref())
-            else {
+            let back = key == "left" || (key == "tab" && event.keystroke.modifiers.shift);
+            let Some((view, keys)) = drawn_conflict(this, pane_id) else {
                 return;
             };
-            let [first, second] = keys.drawn(asking);
-            let next = if first.is_focused(window) {
-                second
-            } else {
-                first
-            };
-            window.focus(next, cx);
+            step_focus(&keys.banner_buttons(&view), back, window, cx);
             cx.notify();
         }
         "escape" | CHOICES_KEY => drop_question(this, pane_id, cx),
@@ -197,12 +279,43 @@ fn conflict_key(
     cx.stop_propagation();
 }
 
-fn question_is_open(this: &Workbench, pane_id: &str) -> bool {
-    this.state
-        .editors
-        .file_of_pane(pane_id)
-        .and_then(|file| file.conflict())
-        .is_some_and(|view| view.asked.is_some())
+fn conflict_of(this: &Workbench, pane_id: &str) -> Option<ConflictView> {
+    this.state.editors.file_of_pane(pane_id)?.conflict()
+}
+
+/// Whether the disk text stands in place of the text of the pane.
+fn comparing(this: &Workbench, pane_id: &str) -> bool {
+    conflict_of(this, pane_id).is_some_and(|view| view.comparing)
+}
+
+/// The key of `event`, when it is not a shortcut of the window.
+fn plain_key(event: &KeyDownEvent) -> Option<&str> {
+    let modifiers = event.keystroke.modifiers;
+    let shortcut = modifiers.control || modifiers.alt || modifiers.platform;
+    (!shortcut).then_some(event.keystroke.key.as_str())
+}
+
+/// The pane's conflict and the handles of its buttons, once it has both.
+fn drawn_conflict(this: &Workbench, pane_id: &str) -> Option<(ConflictView, ConflictKeys)> {
+    let keys = this.panes.get(pane_id)?.conflict_keys.clone()?;
+    Some((conflict_of(this, pane_id)?, keys))
+}
+
+/// Puts the keyboard on the first choice of the pane's banner. Returns whether there is one.
+fn focus_choices(
+    this: &Workbench,
+    (pane_id, window): (&str, &mut Window),
+    cx: &mut Context<Workbench>,
+) -> bool {
+    let Some((view, keys)) = drawn_conflict(this, pane_id) else {
+        return false;
+    };
+    let Some(choice) = keys.first_choice(&view) else {
+        return false;
+    };
+    window.focus(choice, cx);
+    cx.notify();
+    true
 }
 
 /// F6 while a text with a conflict has the keyboard: the keyboard goes to the choice that keeps
@@ -220,27 +333,11 @@ pub(crate) fn focus_conflict_choices(
     let Some(pane_id) = this.text_with_keyboard(window, cx) else {
         return false;
     };
-    let in_conflict = this
-        .state
-        .editors
-        .file_of_pane(&pane_id)
-        .is_some_and(|file| file.conflict().is_some_and(|view| view.offered));
-    let asking = question_is_open(this, &pane_id);
-    let Some(keys) = this
-        .panes
-        .get(&pane_id)
-        .and_then(|ui| ui.conflict_keys.as_ref())
-        .filter(|_| in_conflict)
-    else {
-        return false;
-    };
-    window.focus(keys.drawn(asking)[0], cx);
-    cx.notify();
-    true
+    focus_choices(this, (&pane_id, window), cx)
 }
 
-/// Called at the start of each frame: a button of a conflict that is gone, or of a pane that is
-/// no longer in front, does not keep the keyboard. It goes back to the pane in front.
+/// Called at the start of each frame: the keyboard is not left on something of a conflict that is
+/// gone, or of a pane that is no longer in front, nor on a text the disk text stands in place of.
 pub(super) fn settle_conflict_keys(
     this: &mut Workbench,
     window: &mut Window,
@@ -249,26 +346,41 @@ pub(super) fn settle_conflict_keys(
     let Some(focused) = window.focused(cx) else {
         return;
     };
-    let Some(pane_id) = this.panes.with_conflict_key(&focused).map(str::to_owned) else {
+    let Some(front) = this.state.focused_pane().map(|pane| pane.pane_id.clone()) else {
         return;
     };
-    let front = this.state.focused_pane().map(|pane| pane.pane_id.clone());
-    let asked = this
-        .state
-        .editors
-        .file_of_pane(&pane_id)
-        .and_then(|file| file.conflict())
-        .map(|view| view.asked.is_some());
-    let drawn = front.as_ref() == Some(&pane_id)
-        && asked
-            .zip(this.panes.get(&pane_id))
-            .is_some_and(|(asked, ui)| {
-                ui.conflict_keys
-                    .as_ref()
-                    .is_some_and(|keys| keys.drawn(asked).contains(&&focused))
-            });
-    if !drawn && let Some(front) = front {
-        this.focus_input(&front, window, cx);
+    let file = this.state.editors.file_of_pane(&front);
+    let banner = file.and_then(|file| file.conflict());
+    let view = file.and_then(EditorFile::disk_view);
+    let keys = this
+        .panes
+        .get(&front)
+        .and_then(|ui| ui.conflict_keys.clone());
+    let on_screen = keys.as_ref().is_some_and(|keys| {
+        let banner = banner.map_or_else(Vec::new, |banner| keys.banner_buttons(&banner));
+        let view = view.as_ref().map_or_else(Vec::new, |view| {
+            let mut drawn = keys.view_buttons(view);
+            drawn.push(&keys.text);
+            drawn
+        });
+        banner.contains(&&focused) || view.contains(&&focused)
+    });
+    if on_screen {
+        return;
+    }
+    let of_a_conflict = this.panes.with_conflict_key(&focused).is_some();
+    let tree_has_it = this
+        .panes
+        .get(&front)
+        .is_some_and(|ui| ui.editor.tree_focused);
+    match keys.filter(|_| view.is_some()) {
+        Some(keys)
+            if of_a_conflict || (!tree_has_it && focused == this.input_focus(&front, cx)) =>
+        {
+            window.focus(&keys.text, cx);
+        }
+        None if of_a_conflict => this.focus_input(&front, window, cx),
+        _ => {}
     }
 }
 
@@ -287,13 +399,15 @@ impl Banner<'_> {
         let line = |text: &'static str, color: u32| {
             div().text_color(rgb(color)).child(text).into_any_element()
         };
+        let compare = (!view.comparing).then(|| self.compare_button(view, cx));
         if !view.offered {
             let not_taken = line(EDITOR_CONFLICT_NOT_TAKEN, palette.warning());
             return banner(palette)
                 .child(words(palette, vec![not_taken]))
+                .children(compare.map(|compare| buttons().child(compare)))
                 .into_any_element();
         }
-        let enabled = !view.sending;
+        let enabled = !view.sending && !view.unread;
         let (owner, shown) = (pane_id.to_owned(), view.shown.clone());
         let keep = keyboard_button(
             button(
@@ -325,7 +439,7 @@ impl Banner<'_> {
             ask_for_disk(this, &owner, &shown, cx);
         });
         // While a choice is on its way the person has chosen, so nothing says they have not.
-        let waiting = enabled.then(|| line(EDITOR_CONFLICT_WAITING, palette.secondary));
+        let waiting = (!view.sending).then(|| line(EDITOR_CONFLICT_WAITING, palette.secondary));
         let trouble = view.trouble.map(|trouble| {
             div()
                 .debug_selector(|| "conflict-trouble".to_owned())
@@ -334,15 +448,28 @@ impl Banner<'_> {
         });
         banner(palette)
             .child(words(palette, waiting.into_iter().chain(trouble).collect()))
-            .child(
-                row()
-                    .justify_end()
-                    .flex_wrap()
-                    .gap(px(space::X8))
-                    .child(keep)
-                    .child(disk),
-            )
+            .child(buttons().children(compare).child(keep).child(disk))
             .into_any_element()
+    }
+
+    /// Shows the disk version in place of the text. It loses nothing, so it has the ink pill.
+    fn compare_button(&self, view: &ConflictView, cx: &mut Context<Workbench>) -> AnyElement {
+        let (pane_id, keys, palette) = (self.pane_id, &self.keys, self.palette);
+        let owner = pane_id.to_owned();
+        let compare = keyboard_button(
+            button(
+                id("conflict-compare", pane_id),
+                Role::Primary,
+                EDITOR_CONFLICT_COMPARE,
+                palette,
+            ),
+            (&keys.compare, "conflict-compare"),
+            palette,
+        );
+        let open = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
+            disk::open_disk(this, &owner, cx);
+        };
+        pressable(compare, !view.sending, cx, open).into_any_element()
     }
 
     /// The question before the disk version replaces the draft, asked as closing a pane asks. No,
@@ -386,6 +513,11 @@ fn words(palette: &Palette, lines: Vec<AnyElement>) -> Div {
         )
 }
 
+/// The row of the banner's buttons.
+fn buttons() -> Div {
+    row().justify_end().flex_wrap().gap(px(space::X8))
+}
+
 fn banner(palette: &Palette) -> Div {
     strip(palette)
         .flex_col()
@@ -394,5 +526,7 @@ fn banner(palette: &Palette) -> Div {
         .debug_selector(|| "conflict-banner".to_owned())
 }
 
+#[cfg(test)]
+mod disk_tests;
 #[cfg(test)]
 mod tests;

@@ -144,6 +144,10 @@ impl Workbench {
 
     /// Starts the slide show over the pane, at the slide the caret is on.
     pub(crate) fn present(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        // The slides are the draft's: the disk text gives them its place.
+        if let Some(file) = self.state.editors.file_of_pane_mut(pane_id) {
+            file.close_compare();
+        }
         let count = self.slides_of(pane_id).len();
         if count == 0 {
             return;
