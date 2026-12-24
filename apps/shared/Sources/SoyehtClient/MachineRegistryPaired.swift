@@ -178,7 +178,7 @@ extension MachineRegistry {
   /// Only the engine's own `unauthorized` says the device is gone: an engine that says the access
   /// is for another engine is not the one that held it.
   static func removal(after redial: EngineClient) -> Removal {
-    redial.credentialRejection == ErrorKind.unauthorized.rawValue ? .removed : .stillListed
+    redial.credentialRejection?.kind == ErrorKind.unauthorized.rawValue ? .removed : .stillListed
   }
 
   /// How many times a removal dials again after the connection ended with no answer

@@ -86,6 +86,8 @@ public enum ClientPolicy {
     public static let pageSizeTranscript: UInt32 = 100
     public static let pageSizeTasks: UInt32 = 100
     public static let pageSizeWritingSection: UInt32 = 100
+    public static let webAgentDriving = "Agent driving · {host}"
+    public static let webAgentDrivingNoHost = "web pane"
     public static let terminalNotTakingInput = "The terminal is not taking input. What was typed or pasted after that point was not sent."
     public static let harnessSwitchTitle = "Switch agent"
     public static let harnessSwitchHandover = "This starts a new agent session. Recent messages and pending prompts are handed over as historical data."
@@ -236,6 +238,8 @@ public enum ClientPolicy {
     public static let pairingCodeInstruction = "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:"
     public static let pairingCodeMismatch = "If it shows another one, or none, tap Cancel."
     public static let pairingCodeRefused = "The code was not accepted. Start again on the computer."
+    public static let deviceRevoked = "The computer no longer accepts this device."
+    public static let deviceConnectionLimit = "This device has too many connections open to the computer. Soyeht keeps trying."
     public static let machineNeedsLogin = "SSH could not sign in to this machine without asking you something. Sign in once in a terminal with the command below, then try again."
     public static let machineHostKey = "SSH does not know this machine's key, or the key has changed. Connect once in a terminal with the command below and check it, then try again."
     public static let machineNotInstalled = "Soyeht is not installed on this machine."
@@ -248,6 +252,7 @@ public enum ClientPolicy {
     public static let machineVersion = "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both."
     public static let machineUnreachable = "This machine cannot be reached. Soyeht keeps trying."
     public static let machineAway = "Its workspaces and panes open here once it is connected."
+    public static let engineConnecting = "Connecting to the engine…"
     public static let machineNotSoyeht = "This machine answered with something that is not Soyeht."
     public static let machineEngineChanged = "The Soyeht on this machine is not the one this app knew: it was set up again, or another machine answered. Nothing kept for the old one is used until you confirm."
     public static let machineEngineChangedConfirm = "Use this machine"
@@ -268,6 +273,7 @@ public enum ClientPolicy {
     public static let machineNotSaved = "This computer could not save the machine, so it was not added."
     public static let machineRemoveWaitsADay = "After you remove it, this computer cannot pair with that machine again for 24 hours."
     public static let machineRemoveMoveOpen = "A move from this machine is not over. Finish it or cancel it first, then remove the machine."
+    public static let machineRemoveMoveAway = "A move that began on this machine is still open. After you remove the machine, the move can only be finished or cancelled at that computer."
     public static let deviceKindPhone = "phone"
     public static let deviceKindTablet = "tablet"
     public static let deviceKindComputer = "computer"
