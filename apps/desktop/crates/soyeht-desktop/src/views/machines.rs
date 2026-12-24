@@ -202,7 +202,7 @@ fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> 
             "Remove this machine"
         };
         let frame = menus::item(palette, &id("machine-remove", row.id.as_str()), text)
-            .debug_selector(|| "machine-remove".to_owned());
+            .debug_selector(|| format!("machine-remove-{}", row.id.as_str()));
         notes.push(menus::on_click(frame, cx, move |this, click, cx| {
             machines::form::remove(this, &machine, click.click_count(), cx)
         }));

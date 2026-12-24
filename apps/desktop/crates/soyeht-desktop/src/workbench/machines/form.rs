@@ -359,9 +359,11 @@ mod tests {
 
     /// Clicks "Remove this machine" where the list draws it; `count` is the click's place in a
     /// double click, as the system counts it.
-    fn click_remove(window: &mut VisualTestContext, count: usize) {
+    fn click_remove(window: &mut VisualTestContext, id: &MachineId, count: usize) {
         window.run_until_parked();
-        let at = window.debug_bounds("machine-remove").unwrap().center();
+        // The window finds what it drew by a name that lives as long as the program.
+        let row: &str = format!("machine-remove-{}", id.as_str()).leak();
+        let at = window.debug_bounds(row).unwrap().center();
         let (button, modifiers) = (MouseButton::Left, Modifiers::default());
         window.simulate_event(MouseDownEvent {
             button,
@@ -399,15 +401,15 @@ mod tests {
             };
             assert_eq!(rule, asked);
             let window = testing::draw(cx, &workbench);
-            click_remove(window, 1);
+            click_remove(window, &id, 1);
             if double {
-                click_remove(window, 2);
+                click_remove(window, &id, 2);
                 workbench.read_with(window, |this, _| {
                     assert!(this.machines.has_remote(), "away: {away}");
                     assert!(this.menus.is_armed(&removal_key(&id, rule)));
                 });
             }
-            click_remove(window, 1);
+            click_remove(window, &id, 1);
             let removed = workbench.read_with(window, |this, _| !this.machines.has_remote());
             assert!(removed, "away: {away}, double: {double}");
         }
