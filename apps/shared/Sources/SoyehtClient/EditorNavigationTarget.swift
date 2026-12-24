@@ -32,3 +32,31 @@ public struct EditorNavigationTarget: Sendable {
     }
   }
 }
+
+extension EditorNavigationTarget {
+  /// The line, from zero, that a Go to Line entry names, or nil when it names none, so that
+  /// nothing moves. A number past the end of the file is clamped to its last line by
+  /// `goToEditorLine`, however large it is.
+  public static func line(named entry: String) -> UInt32? {
+    let digits = entry.trimmingCharacters(in: .whitespaces)
+    guard !digits.isEmpty, digits.utf8.allSatisfy({ UInt8(ascii: "0")...UInt8(ascii: "9") ~= $0 })
+    else { return nil }
+    let number = UInt32(digits) ?? .max
+    return number == 0 ? nil : number - 1
+  }
+
+  /// What Go to Line says of an entry that names no line.
+  public static let noLineNamed = "Enter a line number in an open editor file"
+
+  /// What the palette says under a Go to Line entry before Return: where it will go, or that it
+  /// names no line. Nil for an empty entry. `lineCount` is the file's length, nil while it is
+  /// not known.
+  public static func preview(of entry: String, lineCount: UInt32?) -> String? {
+    guard !entry.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+    guard let line = line(named: entry) else { return noLineNamed }
+    if let lineCount, line >= max(lineCount, 1) {
+      return "Go to the last line, \(max(lineCount, 1))"
+    }
+    return "Go to line \(line + 1)"
+  }
+}

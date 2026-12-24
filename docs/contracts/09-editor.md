@@ -17,6 +17,10 @@ watches the disk, keeps history); the app renders and edits.
   in a 100k-line file; project search over 1 GB in < 1 s.
 - Large files are handled in pieces (rope or piece table); highlighting is
   incremental (tree-sitter); never reparse the whole file per keystroke.
+- While no language server runs for a file, a key makes one durable write: the
+  draft. The engine stores once that the file is open for the server, not each
+  revision of it, and tells the server the text it has when the server is ready.
+  `lsp.status` stores nothing when it finds nothing new.
 
 ## 3. v1 features (closed list)
 **Navigation**
@@ -43,7 +47,9 @@ watches the disk, keeps history); the app renders and edits.
 
 **Editing**
 7. Syntax highlighting (tree-sitter) for Rust, Swift, TypeScript, Python,
-   JSON, Markdown and shell; plain text for everything else.
+   JSON and shell; plain text for everything else. Markdown is plain text here,
+   in the code pane and in a writing document: the engine never parses it, so a
+   key costs the same however long the prose is.
 8. Multi-cursor: `Cmd+D` selects the next occurrence, `Opt+click` adds a cursor.
 9. Auto-close brackets and quotes, auto-indent, toggle line comment (`Cmd+/`).
 9a. Undo and redo (`Cmd+Z`, `Cmd+Shift+Z`, Vim `u`) over an engine-owned,
@@ -62,6 +68,11 @@ watches the disk, keeps history); the app renders and edits.
     Replace All) is never overtaken by one that only follows the scroll position, which is
     dropped until the jump has landed; between two of a kind the later wins, and a key or a
     change that overtook one asks it again, as for the reload after a save, a change or a write.
+    The caret lands at the line's start; a number past the end names the last line; an entry
+    that is not a line number, or a page that cannot be read, leaves the caret where it was.
+    Before Return the palette says which line it will be (the last one, for a number past the
+    end of a file whose length is known), or that the entry is no line number; an empty entry
+    says nothing.
 9d. Start and end of the file. `Cmd+Up` and `Cmd+Down`, their `Shift` forms and, in normal
     mode, Vim's `gg` and `G` mean the whole file, not the part loaded: the page that holds that
     end is read, and only that page. Vim's visual `G` and the operator forms (`dG`, `yG`, `cG`)
@@ -87,6 +98,9 @@ watches the disk, keeps history); the app renders and edits.
     restarted engine starts none that nothing needs. A server that keeps failing is started
     again with a growing wait, and a language request answers `harness_unavailable` while it
     waits. With no process supervisor a language request answers `ptyd_unavailable`.
+    One long message never costs the file its other errors: a message over
+    `limits.diagnosticMessageChars` characters is cut to that many, the last one a `…`, and a
+    list too long to send loses items from its end, with the number lost in the engine's log.
 13. The same LSP provides go to definition, references and the symbol list.
 
 **File and disk**
