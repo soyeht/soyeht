@@ -7,14 +7,17 @@
   @testable import SoyehtClient
 
   /// SwiftUI lends one text editor to the fields of every window of the process, so a test in
-  /// another window takes it from a field in this one; the application has one window. A test that
-  /// needs it across a wait holds it, and one that types into a field waits until nobody does.
+  /// another window takes it from a field in this one; the application has one window. Every test that
+  /// types into a SwiftUI field takes it first and holds it to its end.
   @MainActor enum LentFieldEditor {
-    static var held = false
+    private static var held = false
 
-    static func free() async throws {
+    static func take() async throws {
       while held { try await Task.sleep(for: .milliseconds(10)) }
+      held = true
     }
+
+    static func giveBack() { held = false }
   }
 
   /// Two panes that take keys in different ways, as SwiftUI and AppKit draw them, a button of a
@@ -161,8 +164,7 @@
 
     /// Nothing after the editor is held can throw, so the `close` of the test always gives it back.
     init() async throws {
-      try await LentFieldEditor.free()
-      LentFieldEditor.held = true
+      try await LentFieldEditor.take()
       _ = NSApplication.shared
       PaneInteriorRendering.registerFonts()
       window = NSWindow(
@@ -178,7 +180,7 @@
 
     func close() {
       window.close()
-      LentFieldEditor.held = false
+      LentFieldEditor.giveBack()
     }
 
     func until(_ condition: () -> Bool) async -> Bool {
