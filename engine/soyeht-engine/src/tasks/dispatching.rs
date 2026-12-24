@@ -130,7 +130,7 @@ impl Core {
         task_id: &str,
         result: Value,
     ) -> Result<Outcome> {
-        let Some(request) = self.worktree_request(workspace, task_id)? else {
+        let Some(request) = worktree_step::request(self, workspace, task_id)? else {
             self.advance_dispatches_for(workspace, task_id)?;
             retry::failure(self, workspace, task_id)?;
             return Ok(Outcome::Reply(result));
@@ -142,7 +142,7 @@ impl Core {
             WORKTREE_TIMEOUT,
             move || request.prepare(),
             move |core, prepared| {
-                core.record_worktree(&claimed, reserved, prepared)?;
+                worktree_step::record(core, &claimed, reserved, prepared)?;
                 core.advance_dispatches_for(&claimed.workspace_id, &claimed.task_id)?;
                 Ok(Outcome::Reply(result))
             },
@@ -317,7 +317,7 @@ impl Core {
             return unowned::end(self, workspace, task_id, &pane_id, checkpoint);
         }
         if checkpoint.stage == "reserved" {
-            return self.prepare_dispatch_worktree(&task);
+            return worktree_step::prepare(self, &task);
         }
         if checkpoint.stage == "worktree_created" {
             if self.ptyd.is_none() {

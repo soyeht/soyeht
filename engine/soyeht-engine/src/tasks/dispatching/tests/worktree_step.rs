@@ -2,7 +2,7 @@
 //! set by hand, so each step is one try.
 
 use super::{
-    retry::{assert_failed_tries_end_the_claim, comments, try_again},
+    retry::{assert_dispatched_once, assert_failed_tries_end_the_claim, comments, try_again},
     *,
 };
 use crate::{
@@ -69,7 +69,7 @@ fn a_task_whose_worktree_cannot_be_made_goes_back_and_the_pane_made_for_it_close
     assert_failed_tries_end_the_claim(&mut core, FIRST, LAST);
 
     assert!(core.panes["pane-1"].stored.closed);
-    assert_eq!(*started.lock().unwrap(), Vec::<String>::new());
+    assert!(started.lock().unwrap().is_empty(), "and nothing started");
     crate::test_paths::remove_after(core, directory);
 }
 
@@ -107,10 +107,7 @@ fn a_worktree_that_is_made_at_the_second_try_dispatches_the_task_once() {
         try_again(&mut core);
     }
 
-    assert_eq!(stage(&core, "A-1"), "prompt_accepted");
-    assert_eq!(*started.lock().unwrap(), ["/work/task"]);
-    assert_eq!(claimed(&core).owner_pane_id.as_deref(), Some("pane-1"));
-    assert_eq!(comments(&core).len(), 1, "only the first failure");
+    assert_dispatched_once(&core, &started);
     crate::test_paths::remove_after(core, directory);
 }
 

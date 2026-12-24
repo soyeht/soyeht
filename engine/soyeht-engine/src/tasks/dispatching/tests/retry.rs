@@ -75,6 +75,15 @@ pub(super) fn assert_failed_tries_end_the_claim(core: &mut Core, first: &str, la
     assert_eq!(comments(core), told, "nothing goes on after the end");
 }
 
+/// `A-1` reached `pane-1`, which started once, after one failure that was told.
+pub(super) fn assert_dispatched_once(core: &Core, started: &Mutex<Vec<String>>) {
+    assert_eq!(stage(core, "A-1"), "prompt_accepted");
+    assert_eq!(*started.lock().unwrap(), ["/work/task"]);
+    assert_eq!(claimed(core).owner_pane_id.as_deref(), Some("pane-1"));
+    assert_eq!(core.agents.agent("pane-1").state.queue.len(), 1);
+    assert_eq!(comments(core).len(), 1, "only the first failure");
+}
+
 #[test]
 fn a_pane_that_cannot_start_again_loses_its_task_and_the_task_says_why() {
     let (mut core, directory, started) = core_with_a_pane_to_start_again();
@@ -118,11 +127,7 @@ fn a_harness_that_is_back_at_the_second_try_starts_the_pane_once() {
         try_again(&mut core);
     }
 
-    assert_eq!(stage(&core, "A-1"), "prompt_accepted");
-    assert_eq!(*started.lock().unwrap(), ["/work/task"]);
-    assert_eq!(claimed(&core).owner_pane_id.as_deref(), Some("pane-1"));
-    assert_eq!(core.agents.agent("pane-1").state.queue.len(), 1);
-    assert_eq!(comments(&core).len(), 1, "only the first failure");
+    assert_dispatched_once(&core, &started);
     crate::test_paths::remove_after(core, directory);
 }
 
