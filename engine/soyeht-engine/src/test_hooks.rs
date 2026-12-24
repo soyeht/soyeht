@@ -124,15 +124,18 @@ const USAGE_FIXTURES_VARIABLE: &str = "SOYEHT_TEST_USAGE_READER_DIR";
 /// Reads skill folders on the probe instead of by file events, which a loaded machine delivers
 /// late.
 const POLL_SKILLS_VARIABLE: &str = "SOYEHT_TEST_SKILL_POLL";
-/// Milliseconds every flush of a terminal segment to the disk takes, as on a busy machine.
-const SLOW_DISK_VARIABLE: &str = "SOYEHT_TEST_SLOW_DISK_MS";
+/// Set, the disk does not answer while the marker [`HOLD_DISK`] exists: a flush of a terminal
+/// segment and a write of the editor wait for it to go.
+const HELD_DISK_VARIABLE: &str = "SOYEHT_TEST_HELD_DISK";
+/// See [`HELD_DISK_VARIABLE`].
+const HOLD_DISK: &str = "test-hold-disk";
 
 /// Replaces the system's handwriting recognizer with one that reads every writing as one word
 /// after pausing this many milliseconds, as a slow recognizer would.
 const INK_RECOGNIZER_VARIABLE: &str = "SOYEHT_TEST_INK_RECOGNIZER_MS";
 
-/// Milliseconds starting a file-event stream takes, as on a busy machine.
-const SLOW_WATCH_VARIABLE: &str = "SOYEHT_TEST_SLOW_WATCH_MS";
+/// No file-event stream starts while it exists, as when the system's service does not answer.
+const HOLD_WATCH_START: &str = "test-hold-watch-start";
 
 /// Writes one log line for every hold of the Core lock and every request to the supervisor, with
 /// the commits the stores have made so far (see [`crate::measuring`]).
@@ -170,7 +173,7 @@ impl PortScanPort for NoPortScan {
 
 pub struct FileHooks {
     directory: PathBuf,
-    slow_disk: bool,
+    held_disk: bool,
     usage_fixtures: Option<PathBuf>,
     poll_skills: bool,
     ink_pause: Option<std::time::Duration>,
@@ -185,18 +188,11 @@ pub struct FileHooks {
 impl FileHooks {
     /// The hooks of an engine whose data lives in `directory`, with the environment it started in.
     pub fn from_environment(directory: &Path) -> Self {
-        let mut slow_disk = false;
-        if let Ok(value) = std::env::var(SLOW_DISK_VARIABLE)
-            && let Ok(pause) = value.parse()
-        {
-            soyeht_store::segments::slow_disk::set(std::time::Duration::from_millis(pause));
-            slow_disk = true;
+        let held_disk = std::env::var_os(HELD_DISK_VARIABLE).is_some();
+        if held_disk {
+            soyeht_store::segments::slow_disk::hold_while(directory.join(HOLD_DISK));
         }
-        if let Ok(value) = std::env::var(SLOW_WATCH_VARIABLE)
-            && let Ok(pause) = value.parse()
-        {
-            crate::file_events::slow_start::set(pause);
-        }
+        crate::file_events::slow_start::hold_while(directory.join(HOLD_WATCH_START));
         let mut ink_pause = None;
         if let Ok(value) = std::env::var(INK_RECOGNIZER_VARIABLE)
             && let Ok(pause) = value.parse()
@@ -217,7 +213,7 @@ impl FileHooks {
         }
         Self {
             directory: directory.into(),
-            slow_disk,
+            held_disk,
             tick_ceiling,
             keep_awake_grace,
             no_port_scan: std::env::var_os(NO_PORT_SCAN_VARIABLE).is_some(),
@@ -504,8 +500,8 @@ impl Hooks for FileHooks {
     }
 
     fn editor_disk(&self) -> Option<Box<dyn FileSystemPort>> {
-        self.slow_disk
-            .then(|| Box::new(InterferedFiles(SlowWrites)) as Box<dyn FileSystemPort>)
+        self.held_disk
+            .then(|| Box::new(InterferedFiles(HeldWrites)) as Box<dyn FileSystemPort>)
     }
 
     fn ink_recognizer(&self) -> Option<Box<dyn Recognizer>> {
@@ -571,13 +567,13 @@ impl Recognizer for PausedRecognizer {
     }
 }
 
-/// Makes every write of the editor take as long as the slow-disk setting says (the pause that
-/// delays the flush of a terminal segment), so a test can show what waits for a save.
-struct SlowWrites;
+/// Makes every write of the editor wait for the held disk (as the flush of a terminal segment
+/// does), so a test can show what waits for a save.
+struct HeldWrites;
 
-impl Interference for SlowWrites {
+impl Interference for HeldWrites {
     fn before_write(&self, _path: &Path) -> io::Result<()> {
-        soyeht_store::segments::slow_disk::wait();
+        soyeht_store::segments::slow_disk::wait("save");
         Ok(())
     }
 }
