@@ -1,5 +1,6 @@
 #if os(macOS)
   import AppKit
+  import SoyehtProtocol
   import SwiftUI
   import Testing
 
@@ -180,6 +181,41 @@
     #expect(takers(nil, keyWindow: stage.window) == [])
     // Chosen while another window is in front, the item acts there.
     #expect(takers(#selector(NSText.paste(_:)), keyWindow: nil) == [])
+  }
+
+  /// The Mac's column of `contracts/vectors/person-input.json`.
+  @MainActor @Test func whatTheMacCountsIsWhatTheSharedCasesSay() throws {
+    let stage = try Stage(tab: nil)
+    try #require(stage.window.makeFirstResponder(stage.pages[0]))
+    let watched = WebPagePersonInput.watched
+    @MainActor func counted(_ action: Selector) -> JsonValue {
+      WebPagePersonInput.takes(menuAction: action, page: stage.pages[0], keyWindow: stage.window)
+        ? .bool(true) : .string("gap")
+    }
+    let found: [String: JsonValue] = [
+      "press": .bool(watched.isSuperset(of: [.leftMouseDown, .rightMouseDown, .otherMouseDown])),
+      "scroll": .bool(watched.contains(.scrollWheel)),
+      "key": .bool(watched.contains(.keyDown)),
+      "gesture": .bool(watched.isSuperset(of: [.magnify, .smartMagnify, .swipe])),
+      "pointerMove": .bool(watched.contains(.mouseMoved)),
+      "menuBarEdit": counted(#selector(NSText.paste(_:))),
+      "menuBarUndo": counted(Selector(("undo:"))),
+      // Nothing of the rule hears these.
+      "insertedText": .string("gap"),
+      "drop": .string("gap"),
+      // The pane's own controls, which its view notes.
+      "paneControl": .bool(true),
+      "address": .bool(true),
+    ]
+    let vector = try ContractVector.load("person-input")
+    let cases = ContractVector.cases(vector, "inputs")
+    #expect(cases.count == found.count)
+    for entry in cases {
+      try ContractVector.expectKeys(entry, ["input", "mac", "linux", "windows"], "an input")
+      let input = try need(entry["input"].string, "input")
+      let expected = try need(found[input], input)
+      #expect(entry["mac"] == expected, "\(input)")
+    }
   }
 
   @MainActor @Test func touchingAnotherPaneLeavesAPaneHandedBackWithTheAgent() throws {

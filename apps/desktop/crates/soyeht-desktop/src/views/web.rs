@@ -10,7 +10,10 @@ use crate::{
     theme::{Palette, desktop, layout, radius, space, type_scale},
     web_surface::new_surface,
 };
-use soyeht_client::{machines, web_host::Badge};
+use soyeht_client::{
+    machines,
+    web_host::{Badge, PersonInput},
+};
 use soyeht_protocol::WebNavigationAction;
 use soyeht_webview::Error;
 
@@ -225,6 +228,12 @@ impl Workbench {
                     .bg(rgb(palette.face))
                     .rounded(px(radius::COMPACT))
                     .px(px(space::X8))
+                    .on_mouse_down(MouseButton::Left, {
+                        let owner = pane_id.clone();
+                        cx.listener(move |this, _, _, _| {
+                            this.note_web(&owner, PersonInput::Address);
+                        })
+                    })
                     .own_press()
                     // One line, cut at the field's edge: an address that wrapped was drawn in pieces.
                     .child(grow().overflow_hidden().whitespace_nowrap().children(field)),

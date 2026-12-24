@@ -4,7 +4,7 @@
 use super::Workbench;
 use crate::web_page::{Signal, WebRegistry};
 use gpui::{Context, Entity, Focusable};
-use soyeht_client::{Command, Event};
+use soyeht_client::{Command, Event, web_host::PersonInput};
 use soyeht_protocol::{Pane, PaneMode, WebNavigationAction};
 use std::sync::Arc;
 
@@ -162,12 +162,20 @@ impl Workbench {
         }
     }
 
+    /// The person used the pane's own controls: the pane is theirs, as after input in its page.
+    pub(crate) fn note_web(&self, pane_id: &str, input: PersonInput) {
+        if let Some(page) = self.web.as_ref().and_then(|web| web.get(pane_id)) {
+            page.control().note(input);
+        }
+    }
+
     /// Sends a web pane to `address`. The engine checks it and asks this window's page to go.
     pub(crate) fn web_go(&mut self, pane_id: &str, address: &str, cx: &mut Context<Self>) {
         let address = address.trim();
         if address.is_empty() {
             return;
         }
+        self.note_web(pane_id, PersonInput::Address);
         self.send(Command::NavigateWeb {
             pane_id: pane_id.to_owned(),
             url: Some(address.to_owned()),
@@ -183,6 +191,7 @@ impl Workbench {
         action: WebNavigationAction,
         cx: &mut Context<Self>,
     ) {
+        self.note_web(pane_id, PersonInput::PaneControl);
         self.send(Command::NavigateWeb {
             pane_id: pane_id.to_owned(),
             url: None,
