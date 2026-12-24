@@ -1,4 +1,5 @@
 #if os(macOS)
+  import Foundation
   import SoyehtProtocol
   import Testing
 
@@ -60,9 +61,11 @@
     try await pane.settle()
     #expect(pane.engine.view?.pageRead != read)
     #expect(pane.caret == [20, 8])
+    // Return in a screenplay leaves an empty line too.
+    let added = kind == .screenplay ? 2 : 1
     let lines = pane.engine.text.components(separatedBy: "\n")
-    #expect(lines[11] == "xline 10")
-    #expect(lines[20] == "line 19y")
+    #expect(lines[11] == "xline \(11 - added)")
+    #expect(lines[20] == "line \(20 - added)y")
   }
 
   @MainActor @Test func goingToTheEndWithoutAConnectionIsTold() async throws {
@@ -99,11 +102,12 @@
     let client = try longPane().engine.client
     var formats = 0
     let answer = try #require(client.requestStub)
-    client.requestStub = { method, params in
-      if method == .writingFormat { formats += 1 }
-      return try await answer(method, params)
-    }
     let file = try #require(client.editorFiles["file-1"]?.file)
+    client.requestStub = { method, params in
+      guard method == .writingFormat else { return try await answer(method, params) }
+      formats += 1
+      return try .encoded(WritingFormatResult(file: file))
+    }
     client.writingDocuments["file-1"] = WritingDocumentView(document: document(file))
     func bold(to end: TextPosition) async -> String? {
       let range = TextRange(start: TextPosition(line: 0, column: 0), end: end)
@@ -116,11 +120,30 @@
     let refused = await bold(to: TextPosition(line: 1_999, column: 9))
     #expect(
       refused
-        == "Nothing was changed: only lines 1 to 2,000 of 3,000 are loaded, not the whole text.")
+        == "Nothing was changed: only lines 1 to 2,000 of 3,000 are loaded, not the whole text. "
+        + "Select fewer lines to format them.")
     #expect(formats == 0)
     // A selection that stops before the end of the page is one the person made.
     _ = await bold(to: TextPosition(line: 1_999, column: 0))
     #expect(formats == 1)
+  }
+
+  /// A document past its limits is a long one, so which lines are loaded is said as well.
+  @MainActor @Test func theLineUnderAPageSaysItsLinesAndThatTheLimitWasPassed() throws {
+    let view = try #require(try longPane(.screenplay).engine.view)
+    let open = document(view.file)
+    var writing = WritingDocumentView(
+      document: open,
+      structure: WritingStructureResult(
+        document: open, slides: [], scenes: [], elements: [], variants: [], beats: [],
+        wordCount: 2, truncated: false))
+    #expect(
+      WritingDisplayText.footnote(view.viewport, of: writing) == "Lines 1 to 2,000 of 3,000")
+    writing.isPastLimits = true
+    #expect(
+      WritingDisplayText.footnote(view.viewport, of: writing)
+        == "Lines 1 to 2,000 of 3,000. "
+        + WritingDisplayText.pastLimits(open.kind, isOpen: true))
   }
 
   @MainActor @Test func copyingAllOfThePageSaysWhichLinesItWas() throws {
