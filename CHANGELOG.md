@@ -42,6 +42,13 @@ Security.
 - Typing in a terminal from a paired iPhone, iPad or Android device shows each character sooner. The echo of a key
   used to wait until the device acknowledged the answer before it, tens of milliseconds on every key.
 
+- An iPhone or iPad whose access was revoked on the computer says so on the pane it has open too, with "Forget this
+  computer" under it. The pane used to say "Updating screen" until you left it. The iPhone, iPad and Android apps now use the
+  same words for it.
+
+- A device that holds too many connections to the computer is no longer treated as removed: it says so and keeps trying,
+  and does not have to be paired again. Both the computer and the device need this version.
+
 ### Removed
 
 - `soyeht device pair-start` is gone. A pairing is started and approved only in the Soyeht app.

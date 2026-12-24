@@ -9,7 +9,10 @@ use soyeht_protocol::{AttachmentRef, attachment::attachment_frames, limits};
 use soyeht_store::database::Store;
 use std::{fs, path::Path, thread, time::Duration, time::Instant};
 
+#[path = "support/disk_gate.rs"]
+mod disk_gate;
 mod support;
+use disk_gate::Gate;
 use support::*;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nimage-bytes";
@@ -301,4 +304,124 @@ fn a_queued_attachment_survives_restart_and_native_replay_keeps_it_in_the_transc
     assert_eq!(attachments[0]["kind"], "image");
     assert_eq!(attachments[0]["mimeType"], "image/png");
     assert_eq!(attachments[0]["bytes"], PNG.len().to_string());
+}
+
+fn inline_file(name: &str, bytes: &[u8]) -> Value {
+    json!({"kind":"text","name":name,"mimeType":"text/markdown","bytes":bytes.len().to_string(),
+        "data":STANDARD.encode(bytes)})
+}
+
+/// Every file under the staging folder, by its name.
+fn staged_files(rig: &Rig) -> Vec<String> {
+    let folders = fs::read_dir(rig.path.join("prompt-attachments"));
+    let mut names: Vec<_> = folders
+        .into_iter()
+        .flatten()
+        .flat_map(|folder| fs::read_dir(folder.unwrap().path()).unwrap())
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// One file that cannot be written refuses the message, and what was written of it goes. What an
+/// earlier message was sent with stays, though the refused one carries it too.
+#[test]
+fn a_message_with_a_file_that_cannot_be_written_is_refused_whole() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let ask = |client: &mut Client, text: &str, files: Value| {
+        let params = json!({"paneId":pane,"text":text,"attachments":files,"idempotencyKey":text});
+        client.request("pane.prompt", params)
+    };
+    let kept = inline_file("kept.md", b"kept");
+    ask(&mut client, "first", json!([kept]));
+    client.wait_state(&pane, "idle");
+    // Something else is where the last file goes.
+    let taken = rig
+        .path
+        .join("prompt-attachments")
+        .join(sha256(b"blocked"))
+        .join("blocked.md");
+    fs::create_dir_all(&taken).unwrap();
+
+    let new = inline_file("new.md", b"new");
+    let blocked = inline_file("blocked.md", b"blocked");
+    let refused = ask(&mut client, "second", json!([kept, new, blocked]));
+
+    assert!(refused["error"].is_object(), "{refused}");
+    wait_until("only the first message's file stays", || {
+        staged_files(&rig) == ["blocked.md", "kept.md"]
+    });
+    assert!(
+        !rig.path
+            .join("prompt-attachments")
+            .join(sha256(b"new"))
+            .exists()
+    );
+    let accepted = ask(&mut client, "third", json!([kept, new]));
+    assert_eq!(accepted["result"]["queued"], true, "{accepted}");
+    let said = wait_for_user_message(&mut client, &pane, "third");
+    assert!(said.iter().all(|message| message["text"] != "second"));
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The pane closes while the files are on their way: nobody will read them.
+#[test]
+fn the_files_of_a_message_go_when_its_pane_closes_before_it_is_queued() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let gate = Gate::close(&rig, "pane.prompt");
+    let prompt = client.send(
+        "pane.prompt",
+        json!({"paneId":pane,"text":"late","idempotencyKey":"late",
+            "attachments":[inline_file("late.md", b"late")]}),
+    );
+    gate.wait_for(1);
+    rig.client().call(
+        "pane.close",
+        json!({"paneId":pane,"idempotencyKey":"close"}),
+    );
+    drop(gate);
+
+    let refused = client.wait(prompt);
+    assert_eq!(refused["error"]["data"]["kind"], "not_found", "{refused}");
+    wait_until("the refused message's file goes", || {
+        fs::read_dir(rig.path.join("prompt-attachments"))
+            .unwrap()
+            .count()
+            == 0
+    });
+}
+
+/// The agent gets the message only once its file is on the disk, whether or not the client that sent
+/// it is still there.
+#[test]
+fn a_message_whose_client_went_away_is_sent_once_its_file_is_written() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let mut other = rig.client();
+    let gate = Gate::close(&rig, "pane.prompt");
+    client.send(
+        "pane.prompt",
+        json!({"paneId":pane,"text":"from the phone","idempotencyKey":"phone",
+            "attachments":[inline_file("phone.md", b"phone")]}),
+    );
+    gate.wait_for(1);
+    assert!(transcript_items(&mut other, &pane).is_empty());
+    let queue = other.call("pane.queue.list", json!({"paneId":pane}));
+    assert_eq!(queue["items"], json!([]));
+    assert_eq!(staged_files(&rig), Vec::<String>::new());
+    drop(client);
+    drop(gate);
+
+    wait_for_user_message(&mut other, &pane, "from the phone");
+    assert_eq!(staged_files(&rig), ["phone.md"]);
 }
