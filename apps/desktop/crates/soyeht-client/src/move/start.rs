@@ -5,7 +5,7 @@ use super::{
     carrier::{Call, Choice, End},
     outcome::{Arrival, Cause, Outcome, Pause, Report},
     seen::Seen,
-    steps::{Cancel, Next, Run, Step, Undo, cancel_request, cancelled, started_arrival},
+    steps::{Cancel, Next, Run, Step, Undo, cancel_request, cancelled, is_busy, started_arrival},
     wait::{Halt, Persist, is_lost},
 };
 use soyeht_protocol::{
@@ -136,6 +136,17 @@ impl Call<'_, '_> {
             Decision::Finish => self.take_up(move_id, choice),
             Decision::Cancel => self.cancel_move(move_id, choice),
             Decision::Force => self.force_release(move_id),
+            Decision::CancelAlone => self
+                .cancel_source(move_id, choice)
+                .unwrap_or_else(|paused| paused),
+            Decision::ForceAlone => self
+                .force_source(move_id)
+                .unwrap_or_else(|halt| match halt {
+                    Halt::Failed(error) if is_lost(&error) => {
+                        Outcome::Paused(Pause::CancellingHere)
+                    }
+                    halt => self.ended_by(End::Source, halt, Cause::Cancelled),
+                }),
         }
     }
 
@@ -200,6 +211,34 @@ impl Call<'_, '_> {
         }
     }
 
+    /// "Cancel the move" when the window has no computer to ask at the other end: only the source is
+    /// asked. It is released while it has not committed; one that has can only be released by force,
+    /// which the person chooses. A source that does not answer is asked for a request's time, and
+    /// then the cancel is not done here yet.
+    fn cancel_source(&self, move_id: &str, choice: &Choice) -> Result<Outcome, Outcome> {
+        let source = match self.status(End::Source, move_id, Persist::Bounded) {
+            Err(Halt::Failed(error)) if is_lost(&error) => {
+                return Err(Outcome::Paused(Pause::CancellingHere));
+            }
+            status => self.heard(End::Source, status, None)?,
+        };
+        match state_of(&source) {
+            Some(MoveState::Committed) => return Err(Outcome::Paused(Pause::Nowhere)),
+            Some(MoveState::Committing) => return Err(Outcome::Paused(Pause::Committing)),
+            Some(state) if !is_final(&state) => {}
+            _ => return Ok(cancelled()),
+        }
+        let run = Run::new(move_id.to_owned(), self.time.new_id(), choice);
+        let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
+        self.cancel(End::Source, &run, tries)
+            .map(|()| cancelled())
+            .map_err(|halt| match halt {
+                Halt::Failed(error) if is_lost(&error) => Outcome::Paused(Pause::CancellingHere),
+                Halt::Failed(error) if is_busy(&error) => Outcome::Paused(Pause::Committing),
+                halt => self.ended_by(End::Source, halt, Cause::Cancelled),
+            })
+    }
+
     fn finish_release(&self, run: &Run, undo: Undo, outcome: Outcome) -> Outcome {
         match self.release(run, undo, outcome) {
             Next::End(outcome) => outcome,
@@ -236,6 +275,13 @@ impl Call<'_, '_> {
         if !waited {
             return Outcome::Paused(Pause::TooSoon);
         }
+        self.force_source(move_id)
+            .unwrap_or_else(|halt| self.ended_by(End::Source, halt, Cause::Cancelled))
+    }
+
+    /// The force itself, which only the source is asked: its engine refuses it until its lease has
+    /// passed, and that is the whole guard when the window has no computer to ask at the other end.
+    fn force_source(&self, move_id: &str) -> Result<Outcome, Halt> {
         self.set_forcing(Some(move_id));
         let request = cancel_request(move_id, End::Source, Cancel::Force);
         let answer = self.ask::<MoveStateResult>(
@@ -247,7 +293,7 @@ impl Call<'_, '_> {
             self.set_forcing(None);
         }
         match answer {
-            Ok(_) => forced(),
+            Ok(_) => Ok(forced()),
             Err(Halt::Failed(error)) => match self.refusal_of(End::Source, &error) {
                 Some(Outcome::Refused(refused))
                     if refused
@@ -255,12 +301,12 @@ impl Call<'_, '_> {
                         .iter()
                         .any(|finding| finding.reason == MoveRefusal::LeaseRunning) =>
                 {
-                    Outcome::Paused(Pause::TooSoon)
+                    Ok(Outcome::Paused(Pause::TooSoon))
                 }
-                Some(outcome) => outcome,
-                None => self.ended_by(End::Source, Halt::Failed(error), Cause::Cancelled),
+                Some(outcome) => Ok(outcome),
+                None => Err(Halt::Failed(error)),
             },
-            Err(halt) => self.ended_by(End::Source, halt, Cause::Cancelled),
+            Err(halt) => Err(halt),
         }
     }
 
@@ -378,6 +424,22 @@ pub enum Decision {
     Cancel,
     /// Release the source by force, because the target cannot be asked.
     Force,
+    /// [`Self::Cancel`] when the window has no computer to ask at the other end: the source alone.
+    CancelAlone,
+    /// [`Self::Force`] when the window has no computer to ask: the target is not tried and the carrier
+    /// waits for nothing, so the source's lease is the only guard.
+    ForceAlone,
+}
+
+impl Decision {
+    /// The same choice for a move whose other end the window has no way to.
+    pub(super) fn alone(self) -> Self {
+        match self {
+            Self::Cancel => Self::CancelAlone,
+            Self::Force => Self::ForceAlone,
+            other => other,
+        }
+    }
 }
 
 fn state_of(info: &Option<MoveInfo>) -> Option<MoveState> {

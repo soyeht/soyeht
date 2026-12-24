@@ -294,6 +294,39 @@
         body: CGSize(width: AgentColumnBench.bodyWidth, height: body.height)))
   }
 
+  /// The record of a session that moved away shows its card whole, with the button that brings the
+  /// session back, from the floor up and also under it: the avatar, the task row and then the
+  /// conversation give way (`AgentPaneFit`). The card's stand-in is as tall as the Mac draws it with a
+  /// note of two lines, and it is filled with the ink so it is found in the rendering.
+  @MainActor @Test func theCardOfARecordIsWholeAtEveryBodyHeight() throws {
+    let card = CGSize(width: 200, height: 130)
+    let client = PaneInteriorFixture.client()
+    client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
+    var pane = try #require(client.pane(PaneInteriorFixture.paneId))
+    pane.move = PaneMove(
+      moveId: "m", state: .committed, peer: MovePeer(engineId: "e2", name: "Linux box"))
+    client.acceptPane(pane)
+    let session = AgentColumnBench.session()
+    let style = AgentConversationStyle.pane(SoyehtThemeColorSet(palette: AgentColumnBench.palette))
+    let ink = AgentColumnBench.inkColor
+    let column = AgentPaneColumn(
+      client: client, pane: pane, isVisible: true, style: style, avatar: session,
+      openAvatarSettings: {},
+      conversationMinimumWidth: CGFloat(AgentColumnBench.bodyWidth),
+      task: { Color.clear.frame(height: PaneLayoutContentMetrics.agentTaskHeight) },
+      banner: {
+        Color(red: Double(ink.0) / 255, green: Double(ink.1) / 255, blue: Double(ink.2) / 255)
+          .frame(width: card.width, height: card.height)
+      },
+      stage: { AvatarPaneStage(session: $0, style: style, background: .clear, docked: true) },
+      harnessControl: { Text("Codex") })
+    for height in [150, 200, AgentColumnBench.floorBodyHeight, 400, 700] {
+      let body = CGSize(width: AgentColumnBench.bodyWidth, height: height)
+      let found = PaneContentMeasure.blocks(of: column, size: body, color: ink, minimum: card)
+      #expect(found.map(\.size) == [card], "a body of \(height): \(found)")
+    }
+  }
+
   /// Where the layout puts the avatar's square (red), its line and buttons (green) and the
   /// conversation (blue), read from a rendering of the real layout.
   @MainActor @Suite struct AvatarDockLayoutTests {
@@ -463,6 +496,15 @@
       let onlyTheConversation = fit(rows(), 120)
       #expect(onlyTheConversation[.banner] == nil)
       #expect(onlyTheConversation[.conversation] == 120)
+    }
+
+    @Test func theBannerOfARecordStaysAndTheConversationGivesUpItsHeight() {
+      let height = 40 + spacing + 30
+      #expect(fit(rows(), height)[.banner] == nil)
+      let record = AgentPaneFit.heights(
+        rows: rows(), available: height, spacing: spacing, isRecord: true)
+      #expect(record[.banner] == 40 && record[.conversation] == 30)
+      #expect(record[.stage] == nil && record[.task] == nil)
     }
 
     @Test func theConversationNeverGetsLessThanItsMinimum() {

@@ -589,7 +589,7 @@ Source: `preparing` → `prepared` → `committing` → `committed`, or `release
 |---|---|---|
 | `preparing` | fenced, packing | `prepared`, or `released` on a failure (a size over the limits found while packing is one: reason `too_large`) |
 | `prepared` | the artifacts are ready and are being read; the agent is stopped | `move.commit` → `committing`; `move.cancel` → `released` |
-| `committing` | the folder is being read again, off the Core lock; `move.cancel` is refused with `pane_busy`, and a second `move.commit` answers `committing` | `committed`, or back to `prepared` with `changed_since_prepare` or `commit_failed` (the read failed or never ran); always by the engine itself (below) |
+| `committing` | the folder is being read again, off the Core lock; `move.cancel` is refused with `pane_busy`, and the carrier waits and asks again; a second `move.commit` answers `committing` | `committed`, or back to `prepared` with `changed_since_prepare` or `commit_failed` (the read failed or never ran); always by the engine itself (below) |
 | `committed` | the point of no return for the source: the pane is the record, and `commitSeq` and the time of the commit are in its row. The old copy is intact | `move.cancel` after the target answered `cancelled` → `released` (Bring it back); `move.cancel` with `force` → `released` (forced) |
 | `released` | the fence is lifted; the agent resumes as after a restart (contract 04, section 6), also when it had no process at the fence. A start that fails is tried again as any start is, and one that is given up says so on the pane and in the attention list | final |
 
@@ -612,6 +612,10 @@ background worker ever runs it (every one is held by work that does not return) 
 under the folder stops answering where no deadline reaches, counts as running: the row stays
 `committing`, `move.cancel` is refused with `pane_busy`, and the next start of the engine gives it
 back.
+
+While the read runs, "Cancel the move" changes nothing on the source, however often it is pressed.
+When the other computer has cancelled its part and the source still answers `pane_busy` after the
+carrier's wait, it ends at the pause `movePausedCommitting`; section 8.3 has the other ends.
 
 Target: `receiving` → `received` → `arrived` → `started`, or `cancelled`.
 
@@ -658,7 +662,23 @@ answer changes by itself. While it waits the sheet says which end it waits for: 
 the source is still busy after that, the pause says this computer is still finishing the move
 (`movePausedCommitting`), the target is already cancelled, and "Cancel the move" asks the source
 again; a target still busy after the wait leaves the pause that says the cancel is not done there
-yet (`movePausedCancelling`). A source that does not answer the cancel after the target was cancelled leaves the pause that says this computer did not answer.
+yet (`movePausedCancelling`).
+
+**A cancel the source does not take** leaves the source holding the move, so it never ends as a failure
+with "Try again", which would begin another move of the same session:
+
+- When the person cancels, the source is asked where the move is for `requestTimeoutMs` at most,
+  counted from the first ask, and not until it answers. After that, or when the person gives up the
+  wait, the pause says that this computer did not answer (`movePausedCancellingHere`) and "Cancel the
+  move" asks it again. "Finish" waits for the source until the person gives up.
+- A source that answers and then does not answer its own `move.cancel` (after `partRetries` tries)
+  leaves the same pause.
+- One that answers its own cancel with `pane_busy`, because the commit began after it was read, leaves
+  the pause that says it is still finishing the move (`movePausedCommitting`).
+
+The Mac does this for every cancel. The Windows and Linux app does it only when there is no computer to
+ask (below). With one, it still waits for the source's status until the person gives up, and a source
+that did not commit and does not take its own cancel ends the move there as a failure.
 
 The source cannot check `targetCancelled`, because it does not know the target; it records it with
 the client in the move's events. It is a rule for the carrier and a record for the review, not a
@@ -670,6 +690,29 @@ cannot be asked. It is the one cancel the source judges by itself: the engine re
 `committed`, whatever the carrier's clock says, and when it accepts it records the release as forced
 (`reason: forced` in `move.updated`, with the client). `force` makes `targetCancelled` unnecessary and
 is refused on any state but `committed`.
+
+**With no computer to ask.** The other computer of a move may not be a machine of the window at all: it
+was removed, its engine was replaced, or another client made the move. The source then ends the move
+without it:
+
+- **Before the commit** "Cancel the move" is `move.cancel` on the source alone, with no try at the other
+  end. The offer on a `committing` source is no promise that a cancel is sent: the button reads
+  `move.status` first, and sends nothing while the source is still `committing` (the pause is
+  `movePausedCommitting`), cancels when it is back at `prepared`, and cancels nothing when it is
+  `committed` (the person is offered the release).
+- **After the commit** "Release it here anyway" is the forced release above, and the client asks first
+  (section 10.5). The carrier's own wait, `forceReleaseAfterMs`, applies only when there is a computer
+  to try: here it would guard nothing, so it is skipped, and the source's lease is the only guard.
+- **When the source refuses the release because its lease runs**, the person reads when it can be done:
+  `moveReleaseIn`, with the time left in whole minutes, rounded up. The client counts it from the
+  source's `at` of the commit (`Pane.move`) and `moveLeaseSec`; when there is no `at`, or its clock and
+  the source's disagree so that the result is outside the lease, it says the whole lease.
+- **When the source does not answer**, the pause is `movePausedCancellingHere`, and "Cancel the move"
+  asks it again. The `move.status` before the cancel is asked again for `requestTimeoutMs`, counted
+  from the first try, and then nothing more is sent.
+
+What the other computer still holds ends with its own cleanup. Nobody tells it, and the source never
+learns whether it started the session.
 
 ### 8.4 Limits
 
@@ -892,9 +935,11 @@ the usage detail's span: "5m", "1h 30m"), `moveUnfinished`, `moveFinish`, `moveC
 `moveRefusal<Reason>`, and the ones section 9.6 adds: `moveWarning<Kind>`, `moveCancelMove`,
 `moveDifferentOrigin`, `moveSameProject`, `movePushing`, `movePushBusy`, the pauses
 `movePausedCommitting` and `movePausedCancellingHere`, and the waits `moveWaitingSource` and
-`moveWaitingTarget`), and `x-clientPolicy.move` holds the rules both carriers share:
+`moveWaitingTarget`; and those of a move that waits with an end missing: `movePausedSourceAway`,
+`movePausedComputerGone`, `moveNotInWindow`, `moveReleaseQuestion`, `moveReleaseKeep` and
+`moveReleaseIn`), and `x-clientPolicy.move` holds the rules both carriers share:
 `partsInFlight` (2), `partRetries` (3), `progressMs` (250), `forceReleaseAfterMs` (120000: the
-wait before the person may force a release) and `commitWaitMs` (30000: how long a cancel waits for a
+wait before the person may force a release, when there is a computer to try) and `commitWaitMs` (30000: how long a cancel waits for a
 source that is still `committing`), with the state of the carrier's steps in
 `contracts/vectors/move.json`. The texts with `{machine}`, `{harness}`, `{size}` and `{limit}` are
 filled by one shared function, tested by the vector, so the Mac, the Windows and Linux app and the
@@ -914,7 +959,8 @@ names (with case), the words of each refusal, the banner of section 10.5 on each
 that name a computer and, with the carriers (M7), the order of the carrier's steps and what it does
 at each failure of section 8.3. That last part is the `carrier` section of the vector: a
 scenario and cases that run on two scripted engines (what the person did, every call the carrier sent, in order, how
-each part went, and how the move ended; the scripted engines keep the answer of each `idempotencyKey` as contract 08 R09 says, so a key reused for another request fails the case), which the Rust carrier passes (M7) and the Swift carrier passes (M9). The engine
+each part went, and how the move ended; the scripted engines keep the answer of each `idempotencyKey` as contract 08 R09 says, so a key reused for another request fails the case), which the Rust carrier passes (M7) and the Swift carrier passes (M9). The `alone` section is the move
+whose other computer is not in the window (section 10.5). The engine
 passes the secret names (the repository keys are passed from M3), and `contracts/test_move_rules.py` holds the words equal
 to the texts and the names of the cases equal to the schema's.
 
@@ -1036,12 +1082,12 @@ and can finish it from the engines' states alone.
 - **A computer changes its engine or is removed.** When the person confirms another engine on a
   machine (contract 22, section 3) or removes the machine, a sheet that lists it and has begun nothing
   closes, and a move to that machine is cancelled: carried on, it would go to an engine it was not
-  begun with. If the cancel pauses, "Finish" is not offered, and the sheet cannot be closed, because
-  neither the record nor the banner has a computer to ask any more: the person cancels again or
-  releases by force. A move between two other machines goes on with all its choices. In both cases
-  "Try again" opens the sheet afresh, over the engines as they are, or closes it when no other machine
-  is left. A move that starts on the machine ends with its old engine when that changed. The machine a
-  move starts from has a rule of its own, which is the next point.
+  begun with. If the cancel pauses, "Finish" is not offered: the person ends the move by cancelling
+  again or releasing by force, neither of which needs that computer (section 8.3, "With no computer to
+  ask"), or closes the sheet. A move between two other machines goes on with all its choices. In both
+  cases "Try again" opens the sheet afresh, over the engines as they are, or closes it when no other
+  machine is left. A move that starts on the machine ends with its old engine when that changed. The
+  machine a move starts from has a rule of its own, which is the next point.
 - **The machine a move starts from.** Its engine holds the session and is the one that finishes or
   cancels, and nobody could ask it from here once the machine is forgotten. So on the Mac, and in
   the Windows and Linux window, while a move that starts on it is open, and this window could finish
@@ -1058,10 +1104,26 @@ and can finish it from the engines' states alone.
   reached by `ssh`, which have nothing to revoke. The cases are
   `contracts/vectors/machine-remove.json`, which both clients pass. An open move is one the machine's
   engine last told of; the Windows and Linux window adds the one it carries itself, which that engine
-  may not have told of yet. Its question is the second press of the same button, and it answers what
-  the first one showed: when the machine comes back or goes away in between, the press asks, or
-  refuses, afresh. The second click of a double click, by the system's own interval, never removes a
-  machine, with an open move or without.
+  may not have told of yet. Either client can cancel every open move that starts on the machine (section
+  8.3, "With no computer to ask"), so every one counts, wherever its other end is. The question of the
+  Windows and Linux window is the second press of the same button, and it answers what the first one
+  showed: when the machine comes back or goes away in between, the press asks, or refuses, afresh. The
+  second click of a double click, by the system's own interval, never removes a machine, with an open
+  move or without.
+- **The sheet of a paused move can always be closed**, whichever computer does not answer or has left
+  the window, with its close button or with Escape. Escape does what the button does on every page of
+  the sheet: on the Windows and Linux app a running move goes on behind its chip, and on the Mac, where
+  that button is dimmed while a move runs, it does nothing then. No other key reaches a pane under the
+  sheet, and no shortcut or menu item (paste, close the pane, split it) acts on one. On the Mac Return
+  closes a paused sheet too: it is the key of its Close button.
+  Closing a paused one cancels nothing on either end: the source's engine keeps the move (section
+  8.2), and what the target holds waits for the person's answer or ends with the target's own cleanup
+  (section 8.3). The banner or the record of section 10.5 shows the move after that and offers to end
+  it. The sheet says what stays open and where in two cases:
+  - the source does not answer: `movePausedSourceAway`. When it answers, the client finds the move again
+    (section 10.5);
+  - the other computer is not a machine of the window, because it was removed or its engine was replaced:
+    `movePausedComputerGone`.
 - **Which computers the Mac gives a move.** `MachineRegistry.moveRoute` (`apps/shared`) is the one
   source of "Move to…", of the banner of section 10.5 and its Finish, of "Bring it back" and of the
   name of the computer in view. The machine in view, whose pane it is, is the source, and every
@@ -1085,8 +1147,9 @@ and can finish it from the engines' states alone.
     from" above), so the rule holds after the sheet was closed, and after the app started again once
     the machine has answered.
   - A machine that is removed, or whose changed engine the person confirms, takes its handle with
-    it: a move that is open on the old one is not carried to the new engine, and its sheet says that
-    the computer does not answer.
+    it: a move that is open on the old one is not carried to the new engine. Its sheet says that the
+    computer does not answer while the move runs, and once it is paused that this window no longer
+    reaches it (`movePausedComputerGone`), with what the source can do alone (section 10.5).
   - "Open there" is still dimmed on the Mac, with `moveOpenThereNotYet`: the person chooses the
     machine in the list of machines.
 - **The sheet.** A list of the person's other machines, each with its state (ready, or the refusal of
@@ -1113,11 +1176,14 @@ and can finish it from the engines' states alone.
   answers `pane_busy`, which says `movePushBusy`. The button is not offered a second time in the
   same sheet: a second push would not make the move smaller. The Windows and Linux app and the Mac
   offer both.
-- **Progress.** The sheet becomes the progress, and the pane's header carries a chip with the phase
-  so the person can close the sheet: "Stopping the agent", "Packing the work", "Sending 12 of 40
+- **Progress.** The sheet becomes the progress: "Stopping the agent", "Packing the work", "Sending 12 of 40
   MB", "Setting it up on {machine}", "Starting the agent". A failure says what happened, then
   "Nothing was lost: the session is still here" (`moveNothingLost`) when the source is `released`, or
-  "Try again" and "Cancel the move" when it is `prepared`.
+  "Try again" and "Cancel the move" when it is `prepared`. On the Windows and Linux app the sheet of a
+  running move can be closed too: the pane's header carries a chip with the phase, which opens it
+  again. The Mac has no chip: the sheet of a running move stays until the move ends or the person
+  cancels, and the way back to a closed paused sheet is the banner or the record of the pane (section
+  10.5).
 - **The result.** The source pane turns into the record with **Open there** and **Bring it back**.
   The arrival, on the target, opens with the transcript up to the move, a marker "Moved here from
   {machine}, {time}", and a line that says `native` or `package`, what was left behind, any warning
@@ -1133,7 +1199,7 @@ and can finish it from the engines' states alone.
   the machine is not in this window. "Bring it back" works when the computer the session went to is a
   machine of the window: it opens the sheet on the record and cancels the move (section 8.3), and a
   pause over it can be closed, because the record is where the person finds the move again. When that
-  computer is not in the window it is dimmed with the same reason.
+  computer is not in the window the record offers the release in its place (section 10.5).
 
 ### 10.3 The phone
 
@@ -1171,13 +1237,41 @@ and the client shows the pause that says so: a move the source holds only `prepa
 (or that the client has not yet read) waits at its copy, a `committing` or `committed` one waits at
 the target that does not answer, and a move the source has `released`, or does not know, is cancelled.
 
-A paused sheet may be closed only when the person can find the move again outside it. The banner
-finds a move the source holds `preparing` or `prepared` whose other end the client reaches: it
-reopens the sheet on that move's page with Finish and Cancel the move. A move the source committed
-(the session runs nowhere, and a committed source is the record) is found on the pane that became
-its record, whose card has "Bring it back"; a client that does not offer that button yet keeps the
-paused sheet of a committed move open until the person answers. A client that cannot reach the
-other end of an unfinished move says it without the buttons.
+The sheet of a paused move always closes (section 10.2), so the pane is where the person finds the
+move again. The banner tells a move the source holds `preparing`, `prepared` or `committing`, and
+reopens the sheet on that move's page. A move the source committed (the session runs nowhere, and a
+committed source is the record) is found on the pane that became its record. Both stay on the pane
+while the source does not answer, from the last thing it told, and on the Mac they say so
+(`moveUnreachable`, with the source's name). On the Mac the banner is drawn over the window for the
+selected pane, and the record is a card of the pane that a short pane never gives up (ADR 0190).
+
+**What the banner and the record offer** depends on whether the other computer is a machine of the
+window. One that is and does not answer still is, and the client asks it first. One that is not is
+nobody the client can ask, and the source ends the move alone (section 8.3, "With no computer to ask"),
+so nothing is offered while the source, which is the machine in view, does not answer.
+
+| The source holds the move | The other computer is a machine of the window | It is not |
+|---|---|---|
+| `preparing`, `prepared` | Finish, Cancel the move | Cancel the move |
+| `committing` | Finish, Cancel the move | Cancel the move, which reads the source again and sends nothing while it is `committing` |
+| `committed` (the record) | Bring it back; the release by force is offered on the sheet, after that computer was asked | Release it here anyway |
+
+The banner on the target's side only says that the move did not finish. A record that offers the
+release says why in one line, `moveNotInWindow`, because the move may be an old one and the button would
+be a surprise. The first press sends nothing. It asks `moveReleaseQuestion`, which says what may be true
+and promises nothing, since the window cannot know whether the other computer started the session. The
+answers are `moveReleaseKeep` ("Keep it as it is") and `moveForce`. The first is the one Return and
+Escape give; the release cannot be undone, so it takes a press on its own button. No key goes past the
+question to a pane under it: with the keyboard still in a composer, Return would send its message. The
+same question comes before every such release, also from a paused sheet and also after the lease
+refused one.
+
+The rules of this part are the `alone` section of `contracts/vectors/move.json`: what each state
+offers, the question, the time left, what a paused sheet offers and the carrier's calls. The Windows and
+Linux app and the Mac pass it.
+
+On the Windows and Linux app, while the sheet of a running move is hidden the pane's chip shows it
+again, also when the source fell silent before it told a phase.
 
 Known gap (slice M4 closes it): until `move.status` carries the manifest, a client that did not
 receive the source's `move.updated` event `prepared` (it connected after it, and the event cursor

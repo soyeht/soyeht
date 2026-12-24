@@ -69,8 +69,15 @@ private let view = UUID()
   #expect(!shown.offersMove, "another place than the agents")
   shown.report(PaneWindowFacts(destination: .agents), by: view)
   // The window is rebuilt for another machine: the view that goes takes back only its own.
-  shown.reportMove(.enabled, by: UUID())
-  shown.reportMove(nil, by: view)
+  let next = UUID()
+  shown.reportMove(.disabled("Of the view that goes."), by: view)
+  shown.reportMove(nil, by: next)
+  #expect(shown.moveReason == nil, "the new view shows no pane yet")
+  shown.reportMove(.disabled("Of the new one."), by: next)
+  shown.reportMove(.enabled, by: view)
+  #expect(!shown.offersMove && shown.moveReason == "Of the new one.")
+  shown.reportMove(.enabled, by: next)
+  shown.moveReportEnded(by: view)
   #expect(shown.offersMove)
 }
 

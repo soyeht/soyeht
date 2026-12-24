@@ -40,18 +40,21 @@ enum AgentPaneFit {
   /// The height of each row that is shown. A row that is given up is not in the result.
   ///
   /// `available` is the body's height and `spacing` the gap between shown rows. The conversation
-  /// takes what the other rows leave.
+  /// takes what the other rows leave. In the record of a session that moved away (`isRecord`) the
+  /// banner is never given up: it is the way to bring the session back, and the conversation, which
+  /// has no composer there, gives up its height instead.
   static func heights(
-    rows: [AgentPaneRow], available: CGFloat, spacing: CGFloat
+    rows: [AgentPaneRow], available: CGFloat, spacing: CGFloat, isRecord: Bool = false
   ) -> [AgentPaneSlot: CGFloat] {
     var kept = rows.filter { $0.slot == .conversation || $0.ideal > 0 }
-    for slot in giveUpOrder where needed(kept, spacing: spacing) > available {
+    let order = isRecord ? giveUpOrder.filter { $0 != .banner } : giveUpOrder
+    for slot in order where needed(kept, spacing: spacing) > available {
       kept.removeAll { $0.slot == slot }
     }
     var heights: [AgentPaneSlot: CGFloat] = [:]
     for row in kept where row.slot != .conversation { heights[row.slot] = row.ideal }
     let others = heights.values.reduce(0, +) + spacing * CGFloat(max(0, kept.count - 1))
-    let conversation = kept.first { $0.slot == .conversation }?.minimum ?? 0
+    let conversation = isRecord ? 0 : kept.first { $0.slot == .conversation }?.minimum ?? 0
     heights[.conversation] = max(conversation, available - others)
     return heights
   }
@@ -67,6 +70,8 @@ struct AgentPaneLayout: Layout {
   let hasAvatar: Bool
   /// The width the conversation needs to show its composer: the floor of the agent pane.
   let conversationMinimumWidth: CGFloat
+  /// The pane is the record of a session that moved away: its banner stays (`AgentPaneFit`).
+  var isRecord = false
 
   private func view(_ slot: AgentPaneSlot, in subviews: Subviews) -> LayoutSubview? {
     subviews.first { $0[AgentPaneSlotKey.self] == slot }
@@ -135,7 +140,7 @@ struct AgentPaneLayout: Layout {
   func placeSubviews(
     in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
   ) {
-    let placer = Placer(subviews)
+    let placer = Placer(subviews, isRecord: isRecord)
     defer { placer.giveUpTheRest() }
     guard hasAvatar else {
       placer.column(rows(subviews, width: bounds.width), in: bounds)
@@ -196,9 +201,13 @@ struct AgentPaneLayout: Layout {
 /// that is given up is offered no room at all, so its slot shows nothing.
 private final class Placer {
   private let subviews: AgentPaneLayout.Subviews
+  private let isRecord: Bool
   private var placed: Set<AgentPaneSlot> = []
 
-  init(_ subviews: AgentPaneLayout.Subviews) { self.subviews = subviews }
+  init(_ subviews: AgentPaneLayout.Subviews, isRecord: Bool) {
+    self.subviews = subviews
+    self.isRecord = isRecord
+  }
 
   func put(_ slot: AgentPaneSlot, at origin: CGPoint, size: CGSize) {
     guard !placed.contains(slot),
@@ -233,7 +242,8 @@ private final class Placer {
   /// when the pane has one in its rows, is placed by `band`.
   func column(_ rows: [AgentPaneRow], in bounds: CGRect, band: ((CGRect) -> Void)? = nil) {
     let spacing = PaneLayoutContentMetrics.agentBodySpacing
-    let heights = AgentPaneFit.heights(rows: rows, available: bounds.height, spacing: spacing)
+    let heights = AgentPaneFit.heights(
+      rows: rows, available: bounds.height, spacing: spacing, isRecord: isRecord)
     var y = bounds.minY
     for slot in [AgentPaneSlot.task, .banner, .stage, .conversation] {
       guard let height = heights[slot] else { continue }
