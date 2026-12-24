@@ -195,7 +195,9 @@ mod tests {
         let wanted = vec![None, Some("stuck".to_owned()), Some("behind it".to_owned())];
         let read = move |path: &str| {
             if path == "stuck" {
-                stuck.lock().unwrap().recv().ok();
+                // Bounded, so that a read somebody waits for fails this test and does not hang it.
+                let limit = Duration::from_secs(10);
+                stuck.lock().unwrap().recv_timeout(limit).ok();
             }
             Some(path.as_bytes().to_vec())
         };
