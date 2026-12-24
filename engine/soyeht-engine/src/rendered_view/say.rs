@@ -32,7 +32,7 @@ use soyeht_protocol::{
     method, rendered_input,
 };
 use soyeht_transcript::ShownPrompt;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How many times the screen is looked at for the empty prompt after an interrupt.
 const REST_LOOKS: u8 = 8;
@@ -261,21 +261,25 @@ impl Sight {
 }
 
 /// Replays the screen `sight` copied, off the Core lock, asks it for the prompt at rest and gives
-/// what was seen to `then`.
+/// what was seen to `then`, with how long that took.
 pub(super) fn look_for_rest(
     core: &mut Core,
     job: String,
     sight: Sight,
-    then: impl FnOnce(&mut Core, Seen) + Send + 'static,
+    then: impl FnOnce(&mut Core, Seen, Duration) + Send + 'static,
 ) {
     let spawned = core.spawn_prompt_background(
         job,
-        move || Ok(sight.read(ShownPrompt::rests)),
+        move || {
+            let started = Instant::now();
+            Ok((sight.read(ShownPrompt::rests), started.elapsed()))
+        },
         move |core, seen| {
-            then(core, seen?);
+            let (seen, took) = seen?;
+            then(core, seen, took);
             Ok(())
         },
-        |seen| matches!(seen, Ok(Seen::Shown)),
+        |seen| matches!(seen, Ok((Seen::Shown, _))),
     );
     // ignored: a look that could not be run is reported by `Background`, once per streak.
     let _ = spawned;
@@ -324,7 +328,7 @@ pub(super) fn offer(core: &mut Core) {
             core,
             format!("view.rest:{pane_id}"),
             sight,
-            move |core, seen| {
+            move |core, seen, _| {
                 if seen == Seen::Shown {
                     rested(core, &pane, at, changes);
                 }

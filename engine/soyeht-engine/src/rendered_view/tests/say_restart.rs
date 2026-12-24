@@ -173,15 +173,6 @@ fn a_screen_is_read_only_after_a_read_on_a_watched_link_with_nothing_on_its_way(
     let (mut rig, _, _) = started();
     restart(&mut rig);
     tick(&mut rig);
-    eprintln!(
-        "DBG marked={} idle={} link={} fail={:?}",
-        rig.core.pane_marked(&rig.pane),
-        rig.core.drain_idle(&rig.pane),
-        rig.core.ptyd.is_some(),
-        rig.core
-            .background
-            .last_failure(&format!("pane.drain:{}", rig.pane))
-    );
     assert!(rig.core.screen_is_read(&rig.pane));
     notice(&mut rig, 0);
     assert!(!rig.core.screen_is_read(&rig.pane), "announced, not read");
@@ -263,6 +254,55 @@ fn a_key_typed_or_a_hook_heard_while_the_screen_is_looked_at_takes_the_look_back
     comes_back(&mut rig, &job);
     quiet(&mut rig);
     assert_eq!(gates(&mut rig), (false, false), "it wrote since");
+}
+
+/// Ticks for `milliseconds`, a quarter of a second at a time: when the screen was looked at, in
+/// milliseconds after the first tick.
+fn looks_at(rig: &mut Rig, milliseconds: i64) -> Vec<i64> {
+    let mut times = Vec::new();
+    tick(rig);
+    for step in 1..=milliseconds / 250 {
+        let before = rig.looks.looks.load(Ordering::Relaxed);
+        rig.advance(250);
+        tick(rig);
+        if rig.looks.looks.load(Ordering::Relaxed) != before {
+            times.push(step * 250);
+        }
+    }
+    times
+}
+
+#[test]
+fn a_screen_too_slow_to_replay_is_looked_at_less_often_and_then_left() {
+    let (mut rig, _, _) = started();
+    restart(&mut rig);
+    rig.read(None).unwrap();
+    // No time: every replay of more than one slice gives up.
+    *rig.looks.limit.lock().unwrap() = Some(Duration::ZERO);
+    assert_eq!(looks_at(&mut rig, 20_000), [750, 2_250, 5_250]);
+    assert_eq!(gates(&mut rig), (false, false));
+    // New output is another screen, looked at once the pane rested from the last.
+    *rig.looks.limit.lock().unwrap() = None;
+    show_screen(&mut rig, AT_PROMPT);
+    assert_eq!(looks_at(&mut rig, 20_000), [750]);
+    assert_eq!(gates(&mut rig), (true, true));
+}
+
+#[test]
+fn a_screen_too_large_is_looked_at_once_until_it_changes_size() {
+    let (mut rig, _, _) = started();
+    let size = |rig: &mut Rig, rows: u32, cols: u32| {
+        let pane = &mut rig.core.panes.get_mut(&rig.pane).unwrap().stored.pane;
+        (pane.rows, pane.cols) = (rows, cols);
+    };
+    size(&mut rig, 300, 400);
+    restart(&mut rig);
+    rig.read(None).unwrap();
+    assert_eq!(looks_at(&mut rig, 20_000), [750]);
+    assert_eq!(gates(&mut rig), (false, false));
+    size(&mut rig, 40, 120);
+    assert_eq!(looks_at(&mut rig, 5_000), [750]);
+    assert_eq!(gates(&mut rig), (true, true));
 }
 
 #[test]

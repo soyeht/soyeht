@@ -428,11 +428,16 @@ input too. A change of `idle` is announced by `pane.view.changed`.
   nothing says the screen is current, so there is no such look at all. A screen that says anything
   else (a dialog, a menu, a turn, a draft, a message left in the line) is looked at again after
   the pane next writes or a key is typed; meanwhile every message is `terminal_only`. A look that
-  ran out of time, or that ended while output was not read yet or after something was told, is
-  taken again. A key typed while a look is under way takes the look back. The looks end at the
-  first rest seen, at the first hook that says the harness is past its start (a turn's hook, a
-  question, a start with its prompt up; not a `pane.view.bind` of another source), or when the
-  process ends: nothing else bounds them. The end of a turn may come while a dialog is still up
+  ended while output was not read yet or after something was told is taken again. The looks have
+  the bounds of those for a question: between two the pane rests three times as long as the last
+  took; one that ran out of time is taken again after a wait that doubles, and after three in a
+  row the same screen is not looked at again; a screen of more than 100,000 cells is not looked at
+  until the pane writes or changes size. The log says either once (`engine.view_start_unread`),
+  and such a harness is known again at its next hook. A key typed while a look is under way takes
+  the look back. The looks end at the first rest seen, at the first hook that says the harness is
+  past its start (a turn's hook, a question, a start with its prompt up; not a `pane.view.bind` of
+  another source), or when the process ends: nothing else ends them. The end of a turn may come
+  while a dialog is still up
   (its question was asked before the restart and is forgotten), which the look of a message
   refuses. A pane made after the engine started is told of by its hooks only. The screen is the
   newest output the pane recorded, taken back into memory at the start: of a pane that records
