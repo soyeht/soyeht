@@ -212,8 +212,17 @@ fn a_pane_that_closed_has_its_output_written_until_its_time_is_over() {
     advance(&mut rig.core).unwrap();
     assert_eq!(writes(&mut rig.core).owed.len(), 1);
 
+    // It is let go of though another pane's turn found it with nothing left to write.
     rig.disk.set(|state| state.holds = false);
-    rig.run_until(all_written);
+    let limit = Instant::now() + Duration::from_secs(30);
+    while !all_written(&mut rig.core) {
+        assert!(Instant::now() < limit, "the write never ended");
+        rig.core.apply_background();
+        start_next(&mut rig.core);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(writes(&mut rig.core).closed.len(), 1);
+    advance(&mut rig.core).unwrap();
     assert!(writes(&mut rig.core).closed.is_empty());
     assert_written(&rig.root, "a-pane", 2);
     assert_written(&rig.root, "b-pane", 0);

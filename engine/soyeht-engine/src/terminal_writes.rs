@@ -105,10 +105,9 @@ fn start(core: &mut Core, id: &str) {
         },
         move |core, written| finish(core, &applying, &written?),
     );
-    // The next tick tries again; the output waits in memory.
-    if let Err(error) = started {
-        log::failure("engine.terminal_write_not_started", &error);
-    }
+    // The output waits in memory, and the write is made again. The failure is logged where the job
+    // was settled, once per kind.
+    drop(started);
 }
 
 /// Takes in a write that ended, and has what it wrote flushed and acknowledged.
@@ -116,6 +115,14 @@ fn finish(core: &mut Core, id: &str, append: &Append) -> Result<()> {
     if let Some(recorder) = recorder(core, id) {
         recorder.finish_write(append)?;
     }
+    // The write is done whatever comes of this: it is not one to make again.
+    let asked = acknowledge(core, id);
+    core.background.report("pane.acknowledge", &asked);
+    Ok(())
+}
+
+/// Has what is written for the pane `id` flushed and acknowledged, when it has a process to tell.
+pub(crate) fn acknowledge(core: &mut Core, id: &str) -> Result<()> {
     if core.ptyd.is_some()
         && let Some(instance_id) = core
             .panes
@@ -137,7 +144,7 @@ pub(crate) fn finish_closed(core: &mut Core, id: &str, left: Recorder) {
 
 /// The tick's part: the next write, and the end of the wait for a pane that closed.
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
-    if writes(core).owed.is_empty() {
+    if writes(core).owed.is_empty() && writes(core).closed.is_empty() {
         return Ok(());
     }
     start_next(core);
@@ -182,10 +189,9 @@ pub(crate) async fn finish_before_exit(core: &Shared) {
                 return;
             }
         };
-        if tokio::time::timeout_at(ends, ended.notified())
-            .await
-            .is_err()
-        {
+        // A signal that was raised before is there at once, whatever the time is.
+        let raised = tokio::time::timeout_at(ends, ended.notified()).await;
+        if raised.is_err() || tokio::time::Instant::now() >= ends {
             report_unwritten("stopping", left);
             return;
         }

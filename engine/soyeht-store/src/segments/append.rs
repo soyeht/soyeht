@@ -11,8 +11,8 @@ use super::{
 use soyeht_platform::{fs::OpenOptionsPrivateExt, hold_cost};
 use soyeht_protocol::limits;
 use std::{
-    fs::{self, OpenOptions},
-    io::{ErrorKind, Seek, SeekFrom, Write},
+    fs::{self, File, OpenOptions},
+    io::{self, ErrorKind, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
@@ -21,6 +21,10 @@ pub struct Append {
     directory: PathBuf,
     /// Segments retention let go of, whose files go before the new records are written.
     expired: Vec<u64>,
+    /// Segments past the first one written, newest first, whose files a write that failed may have
+    /// left. They go before a byte changes: a file is there only while the one before it is
+    /// whole, so whoever opens the log finds a torn record in the newest file or nowhere.
+    leftovers: Vec<u64>,
     pub(super) parts: Vec<Part>,
 }
 
@@ -75,9 +79,15 @@ impl Log {
             open = Some((number, part.end));
         }
         self.expire(&parts);
+        let first = parts.first().map_or(self.attempted, |part| part.number);
+        let leftovers = (first + 1..=self.attempted).rev().collect();
+        self.attempted = parts
+            .last()
+            .map_or(first, |part| part.number.max(self.attempted));
         Ok(Append {
             directory: self.directory.clone(),
             expired: self.expired.clone(),
+            leftovers,
             parts,
         })
     }
@@ -130,6 +140,7 @@ impl Log {
         }
         self.directory_unsynced |= append.changes_directory();
         self.expired.clear();
+        self.attempted = append.parts.last().map_or(0, |part| part.number);
         Ok(())
     }
 }
@@ -152,14 +163,16 @@ impl Append {
 
     /// Whether the write creates or removes a file.
     pub(super) fn changes_directory(&self) -> bool {
-        !self.expired.is_empty() || self.parts.iter().any(|part| part.creates)
+        !self.expired.is_empty()
+            || !self.leftovers.is_empty()
+            || self.parts.iter().any(|part| part.creates)
     }
 
     pub(super) fn write_files(&self, flush: bool) -> Result<()> {
-        for number in &self.expired {
+        for number in self.expired.iter().chain(&self.leftovers) {
             match fs::remove_file(self.directory.join(filename(*number))) {
                 Ok(()) => {}
-                // A write that failed after it had removed the file.
+                // A write that failed had removed the file, or had not got as far as making it.
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
             }
@@ -195,12 +208,21 @@ impl Part {
         let mut file = options.open_no_follow(&path)?;
         file.set_len(start)?;
         file.seek(SeekFrom::Start(start))?;
-        file.write_all(&bytes)?;
+        put(&mut file, &bytes)?;
         if flush {
             flush_to_disk(&file, &path)?;
         }
         Ok(())
     }
+}
+
+fn put(file: &mut File, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(feature = "test-support")]
+    if let Some(room) = super::full_disk::room_for(bytes.len()) {
+        file.write_all(&bytes[..room])?;
+        return Err(ErrorKind::StorageFull.into());
+    }
+    file.write_all(bytes)
 }
 
 /// The size of `record` in a segment file.

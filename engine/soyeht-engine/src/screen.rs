@@ -179,15 +179,18 @@ impl Screen {
         self.disk.as_mut()
     }
 
+    /// Where the output ends that is written, when the supervisor was not told of all of it.
+    pub fn written_unacknowledged(&self) -> Option<u64> {
+        let through = self.disk.as_ref()?.written_through().unwrap_or(self.next);
+        (through > self.acknowledged).then_some(through)
+    }
+
     /// The output the supervisor was not told to drop and the disk has, with the flush it needs,
     /// once. Output that waits to be written is left for later; what was not recorded waits for
     /// nothing.
     pub fn take_durable(&mut self) -> Option<Durable> {
+        let through = self.written_unacknowledged()?;
         let disk = self.disk.as_mut()?;
-        let through = disk.written_through().unwrap_or(self.next);
-        if through <= self.acknowledged {
-            return None;
-        }
         let from = std::mem::replace(&mut self.acknowledged, through);
         Some(Durable {
             unsynced: disk.log.take_unsynced(),

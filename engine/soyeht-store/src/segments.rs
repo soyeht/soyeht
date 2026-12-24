@@ -14,6 +14,29 @@ use std::sync::Arc;
 mod append;
 pub use append::Append;
 
+/// Makes the writes of this thread fail as on a disk that fills up, part way through a file.
+/// Compiled only with `test-support`.
+#[cfg(feature = "test-support")]
+pub mod full_disk {
+    use std::cell::Cell;
+
+    thread_local! {
+        static ROOM: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    /// The bytes the disk still takes, or `None` for a disk that takes them all.
+    pub fn leave(room: Option<usize>) {
+        ROOM.set(room);
+    }
+
+    /// How much of a write of `size` bytes fits, when not all of it does.
+    pub(super) fn room_for(size: usize) -> Option<usize> {
+        let room = ROOM.get()?;
+        ROOM.set(Some(room.saturating_sub(size)));
+        (room < size).then_some(room)
+    }
+}
+
 /// Makes the disk flush of a segment wait or fail, as on a busy machine or a broken disk, so a
 /// test can show what waits for it. Compiled only with `test-support`.
 #[cfg(feature = "test-support")]
@@ -143,6 +166,9 @@ pub struct Log {
     directory_unsynced: bool,
     /// Segments retention let go of whose files the next write removes.
     expired: Vec<u64>,
+    /// The newest segment a write was prepared for. Past the last one of the log, its file is what a
+    /// write that was never taken in may have left.
+    attempted: u64,
     pub recovered_truncated_tail: bool,
 }
 
@@ -201,6 +227,7 @@ impl Log {
             unsynced: BTreeSet::new(),
             directory_unsynced: false,
             expired: Vec::new(),
+            attempted: 0,
             recovered_truncated_tail: false,
         };
         for (index, number) in numbers.iter().enumerate() {

@@ -8,7 +8,7 @@ mod support;
 use soyeht_platform::hold_cost;
 use soyeht_store::{
     database::Error,
-    segments::{Log, Record, SharedRecord},
+    segments::{Log, Record, SharedRecord, full_disk},
     test_support::append_unsynced,
 };
 use std::{fs, io::Write};
@@ -145,4 +145,56 @@ fn a_write_that_failed_across_a_rotation_is_made_again_with_no_gap_and_no_repeat
     let log = Log::open(&directory.0).unwrap();
     assert!(!log.recovered_truncated_tail);
     assert_holds(&log, 12);
+}
+
+/// A write across a rotation fails on a full disk, and the next one, which has only `room` for its
+/// bytes, ends in the first of the two files. An engine that starts then finds what was taken in,
+/// and goes on from there.
+fn a_second_write_that_ends_after(room: usize) {
+    let directory = Profile::new();
+    let mut log = Log::open(&directory.0).unwrap();
+    for n in 0..6 {
+        append_unsynced(&mut log, chunk(n)).unwrap();
+    }
+    let queued = || (6..12).map(chunk).collect::<Vec<_>>();
+    for room in [3 * CHUNK, room] {
+        full_disk::leave(Some(room));
+        assert!(log.prepare(queued()).unwrap().write().is_err());
+    }
+    full_disk::leave(None);
+
+    drop(log);
+    let mut log = Log::open(&directory.0).unwrap();
+    assert_holds(&log, 6);
+    let append = log.prepare(queued()).unwrap();
+    append.write().unwrap();
+    log.commit(&append).unwrap();
+    assert_holds(&log, 12);
+}
+
+#[test]
+fn a_write_made_again_that_ends_after_it_cut_the_file_leaves_a_log_that_opens() {
+    a_second_write_that_ends_after(0);
+}
+
+#[test]
+fn a_write_made_again_that_ends_inside_a_record_leaves_a_log_that_opens() {
+    a_second_write_that_ends_after(100);
+}
+
+/// What is written after a failure need not be what failed: a record that still fits the older file
+/// leaves no place for the file the failed write made.
+#[test]
+fn a_smaller_record_after_a_failed_rotation_leaves_a_log_that_opens() {
+    let directory = Profile::new();
+    let mut log = Log::open(&directory.0).unwrap();
+    for n in 0..7 {
+        append_unsynced(&mut log, chunk(n)).unwrap();
+    }
+    log.prepare(vec![chunk(7)]).unwrap().write().unwrap();
+    let from = 7 * CHUNK as u64;
+    let gap = Record::Gap { from, to: from + 1 };
+    log.append(gap.into()).unwrap();
+    drop(log);
+    assert_eq!(Log::open(&directory.0).unwrap().next_offset(), from + 1);
 }
