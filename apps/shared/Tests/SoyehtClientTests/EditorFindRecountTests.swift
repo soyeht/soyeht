@@ -66,6 +66,31 @@
       #expect(find.status == "1 of 1")
     }
 
+    @Test func aSearchClosedOnItsWayMovesNoCaret() async throws {
+      let surface = try await CaretSurface(numberedLines(100))
+      let (client, answer) = (surface.engine.client, HeldRead())
+      let engine = try #require(client.requestStub)
+      client.requestStub = { method, params in
+        if method == .fileFind, !answer.isAsked { try await answer.hold() }
+        return try await engine(method, params)
+      }
+      try surface.click(line: 10, column: 0)
+      let find = find("line 81", on: surface)
+      try await until { answer.isAsked }
+      find.close()
+      client.requestStub = engine
+      answer.resume()
+      // Asked after it, so answered after it.
+      _ = try await client.recountEditorFind(
+        "file-1",
+        query: FileFindQuery(text: "line 81", caseSensitive: false, wholeWord: false, regex: false),
+        from: TextPosition(line: 0, column: 0))
+      surface.draw()
+      #expect(surface.position == [10, 0])
+      #expect(client.editorNavigationTarget == nil)
+    }
+
+    /// Nothing waits any more, so the bar does not say that it still does.
     @Test func aSearchThatGotNoAnswerInTimeSaysSo() async throws {
       let surface = try await CaretSurface(numberedLines(100))
       surface.engine.client.requestStub = { method, _ in
@@ -73,7 +98,7 @@
       }
       let find = find("line 81", on: surface)
       try await until { find.problem != nil }
-      #expect(find.status == ClientPolicy.editorFindWaiting)
+      #expect(find.status == "The engine did not respond in time.")
     }
   }
 #endif

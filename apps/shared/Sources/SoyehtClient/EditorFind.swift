@@ -48,6 +48,8 @@ extension EngineClient {
       page: loaded)
     guard let current = result.current else { return result }
     let shown = editorFiles[fileId]?.viewport?.fromLine
+    // The bar was closed, or another search took the place of this one.
+    try Task.checkCancellation()
     try await showEditorTarget(
       EditorNavigationTarget(
         id: UUID().uuidString, fileId: fileId, position: current.range.start,
@@ -293,7 +295,7 @@ public final class EditorFindController {
     result = nil
     problem =
       if case ClientFailure.requestTimeout = error {
-        ClientPolicy.editorFindWaiting
+        ClientFailure.timeout.localizedDescription
       } else {
         error.localizedDescription
       }
