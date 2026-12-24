@@ -37,9 +37,9 @@
     private let host: NSView
     private let window: NSWindow
 
-    init(_ messages: [TranscriptMessage]) {
+    init(_ messages: some Sequence<TranscriptMessage>) {
       PaneInteriorRendering.registerFonts()
-      client = PaneInteriorFixture.client(messages: messages)
+      client = PaneInteriorFixture.client(messages: Array(messages))
       client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
       host = NSHostingView(rootView: Root(stage: stage, client: client))
       host.frame = CGRect(origin: .zero, size: Self.size)
@@ -85,27 +85,36 @@
     var transcript: NSScrollView? { transcriptScrollView(in: host) }
 
     /// Whether anything but the background is drawn in the last lines of the transcript.
-    var drawsItsEnd: Bool {
+    var drawsItsEnd: Bool { inkPerLine().suffix(Int(Self.tail)).reduce(0, +) > 40 }
+
+    /// How far above the bottom of the viewport the lowest line drawn is. The end of the content
+    /// draws nothing, and is a fixed distance under the last row: this distance says where it is.
+    var emptyLinesAtTheEnd: Int? {
+      let ink = inkPerLine()
+      return ink.lastIndex { $0 > 0 }.map { ink.count - 1 - $0 }
+    }
+
+    /// For each line of the transcript's viewport, the pixels that are not the background.
+    private func inkPerLine() -> [Int] {
       guard let height = transcript?.frame.height,
         let bitmap = NSBitmapImageRep(
           bitmapDataPlanes: nil, pixelsWide: Int(Self.size.width),
           pixelsHigh: Int(Self.size.height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
           isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
-      else { return false }
+      else { return [] }
       host.cacheDisplay(in: host.bounds, to: bitmap)
-      guard let data = bitmap.bitmapData else { return false }
+      guard let data = bitmap.bitmapData else { return [] }
       let bytes = bitmap.bitsPerPixel / 8
-      var ink = 0
-      for y in Int(height - Self.tail)..<Int(height) - 2 {
+      // Without the last two lines, where the composer's edge may be.
+      return (0..<Int(height) - 2).map { y in
         let row = data + y * bitmap.bytesPerRow
+        let ground = row + 2 * bytes
         // Without the edge, where a scroller may be.
-        for x in 2..<bitmap.pixelsWide - 16 {
+        return (2..<bitmap.pixelsWide - 16).count { x in
           let pixel = row + x * bytes
-          let ground = row + 2 * bytes
-          if (0..<3).contains(where: { abs(Int(pixel[$0]) - Int(ground[$0])) > 30 }) { ink += 1 }
+          return (0..<3).contains { abs(Int(pixel[$0]) - Int(ground[$0])) > 30 }
         }
       }
-      return ink > 40
     }
 
     func close() { window.contentView = NSView() }
@@ -168,18 +177,25 @@
   }
 
   /// With more rows than are always laid out, so with older ones above whose heights are guessed.
+  /// Its end is where its rows end, to a point: the last line is as far from the bottom as in a
+  /// pane of the last rows only, which are all laid out.
   @MainActor @Test func aTranscriptWithOlderRowsComesBackAtItsEnd() async throws {
     let messages = tallThenShort(lines: 90, steps: 30)
     try #require(messages.count > AgentTranscriptTail.newestRows)
     let pane = ReturningPane(messages)
-    defer { pane.close() }
+    let exact = ReturningPane(messages.suffix(20))
+    defer { for pane in [pane, exact] { pane.close() } }
     try #require(await pane.showsItsLastLine())
+    try #require(await exact.showsItsLastLine())
+    let distance = try #require(exact.emptyLinesAtTheEnd)
     for visit in 1...3 {
       try await ReturningPane.comeBack([pane])
       pane.layOutItsFirstFrame()
       #expect(pane.isAtItsEnd, "not at the end on visit \(visit)")
       try await Task.sleep(for: ReturningPane.rest)
       try #require(await pane.showsItsLastLine(), "blank on visit \(visit)")
+      let away = try #require(pane.emptyLinesAtTheEnd)
+      #expect(abs(away - distance) <= 1, "\(away) and not \(distance) points on visit \(visit)")
     }
   }
 
