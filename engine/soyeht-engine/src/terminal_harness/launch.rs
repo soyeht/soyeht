@@ -146,7 +146,8 @@ pub(super) fn starts_bound(harness: &str, program: impl FnOnce() -> Option<PathB
 
 /// The arguments and environment that make `harness`, installed as `program` (a canonical path),
 /// tell its session, for the pane whose process is `instance_key`. A harness this does not know
-/// has no way to be told, so no pane starts it.
+/// has no way to be told, so no pane starts it. It reads the package of the program for its release
+/// and writes the files of the launch, so it refuses a thread that holds the Core lock.
 pub(super) fn start(
     data_directory: &Path,
     harness: &str,
@@ -155,6 +156,8 @@ pub(super) fn start(
     hook_binding: &Binding,
     tools: &Tools,
 ) -> Result<Start> {
+    crate::disk_walk::refuse_under_lock("the preparation of a harness")
+        .map_err(|refused| errors::internal(refused.to_string()))?;
     let Some(way) = way(harness) else {
         return Err(errors::harness_unavailable(
             "Harness has no session-scoped terminal hook integration",
