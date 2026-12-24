@@ -396,7 +396,8 @@ struct WorkspaceWindow: View {
           paneId, axis: axis == .columns ? .horizontal : .vertical,
           sizing: MacPaneLayoutMetrics.sizing, in: place)
       } catch {
-        client.problem = "Couldn't split the pane. The layout was not changed."
+        let reason = error.localizedDescription
+        client.problem = "Couldn't split the pane. The layout was not changed: \(reason)"
       }
     }
   }
