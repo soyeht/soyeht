@@ -158,7 +158,8 @@ private func contract() throws -> JsonValue {
     .writingPreferencesSet, .writingVariantRequest, .writingVariantAdd, .writingBeatPut,
     .writingBeatDelete,
   ]
-  // Replace in the project names no file and no revision.
+  // Replace in the project names no file and no revision: nothing here would notice it, and only
+  // `aCommandThatChangesTheTextSendsWhatIsHeldFirst` covers it.
   let change = commandsThatChangeTheText.filter { $0 != .fileSearch }
   #expect(Set(naming.keys) == Set((leaveTheText + change).map(\.rawValue)))
 }
