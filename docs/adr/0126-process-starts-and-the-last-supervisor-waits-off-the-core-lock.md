@@ -101,7 +101,7 @@ receipt that fails on a link that was replaced meanwhile is dropped.
   settled as the poll settled it (`settle_agent_poll`, which the tick uses too): a process the
   supervisor lost is recovered, a failure of the pane stops it, one that every pane shares is
   returned.
-- **A language server's pending writes** (`languages/writes.rs`) go out one after the other, in
+- **A language server's pending writes** (`resume_language_writes`) go out one after the other, in
   parts of at most `limits.terminalPayloadBytes`, the most the supervisor takes at once: a change
   carries the whole text of its document. A part is a job keyed by its write and where it starts, and
   what the process did not take goes out again. A write stays pending, and stored so, until the

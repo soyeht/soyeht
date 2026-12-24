@@ -13,22 +13,12 @@
 //! other documents keep their order among themselves, and no document's text depends on another's.
 //! A server that is not ready is written nothing: it only keeps which files are open.
 
-use super::{
-    parking, retry,
-    runtime::{language, language_mut, required_instance},
-    state::{OpenDocument, PENDING_WRITE_BYTES, Server},
-};
-use crate::{
-    core::Core,
-    errors::{self, Result},
-};
+use super::state::{OpenDocument, PENDING_WRITE_BYTES, Server};
+use crate::errors::{self, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
-use soyeht_platform::log;
 use soyeht_protocol::limits;
-use soyeht_ptyd::wire::Request;
 use soyeht_store::editor::EditorFile;
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -166,14 +156,14 @@ impl Server {
     }
 
     /// The key of the part that goes out next, or is on its way.
-    fn next_part(&self) -> Option<String> {
+    pub(super) fn next_part(&self) -> Option<String> {
         let write = self.pending_writes.keys().next()?;
         let begun = self.sending.write == *write;
         Some(part_key(write, if begun { self.sending.sent } else { 0 }))
     }
 
     /// The bytes of the part that goes out next.
-    fn part_bytes(&mut self) -> Result<&[u8]> {
+    pub(super) fn part_bytes(&mut self) -> Result<&[u8]> {
         if let Some((write, encoded)) = self.pending_writes.first_key_value()
             && self.sending.write != *write
         {
@@ -192,7 +182,12 @@ impl Server {
 
     /// Takes the receipt of the part `part` and says which receipts can be confirmed. The ones of
     /// a write that is over come with `true`.
-    fn part_taken(&mut self, part: &str, accepted: usize, now: i64) -> Result<(bool, Vec<String>)> {
+    pub(super) fn part_taken(
+        &mut self,
+        part: &str,
+        accepted: usize,
+        now: i64,
+    ) -> Result<(bool, Vec<String>)> {
         let attempted = self.part_bytes()?.len();
         if accepted > attempted {
             return Err(errors::ptyd_unavailable(
@@ -219,123 +214,5 @@ impl Server {
         let over = std::mem::take(sending);
         self.pending_writes.remove(&over.write);
         Ok((true, over.taken))
-    }
-}
-
-impl Core {
-    /// Stores `value` as the server's next pending write (with the document it opens or changes,
-    /// if it does) and sends it when the ones before it are over.
-    pub(super) fn queue_language_write(
-        &mut self,
-        key: &str,
-        value: &Value,
-        document: Option<(&str, OpenDocument)>,
-    ) -> Result<()> {
-        let encoded = STANDARD.encode(soyeht_lsp::encode(value).map_err(errors::lsp)?);
-        let linked = self.ptyd.is_some();
-        let server = language_mut(&mut self.languages, key)?;
-        server.add_pending_write(encoded, value, linked);
-        if let Some((uri, document)) = document {
-            server.documents.insert(uri.into(), document);
-        }
-        if !linked && server.pending_write_bytes() > PENDING_WRITE_BYTES {
-            // The next link starts a server and tells it of the documents as they are then.
-            log::event("engine.lsp_pending_writes_dropped", &[]);
-            return self.restart_language_server(
-                key,
-                "Language server input outgrew its limit with no process supervisor",
-            );
-        }
-        self.persist_language_server(key, Vec::new())?;
-        self.resume_language_writes(key)
-    }
-
-    /// Sends the next part of the oldest pending write, unless it is on its way: the end of each
-    /// part sends the one after it, and the tick asks again for one whose job ended without a
-    /// receipt (its link was replaced meanwhile) or that the process did not take.
-    pub(super) fn resume_language_writes(&mut self, key: &str) -> Result<()> {
-        let Some(part) = language(&self.languages, key)?.next_part() else {
-            return Ok(());
-        };
-        let job = format!("lsp-write:{key}:{part}");
-        // With no link the write waits, pending: the tick sends it on the next one.
-        if !self.background.accepts(&job) || self.ptyd.is_none() || self.hooks.hold_language_write()
-        {
-            return Ok(());
-        }
-        let instance_id = required_instance(language(&self.languages, key)?)?;
-        let bytes = language_mut(&mut self.languages, key)?.part_bytes()?;
-        let request = Request::Input {
-            instance_id: instance_id.clone(),
-            bytes: STANDARD.encode(bytes),
-            operation_key: part.clone(),
-            fingerprint: STANDARD.encode(Sha256::digest(bytes)),
-        };
-        let key = key.to_owned();
-        self.start_input(job, &instance_id, request, move |core, accepted| {
-            core.settle_language_write(&key, part, accepted);
-            Ok(())
-        })
-    }
-
-    /// Takes the receipt of a part under the lock. A server restarted meanwhile no longer holds
-    /// the write, and its process is not the one the answer is about: the answer, a failure
-    /// included, says nothing about the new one, and a receipt is only confirmed. A failure of a
-    /// write the server still holds leaves it unavailable.
-    pub(super) fn settle_language_write(
-        &mut self,
-        key: &str,
-        part: String,
-        accepted: Result<Option<usize>>,
-    ) {
-        let held = self
-            .languages
-            .get(key)
-            .is_some_and(|server| server.next_part().as_ref() == Some(&part));
-        if !held {
-            if matches!(accepted, Ok(Some(_))) {
-                self.confirm_language_writes(vec![part]);
-            }
-            return;
-        }
-        if let Err(error) = self.finish_language_write(key, &part, accepted) {
-            return retry::failed(self, key, &error);
-        }
-        // It may have been the last write the server was kept for.
-        parking::release_idle(self, key);
-    }
-
-    /// Goes on after the part `part` of a write the server holds, and makes the end of the
-    /// write durable. The failure of a link that was replaced meanwhile changes nothing: the
-    /// write stays pending.
-    fn finish_language_write(
-        &mut self,
-        key: &str,
-        part: &str,
-        accepted: Result<Option<usize>>,
-    ) -> Result<()> {
-        let Some(accepted) = accepted? else {
-            return Ok(());
-        };
-        let now = self.now_ms();
-        let server = language_mut(&mut self.languages, key)?;
-        let (over, receipts) = server.part_taken(part, accepted, now)?;
-        if over {
-            self.persist_language_server(key, Vec::new())?;
-        }
-        self.confirm_language_writes(receipts);
-        if accepted == 0 && !over {
-            // The tick asks again, so a process that reads nothing is not asked in a loop.
-            return Ok(());
-        }
-        self.resume_language_writes(key)
-    }
-
-    /// Confirms the receipts of writes that will not be delivered. Nobody waits for it: an
-    /// unconfirmed receipt is reconciled when the supervisor returns.
-    pub(super) fn confirm_language_writes(&mut self, operation_keys: Vec<String>) {
-        for operation_key in operation_keys {
-            self.send_later(Request::ConfirmInput { operation_key });
-        }
     }
 }
