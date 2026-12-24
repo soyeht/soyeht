@@ -207,7 +207,7 @@ pub struct Background {
     failures: BTreeMap<String, Streak>,
     /// The kind the last job of a key ended with, for a screen that asks (`last_failure`).
     outcomes: BTreeMap<String, &'static str>,
-    /// How many times each key began or stopped being active: a job that starts and ends is two.
+    /// The answers of `turns`, for the keys it was asked for: many others name one message.
     turned: BTreeMap<String, u64>,
     /// Keys a request holds while its work runs as an `Offload`, each until the time it gives: a
     /// request whose connection ends is dropped without its last step, which would never let go.
@@ -313,12 +313,17 @@ impl Background {
 
     fn activate(&mut self, key: &str) {
         self.active.insert(key.to_owned());
-        *self.turned.entry(key.to_owned()).or_default() += 1;
+        self.turn(key);
     }
 
     fn deactivate(&mut self, key: &str) {
         self.active.remove(key);
-        *self.turned.entry(key.to_owned()).or_default() += 1;
+        self.turn(key);
+    }
+
+    fn turn(&mut self, key: &str) {
+        let turned = self.turned.get_mut(key);
+        turned.into_iter().for_each(|turns| *turns += 1);
     }
 
     /// Holds `key` for a request whose work runs as an `Offload` and must not run twice at once,
@@ -358,10 +363,10 @@ impl Background {
         };
     }
 
-    /// A number that changes whenever a job of `key` starts or ends, so
+    /// A number that changes whenever a job of `key` starts or ends from now on, so
     /// that a read made off the lock can tell a job came and went while it ran.
-    pub(crate) fn turns(&self, key: &str) -> u64 {
-        self.turned.get(key).copied().unwrap_or(0)
+    pub(crate) fn turns(&mut self, key: &str) -> u64 {
+        *self.turned.entry(key.to_owned()).or_default()
     }
 
     /// The kind the last job of `key` failed with, when it did.

@@ -419,9 +419,62 @@ fn a_message_whose_client_went_away_is_sent_once_its_file_is_written() {
     let queue = other.call("pane.queue.list", json!({"paneId":pane}));
     assert_eq!(queue["items"], json!([]));
     assert_eq!(staged_files(&rig), Vec::<String>::new());
+    let closed = || {
+        let log = fs::read_to_string(rig.path.join("engine.log")).unwrap();
+        log.matches("engine.connection_closed").count()
+    };
+    let before = closed();
     drop(client);
+    wait_until("the engine sees that the phone is gone", || {
+        closed() > before
+    });
     drop(gate);
 
     wait_for_user_message(&mut other, &pane, "from the phone");
     assert_eq!(staged_files(&rig), ["phone.md"]);
+}
+
+/// The disk answers only after the client has given up: the message is not sent behind its back, and
+/// until the write returns the connection sends no other message with files.
+#[test]
+fn a_message_whose_files_take_too_long_is_refused_and_so_is_the_next_until_they_are_written() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let ask = |client: &mut Client, text: &str| {
+        let files = json!([inline_file(&format!("{text}.md"), text.as_bytes())]);
+        let params = json!({"paneId":pane,"text":text,"attachments":files,"idempotencyKey":text});
+        client.request("pane.prompt", params)
+    };
+    let gate = Gate::close(&rig, "pane.prompt");
+    let late = ask(&mut client, "late");
+    let said = late["error"]["message"].as_str().unwrap_or_default();
+    assert!(said.contains("it was not sent"), "{late}");
+    let behind = ask(&mut client, "behind");
+    assert_eq!(behind["error"]["data"]["kind"], "pane_busy", "{behind}");
+    assert_eq!(gate.holding(), 1);
+    drop(gate);
+
+    wait_until("the connection sends files again", || {
+        ask(&mut client, "after")["result"]["queued"] == true
+    });
+    let said = wait_for_user_message(&mut client, &pane, "after");
+    let of_the_person = said.iter().filter(|message| message["role"] == "user");
+    assert_eq!(of_the_person.count(), 1, "{said:?}");
+    wait_until("the refused message's file goes", || {
+        staged_files(&rig) == ["after.md"]
+    });
+}
+
+/// A repeat of a message is the same message, though the file it names is gone by then.
+#[test]
+fn a_message_that_names_a_file_is_sent_once_when_it_is_repeated() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let report = rig.path.join("report.pdf");
+    fs::write(&report, b"report").unwrap();
+    let params = json!({"paneId":pane,"text":"look","attachments":[host_file(&report)],
+        "idempotencyKey":"once"});
+    let sent = client.call("pane.prompt", params.clone());
+    fs::remove_file(&report).unwrap();
+    assert_eq!(client.call("pane.prompt", params), sent);
 }

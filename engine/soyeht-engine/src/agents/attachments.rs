@@ -21,8 +21,8 @@ use std::{
 const STAGING_DIRECTORY: &str = "prompt-attachments";
 const MEBIBYTE: usize = 1024 * 1024;
 
-/// An accepted attachment. Sent bytes are written to `attachment.path` (`staging`), before the
-/// prompt is queued.
+/// An accepted attachment. Before the prompt is queued, sent bytes are written to
+/// `attachment.path` (`staging`), and a file of the host is looked up ([`PreparedAttachment::found`]).
 pub struct PreparedAttachment {
     pub(crate) attachment: PromptAttachment,
     bytes: Option<Vec<u8>>,
@@ -34,12 +34,29 @@ impl PreparedAttachment {
         let (path, bytes) = (self.attachment.path.as_deref()?, self.bytes.as_deref()?);
         Some((Path::new(path), bytes))
     }
+
+    /// The attachment as the agent is given it: a file already on the engine host where it really
+    /// is, with its size. It reads the disk, so never under the Core lock.
+    pub(super) fn found(self) -> Result<Self> {
+        if self.bytes.is_some() {
+            return Ok(self);
+        }
+        let attachment = self.attachment;
+        let Some((path, bytes)) = host_file(attachment.path.as_deref()) else {
+            return Err(unreadable(&attachment));
+        };
+        Ok(Self {
+            attachment: located(attachment, &path, bytes)?,
+            bytes: None,
+        })
+    }
 }
 
 impl Core {
     /// Validates the attachments of a `pane.prompt` request and rewrites them in
     /// `params` as staged paths. The mutation identity then names content by
-    /// digest: a retry with the same bytes repeats, different bytes conflict.
+    /// digest: a retry with the same bytes repeats, different bytes conflict. A file of the host is
+    /// named by the path that was sent.
     pub(crate) fn prepare_prompt_attachments(
         &mut self,
         connection: &str,
@@ -93,7 +110,7 @@ impl Core {
                     total = total.saturating_add(bytes.len());
                     staged(attachment, bytes, &staging, total)?
                 }
-                None => host_file(attachment)?,
+                None => on_the_host(attachment)?,
             };
             prepared.push(item);
         }
@@ -222,30 +239,30 @@ fn staged(
 
 /// A file already on the engine host. It is linked where it is, not copied,
 /// so only the attachment count limits it.
-fn host_file(attachment: PromptAttachment) -> Result<PreparedAttachment> {
-    let unreadable = || {
-        errors::invalid(format!(
-            "Attachment {} is not a readable file on this Mac",
-            attachment.name
-        ))
-    };
-    let path = attachment
-        .path
-        .as_deref()
-        .map(Path::new)
-        .unwrap_or(Path::new(""));
-    if !path.is_absolute() {
-        return Err(unreadable());
-    }
-    let canonical = soyeht_platform::fs::canonicalize(path).map_err(|_| unreadable())?;
-    let metadata = fs::metadata(&canonical).map_err(|_| unreadable())?;
-    if !metadata.is_file() || fs::File::open(&canonical).is_err() {
-        return Err(unreadable());
+fn on_the_host(attachment: PromptAttachment) -> Result<PreparedAttachment> {
+    let path = attachment.path.as_deref().map(Path::new);
+    if !path.is_some_and(Path::is_absolute) {
+        return Err(unreadable(&attachment));
     }
     Ok(PreparedAttachment {
-        attachment: located(attachment, &canonical, metadata.len())?,
+        attachment,
         bytes: None,
     })
+}
+
+fn unreadable(attachment: &PromptAttachment) -> errors::Error {
+    errors::invalid(format!(
+        "Attachment {} is not a readable file on this Mac",
+        attachment.name
+    ))
+}
+
+/// Where the regular file `path` really is, and its size. `None` when it cannot be read.
+fn host_file(path: Option<&str>) -> Option<(PathBuf, u64)> {
+    let canonical = soyeht_platform::fs::canonicalize(Path::new(path?)).ok()?;
+    let metadata = fs::metadata(&canonical).ok()?;
+    (metadata.is_file() && fs::File::open(&canonical).is_ok())
+        .then_some((canonical, metadata.len()))
 }
 
 fn located(attachment: PromptAttachment, path: &Path, bytes: u64) -> Result<PromptAttachment> {

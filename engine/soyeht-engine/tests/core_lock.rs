@@ -175,6 +175,19 @@ fn writing_the_files_of_a_message_holds_back_nobody_else() {
     assert_eq!(reply["result"]["queued"], true, "{reply}");
 }
 
+/// A file already on this computer is only looked up, but its disk can be as slow as any other.
+#[test]
+fn finding_a_file_a_message_names_holds_back_nobody_else() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let file = rig.path.join("report.pdf");
+    fs::write(&file, b"report").unwrap();
+    let params = json!({"paneId":pane,"text":"look at this","idempotencyKey":"named","attachments":[
+        {"kind":"file","name":"report.pdf","mimeType":"application/pdf","bytes":"6","path":file}]});
+    let reply = disk_gate::reply_after_the_others(&rig, &mut client, "pane.prompt", params);
+    assert_eq!(reply["result"]["queued"], true, "{reply}");
+}
+
 /// The agent gets the bytes of a small file, which are read again when its message is next.
 #[test]
 fn reading_the_files_of_the_next_message_holds_back_nobody_else() {
