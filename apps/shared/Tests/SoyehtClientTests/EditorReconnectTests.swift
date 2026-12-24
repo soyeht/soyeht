@@ -71,6 +71,9 @@ import Testing
       return try .encoded(
         page(from: params["fromLine"].int ?? 0, count: params["lineCount"].int ?? 0))
     case .fileWrite: return try write(params)
+    case .fileSave:
+      dirty = false
+      return .object([:])
     case .paneClose:
       closes += 1
       return .object([:])
@@ -133,6 +136,13 @@ import Testing
     _ = try await client.readEditorFile(fileId: "file-1", fromLine: line, lineCount: 100)
   }
 
+  /// The same, with one edit the engine has.
+  func openWithADraft() async throws {
+    try await open()
+    type("!", line: 0, column: 3)
+    await client.settleEditorWrites("file-1")
+  }
+
   func type(_ text: String, line: UInt32, column: UInt32) {
     let at = TextPosition(line: line, column: column)
     client.enqueueEditorEdits(
@@ -160,6 +170,10 @@ import Testing
 
   var view: EditorFileView? { client.editorFiles["file-1"] }
   var shown: [String] { view?.viewport?.lines.map(\.text) ?? [] }
+  /// Why the pane says it takes no keystroke.
+  var pauseText: String? { view.flatMap(client.editorPauseText) }
+  /// As much text as the client keeps for one file.
+  let fullPaste = String(repeating: "x", count: ClientPolicy.capsEditorUnsentBytes)
 }
 
 @MainActor @Test func whatIsTypedWithoutAConnectionReachesTheFileWhenItReturns() async throws {
@@ -257,11 +271,91 @@ import Testing
   #expect(Set(engine.writes.prefix(3).map(\.key)).count == 1)
 }
 
+/// Without another keystroke, what the person asks for sends them: a save, and a close.
+@MainActor @Test func aSaveAndACloseSendWhatGotNoAnswerOnAConnectionThatIsUp() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  let client = engine.client
+  try await engine.open()
+  engine.unreadableAnswer = ClientFailure.invalidFrame
+  engine.type("!", line: 0, column: 3)
+  await client.settleEditorWrites("file-1")
+  #expect(engine.writes.count == 1)
+
+  // Once for each press. Nothing was refused, so the close offers no discard.
+  await #expect(throws: ClientFailure.self) { try await client.saveEditorFile("file-1") }
+  #expect(engine.writes.count == 2)
+  await client.closePaneSavingEdits("pane-1")
+  #expect(engine.writes.count == 3)
+  #expect(client.problem == "a.txt: \(ClientPolicy.editorEditsCloseAgain)")
+  #expect(engine.closes == 0)
+  #expect(engine.shown == ["one!"])
+
+  engine.unreadableAnswer = nil
+  try await client.saveEditorFile("file-1")
+  #expect(engine.lines == ["one!"])
+  #expect(engine.view?.headerStatus == .saved)
+
+  engine.unreadableAnswer = ClientFailure.invalidFrame
+  engine.type("?", line: 0, column: 4)
+  await client.settleEditorWrites("file-1")
+  engine.unreadableAnswer = nil
+  await client.closePaneSavingEdits("pane-1")
+  #expect(engine.lines == ["one!?"])
+  #expect(engine.closes == 1)
+}
+
+/// A full pane takes no keystroke, so nothing would send the edits again: they go by themselves.
+@MainActor @Test func aFullPaneWhoseAnswerCannotBeReadComesBackByItself() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  engine.unreadableAnswer = ClientFailure.invalidFrame
+  engine.type(engine.fullPaste, line: 0, column: 0)
+  await engine.client.settleEditorWrites("file-1")
+  #expect(engine.view?.takesEdits == false)
+  #expect(engine.pauseText == ClientPolicy.editorEditsFullSending)
+  #expect(engine.client.problem == ClientFailure.invalidFrame.localizedDescription)
+  engine.client.problem = nil
+  await #expect(throws: ClientFailure.self) {
+    try await engine.client.saveEditorFile("file-1")
+  }
+
+  engine.unreadableAnswer = nil
+  #expect(await settle { engine.view?.takesEdits == true })
+  #expect(engine.lines == [engine.fullPaste + "one"])
+  #expect(engine.pauseText == nil)
+  #expect(engine.client.problem == nil)
+}
+
+/// What a full pane says ends the pause is what ends it.
+@MainActor @Test func aFullPaneSaysWhatItWaitsFor() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.openWithADraft()
+  engine.type(engine.fullPaste, line: 0, column: 0)
+  #expect(engine.pauseText == ClientPolicy.editorEditsFullSending)
+  await engine.client.settleEditorWrites("file-1")
+  #expect(engine.pauseText == nil)
+
+  engine.client.disconnect()
+  engine.type(engine.fullPaste, line: 0, column: 0)
+  #expect(engine.pauseText == ClientPolicy.editorEditsFull)
+  engine.changeOnDisk(["theirs"])
+  try await engine.connect()
+  #expect(engine.view?.takesEdits == false)
+  #expect(engine.pauseText == ClientPolicy.editorEditsFullConflict)
+  await engine.client.closePaneSavingEdits("pane-1")
+  #expect(engine.client.problem == "a.txt: \(ClientPolicy.editorEditsCloseAgain)")
+
+  try await engine.client.keepEditorDraft(
+    fileId: "file-1", baseRevision: engine.document.revision)
+  #expect(engine.view?.takesEdits == true)
+  #expect(engine.lines == [engine.fullPaste + engine.fullPaste + "one!"])
+}
+
 @MainActor @Test func typingStopsWhenAsMuchWaitsAsTheClientKeepsAndNothingIsDropped() async throws {
   let engine = FakeFileEngine(lines: ["one"])
   try await engine.open()
   engine.client.disconnect()
-  let paste = String(repeating: "x", count: ClientPolicy.capsEditorUnsentBytes / 2)
+  let paste = String(engine.fullPaste.prefix(ClientPolicy.capsEditorUnsentBytes / 2))
   engine.type(paste, line: 0, column: 0)
   #expect(engine.view?.takesEdits == true)
   engine.type(paste, line: 0, column: 0)
@@ -288,8 +382,7 @@ import Testing
   try await engine.open()
   engine.client.panes[0].mode = .writing
   engine.client.disconnect()
-  engine.type(
-    String(repeating: "x", count: ClientPolicy.capsEditorUnsentBytes), line: 0, column: 0)
+  engine.type(engine.fullPaste, line: 0, column: 0)
   // It has no line of its own for the reason, so the person is told.
   #expect(engine.view?.takesEdits == false)
   #expect(engine.client.problem == ClientPolicy.editorEditsFull)
@@ -360,6 +453,17 @@ import Testing
   #expect(engine.view?.asksToDiscard == false)
   #expect(await !settle(within: .milliseconds(100)) { engine.shown != ["one!"] })
 
+  // Without a connection there is no text to load, so nothing is given up, and that is said.
+  engine.client.disconnect()
+  #expect(engine.client.problem == nil)
+  engine.client.askToDiscardRefusedEdits(in: "file-1")
+  engine.client.answerDiscardQuestion(in: "file-1", discards: true)
+  #expect(await settle { engine.client.problem == ClientPolicy.editorDiscardFailed })
+  #expect(engine.shown == ["one!"])
+  #expect(engine.view?.takesEdits == false)
+  engine.client.problem = nil
+  try await engine.connect()
+
   engine.client.askToDiscardRefusedEdits(in: "file-1")
   engine.client.answerDiscardQuestion(in: "file-1", discards: true)
   #expect(await settle { engine.shown == ["theirs"] })
@@ -368,9 +472,7 @@ import Testing
 
 @MainActor @Test func typingGoesOnAfterAReconnectionThatHadNothingToSend() async throws {
   let engine = FakeFileEngine(lines: ["one"])
-  try await engine.open()
-  engine.type("!", line: 0, column: 3)
-  await engine.client.settleEditorWrites("file-1")
+  try await engine.openWithADraft()
   // The engine has the edit, and the page was not read again yet.
   engine.client.disconnect()
   #expect(engine.shown == ["one!"])

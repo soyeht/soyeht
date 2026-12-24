@@ -47,6 +47,11 @@ struct EditorWriteQueue {
   /// A failure of these edits that nothing else shows was told: the next keystroke does not tell
   /// it again.
   var failureTold = false
+  /// A try of its own is on its way, so another failure does not start a second one.
+  var retryWaits = false
+  /// How long a full pane waits between its tries. Each sends everything again, so while they
+  /// fail they come further apart.
+  var fullBackoff = ReconnectBackoff()
   /// What the unacknowledged batches take, counted as they come and go: a keystroke does not
   /// count them again.
   private(set) var unsentBytes = 0
@@ -85,6 +90,7 @@ struct EditorWriteQueue {
     batches[acknowledged].revision = revision
     unsentBytes -= Batch.bytes(batches[acknowledged].edits)
     failureTold = false
+    fullBackoff.reset()
     acknowledged += 1
     base = revision
   }

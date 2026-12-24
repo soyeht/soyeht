@@ -88,27 +88,36 @@ watches the disk, keeps history); the app renders and edits.
     - When the file changed on disk under a draft meanwhile, the conflict of item 15 comes first:
       what was typed before the person saw it waits for their choice, and is part of their draft.
     - When the engine refuses the edits, the text stays on screen, the header says "not saved",
-      and typing is paused: the text can be scrolled, selected and copied without the engine. A
-      page the person scrolls to is taken only when it holds every edit the engine does not
-      have, so what was refused is always on the page the pane shows. One line in the pane says
-      why and offers to load the current text (`Cmd+Shift+Delete` in the text), which is the only
-      thing that discards what was typed. It asks once first, and Return and Escape keep the
-      text; the discard shows the same lines of the current text.
+      and typing is paused: the text can be scrolled, selected and copied without the engine.
+      Return, Enter, Tab and Shift+Tab do nothing and leave the keyboard in the text, in a
+      writing document too, and a key or a menu that edits by itself (the Return, Tab and element
+      menu of a screenplay) makes no edit. A page the person scrolls to is taken only when it
+      holds every edit the engine does not have, so what was refused is always on the page the
+      pane shows. One line in the pane says why and offers to load the current text
+      (`Cmd+Shift+Delete` in the text), which is the only thing that discards what was typed. It
+      asks once first, and Return and Escape keep the text; the discard shows the same lines of
+      the current text. When that text cannot be loaded, as without a connection, nothing is
+      discarded and the client says so.
       After `stale_version` (the file changed and there was no draft) and `not_found` the text
       the edits were typed on is gone, so that is the only offer. After any other reason, such
       as `disk_full`, the line has the engine's words and offers to try again too, which sends
       the edits once for each press.
     - Only an answer of the engine is a refusal: after a connection that ends, or an answer that
       does not come in time, the edits are sent again. An answer the client cannot read is told
-      once, and the next keystroke sends the edits again.
+      once, and the next keystroke, a save, or the close of the pane sends the edits again.
     - The client keeps up to `x-clientPolicy.caps.editorUnsentBytes` (4 MiB) of typed text and
       edits for each file. The keystroke that reaches it is kept, and typing is paused: the
-      text can be selected and copied, and a line says that typing comes back by itself once the
-      edits are sent. Nothing was refused, so there is nothing to try again or to discard.
+      text can be selected and copied, and typing comes back by itself once the edits are sent.
+      A line says what they wait for: the connection, the engine, or the choice of item 15.
+      Nothing was refused, so there is nothing to try again or to discard; with no keystroke to
+      send them, edits whose answer could not be read are sent again by themselves, each try
+      after a longer wait.
     - A pane with text the engine never got does not close without a connection: the client says
       that its last changes are not in the file yet, and to close it again when it is connected
-      and has sent them. When its edits wait for a choice or were refused the client asks first,
-      and only an answer to a question that named the file closes it without them.
+      and has sent them. With a connection the close sends them first, and what stops it is
+      said, naming the discard only where the pane offers one. When its edits wait for a choice
+      or were refused the client asks first, and only an answer to a question that named the
+      file closes it without them.
     - A pane that the engine or another client closes takes its unsent edits with it, and the
       client says so, with the file.
     - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on

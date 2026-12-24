@@ -134,25 +134,43 @@ import Testing
     #expect(discards == 1)
   }
 
-  /// Keeps what Command-C copies away from the clipboard of the person who runs the tests.
-  @MainActor private final class CopyingTextView: EditorKeyCommandTextView {
+  /// The text view of a writing document. It keeps what Command-C copies away from the clipboard
+  /// of the person who runs the tests.
+  @MainActor private final class CopyingTextView: HostFileTextView {
     var copied: String?
     override func copy(_ sender: Any?) {
       copied = (string as NSString).substring(with: selectedRange())
     }
   }
 
-  /// A pane that has as much waiting as the client keeps takes no keystroke, and gives its text.
-  @MainActor @Test func commandCCopiesAllTheTextOfAPaneThatIsFull() {
+  /// Sends a menu's key where AppKit sends it: to the view that has the keyboard.
+  @MainActor private final class FirstResponderTarget: NSObject {
+    weak var window: NSWindow?
+    @objc func copy(_ sender: Any?) { send(#selector(NSText.copy(_:))) }
+    @objc func selectAll(_ sender: Any?) { send(#selector(NSResponder.selectAll(_:))) }
+    private func send(_ action: Selector) {
+      _ = window?.firstResponder?.tryToPerform(action, with: nil)
+    }
+  }
+
+  /// A paused text of a document keeps the keyboard at the keys that would give it away, so the
+  /// copy that follows them has the text.
+  @MainActor @Test(arguments: ["\r", "\u{3}", "\t", "\u{19}"])
+  func aPausedDocumentIsCopiedAfterAKeyThatLeavesAReadOnlyText(key: String) {
     let textView = CopyingTextView()
     let window = windowWithKeyboard(in: textView)
+    let next = NSTextField()
+    window.contentView?.addSubview(next)
+    textView.nextKeyView = next
     textView.string = "typed and not sent"
+    let target = FirstResponderTarget()
+    target.window = window
     let menu = NSMenu()
-    for (title, action, key) in [
-      ("Copy", #selector(NSText.copy(_:)), "c"),
-      ("Select All", #selector(NSText.selectAll(_:)), "a"),
+    for (action, key) in [
+      (#selector(FirstResponderTarget.copy(_:)), "c"),
+      (#selector(FirstResponderTarget.selectAll(_:)), "a"),
     ] {
-      menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = textView
+      menu.addItem(withTitle: key, action: action, keyEquivalent: key).target = target
     }
     var view = EditorFileView(
       file: FileDocument(
@@ -160,16 +178,18 @@ import Testing
         revision: "1", diskRevision: "1", lineCount: 1, byteCount: "1", dirty: true,
         conflicted: false, watching: true))
     view.refusal = .full
-    textView.isEditable = view.takesEdits
-    #expect(!textView.isEditable)
+    textView.takeEdits(as: view)
 
-    type("\r", 36, in: window, menu: menu)
-    type("x", 7, in: window, menu: menu)
-    #expect(window.firstResponder === textView)
+    type(key, key == "\r" ? 36 : key == "\u{3}" ? 76 : 48, in: window, menu: menu)
     type("a", 0, .command, in: window, menu: menu)
     type("c", 8, .command, in: window, menu: menu)
     #expect(textView.copied == "typed and not sent")
-    #expect(textView.string == "typed and not sent")
+
+    // The pause over, the same key types again.
+    view.refusal = nil
+    textView.takeEdits(as: view)
+    type("x", 7, in: window, menu: menu)
+    #expect(textView.string == "x")
   }
 
   /// With the find field focused, the menu item catches the same key and nothing is typed.
