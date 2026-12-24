@@ -32,12 +32,14 @@ fun PaneBoard(model: AppModel, panes: List<PaneRow>, modifier: Modifier = Modifi
         }
         when {
             panes.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    "No open panes. Open a pane on the computer to continue here.",
-                    color = roles.secondary,
-                    fontSize = LocalMetrics.current.paneBody.sp,
-                    modifier = Modifier.padding(PaneInterior.phoneInset.dp),
-                )
+                if (Board.invitesToOpenAPane(model.overview?.link)) {
+                    Text(
+                        "No open panes. Open a pane on the computer to continue here.",
+                        color = roles.secondary,
+                        fontSize = LocalMetrics.current.paneBody.sp,
+                        modifier = Modifier.padding(PaneInterior.phoneInset.dp),
+                    )
+                }
             }
             plan.tabs -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(PaneLayout.paneStackSpacing.dp)) {
                 PaneTabs(model, panes, shown.first().paneId)

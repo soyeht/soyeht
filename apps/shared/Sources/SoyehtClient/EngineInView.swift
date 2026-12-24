@@ -1,6 +1,8 @@
 /// What a window may say of the engine it shows while there is no pane to draw, and in the setup
 /// part of Preferences (contract 22, section 7, rule 7). It names the computer the words are about:
-/// what this computer offers to start its own engine is never shown for another machine.
+/// what this computer offers to start its own engine is never shown for another machine. The desktop
+/// client's `soyeht_client::machines::EngineInView` follows the same rule;
+/// `contracts/vectors/engine-in-view.json` checks both.
 public enum EngineInView: Sendable, Equatable {
   /// This computer's engine does not answer: its readiness checklist, with the way to start it and
   /// to copy this computer's diagnostics.
