@@ -214,6 +214,53 @@
     #expect(launch.relauncher.apps.isEmpty && launch.quitCount == 0)
   }
 
+  @MainActor @Test func theAnswersOfTheMoveQuestionsAreTheMoveTheNoAndTheCancel() async throws {
+    let box = try MoveSandbox()
+    let no = try Launch(box: box)
+    #expect(no.relocation.question == .appMove)
+    await no.relocation.answer(.dismiss, to: .appMove)
+    #expect(no.relocation.phase == .declined && no.relocation.question == nil)
+
+    let replace = try Launch(box: MoveSandbox())
+    _ = try replace.box.app(in: replace.applications, stamp: "old")
+    await replace.relocation.answer(.confirm, to: .appMove)
+    #expect(replace.relocation.question == .appMoveReplace)
+    // The same key twice: the second answers a question that is gone.
+    await replace.relocation.answer(.confirm, to: .appMove)
+    #expect(replace.relocation.question == .appMoveReplace)
+    await replace.relocation.answer(.dismiss, to: .appMoveReplace)
+    #expect(replace.relocation.phase == .declined && replace.relocation.question == nil)
+    #expect(replace.quitCount == 0)
+
+    let agreed = try Launch(box: MoveSandbox())
+    _ = try agreed.box.app(in: agreed.applications, stamp: "old")
+    await agreed.relocation.answer(.confirm, to: .appMove)
+    await agreed.relocation.answer(.confirm, to: .appMoveReplace)
+    #expect(agreed.relocation.phase == .moved && agreed.quitCount == 1)
+  }
+
+  @MainActor @Test(.enabled(if: getuid() != 0))
+  func theReportOfAFailedMoveOffersARetryAndACopyThatDidNotOpenDoesNot() async throws {
+    let failed = try Launch(box: MoveSandbox(), readOnlyApplications: true)
+    await failed.relocation.answer(.confirm, to: .appMove)
+    let report = try #require(failed.relocation.question)
+    #expect(report.title == ClientPolicy.appMoveFailedTitle)
+    #expect(report.confirmTitle == ClientPolicy.tryAgain)
+    // A retry that fails again asks again.
+    await failed.relocation.answer(.confirm, to: report)
+    #expect(failed.relocation.question == report)
+    await failed.relocation.answer(.dismiss, to: report)
+    #expect(failed.relocation.question == nil && failed.relocation.canMove)
+
+    let unopened = try Launch(box: MoveSandbox(), relauncherFails: true)
+    await unopened.relocation.answer(.confirm, to: .appMove)
+    let message = try #require(unopened.relocation.question)
+    #expect(message.title == ClientPolicy.appMoveRelaunchFailedTitle)
+    #expect(message.confirmTitle == nil)
+    await unopened.relocation.answer(.dismiss, to: message)
+    #expect(unopened.relocation.question == nil)
+  }
+
   @MainActor @Test func aCopyThatIsNotSignedLikeThisAppHasItsOwnMessage() {
     let message = AppRelocation.describe(.signatureRefused)
     #expect(message == ClientPolicy.appMoveNotSigned)
