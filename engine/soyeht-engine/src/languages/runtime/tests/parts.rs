@@ -162,12 +162,12 @@ fn a_write_too_large_to_store_starts_the_server_again_if_the_engine_ends_before_
     let held = language_process(&core, &key, "language-process");
     let closed = link_recording_closes(&mut core);
     core.reconcile_language_servers(&[held]).unwrap();
-    apply_until_idle(&mut core);
 
-    assert_eq!(*closed.lock().unwrap(), ["language-process"]);
     let server = language(&core.languages, &key).unwrap();
     assert_eq!((server.generation, server.documents.len()), (2, 1));
     assert!(server.pending_writes.is_empty());
+    apply_until_idle(&mut core);
+    assert_eq!(*closed.lock().unwrap(), ["language-process"]);
 }
 
 #[test]
