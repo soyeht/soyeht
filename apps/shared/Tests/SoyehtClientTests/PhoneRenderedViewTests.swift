@@ -263,7 +263,7 @@ private func pane(_ foreground: String? = "registry.claude-acp") -> Pane {
 // MARK: Typing
 
 /// The pieces a client's terminal input queue was asked to send.
-private actor Typed {
+actor Typed {
   private(set) var pieces: [(paneId: String, text: String)] = []
   func take(_ paneId: String, _ data: Data) -> Int {
     pieces.append((paneId, String(decoding: data, as: UTF8.self)))
@@ -271,7 +271,7 @@ private actor Typed {
   }
 }
 
-@MainActor private func recordInput(_ client: EngineClient) -> Typed {
+@MainActor func recordInput(_ client: EngineClient) -> Typed {
   let typed = Typed()
   client.terminalInput = TerminalInputQueue(
     send: { paneId, data in await typed.take(paneId, data) }, failed: { _ in })

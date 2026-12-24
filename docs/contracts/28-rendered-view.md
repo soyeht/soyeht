@@ -260,9 +260,12 @@ The terminal is the one place input goes, so a harness sees the same bytes whoev
 - **A message submitted after all.** A message that was not said to have arrived (its Enter
   withheld, cut short, left in the line, or an outcome nobody knows) may be submitted later: the
   person opens the terminal and presses Enter on it, say. When the view shows a message of the
-  person that reads what the field's message is typed as, and that was not there when it was sent,
-  the client empties the field and drops the notice, so a tap does not type it a second time.
-  Another text leaves the field as it is.
+  person that reads what the field's message is typed as, **after** the item the view ended at when
+  that message was typed (for one that waited, when it went), the client empties the field and drops
+  the notice, so a tap does not type it a second time. Another text leaves the field as it is. So
+  does a view that cannot tell: one of another `epoch` (another conversation may hold the same
+  words), one that no longer holds that item, and a field the person changed since. The item is
+  found by its `localId`: a record read again numbers its items anew.
 - **A busy harness.** A message refused with `harness_busy` waits in its field, and the client sends
   it, with a new key, when a page says the harness is back at its prompt. There is **no time
   limit** while the view is shown and connected and the notice with "Don't send" is on screen: a
@@ -356,7 +359,8 @@ input too. A change of `idle` is announced by `pane.view.changed`.
 - **An empty line may show text.** Both programs write a placeholder where nothing was typed, and
   Claude Code also a suggestion of what to say next, in faint text with its own cursor drawn over
   the first character. A line that holds nothing else is read as empty: the mark alone, also when
-  such a text goes on to further rows. Text a person typed is not faint. The screens of the real
+  such a text goes on to further rows. Text a person typed is not faint; a draft of one letter
+  under the cursor with faint text after it would read as empty too. The screens of the real
   programs (empty at the start, after a turn and after a draft was cleared, and with a draft) are
   fixtures.
 - **Two writes, checked twice.** The engine checks under the hold of the Core lock that takes the

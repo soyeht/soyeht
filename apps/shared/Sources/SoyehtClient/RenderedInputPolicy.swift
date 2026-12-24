@@ -64,8 +64,15 @@ public struct RenderedMessage: Equatable, Sendable {
   /// False once that view closed, started again or lost the connection while the message was on
   /// its way: it may not wait then.
   var mayWait = true
-  /// The ids of the person's messages that read this text when it was sent: another one is it.
-  var heard: Set<String> = []
+  /// Where the view ended when this was typed: only a message of the person that stands after it
+  /// can be this one. `nil` when that cannot be told.
+  var after: RenderedEnd?
+}
+
+/// The end of a view: its newest item, or a record that holds nothing yet.
+enum RenderedEnd: Equatable {
+  case empty
+  case item(String)
 }
 
 public enum RenderedDelivery: Equatable, Sendable {

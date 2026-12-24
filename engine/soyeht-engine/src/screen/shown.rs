@@ -135,7 +135,8 @@ impl Look {
 }
 
 /// Takes the faint text out of every row that starts with `mark` and holds nothing else, and out
-/// of the indented rows such a text goes on to.
+/// of the indented rows such a text goes on to. That is every such row of the screen, not only the
+/// input line: a prompt is read from the last row with the mark, so no other row is taken for it.
 fn without_ghost(screen: &vt100::Screen, mark: char, rows: &mut [String]) {
     let mut at = 0;
     while at < rows.len() {
@@ -154,7 +155,8 @@ fn without_ghost(screen: &vt100::Screen, mark: char, rows: &mut [String]) {
 
 /// Whether the row holds text from the column `from` on, all of it faint: the one other cell may
 /// be the first, drawn in reverse, which is how a program that hides the terminal's cursor draws
-/// its own over a placeholder.
+/// its own over a placeholder. A draft of one letter under that cursor with faint text after it is
+/// drawn the same way, and reads as empty too.
 fn faint(screen: &vt100::Screen, row: usize, from: u16) -> bool {
     let row = u16::try_from(row).unwrap_or(u16::MAX);
     let mut text = (from..screen.size().1)
@@ -230,6 +232,11 @@ mod tests {
                 "../../../soyeht-transcript/tests/fixtures/claude/prompts/typed.ansi"
             ),
             recorded!(
+                "claude",
+                "long-paste",
+                "../../../soyeht-transcript/tests/fixtures/claude/prompts/long-paste.ansi"
+            ),
+            recorded!(
                 "codex",
                 "empty-placeholder",
                 "../../../soyeht-transcript/tests/fixtures/codex/prompts/empty-placeholder.ansi"
@@ -249,6 +256,11 @@ mod tests {
                 "typed",
                 "../../../soyeht-transcript/tests/fixtures/codex/prompts/typed.ansi"
             ),
+            recorded!(
+                "codex",
+                "long-paste",
+                "../../../soyeht-transcript/tests/fixtures/codex/prompts/long-paste.ansi"
+            ),
         ];
         let second = Duration::from_secs(1);
         for (slug, name, output) in recorded {
@@ -266,7 +278,9 @@ mod tests {
                 .unwrap();
             std::fs::remove_dir_all(directory).unwrap();
             assert!(prompt.takes(&rows), "{slug} {name}");
-            assert_eq!(prompt.bare(&rows), name != "typed", "{slug} {name}");
+            // A long paste is drawn as a short mark that stands for it, which is text too.
+            let held = matches!(name, "typed" | "long-paste");
+            assert_eq!(prompt.bare(&rows), !held, "{slug} {name}");
         }
         // Text a person typed stays, also with the cursor drawn on its first character, and a
         // lone character under the cursor is a draft. A wrapped suggestion is not.

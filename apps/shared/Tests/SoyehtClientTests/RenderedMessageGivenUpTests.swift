@@ -156,14 +156,17 @@ extension PhoneMessageTests {
   /// that still holds it is emptied, so no tap types it a second time.
   @Test func aMessageSubmittedInTheTerminalAfterAllLeavesTheField() async throws {
     let withheld = PaneViewSayResult(acceptedBytes: 9, complete: false, refused: .pane_busy)
-    let refusals: [(String, ErrorKind?)] = [
-      ("no Enter", nil), ("left", .input_left), ("unknown", .internal_error),
+    let cut = PaneViewSayResult(acceptedBytes: 3, complete: false)
+    let refusals: [(String, ErrorKind?, PaneViewSayResult?)] = [
+      ("no Enter", nil, withheld), ("cut short", nil, cut), ("left", .input_left, nil),
+      ("unknown", .internal_error, nil),
     ]
-    for (name, refusal) in refusals {
+    for (name, refusal, answer) in refusals {
       // The same words said before are not this message.
       let before = Fixture.item("old", seq: 1, kind: .user_message, text: "next")
       let (engine, client, owner) = try await showing([before])
-      if let refusal { engine.saying = [refusal] } else { engine.said = withheld }
+      if let refusal { engine.saying = [refusal] }
+      if let answer { engine.said = answer }
       #expect(send("next", from: client))
       await settle { client.renderedViews.message(of: "p")?.state.mayHaveArrived == true }
       let other = Fixture.item("other", seq: 2, kind: .user_message, text: "something else")
@@ -180,6 +183,110 @@ extension PhoneMessageTests {
       #expect(AgentPromptDrafts.shared.text(for: "p") == "", "\(name)")
       client.hideRenderedView("p", owner: owner)
     }
+  }
+
+  /// A message that may be in the input line, of a view that holds `items`.
+  private func leftInTheLine(_ items: [RenderedItem]) async throws -> (
+    PhoneEngine, EngineClient, RenderedViewOwner
+  ) {
+    let (engine, client, owner) = try await showing(items)
+    engine.saying = [.input_left]
+    #expect(send("next", from: client))
+    await settle { client.renderedViews.message(of: "p")?.state == .refused(.inputLeft) }
+    return (engine, client, owner)
+  }
+
+  private func typed(_ localId: String, seq: UInt64) -> RenderedItem {
+    Fixture.item(localId, seq: seq, kind: .user_message, text: "next")
+  }
+
+  private func expectKept(_ client: EngineClient, _ name: String) {
+    #expect(client.renderedViews.message(of: "p")?.state == .refused(.inputLeft), "\(name)")
+    #expect(AgentPromptDrafts.shared.text(for: "p") == "next", "\(name)")
+  }
+
+  /// The same words sent twice in a row: the record of the first one, which the view takes in
+  /// while the second waits, does not stand for the second.
+  @Test func aWaitingMessageIsNotTakenForTheSameWordsSaidWhileItWaited() async throws {
+    let (engine, client, owner) = try await waiting()
+    engine.items = [Fixture.item("a", seq: 1), typed("first", seq: 2)]
+    engine.saying = [.input_left]
+    engine.idle = true
+    await readAgain(client, engine)
+    await settle { client.renderedViews.message(of: "p")?.state == .refused(.inputLeft) }
+    await readAgain(client, engine)
+    expectKept(client, "the first one's record")
+    engine.items.append(typed("second", seq: 3))
+    await readAgain(client, engine)
+    #expect(client.renderedViews.message(of: "p") == nil)
+    #expect(AgentPromptDrafts.shared.text(for: "p") == "")
+    client.hideRenderedView("p", owner: owner)
+  }
+
+  /// The same words said long ago come back with another conversation, or with a record read
+  /// again from a later place.
+  @Test func anOlderMessageThatComesLaterLeavesTheFieldAsItIs() async throws {
+    let views: [(String, @MainActor (PhoneEngine) -> Void)] = [
+      (
+        "another conversation",
+        { engine in
+          engine.epoch = "e2"
+          engine.items = [Fixture.item("a", seq: 1), self.typed("old", seq: 2)]
+        }
+      ),
+      ("the record without the anchor", { engine in engine.items = [self.typed("old", seq: 9)] }),
+      (
+        "the record numbered anew",
+        { engine in
+          engine.items = [self.typed("old", seq: 8), Fixture.item("a", seq: 9)]
+        }
+      ),
+    ]
+    for (name, change) in views {
+      let (engine, client, owner) = try await leftInTheLine([Fixture.item("a", seq: 1)])
+      // The view is read from the start, as after it was closed.
+      client.hideRenderedView("p", owner: owner)
+      change(engine)
+      client.showRenderedView("p", owner: owner)
+      await settle { client.renderedViews.isCurrent("p") }
+      expectKept(client, name)
+      client.hideRenderedView("p", owner: owner)
+    }
+  }
+
+  @Test func theFirstMessageOfARecordLeavesTheFieldWhenItShows() async throws {
+    let (engine, client, owner) = try await leftInTheLine([])
+    engine.items = [typed("sent", seq: 1)]
+    await readAgain(client, engine)
+    #expect(client.renderedViews.message(of: "p") == nil)
+    #expect(AgentPromptDrafts.shared.text(for: "p") == "")
+    client.hideRenderedView("p", owner: owner)
+  }
+
+  /// The field changed with no notice of it: what the person wrote is not emptied.
+  @Test func aFieldWrittenSinceIsNotEmptied() async throws {
+    let (engine, client, owner) = try await leftInTheLine([Fixture.item("a", seq: 1)])
+    AgentPromptDrafts.shared.set("next, and then", for: "p")
+    engine.items.append(typed("sent", seq: 2))
+    await readAgain(client, engine)
+    #expect(client.renderedViews.message(of: "p") == nil, "the notice goes")
+    #expect(AgentPromptDrafts.shared.text(for: "p") == "next, and then")
+    client.hideRenderedView("p", owner: owner)
+  }
+
+  @Test func stopKeepsAWaitingMessage() async throws {
+    let (engine, client, owner) = try await waiting()
+    let typed = recordInput(client)
+    #expect(client.interruptRenderedTurn("p"))
+    await settle { client.terminalInput.isIdle }
+    #expect(await typed.pieces.map(\.text) == ["\u{1b}"])
+    #expect(client.renderedViews.message(of: "p")?.state == .waiting)
+    #expect(AgentPromptDrafts.shared.text(for: "p") == "next")
+    engine.idle = true
+    await readAgain(client, engine)
+    await settle { client.renderedViews.message(of: "p") == nil }
+    #expect(try said(engine).map(\.text) == ["next", "next"], "it goes once the harness waits")
+    client.hideRenderedView("p", owner: owner)
   }
 
   @Test func wordsDictatedIntoTheFieldAreThePersonsEdit() async throws {
