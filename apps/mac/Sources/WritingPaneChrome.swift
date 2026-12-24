@@ -58,11 +58,10 @@ import SwiftUI
     }
   }
 
-  /// Loads the viewport that holds `line` when the one on screen does not.
-  func revealLine(_ line: UInt32) {
-    guard let fileId = writing?.document.file.fileId, let viewport = file?.viewport,
-      line < viewport.fromLine || line >= viewport.toLine
-    else { return }
+  /// A click in the side list (a scene, a slide) is one jump, also when the page holds the line:
+  /// the drawing that takes it moves the caret there, and no later one moves it again.
+  func jump(toLine line: UInt32) {
+    guard let fileId = writing?.document.file.fileId else { return }
     client.perform { try await client.goToEditorLine(fileId, line: line) }
   }
 }

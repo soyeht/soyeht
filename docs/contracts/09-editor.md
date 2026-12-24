@@ -195,7 +195,8 @@ watches the disk, keeps history); the app renders and edits.
       and never because of a key. The other writing panes (presentations, the iPhone and the iPad)
       show the page of the caret.
       A scene of the list, and a slide on the Mac, is a jump as in 9c: the caret goes to its first
-      line, so it is the page of the caret that is read.
+      line, so it is the page of the caret that is read. The jump is made once, also when the page
+      holds the line: no later drawing of the pane moves the caret again.
     - A writing pane has no status bar: without a connection, a key for a caret that is not on
       the page is not typed, and the client says so at each key.
     - A page does not replace text that is being composed. On the Mac an accent of a dead key and
