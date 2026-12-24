@@ -106,7 +106,6 @@ fn start_a_subagent(core: &Core, state: &mut State, changes: &mut Changes) {
     };
     let context = Spawn {
         owner: Scope::Parent,
-        hidden: false,
         timestamp: None,
     };
     subagents::spawned(&core.store, PANE, 1, state, spawned, context, changes).unwrap();
