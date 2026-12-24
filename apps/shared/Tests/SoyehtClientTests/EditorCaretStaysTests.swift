@@ -269,6 +269,34 @@
     try await until { client.problem != nil }
   }
 
+  /// The page of the caret has no room for an edit that waits for a choice, and has none for the
+  /// next key either.
+  @MainActor @Test func heldEditsAreNotSentAgainForEveryKeyThatHasNoPage() async throws {
+    let surface = try await scrolledAway()
+    let client = surface.engine.client
+    let place = TextPosition(line: 6_001, column: 0)
+    var queue = EditorWriteQueue(base: "1", seenDiskRevision: "1")
+    queue.append(
+      [TextEdit(range: TextRange(start: place, end: place), text: "held")], base: "1",
+      seenDiskRevision: "1")
+    queue.halt = .conflict
+    client.editorWriteQueues["file-1"] = queue
+    surface.type("A")
+    try await until { client.problem != nil }
+    #expect(client.problem == ClientPolicy.editorKeysNotTyped)
+    client.problem = nil
+    let reads = surface.engine.reads
+    surface.type("BC")
+    await letRun()
+    #expect(surface.engine.reads == reads)
+    #expect(client.problem == nil)
+    // Once they are gone from here, a key asks for its page again.
+    client.editorWriteQueues["file-1"] = nil
+    surface.type("D")
+    try await surface.settle(revision: 2)
+    #expect(surface.engine.lines[3] == "Dline 4")
+  }
+
   @MainActor @Test func aConnectionThatEndsWhileThePageIsReadRaisesNoAlert() async throws {
     let surface = try await scrolledAway()
     let client = surface.engine.client
@@ -558,6 +586,11 @@
     #expect(file.screenplayTyping(in: text, range: shown, replacement: "A") == nil)
     #expect(file.screenplayAdvance(in: text, cursor: end, kind: .action, tab: false) == nil)
     #expect(file.screenplayLine(in: text, range: shown, words: "A", as: .action) == nil)
+    // A click where the caret is drawn already moves nothing, and is their choice all the same.
+    var clicked = text
+    clicked.placed()
+    let after = clicked.replace(shown, with: "A")
+    #expect(after?.edit.range.start.line == 1_999)
     // The person puts the caret on a line that is there.
     text.selected(NSRange(location: 0, length: 0))
     let typed = text.replace(NSRange(location: 0, length: 0), with: "A")

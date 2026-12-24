@@ -461,6 +461,8 @@ struct EditorNativeViewport: NSViewRepresentable {
           parent.client.reportEditorFailure(error, fileId: fileId)
         }
         requestedViewportStart = nil
+        // A page drawn while this request waited its turn could not ask for the next one.
+        if parent.view.pageRead != page { requestViewportIfNeeded() }
       }
     }
 

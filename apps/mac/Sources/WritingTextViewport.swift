@@ -32,6 +32,7 @@ struct WritingTextViewport: WritingScrollViewport {
         name: NSView.boundsDidChangeNotification, object: scroll.contentView)
       scrollView = scroll
       configureTextView()
+      textView.onClick = { [weak self] in self?.text.placed() }
       textView.writingFormatShortcutHandler = { [weak self] kind in
         self?.applyFormatShortcut(kind)
       }
