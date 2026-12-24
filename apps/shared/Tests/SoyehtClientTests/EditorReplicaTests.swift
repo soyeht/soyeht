@@ -89,6 +89,8 @@ import Testing
   #expect(client.editorFiles[file.fileId]?.diagnostics.first?.diagnosticId == "diagnostic-1")
 
   saved.revision = "3"
+  // The engine counts the disk version up: a save after the conflict above writes a newer one.
+  saved.diskRevision = "4"
   try client.applyEditorEvent(
     .fileSaved,
     .encoded(
