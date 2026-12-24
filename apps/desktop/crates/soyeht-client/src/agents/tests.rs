@@ -714,66 +714,6 @@ fn a_move_replaces_a_divider_drag_that_was_still_showing() {
 }
 
 #[test]
-fn a_split_is_made_like_the_pane_it_splits() {
-    let mut state = State::default();
-    state.apply(Event::Connected(Snapshot {
-        workspaces: vec![workspace("w")],
-        panes: vec![
-            crate::testing::agent_pane("a", "w", json!({"harness": "claude"})),
-            pane("t", "w", "terminal"),
-        ],
-        ..Snapshot::default()
-    }));
-    let split = |anchor: &str| state.split_request(anchor, "w".into(), false, 7);
-    assert!(matches!(
-        split("a"),
-        Command::CreateAgent { harness, cwd, ticket: 7, .. }
-            if harness == "claude" && cwd.as_deref() == Some("/work")
-    ));
-    let shell = Command::CreateTerminal {
-        workspace_id: "w".into(),
-        cwd: Some("/work".into()),
-        ticket: 7,
-    };
-    assert_eq!(split("t"), shell);
-}
-
-#[test]
-fn a_split_in_the_web_place_opens_a_web_pane() {
-    let mut page = pane("p", "w", "web");
-    page.url = Some("https://example.test/page".into());
-    page.incognito = Some(true);
-    let mut file = pane("f", "w", "web");
-    file.url = Some("http://127.0.0.1:4000/index.html".into());
-    file.project_path = Some("index.html".into());
-    let mut state = State::default();
-    state.apply(Event::Connected(Snapshot {
-        workspaces: vec![workspace("w")],
-        panes: vec![page, file],
-        ..Snapshot::default()
-    }));
-    let split = |anchor: &str| state.split_request(anchor, "w".into(), true, 8);
-    assert_eq!(
-        split("p"),
-        Command::OpenWeb {
-            workspace_id: "w".into(),
-            url: Some("https://example.test/page".into()),
-            incognito: true,
-            ticket: 8,
-        }
-    );
-    assert_eq!(
-        split("f"),
-        Command::OpenWeb {
-            workspace_id: "w".into(),
-            url: None,
-            incognito: false,
-            ticket: 8,
-        }
-    );
-}
-
-#[test]
 fn a_pane_opens_in_the_folder_it_is_asked_for_else_in_the_one_of_its_workspace() {
     let (state, _) = connected(&[("a", "terminal")]);
     assert_eq!(

@@ -777,4 +777,6 @@ mod hidden_tests;
 #[cfg(test)]
 mod session_tests;
 #[cfg(test)]
+mod split_tests;
+#[cfg(test)]
 mod tests;
