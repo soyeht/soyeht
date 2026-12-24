@@ -77,5 +77,8 @@ the first thread needs to copy 64 KiB of memory.
   answering; lines still in the pipe or in memory after that are lost.
 - A log on a disk that has stopped answering costs at most 2 MiB of memory: the
   lines that wait and the ones being written.
-- `ptyd.log` is not covered here. The supervisor keeps no editor loops and
-  writes a few lines per start.
+- `ptyd.log` was not covered at first, since the supervisor writes a few lines per
+  start. It is now (2026-12-24): both programs use the same rotation
+  (`soyeht_platform::log::stderr_rotation`), whose own events are named `log.*` in
+  either file. A supervisor that ends because its program was removed waits for
+  its last lines first.

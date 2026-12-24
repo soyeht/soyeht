@@ -1,8 +1,8 @@
-//! A size bound for the engine log.
+//! A size bound for the log of the engine and of the supervisor.
 //!
-//! The launch agent points the engine's stderr at `engine.log` and nothing
+//! What starts them points the stderr of each at its log file and nothing
 //! else ever trims it, so one runaway loop could fill the disk. When stderr is
-//! a regular file the engine now puts a pipe in its place and copies
+//! a regular file the program puts a pipe in its place and copies
 //! the lines into a [`RotatingFile`] at the same path: at most `keep + 1`
 //! files of about `max_bytes` each, rotated only between lines so every record
 //! stays a whole JSON line. A slow disk holds back nobody who logs ([`backlog`]).
@@ -11,7 +11,10 @@
 
 mod backlog;
 
-use crate::log::{self, rotating::RotatingFile};
+use crate::log::{
+    self,
+    rotating::{KEEP_ROTATED, MAX_BYTES, RotatingFile},
+};
 use backlog::{Backlog, FLUSH_MARKER};
 use std::{
     fs::File,
@@ -41,10 +44,20 @@ pub struct StderrRotation {
     flushed: mpsc::Receiver<()>,
 }
 
+/// Bounds the log file that the program was started with as its stderr, for as long as the answer
+/// is kept. A log that cannot be bounded is used as it is, and says so.
+#[must_use]
+pub fn bound_stderr() -> Option<StderrRotation> {
+    capture_stderr(MAX_BYTES, KEEP_ROTATED).unwrap_or_else(|error| {
+        log::failure("log.rotation_unavailable", &error);
+        None
+    })
+}
+
 /// Replaces stderr with a rotating copy when stderr is a regular file.
 /// Returns `None` when it is not (a terminal or a pipe needs no bound) or when
 /// the platform cannot name the file behind a descriptor.
-pub fn capture_stderr(max_bytes: u64, keep: usize) -> io::Result<Option<StderrRotation>> {
+fn capture_stderr(max_bytes: u64, keep: usize) -> io::Result<Option<StderrRotation>> {
     let original = system::current_stderr()?;
     let target = File::from(original.try_clone()?);
     if !target.metadata()?.is_file() {
@@ -59,21 +72,19 @@ pub fn capture_stderr(max_bytes: u64, keep: usize) -> io::Result<Option<StderrRo
     let (acknowledge, flushed) = mpsc::channel();
     let filling = Arc::clone(&backlog);
     thread::Builder::new()
-        .name("engine-log-pipe".into())
+        .name("log-pipe".into())
         .spawn(move || {
             // ignored: nowhere to report: stderr is this pipe.
             let _ = filling.fill(reader);
         })?;
-    thread::Builder::new()
-        .name("engine-log".into())
-        .spawn(move || {
-            // ignored: nowhere to report: this is the log.
-            let _ = backlog.drain(&mut log, || {
-                // ignored: the sender only wakes a waiting drop, and a drop that finds the
-                // thread gone has nothing left to wait for
-                let _ = acknowledge.send(());
-            });
-        })?;
+    thread::Builder::new().name("log".into()).spawn(move || {
+        // ignored: nowhere to report: this is the log.
+        let _ = backlog.drain(&mut log, || {
+            // ignored: the sender only wakes a waiting drop, and a drop that finds the
+            // thread gone has nothing left to wait for
+            let _ = acknowledge.send(());
+        });
+    })?;
     // Last, so that standard error is never a pipe that nobody reads.
     system::redirect_stderr(&writer)?;
     Ok(Some(StderrRotation {
@@ -88,11 +99,11 @@ impl Drop for StderrRotation {
         // A failure is logged on whatever stderr is by then: the original file once it is back.
         // Without it the line goes through the pipe, which the flush below still drains.
         if let Err(error) = system::restore_stderr(&self.original) {
-            log::failure("engine.log_restore_failed", &error);
+            log::failure("log.restore_failed", &error);
         }
         if !flush(&self.writer, &self.flushed, FLUSH_DEADLINE) {
             log::event(
-                "engine.log_flush_failed",
+                "log.flush_failed",
                 &[("deadline_ms", &FLUSH_DEADLINE.as_millis().to_string())],
             );
         }
@@ -101,7 +112,7 @@ impl Drop for StderrRotation {
 
 /// Waits until the copy threads have written everything `writer` carried before this call.
 /// The marker travels behind those bytes, so the wait ends when they are in the file, even
-/// when a process the engine started still holds the pipe open. `false` means one of them
+/// when a process this one started still holds the pipe open. `false` means one of them
 /// is gone or did not answer in `deadline`.
 fn flush(writer: &PipeWriter, flushed: &mpsc::Receiver<()>, deadline: Duration) -> bool {
     // A thread writes the marker so that a pipe nobody drains cannot hold the caller past

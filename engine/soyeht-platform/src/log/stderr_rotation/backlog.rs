@@ -1,9 +1,9 @@
-//! The log lines between the engine's standard error and its file.
+//! The log lines between a program's standard error and its file.
 //!
 //! One thread reads the pipe ([`Backlog::fill`]) and another writes the file ([`Backlog::drain`]).
 //! The reader waits only for the pipe, never for the disk, so the pipe does not stay full and
-//! nobody who writes to standard error waits for the log: not a thread that holds the Core lock,
-//! not a panic, not a program the engine started. When the disk is slower than the log, lines are
+//! nobody who writes to standard error waits for the log: not a thread that holds the engine's Core
+//! lock, not a panic, not a program this one started. When the disk is slower than the log, lines are
 //! lost and counted.
 
 use crate::log::{
@@ -19,7 +19,7 @@ use std::{
 const READ_CHUNK_BYTES: usize = 16 * 1024;
 /// The most bytes of lines that wait for the disk, beside as many that are being written.
 pub(super) const BACKLOG_BYTES: usize = 1024 * 1024;
-/// A line the engine writes into its own pipe on shutdown. Everything written before it has
+/// A line the program writes into its own pipe on shutdown. Everything written before it has
 /// been copied into the file by the time it is acknowledged. A writer that stopped in
 /// the middle of a line leaves the marker glued to its end, so the marker is recognised at the
 /// end of a line too.

@@ -131,7 +131,9 @@ fn refuse(stream: &mut Stream, kind: &str, message: &str) -> Result<()> {
     send(stream, &error(kind, message))
 }
 
-pub fn run(directory: &Path) -> Result<()> {
+/// Serves the engine until it fails. `before_exit` is called before the process ends any other way
+/// than by returning from here.
+pub fn run(directory: &Path, before_exit: impl FnOnce() + Send + 'static) -> Result<()> {
     let _lock = match lock_singleton(directory, PTYD_LOCK) {
         Ok(lock) => lock,
         Err(LockError::Held) => return Err(Error::AlreadyRunning),
@@ -151,7 +153,9 @@ pub fn run(directory: &Path) -> Result<()> {
     // registration of the program no longer restarts it (ADR 0130; not on Windows,
     // `program::on_gone`).
     end_when_program_is_gone(soyeht_platform::program::on_gone, gone_endpoint, || {
-        std::process::exit(i32::from(soyeht_process::leave(Stop::ProgramGone)))
+        let status = soyeht_process::leave(Stop::ProgramGone);
+        before_exit();
+        std::process::exit(i32::from(status))
     });
     let registry = Registry::load(directory)?;
     let state = Arc::new(Mutex::new(State::new(directory.to_owned(), registry)));

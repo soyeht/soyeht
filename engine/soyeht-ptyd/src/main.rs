@@ -1,11 +1,17 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+use soyeht_platform::log::stderr_rotation::{self, StderrRotation};
 use soyeht_protocol::{
     data_directory::{data_directory, selected_profile},
     profile::{PTYD_LOG, SELECTION_ENV},
 };
 use soyeht_ptyd::{Error, Result};
-use std::{env, path::PathBuf, process::ExitCode};
+use std::{
+    env,
+    path::PathBuf,
+    process::ExitCode,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 fn main() -> ExitCode {
     match run() {
@@ -35,6 +41,8 @@ fn run() -> Result<()> {
         soyeht_ptyd::pipe_guard::run(fd)?;
         return Ok(());
     }
+    // The guardian above has a log of its own.
+    let log = KeptLog(Arc::new(Mutex::new(stderr_rotation::bound_stderr())));
     // One descriptor or more for every terminal and agent: the limit a service starts with holds
     // about seventy panes. The guardian above is not a supervisor and keeps the one it got.
     soyeht_platform::descriptors::raise_and_log();
@@ -53,6 +61,21 @@ fn run() -> Result<()> {
         data: directory.clone(),
         log: PTYD_LOG,
     });
-    soyeht_ptyd::server::run(&directory)?;
+    let at_exit = Arc::clone(&log.0);
+    soyeht_ptyd::server::run(&directory, move || end_log(&at_exit))?;
     Ok(())
+}
+
+/// The bound on `ptyd.log`, until `run` ends or the supervisor exits because its program is gone.
+struct KeptLog(Arc<Mutex<Option<StderrRotation>>>);
+
+impl Drop for KeptLog {
+    fn drop(&mut self) {
+        end_log(&self.0);
+    }
+}
+
+/// Writes the last lines into the file.
+fn end_log(log: &Mutex<Option<StderrRotation>>) {
+    drop(log.lock().unwrap_or_else(PoisonError::into_inner).take());
 }
