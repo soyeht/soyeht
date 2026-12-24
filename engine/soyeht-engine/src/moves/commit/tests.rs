@@ -202,8 +202,8 @@ fn a_row_whose_read_runs_is_left_as_it_is() {
     let refused = cancel_of(&mut core, &connection).unwrap_err();
     assert!(matches!(refused, errors::Error::PaneBusy(_)), "{refused:?}");
     crate::moves::advance(&mut core).unwrap();
-    assert_eq!(status_of(&mut core, &connection)["state"], "committing");
     assert_eq!(said(&core), (MoveState::Committing, None));
+    assert_eq!(status_of(&mut core, &connection)["state"], "committing");
     crate::test_paths::remove_after(core, directory);
 }
 
