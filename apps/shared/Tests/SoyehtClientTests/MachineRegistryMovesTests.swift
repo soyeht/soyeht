@@ -46,6 +46,14 @@
       return counter
     }
 
+    /// Why "Move to…" is dimmed for the pane, as the menu says it.
+    private func reason(_ client: EngineClient) -> String? {
+      guard case .disabled(let reason) = MoveSheetEntry.menu(for: "p", in: client) else {
+        return nil
+      }
+      return reason ?? "no reason"
+    }
+
     private func sheet(_ client: EngineClient) -> [String]? {
       MoveSheetEntry.model(for: "p", in: client)?.sheet.candidates.map(\.name)
     }
@@ -53,7 +61,7 @@
     @Test func withNoOtherMachineNothingIsOfferedAndTheWordsStillNameThisComputer() throws {
       let registry = try registry()
       let local = registry.local
-      #expect(!MoveSheetEntry.offered(for: "p", in: local) && sheet(local) == nil)
+      #expect(reason(local) == ClientPolicy.moveNoComputers && sheet(local) == nil)
       #expect(local.moveRoute?()?.targets.isEmpty == true)
       #expect(local.moveRoute?()?.here == "Studio")
       // The other computer keeps the name, so there it is not "this computer".
@@ -65,11 +73,15 @@
     @Test func aMachineThatHasAnsweredIsOfferedByItsNameUntilThePaneCannotMove() throws {
       let registry = try registry([("m1", "Linux box", "e1")])
       let (local, box) = (registry.local, try #require(registry.handles.first).client)
-      #expect(!MoveSheetEntry.offered(for: "p", in: local), "it has not answered yet")
+      #expect(reason(local)?.hasPrefix("Linux box is not answering.") == true)
       greet(box, name: "box", offering: [])
-      #expect(!MoveSheetEntry.offered(for: "p", in: local), "its engine is too old")
+      #expect(reason(local)?.hasPrefix("Linux box runs a version of Soyeht") == true)
       greet(box, name: "box")
       #expect(sheet(local) == ["Linux box"], "the name the person gave it")
+      #expect(reason(local) == nil)
+      greet(local, name: "Studio", offering: [])
+      #expect(reason(local)?.hasPrefix("Studio runs a version of Soyeht") == true)
+      greet(local, name: "Studio")
       // One that drops stays: the sheet says it did not answer, and its open moves are decided.
       box.disconnect()
       #expect(sheet(local) == ["Linux box"])
@@ -78,20 +90,22 @@
       pane.move = PaneMove(moveId: "m", state: .committed, peer: peer)
       local.acceptPane(pane)
       #expect(sheet(local) == nil, "the record of a session that moved")
+      #expect(reason(local) == "This session already moved to Linux box.")
       local.acceptPane(PaneLayoutFixture.pane("p", workspace: "w", mode: .agent))
       local.openMoves.apply(
         MoveUpdatedEvent(
           eventId: "1", at: "", moveId: "m", side: .source, state: .prepared, paneId: "p"))
-      #expect(sheet(local) == nil, "a move of it is open")
+      #expect(sheet(local) == nil && reason(local) == ClientPolicy.moveRefusalAlreadyMoving)
+      local.openMoves = MoveOpenMoves()
       local.connected = false
-      #expect(!MoveSheetEntry.offered(for: "p", in: local))
+      #expect(sheet(local) == nil && reason(local) == "no reason")
     }
 
     @Test func aMachineAddedWhileTheWindowIsOpenIsOfferedWithoutOpeningItAgain() async throws {
       let registry = try registry()
       let local = registry.local
       func asksAgain() -> Counter {
-        observing { #expect(!MoveSheetEntry.offered(for: "p", in: local)) }
+        observing { #expect(reason(local) != nil) }
       }
       let added = asksAgain()
       let handle = try registry.add(name: "Linux box", target: "ana@box")
@@ -181,6 +195,126 @@
       }
       let status = RequestMethod.moveStatus.rawValue
       #expect(Set(asked) == ["here \(status)", "box \(status)"])
+    }
+
+    @Test func everySharedCaseOfARemovalAsksOrRefusesAsItSays() throws {
+      let answers: [String: MachineRemoval] = [
+        "ask": .asks, "askWithWarning": .asksAboutTheMove, "refuse": .refuses,
+      ]
+      let cases = ContractVector.cases(try ContractVector.load("machine-remove"), "cases")
+      #expect(cases.count >= 9)
+      for item in cases {
+        let state = try ContractVector.machineState(item["machine"].string ?? "")
+        let shown = MachineRemoval.of(state, moveOpen: try #require(item["moveOpen"].bool))
+        #expect(shown == answers[item["expected"].string ?? ""], "\(item["name"].string ?? "")")
+      }
+    }
+
+    /// A machine reached by `ssh`, with this computer and the machine `m2` beside it.
+    private func moving() async throws -> (MachineRegistry, MachineHandle) {
+      let registry = try registry([("m2", "Laptop", "e2")])
+      let handle = try registry.add(name: "Linux box", target: "ana@box")
+      #expect(await settles(within: 3000) { handle.machine.engineId == "e9" })
+      return (registry, handle)
+    }
+
+    private func tell(
+      _ client: EngineClient, _ side: MoveSide, _ state: MoveState, peer: String
+    ) {
+      client.openMoves.apply(
+        MoveUpdatedEvent(
+          eventId: "1", at: "", moveId: "m", side: side, state: state, paneId: "p",
+          peer: MovePeer(engineId: peer, name: "other")))
+    }
+
+    @Test func onlyAMoveThatStartsThereAndCanBeDecidedHereKeepsAMachine() async throws {
+      let (registry, handle) = try await moving()
+      defer { registry.stop() }
+      greet(handle.client, name: "box")
+      #expect(registry.removal(of: handle.id) == .asks)
+      for state in [MoveState.preparing, .prepared, .committing] {
+        tell(handle.client, .source, state, peer: "e2")
+        #expect(registry.removal(of: handle.id) == .refuses, "\(state)")
+        #expect(registry.removal(of: "m2") == .asks)
+      }
+      tell(handle.client, .source, .prepared, peer: "e7")
+      #expect(registry.removal(of: handle.id) == .asks, "this window cannot decide a move to e7")
+      tell(handle.client, .target, .arrived, peer: "e2")
+      #expect(registry.removal(of: handle.id) == .asks, "the move ends there")
+    }
+
+    @Test func aMachineThatAnswersIsKeptAndOneThatIsAwayGoesOnlyWhenThePersonSaysSo() async throws {
+      let (registry, handle) = try await moving()
+      defer { registry.stop() }
+      let (box, id) = (handle.client, handle.id)
+      greet(box, name: "box")
+      tell(box, .source, .prepared, peer: "e0")
+      for leaving in [false, true] {
+        await #expect(throws: MachineError.moveOpen) {
+          try await registry.remove(id, leavingMoveOpen: leaving)
+        }
+      }
+      #expect(MachineError.moveOpen.localizedDescription == ClientPolicy.machineRemoveMoveOpen)
+      box.disconnect()
+      #expect(registry.removal(of: id).note == ClientPolicy.machineRemoveMoveAway)
+      await #expect(throws: MachineError.moveOpen) { try await registry.remove(id) }
+      #expect(registry.handles.map(\.id) == ["m2", id])
+      try await registry.remove(id, leavingMoveOpen: true)
+      #expect(registry.handles.map(\.id) == ["m2"])
+    }
+
+    @Test func aMachineThatComesBackBetweenTheQuestionAndThePressIsKept() async throws {
+      let (registry, handle) = try await moving()
+      defer { registry.stop() }
+      greet(handle.client, name: "box")
+      tell(handle.client, .source, .prepared, peer: "e0")
+      handle.client.disconnect()
+      #expect(registry.removal(of: handle.id) == .asksAboutTheMove, "what the question said")
+      greet(handle.client, name: "box")
+      await #expect(throws: MachineError.moveOpen) {
+        try await registry.remove(handle.id, leavingMoveOpen: true)
+      }
+      #expect(registry.handles.map(\.id) == ["m2", handle.id])
+    }
+
+    /// The machine is asked to revoke this computer, and a move opens there before it answers.
+    @Test func aMoveThatOpensWhileAPairedMachineIsAskedKeepsItUnlessItRevokedThisComputer()
+      async throws
+    {
+      for revokes in [false, true] {
+        let registry = try registry([("m1", "Linux box", "e1")])
+        defer { registry.stop() }
+        let box = try #require(registry.handles.first).client
+        greet(box, name: "box")
+        var asked: [RequestMethod] = []
+        box.requestStub = { method, _ in
+          asked.append(method)
+          self.tell(box, .source, .preparing, peer: "e0")
+          guard revokes else { throw ClientFailure.requestTimeout(method.rawValue) }
+          return .object([:])
+        }
+        if revokes {
+          #expect(try await registry.remove("m1") == .removed)
+        } else {
+          await #expect(throws: MachineError.moveOpen) { try await registry.remove("m1") }
+        }
+        #expect(asked == [.deviceRevoke])
+        #expect(registry.handles.map(\.id) == (revokes ? [] : ["m1"]))
+      }
+    }
+
+    @Test func aMachineThatCanDecideNothingAnyMoreIsRemovedAsAnyOther() async throws {
+      for problem in [
+        ClientFailure.route(.revoked), .engine(.changed(engineId: "e8")),
+      ] {
+        let (registry, handle) = try await moving()
+        defer { registry.stop() }
+        tell(handle.client, .source, .prepared, peer: "e0")
+        handle.client.endRoute(with: problem)
+        #expect(registry.removal(of: handle.id) == .asks)
+        try await registry.remove(handle.id)
+        #expect(registry.handles.map(\.id) == ["m2"])
+      }
     }
 
     @Test func aMachineThatHasNotAnsweredDidNotAnswerAndIsNotTooOld() async throws {

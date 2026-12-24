@@ -43,12 +43,15 @@ private func snapshot(_ infos: [MoveInfo]) throws -> [String: [JsonValue]] {
 private func route(_ rig: MoveRig) -> @MainActor () -> MoveRoute? {
   {
     MoveRoute(
-      source: MoveParty(machine: rig.source, peer: MovePeer(engineId: "e1", name: "Mac")),
+      source: MoveComputer(
+        engineId: "e1", name: "Mac",
+        party: MoveParty(machine: rig.source, peer: MovePeer(engineId: "e1", name: "Mac")),
+        offersMove: true),
       targets: [
         MoveComputer(
           engineId: "e2", name: "Linux box",
           party: MoveParty(machine: rig.target, peer: linuxBox), offersMove: true)
-      ], here: "Mac")
+      ])
   }
 }
 

@@ -140,13 +140,16 @@ private struct MovingWindow {
   /// The other machines of the window are the engines `ids`.
   func reach(_ ids: [String]) {
     var route = MoveRoute(
-      source: MoveParty(
-        machine: rig.source, peer: MovePeer(engineId: "engine-laptop", name: "Mac")),
+      source: MoveComputer(
+        engineId: "engine-laptop", name: "Mac",
+        party: MoveParty(
+          machine: rig.source, peer: MovePeer(engineId: "engine-laptop", name: "Mac")),
+        offersMove: true),
       targets: ids.map {
         MoveComputer(
           engineId: $0, name: "server", party: MoveParty(machine: rig.target, peer: server),
           offersMove: true)
-      }, here: "Mac")
+      })
     route.time = MoveClock(world: rig.world)
     client.moveRoute = { route }
   }
@@ -280,8 +283,7 @@ private struct MovingWindow {
     var movable: [PaneMode] = []
     for mode in PaneMode.allCases {
       let window = try MovingWindow(.released, missing: .silentTarget, mode: mode)
-      window.client.engineCapabilities = [EngineCapability.session_move.rawValue]
-      guard MoveSheetEntry.offered(for: "p", in: window.client) else { continue }
+      guard MoveSheetEntry.menu(for: "p", in: window.client) == .enabled else { continue }
       movable.append(mode)
       for state in [MoveState.preparing, .prepared, .committing, .committed] {
         window.show(state, mode: mode)

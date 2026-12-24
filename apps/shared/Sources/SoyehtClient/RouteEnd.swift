@@ -20,6 +20,9 @@ public enum RouteEndReason: Sendable, CaseIterable {
   case noTailnet
   /// What answered at a paired machine's address could not prove it is the engine paired with.
   case notPairedEngine
+  /// This device holds as many connections to the paired machine as it may: dialled again, because
+  /// the limit passes when one of them ends.
+  case connectionLimit
   /// The paired machine no longer accepts this computer: the person pairs again.
   case revoked
 
@@ -28,7 +31,7 @@ public enum RouteEndReason: Sendable, CaseIterable {
   /// revoked access is paired again). So a machine whose services are not registered is asked to
   /// start them once, not at every wait.
   public var retriedByTimer: Bool {
-    [.ended, .unreachable, .noTailnet, .notPairedEngine].contains(self)
+    [.ended, .unreachable, .noTailnet, .notPairedEngine, .connectionLimit].contains(self)
   }
 
   /// The words the person sees; `ended` has none of its own, the machine is shown as not reachable.
@@ -47,6 +50,7 @@ public enum RouteEndReason: Sendable, CaseIterable {
     case .notSoyeht: ClientPolicy.machineNotSoyeht
     case .noTailnet: ClientPolicy.machineNoTailnet
     case .notPairedEngine: ClientPolicy.machineNotPairedEngine
+    case .connectionLimit: ClientPolicy.deviceConnectionLimit
     case .revoked: ClientPolicy.machineRevoked
     }
   }

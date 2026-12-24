@@ -290,19 +290,37 @@ struct MoveSheetTests {
     #expect(sheet.deciding(.finish)?.choice.paneId == "p")
   }
 
-  @Test("Move to… is offered only for an agent pane of an engine that moves, with a computer")
-  func entry() {
-    func offered(
-      connected: Bool = true, moves: Bool = true, mode: PaneMode = .agent, computers: Int = 1
-    ) -> Bool {
-      MoveSheetEntry.offered(
-        connected: connected, engineOffersMove: moves, mode: mode, computers: computers)
+  /// The `preselected` section of `contracts/vectors/move.json`, which the Windows and Linux app
+  /// passes too.
+  @Test("the sheet chooses the computer the vector says, step by step")
+  func everyChoice() throws {
+    for found in ContractVector.cases(try ContractVector.load("move")["preselected"], "cases") {
+      let name = try need(found["name"].string, "name")
+      let count = try need(found["computers"].int, name)
+      var sheet = MoveSheet(
+        paneId: "p", harness: "", computers: (0..<count).map { ("e\($0)", "Computer \($0)") })
+      for step in try need(found["steps"].array, name) {
+        try ContractVector.expectKeys(step, ["computer", "does", "chosen"], name)
+        let does = try need(step["does"].string, name)
+        if does == "asksAgain" {
+          sheet.checkAgain()
+          #expect(sheet.chosen == step["chosen"].int, "\(name): after \(does)")
+          continue
+        }
+        let index = try need(step["computer"].int, name)
+        switch does {
+        case "ready": ready(&sheet, index, checked())
+        case "refused":
+          sheet.apply(.checked(index: index, .stopped(refused(.repository_not_found))))
+        case "failed":
+          let lost = MoveOutcome.stopped(cause: .cancelled, tryAgain: true)
+          sheet.apply(.checked(index: index, .stopped(lost)))
+        case "picked": sheet.choose(index)
+        default: Issue.record("\(name): unknown step \(does)")
+        }
+        #expect(sheet.chosen == step["chosen"].int, "\(name): after \(does)")
+      }
     }
-    #expect(offered())
-    #expect(!offered(connected: false))
-    #expect(!offered(moves: false))
-    #expect(!offered(mode: .terminal))
-    #expect(!offered(computers: 0))
   }
 
   @Test("a move that runs or waits for an answer is not closed with the sheet")
