@@ -185,13 +185,14 @@ struct AgentTranscriptNewest: Equatable, Sendable {
 }
 
 extension View {
-  /// A transcript shorter than its pane lies at the bottom of it. The keeper takes a longer one to
-  /// its end: an anchor that sets the offset puts it where a lazy stack estimates the end to be,
-  /// where it may have laid out no row and nothing reports again. Before macOS 15 and iOS 18,
-  /// which have no keeper, the anchor does both.
+  /// A transcript shorter than its pane lies at the bottom of it, and one that `opensAtEnd` is there
+  /// in its first frame: the end is where the newest rows, always laid out, really end
+  /// (`AgentTranscriptStack`). From then on the keeper keeps it there. Before macOS 15 and iOS 18,
+  /// which have no keeper, the anchor does it all.
   @ViewBuilder func liesAtBottom(opensAtEnd: Bool) -> some View {
     if #available(macOS 15, iOS 18, *) {
       defaultScrollAnchor(.bottom, for: .alignment)
+        .defaultScrollAnchor(opensAtEnd ? .bottom : nil, for: .initialOffset)
     } else {
       defaultScrollAnchor(opensAtEnd ? .bottom : nil)
     }
@@ -241,8 +242,7 @@ private struct TranscriptBottomKeeper: ViewModifier {
   let content: TranscriptContent
   @State private var byPhase = false
   @State private var memory = TranscriptKeeperMemory()
-  /// Counts the reports that were not followed and may be the last, to look again a moment later:
-  /// one under a person's input, and the first one, which only says where the view opened.
+  /// Counts the reports a person's input kept from being followed, to look again once it is over.
   @State private var deferred = 0
 
   func body(content: Content) -> some View {
@@ -262,11 +262,10 @@ private struct TranscriptBottomKeeper: ViewModifier {
       let follow = next.observe(from: old, to: new, byPerson: byPerson)
       if next != pin { pin = next }
       if follow { scrollToEnd(new) }
-      if (byPerson || old == new) && next.isPinned { deferred += 1 }
+      if byPerson && next.isPinned { deferred += 1 }
     }.task(id: deferred) {
       // A pinned transcript that grew under a person's input, without being moved off its end,
-      // is taken there once the input is over: no other report may come. Nor may one come for a
-      // transcript that opened short of its end, when all its rows have their heights already.
+      // is taken there once the input is over: no other report may come.
       do {
         try await Task.sleep(for: .seconds(TranscriptPersonInput.lingering))
       } catch { return }
