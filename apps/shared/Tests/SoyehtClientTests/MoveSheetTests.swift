@@ -136,14 +136,19 @@ struct MoveSheetTests {
 
   @Test("a push that did not work ends on its words and may be tried again")
   func pushFailed() {
-    var sheet = newSheet()
-    sheet.apply(.checked(index: 0, .stopped(refused(.too_large))))
-    _ = sheet.beginPush()
-    sheet.apply(.pushed(.failure(MovePushFailure(refused(.push_failed)))))
-    guard let page = stoppedPage(sheet) else { return }
-    #expect(page.tryAgain && page.lines.count == 1)
-    #expect(page.lines[0].contains("Check that Laptop can reach the origin"), "\(page.lines[0])")
-    #expect(!sheet.pushed)
+    let failed = MoveOutcome.stopped(
+      cause: .failed(ErrorKind.internal_error.rawValue), tryAgain: true)
+    // The source refused, or failed with an error of its own: the words are the same.
+    for outcome in [refused(.push_failed), failed] {
+      var sheet = newSheet()
+      sheet.apply(.checked(index: 0, .stopped(refused(.too_large))))
+      _ = sheet.beginPush()
+      sheet.apply(.pushed(.failure(MovePushFailure(outcome))))
+      guard let page = stoppedPage(sheet) else { return }
+      #expect(page.tryAgain && page.lines.count == 1)
+      #expect(page.lines[0].contains("Check that Laptop can reach the origin"), "\(page.lines[0])")
+      #expect(!sheet.pushed)
+    }
   }
 
   @Test("a push that still runs is not a failure")

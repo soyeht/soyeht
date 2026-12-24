@@ -568,13 +568,22 @@ fn pushing_sheet() -> Sheet {
 
 #[test]
 fn a_push_that_did_not_work_ends_on_its_words_and_may_be_tried_again() {
-    let mut sheet = pushing_sheet();
-    sheet.apply(Update::Pushed(Err(refusal("push_failed"))));
-    let Stage::Ended(Ended::Stopped { lines, try_again }) = &sheet.stage else {
-        panic!("{:?}", sheet.stage);
-    };
-    assert!(*try_again && lines[0].starts_with("The branch could not be pushed"));
-    assert!(!sheet.pushed);
+    // The source refused, or failed with an error of its own: the words are the same.
+    let failed = Box::new(Outcome::Stopped {
+        cause: Cause::Failed("internal_error".to_owned()),
+        try_again: true,
+    });
+    for outcome in [refusal("push_failed"), failed] {
+        let mut sheet = pushing_sheet();
+        sheet.apply(Update::Pushed(Err(outcome)));
+        let Stage::Ended(Ended::Stopped { lines, try_again }) = &sheet.stage else {
+            panic!("{:?}", sheet.stage);
+        };
+        assert!(*try_again && lines[0].starts_with("The branch could not be pushed"));
+        let named = format!("Check that {HERE} can reach the origin");
+        assert!(lines[0].contains(&named), "{lines:?}");
+        assert!(!sheet.pushed);
+    }
 }
 
 #[test]
