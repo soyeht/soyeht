@@ -7,6 +7,7 @@ use crate::{
     editor::{
         interfered_files::{InterferedFiles, Interference},
         test_fixture::EditorFixture,
+        test_support::Gate,
     },
     offload::Background,
 };
@@ -15,73 +16,11 @@ use soyeht_platform::testing::load_scaled;
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
 use uuid::Uuid;
-
-/// A point a disk operation can be held at, as a slow disk holds it.
-#[derive(Default)]
-struct Gate {
-    armed: AtomicBool,
-    denied: AtomicBool,
-    entered: AtomicUsize,
-    open: Mutex<bool>,
-    changed: Condvar,
-}
-
-impl Gate {
-    fn arm(&self) {
-        self.armed.store(true, Ordering::SeqCst);
-    }
-
-    /// Makes the operations that reach the gate fail, as a disk that refuses the write.
-    fn deny(&self) {
-        self.denied.store(true, Ordering::SeqCst);
-    }
-
-    fn pass(&self) {
-        if !self.armed.load(Ordering::SeqCst) {
-            return;
-        }
-        self.entered.fetch_add(1, Ordering::SeqCst);
-        let open = self.open.lock().unwrap();
-        // A test that fails must not leave the worker waiting for good.
-        let _ = self
-            .changed
-            .wait_timeout_while(open, load_scaled(Duration::from_secs(5)), |open| !*open)
-            .unwrap();
-    }
-
-    fn release(&self) {
-        *self.open.lock().unwrap() = true;
-        self.changed.notify_all();
-    }
-
-    /// Holds the next operation again, after a `release`.
-    fn hold_again(&self) {
-        *self.open.lock().unwrap() = false;
-    }
-
-    fn wait_for_visitors(&self, count: usize) {
-        let deadline = Instant::now() + load_scaled(Duration::from_secs(5));
-        while self.entered.load(Ordering::SeqCst) < count {
-            assert!(
-                Instant::now() < deadline,
-                "no disk operation reached the gate"
-            );
-            thread::sleep(Duration::from_millis(5));
-        }
-    }
-
-    fn visitors(&self) -> usize {
-        self.entered.load(Ordering::SeqCst)
-    }
-}
 
 /// A gate before every read and write, and an optional change of the file that lands just
 /// before a write, as another program's would.
@@ -108,7 +47,7 @@ impl Interference for Gated {
 
     fn before_write(&self, path: &Path) -> io::Result<()> {
         self.writes.pass();
-        if self.writes.denied.load(Ordering::SeqCst) {
+        if self.writes.is_denied() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         match self.before_write.lock().unwrap().take() {

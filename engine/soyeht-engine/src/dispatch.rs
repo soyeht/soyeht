@@ -2,7 +2,7 @@ use crate::{
     agents::{self, prompt},
     auth,
     core::Core,
-    editor::project_tree,
+    editor::{self, project_tree},
     errors::{self, Result},
     model::{self, Connected},
     moves,
@@ -490,6 +490,7 @@ impl Core {
             method::WRITING_SECTION_LIST => return self.writing_section_list(params),
             method::WRITING_STRUCTURE => return self.writing_structure(connection, params),
             method::FILE_SEARCH => return self.file_search(connection, params),
+            m if editor::shows_a_page(m) => return self.file_page(connection, m, params),
             m if project_tree::handles(m) => return self.project_tree(connection, m, params),
             method::PROJECT_FOLDER_CREATE => project_folder::create(self, connection, params)?,
             method::PROJECT_ENTRY_RENAME | method::PROJECT_ENTRY_DELETE => {

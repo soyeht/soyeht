@@ -13,6 +13,7 @@ mod find;
 pub(crate) mod interfered_files;
 #[cfg(test)]
 mod keystroke_tests;
+mod pages;
 mod persistence;
 mod project_delete;
 mod project_entries;
@@ -33,6 +34,7 @@ mod save_temporary_tests;
 mod schedule;
 mod search;
 mod service;
+mod syntax_trees;
 mod tabs;
 #[cfg(test)]
 pub(crate) mod test_fixture;
@@ -45,6 +47,7 @@ mod trash;
 mod undo;
 mod write_lock;
 
+pub(crate) use pages::shows_a_page;
 pub(crate) use project_delete::ProjectDeletes;
 pub(crate) use project_files::{ProjectFile, checked_wire_path, enumerate_project_files, language};
 pub use project_watch::Watches as ProjectWatches;
@@ -93,8 +96,6 @@ impl Core {
         params: &Value,
     ) -> Result<Value> {
         match method {
-            FILE_OPEN => self.file_open(connection, params),
-            FILE_READ => self.file_read(params),
             FILE_WRITE => self.file_write(connection, params),
             FILE_SAVE => self.file_save(params),
             FILE_WATCH => self.file_watch(connection, params),

@@ -1,3 +1,4 @@
+use soyeht_protocol::EditorLanguage;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},

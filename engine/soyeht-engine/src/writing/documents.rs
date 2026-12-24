@@ -501,7 +501,7 @@ impl Core {
                 screen,
             },
         );
-        self.editor.insert_parsed(file, syntax);
+        self.editor.insert_document(file, syntax);
     }
 }
 

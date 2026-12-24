@@ -31,7 +31,7 @@ impl Core {
             self.now_ms(),
         )?;
         let result = serde_json::to_value(FileWriteResult {
-            file: document(&prepared.file).map_err(errors::storage)?,
+            file: prepared.document()?,
             changed_lines: prepared.changed_lines.clone(),
         })
         .map_err(|_| errors::internal("File write result serialization failed"))?;
@@ -179,7 +179,7 @@ impl Core {
         let wire = document(&file).map_err(errors::storage)?;
         let result = json!({"file":wire});
         let events = vec![(event::FILE_SAVED.into(), json!({"file":wire,"by":author}))];
-        self.persist_editor_system("save", file, Some(version), result, events, true)
+        self.persist_editor_system("save", file, Some(version), result, events)
     }
 
     fn reload_editor_file(
@@ -206,7 +206,6 @@ impl Core {
             Some(version),
             json!({}),
             vec![(event::FILE_CHANGED_ON_DISK.into(), event)],
-            false,
         )
     }
 
@@ -232,7 +231,6 @@ impl Core {
             None,
             json!({}),
             vec![(event::FILE_CONFLICT.into(), event)],
-            true,
         )
     }
 
@@ -243,7 +241,6 @@ impl Core {
         version: Option<StoredFileVersion>,
         result: Value,
         events: Vec<(String, Value)>,
-        preserve_syntax: bool,
     ) -> Result<()> {
         let key = format!("{action}:{}:{}", file.file_id, file.disk_revision);
         let saved = file.clone();
@@ -255,12 +252,7 @@ impl Core {
             Ok((result, events))
         })
         .map_err(errors::storage)?;
-        if preserve_syntax {
-            self.editor
-                .replace_preserving_syntax(file.clone(), self.now_ms());
-        } else {
-            self.editor.replace(file.clone(), self.now_ms());
-        }
+        self.editor.replace(file.clone(), self.now_ms());
         self.publish(&mutation.events)?;
         self.track_language_file(&file);
         Ok(())

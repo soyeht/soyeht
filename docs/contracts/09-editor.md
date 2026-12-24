@@ -17,6 +17,27 @@ watches the disk, keeps history); the app renders and edits.
   in a 100k-line file; project search over 1 GB in < 1 s.
 - Large files are handled in pieces (rope or piece table); highlighting is
   incremental (tree-sitter); never reparse the whole file per keystroke.
+- No key and no read waits for a parse with the engine held: `file.write` stores
+  the edit and answers, and the engine parses the text apart, one parse per file
+  at a time, the newest text last. What a client gets as `highlights`:
+  - The page of `file.open` and of `file.read` has the colors of its text when they
+    are ready, or are ready within 250 ms, which is what the request waits. Else
+    `file.read` answers with the colors of the last text parsed, moved by the edits
+    since and never past the end of a line; a line that was edited may miss some.
+    With no text parsed yet the lines have none.
+  - No event says that the colors changed. A client has them from the next page it
+    reads. The Mac and the iPhone read again after a write is acknowledged and after
+    `file.saved` and `file.changed_on_disk`; the Windows and Linux app reads again
+    after the two events. All draw the colors they hold, moved by the typing,
+    meanwhile.
+  - A parse that takes longer than 500 ms after a key, or 5 s when nobody is typing
+    or the file has no colors yet, is given up, with one line in the log
+    (`engine.editor_syntax_given_up`). The file has no colors then until it has been
+    left alone for 2 s (longer each time it fails again) and is parsed in time.
+  - A text is parsed when a page of it is asked for, and from then on when somebody
+    types in it, never because its tab is open. The engine keeps the colors of the
+    files last used: at most eight, with 2 MB of text together or the one last used
+    alone. The next page of another file has its text parsed again.
 - While no language server runs for a file, a key makes one durable write: the
   draft. The engine stores once that the file is open for the server, not each
   revision of it, and tells the server the text it has when the server is ready.
@@ -48,8 +69,9 @@ watches the disk, keeps history); the app renders and edits.
 **Editing**
 7. Syntax highlighting (tree-sitter) for Rust, Swift, TypeScript, Python,
    JSON and shell; plain text for everything else. Markdown is plain text here,
-   in the code pane and in a writing document: the engine never parses it, so a
-   key costs the same however long the prose is.
+   in the code pane and in a writing document: the engine never parses it. A key
+   still copies the text once and stores the draft, so it costs more in a longer
+   one.
 8. Multi-cursor: `Cmd+D` selects the next occurrence, `Opt+click` adds a cursor.
 9. Auto-close brackets and quotes, auto-indent, toggle line comment (`Cmd+/`).
 9a. Undo and redo (`Cmd+Z`, `Cmd+Shift+Z`, Vim `u`) over an engine-owned,
