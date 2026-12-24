@@ -87,6 +87,8 @@ pub struct Core {
     pub vcs: soyeht_vcs::Service,
     pub editor: crate::editor::Service,
     pub(crate) project_watches: crate::editor::ProjectWatches,
+    /// The deletes of project entries under way (`editor/project_delete.rs`).
+    project_deletes: crate::editor::ProjectDeletes,
     pub(crate) skill_watches: crate::skills::Watches,
     /// What the tick remembers between its runs (ADR 0147, step 1b).
     tick: crate::tick_due::State,
@@ -237,6 +239,7 @@ impl Core {
                     .unwrap_or_else(|| Box::new(crate::editor::SystemFiles)),
             ))),
             project_watches: Default::default(),
+            project_deletes: Default::default(),
             skill_watches: Default::default(),
             tick: Default::default(),
             languages: crate::languages::Service::restore(language_servers)?,
@@ -324,6 +327,10 @@ impl Core {
         Ok(())
     }
 
+    pub(crate) fn project_deletes(&mut self) -> &mut crate::editor::ProjectDeletes {
+        &mut self.project_deletes
+    }
+
     pub(crate) fn move_progress(&mut self) -> &mut crate::moves::Progress {
         &mut self.move_progress
     }
@@ -363,26 +370,7 @@ impl Core {
     where
         F: FnOnce(&Change<'_>) -> soyeht_store::database::Result<(Value, Vec<(String, Value)>)>,
     {
-        let client = self
-            .clients
-            .get(connection)
-            .ok_or_else(|| errors::unauthorized("Connection not found"))?;
-        let actor = self.actor_json(connection)?;
-        let key = params["idempotencyKey"]
-            .as_str()
-            .ok_or_else(|| errors::invalid("Missing idempotency key"))?;
-        let fingerprint = crate::auth::call_fingerprint(method, params);
-        let mutation = StorePort::mutate_as(
-            &mut self.store,
-            &client.scope,
-            key,
-            &fingerprint,
-            Some(&actor),
-            change,
-        )
-        .map_err(errors::storage)?;
-        self.publish(&mutation.events)?;
-        Ok(mutation)
+        crate::caller::Caller::of(self, connection, method, params)?.mutate(self, change)
     }
 
     /// Who the connection is, as the store records it with an idempotency receipt.

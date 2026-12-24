@@ -25,8 +25,9 @@ use std::collections::BTreeMap;
 /// The delay after the first failed attempt is twice this; the delay doubles up to the cap.
 const RETRY_BASE_MS: i64 = 250;
 const RETRY_CAP_MS: i64 = 4_000;
-/// Failed starts of one pane (the first included) after which the pane is stopped.
-const MAX_ATTEMPTS: u32 = 5;
+/// Failed starts of one pane (the first included) after which the pane is stopped, and failed reads
+/// of its harness after which a dispatched task goes back to the list.
+pub(crate) const MAX_ATTEMPTS: u32 = 5;
 /// The event of a failed start in the log, once per change of kind and at growing intervals.
 const SPAWN_FAILED_EVENT: &str = "engine.pane_spawn_failed";
 /// Why a pane that could not be started says it stopped; it names no path or command.
@@ -35,13 +36,14 @@ const NOT_STARTED: &str = "The pane's process could not be started";
 /// cause, which closing a pane may cure.
 const NOT_STARTED_OPEN_FILES: &str = "The pane's process could not be started: Soyeht reached the system's limit of open files. Close a pane and open this one again.";
 
-struct Pending {
+/// The failed tries of one thing that is tried [`MAX_ATTEMPTS`] times, and when the next is due.
+pub(crate) struct Pending {
     streak: Streak,
     due_ms: i64,
 }
 
 impl Pending {
-    fn new(now: i64) -> Self {
+    pub(crate) fn new(now: i64) -> Self {
         Self {
             streak: Streak::retrying(RETRY_BASE_MS, RETRY_CAP_MS),
             due_ms: now,
@@ -50,10 +52,14 @@ impl Pending {
 
     /// Counts one more failed attempt and schedules the next. Returns false when the attempts
     /// are used up.
-    fn failed(&mut self, now: i64) -> bool {
+    pub(crate) fn failed(&mut self, now: i64) -> bool {
         self.streak.fail("failed");
         self.due_ms = now.saturating_add(self.streak.next_delay_ms());
         self.streak.attempts() < MAX_ATTEMPTS
+    }
+
+    pub(crate) fn is_due(&self, now: i64) -> bool {
+        self.due_ms <= now
     }
 }
 

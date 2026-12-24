@@ -26,7 +26,8 @@ showed three things at once:
 **A read may overtake the requests behind it.** `Offload::concurrent()` marks a request whose
 work runs while the connection goes on reading: the reply is sent when the work ends, and the
 client matches it by id. It is set only for reads no later request depends on: `file.diff`,
-`file.search` (without a replacement) and `servers.local.list`. Every other offloaded request
+`file.search` (without a replacement) and `servers.local.list`. The one change among them is
+`project.entry.delete`, which may take long and guards its path itself (ADR 0097). Every other offloaded request
 keeps its place in the connection's order, as ADR 0079 says. A connection has at most
 `CONCURRENT_OFFLOADS` of them in progress and then waits for one to end.
 

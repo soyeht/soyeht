@@ -3,8 +3,7 @@
 
 use super::words::fill;
 use soyeht_protocol::client_policy::{
-    MOVE_NO_COMPUTERS, MOVE_REFUSAL_ALREADY_MOVED, MOVE_REFUSAL_ALREADY_MOVING,
-    MOVE_REFUSAL_NOT_AN_AGENT_PANE,
+    MOVE_REFUSAL_ALREADY_MOVED, MOVE_REFUSAL_ALREADY_MOVING, MOVE_REFUSAL_NOT_AN_AGENT_PANE,
 };
 
 /// What the window knows about a pane and the computers it could move it to.
@@ -16,8 +15,8 @@ pub struct Facts<'a> {
     pub moved_to: Option<&'a str>,
     /// A move of this session is open.
     pub moving: bool,
-    /// The computers other than this one whose engine offers `session-move`, and this one's does.
-    pub computers: usize,
+    /// Why no session of this machine can move to another computer now, when none can.
+    pub obstacle: Option<&'a str>,
     pub connected: bool,
 }
 
@@ -40,8 +39,8 @@ pub fn entry(facts: Facts<'_>) -> Entry {
     if facts.moving {
         return why(MOVE_REFUSAL_ALREADY_MOVING);
     }
-    if facts.computers == 0 {
-        return why(MOVE_NO_COMPUTERS);
+    if let Some(obstacle) = facts.obstacle {
+        return why(obstacle);
     }
     if facts.connected {
         Entry::Enabled
@@ -53,13 +52,14 @@ pub fn entry(facts: Facts<'_>) -> Entry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soyeht_protocol::client_policy::MOVE_NO_COMPUTERS;
 
     fn facts() -> Facts<'static> {
         Facts {
             agent: true,
             moved_to: None,
             moving: false,
-            computers: 1,
+            obstacle: None,
             connected: true,
         }
     }
@@ -106,9 +106,9 @@ mod tests {
     }
 
     #[test]
-    fn with_no_other_computer_it_says_to_add_one() {
+    fn with_no_computer_to_go_to_it_says_why() {
         let alone = Facts {
-            computers: 0,
+            obstacle: Some(MOVE_NO_COMPUTERS),
             ..facts()
         };
         assert_eq!(

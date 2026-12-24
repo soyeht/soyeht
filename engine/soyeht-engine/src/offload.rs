@@ -96,7 +96,8 @@ impl Offload {
 
     /// Lets the connection go on with the requests behind this one while the work runs, so
     /// a slow read does not hold back the ones that follow it (ADR 0095). Only for a request
-    /// that no later request on the connection depends on: a read whose reply carries its id.
+    /// that no later request on the connection depends on: a read whose reply carries its id, or a
+    /// change that refuses the requests it would clash with.
     pub(crate) fn concurrent(mut self) -> Self {
         self.concurrent = true;
         self
