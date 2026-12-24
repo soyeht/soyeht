@@ -17,6 +17,32 @@ enum TextDifference {
     }
   }
 
+  /// `ends` moved out to where no character of either text is cut: one that is stored in two
+  /// halves, or a letter with an accent of its own.
+  static func wholeCharacters(
+    _ ends: (head: Int, tail: Int), _ old: String, _ new: String
+  ) -> (head: Int, tail: Int) {
+    var (head, tail) = ends
+    var moved = true
+    while moved {
+      moved = false
+      for text in [old as NSString, new as NSString] {
+        if let cut = character(cutAt: head, in: text) { (head, moved) = (cut.location, true) }
+        if let cut = character(cutAt: text.length - tail, in: text) {
+          (tail, moved) = (text.length - NSMaxRange(cut), true)
+        }
+      }
+    }
+    return (head, tail)
+  }
+
+  /// The character that goes on both sides of `place`.
+  private static func character(cutAt place: Int, in text: NSString) -> NSRange? {
+    guard place > 0, place < text.length else { return nil }
+    let character = text.rangeOfComposedCharacterSequence(at: place)
+    return character.location < place ? character : nil
+  }
+
   private static let unit = MemoryLayout<unichar>.size
 
   private static func units(of text: String) -> [unichar] {

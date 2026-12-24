@@ -59,12 +59,13 @@ public enum WritingDisplayText {
     return "Lines \(lines(of: page))"
   }
 
-  /// The line under the page of a writing pane: that its document will not open again, or which
-  /// part of it the page is.
+  /// The line under the page of a writing pane: which part of the document it is, and that the
+  /// document will not open again.
   public static func footnote(_ page: FileReadResult?, of writing: WritingDocumentView?) -> String?
   {
     if let writing, writing.isPastLimits, writing.structure != nil, writing.document.kind != .text {
-      return pastLimits(writing.document.kind, isOpen: true)
+      let limits = pastLimits(writing.document.kind, isOpen: true)
+      return part(page).map { "\($0). \(limits)" } ?? limits
     }
     return part(page)
   }
@@ -72,6 +73,10 @@ public enum WritingDisplayText {
   /// What the person is told when an edit names the whole text and the pane has a part of it.
   static func editOfPart(_ page: FileReadResult) -> String {
     "Nothing was changed: only lines \(lines(of: page)) are loaded, not the whole text."
+  }
+
+  static func formatOfPart(_ page: FileReadResult) -> String {
+    "\(editOfPart(page)) Select fewer lines to format them."
   }
 
   static func copyOfPart(_ page: FileReadResult) -> String {

@@ -48,6 +48,8 @@ enum HostPathText {
     public var onComposed: (() -> Void)?
     /// Runs after the selection was copied, on its way to a cut too.
     public var onCopy: (() -> Void)?
+    /// A call that may end a composition is being made, which may make another such call.
+    private var isComposing = false
 
     open override func mouseDown(with event: NSEvent) {
       super.mouseDown(with: event)
@@ -71,8 +73,11 @@ enum HostPathText {
     }
 
     private func composing(_ change: () -> Void) {
+      guard !isComposing else { return change() }
       let composed = hasMarkedText()
+      isComposing = true
       change()
+      isComposing = false
       if composed, !hasMarkedText() { onComposed?() }
     }
 

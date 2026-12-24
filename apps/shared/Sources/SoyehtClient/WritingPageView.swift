@@ -104,15 +104,17 @@
       }
     }
 
-    /// Gives the text view `text`, for the closure of `replaceText`. Only what is not there yet is
-    /// changed, so a key lays out the lines it changed and not the whole page.
+    /// Gives the text view `text`. Call it in the closure of `replaceText` only, which then gives
+    /// the view its height and its place. Only what is not there yet is changed, so a key lays out
+    /// the lines it changed and not the whole page.
     public func show(_ text: NSAttributedString) {
       guard let storage = textView.textStorage else { return }
       defer { drawn = text }
       guard let drawn, (storage.string as NSString).isEqual(to: drawn.string) else {
         return storage.setAttributedString(text)
       }
-      let same = drawn.ends(sharedWith: text)
+      let same = TextDifference.wholeCharacters(
+        drawn.ends(sharedWith: text), drawn.string, text.string)
       let put = NSRange(location: same.head, length: text.length - same.tail - same.head)
       let taken = NSRange(location: same.head, length: drawn.length - same.tail - same.head)
       guard put.length > 0 || taken.length > 0 else { return }
