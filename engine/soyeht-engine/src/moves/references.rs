@@ -1,21 +1,28 @@
-//! The end of a move's references (contract 26, section 5.1): after `moveKeepDays` the engine
-//! deletes them, on either side of a move, from the repositories its moves used. It looks when it
-//! starts and then every few hours, and runs git off the Core lock.
+//! The end of a move's references (contract 26, section 5.1): `moveKeepDays` after the move's row
+//! was last written, the engine deletes the references it holds a row for. It looks when it starts
+//! and then every few hours, and runs git off the Core lock.
 
 use super::{first_and_every, rules};
 use crate::{
     core::Core,
     errors::{self, Result},
+    hooks::days_in_seconds,
     streak::Streak,
 };
 use soyeht_platform::log::{self, Failure as _};
 use soyeht_protocol::{MoveSide, MoveState, limits};
-use soyeht_store::moves::{self, MoveRow};
-use soyeht_vcs::carry::{self, Refusal};
-use std::{collections::BTreeSet, path::Path, time::Duration};
+use soyeht_store::moves::{self, Written};
+use soyeht_vcs::carry;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
 
 /// How often the references are looked over, in seconds, after the look at the start.
 const EXPIRE_EVERY: i64 = 6 * 3600;
+
+/// The folders a look visits, each with the moves whose references there are old enough.
+type Due = BTreeMap<String, BTreeSet<String>>;
 
 /// When the references were last looked over, and the failures of those looks.
 pub(super) struct Looks {
@@ -34,7 +41,7 @@ impl Default for Looks {
 
 /// Whether a move reads its references again: its commit compares the folder with them, and the
 /// arrival makes the branch from what they hold.
-fn reads_its_references(row: &MoveRow) -> bool {
+fn reads_its_references(row: &Written) -> bool {
     match row.side {
         MoveSide::Source => matches!(
             row.state,
@@ -44,7 +51,36 @@ fn reads_its_references(row: &MoveRow) -> bool {
     }
 }
 
-/// The tick's look, when it is due. An engine that holds no move made no reference.
+/// The folders the moves themselves name, and no other: a source's captured folder, a target's
+/// project. The age of a move is that of its row, on this engine's clock.
+fn due(core: &Core) -> Result<Due> {
+    let kept = days_in_seconds(limits::MOVE_KEEP_DAYS);
+    let before = core
+        .now_unix()
+        .saturating_sub(i64::try_from(kept).unwrap_or(i64::MAX));
+    let mut due = Due::new();
+    for row in moves::last_written_before(&core.store, before).map_err(errors::storage)? {
+        if reads_its_references(&row) {
+            continue;
+        }
+        let folder = match (row.repository, &row.side, row.workspace_id) {
+            (Some(folder), _, _) => Some(folder),
+            // A source's row from before it recorded its folder.
+            (None, MoveSide::Source, Some(id)) => core
+                .store
+                .workspace(&id)
+                .map_err(errors::storage)?
+                .map(|workspace| workspace.path),
+            _ => None,
+        };
+        if let Some(folder) = folder {
+            due.entry(folder).or_default().insert(row.move_id);
+        }
+    }
+    Ok(due)
+}
+
+/// The tick's look, when it is due. With no move old enough it starts no job and runs no git.
 pub(super) fn expire(core: &mut Core) -> Result<()> {
     let now_ms = core.now_ms();
     if !first_and_every(
@@ -54,25 +90,15 @@ pub(super) fn expire(core: &mut Core) -> Result<()> {
     ) {
         return Ok(());
     }
-    let recorded = moves::repositories(&core.store).map_err(errors::storage)?;
-    if recorded.is_empty() {
+    let due = due(core)?;
+    if due.is_empty() {
         return Ok(());
     }
-    // A project also has the references of a move whose own folder is gone, such as a worktree.
-    let mut folders: BTreeSet<String> = recorded.into_iter().flatten().collect();
-    let workspaces = core.store.workspaces().map_err(errors::storage)?;
-    folders.extend(workspaces.into_iter().map(|workspace| workspace.path));
-    let keep: Vec<String> = moves::open(&core.store)
-        .map_err(errors::storage)?
-        .into_iter()
-        .filter(reads_its_references)
-        .map(|row| row.move_id)
-        .collect();
     // Not a step of a move, so its key does not begin as theirs do (`working`): it keeps nothing
     // awake.
     core.spawn_background(
         "references-of-moves-expiry".into(),
-        move || Ok(remove(&folders, &keep)),
+        move || Ok(remove(&due)),
         |core, failed: Result<Option<errors::Error>>| {
             let looks = &mut core.move_progress().references;
             match failed? {
@@ -90,28 +116,47 @@ pub(super) fn expire(core: &mut Core) -> Result<()> {
     )
 }
 
-/// Looks over every folder, and gives the first failure. A folder that is gone or holds no
-/// repository has no reference to delete.
-fn remove(folders: &BTreeSet<String>, keep: &[String]) -> Option<errors::Error> {
-    let kept = Duration::from_secs(limits::MOVE_KEEP_DAYS as u64 * 86400);
+/// Deletes what is due, once per repository, and gives the first failure: a repository that fails
+/// does not stop the others. A folder that is gone or holds no repository has nothing to delete.
+fn remove(due: &Due) -> Option<errors::Error> {
+    let rules = rules();
     let mut failure = None;
-    for folder in folders {
-        match carry::expire(Path::new(folder), &rules(), kept, keep) {
-            Ok(_) | Err(carry::Error::Refused(Refusal::NoRepository)) => {}
+    let mut repositories: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
+    for (folder, moves) in due {
+        match carry::identify(Path::new(folder), &rules) {
+            Ok(Some(found)) => repositories
+                .entry(found.root)
+                .or_default()
+                .extend(moves.iter().cloned()),
+            Ok(None) => {}
             Err(error) => {
                 failure.get_or_insert_with(|| super::check::failure(error));
             }
         }
     }
+    for (root, moves) in repositories {
+        if let Err(error) = carry::delete_references(&root, &rules, &moves) {
+            failure.get_or_insert_with(|| super::check::failure(error));
+        }
+    }
     failure
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
-    use super::*;
-    use crate::{offload::Background, test_panes::core_with_agent};
-    use soyeht_protocol::MovePeer;
-    use std::process::Command;
+    use super::{super::prepare, *};
+    use crate::{
+        dispatch::Outcome,
+        offload::Background,
+        ports::testing::FixedClock,
+        test_panes::{core_with_agent, handshaken_connection},
+    };
+    use serde_json::json;
+    use soyeht_protocol::{MovePeer, method};
+    use soyeht_store::moves::MoveRow;
+    use std::{process::Command, sync::Arc};
+
+    const DAY: i64 = 86400;
 
     fn git(folder: &Path, arguments: &[&str]) -> String {
         let output = Command::new("git")
@@ -123,60 +168,158 @@ mod tests {
             .env("GIT_AUTHOR_EMAIL", "person@example.invalid")
             .env("GIT_COMMITTER_NAME", "Person")
             .env("GIT_COMMITTER_EMAIL", "person@example.invalid")
-            // Long past every limit.
-            .env("GIT_COMMITTER_DATE", "@1000000000 +0000")
             .output()
             .unwrap();
         assert!(output.status.success(), "git {arguments:?} failed");
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 
-    fn repository(folder: &Path, move_id: &str) {
+    /// A repository with one commit and a reference of each move of `moves`.
+    fn repository(folder: &Path, moves: &[&str]) {
         std::fs::create_dir_all(folder).unwrap();
         git(folder, &["init", "-q", "-b", "main"]);
         git(folder, &["commit", "-q", "--allow-empty", "-m", "first"]);
-        let name = format!("refs/soyeht/move/{move_id}/work");
-        git(folder, &["update-ref", &name, "HEAD"]);
+        for move_id in moves {
+            let name = format!("refs/soyeht/move/{move_id}/work");
+            git(folder, &["update-ref", &name, "HEAD"]);
+        }
     }
 
-    fn references(folder: &Path) -> String {
+    fn references(folder: &Path) -> Vec<String> {
         git(
             folder,
             &["for-each-ref", "--format=%(refname)", "refs/soyeht"],
         )
+        .lines()
+        .map(str::to_owned)
+        .collect()
+    }
+
+    /// Writes a move's row as last written `days` days ago.
+    fn held(core: &mut Core, move_id: &str, days: i64, change: impl FnOnce(&mut MoveRow)) {
+        let peer = MovePeer {
+            engine_id: "other".into(),
+            name: "Studio".into(),
+        };
+        let mut row = prepare::row_of_a_test(core, move_id, "agent", peer).unwrap();
+        row.state = MoveState::Committed;
+        row.updated_unix = core.now_unix() - days * DAY;
+        change(&mut row);
+        super::super::stage::save_engine_row(core, &row, json!({}), Vec::new()).unwrap();
+    }
+
+    fn at(folder: &Path) -> impl FnOnce(&mut MoveRow) {
+        let folder = folder.to_string_lossy().into_owned();
+        |row| row.repository = Some(folder)
     }
 
     #[test]
-    fn a_look_deletes_the_old_references_of_the_moves_that_no_longer_read_them() {
+    fn a_look_deletes_the_references_of_the_old_moves_it_holds_and_of_no_other() {
         let (mut core, directory) = core_with_agent(&[]);
         core.background = Background::inline();
         let done = directory.join("done");
-        let open = directory.join("open");
-        repository(&done, "done");
-        repository(&open, "open");
-        // The workspace of the test is over `directory`; the folder of this move is gone.
-        repository(&directory, "gone");
-        for (move_id, folder, state) in [
-            ("done", &done, MoveState::Committed),
-            ("open", &open, MoveState::Prepared),
-            ("gone", &directory.join("removed"), MoveState::Committed),
-        ] {
-            let peer = MovePeer {
-                engine_id: "other".into(),
-                name: "Studio".into(),
-            };
-            let row = MoveRow {
-                state,
-                repository: Some(folder.to_string_lossy().into_owned()),
-                ..super::super::prepare::row_of_a_test(&core, move_id, "agent", peer).unwrap()
-            };
-            super::super::prepare::write(&mut core, &row, false, None, serde_json::json!({}))
-                .unwrap();
-        }
+        repository(
+            &done,
+            &["old", "young", "open", "arriving", "no-row", "subfolder"],
+        );
+        std::fs::create_dir_all(done.join("sub")).unwrap();
+        held(&mut core, "old", 31, at(&done));
+        held(&mut core, "young", 29, at(&done));
+        held(&mut core, "subfolder", 31, at(&done.join("sub")));
+        held(&mut core, "open", 31, |row| {
+            row.state = MoveState::Prepared;
+            row.repository = Some(done.to_string_lossy().into_owned());
+        });
+        held(&mut core, "arriving", 31, |row| {
+            row.side = MoveSide::Target;
+            row.state = MoveState::Materializing;
+            row.repository = Some(done.to_string_lossy().into_owned());
+        });
+        // The workspace of the test is over `directory`: a source's row with no folder of its own
+        // is looked for there.
+        repository(&directory, &["unrecorded", "no-row"]);
+        held(&mut core, "unrecorded", 31, |row| row.repository = None);
         // Through the tick's work, which is what runs it in the engine.
         super::super::advance(&mut core).unwrap();
-        assert_eq!(references(&done), "");
-        assert_eq!(references(&directory), "");
-        assert_eq!(references(&open), "refs/soyeht/move/open/work");
+        assert_eq!(
+            references(&done),
+            [
+                "refs/soyeht/move/arriving/work",
+                "refs/soyeht/move/no-row/work",
+                "refs/soyeht/move/open/work",
+                "refs/soyeht/move/young/work",
+            ]
+        );
+        assert_eq!(references(&directory), ["refs/soyeht/move/no-row/work"]);
+    }
+
+    #[test]
+    fn a_repository_that_fails_does_not_stop_the_others() {
+        let (mut core, directory) = core_with_agent(&[]);
+        core.background = Background::inline();
+        // Looked over in the order of their names.
+        let stuck = directory.join("a-stuck");
+        let done = directory.join("b-done");
+        repository(&stuck, &["stuck"]);
+        repository(&done, &["done"]);
+        std::fs::write(stuck.join(".git/refs/soyeht/move/stuck/work.lock"), "").unwrap();
+        held(&mut core, "stuck", 31, at(&stuck));
+        held(&mut core, "done", 31, at(&done));
+        expire(&mut core).unwrap();
+        assert_eq!(references(&stuck), ["refs/soyeht/move/stuck/work"]);
+        assert!(references(&done).is_empty());
+    }
+
+    #[test]
+    fn an_engine_with_no_old_move_starts_no_look_and_so_runs_no_git() {
+        let (mut core, directory) = core_with_agent(&[]);
+        repository(&directory, &["no-row"]);
+        for days in [None, Some(29)] {
+            if let Some(days) = days {
+                held(&mut core, "young", days, |_| {});
+            }
+            assert!(due(&core).unwrap().is_empty(), "{days:?}");
+            core.move_progress().references.last_ms = None;
+            expire(&mut core).unwrap();
+            assert!(!core.background.any_under("references-of-moves"));
+        }
+    }
+
+    #[test]
+    fn the_references_a_move_prepared_here_made_go_once_it_is_old() {
+        let (mut core, directory) = core_with_agent(&[]);
+        core.background = Background::inline();
+        let project = directory.join("project");
+        repository(&project, &[]);
+        git(
+            &project,
+            &["remote", "add", "origin", "https://example.invalid/p.git"],
+        );
+        std::fs::write(project.join("work.txt"), "uncommitted\n").unwrap();
+        core.panes.get_mut("agent").unwrap().stored.pane.cwd =
+            project.to_string_lossy().into_owned();
+        let (connection, _messages) = handshaken_connection(&mut core);
+        let ask = |core: &mut Core, method: &str, params: serde_json::Value| {
+            let request = json!({"jsonrpc":"2.0","id":"ask","method":method,"params":params});
+            let answered = core.dispatch(&connection, request).unwrap();
+            assert!(matches!(answered, Outcome::Reply(_)), "{method}");
+        };
+        ask(
+            &mut core,
+            method::MOVE_PREPARE,
+            json!({"moveId":"move","paneId":"agent","idempotencyKey":"prepare",
+                "peer":{"engineId":"other","name":"Studio"}}),
+        );
+        let row = moves::get(&core.store, "move").unwrap().unwrap();
+        assert_eq!(row.state, MoveState::Prepared, "{:?}", row.reason);
+        assert_eq!(references(&project), ["refs/soyeht/move/move/work"]);
+        ask(
+            &mut core,
+            method::MOVE_CANCEL,
+            json!({"moveId":"move","idempotencyKey":"cancel"}),
+        );
+        core.clock = Arc::new(FixedClock(core.now_ms() + 31 * DAY * 1000));
+        super::super::advance(&mut core).unwrap();
+        assert!(references(&project).is_empty());
     }
 }

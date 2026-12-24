@@ -39,6 +39,11 @@ pub(super) struct Worktree {
 /// depend on the pane or the workspace, which the person may have closed since: the move can
 /// always be cancelled, and the worktree it made always cleaned.
 pub(super) fn of(row: &MoveRow) -> Option<Worktree> {
+    // A source's row names the folder it captured, which is the person's own: a move makes and
+    // removes worktrees on the target only.
+    if row.side != MoveSide::Target {
+        return None;
+    }
     // A clone that was not adopted names a folder of its own and no project: nothing of a worktree.
     row.workspace_id.as_ref()?;
     Some(Worktree {

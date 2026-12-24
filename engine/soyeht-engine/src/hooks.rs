@@ -21,6 +21,11 @@ use soyeht_ink::Recognizer;
 use soyeht_usage::host::Host;
 use std::sync::Arc;
 
+/// The seconds of a limit that the contract counts in days.
+pub(crate) const fn days_in_seconds(days: usize) -> u64 {
+    days as u64 * 86400
+}
+
 pub trait Hooks: Send + Sync {
     /// Ends the process with `code`. The engine calls it when it cannot go on, for example on a
     /// poisoned Core lock (ADR 0159), so that the service manager starts a new one. A test
@@ -194,7 +199,7 @@ pub trait Hooks: Send + Sync {
 
     /// The seconds a target's `arrived` move waits to be started before it is cancelled.
     fn move_stage_sec(&self) -> u64 {
-        soyeht_protocol::limits::MOVE_STAGE_DAYS as u64 * 86400
+        days_in_seconds(soyeht_protocol::limits::MOVE_STAGE_DAYS)
     }
 
     /// How long a language server that nothing needs stays running before it is stopped, in

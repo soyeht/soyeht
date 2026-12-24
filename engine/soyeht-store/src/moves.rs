@@ -129,14 +129,44 @@ pub fn open(store: &Store) -> Result<Vec<MoveRow>> {
     )
 }
 
-/// The `repository` of the moves, each once: empty when this engine holds no move.
-pub fn repositories(store: &Store) -> Result<Vec<Option<String>>> {
-    let mut statement = store
-        .connection()
-        .prepare("SELECT DISTINCT repository FROM moves")?;
-    Ok(statement
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?)
+/// What the end of a move's references needs of its row, without the manifest.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Written {
+    pub move_id: String,
+    pub side: MoveSide,
+    pub state: MoveState,
+    pub repository: Option<String>,
+    pub workspace_id: Option<String>,
+}
+
+/// The moves whose row was last written before `unix`.
+pub fn last_written_before(store: &Store, unix: i64) -> Result<Vec<Written>> {
+    let mut statement = store.connection().prepare(
+        "SELECT move_id,side,state,repository,workspace_id FROM moves WHERE updated_unix<?1",
+    )?;
+    let found = statement
+        .query_map([unix], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    found
+        .into_iter()
+        .map(|(move_id, side, state, repository, workspace_id)| {
+            Ok(Written {
+                move_id,
+                side: parse(side)?,
+                state: parse(state)?,
+                repository,
+                workspace_id,
+            })
+        })
+        .collect()
 }
 
 /// The moves of `branch` this engine sent to `engine_id` and that committed, which is how it

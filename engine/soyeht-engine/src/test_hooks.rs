@@ -12,7 +12,7 @@ use crate::{
         interfered_files::{InterferedFiles, Interference},
     },
     errors,
-    hooks::Hooks,
+    hooks::{Hooks, days_in_seconds},
     model::RunningPane,
     pairing_approval::Approval,
     pairing_peers::PairingPeers,
@@ -481,7 +481,7 @@ impl Hooks for FileHooks {
 
     fn move_stage_sec(&self) -> u64 {
         self.number(MOVE_STAGE)
-            .unwrap_or(soyeht_protocol::limits::MOVE_STAGE_DAYS as u64 * 86400)
+            .unwrap_or(days_in_seconds(soyeht_protocol::limits::MOVE_STAGE_DAYS))
     }
 
     fn tick_ceiling(&self) -> Option<std::time::Duration> {

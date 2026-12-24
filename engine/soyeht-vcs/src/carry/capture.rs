@@ -8,10 +8,9 @@ use super::{
     source::{Source, discover},
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// Where the move keeps what it made, in the source's repository.
@@ -383,68 +382,38 @@ fn forget(source: &Source, request: &CaptureRequest<'_>, kept: &[String]) -> Res
     Ok(())
 }
 
-/// Deletes the references of each move whose newest commit is older than `older_than`, but those
-/// of the moves in `keep`, and returns how many references went. The commits of the work are made
-/// when the move captures them, so the newest commit dates the move, also where its head is old.
-/// Only what is under `refs/soyeht/move/` and `refs/soyeht/moved/` is deleted.
-pub fn expire(
+/// Deletes the references the moves of `move_ids` have in the repository of `folder`, under
+/// `refs/soyeht/move/` and `refs/soyeht/moved/`, and returns how many. Which moves are old enough
+/// is the caller's to say: no date of the repository is read.
+pub fn delete_references(
     folder: &Path,
     rules: &Rules,
-    older_than: Duration,
-    keep: &[String],
+    move_ids: &BTreeSet<String>,
 ) -> Result<usize> {
     let (git, _) = discover(folder, rules)?;
     let listed = git
         .call([
             "for-each-ref",
-            "--format=%(refname) %(objectname) %(committerdate:unix)",
+            "--format=%(refname) %(objectname)",
             MOVE_REFERENCES,
             MOVED_REFERENCES,
         ])
         .text()?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::ManifestInvalid)?
-        .as_secs();
-    let mut moves: BTreeMap<&str, Dated<'_>> = BTreeMap::new();
-    for line in listed.lines() {
-        let mut fields = line.split(' ');
-        let (Some(name), Some(object), Some(Ok(date))) = (
-            fields.next(),
-            fields.next(),
-            fields.next().map(str::parse::<u64>),
-        ) else {
-            continue;
-        };
-        let Some(move_id) = move_of(name) else {
-            continue;
-        };
-        let found = moves.entry(move_id).or_default();
-        found.newest = date.max(found.newest);
-        found.references.push((name, object));
-    }
     let mut removed = 0;
-    for (move_id, found) in moves {
-        let kept = keep.iter().any(|kept| kept == move_id);
-        if kept || now.saturating_sub(found.newest) <= older_than.as_secs() {
+    for line in listed.lines() {
+        let Some((name, object)) = line.split_once(' ') else {
+            continue;
+        };
+        if !move_of(name).is_some_and(|move_id| move_ids.contains(move_id)) {
             continue;
         }
-        for (name, object) in found.references {
-            // Not through a symbolic reference, which would delete the branch it names, and only
-            // while the reference still names what was dated.
-            git.call(["update-ref", "--no-deref", "-d", name, object])
-                .run()?;
-            removed += 1;
-        }
+        // Not through a symbolic reference, which would delete the branch it names, and only
+        // while the reference still names what was listed.
+        git.call(["update-ref", "--no-deref", "-d", name, object])
+            .run()?;
+        removed += 1;
     }
     Ok(removed)
-}
-
-/// One move's references, each with the object it names, and the date of its newest commit.
-#[derive(Default)]
-struct Dated<'a> {
-    newest: u64,
-    references: Vec<(&'a str, &'a str)>,
 }
 
 /// The move a reference under one of the two namespaces belongs to.
