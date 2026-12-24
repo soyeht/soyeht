@@ -28,6 +28,22 @@ pub fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
     }
 }
 
+impl Rig {
+    /// Waits until the supervisor answers. The engine takes requests before that, and so does the
+    /// supervisor's socket: only an answer says that the supervisor has written its registry
+    /// file, which tests read. Generation 0 is before that of every engine, so asking takes the
+    /// supervisor over from none; its refusal is an answer too.
+    pub(super) fn wait_for_ptyd(&self) {
+        let socket = self.path.join("ptyd.sock");
+        wait_until("the supervisor to answer", || {
+            matches!(
+                PtyClient::connect(&socket, 0),
+                Ok(_) | Err(soyeht_ptyd::Error::Remote { .. })
+            )
+        });
+    }
+}
+
 pub fn wait_for_user_message(client: &mut Client, pane: &str, text: &str) -> Vec<Value> {
     let deadline = Instant::now() + assertion_timeout();
     loop {
@@ -41,4 +57,24 @@ pub fn wait_for_user_message(client: &mut Client, pane: &str, text: &str) -> Vec
         assert!(Instant::now() < deadline, "{text} was not recorded");
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// The state of the wake lock, why it is paused, and whether a time of release is told.
+pub fn wake_lock(client: &mut Client) -> (Value, Value, bool) {
+    let status = client.call("power.status", json!({}));
+    let release = status["releaseAt"].is_string();
+    (
+        status["state"].clone(),
+        status["pausedReason"].clone(),
+        release,
+    )
+}
+
+/// The lines of a shell script that wait at `marker` as `testing::wait_while_held` does, and say
+/// `what` got there (`testing::Held::reached`).
+pub fn waits_while_held(marker: &Path, what: &str) -> String {
+    format!(
+        "if [ -e '{0}' ]; then cp '{0}' '{0}.{what}'; while [ -e '{0}' ]; do sleep 0.02; done; fi",
+        marker.display()
+    )
 }

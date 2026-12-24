@@ -2,94 +2,29 @@
 //!
 //! The launch agent points the engine's stderr at `engine.log` and nothing
 //! else ever trims it, so one runaway loop could fill the disk. When stderr is
-//! a regular file the engine now puts a pipe in its place and a thread copies
+//! a regular file the engine now puts a pipe in its place and copies
 //! the lines into a [`RotatingFile`] at the same path: at most `keep + 1`
 //! files of about `max_bytes` each, rotated only between lines so every record
-//! stays a whole JSON line. The file and its bound are `soyeht_platform::log::rotating`, which
+//! stays a whole JSON line. A slow disk holds back nobody who logs ([`backlog`]).
+//! The file and its bound are `soyeht_platform::log::rotating`, which
 //! the desktop client's own log file uses too.
 
-use soyeht_platform::log::{
-    self,
-    rotating::{LINE_MAX_BYTES, RotatingFile},
-};
+mod backlog;
+
+use backlog::{Backlog, FLUSH_MARKER};
+use soyeht_platform::log::{self, rotating::RotatingFile};
 use std::{
     fs::File,
-    io::{self, PipeWriter, Read, Write},
-    sync::mpsc,
+    io::{self, PipeWriter, Write},
+    sync::{Arc, mpsc},
     thread,
     time::Duration,
 };
 
-const READ_CHUNK_BYTES: usize = 16 * 1024;
-/// A line the engine writes into its own pipe on shutdown. Everything written before it has
-/// been copied into the file by the time the copy thread reads it. A writer that stopped in
-/// the middle of a line leaves the marker glued to its end, so the marker is recognised at the
-/// end of a line too.
-const FLUSH_MARKER: &[u8] = b"\0soyeht-log-flush\0\n";
-/// The longest a shutdown waits for the copy thread to reach the marker. The copy thread's
+/// The longest a shutdown waits for the copy threads to reach the marker. Their
 /// progress depends on nothing outside this process but the disk, so a loaded host only
 /// makes the wait longer, never wrong; this bounds a disk that has stopped answering.
 const FLUSH_DEADLINE: Duration = Duration::from_secs(10);
-
-/// Copies `source` into `log` line by line until it ends. A line longer than
-/// `LINE_MAX_BYTES` is cut and terminated; a final line without a newline gets
-/// one. `flushed` is called once per [`FLUSH_MARKER`] line, after every line
-/// before it is in `log`; the marker itself is not logged.
-fn copy(
-    mut source: impl Read,
-    log: &mut RotatingFile,
-    mut flushed: impl FnMut(),
-) -> io::Result<()> {
-    let mut chunk = vec![0_u8; READ_CHUNK_BYTES];
-    let mut pending: Vec<u8> = Vec::new();
-    loop {
-        let count = match source.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(count) => count,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        };
-        pending.extend_from_slice(&chunk[..count]);
-        if let Some(end) = pending.iter().rposition(|byte| *byte == b'\n') {
-            let rest = pending.split_off(end + 1);
-            let (lines, markers) = without_markers(&pending);
-            log.write_lines(&lines)?;
-            for _ in 0..markers {
-                flushed();
-            }
-            pending = rest;
-        }
-        if pending.len() > LINE_MAX_BYTES {
-            pending.push(b'\n');
-            log.write_lines(&pending)?;
-            pending.clear();
-        }
-    }
-    if !pending.is_empty() {
-        pending.push(b'\n');
-        log.write_lines(&pending)?;
-    }
-    Ok(())
-}
-
-/// `lines` without the flush markers, and how many there were. Bytes in front of a marker are
-/// a partial line: they stay, ended with a newline, so the next record starts on its own line.
-fn without_markers(lines: &[u8]) -> (Vec<u8>, usize) {
-    let mut kept = Vec::with_capacity(lines.len());
-    let mut markers = 0;
-    for line in lines.split_inclusive(|byte| *byte == b'\n') {
-        let Some(partial) = line.strip_suffix(FLUSH_MARKER) else {
-            kept.extend_from_slice(line);
-            continue;
-        };
-        markers += 1;
-        if !partial.is_empty() {
-            kept.extend_from_slice(partial);
-            kept.push(b'\n');
-        }
-    }
-    (kept, markers)
-}
 
 #[cfg(unix)]
 #[path = "log_rotation/unix.rs"]
@@ -99,7 +34,7 @@ mod system;
 mod system;
 
 /// Keeps stderr on the pipe while alive. Dropping it puts the original file
-/// back on stderr and waits until the copy thread has written what the pipe held.
+/// back on stderr and waits until the copy threads have written what the pipe held.
 pub struct StderrRotation {
     original: system::Original,
     writer: PipeWriter,
@@ -120,18 +55,27 @@ pub fn capture_stderr(max_bytes: u64, keep: usize) -> io::Result<Option<StderrRo
     };
     let mut log = RotatingFile::open(&path, max_bytes, keep)?;
     let (reader, writer) = io::pipe()?;
-    system::redirect_stderr(&writer)?;
+    let backlog = Arc::new(Backlog::default());
     let (acknowledge, flushed) = mpsc::channel();
+    let filling = Arc::clone(&backlog);
+    thread::Builder::new()
+        .name("engine-log-pipe".into())
+        .spawn(move || {
+            // ignored: nowhere to report: stderr is this pipe.
+            let _ = filling.fill(reader);
+        })?;
     thread::Builder::new()
         .name("engine-log".into())
         .spawn(move || {
-            // ignored: nowhere to report: stderr is this pipe.
-            let _ = copy(reader, &mut log, || {
+            // ignored: nowhere to report: this is the log.
+            let _ = backlog.drain(&mut log, || {
                 // ignored: the sender only wakes a waiting drop, and a drop that finds the
                 // thread gone has nothing left to wait for
                 let _ = acknowledge.send(());
             });
         })?;
+    // Last, so that standard error is never a pipe that nobody reads.
+    system::redirect_stderr(&writer)?;
     Ok(Some(StderrRotation {
         original,
         writer,
@@ -155,9 +99,9 @@ impl Drop for StderrRotation {
     }
 }
 
-/// Waits until the copy thread has written everything `writer` carried before this call.
+/// Waits until the copy threads have written everything `writer` carried before this call.
 /// The marker travels behind those bytes, so the wait ends when they are in the file, even
-/// when a process the engine started still holds the pipe open. `false` means the thread
+/// when a process the engine started still holds the pipe open. `false` means one of them
 /// is gone or did not answer in `deadline`.
 fn flush(writer: &PipeWriter, flushed: &mpsc::Receiver<()>, deadline: Duration) -> bool {
     // A thread writes the marker so that a pipe nobody drains cannot hold the caller past
@@ -166,7 +110,7 @@ fn flush(writer: &PipeWriter, flushed: &mpsc::Receiver<()>, deadline: Duration) 
         return false;
     };
     thread::spawn(move || {
-        // ignored: A failed write means the copy thread is gone; the caller sees that on `flushed`.
+        // ignored: A failed write means the reading thread is gone; the caller sees that on `flushed`.
         let _ = writer.write_all(FLUSH_MARKER);
     });
     flushed.recv_timeout(deadline).is_ok()
@@ -174,16 +118,31 @@ fn flush(writer: &PipeWriter, flushed: &mpsc::Receiver<()>, deadline: Duration) 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
+    use super::{backlog::BACKLOG_BYTES, *};
+    use serde_json::{Value, json};
+    use soyeht_platform::log::rotating::LINE_MAX_BYTES;
     use std::{
         fs,
-        io::Cursor,
+        io::{Cursor, Read},
         path::{Path, PathBuf},
     };
     use uuid::Uuid;
 
-    fn pump(source: impl Read, log: &mut RotatingFile) -> io::Result<()> {
+    /// The two threads of the log, until `source` ends.
+    fn copy(
+        source: impl Read + Send,
+        log: &mut RotatingFile,
+        flushed: impl FnMut(),
+    ) -> io::Result<()> {
+        let backlog = Backlog::default();
+        thread::scope(|scope| {
+            let filling = scope.spawn(|| backlog.fill(source));
+            backlog.drain(log, flushed)?;
+            filling.join().unwrap()
+        })
+    }
+
+    fn pump(source: impl Read + Send, log: &mut RotatingFile) -> io::Result<()> {
         copy(source, log, || ())
     }
 
@@ -328,6 +287,89 @@ mod tests {
         let (acknowledge, flushed) = mpsc::channel::<()>();
         drop(acknowledge);
         assert!(!flush(&writer, &flushed, Duration::from_secs(60)));
+    }
+
+    /// Records enough to fill the backlog several times.
+    const FLOOD: usize = BACKLOG_BYTES / 25;
+
+    /// Checks that `log` holds the records from 0 to `count` in order, but for the ones its own
+    /// lines say were lost. Returns how many those are.
+    fn lost_of(log: &str, count: usize) -> u64 {
+        let (mut next, mut lost) = (0, 0);
+        for line in log.lines() {
+            let record: Value = serde_json::from_str(line).unwrap();
+            if record["event"] == "log.lines_lost" {
+                let gap: u64 = record["count"].as_str().unwrap().parse().unwrap();
+                next += gap;
+                lost += gap;
+            } else {
+                assert_eq!(
+                    record["index"], next,
+                    "a line is missing and nothing says so"
+                );
+                next += 1;
+            }
+        }
+        assert_eq!(next, count as u64, "lines are missing at the end");
+        lost
+    }
+
+    #[test]
+    fn lines_the_disk_is_too_slow_for_are_counted_and_the_flush_is_still_answered() {
+        let directory = directory();
+        let path = directory.join("engine.log");
+        let mut log = RotatingFile::open(&path, u64::MAX, 1).unwrap();
+        let backlog = Backlog::default();
+        let mut input = records(FLOOD);
+        input.extend_from_slice(FLUSH_MARKER);
+        backlog.fill(Cursor::new(input)).unwrap();
+
+        let mut seen = Vec::new();
+        backlog
+            .drain(&mut log, || seen.push(fs::read_to_string(&path).unwrap()))
+            .unwrap();
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0].len() <= BACKLOG_BYTES + 100, "{}", seen[0].len());
+        assert!(lost_of(&seen[0], FLOOD) > 0);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// The log file is a named pipe that nobody reads, so a write to it waits as on a disk that
+    /// has stopped answering.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_disk_that_does_not_answer_holds_back_nobody_who_logs() {
+        use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+        let directory = directory();
+        let path = directory.join("engine.log");
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `name` is a NUL-terminated path that lives through the call.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let not_reading = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&path)
+            .unwrap();
+        let mut log = RotatingFile::open(&path, u64::MAX, 1).unwrap();
+        let (reader, mut writer) = io::pipe().unwrap();
+        let copying = thread::spawn(move || copy(reader, &mut log, || ()));
+
+        let (done, finished) = mpsc::channel();
+        thread::spawn(move || {
+            writer.write_all(&records(FLOOD)).unwrap();
+            done.send(()).unwrap();
+        });
+        finished
+            .recv_timeout(Duration::from_secs(60))
+            .expect("a line waited for the disk");
+
+        let mut answering = File::open(&path).unwrap();
+        drop(not_reading);
+        let mut text = String::new();
+        answering.read_to_string(&mut text).unwrap();
+        copying.join().unwrap().unwrap();
+        assert!(lost_of(&text, FLOOD) > 0);
+        fs::remove_dir_all(directory).unwrap();
     }
 
     const CHILD_MARKER: &str = "SOYEHT_LOG_ROTATION_CHILD";

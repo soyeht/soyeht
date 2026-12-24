@@ -29,7 +29,7 @@ Opening a log flushes its newest file and owes the flush of the older ones. A re
 start may have been written and not flushed if the engine ended before its flush. A log written
 only by flushed appends (an agent pane) can hold such a record only in its newest file, so that
 file is flushed at once, before the pane's output can be acknowledged: one flush per pane at
-start, not one per retained segment. A log written by `append_unsynced` (a terminal) can hold
+start, not one per retained segment. A log written by `prepare` and `commit` (a terminal, ADR 0095) can hold
 one in any file, so the older files are owed (`Log::take_unsynced`), and the terminal path
 flushes them off the Core lock before it acknowledges the pane's output. A file whose torn tail
 was cut off is flushed once, as the newest. A flushed `append` flushes only the file it wrote.
