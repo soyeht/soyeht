@@ -165,6 +165,8 @@ import Testing
     private struct Movement: Equatable {
       var height: CGFloat
       var offset: CGFloat
+      /// The height of the viewport: with it a wait that failed says whether it was at the end.
+      var room: CGFloat
       /// The viewport reports a place on a turn of SwiftUI's own, some turns after the scroll
       /// that caused it, and a scroll in steps reports a row for each step.
       var place: AgentTranscriptScroll.Place?
@@ -186,7 +188,7 @@ import Testing
         host.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(50))
         let now = Movement(
-          height: transcript?.documentView?.frame.height ?? 0, offset: offset,
+          height: height, offset: offset, room: transcript?.contentView.bounds.height ?? 0,
           place: client.agentPanes[PaneInteriorFixture.paneId]?.scroll.place)
         steady = now == last ? steady + 1 : 0
         last = now
