@@ -1,4 +1,4 @@
-use super::{DiagnosticUpdate, Server, Service, parking, retry, state::PENDING_WRITE_BYTES};
+use super::{DiagnosticUpdate, Server, Service, parking, retry};
 use crate::{
     core::Core,
     errors::{self, Result},
@@ -9,7 +9,6 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use soyeht_lsp::{Position, Range};
 use soyeht_platform::log;
 use soyeht_protocol::{
@@ -59,6 +58,10 @@ impl Core {
             return;
         }
         if let Err(error) = self.ensure_language_server(file) {
+            if matches!(error, errors::Error::FileTooLarge(_)) {
+                // Not a failure of the server: a request about the file says it.
+                return;
+            }
             match Service::key(&file.workspace_id, &file.language) {
                 Ok(key) if self.languages.get(&key).is_some() => retry::failed(self, &key, &error),
                 _ => log::failure("engine.lsp_failed", &error),
@@ -100,33 +103,6 @@ impl Core {
 
     pub(crate) fn send_language_value(&mut self, key: &str, value: &Value) -> Result<()> {
         self.queue_language_write(key, value, None)
-    }
-
-    /// Stores `value` as the server's next pending write (with the document it opens or changes,
-    /// if it does) and sends it.
-    fn queue_language_write(
-        &mut self,
-        key: &str,
-        value: &Value,
-        document: Option<(&str, super::state::OpenDocument)>,
-    ) -> Result<()> {
-        let encoded = STANDARD.encode(soyeht_lsp::encode(value).map_err(errors::lsp)?);
-        let linked = self.ptyd.is_some();
-        let server = language_mut(&mut self.languages, key)?;
-        let operation_key = server.add_pending_write(encoded.clone(), value, linked);
-        if let Some((uri, document)) = document {
-            server.documents.insert(uri.into(), document);
-        }
-        if !linked && server.pending_write_bytes() > PENDING_WRITE_BYTES {
-            // The next link starts a server and tells it of the documents as they are then.
-            log::event("engine.lsp_pending_writes_dropped", &[]);
-            return self.restart_language_server(
-                key,
-                "Language server input outgrew its limit with no process supervisor",
-            );
-        }
-        self.persist_language_server(key, Vec::new())?;
-        self.deliver_language_write(key, operation_key, encoded)
     }
 
     pub(crate) fn poll_language_server(&mut self, key: &str) -> Result<()> {
@@ -224,6 +200,16 @@ impl Core {
                     continue;
                 }
             };
+            if language(&self.languages, &key)?.lost_writes() {
+                // Only a write the engine had not finished is lost, and the process may hold a part
+                // of it: a new one is told the text the files have now.
+                if let Err(error) =
+                    self.restart_language_server(&key, "Language server input was interrupted")
+                {
+                    self.leave_language_server_unavailable(&key, error)?;
+                }
+                continue;
+            }
             if let Some(instance) = existing {
                 if let Err(error) =
                     language_mut(&mut self.languages, &key)?.adopt(instance, &launch.spawn)
@@ -381,7 +367,11 @@ impl Core {
             .collect();
         for file_id in file_ids {
             let file = self.editor.stored(&file_id)?.clone();
-            self.sync_language_document(key, &file)?;
+            match self.sync_language_document(key, &file) {
+                // The server goes on with the other files.
+                Err(errors::Error::FileTooLarge(_)) => {}
+                synced => synced?,
+            }
         }
         self.start_language_queries(key)?;
         Ok(())
@@ -403,6 +393,11 @@ impl Core {
         let current = language(&self.languages, key)?.documents.get(&uri).cloned();
         let ready = language(&self.languages, key)?.state == soyeht_protocol::LspState::Ready;
         let text = file.draft_text.as_ref().unwrap_or(&file.disk_text);
+        if text.len() > soyeht_lsp::DOCUMENT_BYTES {
+            return Err(errors::file_too_large(
+                "This file is too large for its language server",
+            ));
+        }
         let generation = language(&self.languages, key)?.generation;
         if !ready {
             let added = language_mut(&mut self.languages, key)?.keep_for_ready(uri, file);
@@ -471,18 +466,6 @@ impl Core {
         self.publish(&mutation.events)
     }
 
-    fn resume_language_writes(&mut self, key: &str) -> Result<()> {
-        let writes: Vec<_> = language(&self.languages, key)?
-            .pending_writes
-            .iter()
-            .map(|(operation, bytes)| (operation.clone(), bytes.clone()))
-            .collect();
-        for (operation_key, bytes) in writes {
-            self.deliver_language_write(key, operation_key, bytes)?;
-        }
-        Ok(())
-    }
-
     fn start_language_queries(&mut self, key: &str) -> Result<()> {
         let contexts = language(&self.languages, key)?.waiting_contexts();
         for context in contexts {
@@ -528,95 +511,6 @@ impl Core {
     /// Sends a write of the server's pending writes to its process, off the lock (ADR 0126). It
     /// stays pending, and is stored so, until the supervisor has accepted all of it. A write
     /// already on its way is left alone.
-    fn deliver_language_write(
-        &mut self,
-        key: &str,
-        operation_key: String,
-        bytes: String,
-    ) -> Result<()> {
-        // The tick asks for every pending write: one on its way costs nothing here.
-        let job = format!("lsp-write:{key}:{operation_key}");
-        // With no link the write waits, pending: the tick sends it on the next one.
-        if !self.background.accepts(&job) || self.ptyd.is_none() || self.hooks.hold_language_write()
-        {
-            return Ok(());
-        }
-        let decoded = STANDARD
-            .decode(&bytes)
-            .map_err(|_| errors::internal("Stored language server write is invalid"))?;
-        let decoded_len = decoded.len();
-        let instance_id = required_instance(language(&self.languages, key)?)?;
-        let request = Request::Input {
-            instance_id: instance_id.clone(),
-            bytes,
-            operation_key: operation_key.clone(),
-            fingerprint: STANDARD.encode(Sha256::digest(&decoded)),
-        };
-        let key = key.to_owned();
-        self.start_input(job, &instance_id, request, move |core, accepted| {
-            core.settle_language_write(&key, operation_key, decoded_len, accepted);
-            Ok(())
-        })
-    }
-
-    /// Takes the receipt of a write under the lock. A server restarted meanwhile no longer holds
-    /// the write, and its process is not the one the answer is about: the answer, a failure
-    /// included, says nothing about the new one, and a receipt is only confirmed. A failure of a
-    /// write the server still holds leaves it unavailable.
-    fn settle_language_write(
-        &mut self,
-        key: &str,
-        operation_key: String,
-        decoded_len: usize,
-        accepted: Result<Option<usize>>,
-    ) {
-        let held = self
-            .languages
-            .get(key)
-            .is_some_and(|server| server.pending_writes.contains_key(&operation_key));
-        let confirm = if held {
-            match self.finish_language_write(key, &operation_key, decoded_len, accepted) {
-                Ok(confirm) => confirm,
-                Err(error) => return retry::failed(self, key, &error),
-            }
-        } else {
-            matches!(accepted, Ok(Some(_)))
-        };
-        if confirm {
-            // Nobody waits for it: an unconfirmed receipt is reconciled when the supervisor
-            // returns.
-            self.send_later(Request::ConfirmInput { operation_key });
-        }
-        // It may have been the last write the server was kept for.
-        if held {
-            parking::release_idle(self, key);
-        }
-    }
-
-    /// Makes the receipt of a write the server holds durable. `false` for the failure of a link
-    /// that was replaced meanwhile: the write stays pending.
-    fn finish_language_write(
-        &mut self,
-        key: &str,
-        operation_key: &str,
-        decoded_len: usize,
-        accepted: Result<Option<usize>>,
-    ) -> Result<bool> {
-        let Some(accepted) = accepted? else {
-            return Ok(false);
-        };
-        if accepted != decoded_len {
-            return Err(errors::ptyd_unavailable(
-                "Stored language server input was not accepted exactly",
-            ));
-        }
-        language_mut(&mut self.languages, key)?
-            .pending_writes
-            .remove(operation_key);
-        self.persist_language_server(key, Vec::new())?;
-        Ok(true)
-    }
-
     pub(super) fn restart_language_server(&mut self, key: &str, detail: &str) -> Result<()> {
         let pending = self.close_language_process(key)?;
         language_mut(&mut self.languages, key)?.restart(detail)?;
@@ -635,24 +529,12 @@ impl Core {
     /// effort: the generation bump that follows makes any late output from it stale, and a
     /// replacement starts under a new instance key.
     pub(super) fn close_language_process(&mut self, key: &str) -> Result<Vec<String>> {
-        let pending = language(&self.languages, key)?
-            .pending_writes
-            .keys()
-            .cloned()
-            .collect();
+        let pending = language(&self.languages, key)?.receipts();
         if let Some(instance_id) = language(&self.languages, key)?.instance_id.clone() {
             self.send_later(Request::Close { instance_id });
         }
         self.forget_reads(&crate::read_ahead::language(key));
         Ok(pending)
-    }
-
-    /// Confirms the receipts of writes that will not be delivered. Nobody waits for it: an
-    /// unconfirmed receipt is reconciled when the supervisor returns.
-    pub(super) fn confirm_language_writes(&mut self, operation_keys: Vec<String>) {
-        for operation_key in operation_keys {
-            self.send_later(Request::ConfirmInput { operation_key });
-        }
     }
 
     pub(super) fn mark_language_unavailable(&mut self, key: &str, detail: &str) -> Result<()> {
@@ -768,7 +650,7 @@ pub(super) fn language_mut<'a>(service: &'a mut Service, key: &str) -> Result<&'
         .ok_or_else(|| errors::internal("Language server disappeared"))
 }
 
-fn required_instance(server: &Server) -> Result<String> {
+pub(super) fn required_instance(server: &Server) -> Result<String> {
     server
         .instance_id
         .clone()

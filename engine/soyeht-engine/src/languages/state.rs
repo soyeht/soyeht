@@ -11,7 +11,8 @@ use uuid::Uuid;
 
 const COMPLETED_LIMIT: usize = 128;
 const REQUEST_LIMIT: usize = 128;
-/// Pending writes of one server with no supervisor: half of what the store takes for its checkpoint.
+/// The pending writes of one server that are stored, and that wait with no supervisor: half of
+/// what the store takes for its checkpoint.
 pub(super) const PENDING_WRITE_BYTES: usize = soyeht_protocol::limits::JSON_BYTES / 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,7 +48,10 @@ pub struct Server {
     pub decoder: Decoder,
     pub documents: BTreeMap<String, OpenDocument>,
     pub diagnostics: BTreeMap<String, Vec<FileDiagnostic>>,
+    #[serde(serialize_with = "super::writes::store")]
     pub pending_writes: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub(super) sending: super::writes::Sending,
     /// The pending writes that change a document, by operation key, with the document's URI.
     #[serde(default)]
     pub pending_changes: BTreeMap<String, String>,
@@ -130,6 +134,7 @@ impl Server {
             documents: BTreeMap::new(),
             diagnostics: BTreeMap::new(),
             pending_writes: BTreeMap::new(),
+            sending: super::writes::Sending::default(),
             pending_changes: BTreeMap::new(),
             requests: BTreeMap::new(),
             completed: BTreeMap::new(),
@@ -165,23 +170,12 @@ impl Server {
         self.detail = Some(detail.into());
         self.client = Client::default();
         self.decoder = Decoder::default();
-        self.pending_writes.clear();
-        self.pending_changes.clear();
+        self.forget_writes();
         if let Some(reason) = self.refusal() {
             self.state = LspState::Restricted;
             self.detail = Some(reason.into());
         }
         Ok(())
-    }
-
-    /// Whether something waits on the process: a write the supervisor has not confirmed, or a
-    /// request not answered yet. An answered request stays in `requests` as a cache.
-    pub fn has_pending_work(&self) -> bool {
-        !self.pending_writes.is_empty()
-            || self
-                .requests
-                .keys()
-                .any(|context| !self.completed.contains_key(context))
     }
 
     /// Drops the requests with no answer yet that `unwanted` picks, and returns their contexts,
@@ -488,7 +482,7 @@ impl Service {
     pub fn has_pending_write(&self, operation_key: &str) -> bool {
         self.servers
             .values()
-            .any(|server| server.pending_writes.contains_key(operation_key))
+            .any(|server| server.holds_receipt(operation_key))
     }
 
     pub fn checkpoint(&self, key: &str) -> Result<LanguageServerCheckpoint> {

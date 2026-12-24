@@ -97,7 +97,9 @@ watches the disk, keeps history); the app renders and edits.
     is stopped; closing the workspace or withdrawing the folder's trust stops it at once, and a
     restarted engine starts none that nothing needs. A server that keeps failing is started
     again with a growing wait, and a language request answers `harness_unavailable` while it
-    waits. With no process supervisor a language request answers `ptyd_unavailable`.
+    waits. With no process supervisor a language request answers `ptyd_unavailable`. A file
+    with more than 1 MiB of text is not given to its server, which goes on with the other files; a
+    language request about it answers `file_too_large`.
 13. The same LSP provides go to definition, references and the symbol list.
 
 **File and disk**

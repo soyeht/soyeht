@@ -101,10 +101,16 @@ receipt that fails on a link that was replaced meanwhile is dropped.
   settled as the poll settled it (`settle_agent_poll`, which the tick uses too): a process the
   supervisor lost is recovered, a failure of the pane stops it, one that every pane shares is
   returned.
-- **A language server's pending writes** (`deliver_language_write`) are one job each, keyed by
-  the operation. They stay pending, and stored so, until the supervisor has accepted all the bytes;
-  a write accepted by a server that was restarted meanwhile only confirms its receipt. A failure
-  leaves the server unavailable (`language_failed`).
+- **A language server's pending writes** (`languages/writes.rs`) go out one after the other, in
+  parts of at most `limits.terminalPayloadBytes`, the most the supervisor takes at once: a change
+  carries the whole text of its document. A part is a job keyed by its write and where it starts, and
+  what the process did not take goes out again. A write stays pending, and stored so, until the
+  supervisor has accepted all its bytes, and only then are the receipts of its parts confirmed, so an
+  engine that starts again sends the same parts and goes on after the ones that arrived. Pending
+  writes too large for the server's checkpoint (512 KiB together) are stored by key only; an engine
+  that starts again and finds some starts the server again, with the text its files have now. A part
+  accepted by a server that was restarted meanwhile only confirms its receipt. A failure, or a
+  process that takes nothing for 30 seconds, leaves the server unavailable.
 - **The requests a gap hides** (`recover_agent_requests_before`) are read by a job that lists
   the requests the supervisor holds and pages through the bytes of the ones the engine does not
   have (`fetch_pending`, with the bounds it always checked). The poll that meets the gap starts
