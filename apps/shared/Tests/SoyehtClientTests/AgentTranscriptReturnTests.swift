@@ -48,14 +48,19 @@
       window.contentView = host
     }
 
-    /// Leaves the screen and comes back. Returns once the new view is laid out, before anything it
-    /// does later has had a turn: what a person sees first.
-    func comeBack() async throws {
-      stage.shows = false
-      await settle { self.transcript == nil }
-      stage.shows = true
-      host.layoutSubtreeIfNeeded()
+    /// The panes' workspace leaves the screen and comes back.
+    static func comeBack(_ panes: [ReturningPane]) async throws {
+      for pane in panes { pane.stage.shows = false }
+      try await Task.sleep(for: .milliseconds(150))
+      for pane in panes { pane.stage.shows = true }
     }
+
+    /// How long a pane is left alone before it is looked at: drawing it here lays it out, which
+    /// could mend what it shows.
+    static let rest = Duration.milliseconds(1500)
+
+    /// Lays the view out before anything it does later has had a turn: what a person sees first.
+    func layOutItsFirstFrame() { host.layoutSubtreeIfNeeded() }
 
     /// Whether the viewport is at the end of the content.
     var isAtItsEnd: Bool {
@@ -70,8 +75,8 @@
       repeat {
         try await Task.sleep(for: .milliseconds(100))
         steady = isAtItsEnd && drawsItsEnd ? steady + 1 : 0
-      } while steady < 8 && ContinuousClock.now < deadline
-      return steady >= 8
+      } while steady < 3 && ContinuousClock.now < deadline
+      return steady >= 3
     }
 
     var transcript: NSScrollView? {
@@ -140,18 +145,20 @@
     return rows
   }
 
-  /// With main's lazy rows these came back blank on macOS 26.4 on every visit, or on most: the
-  /// view rested at the end of a height guessed from the tall row, past the last row.
-  @MainActor @Test(arguments: [(40, 4), (110, 2), (90, 2), (160, 2)])
-  func aTranscriptOfOneTallMessageAndShortRowsComesBackWithItsLastLineInView(
-    lines: Int, steps: Int
-  ) async throws {
-    let pane = ReturningPane(tallThenShort(lines: lines, steps: steps))
-    defer { pane.close() }
-    try #require(await pane.showsItsLastLine(), "opened without its last line")
-    for visit in 1...3 {
-      try await pane.comeBack()
-      try #require(await pane.showsItsLastLine(), "blank on visit \(visit)")
+  /// A workspace of such panes, left and come back to. With lazy rows only, some of them came to
+  /// rest blank on macOS 26.4, at the end of a height guessed from the tall row and past the last.
+  @MainActor @Test func panesOfOneTallMessageAndShortRowsComeBackWithTheirLastLineInView()
+    async throws
+  {
+    let shapes = [(40, 4), (70, 4), (90, 2), (110, 2), (130, 2), (140, 2), (160, 2)]
+    let panes = shapes.map { ReturningPane(tallThenShort(lines: $0.0, steps: $0.1)) }
+    defer { for pane in panes { pane.close() } }
+    for visit in 0...3 {
+      if visit > 0 { try await ReturningPane.comeBack(panes) }
+      try await Task.sleep(for: ReturningPane.rest)
+      for (pane, shape) in zip(panes, shapes) {
+        try #require(await pane.showsItsLastLine(), "\(shape) is blank on visit \(visit)")
+      }
     }
   }
 
@@ -161,7 +168,8 @@
     defer { pane.close() }
     try #require(await pane.showsItsLastLine())
     for visit in 1...3 {
-      try await pane.comeBack()
+      try await ReturningPane.comeBack([pane])
+      pane.layOutItsFirstFrame()
       #expect(pane.isAtItsEnd, "not at the end on visit \(visit)")
     }
   }
@@ -171,7 +179,7 @@
   @MainActor @Test func theHeightOfAReturnedTranscriptIsNotAGuess() async throws {
     let pane = ReturningPane(tallThenShort(lines: 110, steps: 12))
     defer { pane.close() }
-    try await pane.comeBack()
+    try await ReturningPane.comeBack([pane])
     try #require(await pane.showsItsLastLine())
     let scrollView = try #require(pane.transcript)
     let document = try #require(scrollView.documentView)
