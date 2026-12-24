@@ -193,8 +193,8 @@ fn a_smaller_record_after_a_failed_rotation_leaves_a_log_that_opens() {
     }
     log.prepare(vec![chunk(7)]).unwrap().write().unwrap();
     let from = 7 * CHUNK as u64;
-    let gap = Record::Gap { from, to: from + 1 };
-    log.append(gap.into()).unwrap();
+    log.append(SharedRecord::Gap { from, to: from + 1 })
+        .unwrap();
     drop(log);
     assert_eq!(Log::open(&directory.0).unwrap().next_offset(), from + 1);
 }
