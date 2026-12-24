@@ -14,6 +14,25 @@ fn statuses(client: &mut Client, pane: &str) -> std::collections::BTreeMap<Strin
         .collect()
 }
 
+/// Starts a `long-command` turn, stops it once the command runs, and waits for the turn to end.
+fn cancel_a_long_command(client: &mut Client, pane: &str, on_cancel: &str) {
+    client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":format!("long-command:{on_cancel}"),
+            "idempotencyKey":on_cancel}),
+    );
+    wait_until("the command runs", || {
+        statuses(client, pane)
+            .get("running")
+            .is_some_and(|status| status == "in_progress")
+    });
+    client.call(
+        "pane.cancel",
+        json!({"paneId":pane,"idempotencyKey":format!("cancel-{on_cancel}")}),
+    );
+    client.wait_state(pane, "idle");
+}
+
 #[test]
 fn a_command_running_when_its_turn_is_cancelled_ends_cancelled_and_never_done() {
     let rig = Rig::new();
@@ -24,21 +43,7 @@ fn a_command_running_when_its_turn_is_cancelled_ends_cancelled_and_never_done() 
         // The agent dropped the cancel: the command did run to its end.
         ("ran-to-end", "completed"),
     ] {
-        client.call(
-            "pane.prompt",
-            json!({"paneId":pane,"text":format!("long-command:{on_cancel}"),
-                "idempotencyKey":on_cancel}),
-        );
-        wait_until("the command runs", || {
-            statuses(&mut client, &pane)
-                .get("running")
-                .is_some_and(|status| status == "in_progress")
-        });
-        client.call(
-            "pane.cancel",
-            json!({"paneId":pane,"idempotencyKey":format!("cancel-{on_cancel}")}),
-        );
-        client.wait_state(&pane, "idle");
+        cancel_a_long_command(&mut client, &pane, on_cancel);
         let ended = statuses(&mut client, &pane);
         assert_eq!(ended["running"], outcome, "{on_cancel}");
         assert_eq!(ended["ended"], "completed", "{on_cancel}");
@@ -49,20 +54,7 @@ fn a_command_running_when_its_turn_is_cancelled_ends_cancelled_and_never_done() 
 fn a_cancelled_command_stays_cancelled_when_the_session_is_loaded_again() {
     let mut rig = Rig::new();
     let (mut client, pane) = rig.agent();
-    client.call(
-        "pane.prompt",
-        json!({"paneId":pane,"text":"long-command:reports-done","idempotencyKey":"stopped"}),
-    );
-    wait_until("the command runs", || {
-        statuses(&mut client, &pane)
-            .get("running")
-            .is_some_and(|status| status == "in_progress")
-    });
-    client.call(
-        "pane.cancel",
-        json!({"paneId":pane,"idempotencyKey":"stop"}),
-    );
-    client.wait_state(&pane, "idle");
+    cancel_a_long_command(&mut client, &pane, "reports-done");
     let before = running_item(&mut client, &pane);
     drop(client);
     rig.kill_engine();
