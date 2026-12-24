@@ -13,6 +13,22 @@
     }
   }
 
+  @Test func thePaletteSaysWhereReturnWillGo() {
+    let say = { EditorNavigationTarget.preview(of: $0, lineCount: 20_000) }
+    #expect(say("5000") == "Go to line 5000")
+    #expect(say(" 20000 ") == "Go to line 20000")
+    #expect(say("999999") == "Go to the last line, 20000")
+    #expect(say("99999999999999999999") == "Go to the last line, 20000")
+    for entry in ["0", "-3", "12:5", "abc", "5 000"] {
+      #expect(say(entry) == "Enter a line number in an open editor file", "\(entry)")
+    }
+    #expect(say("") == nil && say("  ") == nil)
+    // Without the length there is nothing to clamp to.
+    #expect(EditorNavigationTarget.preview(of: "999999", lineCount: nil) == "Go to line 999999")
+    #expect(
+      EditorNavigationTarget.preview(of: "3", lineCount: 0) == "Go to the last line, 1")
+  }
+
   @MainActor @Test func everyLineOfTheFileIsReachedWhateverPartIsLoaded() async throws {
     let file = try await LargeEditorFile(total: 20_000)
     defer { file.stop() }

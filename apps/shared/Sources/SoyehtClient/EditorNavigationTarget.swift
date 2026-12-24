@@ -44,4 +44,19 @@ extension EditorNavigationTarget {
     let number = UInt32(digits) ?? .max
     return number == 0 ? nil : number - 1
   }
+
+  /// What Go to Line says of an entry that names no line.
+  public static let noLineNamed = "Enter a line number in an open editor file"
+
+  /// What the palette says under a Go to Line entry before Return: where it will go, or that it
+  /// names no line. Nil for an empty entry. `lineCount` is the file's length, nil while it is
+  /// not known.
+  public static func preview(of entry: String, lineCount: UInt32?) -> String? {
+    guard !entry.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+    guard let line = line(named: entry) else { return noLineNamed }
+    if let lineCount, line >= max(lineCount, 1) {
+      return "Go to the last line, \(max(lineCount, 1))"
+    }
+    return "Go to line \(line + 1)"
+  }
 }
