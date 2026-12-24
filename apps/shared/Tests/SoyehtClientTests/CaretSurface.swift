@@ -142,7 +142,7 @@
       pager.shown = { [weak self] in
         self.flatMap { surface in
           surface.engine.view.flatMap {
-            .init(visibleFrom: surface.visibleFrom, visibleLines: 20, of: $0)
+            EditorPager.Shown(visibleFrom: surface.visibleFrom, visibleLines: 20, of: $0)
           }
         }
       }

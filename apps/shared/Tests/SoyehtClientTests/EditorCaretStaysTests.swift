@@ -704,7 +704,8 @@
     #expect(place(caret.away) == [2_000, 0])
 
     // A key at the caret waits; none is typed at the place the text view fell back to.
-    #expect(client.keeps({}, for: caret))
+    let waits = client.keeps({}, for: caret)
+    #expect(waits)
     let refused = client.type("A", over: fallback, in: &text, caret: caret, of: file.file.fileId)
     #expect(refused == nil)
     let element = try #require(other.screenplayTyping(in: text, range: fallback, replacement: "A"))
