@@ -2,6 +2,8 @@
 
 use super::{
     ConflictView, EditorCommand, EditorEvent, EditorFile, Failure, PaneLoad,
+    page::position,
+    selection::Selection,
     tests::{doc, open, page_text, read, sent, writes, written},
 };
 use crate::{Effect, Event, State, testing::event};
@@ -182,12 +184,31 @@ fn using_the_disk_version_clears_the_conflict_and_reads_the_page_again() {
     let effects = state.apply(kept(FileConflictChoice::Disk));
     assert_eq!(view(&state), None);
     assert_eq!(reads(&effects), 1);
-    // What is typed before the disk text arrives is typed into it, not into the draft.
+    // What is typed before the disk text arrives was typed looking at the draft: it is
+    // refused, and said to be.
     assert!(sent(&state.editors.insert("e1", "!")).is_empty());
     assert_eq!(page_text(&state), ["mine"]);
+    assert_eq!(file(&mut state).dropped_keys, 1);
     let effects = state.apply(read_at(2, 2, false, "theirs"));
-    assert_eq!(page_text(&state), ["!theirs"]);
-    assert_eq!(writes(&effects).len(), 1);
+    assert_eq!(page_text(&state), ["theirs"]);
+    assert!(writes(&effects).is_empty());
+    assert_eq!(
+        writes(&state.editors.insert("e1", "x"))[0].0,
+        "2",
+        "the next one is taken"
+    );
+}
+
+#[test]
+fn what_waited_for_the_answer_is_not_typed_into_the_disk_text() {
+    let mut state = in_conflict();
+    choose(&mut state, FileConflictChoice::Disk);
+    state.editors.insert("e1", "!");
+    state.apply(kept(FileConflictChoice::Disk));
+    let effects = state.apply(read_at(2, 2, false, "theirs"));
+    assert_eq!(page_text(&state), ["theirs"]);
+    assert!(writes(&effects).is_empty());
+    assert_eq!(file(&mut state).dropped_keys, 1);
 }
 
 #[test]
@@ -205,8 +226,9 @@ fn a_notification_that_overtakes_the_answer_still_holds_the_typing_for_the_disk_
         "still waiting for the answer"
     );
     state.apply(kept(FileConflictChoice::Disk));
-    state.apply(read_at(2, 2, false, "theirs"));
-    assert_eq!(page_text(&state), ["!theirs"]);
+    let effects = state.apply(read_at(2, 2, false, "theirs"));
+    assert_eq!(page_text(&state), ["theirs"]);
+    assert!(writes(&effects).is_empty());
 }
 
 #[test]
@@ -610,15 +632,16 @@ fn a_read_that_fails_after_the_disk_version_takes_the_draft_down_and_reads_again
     let mut state = in_conflict();
     choose(&mut state, FileConflictChoice::Disk);
     state.apply(kept(FileConflictChoice::Disk));
-    state.editors.insert("e1", "!");
     let effects = state.apply(read_refused(0));
     assert_eq!(read_from(&effects), [0]);
     assert!(!state.editors.is_choosing(), "the choice is over");
     assert!(page_text(&state).is_empty(), "the draft is not typed into");
-    // What waited goes into the disk text.
+    // The disk text is still not on screen: a key is refused now as it was before.
+    assert!(sent(&state.editors.insert("e1", "!")).is_empty());
     let effects = state.apply(read_at(2, 2, false, "theirs"));
-    assert_eq!(page_text(&state), ["!theirs"]);
-    assert_eq!(writes(&effects)[0].0, "2");
+    assert_eq!(page_text(&state), ["theirs"]);
+    assert!(writes(&effects).is_empty());
+    assert_eq!(writes(&state.editors.insert("e1", "x"))[0].0, "2");
 }
 
 #[test]
@@ -650,6 +673,80 @@ fn a_lost_connection_while_the_disk_text_is_read_ends_the_wait_and_reads_again()
     assert!(page_text(&state).is_empty(), "the draft is not typed into");
     state.apply(read_at(2, 2, false, "theirs"));
     assert_eq!(page_text(&state), ["theirs"]);
+}
+
+/// The connection comes back with `file` as the engine's word on it.
+fn connect_with(state: &mut State, file: Value) -> Vec<Effect> {
+    let pane = crate::testing::pane("e1", "w", "editor");
+    let mut snapshot = super::tests::snapshot(vec![pane], vec![file]);
+    snapshot.capabilities = capabilities();
+    state.apply(Event::Connected(snapshot))
+}
+
+// As after the engine's database was restored: it counts the disk from lower than before.
+#[test]
+fn a_new_connection_takes_the_snapshots_word_over_a_newer_one_held() {
+    let mut state = in_conflict();
+    connect_with(&mut state, doc("main", "e1", 1, 1, false));
+    assert_eq!(view(&state), None);
+    let effects = state.apply(read("main", "e1", 1, 0, &["restored"], 1));
+    assert_eq!(page_text(&state), ["restored"]);
+    assert!(read_from(&effects).is_empty(), "not read again and again");
+}
+
+#[test]
+fn a_lost_connection_with_the_disk_version_unanswered_lets_no_key_into_the_disk_text() {
+    let mut state = in_conflict();
+    choose(&mut state, FileConflictChoice::Disk);
+    connect_again(&mut state, doc("main", "e1", 2, 1, false));
+    let effects = state.editors.insert("e1", "!");
+    assert!(sent(&effects).is_empty(), "{effects:?}");
+    assert_eq!(page_text(&state), ["mine"]);
+    assert_eq!(file(&mut state).dropped_keys, 1);
+    let effects = state.apply(read_at(2, 2, false, "theirs"));
+    assert_eq!(page_text(&state), ["theirs"]);
+    assert!(writes(&effects).is_empty());
+    assert_eq!(writes(&state.editors.insert("e1", "x"))[0].0, "2");
+}
+
+#[test]
+fn what_is_typed_on_a_page_from_before_the_connection_waits_for_the_page_read_again() {
+    let mut state = open(&["mine"], 1);
+    connect_with(&mut state, doc("main", "e1", 2, 1, false));
+    assert!(sent(&state.editors.insert("e1", "!")).is_empty());
+    assert_eq!(page_text(&state), ["mine"]);
+    let effects = state.apply(read("main", "e1", 2, 0, &["more"], 1));
+    assert_eq!(page_text(&state), ["!more"]);
+    assert_eq!(writes(&effects)[0].0, "2");
+}
+
+#[test]
+fn a_field_on_a_page_from_before_the_connection_is_not_edited() {
+    let mut state = open(&["mine"], 1);
+    connect_with(&mut state, doc("main", "e1", 2, 1, false));
+    assert_eq!(
+        file(&mut state).retype("mine!", (5, 5)),
+        Err(EditorFile::REREADING)
+    );
+    state.report("writing_edit_refused", EditorFile::REREADING);
+    state.apply(read("main", "e1", 2, 0, &["more"], 1));
+    assert_eq!(state.problem(), None);
+    assert!(file(&mut state).retype("more!", (5, 5)).is_ok());
+}
+
+// The jump is still on its way when the engine ends the conflict, so nothing that was typed can
+// be done yet: what else waited is.
+#[test]
+fn a_reload_that_waited_is_not_left_behind_a_jump_that_is_still_landing() {
+    let mut state = in_conflict_far_down();
+    state.editors.insert("e1", "a");
+    choose(&mut state, FileConflictChoice::Draft);
+    let end = Selection::caret(position(2000, 0));
+    file(&mut state).place(end);
+    state.editors.insert("e1", "b");
+    assert!(file(&mut state).reload().is_empty(), "the write is first");
+    let effects = state.apply(written_on(2, false));
+    assert_eq!(read_from(&effects).len(), 1, "{effects:?}");
 }
 
 /// A conflict on a file of 3000 lines whose page starts at line 100.

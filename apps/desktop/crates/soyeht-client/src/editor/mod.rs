@@ -104,7 +104,7 @@ impl Editors {
         }
     }
 
-    /// Whether the text of any file may be replaced by a choice that is on its way.
+    /// Whether the text on screen of any file may be about to be replaced.
     pub fn is_choosing(&self) -> bool {
         self.files.values().any(EditorFile::text_may_be_replaced)
     }

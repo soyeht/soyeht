@@ -20,8 +20,8 @@ pub(super) struct Choice {
     asked: Option<String>,
     /// A choice is on its way: to the engine, or to the end of the edits before it.
     pub(super) sending: bool,
-    /// The disk text became the file's and the page that shows it has not arrived: the page on
-    /// screen still holds the draft.
+    /// The disk text became the file's and no page that shows it has arrived. What is typed
+    /// meanwhile is refused: it was typed looking at another text.
     pub(super) replacing: bool,
     trouble: Option<&'static str>,
     /// The last choice was refused as stale and the file is being read again: whether there is
@@ -108,7 +108,7 @@ impl EditorFile {
     }
 
     /// A conflict that is over has no question left to ask and nothing to say of a choice.
-    fn say_nothing(&mut self) {
+    pub(super) fn say_nothing(&mut self) {
         self.choice.asked = None;
         self.choice.trouble = None;
         self.choice.refused = false;
@@ -200,7 +200,14 @@ impl EditorFile {
             // What was done meanwhile waits for the text that is now the file's.
             FileConflictChoice::Disk => {
                 self.choice.replacing = true;
-                self.reread()
+                // What waited was typed into the draft, at a caret that means something else
+                // in the disk text.
+                self.abandon();
+                let mut effects = self.reread();
+                if !self.has_unsent() {
+                    effects.extend(self.settled());
+                }
+                effects
             }
         }
     }
@@ -208,7 +215,26 @@ impl EditorFile {
     /// Whether the text on screen is, or may be about to be, replaced by a choice: an edit made
     /// against it now would land in the other text.
     pub(in crate::editor) fn text_may_be_replaced(&self) -> bool {
-        self.choice.sending || self.choice.replacing
+        self.choice.sending || (self.page_is_left_over() && self.page.is_some())
+    }
+
+    /// Whether the text on screen is not the file's: the disk version was taken, or the file
+    /// moved on while this client was not connected.
+    fn page_is_left_over(&self) -> bool {
+        self.choice.replacing || self.page_behind
+    }
+
+    /// Whether what is typed now is refused: the disk text was taken and is not on screen.
+    pub(super) fn awaits_disk_text(&self) -> bool {
+        self.choice.replacing
+    }
+
+    /// The file moved on while this client was not connected: the page on screen is not its
+    /// text. What is typed waits for the page read again. When the conflict ended meanwhile
+    /// (`was_conflicted`), the disk version may have taken the draft's place, so it is refused.
+    pub(super) fn page_fell_behind(&mut self, was_conflicted: bool) {
+        self.page_behind = true;
+        self.choice.replacing |= was_conflicted && !self.doc.conflicted;
     }
 
     /// The choice got no yes. When what it was made on is not what the engine has (`stale`), the
@@ -225,20 +251,20 @@ impl EditorFile {
         if stale { self.reread() } else { self.release() }
     }
 
-    /// Ends the wait for the page that was to replace the draft, when that page cannot come: a
-    /// read that failed, or a connection that was lost. The page on screen is taken down, since
-    /// its text is no longer the file's and nothing may be typed into it. Returns whether there
-    /// was such a wait.
-    pub(super) fn drop_replaced_page(&mut self) -> bool {
-        let replacing = std::mem::take(&mut self.choice.replacing);
-        if replacing {
+    /// Takes down a page whose text is no longer the file's, when the page that was to replace
+    /// it cannot come: a read that failed, or a connection that was lost. Nothing is typed into
+    /// it. Returns whether there was one.
+    pub(super) fn drop_left_over_page(&mut self) -> bool {
+        let left_over = self.page_is_left_over() && self.page.is_some();
+        if left_over {
             self.page = None;
+            self.page_behind = false;
         }
-        replacing
+        left_over
     }
 
-    /// The choice that waited behind edits is not made: the draft lacks them, or the conflict
-    /// ended before they arrived.
+    /// The choice that waited behind edits, or was on its way, is not waited for: the draft
+    /// lacks the edits, the conflict ended before they arrived, or the connection was lost.
     pub(super) fn abandon_choice(&mut self) {
         if self.choice.sending {
             self.choice = Choice::default();

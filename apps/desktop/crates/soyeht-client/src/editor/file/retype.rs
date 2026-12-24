@@ -25,6 +25,9 @@ impl EditorFile {
     pub const TOO_LARGE: &'static str = "That change is too large to make at once.";
     /// Why an edit made while a choice between two texts is on its way is refused.
     pub const CHOOSING: &'static str = "Your choice is on its way. Type again when it has arrived.";
+    /// Why an edit made on a page from before a lost connection is refused.
+    pub const REREADING: &'static str =
+        "This text is being read again. Type again when it has arrived.";
 
     /// Why this file's text cannot be edited as a string, when it cannot: the page is not the
     /// whole document, or a line holds a lone `\r`, which the field would read as a line break
@@ -67,9 +70,13 @@ impl EditorFile {
         let Some(change) = document::change_between(&before, after, 0) else {
             return Ok(Vec::new());
         };
-        // The text the field holds may be about to be replaced by the choice.
+        // The text the field holds may be about to be replaced, or is not the file's.
         if self.text_may_be_replaced() {
-            return Err(Self::CHOOSING);
+            return Err(if self.page_behind {
+                Self::REREADING
+            } else {
+                Self::CHOOSING
+            });
         }
         // A document that breaks its lines with `\r\n` takes the new lines the same way.
         let ending = page.ending(change.range.start.line);

@@ -79,6 +79,8 @@ pub struct EditorFile {
     choice: conflict::Choice,
     /// The engine of the file takes such a choice.
     choice_offered: bool,
+    /// The page on screen is from before a lost connection, and the file moved on since.
+    page_behind: bool,
     pub search: Search,
     queue: VecDeque<Vec<TextEdit>>,
     in_flight: bool,
@@ -124,6 +126,7 @@ impl EditorFile {
             save_status: SaveStatus::default(),
             choice: conflict::Choice::default(),
             choice_offered,
+            page_behind: false,
             search: Search::default(),
             queue: VecDeque::new(),
             in_flight: false,
@@ -151,9 +154,20 @@ impl EditorFile {
         // editing, by a write that comes later, least of all.
         self.deferred.clear();
         self.abandon_choice();
-        self.drop_replaced_page();
+        self.drop_left_over_page();
         self.lines = doc.line_count;
-        self.adopt_doc(doc);
+        // A new connection takes the engine's word outright: it may count from lower than
+        // before, as after its database was restored.
+        let was_conflicted = self.doc.conflicted;
+        self.doc = doc;
+        if !self.doc.conflicted {
+            self.say_nothing();
+        }
+        let behind = |page: &Page| page.revision != self.doc.revision;
+        if self.page.as_ref().is_some_and(behind) {
+            self.page_fell_behind(was_conflicted);
+            return self.reread();
+        }
         self.reload()
     }
 
@@ -278,6 +292,7 @@ impl EditorFile {
         }
         self.adopt_doc(result.file.clone());
         self.choice.replacing = false;
+        self.page_behind = false;
         self.tell_refusal();
         self.save_status.read(result);
         self.lines = self.doc.line_count;
@@ -502,9 +517,10 @@ impl EditorFile {
         if ours {
             self.reading = None;
         }
-        // The page that was to replace the draft did not come: the draft's is taken down and the
-        // head of the file is read, which every text has. What waits for the caret stays.
-        if ours && self.drop_replaced_page() {
+        // The page that was to replace one whose text is not the file's did not come: that one
+        // is taken down and the head of the file is read, which every text has. What waits for
+        // the caret stays.
+        if ours && self.drop_left_over_page() {
             self.pending = Some((0, self.selection.clone()));
             return self.read(0);
         }
@@ -543,7 +559,7 @@ impl EditorFile {
         if !self.doc.conflicted && self.deferred.iter().any(keeps) {
             self.deferred.retain(|step| !keeps(step));
             self.abandon_choice();
-            if !self.held.is_empty() {
+            if !self.held.is_empty() && !self.is_landing() {
                 return self.release();
             }
         }
