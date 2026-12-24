@@ -1,9 +1,7 @@
 //! The views the audit renders, and the sizes it renders them at.
 
 use super::{Render, capture::Frame};
-use crate::{
-    fixture, open_menu::Menu, tasks_ui::NewChoice, theme::ThemeName, workbench::Workbench,
-};
+use crate::{fixture, open_menu::Menu, theme::ThemeName, workbench::Workbench};
 use gpui::Context;
 use serde_json::{Value, json};
 use soyeht_client::{Event, keep_awake::Event as KeepAwakeEvent, login_start::Registration};
@@ -391,6 +389,19 @@ fn new_terminal_scenes() -> Vec<Scene> {
 /// panel asks for the list, and only the answer to the newest read is taken.
 const READS_OF_A_SCENE: usize = 4;
 
+/// A place that asks for the list of harnesses when `open` shows it, with that read failed.
+fn unlisted_scene(
+    name: &str,
+    open: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
+) -> Scene {
+    Scene::new(name, false, "ws-ci")
+        .prepared(move |wb, _, cx| {
+            open(wb, cx);
+            fail_the_harness_list(wb);
+        })
+        .showing(&["Could not load", "Retry"])
+}
+
 /// A list of harnesses that could not be read, as the window holds it.
 fn fail_the_harness_list(wb: &mut Workbench) {
     for _ in 0..READS_OF_A_SCENE {
@@ -411,16 +422,10 @@ fn harness_list_scenes() -> Vec<Scene> {
         .opened("settings:agents")
         .prepared(|wb, _, _| fail_the_harness_list(wb))
         .showing(&["Could not load", "Retry"]),
-        Scene::new(
+        unlisted_scene(
             "the agents that could not be read, in the + menu",
-            false,
-            "ws-ci",
-        )
-        .prepared(|wb, _, cx| {
-            wb.toggle_menu(Menu::NewPane, cx);
-            fail_the_harness_list(wb);
-        })
-        .showing(&["Could not load", "Retry"]),
+            |wb, cx| wb.toggle_menu(Menu::NewPane, cx),
+        ),
         Scene::new(
             "trouble with the login shell, in Preferences",
             false,
@@ -436,27 +441,15 @@ fn harness_list_scenes() -> Vec<Scene> {
             }
         })
         .showing(&["Reading the login-shell environment timed out."]),
-        Scene::new(
-            "the agents to race on that could not be read",
-            false,
-            "ws-ci",
-        )
-        .prepared(|wb, _, cx| {
-            wb.toggle_menu(Menu::Race("claude".into()), cx);
-            fail_the_harness_list(wb);
+        unlisted_scene("the agents to race on that could not be read", |wb, cx| {
+            wb.toggle_menu(Menu::Race("claude".into()), cx)
+        }),
+        unlisted_scene("the runners of a task that could not be read", |wb, cx| {
+            wb.edit_new_task(cx, |form| {
+                form.choice = Some(crate::tasks_ui::NewChoice::Runner)
+            })
         })
-        .showing(&["Could not load", "Retry"]),
-        Scene::new(
-            "the runners of a task that could not be read",
-            false,
-            "ws-ci",
-        )
-        .opened("new-task")
-        .prepared(|wb, _, cx| {
-            wb.edit_new_task(cx, |form| form.choice = Some(NewChoice::Runner));
-            fail_the_harness_list(wb);
-        })
-        .showing(&["Could not load", "Retry"]),
+        .opened("new-task"),
     ]
 }
 

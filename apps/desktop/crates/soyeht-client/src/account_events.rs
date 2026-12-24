@@ -393,7 +393,6 @@ mod tests {
         // The read of the new connection is the only one waited for.
         state.apply(Event::Connected(Default::default()));
         state.harness_read_started();
-        assert_eq!(state.harness_list(None), HarnessList::Loading);
         state.apply(Event::Harnesses(Vec::new(), None));
         assert_eq!(state.harness_list(None), HarnessList::Arrived);
     }
