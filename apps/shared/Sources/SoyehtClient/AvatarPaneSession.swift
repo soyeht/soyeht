@@ -189,7 +189,7 @@ extension AvatarPaneHost {
     loop?.stop()
     loop = nil
     mode = .off
-    voiceStartPending = false
+    forgetStart()
     host.follow(paneId, viewer: viewer, false)
   }
 
@@ -245,15 +245,20 @@ extension AvatarPaneHost {
   }
 
   /// The voice did not start, or ended by itself. A conversation costs the conversation only: while
-  /// the person wants the replies read aloud, that goes on. When it is the reading aloud that
-  /// cannot go on, its button goes out: it is never lit over replies nobody hears.
+  /// the person wants the replies read aloud, that goes on. So it does when the system stopped the
+  /// reading aloud (a call, headphones unplugged): the reply being read is over, the next one is
+  /// read, and there is nothing to tell. When the reading aloud could not start, or a sentence had
+  /// no speaker, its button goes out: it is never lit over replies nobody hears.
   private func voiceEnded(because reason: String?) {
     let neverOpened = mode == .listening && !ranOnce
+    let interrupted = mode == .speaking && ranOnce && loop?.phase == .off
     if let loop, loop.phase != .off { loop.stop() }
     loop = nil
     if mode == .listening {
       voiceOn = false
       (voiceNotice, conversationNotice) = (nil, reason)
+    } else if interrupted {
+      voiceNotice = nil
     } else {
       voiceNotice = reason
       keepSpeakReplies(false)
@@ -434,8 +439,8 @@ extension AvatarPaneHost {
       voiceNotice = look.failure == closedFailure ? nil : look.failure
     }
     if let phase = look.voice?.phase, mode != .off {
-      // The audio stopped under the loop (a device removed), or there is no speaker to read on. A
-      // conversation with no speaker goes on: the person is still heard.
+      // The audio stopped under the loop (a device removed, a call), or there is no speaker to read
+      // on. A conversation with no speaker goes on: the person is still heard.
       if ranOnce, phase == .off || (mode == .speaking && look.lacksSpeaker) {
         voiceEnded(because: look.failure)
       }

@@ -292,7 +292,8 @@ Only one loop runs in a process. The loop cancels its own recognizers before the
 stopping by itself (a device removed, an interruption, a reset of the system's audio services) ends the loop with
 the reason and with `stop`: playback and listening end and the agent's work is **not** cancelled. So does a
 microphone that delivers no frame for `watchdogMs`, or none at all within `firstBufferMs` of the start (the
-machine's own sleeping, or a stop in a debugger, does not count).
+machine's own sleeping, or a stop in a debugger, does not count). A pane that only reads aloud begins
+again by itself after the system stopped it, and reads the next reply (section 6).
 
 **Work off the main actor**: the microphone's samples are framed and read by the voice model on a queue of
 their own, which also keeps the last eight seconds in a ring; the main actor gets the results. The loop stops
@@ -388,9 +389,12 @@ phone draw a stage (`MacAvatarStage`, `PhoneAvatarStage`) and `AvatarPaneControl
   (`VoiceLoopController.startSpeaking`: the speaker alone, no microphone, no permission, no voice processing; on the Apple clients the speech plays through an `AVAudioPlayer` and never starts the audio engine, which is the microphone's too; section 4 says what happens when the system holds it). It
   is a preference of the workspace on this device, not a wire value. A stage that is not shown (the pane's tab is
   behind another, or the screen is not showing it) is muted: nothing is read aloud for it.
-  When reading aloud cannot go on (it could not start, its audio stopped, or there is no speaker for a sentence),
-  the button goes out, the preference with it, and the reason is said once: the button is never lit over replies that
-  nobody hears. In a conversation a sentence with no speaker is only told, as in section 4: the person is still heard.
+  When reading aloud cannot start, or there is no speaker for a sentence, the button goes out, the preference with
+  it, and the reason is said once: the button is never lit over replies that nobody hears. In a conversation a sentence
+  with no speaker is only told, as in section 4: the person is still heard.
+  When the system stops the reading aloud (on the iPhone and the iPad a call, Siri, an alarm, headphones unplugged),
+  the reply being read ends there and is not taken up again, the button and the preference stay as they are, and
+  nothing is said: the next reply is read with no press. If that one cannot be, the button goes out as above.
 - **The notice** under the stage says which permission was refused and what for: the microphone "to talk by voice"
   in a conversation, "to dictate" in a dictation (`SpeechPermission`), in the words of the system's own settings. It is
   whole at every width a pane can have: it wraps, and the avatar gives it the height. The reason a conversation did

@@ -257,6 +257,52 @@ private let noSpeaker = "There is no speaker to play the voice on."
   #expect(!bench.defaults.bool(forKey: "soyeht.avatar.speak.w"))
 }
 
+/// What the system does to a reply that is read aloud when the phone rings.
+private let aCall = "The conversation was interrupted by another app or a call."
+
+@MainActor @Test func aCallEndsTheReplyBeingReadAndTheNextOneIsReadWithNoPress() async throws {
+  let bench = try await Bench.reading()
+  bench.say("The first words are these. And a", complete: false)
+  try await bench.eventually { bench.audio.played.count == 1 }
+  bench.audio.onFailure?(aCall)
+  try await bench.eventually { bench.audio.playbackOnlyCount == 2 }
+  #expect(bench.session.speakReplies && bench.defaults.bool(forKey: "soyeht.avatar.speak.w"))
+  #expect(bench.session.notice == nil, "there was no conversation to speak of")
+
+  bench.say("The first words are these. And a late sentence.")
+  bench.say("The next reply.", id: "m2")
+  try await bench.eventually { bench.audio.played.count == 2 }
+  #expect(await bench.voice.spoken.last == "The next reply.")
+  #expect(await !bench.voice.spoken.contains("And a late sentence."))
+  #expect(bench.session.notice == nil)
+}
+
+@MainActor @Test(arguments: [false, true])
+func aCallAfterWhichNothingCanBeReadPutsTheSpeakerButtonOutAndSaysWhyOnce(atASentence: Bool)
+  async throws
+{
+  let bench = try await Bench.reading()
+  if atASentence {
+    bench.audio.playError = VoiceAudioError.noOutput
+  } else {
+    bench.audio.startError = VoiceAudioError.noOutput
+  }
+  bench.audio.onFailure?(aCall)
+  if atASentence {
+    try await bench.eventually { bench.audio.playbackOnlyCount == 2 }
+    #expect(bench.session.speakReplies && bench.session.notice == nil)
+    bench.say("The next reply.", id: "m2")
+  }
+  try await bench.eventually { !bench.session.speakReplies }
+  #expect(bench.session.notice == noSpeaker)
+  #expect(!bench.defaults.bool(forKey: "soyeht.avatar.speak.w"))
+
+  bench.session.dismissNotice()
+  bench.say("Another reply.", id: "m3")
+  try await bench.eventually { bench.replies.last?.id == "m3" }
+  #expect(bench.session.notice == nil && !bench.audio.started)
+}
+
 @MainActor @Test func aSentenceWithNoSpeakerPutsTheSpeakerButtonOutAndIsToldOnce() async throws {
   let bench = try await Bench.reading()
   bench.audio.playError = VoiceAudioError.noOutput

@@ -354,15 +354,22 @@
     @Test func whatStandsWithTheAvatarIsWholeWhereItsLineWraps() throws {
       // Beside the smallest avatar the area is larger, so that the line is taller than the avatar
       // and the gap under it.
-      let sizes: [(Int, Int, area: CGFloat)] = [
-        (1000, 500, 16_000), (480, 260, 16_000), (340, 800, 16_000), (340, 420, 16_000),
-        (340, 300, 32_000),
+      enum Place { case left, above, beside }
+      let sizes: [(Int, Int, area: CGFloat, place: Place)] = [
+        (1000, 500, 16_000, .left), (700, 300, 16_000, .left), (340, 800, 16_000, .above),
+        (340, 500, 16_000, .above), (340, 300, 32_000, .beside),
       ]
-      for (width, height, area) in sizes {
+      for (width, height, area, place) in sizes {
         let found = rects(body: CGSize(width: width, height: height), controlsArea: area)
         let controls = try #require(found.controls, "\(width) by \(height)")
         #expect(
           abs(controls.height - area / controls.width) < 2, "\(controls) in \(width) by \(height)")
+        let stage = try #require(found.stage)
+        let conversation = try #require(found.conversation)
+        let lands: Place =
+          controls.minX >= stage.maxX - 1
+          ? .beside : (conversation.minX >= stage.maxX - 1 ? .left : .above)
+        #expect(lands == place, "\(width) by \(height)")
       }
     }
 
