@@ -548,6 +548,9 @@ impl Core {
             return Ok(());
         }
         if let Some(instance) = existing.filter(|instance| !instance.closed) {
+            if self.agent_leaves(id, instance) {
+                return self.replace_agent_process(id, instance);
+            }
             self.adopt(id, instance)?;
             // What it printed meanwhile is old.
             self.terminal_status_mut().found_again(id);

@@ -85,6 +85,7 @@ pub(crate) fn wait(core: &Core) -> Duration {
     let mut next = Next::default();
     file_and_service_dues(core, &mut next, now);
     core.host.power.due(&mut next, now);
+    crate::agents::draft::due(core, &mut next, now);
     core.link_due(&mut next, now);
     crate::terminal_writes::due(&core.tick_state().terminal_writes, &mut next);
     // The pump runs whether or not there is a link.
