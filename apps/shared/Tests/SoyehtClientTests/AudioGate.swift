@@ -17,19 +17,25 @@ final class AudioGate: Sendable {
   let door: Door
 
   init(now: @escaping Now = { .now }) { door = Door(now: now) }
-  deinit { letGo() }
+  deinit {
+    door.gone.withLock { $0 = true }
+    letGo()
+  }
 
   /// How many calls have come in.
   var entered: Int { door.calls.count }
   /// How many times the main actor answered while a call was held.
   var answers: Int { door.answers.count }
 
+  /// Lets one call go.
   func letGo() { door.opening.signal() }
 
   final class Door: Sendable {
     fileprivate let calls = Tally()
     fileprivate let answers = Tally()
     fileprivate let opening = DispatchSemaphore(value: 0)
+    /// The test is over: no call is held any more, however many come.
+    fileprivate let gone = OSAllocatedUnfairLock(initialState: false)
     private let now: Now
     private let heard: OSAllocatedUnfairLock<(at: SuspendingClock.Instant, asked: Bool)>
 
@@ -47,7 +53,9 @@ final class AudioGate: Sendable {
       let begun = now()
       heard.withLock { $0.at = begun }
       calls.add()
-      while opening.wait(timeout: .now() + .milliseconds(100)) == .timedOut {
+      while !gone.withLock({ $0 }),
+        opening.wait(timeout: .now() + .milliseconds(100)) == .timedOut
+      {
         let (last, asked) = heard.withLock { heard in
           defer { heard.asked = true }
           return heard
@@ -117,4 +125,7 @@ private final class Held: Sendable {
   try await waitUntil { gate?.entered == 1 }
   gate = nil
   try await waitUntil { held.letGo == true }
+  // One that comes after the test: nobody is left to let it go.
+  let late = Held(at: door)
+  try await waitUntil { late.letGo == true }
 }
