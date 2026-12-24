@@ -179,7 +179,7 @@ struct MoveVectorTests {
   func everyCase() async throws {
     let vector = try ContractVector.load("move")
     let cases = ContractVector.cases(vector["carrier"], "cases")
-    #expect(cases.count >= 64)
+    #expect(cases.count >= 65)
     for testCase in cases { await expectCase(testCase, over: vector["carrier"]["scenario"]) }
   }
 }

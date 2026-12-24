@@ -675,6 +675,8 @@ with "Try again", which would begin another move of the same session:
   leaves the same pause.
 - One that answers its own cancel with `pane_busy`, because the commit began after it was read, leaves
   the pause that says it is still finishing the move (`movePausedCommitting`).
+- A forced release (below) that the source does not answer, after the same `partRetries` tries, leaves
+  the pause of a source that did not answer, wherever the other computer is.
 
 The source cannot check `targetCancelled`, because it does not know the target; it records it with
 the client in the move's events. It is a rule for the carrier and a record for the review, not a
@@ -705,8 +707,8 @@ without it:
   the source's disagree so that the result is outside the lease, it says the whole lease.
 - **When the source does not answer**, it is a cancel the source does not take (above), and the pause is
   `movePausedCancellingHere`. The `move.status` before the cancel is asked for `requestTimeoutMs`; the
-  `move.cancel` itself, sent to a source that had answered, is tried `partRetries` more times, and
-  nothing is read after it.
+  `move.cancel` itself, plain or with `force`, is tried `partRetries` more times, and nothing is read
+  after it. The release sends no `move.status` first.
 
 What the other computer still holds ends with its own cleanup. Nobody tells it, and the source never
 learns whether it started the session.
