@@ -183,13 +183,18 @@ impl Workbench {
         }
     }
 
+    /// Whether the form that starts an agent is open in this place.
+    pub(crate) fn start_shown(&self) -> bool {
+        self.start.as_ref().is_some_and(|start| start.shown)
+    }
+
     /// The pane that takes the keys, the paste and the typed text: the editor or the terminal in
     /// front. It takes them only while the stage shows it: a sheet or a place in front of it, or
     /// a form that has not yet taken the keyboard, keep them, as does a field that holds the
     /// keyboard (the title of a new task, a search line). What is typed there never reaches the
     /// pane behind.
     pub(crate) fn keys_target(&self, window: &Window, cx: &App) -> Option<KeyTarget> {
-        let start_shown = self.start.as_ref().is_some_and(|start| start.shown);
+        let start_shown = self.start_shown();
         let free = panes_take_keys(
             (self.destination, start_shown),
             self.field_request.is_some(),

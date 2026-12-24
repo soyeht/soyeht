@@ -4,9 +4,13 @@ import SoyehtProtocol
 import SwiftUI
 
 /// The setup checklist: what this machine has of what Soyeht needs, and the command that
-/// installs each thing it lacks. The empty workspace and Preferences both show it.
+/// installs each thing it lacks. The empty workspace and Preferences both show it, for an engine
+/// that answers or this computer's own.
 struct ReadinessChecklistView: View {
   let client: EngineClient
+  /// Starting the engine and copying the diagnostics are of this computer: they are offered only
+  /// when this says that it is this computer's engine that does not answer.
+  let engine: EngineInView
   /// While the engine does not answer, the checklist also offers to copy the diagnostics: the
   /// empty workspace asks for it, Preferences has a section of its own.
   var offersDiagnostics = false
@@ -25,10 +29,10 @@ struct ReadinessChecklistView: View {
           .accessibilityIdentifier("readiness-refresh")
       }
       group(checklist.rows.filter { $0.kind != .harness })
-      if !client.connected, service.offersStart {
+      if engine == .thisComputerDown, service.offersStart {
         EngineStartRow(setup: service)
       }
-      if !client.connected, offersDiagnostics {
+      if engine == .thisComputerDown, offersDiagnostics {
         DiagnosticsCopyAction(identifier: "readiness-diagnostics-copy")
           .frame(maxWidth: .infinity, alignment: .leading)
           .readinessRow(identifier: "readiness-diagnostics")

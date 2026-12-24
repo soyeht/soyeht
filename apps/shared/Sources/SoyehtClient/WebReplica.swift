@@ -7,31 +7,45 @@ public struct WebPaneView: Sendable {
   public var errors: UInt32
   public var agentDriving: Bool
   public var drivingDomain: String?
+  /// The engine has said an agent drove this pane since this client started.
+  public var agentHasDriven: Bool
 
   public init(
     navigationGeneration: String? = nil, warnings: UInt32 = 0, errors: UInt32 = 0,
-    agentDriving: Bool = false, drivingDomain: String? = nil
+    agentDriving: Bool = false, drivingDomain: String? = nil, agentHasDriven: Bool = false
   ) {
     self.navigationGeneration = navigationGeneration
     self.warnings = warnings
     self.errors = errors
     self.agentDriving = agentDriving
     self.drivingDomain = drivingDomain
+    self.agentHasDriven = agentHasDriven
   }
 }
 
+/// Who has a web pane, the person or an agent (`contracts/vectors/web-control.json`). A person's
+/// input takes the pane only from an agent that used it: in a pane no agent has used there is
+/// nothing to hand back.
 public struct WebControlHandoff: Sendable {
   public private(set) var humanHasControl = false
   public private(set) var agentCommandRunning = false
+  private var agentHasUsedPane = false
 
   public init() {}
 
+  /// The engine says an agent drives the pane (`web.agent_driving`): a handoff made after the
+  /// agent's last command learns of the use here.
+  public mutating func noteAgentDriving() {
+    agentHasUsedPane = true
+  }
+
   public mutating func noteHumanInput() {
-    humanHasControl = true
+    if agentHasUsedPane { humanHasControl = true }
   }
 
   public mutating func beginAgentCommand() -> Bool {
     guard !humanHasControl else { return false }
+    agentHasUsedPane = true
     agentCommandRunning = true
     return true
   }
@@ -72,9 +86,11 @@ public struct WebHostOutput: Sendable {
 
 extension EngineClient {
   func applyWebSnapshot(panes: [Pane]) {
+    // A snapshot says nothing of an agent's past use of a pane: what was heard of it is kept.
+    let known = webPanes
     webPanes = Dictionary(
-      uniqueKeysWithValues: panes.lazy.filter { $0.mode == .web }.map {
-        ($0.paneId, WebPaneView())
+      uniqueKeysWithValues: panes.filter { $0.mode == .web }.map {
+        ($0.paneId, WebPaneView(agentHasDriven: known[$0.paneId]?.agentHasDriven == true))
       })
   }
 
@@ -100,6 +116,7 @@ extension EngineClient {
       let event = try params.decoded(WebAgentDrivingEvent.self)
       updateWebPane(event.paneId) {
         $0.agentDriving = event.on
+        if event.on { $0.agentHasDriven = true }
         $0.drivingDomain = event.on ? event.domain : nil
       }
     default: break
