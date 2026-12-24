@@ -170,16 +170,17 @@ watches the disk, keeps history); the app renders and edits.
       with `stale_version` pauses it as it does an editor pane: the text stays, to be selected and
       copied, and the line under the page says why and offers to load the current text, which asks
       once. The same line says when as much waits as the client keeps. An edit refused for any
-      other reason is told and dropped, with what was typed after it. The pane then shows the text the engine has, also when the refusal left the file
-      at the same revision (`disk_full`), and takes no key until that text is on screen: a key
-      typed on the refused one would go to the wrong place. When that text cannot be
-      read, as after `not_found` or when no answer comes within `requestTimeoutMs`, the pane keeps
-      what it shows, to be selected and copied, and typing is paused: the person is told so, with
-      the reason, then and again at each key after the read failed. While the page is still being
-      read a key is not taken either, and nothing is said. A read that got no answer is made again
-      by itself, and a key, the choice of the pane or the next connection asks again too.
-      The pause and its message end when the text is read. The Windows and Linux app does not
-      pause for `stale_version` yet: there the refused edit is told and dropped.
+      other reason is told and dropped, with what was typed after it. The pane then shows the text
+      the engine has, also when the refusal left the file at the same revision (`disk_full`), and
+      takes no key until that text is on screen: a key typed on the refused one would go to the
+      wrong place. When that text cannot be read, as after `not_found` or when no answer comes
+      within `requestTimeoutMs`, the pane keeps what it shows, to be selected and copied, and
+      typing is paused: the person is told so, with the reason, then and again at each key after
+      the read failed. While the page is still being read a key is not taken either, and nothing
+      is said. A read that got no answer is made again by itself, and a key, the choice of the
+      pane or the next connection asks again too. The pause and its message end when the text is
+      read. The Windows and Linux app does not pause for `stale_version` yet: there the refused
+      edit is told and dropped.
 14b. The pane of a writing document holds one page of at most `editorViewportLines` lines, and
     says which lines those are when the document has more. "The end", "the start" and "all" mean
     the document, not the page:
