@@ -131,19 +131,14 @@
   /// A document past its limits is a long one, so which lines are loaded is said as well.
   @MainActor @Test func theLineUnderAPageSaysItsLinesAndThatTheLimitWasPassed() throws {
     let view = try #require(try longPane(.screenplay).engine.view)
-    let open = document(view.file)
-    var writing = WritingDocumentView(
-      document: open,
-      structure: WritingStructureResult(
-        document: open, slides: [], scenes: [], elements: [], variants: [], beats: [],
-        wordCount: 2, truncated: false))
+    var writing = opened(view.file)
     #expect(
       WritingDisplayText.footnote(view.viewport, of: writing) == "Lines 1 to 2,000 of 3,000")
     writing.isPastLimits = true
     #expect(
       WritingDisplayText.footnote(view.viewport, of: writing)
         == "Lines 1 to 2,000 of 3,000. "
-        + WritingDisplayText.pastLimits(open.kind, isOpen: true))
+        + WritingDisplayText.pastLimits(.screenplay, isOpen: true))
   }
 
   @MainActor @Test func copyingAllOfThePageSaysWhichLinesItWas() throws {
@@ -243,12 +238,7 @@
     let engine = try TextEngine("INT. ROOM")
     let client = engine.client
     let file = try #require(engine.view?.file)
-    let open = document(file)
-    client.writingDocuments["file-1"] = WritingDocumentView(
-      document: open,
-      structure: WritingStructureResult(
-        document: open, slides: [], scenes: [], elements: [], variants: [], beats: [],
-        wordCount: 2, truncated: false))
+    client.writingDocuments["file-1"] = opened(file)
     let answer = try #require(client.requestStub)
     client.requestStub = { method, params in
       guard method == .writingStructure else { return try await answer(method, params) }
@@ -271,6 +261,16 @@
       WritingDisplayText.footnote(engine.view?.viewport, of: writing)
         == "This screenplay is too long to open again. "
         + "It can have 10,000 elements and 1,000 scenes.")
+  }
+
+  /// A screenplay whose structure was read.
+  private func opened(_ file: FileDocument) -> WritingDocumentView {
+    let document = document(file)
+    return WritingDocumentView(
+      document: document,
+      structure: WritingStructureResult(
+        document: document, slides: [], scenes: [], elements: [], variants: [], beats: [],
+        wordCount: 2, truncated: false))
   }
 
   private func document(_ file: FileDocument) -> WritingDocument {
