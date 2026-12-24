@@ -297,6 +297,8 @@ network ring 300; `web_wait` timeout ≤ 60 s; local-server list ≤ 50 entries;
 memory, so the limit is also the most one request holds) and 32 connections at once
 (`webProjectPageConnections`: a page fetches a few dozen files in parallel when it loads, and a page that
 opens connections without end must not take the engine's threads).
+At most 64 web commands wait for their host at once, and at most as many callers wait for one of
+them (`webCommandWaiters`); one more of either is refused with `pane_busy`.
 
 ## 9. Out of v1
 Driving the user's everyday browser (Chrome or Safari) in human mode,

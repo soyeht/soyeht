@@ -1,4 +1,4 @@
-"""Every constant of `engine/soyeht-protocol/src/limits.rs` is read by the Rust code, or listed here.
+"""Every constant of `engine/soyeht-protocol/src/limits.rs` has a reader in Rust, or is listed here.
 
 A limit the contract names and no code reads is a promise nobody keeps: changing it changes
 nothing. A read is a path through the module (`limits::NAME`, or a `use` of `limits::{..}` that
@@ -71,7 +71,8 @@ def crate_of(path):
 def crates_with_their_own_limits(code_of):
     """The crates, the protocol's apart, that declare a module named `limits`."""
     protocol = crate_of(LIMITS.relative_to(ROOT).as_posix())
-    return {crate_of(path) for path, code in code_of.items() if OWN_MODULE.search(code)} - {protocol}
+    declaring = {crate_of(path) for path, code in code_of.items() if OWN_MODULE.search(code)}
+    return declaring - {protocol}
 
 
 def reads_of(code_of):
