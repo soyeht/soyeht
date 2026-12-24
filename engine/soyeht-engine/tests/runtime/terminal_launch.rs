@@ -39,13 +39,10 @@ fn start_installed(
     file: &Path,
 ) -> (String, Started) {
     let record = rig.path.join(format!("{program}-launch"));
-    write_script(
+    Rig::write_stand_in(
         file,
         &format!(
-            // The engine runs a harness with `--version` to learn it is there, and that run must
-            // not write over what the start of the pane recorded.
-            "#!/bin/sh\ncase \"$1\" in --version) echo stand-in; exit 0;; esac\n\
-             {{ for a in \"$@\"; do printf '%s\\n' \"$a\"; done; }} > '{0}.args'\n\
+            "{{ for a in \"$@\"; do printf '%s\\n' \"$a\"; done; }} > '{0}.args'\n\
              printf '%s' \"$SOYEHT_PANE_BINDING\" > '{0}.binding'\n\
              printf '%s' \"$GEMINI_CLI_SYSTEM_DEFAULTS_PATH\" > '{0}.env'\n\
              [ -f '{0}.screen' ] && cat '{0}.screen'\n\
@@ -526,11 +523,10 @@ fn the_command_line_opens_a_terminal_that_runs_the_harness() {
     let native = rig.path.join("native-claude");
     fs::create_dir_all(&native).unwrap();
     symlink("/bin/sh", native.join("claude")).unwrap();
-    write_script(
+    Rig::write_stand_in(
         &rig.path.join("bin").join("claude"),
         &format!(
-            "#!/bin/sh\ncase \"$1\" in --version) echo stand-in; exit 0;; esac\n\
-             PATH='{}':$PATH exec claude -c 'echo ready; while IFS= read -r line; do :; done'\n",
+            "PATH='{}':$PATH exec claude -c 'echo ready; while IFS= read -r line; do :; done'\n",
             native.display()
         ),
     );

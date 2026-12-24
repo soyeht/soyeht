@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtProtocol
 import Testing
 
 @testable import SoyehtClient
@@ -24,6 +25,23 @@ import Testing
   #expect(scroll.restoration(rowIds: []) == .bottom)
 }
 
+@Test func aPageIsWholeRowsOfAboutTenLinesAndAUsageReportCountsForNone() {
+  func row(_ id: String, _ kind: TranscriptKind = .message, lines: Int) -> AgentTranscriptEntry {
+    .message(
+      TranscriptMessage(
+        localId: id, generation: 1, seq: id, role: .assistant, kind: kind,
+        text: Array(repeating: "A line.", count: lines).joined(separator: "\n"), complete: true))
+  }
+  let replies = (1...9).map { row("\($0)", lines: 4) }
+  let rows = replies + [row("usage", .usage, lines: 40), row("last", lines: 4)]
+  // Up from the newest row: the usage report is not drawn, so three replies of four lines go by.
+  #expect(AgentTranscriptScroll.page(rows, from: "last", up: true) == .row("7"))
+  #expect(AgentTranscriptScroll.page(rows, from: nil, up: true) == .row("7"))
+  #expect(AgentTranscriptScroll.page(rows, from: "2", up: false) == .row("5"))
+  #expect(AgentTranscriptScroll.page(rows, from: "8", up: false) == .bottom)
+  #expect(AgentTranscriptScroll.page([], from: nil, up: true) == .bottom)
+}
+
 #if os(macOS)
   import AppKit
   import SwiftUI
@@ -31,12 +49,7 @@ import Testing
   /// A workspace switch unmounts the pane's view and mounts a new one: the new view must open
   /// where the old one was left, not at the first prompt.
   @MainActor @Test func agentTranscriptKeepsItsPlaceWhenTheViewIsMountedAgain() async throws {
-    let rows = (1...40).map { index in
-      PaneInteriorFixture.message(
-        String(format: "%03d", index), role: index.isMultiple(of: 2) ? .assistant : .user,
-        text: "Row \(index). " + String(repeating: "A line of the transcript. ", count: 8))
-    }
-    let client = PaneInteriorFixture.client(messages: rows)
+    let client = PaneInteriorFixture.client(messages: longTranscript())
     // A pending request scrolls to the bottom by itself, which would hide the bug.
     client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
 
@@ -64,6 +77,49 @@ import Testing
     let following = try await MountedTranscript.mount(client: client) { $0.isAtBottom }
     #expect(following.isAtBottom, "following the agent: back at the bottom")
     try await following.unmount()
+  }
+
+  /// A request scrolls the transcript to its end by itself: it must go on following from there,
+  /// or the reply the person's answer brings stays under the composer.
+  @MainActor @Test func agentTranscriptFollowsAgainAfterARequestTookItToTheEnd() async throws {
+    let client = PaneInteriorFixture.client(messages: longTranscript())
+    let request = try #require(client.agentPanes[PaneInteriorFixture.paneId]?.permission)
+    client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
+
+    let view = try await MountedTranscript.mount(client: client) { $0.isAtBottom }
+    try await view.scroll(toFraction: 0.4)
+    #expect(!view.isAtBottom)
+    client.agentPanes[PaneInteriorFixture.paneId]?.permission = request
+    try await view.settle { view.isAtBottom }
+    client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
+    try await view.receiveAReplyAndFollowIt(client)
+    try await view.unmount()
+  }
+
+  /// The row the person left is gone: the view opens at the end, and follows from there.
+  @MainActor @Test func agentTranscriptFollowsWhenTheRowItWasLeftAtIsGone() async throws {
+    let client = PaneInteriorFixture.client(messages: longTranscript())
+    client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
+
+    let first = try await MountedTranscript.mount(client: client) { $0.isAtBottom }
+    try await first.scroll(toFraction: 0.4)
+    let leftAt = try #require(first.bottomRow(client))
+    try await first.unmount()
+    client.agentPanes[PaneInteriorFixture.paneId]?.messages.removeAll {
+      (Int($0.localId) ?? 0) <= leftAt
+    }
+
+    let again = try await MountedTranscript.mount(client: client) { $0.isAtBottom }
+    try await again.receiveAReplyAndFollowIt(client)
+    try await again.unmount()
+  }
+
+  @MainActor private func longTranscript() -> [TranscriptMessage] {
+    (1...40).map { index in
+      PaneInteriorFixture.message(
+        String(format: "%03d", index), role: index.isMultiple(of: 2) ? .assistant : .user,
+        text: "Row \(index). " + String(repeating: "A line of the transcript. ", count: 8))
+    }
   }
 
   /// The view in a window that is never put on screen, laid out and scrolled by the test itself,
@@ -152,6 +208,17 @@ import Testing
     }
 
     var offset: CGFloat { transcript?.contentView.bounds.origin.y ?? 0 }
+    private var height: CGFloat { transcript?.documentView?.frame.height ?? 0 }
+
+    /// A long reply arrives, and the view must end on it.
+    func receiveAReplyAndFollowIt(_ client: EngineClient) async throws {
+      let before = height
+      client.agentPanes[PaneInteriorFixture.paneId]?.merge(
+        PaneInteriorFixture.message(
+          "900", role: .assistant,
+          text: Array(repeating: "A line of the reply.", count: 30).joined(separator: "\n")))
+      try await settle { self.height > before && self.isAtBottom }
+    }
 
     var isAtBottom: Bool {
       guard let scrollView = transcript, let document = scrollView.documentView else {
@@ -173,8 +240,10 @@ import Testing
 
     /// Moves the viewport as a live scroll, which is what makes the view report where it is. A
     /// wheel event is not used: AppKit applies it on a refresh of the display, which does not
-    /// come while the display sleeps.
-    private func move(_ scrollView: NSScrollView, down points: CGFloat) {
+    /// come while the display sleeps. The view takes a move for the person's only while the live
+    /// scroll lasts, and SwiftUI reports it on a turn of its own, which with the suite on the
+    /// main actor can come long after it: the live scroll ends once the transcript settled.
+    private func move(_ scrollView: NSScrollView, down points: CGFloat) async throws {
       let clip = scrollView.contentView
       let travel = max(0, (scrollView.documentView?.frame.height ?? 0) - clip.bounds.height)
       let target = min(travel, max(0, clip.bounds.origin.y + points))
@@ -182,6 +251,7 @@ import Testing
       clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: target))
       scrollView.reflectScrolledClipView(clip)
       post(NSScrollView.didLiveScrollNotification, from: scrollView)
+      try await settle()
       post(NSScrollView.didEndLiveScrollNotification, from: scrollView)
     }
 
@@ -192,8 +262,7 @@ import Testing
         let travel = max(0, document.frame.height - scrollView.contentView.bounds.height)
         let remaining = travel * fraction - offset
         if abs(remaining) < 8 || (fraction == 1 && isAtBottom) { break }
-        move(scrollView, down: max(-600, min(600, remaining)))
-        try await Task.sleep(for: .milliseconds(20))
+        try await move(scrollView, down: max(-600, min(600, remaining)))
       }
     }
 
@@ -202,7 +271,7 @@ import Testing
     }
 
     func scrollUp(by points: CGFloat) async throws {
-      if let transcript { move(transcript, down: -points) }
+      if let transcript { try await move(transcript, down: -points) }
       try await settle()
     }
 

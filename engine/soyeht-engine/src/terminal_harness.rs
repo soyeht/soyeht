@@ -130,7 +130,9 @@ impl TerminalHarnessSession {
             .map(Path::new)
     }
 
-    /// `claude_managed` replaces the place of the administrator's file (`Hooks`).
+    /// Finds the harness's program and writes the files it starts with: it reads and writes the
+    /// disk, so it never runs under the Core lock (ADR 0079). `claude_managed` replaces the place
+    /// of the administrator's file (`Hooks`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare(
         data_directory: &Path,
