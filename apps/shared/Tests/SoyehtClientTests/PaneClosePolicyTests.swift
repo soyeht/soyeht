@@ -171,41 +171,66 @@ private func textEdit() -> TextEdit {
     text: "x")
 }
 
-/// A closed connection cannot write, so a write that was attempted shows as `problem`: it says
-/// whether the edits were sent before the engine was asked to close the workspace.
-@MainActor private func problemWhenTheWorkspaceCloses(
-  editedFileIn editedWorkspace: String
-) async -> String? {
+@MainActor private func connect(_ client: EngineClient) {
+  client.connectionActor = Actor(role: .human_local, client: "test")
+  client.connected = true
+}
+
+/// The requests the engine saw when the workspace `w` closed, with an edit typed in a file of
+/// `editedWorkspace`.
+@MainActor private func requestsWhenTheWorkspaceCloses(
+  editedFileIn editedWorkspace: String, connected: Bool = true
+) async throws -> (methods: [RequestMethod], closed: Bool, client: EngineClient) {
   let client = EngineClient(socket: "/tmp/pane-close-flush-\(editedWorkspace).sock")
   client.upsertWorkspace(workspace("repo"))
-  var edited = file(path: "/repo/texts/essay.md")
+  var edited = file(path: "/repo/texts/essay.md", dirty: true)
   edited.workspaceId = editedWorkspace
   client.editorFiles[edited.fileId] = EditorFileView(file: edited)
-  var problemAtClose: String?
+  if connected { connect(client) }
+  let written = try JsonValue.encoded(FileWriteResult(file: edited, changedLines: [0]))
+  var methods: [RequestMethod] = []
   client.requestStub = { method, _ in
-    if method == .workspaceClose { problemAtClose = client.problem }
-    return .object([:])
+    methods.append(method)
+    return method == .fileWrite ? written : .object([:])
   }
   client.enqueueEditorEdits(fileId: edited.fileId, edits: [textEdit()])
-  _ = await client.closeWorkspaceReportingFailure("w")
-  return problemAtClose
+  let closed = await client.closeWorkspaceReportingFailure("w")
+  return (methods, closed, client)
 }
 
-@MainActor @Test func closingAWorkspaceSendsWhatWasTypedInItsDocumentsFirst() async {
-  #expect(await problemWhenTheWorkspaceCloses(editedFileIn: "w") != nil)
+@MainActor @Test func closingAWorkspaceSendsWhatWasTypedInItsDocumentsFirst() async throws {
+  let sent = try await requestsWhenTheWorkspaceCloses(editedFileIn: "w")
+  #expect(sent.methods == [.fileWrite, .workspaceClose])
+  #expect(sent.closed)
 }
 
-@MainActor @Test func closingAWorkspaceLeavesTheDocumentsOfOthersAlone() async {
-  #expect(await problemWhenTheWorkspaceCloses(editedFileIn: "other") == nil)
+/// Without a connection the edit is only here: the workspace stays with it.
+@MainActor @Test func aWorkspaceWhoseEditsAreOnlyHereStays() async throws {
+  let kept = try await requestsWhenTheWorkspaceCloses(editedFileIn: "w", connected: false)
+  #expect(kept.methods.isEmpty)
+  #expect(!kept.closed)
+  #expect(kept.client.problem != nil)
+  #expect(kept.client.hasUnacknowledgedEdits("f"))
 }
 
-/// Plays the close of the pane `p` of a client whose file `f` holds a typed edit, and returns the
-/// requests the engine saw and, for the close, whether the edit had been tried by then (a closed
-/// connection cannot write, so a write that was attempted shows as `problem`).
+@MainActor @Test func closingAWorkspaceLeavesTheDocumentsOfOthersAlone() async throws {
+  let other = try await requestsWhenTheWorkspaceCloses(editedFileIn: "other", connected: false)
+  #expect(other.methods == [.workspaceClose])
+  #expect(other.closed)
+}
+
+private struct PlayedClose {
+  /// The requests the engine saw.
+  let methods: [RequestMethod]
+  let client: EngineClient
+  /// Without those of the tab that takes the place of the one that closed.
+  var editsAndCloses: [RequestMethod] { methods.filter { $0 == .fileWrite || $0 == .paneClose } }
+}
+
+/// Plays the close of the pane `p` of a client whose file `f` holds a typed edit.
 @MainActor private func closing(
-  _ mode: PaneMode, typing: Bool = true, extraEditorPane: Bool = false,
-  engineAnswersEdits: Bool = false
-) async throws -> (methods: [RequestMethod], editSentFirst: Bool, client: EngineClient) {
+  _ mode: PaneMode, typing: Bool = true, extraEditorPane: Bool = false, connected: Bool = true
+) async throws -> PlayedClose {
   let client = EngineClient(socket: "/tmp/pane-close-saving-\(mode.rawValue).sock")
   client.upsertWorkspace(workspace("repo"))
   try client.applyPaneCreated(
@@ -219,43 +244,43 @@ private func textEdit() -> TextEdit {
     client.editorFiles["g"] = EditorFileView(file: other)
   }
   client.editorFiles["f"] = EditorFileView(file: file(path: "/repo/texts/essay.md"))
-  if engineAnswersEdits { client.connectionActor = Actor(role: .human_local, client: "test") }
+  if connected { connect(client) }
   let written = FileWriteResult(
     file: file(path: "/repo/texts/essay.md", dirty: true), changedLines: [0])
   var methods: [RequestMethod] = []
-  var editSentFirst = false
   client.requestStub = { method, _ in
-    if method == .paneClose { editSentFirst = client.problem != nil }
     methods.append(method)
     return method == .fileWrite ? try JsonValue.encoded(written) : .object([:])
   }
   if typing { client.enqueueEditorEdits(fileId: "f", edits: [textEdit()]) }
   await client.closePaneSavingEdits("p")
   for _ in 0..<100 where !methods.contains(.paneClose) { await Task.yield() }
-  return (methods, editSentFirst, client)
+  return PlayedClose(methods: methods, client: client)
 }
 
-@MainActor @Test func closingAWritingPaneSendsWhatWasTypedBeforeTheClose() async throws {
-  let typed = try await closing(.writing)
-  #expect(typed.methods == [.paneClose])
-  #expect(typed.editSentFirst)
-  #expect(typed.client.problem != nil)
+/// Without a connection the edit is only here: the pane stays with it, and the person is told.
+@MainActor @Test func aPaneWhoseEditsAreOnlyHereStays() async throws {
+  for mode in [PaneMode.writing, .editor] {
+    let typed = try await closing(mode, connected: false)
+    #expect(typed.methods.isEmpty, "\(mode)")
+    #expect(typed.client.problem != nil, "\(mode)")
+    #expect(typed.client.hasUnacknowledgedEdits("f"), "\(mode)")
 
-  let untouched = try await closing(.writing, typing: false)
-  #expect(untouched.methods == [.paneClose])
-  #expect(!untouched.editSentFirst)
+    let untouched = try await closing(mode, typing: false, connected: false)
+    #expect(untouched.methods == [.paneClose], "\(mode)")
+  }
 }
 
 /// The engine takes the edit: it is the request before the close, and nothing is left to tell.
 @MainActor @Test func closingAPaneWritesTheEditTheEngineAcceptsBeforeTheClose() async throws {
   for mode in [PaneMode.writing, .editor] {
-    let closed = try await closing(mode, engineAnswersEdits: true)
-    #expect(closed.methods == [.fileWrite, .paneClose], "\(mode)")
+    let closed = try await closing(mode)
+    #expect(closed.editsAndCloses == [.fileWrite, .paneClose], "\(mode)")
     #expect(closed.client.problem == nil, "\(mode)")
   }
 }
 
-/// A write the engine refuses is not retried and does not keep the pane: the replica drops the
+/// A write the engine refuses is not retried and does not keep a writing pane: the replica drops the
 /// edits and reads the engine's text again, so the pane holds nothing a second close could save.
 /// The person is told by `problem`.
 @MainActor @Test func aRefusedEditIsReportedAndTheCloseStillGoes() async throws {
@@ -264,7 +289,7 @@ private func textEdit() -> TextEdit {
   try client.applyPaneCreated(
     PaneCreatedEvent(eventId: "1", at: "2026-10-19T12:00:00Z", pane: pane("p", mode: .writing)))
   client.editorFiles["f"] = EditorFileView(file: file(path: "/repo/texts/essay.md"))
-  client.connectionActor = Actor(role: .human_local, client: "test")
+  connect(client)
   var methods: [RequestMethod] = []
   client.requestStub = { method, _ in
     methods.append(method)
@@ -282,8 +307,7 @@ private func textEdit() -> TextEdit {
 
 @MainActor @Test func closingAnEditorTabSendsWhatWasTypedAndPassesItsPlaceOn() async throws {
   let closed = try await closing(.editor, extraEditorPane: true)
-  #expect(closed.methods == [.paneClose])
-  #expect(closed.editSentFirst)
+  #expect(closed.editsAndCloses == [.fileWrite, .paneClose])
   #expect(closed.client.selectedPaneId == "q")
 }
 
@@ -319,13 +343,14 @@ private func textEdit() -> TextEdit {
   let client = try client(asking: .writing, dirty: true)
   var waiting: String? = "p"
   var closed: [String] = []
-  let question = QuestionPresentation.closing(client.pendingClose(forPane: "p"), about: waiting)
-  #expect(question?.keys(of: .confirm) == [.commandDelete], "unsaved text is not lost on Return")
+  let asked = try #require(client.pendingClose(forPane: "p").question)
+  let question = QuestionPresentation.closing(asked, about: "p")
+  #expect(question.keys(of: .confirm) == [.commandDelete], "unsaved text is not lost on Return")
   client.pendingClose(forPane: "p").settle(&waiting) { closed.append($0) }
   #expect(waiting == "p" && closed.isEmpty)
 
   client.editorFiles["f"] = EditorFileView(file: file(path: "/repo/texts/essay.md"))
-  #expect(QuestionPresentation.closing(client.pendingClose(forPane: "p"), about: waiting) == nil)
+  #expect(client.pendingClose(forPane: "p").question == nil, "the question goes")
   client.pendingClose(forPane: "p").settle(&waiting) { closed.append($0) }
   #expect(waiting == nil && closed == ["p"])
 }
