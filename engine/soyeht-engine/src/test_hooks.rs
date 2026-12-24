@@ -87,6 +87,8 @@ const RECORD_HOME: &str = "test-record-home";
 const CLAUDE_MANAGED_SERVERS: &str = "test-claude-managed-servers";
 /// Holds the request whose method this file names at its disk work, until the file is gone.
 const HOLD_DISK_WORK: &str = "test-hold-disk-work";
+/// Milliseconds the files of a message may take.
+const PROMPT_FILES_WAIT: &str = "test-prompt-files-wait-ms";
 /// Has a line for each request held there until one goes on, so a test knows they got there and
 /// are there still.
 const DISK_WORK_HELD: &str = "test-disk-work-held";
@@ -418,6 +420,11 @@ impl Hooks for FileHooks {
             return note(HOLD_GIVEN_UP);
         }
         std::fs::remove_file(&held).unwrap_or_default();
+    }
+
+    fn prompt_files_wait(&self) -> Option<std::time::Duration> {
+        self.number(PROMPT_FILES_WAIT)
+            .map(std::time::Duration::from_millis)
     }
 
     fn claude_managed_servers(&self) -> Option<PathBuf> {

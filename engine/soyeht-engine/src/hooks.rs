@@ -50,6 +50,12 @@ pub trait Hooks: Send + Sync {
     /// one request there and sees that the others, and terminal output, go on.
     fn before_disk_work(&self, _method: &str) {}
 
+    /// How long the files of a message may take, in place of the engine's own. A test that holds
+    /// them back shortens it, so that it does not wait for as long as a person does.
+    fn prompt_files_wait(&self) -> Option<std::time::Duration> {
+        None
+    }
+
     /// The file that says an administrator manages the servers of Claude Code (ADR 0165), in place
     /// of the system's. A test points it into its own folder, so the machine it runs on does not
     /// decide the result.
