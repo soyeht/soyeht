@@ -265,7 +265,10 @@ The terminal is the one place input goes, so a harness sees the same bytes whoev
   the notice, so a tap does not type it a second time. Another text leaves the field as it is. So
   does a view that cannot tell: one of another `epoch` (another conversation may hold the same
   words), one that no longer holds that item, and a field the person changed since. The item is
-  found by its `localId`: a record read again numbers its items anew.
+  found by its `localId`: a record read again numbers its items anew. One case is not told apart:
+  the same words sent again before the view shows the first ones, when that second send ends in
+  doubt. The first one's record may then empty the field although the second was never typed;
+  nothing is typed twice.
 - **A busy harness.** A message refused with `harness_busy` waits in its field, and the client sends
   it, with a new key, when a page says the harness is back at its prompt. There is **no time
   limit** while the view is shown and connected and the notice with "Don't send" is on screen: a
