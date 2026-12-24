@@ -22,10 +22,11 @@ use soyeht_acp::{
     session::{self, Initialization},
 };
 use soyeht_protocol::{PaneConfigChangedDraft, PaneSessionStartedDraft};
-use soyeht_protocol::{
-    PaneState, ProbeCapability, ProbeResult, TranscriptKind, TranscriptRole, TurnStopReason, event,
-};
+use soyeht_protocol::{PaneState, TranscriptKind, TranscriptRole, TurnStopReason, event};
 use std::path::Path;
+
+mod probe;
+use probe::{probe_new_response, probe_response};
 
 pub const PROBED_METHODS: [&str; 3] = ["session/list", "session/load", "session/set_config_option"];
 
@@ -321,136 +322,6 @@ fn after_initialize(
     )
 }
 
-fn probe_new_response(
-    state: &mut State,
-    saved: &mut StoredPane,
-    changes: &mut Changes,
-    result: NativeResult,
-    now_ms: i64,
-) -> Result<()> {
-    match result {
-        Ok(value) => {
-            state.probe_session_id = Some(session::session_id(&value).map_err(native_error)?);
-            state.options = Options::from_response(&value).map_err(native_error)?;
-            state.phase = Phase::ProbeList;
-            call(
-                state,
-                changes,
-                "session/list",
-                json!({}),
-                &Purpose::Probe(ProbeStep::List),
-                now_ms,
-            )
-        }
-        Err(error) if soyeht_acp::rpc::is_auth_required(&error) => {
-            needs_login(state, saved, changes)
-        }
-        Err(error) => Err(errors::adapter_failure(&error)),
-    }
-}
-
-fn probe_response(
-    state: &mut State,
-    saved: &StoredPane,
-    request: &client::Call,
-    changes: &mut Changes,
-    result: NativeResult,
-    now_ms: i64,
-    timestamp: &str,
-) -> Result<()> {
-    let Purpose::Probe(step) = Purpose::parse(&request.context) else {
-        return Err(errors::internal("Unknown probe response"));
-    };
-    let mut classified = session::probe_result(result.as_ref());
-    if step == ProbeStep::Config
-        && let Ok(value) = &result
-    {
-        let confirmed = request.params["configId"]
-            .as_str()
-            .zip(
-                serde_json::from_value::<soyeht_protocol::ConfigValue>(
-                    request.params["value"].clone(),
-                )
-                .ok(),
-            )
-            .is_some_and(|(id, desired)| state.options.confirmed(id, &desired, value).is_ok());
-        if !confirmed {
-            classified = ProbeResult::Inconclusive;
-        }
-    }
-    changes.probes.push(ProbeCapability {
-        method: request.method.clone(),
-        result: classified,
-        checked_at: timestamp.into(),
-    });
-    let id = state
-        .probe_session_id
-        .clone()
-        .ok_or_else(|| errors::internal("Probe has no disposable session"))?;
-    match step {
-        ProbeStep::List => {
-            state.phase = Phase::ProbeLoad;
-            call(
-                state,
-                changes,
-                "session/load",
-                client::load_session(&saved.pane.cwd, &id),
-                &Purpose::Probe(ProbeStep::Load),
-                now_ms,
-            )
-        }
-        ProbeStep::Load => probe_configuration(state, changes, &id, now_ms, timestamp),
-        ProbeStep::Config => {
-            state.phase = Phase::RestartAfterProbe;
-            Ok(())
-        }
-        ProbeStep::New => Err(errors::internal("Unknown probe response")),
-    }
-}
-
-fn probe_configuration(
-    state: &mut State,
-    changes: &mut Changes,
-    session_id: &str,
-    now_ms: i64,
-    timestamp: &str,
-) -> Result<()> {
-    let option = state
-        .options
-        .values
-        .iter()
-        .find(|option| {
-            state.options.routes.get(&option.id) == Some(&soyeht_acp::config::Route::ConfigOption)
-        })
-        .cloned();
-    if let Some(option) = option {
-        state.phase = Phase::ProbeConfig;
-        let (method, params) = state
-            .options
-            .request(session_id, &option.id, &option.current_value)
-            .map_err(native_error)?
-            .ok_or_else(|| errors::internal("A native option has no native request"))?;
-        call(
-            state,
-            changes,
-            method,
-            params,
-            &Purpose::Probe(ProbeStep::Config),
-            now_ms,
-        )
-    } else {
-        // No advertised option supplies valid probe parameters. This is
-        // inconclusive, never evidence of a missing method.
-        changes.probes.push(ProbeCapability {
-            method: "session/set_config_option".into(),
-            result: ProbeResult::Inconclusive,
-            checked_at: timestamp.into(),
-        });
-        state.phase = Phase::RestartAfterProbe;
-        Ok(())
-    }
-}
-
 pub(crate) fn session_response(
     store: &(impl StorePort + TaskStorePort),
     runtime: &Runtime<'_>,
@@ -684,7 +555,8 @@ pub(crate) fn prompt_response(
             TurnStopReason::Error
         }
     };
-    super::questions::decide_open_as_system(store, &saved.pane.pane_id, state, changes, timestamp)?;
+    let pane = &saved.pane.pane_id;
+    super::questions::decide_open_of_ended_turn(store, pane, state, changes, timestamp)?;
     // An agent that dropped the cancel ran its turn to the end; one that answered it with an
     // error was cancelled all the same.
     let cancelled =
