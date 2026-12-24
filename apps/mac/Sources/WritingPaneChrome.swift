@@ -180,7 +180,7 @@ struct WritingPaneChrome<Ready, Header: View, Surface: View>: View {
 
   private func note(_ words: String) -> some View {
     Text(words)
-      .font(MacTheme.chrome(WritingChromeMetrics.standard.headerFontPointSize))
+      .font(MacTheme.ui(WritingChromeMetrics.standard.headerFontPointSize))
       .foregroundStyle(MacTheme.secondary)
       .multilineTextAlignment(.center)
   }
