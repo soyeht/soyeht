@@ -146,9 +146,7 @@
 
   @MainActor @Test func aKeyTypedWhileTheNextPageIsReadIsNotTakenOffTheScreen() async throws {
     let engine = HeldEngine()
-    let load = Task {
-      try await engine.client.loadEditorViewport(fileId: "file-1", fromLine: 1_500)
-    }
+    let load = engine.scroll(to: 1_500)
     let first = try await engine.next(.fileRead)
     engine.type()
     try engine.answer(first, from: 1_500)
@@ -280,9 +278,7 @@
   @MainActor @Test func aPageReadOfAFileSomeoneElseChangedShowsTheChange() async throws {
     let engine = HeldEngine()
     try engine.changeOnDisk()
-    let load = Task {
-      try await engine.client.loadEditorViewport(fileId: "file-1", fromLine: 1_500)
-    }
+    let load = engine.scroll(to: 1_500)
     let read = try await engine.next(.fileRead, from: 1_500)
     #expect(read.params["revision"].string == nil)
     try engine.answer(read, from: 1_500, revision: "4")
@@ -302,9 +298,7 @@
   @MainActor @Test func aRefusedPageReadLeavesTheReloadThatWasDue() async throws {
     let engine = HeldEngine()
     try engine.changeOnDisk()
-    let load = Task {
-      try await engine.client.loadEditorViewport(fileId: "file-1", fromLine: 1_500)
-    }
+    let load = engine.scroll(to: 1_500)
     try await engine.next(.fileRead, from: 1_500).answer.resume(throwing: ClientFailure.timeout)
     await #expect(throws: ClientFailure.self) { try await load.value }
     try await engine.answerRead(from: 0, revision: "4")
@@ -313,9 +307,7 @@
 
   @MainActor @Test func aRefusedPageReadOvertakenByAKeyIsAskedAgain() async throws {
     let engine = HeldEngine()
-    let load = Task {
-      try await engine.client.loadEditorViewport(fileId: "file-1", fromLine: 1_500)
-    }
+    let load = engine.scroll(to: 1_500)
     let first = try await engine.next(.fileRead)
     engine.type()
     first.answer.resume(throwing: ClientFailure.timeout)
