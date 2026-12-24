@@ -1519,6 +1519,28 @@
     }
   },
   {
+    "name": "StreamSize",
+    "type": "StreamSize",
+    "value": {
+      "fromOffset": "120",
+      "cols": 56,
+      "rows": 30
+    }
+  },
+  {
+    "name": "StreamResizedEvent",
+    "type": "StreamResizedEvent",
+    "value": {
+      "streamId": "00000000-0000-4000-8000-000000000001",
+      "generation": 1,
+      "size": {
+        "fromOffset": "120",
+        "cols": 56,
+        "rows": 30
+      }
+    }
+  },
+  {
     "name": "StreamReplayStartEvent",
     "type": "StreamReplayStartEvent",
     "value": {
@@ -3298,21 +3320,6 @@
   },
   {
     "name": "event:stream.replay_start",
-    "type": "NotificationEnvelope",
-    "value": {
-      "jsonrpc": "2.0",
-      "method": "stream.replay_start",
-      "params": {
-        "streamId": "00000000-0000-4000-8000-000000000001",
-        "generation": 1,
-        "fromOffset": "18446744073709551615",
-        "toOffset": "18446744073709551615",
-        "reset": true
-      }
-    }
-  },
-  {
-    "name": "event:stream.replay_start:with sizes",
     "type": "NotificationEnvelope",
     "value": {
       "jsonrpc": "2.0",
