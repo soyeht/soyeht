@@ -150,7 +150,8 @@ pub(super) fn starts_bound(harness: &str, program: impl FnOnce() -> Option<PathB
 
 /// The arguments and environment that make `harness`, installed as `program` (a canonical path),
 /// tell its session, for the pane whose process is `instance_key`. A harness this does not know
-/// has no way to be told, so no pane starts it.
+/// has no way to be told, so no pane starts it. It reads the package of the program for its release
+/// and writes the files of the launch, so it refuses a thread that holds the Core lock.
 pub(super) fn start(
     data_directory: &Path,
     harness: &str,
@@ -159,6 +160,8 @@ pub(super) fn start(
     hook_binding: &Binding,
     tools: &Tools,
 ) -> Result<Start> {
+    crate::disk_walk::refuse_under_lock("the preparation of a harness")
+        .map_err(|refused| errors::internal(refused.to_string()))?;
     let Some(way) = way(harness) else {
         return Err(errors::harness_unavailable(
             "Harness has no session-scoped terminal hook integration",
@@ -172,6 +175,13 @@ pub(super) fn start(
         Way::Opencode => Ok(opencode()),
         Way::Antigravity => antigravity(data_directory, instance_key),
     }
+}
+
+/// Whether the launch of `harness` gives it hooks that tell when a prompt is sent and when a turn
+/// ends, on a system where the header of a message is known to reach its prompt as it was typed: on
+/// Windows its arrow and dot were seen to arrive as other characters.
+pub(crate) fn tells_turns(harness: &str) -> bool {
+    LINE_HOOKS && matches!(harness, CLAUDE_HARNESS_ID | CODEX)
 }
 
 /// The launches that went without a server they could have had: logged at the first and at each

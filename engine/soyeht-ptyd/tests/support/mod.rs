@@ -297,25 +297,8 @@ pub fn wait_until_ended(pid: u32) {
 }
 
 /// Whether a process with this id exists and has not ended.
-/// Whether a process with this id exists and has not ended.
-#[cfg(windows)]
 pub fn is_running(pid: u32) -> bool {
-    let listing = Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&listing.stdout).contains(&format!("\"{pid}\""))
-}
-
-/// Whether a process with this id exists and has not ended.
-#[cfg(unix)]
-pub fn is_running(pid: u32) -> bool {
-    let status = Command::new("ps")
-        .args(["-o", "stat=", "-p", &pid.to_string()])
-        .output()
-        .unwrap();
-    let status = String::from_utf8(status.stdout).unwrap();
-    !status.trim().is_empty() && !status.trim().starts_with('Z')
+    soyeht_platform::testing::is_running(pid).unwrap()
 }
 
 /// Waits for the instance to end and returns its exit code.
