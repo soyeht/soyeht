@@ -48,8 +48,11 @@ import Testing
 
   /// A workspace switch unmounts the pane's view and mounts a new one: the new view must open
   /// where the old one was left, not at the first prompt.
-  @MainActor @Test func agentTranscriptKeepsItsPlaceWhenTheViewIsMountedAgain() async throws {
-    let client = PaneInteriorFixture.client(messages: longTranscript())
+  /// Once with every row always laid out, once with the place among the older rows, which are laid
+  /// out only when they come into view.
+  @MainActor @Test(arguments: [40, AgentTranscriptTail.newestRows * 2 + 20])
+  func agentTranscriptKeepsItsPlaceWhenTheViewIsMountedAgain(rows: Int) async throws {
+    let client = PaneInteriorFixture.client(messages: longTranscript(rows: rows))
     // A pending request scrolls to the bottom by itself, which would hide the bug.
     client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
 
@@ -58,7 +61,10 @@ import Testing
     try await first.scroll(toFraction: 0.4)
     #expect(!first.isAtBottom)
     let leftAt = try #require(first.bottomRow(client))
-    #expect(leftAt < 39, "scrolled up to row \(leftAt)")
+    #expect(leftAt < rows - 1, "scrolled up to row \(leftAt)")
+    if rows > AgentTranscriptTail.newestRows {
+      try #require(leftAt <= rows - AgentTranscriptTail.newestRows, "not an older row: \(leftAt)")
+    }
     try await first.unmount()
     // A view that is gone is not restored: the next one must not record what it reports first.
     #expect(first.isRestoring, "an unmounted view leaves the scroll waiting for a restoration")
@@ -114,8 +120,8 @@ import Testing
     try await again.unmount()
   }
 
-  @MainActor private func longTranscript() -> [TranscriptMessage] {
-    (1...40).map { index in
+  @MainActor private func longTranscript(rows: Int = 40) -> [TranscriptMessage] {
+    (1...rows).map { index in
       PaneInteriorFixture.message(
         String(format: "%03d", index), role: index.isMultiple(of: 2) ? .assistant : .user,
         text: "Row \(index). " + String(repeating: "A line of the transcript. ", count: 8))

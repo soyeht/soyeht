@@ -357,7 +357,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
         .padding(.horizontal, inset)
         .padding(.top, PaneInteriorMetrics.cardVerticalPadding)
       }
-      .liesAtBottom(opensAtEnd: view.scroll.place == .bottom)
+      .liesAtBottom(opensAtEnd: view.scroll.opening(rowIds: groupedEntries.map(\.id)) == .bottom)
       .scrollPosition(id: $bottomVisibleId, anchor: .bottom)
       .onChange(of: bottomVisibleId) { _, _ in recordPlace() }
       .onChange(of: pin.isPinned) { _, _ in recordPlace() }

@@ -1,11 +1,11 @@
-import SoyehtProtocol
 import SwiftUI
 
 enum AgentTranscriptTail {
-  /// How many of the newest rows are always laid out: at least the height of a tall pane in rows
-  /// of one line. It is what a pane holds when its workspace leaves the screen, so one that comes
-  /// back has no guessed height at all.
-  static let newestRows = ClientPolicy.capsOffscreenMessages
+  /// How many of the newest rows are always laid out, so that the end does not rest on a guess: at
+  /// least the height of a tall pane in rows of one line. A rule of this layout, in rows. It is not
+  /// `ClientPolicy.capsOffscreenMessages`, which has the same value and says how many messages a
+  /// replica holds for a pane that is not shown: either may change without the other.
+  static let newestRows = 50
 }
 
 /// The rows of a transcript, one under the other, with `AgentTranscriptEnd` under the newest.

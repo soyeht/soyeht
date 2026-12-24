@@ -48,11 +48,10 @@ struct AgentTranscriptPin: Equatable, Sendable {
     return AgentTranscriptPin(following: place == .bottom)
   }
 
-  /// The pin for the view that restores `scroll` over these rows: where the restoration goes,
-  /// which is the end when the row the person left is gone. With no row to judge by yet, the
-  /// saved place says.
+  /// The pin for the view that restores `scroll` over these rows: at the end when the row the
+  /// person left is gone.
   static func opened(on scroll: AgentTranscriptScroll, rowIds: [String]) -> AgentTranscriptPin {
-    opened(at: rowIds.isEmpty ? scroll.place : scroll.restoration(rowIds: rowIds))
+    opened(at: scroll.opening(rowIds: rowIds))
   }
 
   /// Pins the transcript again: the app takes it to its end.

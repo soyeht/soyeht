@@ -49,9 +49,12 @@
     }
 
     /// The panes' workspace leaves the screen and comes back.
-    static func comeBack(_ panes: [ReturningPane]) async throws {
+    static func comeBack(
+      _ panes: [ReturningPane], whileAway: @MainActor () -> Void = {}
+    ) async throws {
       for pane in panes { pane.stage.shows = false }
       try await Task.sleep(for: .milliseconds(150))
+      whileAway()
       for pane in panes { pane.stage.shows = true }
     }
 
@@ -162,6 +165,35 @@
       pane.layOutItsFirstFrame()
       #expect(pane.isAtItsEnd, "not at the end on visit \(visit)")
     }
+  }
+
+  /// With more rows than are always laid out, so with older ones above whose heights are guessed.
+  @MainActor @Test func aTranscriptWithOlderRowsComesBackAtItsEnd() async throws {
+    let messages = tallThenShort(lines: 90, steps: 30)
+    try #require(messages.count > AgentTranscriptTail.newestRows)
+    let pane = ReturningPane(messages)
+    defer { pane.close() }
+    try #require(await pane.showsItsLastLine())
+    for visit in 1...3 {
+      try await ReturningPane.comeBack([pane])
+      pane.layOutItsFirstFrame()
+      #expect(pane.isAtItsEnd, "not at the end on visit \(visit)")
+      try await Task.sleep(for: ReturningPane.rest)
+      try #require(await pane.showsItsLastLine(), "blank on visit \(visit)")
+    }
+  }
+
+  /// The row the person was at was let go of while the pane was away: the view opens at the end,
+  /// where its restoration goes, and not at the start.
+  @MainActor @Test func aTranscriptLeftAtARowThatIsGoneOpensAtItsEnd() async throws {
+    let pane = ReturningPane(tallThenShort(lines: 40, steps: 4))
+    defer { pane.close() }
+    try #require(await pane.showsItsLastLine())
+    try await ReturningPane.comeBack([pane]) {
+      pane.client.agentPanes[PaneInteriorFixture.paneId]?.scroll.record(bottomVisibleId: "gone")
+    }
+    pane.layOutItsFirstFrame()
+    #expect(pane.isAtItsEnd)
   }
 
   /// The end of the scroll view's content is the end of the rows: reading the conversation from

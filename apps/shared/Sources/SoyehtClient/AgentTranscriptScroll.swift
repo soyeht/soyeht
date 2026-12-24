@@ -82,4 +82,10 @@ public final class AgentTranscriptScroll: @unchecked Sendable {
     if case .row(let id) = place, !rowIds.contains(id) { return .bottom }
     return place
   }
+
+  /// Where a view that is made now opens over these rows: where its restoration will go. With no
+  /// row to judge by yet, the saved place says.
+  func opening(rowIds: [String]) -> Place {
+    rowIds.isEmpty ? place : restoration(rowIds: rowIds)
+  }
 }
