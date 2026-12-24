@@ -168,7 +168,8 @@
       #expect(heights(silent, room: 118) == [77, 41, 0])
       #expect(heights(silent, room: 117) == [117, 0, 0])
       // What waits to be sent comes before the notice, and scrolls in the room it has.
-      #expect(heights(silent, room: 300, waiting: 82) == [177, 41, 82])
+      #expect(heights(silent, room: 300, waiting: 82) == [90, 128, 82])
+      #expect(heights(silent, room: 260, waiting: 82) == [137, 41, 82])
       #expect(heights(silent, room: 150, waiting: 200) == [77, 0, 73])
       let minimum = AgentConversationLayout.waitingMinimum
       #expect(heights(silent, room: 100, waiting: 200) == [100 - minimum, 0, minimum])
