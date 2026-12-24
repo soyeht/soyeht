@@ -101,10 +101,21 @@ receipt that fails on a link that was replaced meanwhile is dropped.
   settled as the poll settled it (`settle_agent_poll`, which the tick uses too): a process the
   supervisor lost is recovered, a failure of the pane stops it, one that every pane shares is
   returned.
-- **A language server's pending writes** (`deliver_language_write`) are one job each, keyed by
-  the operation. They stay pending, and stored so, until the supervisor has accepted all the bytes;
-  a write accepted by a server that was restarted meanwhile only confirms its receipt. A failure
-  leaves the server unavailable (`language_failed`).
+- **A language server's pending writes** (`resume_language_writes`) go out one after the other, in
+  parts of at most `limits.terminalPayloadBytes`, the most the supervisor takes at once: a change
+  carries the whole text of its document. A part is a job keyed by its write and where it starts, and
+  what the process did not take goes out again. A write stays pending, and stored so, until the
+  supervisor has accepted all its bytes, and only then are the receipts of its parts confirmed, so an
+  engine that starts again sends the same parts and goes on after the ones that arrived. Pending
+  writes too large for the server's checkpoint (512 KiB together) are stored by key only; an engine
+  that starts again and finds some starts the server again, with the text its files have now. A part
+  accepted by a server that was restarted meanwhile only confirms its receipt. A failure, or a
+  process that takes nothing for 30 seconds, leaves the server unavailable. The oldest pending write
+  is never replaced by a newer text of its document: this engine, or the one before it, may have
+  sent a part of it. A bound that nothing here enforces: the supervisor holds the receipt of every
+  part until the write is over, and it holds at most 1024 receipts for all processes together
+  (`MAX_RECEIPTS` in `soyeht-ptyd`). A process that takes a large write in very small pieces can
+  reach that, and the write then fails with `input_pending_limit`.
 - **The requests a gap hides** (`recover_agent_requests_before`) are read by a job that lists
   the requests the supervisor holds and pages through the bytes of the ones the engine does not
   have (`fetch_pending`, with the bounds it always checked). The poll that meets the gap starts
