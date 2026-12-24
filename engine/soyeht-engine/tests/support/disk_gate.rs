@@ -1,5 +1,9 @@
 //! A gate at the disk work of a request (`Hooks::before_disk_work`), and the check that the engine
 //! serves the others while the work waits there. It is a part of each test program that names it.
+//!
+//! A piece of work is known by the name it gives the hook: the method of its request, or another word
+//! when no request does it (`session/prompt` is the read of the files of the next message). A rig has
+//! one gate at a time: closing another one takes its place.
 // Each program uses a part of it.
 #![allow(dead_code)]
 
@@ -18,7 +22,7 @@ const UNDER_THE_LOCK: &str = "under the lock";
 /// The line it writes there when it let a request go by itself.
 const GIVEN_UP: &str = "given up";
 
-/// Holds back the disk work of `method`'s requests until it is dropped.
+/// Holds back the disk work named `method` until it is dropped.
 pub struct Gate<'a>(&'a Rig);
 
 impl<'a> Gate<'a> {
@@ -84,7 +88,7 @@ pub fn reply_after_the_others(rig: &Rig, asker: &mut Client, method: &str, param
     asker.wait(request)
 }
 
-/// Holds the disk work of the request of `method` that `ask` makes, checks that the others are
+/// Holds the disk work named `method` that follows from what `ask` does, checks that the others are
 /// served meanwhile, and lets it go.
 pub fn others_served_during<T>(rig: &Rig, method: &str, ask: impl FnOnce() -> T) -> T {
     let mut other = rig.client();
