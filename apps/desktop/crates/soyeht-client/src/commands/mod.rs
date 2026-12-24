@@ -406,6 +406,19 @@ impl Command {
                     _ => None,
                 },
             }),
+            // A switch that started and failed is told by its own event, in the pane.
+            Self::SwitchHarness { pane_id, .. } => match error {
+                crate::Error::Remote(refusal)
+                    if refusal.data.kind == soyeht_protocol::ErrorKind::HarnessSwitchFailed =>
+                {
+                    None
+                }
+                _ => Some(Event::SwitchRefused {
+                    pane_id: pane_id.clone(),
+                    cause: soyeht_platform::log::Failure::failure_kind(error),
+                    reason: error.to_string(),
+                }),
+            },
             Self::MoveTask {
                 workspace_id,
                 task_id,
@@ -451,6 +464,7 @@ impl Command {
         matches!(
             self,
             Self::SetLayout { .. }
+                | Self::SwitchHarness { .. }
                 | Self::SetProjectTrust { .. }
                 | Self::Pairing(_)
                 | Self::Avatar(_)

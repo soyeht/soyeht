@@ -1,19 +1,26 @@
 //! The harness switch as the Mac's popover does it: the person picks a harness, then a model and
 //! an effort, then confirms with "Restart conversation with ...". Nothing is sent until then.
 //! The choices are `soyeht_client::switch::Draft`, which lasts as long as the popover is open;
-//! this holds it with the popover's search field and sends what it asks for.
+//! this holds it with the popover's search field and sends what it asks for. The popover stays
+//! until the engine starts the switch, so that a refusal is read where it was asked.
 
 use crate::composer_field::{ComposerEvent, ComposerField, new_field};
 use crate::{open_menu::Menu, workbench::Workbench};
 use gpui::{Context, Entity};
-use soyeht_client::{Command, account::AccountAction, switch::Draft};
+use soyeht_client::{
+    Command,
+    account::AccountAction,
+    switch::{Draft, Presses},
+};
 use soyeht_protocol::HarnessInfo;
+use std::time::Instant;
 
 /// What the open switch popover has chosen so far, and its search field.
 pub struct SwitchDraft {
     pub choices: Draft,
     /// The search field above the list of harnesses.
     pub search: Entity<ComposerField>,
+    pub presses: Presses,
 }
 
 impl Workbench {
@@ -27,8 +34,13 @@ impl Workbench {
             }
         })
         .detach();
+        self.state.clear_switch_refusal(pane_id);
         let (choices, requests) = Draft::open(&self.state, pane_id);
-        self.switch = Some(SwitchDraft { choices, search });
+        self.switch = Some(SwitchDraft {
+            choices,
+            search,
+            presses: Presses::default(),
+        });
         for request in requests {
             self.send(request);
         }
@@ -67,37 +79,39 @@ impl Workbench {
         let Some(draft) = self.switch.as_mut() else {
             return;
         };
+        draft.presses.pressed(Instant::now());
+        self.state.clear_switch_refusal(&draft.choices.pane_id);
         if let Some(request) = draft.choices.choose_harness(&self.state, harness) {
             self.send(request);
         }
         cx.notify();
     }
 
-    pub(crate) fn choose_switch_model(&mut self, model: Option<String>, cx: &mut Context<Self>) {
+    /// A press on a control of the open popover that changes what it asks for.
+    fn press_switch(&mut self, change: impl FnOnce(&mut Draft), cx: &mut Context<Self>) {
         if let Some(draft) = self.switch.as_mut() {
-            draft.choices.choose_model(model);
+            draft.presses.pressed(Instant::now());
+            change(&mut draft.choices);
         }
         cx.notify();
+    }
+
+    pub(crate) fn choose_switch_model(&mut self, model: Option<String>, cx: &mut Context<Self>) {
+        self.press_switch(|choices| choices.choose_model(model), cx);
     }
 
     pub(crate) fn choose_switch_effort(&mut self, effort: String, cx: &mut Context<Self>) {
-        if let Some(draft) = self.switch.as_mut() {
-            draft.choices.choose_effort(effort);
-        }
-        cx.notify();
+        self.press_switch(|choices| choices.choose_effort(effort), cx);
     }
 
     pub(crate) fn toggle_switch_models(&mut self, cx: &mut Context<Self>) {
-        if let Some(draft) = self.switch.as_mut() {
-            draft.choices.toggle_models();
-        }
-        cx.notify();
+        self.press_switch(Draft::toggle_models, cx);
     }
 
     /// Scans the machine for installed agents again.
     pub(crate) fn rescan_harnesses(&mut self, cx: &mut Context<Self>) {
+        self.press_switch(|_| {}, cx);
         self.send(Command::LoadHarnesses { rescan: true });
-        cx.notify();
     }
 
     /// Whether the harness chosen in the popover can be switched to now.
@@ -106,17 +120,47 @@ impl Workbench {
     }
 
     /// Confirms the switch: the pane restarts on the chosen harness and the conversation is
-    /// handed over. The engine's events tell how it went.
+    /// handed over. The popover stays until the engine starts the switch or refuses it.
     pub(crate) fn confirm_switch(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        if !self.may_end() {
+            return;
+        }
         let Some(request) = self
             .switch_draft(pane_id)
             .and_then(|draft| draft.choices.confirm(&self.state))
         else {
             return;
         };
-        self.send(request);
-        self.menus.close();
+        if self.send(request) {
+            self.state.switch_sent(pane_id);
+        }
         cx.notify();
+    }
+
+    /// Whether a control of the popover that ends something acts on this press.
+    fn may_end(&mut self) -> bool {
+        self.switch
+            .as_mut()
+            .is_none_or(|draft| draft.presses.may_end(Instant::now()))
+    }
+
+    /// What an open popover does about what the engine just said: it closes when its rows would
+    /// move (a switch started, a sign-in completed), and else says a refusal itself.
+    pub(crate) fn settle_switch(&mut self) {
+        let Some((pane_id, outdated)) = self.switch.as_ref().map(|draft| {
+            let choices = &draft.choices;
+            (choices.pane_id.clone(), choices.outdated(&self.state))
+        }) else {
+            return;
+        };
+        if self.switch_draft(&pane_id).is_none() {
+            return;
+        }
+        if outdated {
+            self.menus.close();
+        } else {
+            self.state.keep_refusal_in_popover(&pane_id);
+        }
     }
 }
 
@@ -130,15 +174,157 @@ impl Workbench {
     }
 
     /// Runs one thing the account section offers; the engine runs the sign-in in a terminal pane
-    /// next to the agent and restarts the session afterwards, so the conversation stays.
+    /// next to the agent and restarts the session afterwards, so the conversation stays. Signing
+    /// out is asked first.
     pub(crate) fn run_account_action(
         &mut self,
         pane_id: &str,
         action: &AccountAction,
         cx: &mut Context<Self>,
     ) {
-        self.send(action.command(pane_id));
+        if !self.may_end() {
+            return;
+        }
+        if *action == AccountAction::SignOut {
+            self.panes.of(pane_id).signing_out = true;
+        } else {
+            self.send(action.command(pane_id));
+        }
         self.menus.close();
         cx.notify();
+    }
+
+    /// The answer to the question signing out asked.
+    pub(crate) fn answer_sign_out(&mut self, pane_id: &str, out: bool, cx: &mut Context<Self>) {
+        self.panes.of(pane_id).signing_out = false;
+        if out {
+            self.send(AccountAction::SignOut.command(pane_id));
+        }
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{pane_ui::Asked, workbench::machines::testing};
+    use gpui::TestAppContext;
+    use serde_json::json;
+    use soyeht_client::Event;
+    use soyeht_protocol::EventName;
+
+    /// A window with the agent pane `t` running `claude`, its harness popover open.
+    fn with_popover(cx: &mut TestAppContext) -> Entity<Workbench> {
+        let workbench = testing::window(cx, false);
+        let mut snapshot = testing::snapshot("agent");
+        snapshot.panes[0].agent = Some(testing::typed(json!({
+            "harness": "claude", "version": "1", "fingerprint": "f", "options": [],
+            "authMethods": [], "queue": [], "draft": false, "role": "worker",
+            "canSignOut": true,
+        })));
+        let harness = |id: &str| {
+            testing::typed::<HarnessInfo>(json!({
+                "id": id, "name": id, "available": true, "capabilities": [], "options": [],
+                "authMethods": [], "source": "built_in", "setupState": "ready",
+            }))
+        };
+        workbench.update(cx, |this, cx| {
+            let listed = Event::Harnesses(vec![harness("claude"), harness("codex")]);
+            testing::tell(this, vec![Event::Connected(snapshot), listed], cx);
+            this.toggle_menu(Menu::Harness("t".into()), cx);
+        });
+        workbench
+    }
+
+    fn open(workbench: &Entity<Workbench>, cx: &mut TestAppContext) -> bool {
+        cx.read(|cx| workbench.read(cx).switch_draft("t").is_some())
+    }
+
+    /// A switch event of the pane; the ones that carry no reason ignore it.
+    fn switch_event(name: EventName) -> Event {
+        let params = json!({"eventId": "1", "at": "now", "paneId": "t", "fromHarness": "claude",
+            "toHarness": "codex", "reason": "Not signed in.", "restored": true});
+        Event::Notification { name, params }
+    }
+
+    #[gpui::test]
+    fn the_popover_stays_until_the_switch_starts_and_the_pane_says_the_rest(
+        cx: &mut TestAppContext,
+    ) {
+        let workbench = with_popover(cx);
+        workbench.update(cx, |this, cx| this.confirm_switch("t", cx));
+        cx.run_until_parked();
+        assert!(open(&workbench, cx), "nothing has started yet");
+        cx.read(|cx| assert!(workbench.read(cx).state.switch_is_sent("t")));
+
+        let started = switch_event(EventName::PaneHarnessSwitchStarted);
+        workbench.update(cx, |this, cx| testing::tell(this, vec![started], cx));
+
+        assert!(!open(&workbench, cx), "the person is not held waiting");
+        assert!(testing::draws(cx, &workbench, "harness-switch-starting"));
+
+        let failed = switch_event(EventName::PaneHarnessSwitchFailed);
+        workbench.update(cx, |this, cx| testing::tell(this, vec![failed], cx));
+
+        assert!(testing::draws(cx, &workbench, "harness-switch-failed"));
+    }
+
+    #[gpui::test]
+    fn a_refusal_is_said_inside_the_popover(cx: &mut TestAppContext) {
+        let workbench = with_popover(cx);
+        let refused = Event::SwitchRefused {
+            pane_id: "t".into(),
+            cause: "pane_busy".into(),
+            reason: "Another agent operation is pending".into(),
+        };
+        workbench.update(cx, |this, cx| {
+            this.confirm_switch("t", cx);
+            testing::tell(this, vec![refused], cx);
+        });
+
+        assert!(open(&workbench, cx), "nothing started");
+        cx.read(|cx| assert_eq!(workbench.read(cx).state.problem(), None));
+        assert!(testing::draws(cx, &workbench, "switch-harness-refusal"));
+    }
+
+    #[gpui::test]
+    fn signing_out_is_asked_first(cx: &mut TestAppContext) {
+        let workbench = with_popover(cx);
+        workbench.update(cx, |this, cx| {
+            this.run_account_action("t", &AccountAction::SignOut, cx);
+        });
+
+        assert!(!open(&workbench, cx), "the question takes over");
+        cx.read(|cx| {
+            let pane = workbench.read(cx).panes.get("t").unwrap();
+            assert_eq!(
+                pane.question().map(|(_, asked)| asked),
+                Some(Asked::SignOut)
+            );
+        });
+        workbench.update(cx, |this, cx| this.answer_sign_out("t", false, cx));
+        cx.read(|cx| {
+            let pane = workbench.read(cx).panes.get("t").unwrap();
+            assert_eq!(pane.question(), None);
+        });
+    }
+
+    #[gpui::test]
+    fn the_second_click_of_a_double_click_does_not_sign_out(cx: &mut TestAppContext) {
+        let workbench = with_popover(cx);
+        workbench.update(cx, |this, cx| {
+            this.choose_switch_effort("low".into(), cx);
+            this.run_account_action("t", &AccountAction::SignOut, cx);
+        });
+
+        assert!(open(&workbench, cx));
+        cx.read(|cx| {
+            let asked = workbench
+                .read(cx)
+                .panes
+                .get("t")
+                .and_then(|pane| pane.question());
+            assert_eq!(asked, None);
+        });
     }
 }

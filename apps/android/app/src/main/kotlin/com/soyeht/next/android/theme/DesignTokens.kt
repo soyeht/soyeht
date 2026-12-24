@@ -477,6 +477,7 @@ object Layout {
     const val switchPopoverWidth: Float = 380.0f
     const val harnessPickerWidth: Float = 420.0f
     const val harnessListHeight: Float = 260.0f
+    const val switchConfigurationHeight: Float = 132.0f
     const val searchFieldHeight: Float = 32.0f
     const val modelFieldHeight: Float = 30.0f
     const val newTaskSheetTopInset: Float = 47.0f

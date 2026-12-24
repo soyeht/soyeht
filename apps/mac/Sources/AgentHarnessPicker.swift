@@ -16,6 +16,8 @@ struct AgentHarnessPicker: View {
   /// width and no height, so it is as tall as its content.
   var width = DesignTokens.Layout.harnessPickerWidth
   var height: CGFloat? = 510
+  /// Told of a press that changes none of the choices (rescan, "More agents").
+  var pressed: () -> Void = {}
   @State private var query = ""
   @State private var showingMore = false
 
@@ -62,6 +64,7 @@ struct AgentHarnessPicker: View {
           .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
           .floatingField().keepsHostPathsOut(of: $query, for: client)
         Button {
+          pressed()
           client.refreshHarnesses(rescan: true)
         } label: {
           Image(systemName: "arrow.clockwise")
@@ -112,6 +115,7 @@ struct AgentHarnessPicker: View {
             }
             if !shown.more.isEmpty {
               Button {
+                pressed()
                 showingMore.toggle()
               } label: {
                 HStack(spacing: MacTheme.Space.x6) {
@@ -138,7 +142,12 @@ struct AgentHarnessPicker: View {
         .modifier(HarnessListHeight(fixed: height != nil))
       }
       Divider().overlay(MacTheme.border)
-      selectedConfiguration
+      // In a popover as tall as its content the block keeps its place while the models of a
+      // harness load, so nothing moves under the pointer when they arrive.
+      VStack(alignment: .leading, spacing: MacTheme.Space.x12) { selectedConfiguration }
+        .frame(
+          minHeight: height == nil ? DesignTokens.Layout.switchConfigurationHeight : nil,
+          alignment: .top)
     }
     .padding(EdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14))
     .frame(width: width, height: height, alignment: .top)

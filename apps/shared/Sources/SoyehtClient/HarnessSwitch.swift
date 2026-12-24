@@ -1,6 +1,47 @@
 import Foundation
 import SoyehtProtocol
 
+/// A pane's last switch, as the engine's events told it.
+public struct AgentHarnessSwitchView: Sendable {
+  public enum Phase: Sendable, Equatable {
+    case switching
+    case restarted
+    case failed
+  }
+
+  public let fromHarness: String
+  public let toHarness: String
+  public let phase: Phase
+  public let reason: String?
+  /// A failed switch left the original agent running.
+  public let restored: Bool
+
+  public init(
+    fromHarness: String, toHarness: String, phase: Phase, reason: String? = nil,
+    restored: Bool = false
+  ) {
+    self.fromHarness = fromHarness
+    self.toHarness = toHarness
+    self.phase = phase
+    self.reason = reason
+    self.restored = restored
+  }
+}
+
+/// What an agent pane says above its composer about its last switch: that the other agent is
+/// starting, or that it could not be. A switch that ended well says nothing here, the handover
+/// marker is in the conversation.
+public struct HarnessSwitchStatus: Equatable, Sendable {
+  public enum Kind: String, Sendable {
+    case starting, failed
+  }
+
+  public let kind: Kind
+  public let title: String
+  /// What happens to a message meanwhile, or the engine's reason for the failure.
+  public let detail: String?
+}
+
 /// The result of asking the engine to restart an agent pane on another harness.
 public enum HarnessSwitchOutcome: Sendable, Equatable {
   /// The engine started the new session; the conversation was handed over.
@@ -9,6 +50,9 @@ public enum HarnessSwitchOutcome: Sendable, Equatable {
   case unavailable
   /// The engine refused or the request failed; the message is ready to show.
   case failed(String)
+  /// The switch started and then failed: the pane says so (`HarnessSwitchStatus`), so the
+  /// caller shows nothing more.
+  case shownInPane
 }
 
 /// Shared rules for switching an agent pane's harness, used by the Mac pane
@@ -28,6 +72,33 @@ public enum HarnessSwitchModel {
 
   public static func isSwitching(_ switchState: AgentHarnessSwitchView?) -> Bool {
     switchState?.phase == .switching
+  }
+
+  /// The words for the pane (`contracts/vectors/harness-switch.json`, which the Windows and
+  /// Linux app passes too).
+  public static func status(
+    _ switchState: AgentHarnessSwitchView?, harnesses: [HarnessInfo]
+  ) -> HarnessSwitchStatus? {
+    switch switchState?.phase {
+    case .switching:
+      let target = control(
+        current: switchState?.fromHarness ?? "", switchState: switchState, harnesses: harnesses,
+        paneName: nil
+      ).title
+      return HarnessSwitchStatus(
+        kind: .starting,
+        title: ClientPolicy.harnessSwitchStarting.replacingOccurrences(
+          of: "{agent}", with: target),
+        detail: ClientPolicy.harnessSwitchStartingDetail)
+    case .failed:
+      return HarnessSwitchStatus(
+        kind: .failed,
+        title: switchState?.restored == true
+          ? ClientPolicy.harnessSwitchFailedRestored : ClientPolicy.harnessSwitchFailed,
+        detail: switchState?.reason)
+    case .restarted, nil:
+      return nil
+    }
   }
 
   /// Every harness except the one the pane already runs, laid out the same way as
@@ -108,6 +179,10 @@ public enum HarnessSwitchModel {
     guard target.available else { return .unavailable }
     do {
       return .switched(toHarness: try await request().toHarness)
+    } catch ClientFailure.remote(let kind, _, _)
+      where kind == ErrorKind.harness_switch_failed.rawValue
+    {
+      return .shownInPane
     } catch {
       return .failed(error.localizedDescription)
     }
@@ -146,12 +221,38 @@ extension EngineClient {
       switchState: agentPanes[paneId]?.harnessSwitch)
   }
 
+  /// What the pane says about its last switch.
+  public func harnessSwitchStatus(_ paneId: String) -> HarnessSwitchStatus? {
+    HarnessSwitchModel.status(agentPanes[paneId]?.harnessSwitch, harnesses: harnesses)
+  }
+
+  /// Runs an account item the person picked, unless it is asked about first: then nothing is
+  /// sent, and the item is returned for the question.
+  public func chooseAccountItem(_ item: AgentAccountItem, paneId: String) -> AgentAccountItem? {
+    guard item.question == nil else { return item }
+    run(item, paneId: paneId)
+    return nil
+  }
+
+  public func harnessPopoverSubject(_ paneId: String) -> HarnessPopoverSubject {
+    HarnessPopoverSubject(
+      agent: panes.first { $0.paneId == paneId }?.agent,
+      switching: HarnessSwitchModel.isSwitching(agentPanes[paneId]?.harnessSwitch))
+  }
+
+  /// The person read why a switch failed.
+  public func dismissHarnessSwitchFailure(_ paneId: String) {
+    guard agentPanes[paneId]?.harnessSwitch?.phase == .failed else { return }
+    agentPanes[paneId]?.harnessSwitch = nil
+  }
+
   /// Restarts the pane on `target` and hands the conversation over. `nil` model or
   /// effort leaves the choice to the harness.
   public func requestAgentHarnessSwitch(
     _ paneId: String, to target: HarnessInfo, model: String? = nil, effort: String? = nil
   ) async -> HarnessSwitchOutcome {
-    await HarnessSwitchModel.run(target: target) {
+    dismissHarnessSwitchFailure(paneId)
+    return await HarnessSwitchModel.run(target: target) {
       try await switchAgentHarness(paneId, harness: target.id, model: model, effort: effort)
     }
   }

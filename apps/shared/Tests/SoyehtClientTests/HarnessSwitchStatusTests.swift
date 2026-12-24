@@ -1,0 +1,301 @@
+import Foundation
+import SoyehtProtocol
+import Testing
+
+@testable import SoyehtClient
+
+private let paneId = "pane-switch"
+private let target = "registry.codex-acp"
+
+private func agentPane(state: PaneState, agent: AgentSession) -> Pane {
+  Pane(
+    paneId: paneId, workspaceId: "workspace", name: "Claude", cwd: "/project", mode: .agent,
+    state: state, source: .protocol, confidence: 1, phrase: "", generation: 1, cols: 80,
+    rows: 24, record: true, agent: agent)
+}
+
+private func session(
+  harness: String = "registry.claude-acp", canSignOut: Bool? = nil
+) -> AgentSession {
+  AgentSession(
+    harness: harness, version: "1", fingerprint: "f", options: [], authMethods: [], queue: [],
+    draft: false, role: .worker, canSignOut: canSignOut)
+}
+
+/// A client with one agent pane, as the engine leaves it while it switches.
+@MainActor private func switchingClient(state: PaneState = .starting) -> EngineClient {
+  let client = EngineClient(socket: "/tmp/sn-harness-switch-status/engine.sock")
+  client.upsertPane(agentPane(state: state, agent: session()))
+  client.agentPanes[paneId] = AgentPaneView()
+  return client
+}
+
+@MainActor private func started(_ client: EngineClient) throws {
+  try client.applyAgentEvent(
+    .paneHarnessSwitchStarted,
+    .encoded(
+      PaneHarnessSwitchStartedEvent(
+        eventId: "1", at: "2026-09-15T00:00:00Z", paneId: paneId,
+        fromHarness: "registry.claude-acp", toHarness: target)))
+}
+
+@MainActor private func failed(_ client: EngineClient, restored: Bool, reason: String) throws {
+  try client.applyAgentEvent(
+    .paneHarnessSwitchFailed,
+    .encoded(
+      PaneHarnessSwitchFailedEvent(
+        eventId: "2", at: "2026-09-15T00:00:01Z", paneId: paneId,
+        fromHarness: "registry.claude-acp", toHarness: target, reason: reason,
+        restored: restored)))
+}
+
+@MainActor @Test func aPaneSaysWhatTheVectorSaysAboutItsSwitch() throws {
+  let cases = ContractVector.cases(try ContractVector.load("harness-switch"), "status")
+  #expect(!cases.isEmpty)
+  for item in cases {
+    let name = item["name"].string ?? ""
+    try ContractVector.expectKeys(
+      item,
+      ["name", "switch", "restored", "reason", "kind", "title", "detail", "takesMessages"], name)
+    let phase = switchPhase(item["switch"].string)
+    #expect(item["switch"] == .null || phase != nil, "\(name): an unknown switch phase")
+    let view = phase.map {
+      AgentHarnessSwitchView(
+        fromHarness: "registry.claude-acp", toHarness: target, phase: $0,
+        reason: item["reason"].string, restored: item["restored"].bool == true)
+    }
+    let status = HarnessSwitchModel.status(view, harnesses: [])
+    #expect(status?.kind.rawValue == item["kind"].string, "\(name)")
+    #expect(status?.title == item["title"].string, "\(name)")
+    #expect(status?.detail == item["detail"].string, "\(name)")
+
+    let takes = item["takesMessages"].bool == true
+    let controls = AgentComposerControls(
+      harnessName: "Codex", agent: nil, state: .idle, usage: nil, hasDraft: true,
+      connected: true, switching: status)
+    #expect(controls.action == .send(enabled: takes), "\(name)")
+    #expect(controls.configurable == takes, "\(name)")
+    #expect(controls.placeholder == (takes ? "Message Codex…" : status?.title), "\(name)")
+  }
+}
+
+@MainActor @Test func aMessageTypedDuringASwitchStaysInTheComposer() throws {
+  let client = switchingClient()
+  try started(client)
+  client.drafts.set("keep me", for: paneId)
+
+  let sent = client.drafts.submit(paneId, to: client, expanding: { $0 })
+
+  #expect(!sent)
+  #expect(client.drafts.text(for: paneId) == "keep me")
+  #expect(client.problem == nil)
+  client.drafts.discard(paneId)
+}
+
+@MainActor @Test func aFailedSwitchStaysInThePaneUntilItIsRead() throws {
+  let client = switchingClient()
+  try started(client)
+  #expect(client.harnessSwitchStatus(paneId)?.kind == .starting)
+  #expect(client.harnessSwitchStatus(paneId)?.title == "Starting Codex…")
+  // A switch that still runs cannot be dismissed.
+  client.dismissHarnessSwitchFailure(paneId)
+  #expect(client.harnessSwitchStatus(paneId)?.kind == .starting)
+
+  try failed(client, restored: true, reason: "Not signed in.")
+
+  #expect(
+    client.harnessSwitchStatus(paneId)
+      == HarnessSwitchStatus(
+        kind: .failed, title: "The switch failed. The original agent is still running.",
+        detail: "Not signed in."))
+  client.dismissHarnessSwitchFailure(paneId)
+  #expect(client.harnessSwitchStatus(paneId) == nil)
+}
+
+/// The pane already says why a switch that started has failed, so the request's own error is
+/// not shown a second time; a request the engine refused started nothing and is shown.
+@MainActor @Test func onlyARefusedSwitchIsLeftForTheCallerToShow() async {
+  let codex = HarnessInfo(
+    id: target, name: "Codex", available: true, capabilities: [], options: [], authMethods: [],
+    source: .built_in, setupState: .ready)
+  let failedAfterStart = await HarnessSwitchModel.run(target: codex) {
+    throw ClientFailure.remote(
+      ErrorKind.harness_switch_failed.rawValue, "The selected harness exited during startup")
+  }
+  let refused = await HarnessSwitchModel.run(target: codex) {
+    throw ClientFailure.remote(ErrorKind.pane_busy.rawValue, "Another agent operation is pending")
+  }
+
+  #expect(failedAfterStart == .shownInPane)
+  #expect(refused == .failed("Another agent operation is pending"))
+}
+
+/// The done event says the new agent has the pane, not that it is idle: its first turn can
+/// still run, and then a message queues by the rule of any running turn.
+@MainActor @Test(arguments: [PaneState.idle, .working])
+func theSwitchEndsWithTheDoneEventWhateverThePaneDoesNext(next: PaneState) throws {
+  let client = switchingClient()
+  try started(client)
+  try client.applyAgentEvent(
+    .paneHarnessSwitchDone,
+    .encoded(
+      PaneHarnessSwitchDoneEvent(
+        eventId: "2", at: "2026-09-15T00:00:01Z", paneId: paneId,
+        fromHarness: "registry.claude-acp", toHarness: target, newSessionId: "s2",
+        markerSeq: "9")))
+
+  let status = client.harnessSwitchStatus(paneId)
+  #expect(status == nil)
+  let controls = AgentComposerControls(
+    harnessName: "Codex", agent: nil, state: next, usage: nil, hasDraft: true, connected: true,
+    switching: status)
+  let running = next == .working
+  #expect(controls.action == (running ? .stop(enabled: true) : .send(enabled: true)))
+  #expect(controls.queuesOnSubmit == running)
+  #expect(controls.placeholder == (running ? "Queue a message for Codex…" : "Message Codex…"))
+  #expect(controls.configurable)
+}
+
+/// A request to the engine that the test answers when it chooses.
+@MainActor private final class Request {
+  private(set) var asked = 0
+  var answer: CheckedContinuation<HarnessSwitchOutcome, Never>?
+
+  func ask() async -> HarnessSwitchOutcome {
+    asked += 1
+    return await withCheckedContinuation { answer = $0 }
+  }
+}
+
+@MainActor @Test func aSecondPressWhileTheRequestIsOnItsWayAsksNothing() async {
+  let codex = HarnessInfo(
+    id: target, name: "Codex", available: true, capabilities: [], options: [], authMethods: [],
+    source: .built_in, setupState: .ready)
+  let submission = HarnessSwitchSubmission()
+  let request = Request()
+  let first = Task { @MainActor in await submission.submit(codex) { await request.ask() } }
+  #expect(await settle { request.answer != nil })
+  #expect(submission.requested == target)
+
+  let second = await submission.submit(codex) { .switched(toHarness: target) }
+
+  #expect(second == nil)
+  #expect(request.asked == 1)
+  // A request the engine did not take leaves its reason with the picker.
+  request.answer?.resume(returning: .failed("Another agent operation is pending"))
+  _ = await first.value
+  #expect(submission.requested == nil)
+  #expect(submission.refusal == "Another agent operation is pending")
+  submission.clearRefusal()
+  #expect(submission.refusal == nil)
+  // A switch that started and failed is the pane's to tell.
+  await submission.submit(codex) { .shownInPane }
+  #expect(submission.refusal == nil)
+}
+
+/// The rows of an open popover keep their places: it closes when an event would move them, and
+/// stays for one that does not.
+@MainActor @Test func aPopoverOutlivesOnlyEventsThatMoveNothing() throws {
+  let client = switchingClient(state: .idle)
+  let opened = client.harnessPopoverSubject(paneId)
+
+  client.upsertPane(agentPane(state: .working, agent: session()))
+  #expect(client.harnessPopoverSubject(paneId) == opened, "a turn moves no row")
+  // A sign-in completes: the account section would appear under the confirm button.
+  client.upsertPane(agentPane(state: .idle, agent: session(canSignOut: true)))
+  #expect(client.harnessPopoverSubject(paneId) != opened)
+  client.upsertPane(agentPane(state: .idle, agent: session(harness: target)))
+  #expect(client.harnessPopoverSubject(paneId) != opened, "another agent")
+  client.upsertPane(agentPane(state: .idle, agent: session()))
+  try started(client)
+  #expect(client.harnessPopoverSubject(paneId) != opened, "a switch starts")
+}
+
+@Test func theSecondClickOfADoubleClickEndsNothing() {
+  var presses = PopoverPresses()
+  let untouched = presses.mayEnd(at: 10, interval: 0.5)
+  presses.pressed(at: 20)
+  let onTopOfAnother = presses.mayEnd(at: 20.2, interval: 0.5)
+  let again = presses.mayEnd(at: 20.4, interval: 0.5)
+  let later = presses.mayEnd(at: 21, interval: 0.5)
+
+  #expect(untouched)
+  #expect(!onTopOfAnother)
+  #expect(!again, "a press that was refused is a press too")
+  #expect(later)
+}
+
+@MainActor @Test func signingOutIsAskedBeforeItIsSent() throws {
+  let actions = try #require(
+    AgentAccountActions(agent: session(canSignOut: true), paneState: .idle, connected: true))
+  let signOut = try #require(actions.items.first { $0.action == .signOut })
+  let client = switchingClient(state: .idle)
+
+  let asked = client.chooseAccountItem(signOut, paneId: paneId)
+
+  #expect(asked == signOut)
+  #expect(signOut.question?.title == ClientPolicy.signOutQuestion)
+  #expect(signOut.question?.detail == ClientPolicy.signOutDetail)
+}
+
+#if os(macOS)
+  import AppKit
+  import SwiftUI
+
+  @MainActor private final class Flag {
+    var value = true
+  }
+
+  @MainActor @Test func theSwitchPopoverClosesOnceTheEngineStartsTheSwitch() async throws {
+    let client = switchingClient(state: .idle)
+    let presented = Flag()
+    let (host, window) = offscreenHost(
+      Color.clear.closesWhenItsSubjectChanges(
+        client: client, paneId: paneId,
+        isPresented: Binding(get: { presented.value }, set: { presented.value = $0 })))
+    defer { window.contentView = nil }
+    host.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(presented.value, "nothing was asked yet")
+
+    try started(client)
+    let closed = await settle {
+      host.layoutSubtreeIfNeeded()
+      return !presented.value
+    }
+
+    #expect(closed)
+  }
+
+  /// The status row is in the conversation: a card above the composer while the switch runs and
+  /// after it fails, and nothing before.
+  @MainActor @Test func theConversationDrawsTheSwitchAboveItsComposer() throws {
+    PaneInteriorRendering.registerFonts()
+    let palette = TerminalColorTheme.neoMilk.palette
+    let style = AgentConversationStyle.pane(SoyehtThemeColorSet(palette: palette))
+    func render(_ client: EngineClient) throws -> NSBitmapImageRep {
+      try #require(
+        PaneInteriorRendering.bitmap(
+          AgentConversationView(client: client, paneId: paneId, style: style),
+          size: CGSize(width: 520, height: 520)))
+    }
+    let idle = switchingClient(state: .idle)
+    let quiet = try render(idle)
+
+    let running = switchingClient(state: .idle)
+    try started(running)
+    let starting = try render(running)
+    try failed(running, restored: true, reason: "Not signed in.")
+    let after = try render(running)
+
+    func share(_ hex: String, of image: NSBitmapImageRep) -> Double {
+      PaneInteriorRendering.share(of: hex, in: PaneInteriorRendering.histogram(image))
+    }
+    #expect(
+      share(palette.canvas, of: starting) > share(palette.canvas, of: quiet) + 0.03,
+      "no card while the switch runs")
+    #expect(
+      share(palette.warning, of: after) > share(palette.warning, of: quiet),
+      "no failure in the pane")
+  }
+#endif

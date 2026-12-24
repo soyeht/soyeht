@@ -469,6 +469,7 @@ pub mod layout {
     pub const SWITCH_POPOVER_WIDTH: f32 = 380.0;
     pub const HARNESS_PICKER_WIDTH: f32 = 420.0;
     pub const HARNESS_LIST_HEIGHT: f32 = 260.0;
+    pub const SWITCH_CONFIGURATION_HEIGHT: f32 = 132.0;
     pub const SEARCH_FIELD_HEIGHT: f32 = 32.0;
     pub const MODEL_FIELD_HEIGHT: f32 = 30.0;
     pub const NEW_TASK_SHEET_TOP_INSET: f32 = 47.0;

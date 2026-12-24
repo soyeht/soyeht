@@ -82,7 +82,14 @@ impl Workbench {
                 .agent(&pane_id)
                 .and_then(|view| view.harness_switch.as_ref()),
         );
-        let ready = allowed && target.as_ref().is_some_and(|target| target.available);
+        let ready = allowed
+            && !self.state.switch_is_sent(&pane_id)
+            && target.as_ref().is_some_and(|target| target.available);
+        let refusal = self.state.switch_refusal(&pane_id).map(|reason| {
+            warning_row(palette)
+                .debug_selector(|| "switch-harness-refusal".to_owned())
+                .child(div().flex_1().min_w_0().child(reason.to_owned()))
+        });
         let account = AccountActions::new(pane.agent.as_ref(), Some(&pane.state), connected)
             .map(|actions| account_section(&pane_id, &actions, palette, cx));
 
@@ -126,7 +133,15 @@ impl Workbench {
                     .child(menus::stack(rows)),
             )
             .child(rule(palette.well, desktop::HAIRLINE))
-            .child(configuration)
+            // The block keeps its place while the models of a harness load, so nothing moves
+            // under the pointer when they arrive.
+            .child(
+                column()
+                    .flex_none()
+                    .min_h(px(layout::SWITCH_CONFIGURATION_HEIGHT))
+                    .child(configuration),
+            )
+            .children(refusal)
             .child(confirm_button(
                 &pane_id,
                 target.as_ref(),

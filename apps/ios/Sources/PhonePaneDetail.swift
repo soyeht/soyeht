@@ -294,7 +294,8 @@ struct PhoneAgentTicker: View {
       Text(
         AgentPaneStatusPresentation.title(
           state: pane.state, needsAuthentication: pane.agent?.authMethods.isEmpty == false,
-          hasSession: pane.agent?.sessionId != nil)
+          hasSession: pane.agent?.sessionId != nil,
+          switching: HarnessSwitchModel.isSwitching(client.agentPanes[pane.paneId]?.harnessSwitch))
       )
       .font(.caption2.weight(.semibold))
       .foregroundStyle(needsYou ? PhonePalette.accent : PhonePalette.secondary)
