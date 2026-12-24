@@ -145,7 +145,7 @@ the new agent may read if desired.
 4. Message count: DECIDED, 6.
 
 ## Review applied (2026-09-10, findings R16, R17)
-See contract 04, sections R16 (frozen queue, the point where the package counts as accepted, restoration) and R17 (package built from normalized messages; render only the file body after `---`; error if metadata alone exceeds 16,000 characters). Returning to the original harness remains a new switch with a package (Caio's decision).
+See contract 04, sections R16 (frozen queue, the point where the package counts as accepted, restoration) and R17 (package built from normalized messages; render only the file body after `---`; error if metadata alone exceeds 16,000 characters). Returning to the original harness remains a new switch with a package.
 
 ## Open proposal (2026-09-11, from the benchmark; not a rule yet)
 Recap written by the outgoing model. One app in the benchmark asks the
