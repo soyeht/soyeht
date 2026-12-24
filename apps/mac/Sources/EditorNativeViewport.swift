@@ -635,7 +635,8 @@ struct EditorNativeViewport: NSViewRepresentable {
         caret.edited()
         parent.client.enqueueEditorEdits(fileId: fileId, edits: plan.edits)
       }
-      EditorTextLayout.apply(plan, to: textView)
+      EditorTextLayout.apply(
+        plan, to: textView, attributes: baseAttributes(wraps: wrapLayout.columns != nil))
       selectionChanged()
       measureWrap()
     }

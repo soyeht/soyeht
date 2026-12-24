@@ -45,14 +45,25 @@
     }
 
     /// Puts a local edit on screen and follows the caret. The editor writes its edits into the
-    /// storage itself, so AppKit does not scroll to them as it does for its own typing.
-    public static func apply(_ plan: EditorInputPlan, to textView: NSTextView) {
+    /// storage itself, so AppKit does not scroll to them as it does for its own typing. Typed text looks
+    /// like the text beside it until its page is drawn; where there is none it gets `attributes`,
+    /// the look of a page, and not AppKit's default font, colour and line height.
+    public static func apply(
+      _ plan: EditorInputPlan, to textView: NSTextView,
+      attributes: @autoclosure () -> [NSAttributedString.Key: Any]
+    ) {
       let changes = plan.replacements.filter { $0.range.length > 0 || !$0.text.isEmpty }
       if !changes.isEmpty {
         let storage = textView.textStorage
         storage?.beginEditing()
         for replacement in changes.sorted(by: { $0.range.location > $1.range.location }) {
-          storage?.replaceCharacters(in: replacement.range, with: replacement.text)
+          guard storage?.length == replacement.range.length else {
+            storage?.replaceCharacters(in: replacement.range, with: replacement.text)
+            continue
+          }
+          storage?.replaceCharacters(
+            in: replacement.range,
+            with: NSAttributedString(string: replacement.text, attributes: attributes()))
         }
         storage?.endEditing()
         textView.didChangeText()

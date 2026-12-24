@@ -8,12 +8,13 @@
   @MainActor private struct Editor {
     let scroll: NSScrollView
     let textView = NSTextView(usingTextLayoutManager: false)
-    private let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    let look: [NSAttributedString.Key: Any]
 
     init(_ text: String, wraps: Bool = false, width: CGFloat = 300) {
       scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: 200))
       scroll.documentView = textView
       textView.textContainerInset = NSSize(width: 10, height: 10)
+      let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
       let cell = ("0" as NSString).size(withAttributes: [.font: font]).width
       let columns =
         wraps
@@ -21,11 +22,12 @@
           textView, visibleWidth: scroll.contentSize.width, characterWidth: cell)
         : nil
       EditorTextLayout.configure(textView, wrapColumns: columns, characterWidth: cell)
-      textView.typingAttributes = [
-        .font: font,
+      look = [
+        .font: font, .foregroundColor: NSColor.systemTeal,
         .paragraphStyle: EditorTextLayout.paragraphStyle(
           lineHeight: 20, characterWidth: cell, wraps: wraps),
       ]
+      textView.typingAttributes = look
       render(text)
     }
 
@@ -33,7 +35,7 @@
     func render(_ text: String) {
       let selections = textView.selectedRanges
       textView.textStorage?.setAttributedString(
-        NSAttributedString(string: text, attributes: textView.typingAttributes))
+        NSAttributedString(string: text, attributes: look))
       fit()
       textView.selectedRanges = selections
     }
@@ -55,7 +57,15 @@
         EditorEditing.insertionPlan(
           text: textView.string, viewportStartLine: 0, ranges: [caret], inserted: text,
           language: .plain_text))
-      EditorTextLayout.apply(plan, to: textView)
+      EditorTextLayout.apply(plan, to: textView, attributes: look)
+    }
+
+    /// Whether the whole text has the font, the colour and the line height of a page.
+    var looksLikeAPage: Bool {
+      var range = NSRange()
+      let shown = textView.textStorage?.attributes(at: 0, effectiveRange: &range) ?? [:]
+      return range.length == textView.string.utf16.count
+        && NSDictionary(dictionary: shown).isEqual(to: look)
     }
 
     /// Whether a caret at `offset`, by default the selection's start, is on screen.
@@ -107,6 +117,33 @@
     #expect(editor.scroll.contentView.bounds.origin == scrolled)
     EditorTextLayout.select([NSRange(location: 0, length: 0)], in: editor.textView)
     #expect(editor.scroll.contentView.bounds.minX == 0)
+  }
+
+  /// What is typed is on screen before the engine has it. In an empty file, and after all of the
+  /// text is replaced, it has no text beside it to look like; the gutter counts 20 points a line.
+  @MainActor @Test func typedTextLooksLikeAPageBeforeTheEngineHasIt() throws {
+    let editor = Editor("")
+    for _ in 0..<24 {
+      try editor.type("x = 1")
+      try editor.type("\n")
+    }
+    #expect(editor.looksLikeAPage)
+    let layout = try #require(editor.textView.layoutManager)
+    let container = try #require(editor.textView.textContainer)
+    layout.ensureLayout(for: container)
+    #expect(layout.usedRect(for: container).height == 25 * 20)
+
+    let all = NSRange(location: 0, length: editor.textView.string.utf16.count)
+    for text in ["", "again"] {
+      let range = text.isEmpty ? all : NSRange(location: 0, length: 0)
+      EditorTextLayout.apply(
+        EditorInputPlan(
+          replacements: [EditorLocalReplacement(range: range, text: text)],
+          selections: [NSRange(location: text.utf16.count, length: 0)], edits: []),
+        to: editor.textView, attributes: editor.look)
+    }
+    #expect(editor.textView.string == "again")
+    #expect(editor.looksLikeAPage)
   }
 
   /// The Markdown preview opening takes half of the editor's width.
