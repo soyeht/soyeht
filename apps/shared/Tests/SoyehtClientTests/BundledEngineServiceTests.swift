@@ -1,5 +1,6 @@
 #if os(macOS)
   import Foundation
+  import Observation
   import SoyehtProtocol
   import os
   import Testing
@@ -122,6 +123,41 @@
     setup.decline()
     #expect(!setup.shouldAsk)
     #expect(setup.offersStart, "the setup list keeps the button after a no")
+  }
+
+  @MainActor @Test func theLoginQuestionIsAskedOnlyWhileNoEngineAnswersAndANoTakesItAway() async {
+    let runner = ScriptedRunner(registered: false)
+    let preferences = MemoryPreferences()
+    let setup = EngineServiceSetup(service: service(runner), preferences: preferences)
+    #expect(setup.question(engineConnected: false) == nil, "nothing is asked before the check")
+    await setup.refresh()
+    #expect(setup.question(engineConnected: false) == .loginStart)
+    #expect(setup.question(engineConnected: true) == nil)
+    // The sheet shows for as long as there is a question: the answer must be observed.
+    let observed = OSAllocatedUnfairLock(initialState: false)
+    withObservationTracking {
+      _ = setup.question(engineConnected: false)
+    } onChange: {
+      observed.withLock { $0 = true }
+    }
+    await setup.answer(.dismiss)
+    #expect(observed.withLock { $0 })
+    #expect(setup.question(engineConnected: false) == nil)
+    #expect(preferences.bool(forKey: EngineServiceSetup.declinedKey))
+    await setup.answer(.confirm)
+    #expect(runner.asked.count == 1, "an answer after the question is gone does nothing")
+    let next = EngineServiceSetup(service: service(runner), preferences: preferences)
+    await next.refresh()
+    #expect(next.question(engineConnected: false) == nil, "the no is remembered")
+  }
+
+  @MainActor @Test func agreeingToTheLoginQuestionRegisters() async {
+    let runner = ScriptedRunner(registered: false)
+    let setup = await launched(runner)
+    await setup.answer(.confirm)
+    #expect(setup.phase == .ready)
+    #expect(runner.asked.last?.contains("install") == true)
+    #expect(setup.question(engineConnected: false) == nil)
   }
 
   @MainActor @Test func servicesRegisteredForAnotherPathAreWrittenAgainAtLaunch() async {

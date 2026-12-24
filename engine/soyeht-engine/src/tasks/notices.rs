@@ -9,7 +9,6 @@ use crate::{
     agents::Changes,
     core::Core,
     errors::{self, Result},
-    model,
     ports::StorePort,
 };
 use serde_json::json;
@@ -283,17 +282,17 @@ fn tell_chiefs(
         if state.harness_switch.is_some() {
             continue;
         }
-        let prompt = state.enqueue(
+        state.enqueue(
             format!("Update from the workspace: {text}"),
             PromptOrigin::Automatic,
             core.timestamp(),
         )?;
         let saved = core.pane(&chief)?.stored.clone();
-        let events = vec![model::pane_queued(
+        let events = vec![crate::agents::methods::queued(
             &chief,
-            state.queue.len(),
-            vec![prompt.prompt_id],
-            false,
+            &state,
+            core.now_ms(),
+            None,
         )?];
         core.commit_agent(
             saved,
