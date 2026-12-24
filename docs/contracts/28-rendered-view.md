@@ -265,7 +265,10 @@ The terminal is the one place input goes, so a harness sees the same bytes whoev
   the notice, so a tap does not type it a second time. Another text leaves the field as it is. So
   does a view that cannot tell: one of another `epoch` (another conversation may hold the same
   words), one that no longer holds that item, and a field the person changed since. The item is
-  found by its `localId`: a record read again numbers its items anew.
+  found by its `localId`: a record read again numbers its items anew. One case is not told apart:
+  the same words sent again before the view shows the first ones, when that second send ends in
+  doubt. The first one's record may then empty the field although the second was never typed;
+  nothing is typed twice.
 - **A busy harness.** A message refused with `harness_busy` waits in its field, and the client sends
   it, with a new key, when a page says the harness is back at its prompt. There is **no time
   limit** while the view is shown and connected and the notice with "Don't send" is on screen: a
@@ -361,8 +364,8 @@ input too. A change of `idle` is announced by `pane.view.changed`.
   the first character. A line that holds nothing else is read as empty: the mark alone, also when
   such a text goes on to further rows. Text a person typed is not faint; a draft of one letter
   under the cursor with faint text after it would read as empty too. The screens of the real
-  programs (empty at the start, after a turn and after a draft was cleared, and with a draft) are
-  fixtures.
+  programs (empty at the start, after a turn and after a draft was cleared, with a draft, and with
+  a long paste, which each draws as a short mark in text that is not faint) are fixtures.
 - **Two writes, checked twice.** The engine checks under the hold of the Core lock that takes the
   input's place in the order of the pane, writes the paste with no Enter, and writes the Enter, in
   the same turn so no other input goes between them, only when under one more hold of the lock:

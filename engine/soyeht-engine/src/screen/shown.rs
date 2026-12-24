@@ -299,6 +299,8 @@ mod tests {
         assert!(!line("❯ \u{1b}[7ma\u{1b}[0m"));
         assert!(!line("❯ typed \u{1b}[2mthen faint\u{1b}[0m"));
         assert!(line("❯ \u{1b}[2ma suggestion that\r\n  goes on\u{1b}[0m"));
+        // One cell in reverse and not faint, the program's cursor, before faint text.
+        assert!(line("❯ \u{1b}[7mr\u{1b}[0;2mun the tests\u{1b}[0m"));
         assert!(!line("❯ \u{1b}[2mfaint\u{1b}[0m\r\n  typed"));
     }
 
