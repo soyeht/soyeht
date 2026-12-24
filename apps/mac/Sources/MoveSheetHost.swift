@@ -8,7 +8,7 @@ extension Notification.Name {
 }
 
 /// Shows "Move to…" as a sheet of the window when the Pane menu asks for it, for the pane that has the
-/// focus. There is no sheet while no computer can be moved to: the menu item is not offered then.
+/// focus. There is no sheet while no computer can be moved to: the menu item is dimmed then and says why.
 struct MoveSheetHost: ViewModifier {
   @Bindable var client: EngineClient
   let agentsPlace: Bool
@@ -16,10 +16,10 @@ struct MoveSheetHost: ViewModifier {
   @State private var owner = UUID()
   @Environment(PaneMenuAvailability.self) private var menu
 
-  /// Whether "Move to…" is offered for the pane that has the focus: what the Pane menu enables by.
-  private var offered: Bool {
-    guard agentsPlace, let paneId = client.selectedPaneId else { return false }
-    return MoveSheetEntry.offered(for: paneId, in: client)
+  /// "Move to…" for the pane that has the focus: what the Pane menu shows.
+  private var entry: MoveMenuEntry? {
+    guard agentsPlace, let paneId = client.selectedPaneId else { return nil }
+    return MoveSheetEntry.menu(for: paneId, in: client)
   }
 
   /// The move of the focused pane that did not finish and that this window can finish.
@@ -38,10 +38,8 @@ struct MoveSheetHost: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .onChange(of: offered, initial: true) { _, offered in
-        menu.reportMove(offered: offered, by: owner)
-      }
-      .onDisappear { menu.reportMove(offered: false, by: owner) }
+      .onChange(of: entry, initial: true) { _, entry in menu.reportMove(entry, by: owner) }
+      .onDisappear { menu.reportMove(nil, by: owner) }
       .overlay(alignment: .top) {
         if let banner = unfinished {
           MoveUnfinishedBanner(banner: banner) { reopen(banner.move, $0) }

@@ -390,6 +390,25 @@ func everyFailedAnswerFreesTheQuestionAndSaysWhy(_ failure: any Error & Sendable
   #expect(client.projectTrustSheet(selected: "a") == nil)
 }
 
+/// Quitting, or any other way the question leaves the screen without a button, is not an answer:
+/// nothing is sent, and the next launch asks.
+@MainActor @Test func leavingTheQuestionSendsNoAnswerAndTheNextLaunchAsks() {
+  let client = undecidedClient(failing: refusal)
+  var sent = 0
+  client.requestStub = { _, _ in
+    sent += 1
+    throw refusal
+  }
+
+  client.projectTrustPrompt(selected: "a").wrappedValue = false
+
+  #expect(client.projectTrustSheet(selected: "a") == nil)
+  #expect(sent == 0)
+  #expect(client.projectTrust.trust(for: "a") == .undecided)
+  let next = undecidedClient(failing: refusal)
+  #expect(next.projectTrustSheet(selected: "a") == .question(workspaceId: "a"))
+}
+
 @MainActor @Test func closingAWorkspaceDropsWhatItsSheetHadToSay() async {
   let client = undecidedClient(failing: refusal)
   await client.setProjectTrust(workspaceId: "a", to: .trusted)

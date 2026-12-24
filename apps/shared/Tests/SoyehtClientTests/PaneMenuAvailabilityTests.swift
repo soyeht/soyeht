@@ -54,9 +54,14 @@ private let view = UUID()
 
 @MainActor @Test func moveToIsOfferedOnlyWhereThePaneMenuActsAndThePaneCanMove() {
   let shown = menu()
-  #expect(!shown.offersMove, "nobody said the pane can move")
-  shown.reportMove(offered: true, by: view)
-  #expect(shown.offersMove)
+  #expect(!shown.offersMove && shown.moveReason == nil, "nobody said the pane can move")
+  shown.reportMove(.disabled("Why not."), by: view)
+  #expect(!shown.offersMove && shown.moveReason == "Why not.")
+  shown.reportSheet(attached: true, by: view)
+  #expect(shown.moveReason == nil, "the reason is of a command that would act")
+  shown.reportSheet(attached: false, by: view)
+  shown.reportMove(.enabled, by: view)
+  #expect(shown.offersMove && shown.moveReason == nil)
   shown.reportSheet(attached: true, by: view)
   #expect(!shown.offersMove, "a sheet holds the commands")
   shown.reportSheet(attached: false, by: view)
@@ -64,8 +69,8 @@ private let view = UUID()
   #expect(!shown.offersMove, "another place than the agents")
   shown.report(PaneWindowFacts(destination: .agents), by: view)
   // The window is rebuilt for another machine: the view that goes takes back only its own.
-  shown.reportMove(offered: true, by: UUID())
-  shown.reportMove(offered: false, by: view)
+  shown.reportMove(.enabled, by: UUID())
+  shown.reportMove(nil, by: view)
   #expect(shown.offersMove)
 }
 

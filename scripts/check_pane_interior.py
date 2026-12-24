@@ -24,19 +24,28 @@ INTERIOR_FILES = (
     "apps/shared/Sources/SoyehtClient/AgentConversation.swift",
     "apps/shared/Sources/SoyehtClient/AgentConversationCards.swift",
     "apps/shared/Sources/SoyehtClient/AgentConversationStyle.swift",
+    "apps/shared/Sources/SoyehtClient/MarkdownCodeBlock.swift",
     "apps/shared/Sources/SoyehtClient/MarkdownViews.swift",
     "apps/shared/Sources/SoyehtClient/AgentPermissionModeMenu.swift",
     "apps/shared/Sources/SoyehtClient/AgentAccountPanel.swift",
     "apps/shared/Sources/SoyehtClient/AgentSignInCard.swift",
+    "apps/shared/Sources/SoyehtClient/AgentPaneColumn.swift",
     "apps/shared/Sources/SoyehtClient/AgentPaneTickerView.swift",
     "apps/shared/Sources/SoyehtClient/AgentSubagents.swift",
+    "apps/shared/Sources/SoyehtClient/AvatarPaneControls.swift",
+    "apps/shared/Sources/SoyehtClient/FilePathLinks.swift",
+    "apps/shared/Sources/SoyehtClient/HostFileText.swift",
     "apps/shared/Sources/SoyehtClient/PermissionPresentationView.swift",
     "apps/shared/Sources/SoyehtClient/PaneInteriorControls.swift",
+    "apps/shared/Sources/SoyehtClient/PaneStatePresentation.swift",
     "apps/shared/Sources/SoyehtClient/SlashCompletionList.swift",
+    "apps/shared/Sources/SoyehtClient/UsagePresentation.swift",
     "apps/mac/Sources/AgentHarnessPicker.swift",
     "apps/mac/Sources/AgentHarnessSwitchPicker.swift",
     "apps/mac/Sources/PaneHarnessControl.swift",
     "apps/mac/Sources/AgentMessageFlowViews.swift",
+    "apps/mac/Sources/HarnessLoadStateRow.swift",
+    "apps/mac/Sources/HarnessRaceViews.swift",
     "apps/mac/Sources/EditorFindBar.swift",
     "apps/mac/Sources/EditorHistoryViews.swift",
     "apps/mac/Sources/EditorMarkdownPreview.swift",
@@ -44,14 +53,32 @@ INTERIOR_FILES = (
     "apps/mac/Sources/EditorProjectPanel.swift",
     "apps/mac/Sources/EditorStatusBar.swift",
     "apps/mac/Sources/EditorTabBar.swift",
+    "apps/mac/Sources/MacAvatarStage.swift",
+    "apps/mac/Sources/MoveArrivalCardView.swift",
+    "apps/mac/Sources/MoveRecordCardView.swift",
     "apps/mac/Sources/PaneTabStrip.swift",
     "apps/mac/Sources/PaneCard.swift",
     "apps/mac/Sources/PaneCardHeader.swift",
     "apps/mac/Sources/PaneCardBody.swift",
     "apps/mac/Sources/PaneExperimentCapture.swift",
+    "apps/mac/Sources/PaneModeChip.swift",
     "apps/mac/Sources/NewPaneSheet.swift",
+    "apps/mac/Sources/TaskBoardViews.swift",
+    "apps/mac/Sources/TaskListViews.swift",
+    "apps/mac/Sources/TaskRows.swift",
+    "apps/mac/Sources/TaskToolbarViews.swift",
+    "apps/mac/Sources/TaskWorkspaceViews.swift",
     "apps/mac/Sources/Web/WebPaneSurface.swift",
     "apps/mac/Sources/Web/WebWorkspace.swift",
+    "apps/mac/Sources/ScreenplayViewport.swift",
+    "apps/mac/Sources/WritingBeatBoardPane.swift",
+    "apps/mac/Sources/WritingImageSupport.swift",
+    "apps/mac/Sources/WritingPaneChrome.swift",
+    "apps/mac/Sources/WritingPresentationPane.swift",
+    "apps/mac/Sources/WritingScreenplayPane.swift",
+    "apps/mac/Sources/WritingTextPane.swift",
+    "apps/mac/Sources/WritingTextViewSupport.swift",
+    "apps/mac/Sources/WritingTextViewport.swift",
 )
 # Files that mix window chrome with pane interiors: only these types are pane interiors.
 # No file does today; a type listed here is looked up by name in its file.
@@ -61,8 +88,11 @@ NEUMORPHIC = re.compile(
     r"\.neoRaised\s*\(|\.neoWell\s*\(|\.neoAccent\s*\(|\bNeoPillButtonStyle\b"
     r"|\.shadow\s*\(|\.inner\s*\(\s*color"
 )
+# A palette role handed to AppKit or UIKit (`NSColor(MacTheme.ink)`) is still that role.
+ROLE_CONVERSION = r"\s*MacTheme\.\w+\s*\)"
 RAW_COLOR = re.compile(
-    rf"\bColor\s*\(|\b(?:NS|UI)Color\s*[.(]|\bColor\s*\.\s*{SYSTEM_COLOR}\b"
+    rf"\bColor\s*\(|\b(?:NS|UI)Color\s*(?:\.|\((?!{ROLE_CONVERSION}))"
+    rf"|\bColor\s*\.\s*{SYSTEM_COLOR}\b"
     rf"|\.(?:foregroundStyle|foregroundColor|background|fill|stroke|tint|border)"
     rf"\s*\(\s*\.{SYSTEM_COLOR}\b"
 )
