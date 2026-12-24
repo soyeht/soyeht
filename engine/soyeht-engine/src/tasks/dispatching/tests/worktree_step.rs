@@ -157,7 +157,12 @@ fn the_last_try_gives_the_task_back_when_a_request_makes_it_and_the_clients_lear
     for _ in 1..MAX_ATTEMPTS {
         try_again(&mut core);
     }
-    let (_, mut receiver) = crate::test_panes::handshaken_connection(&mut core);
+    let (connection, mut receiver) = crate::test_panes::handshaken_connection(&mut core);
+    let subscribe = json!({"jsonrpc":"2.0","id":"subscribe","method":method::EVENTS_SUBSCRIBE,
+        "params":{"since":"0"}});
+    core.dispatch(&connection, subscribe).unwrap();
+    // What was told before this try is not about it.
+    crate::test_panes::notifications(&mut receiver);
     core.clock = Arc::new(FixedClock(core.now_ms() + 60_000));
 
     assert_request_is_refused(&mut core);
