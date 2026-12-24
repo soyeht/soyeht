@@ -232,6 +232,8 @@ export const clientPolicy = {
     "commitWaitMs": 30000
   },
   "texts": {
+    "webAgentDriving": "Agent driving \u00b7 {host}",
+    "webAgentDrivingNoHost": "web pane",
     "terminalNotTakingInput": "The terminal is not taking input. What was typed or pasted after that point was not sent.",
     "harnessSwitchTitle": "Switch agent",
     "harnessSwitchHandover": "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.",

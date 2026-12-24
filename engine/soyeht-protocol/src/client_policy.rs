@@ -61,6 +61,8 @@ pub const PAGE_SIZE_MODELS: u32 = 64;
 pub const PAGE_SIZE_TRANSCRIPT: u32 = 100;
 pub const PAGE_SIZE_TASKS: u32 = 100;
 pub const PAGE_SIZE_WRITING_SECTION: u32 = 100;
+pub const WEB_AGENT_DRIVING: &str = "Agent driving · {host}";
+pub const WEB_AGENT_DRIVING_NO_HOST: &str = "web pane";
 pub const TERMINAL_NOT_TAKING_INPUT: &str =
     "The terminal is not taking input. What was typed or pasted after that point was not sent.";
 pub const HARNESS_SWITCH_TITLE: &str = "Switch agent";
