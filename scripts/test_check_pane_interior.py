@@ -76,6 +76,10 @@ class PaneInteriorGateTests(unittest.TestCase):
             "let attributes = [NSAttributedString.Key.foregroundColor: .white]",
             "path.fill = .systemRed",
             "layer.shadowColor = .black.withAlphaComponent(0.2)",
+            "let tint = #colorLiteral(red: 1, green: 1, blue: 1, alpha: 1)",
+            "let tint: NSColor = .init(gray: 0.5, alpha: 1)",
+            "draw(.init(white: 1, alpha: 1))",
+            "layer.fill = .init(red: 1, green: 0, blue: 0, alpha: 1)",
         ]
         for line in refused:
             self.assertEqual([number for number, _ in violations(line)], [1], line)

@@ -103,9 +103,16 @@ RAW_COLOR = re.compile(
     rf"|\.(?:foregroundStyle|foregroundColor|background|fill|stroke|tint|border)"
     rf"\s*\(\s*\.{SYSTEM_COLOR}\b"
 )
-# AppKit takes a colour as an implicit member (`.labelColor`, `= .white`), which names no type. A
-# system colour name is refused wherever it stands; a plain colour name only where a colour is
-# expected, so that an enum case of the same name (`case .blue`, `== .red`) passes. `.clear` passes.
+# AppKit takes a colour as an implicit member (`.labelColor`, `= .white`), which names no type.
+# IMPLICIT_COLOR sees a system colour name wherever it stands, but a plain colour name only when it
+# is assigned to something named a colour (a ternary on that line included) or passed with the label
+# `of:` or `...color:`, so that an enum case of the same name (`case .blue`, `== .red`) passes. It
+# also sees `CGColor`, `#colorLiteral` and `.init(gray:`, `.init(white:`, `.init(red:`. `.clear`
+# passes.
+# Known holes: a bare colour returned from a function or a computed property; a ternary branch after
+# a label, or after a condition that holds `=`; a positional argument (`setFill(.white)`); a
+# subscript target (`attrs[.foregroundColor] = .white`); an array of colours; a ternary whose `?`
+# ends the line.
 SYSTEM_APPKIT_COLOR = (
     r"(?:(?:label|secondaryLabel|tertiaryLabel|quaternaryLabel|text|textBackground|selectedText"
     r"|selectedTextBackground|control|controlBackground|controlText|controlAccent|disabledControlText"
@@ -126,6 +133,8 @@ IMPLICIT_COLOR = re.compile(
     # Passed as a colour: `color: .red`, `blended(withFraction: 0.5, of: .white)`.
     rf"|(?:\bof|[Cc]olor)\s*:\s*\.{PLAIN_COLOR}\b"
     r"|\bCGColor\s*[(.]"
+    r"|#colorLiteral\s*\("
+    r"|\.init\s*\(\s*(?:gray|white|red)\s*:"
 )
 HEX_LITERAL = re.compile(r'"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?"')
 # The interior speaks Inter (`MacTheme.ui`); Nunito (`MacTheme.chrome`) stays in the window chrome.
