@@ -289,11 +289,13 @@ ADR when you change a boundary.
   desktop (and its views at a smaller window), the Android core and the Kotlin of the Android app
   (`android_core`, `android`; the generated `DesignTokens.kt` is not scanned), each Swift package,
   and the Python of `scripts/` and `contracts/`.
-- A new Rust, Swift or Python file may not exceed 800 lines, tests included. A file already
-  above 800 lines may not grow past its recorded cap. Split it instead. The Python measured
-  is that of `scripts/` and `contracts/` (a generated output, whose first line starts with
-  `# Generated from contracts/`, is exempt). The check does not measure TypeScript yet: the
-  rule still applies to it, but nothing enforces it.
+- A new Rust, Swift or Python file may not exceed 800 lines, tests included. A file already above
+  800 lines may not grow past its recorded cap. Split it instead. A generated output is not counted
+  by this rule in any language: its first line is the header, or its name is `generated.rs`,
+  `Generated.swift` or `generated.ts`. `contracts/generate.py --check` fails on a file that has the
+  header or one of these names and that the generator does not write. The Python measured is that of
+  `scripts/` and `contracts/`. The check does not measure TypeScript yet: the rule still applies to
+  it, but nothing enforces it.
 - Loose Swift padding, corner-radius, system font-size and font-name literals, and the
   numbers `4096` and `512` anywhere in a Rust line of the engine, `apps/desktop` or `apps/android/core` (code, test
   or comment; `limits.rs` and generated files are exempt), may not grow per file. Use a
@@ -328,6 +330,9 @@ ADR when you change a boundary.
   its message text, which can carry paths. A failure that can repeat keeps a
   `Streak` (`soyeht_platform::log::streak`): it carries the retry backoff and says when to log, which is the
   first failure and each change of kind; the caller logs the recovery when it wants to.
+  A `Streak` is for what this program retries; a failure that a peer causes, where a change of kind
+  must not buy a line, keeps a `Repeats` (`soyeht_platform::log::repeats`): the first of each kind,
+  then one line a minute with the count.
   A repeating condition that is not a failure follows the same idea: a slow Core lock hold
   logs the first, a hold twice as long, and a summary each minute with the count and the
   worst (`slow_holds.rs`).
@@ -540,6 +545,12 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   `--pr-text FILE`, the PR title and body you are about to give `gh pr create`) for AI
   attribution, `swift format lint --strict` (100 columns, `.swift-format`) on the changed Swift
   files, `contracts/generate.py --check` with the contracts tests, then `check_quality.py`.
+  The checks run 4 at a time (`SOYEHT_PRECHECK_JOBS`, from 1 to 16; anything else is an error)
+  with the report in the same order, and `check_quality.py` runs alone at the end; a new check must
+  be able to run beside the others, or it goes in `RUN_ALONE` or `NOT_TOGETHER` of the script with
+  its reason. The bound is there because the longest check sets the wall time long before it, and
+  checks started beyond the cores only slow tests that have deadlines of their own. The precheck
+  does not look at the host load: where several run at once, set the variable lower.
   Do not skip the forbidden-terms step: with no vocabulary it still scans messages. With a
   vocabulary (see "The vocabulary lookup" below) it runs the full scan too.
 - Fast check, also run by the pre-push hook

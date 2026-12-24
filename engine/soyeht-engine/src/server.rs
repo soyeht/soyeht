@@ -34,7 +34,7 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
@@ -210,10 +210,26 @@ pub(crate) async fn connection(
         Ok(id) => id,
         Err(error) => return log::failure("engine.connection_refused", &error),
     };
-    let mut write_task = tokio::spawn(write_frames(receiver, writer));
+    let mut write_task = tokio::spawn(crate::frames::write_frames(receiver, writer));
+    let mut reading = Box::pin(read_requests(
+        Arc::clone(&core),
+        &catalog_tx,
+        &id,
+        &outbox,
+        &mut reader,
+    ));
     let reason = tokio::select! {
-        reason=read_requests(Arc::clone(&core),&catalog_tx,&id,&outbox,&mut reader)=>reason,
-        result=&mut write_task=>result.unwrap_or(CloseReason::WorkerFailed),
+        reason=&mut reading=>reason,
+        result=&mut write_task=>{
+            if outbox.has_answered_last() {
+                // What the client sent before it read the answer, left unread, would make the
+                // system reset the socket and could take the answer with it: it is read, and
+                // thrown away, until the client closes too.
+                // ignored: a client that does not close is not waited for any longer.
+                let _ = tokio::time::timeout(outbox::READ_ON, &mut reading).await;
+            }
+            result.unwrap_or(CloseReason::WorkerFailed)
+        }
     };
     outbox.close(reason);
     write_task.abort();
@@ -233,52 +249,6 @@ pub(crate) async fn connection(
     connection_close_record(&id, local, reason).emit();
 }
 
-async fn write_frames(
-    mut receiver: outbox::Receiver,
-    mut writer: transport::Writer,
-) -> CloseReason {
-    let reason = loop {
-        let mut packet = match receiver.next().await {
-            Ok(Some(packet)) => packet,
-            Ok(None) => {
-                break receiver
-                    .close_reason()
-                    .unwrap_or(CloseReason::WriterStopped);
-            }
-            Err(error) => {
-                log::failure("engine.connection_writer_failed", &error);
-                break CloseReason::WorkerFailed;
-            }
-        };
-        if !packet.is_current() {
-            continue;
-        }
-        if let Some(reason) = packet.closes_connection() {
-            if matches!(
-                tokio::time::timeout(Duration::from_secs(5), writer.write(&packet.frame)).await,
-                Ok(Ok(()))
-            ) {
-                packet.written();
-            }
-            break reason;
-        }
-        let result = tokio::select! {
-            result=writer.write(&packet.frame)=>result,
-            reason=receiver.closed()=>{
-                break reason;
-            }
-        };
-        match result {
-            Ok(()) => packet.written(),
-            // ignored: the close reason is the record: it is logged when the connection closes.
-            Err(_) => break CloseReason::WriteError,
-        }
-    };
-    // ignored: bounded best effort; the reason below already says why the connection ended.
-    let _ = tokio::time::timeout(Duration::from_secs(1), writer.close()).await;
-    reason
-}
-
 async fn read_requests(
     core: Shared,
     catalog_tx: &mpsc::Sender<CatalogJob>,
@@ -290,6 +260,8 @@ async fn read_requests(
     let concurrent = Arc::new(Semaphore::new(CONCURRENT_OFFLOADS));
     loop {
         let frame = match crate::frames::next_frame(&core, id, reader, &mut authenticated).await {
+            // Thrown away; `connection` says why it is read at all.
+            Ok(_) if outbox.is_closed() => continue,
             Ok(Frame::Json(bytes)) => bytes,
             Ok(Frame::Attachment { header, bytes }) => {
                 let connection = id.to_owned();
@@ -639,6 +611,7 @@ fn send_attachment_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
     use tokio::io::AsyncWriteExt;
 
     /// The close that waits for the answer to `device.revoke`, with `outcome` as the result of that
