@@ -29,6 +29,7 @@ use soyeht_protocol::{
 use uuid::Uuid;
 
 pub use coalesce::coalesce;
+pub(crate) use outcome::harness_page;
 pub use outcome::outcome;
 
 /// Raw input goes out in pieces of the contract's size, as on the Mac client.
