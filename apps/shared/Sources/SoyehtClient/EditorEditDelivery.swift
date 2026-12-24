@@ -134,7 +134,7 @@ extension EngineClient {
           // of any other kind is told, and the next connection tries again.
           halt(fileId, .disconnected)
           if (error as? ClientFailure)?.canRetry == true { return retryEditorWrites(fileId) }
-          problem = error.localizedDescription
+          tell(error)
           return
         }
         do { try await Task.sleep(for: Self.editorRetryWait) } catch { return }
@@ -195,7 +195,7 @@ extension EngineClient {
   private func refuse(_ fileId: String, _ refusal: EditorEditRefusal, _ error: any Error) {
     guard let file = editorFiles[fileId]?.file, !isWriting(file) else {
       editorWriteQueues[fileId] = nil
-      problem = error.localizedDescription
+      tell(error)
       scheduleEditorReload(fileId)
       return
     }

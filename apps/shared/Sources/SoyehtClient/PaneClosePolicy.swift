@@ -123,11 +123,11 @@ extension EngineClient {
     guard let pane = panes.first(where: { $0.paneId == paneId }) else { return }
     switch pane.mode {
     case .editor:
-      do { try await closeEditorTab(paneId) } catch { problem = error.localizedDescription }
+      do { try await closeEditorTab(paneId) } catch { tell(error) }
     case .writing:
       if let fileId = editorFiles.values.first(where: { $0.file.paneId == paneId })?.file.fileId {
         do { try await settleEditorWritesBeforeClosing(fileId) } catch {
-          problem = error.localizedDescription
+          tell(error)
           return
         }
       }
