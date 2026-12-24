@@ -17,9 +17,10 @@ watches the disk, keeps history); the app renders and edits.
   in a 100k-line file; project search over 1 GB in < 1 s.
 - Large files are handled in pieces (rope or piece table); highlighting is
   incremental (tree-sitter); never reparse the whole file per keystroke.
-- While no language server runs for a file, a key makes one durable write: the
-  draft. The engine stores once that the file is open for the server, not each
-  revision of it, and tells the server the text it has when the server is ready.
+- While no language server runs for a file, a key makes one durable write, once
+  the file is noted: the draft. The engine stores once that the file is open for
+  the server, not each revision of it, and tells the server the text it has when
+  the server is ready.
   `lsp.status` stores nothing when it finds nothing new.
 
 ## 3. v1 features (closed list)
@@ -109,6 +110,8 @@ watches the disk, keeps history); the app renders and edits.
     One long message never costs the file its other errors: a message over
     `limits.diagnosticMessageChars` characters is cut to that many, the last one a `…`, and a
     list too long to send loses items from its end, with the number lost in the engine's log.
+    A file with more than 1 MiB of text is not given to its server, which goes on with the other
+    files; a language request about it answers `file_too_large`.
 13. The same LSP provides go to definition, references and the symbol list.
 
 **File and disk**

@@ -95,7 +95,7 @@ mod tests {
     ) -> Result<Vec<String>, GaveUp> {
         let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let mut screen = Screen::open(&directory, false).unwrap();
-        screen.append_data(0, output.to_vec()).unwrap();
+        screen.append_data_flushed(0, output.to_vec()).unwrap();
         let rows = screen.look(rows, cols).rows(within);
         std::fs::remove_dir_all(directory).unwrap();
         rows

@@ -22,9 +22,7 @@ fn exits_at_once(request: Request, earlier: usize) -> Response {
             }
             read
         }
-        Request::Input { bytes, .. } => Response::Accepted {
-            bytes: STANDARD.decode(bytes).map_or(0, |bytes| bytes.len()),
-        },
+        Request::Input { bytes, .. } => takes_all(&bytes),
         _ => Response::Ok,
     }
 }

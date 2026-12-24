@@ -1,4 +1,5 @@
 import SoyehtTheme
+import SwiftUI
 import Testing
 
 @testable import SoyehtClient
@@ -50,6 +51,32 @@ import Testing
     if palette.isDark { #expect(palette.cast == palette.well, "\(theme.rawValue)") }
   }
 }
+
+@Test func aMenuIsAsWideAsItsLongestRowNeedsBetweenItsLimits() {
+  let least = Double(DesignTokens.Menu.minWidth)
+  let most = Double(DesignTokens.Menu.maxWidth)
+  #expect(FloatingMenuWidth.fitting(least - 1) == least)
+  #expect(FloatingMenuWidth.fitting(least + 1) == least + 1)
+  #expect(FloatingMenuWidth.fitting(most + 500) == most)
+}
+
+#if os(macOS)
+  /// Past the greatest width a description wraps: the menu is as wide as a menu may be, and
+  /// taller by the lines it needed, so none of it is cut.
+  @MainActor @Test func aLongDescriptionWrapsInsteadOfBeingCut() {
+    func size(_ detail: String) -> CGSize {
+      NSHostingView(
+        rootView: FloatingMenu(
+          casts: false, choices: [FloatingMenuChoice("Ask", detail: detail) {}])
+      ).fittingSize
+    }
+    let short = size("Asks first.")
+    let long = size(
+      String(repeating: "Runs tools after the rules of the workspace, asking first. ", count: 3))
+    #expect(long.width == DesignTokens.Menu.maxWidth)
+    #expect(long.height > short.height + DesignTokens.Menu.rowHeight)
+  }
+#endif
 
 @Test func theKeyboardMovesBetweenTheRowsOfAMenuAndStopsAtItsEnds() {
   #expect(FloatingMenuHighlight.moved(from: nil, by: 1, count: 4) == 0)

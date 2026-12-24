@@ -26,21 +26,35 @@ struct MoveMarkerCard<Content: View>: View {
 }
 
 /// What a pane says once its session moved to another computer (contract 26, section 10.2): where
-/// it went, with "Open there" and "Bring it back". A flat card of the approved interior. The words
-/// and what the buttons can do are `MoveRecordCard`; this draws them.
+/// it went, with "Open there" and "Bring it back", or "Release it here anyway" when the computer it went
+/// to is not in the window. A flat card of the approved interior. The words and what the buttons can do
+/// are `MoveRecordCard`; this draws them.
 struct MoveRecordCardView: View {
   let card: MoveRecordCard
-  let bringBack: () -> Void
+  let answer: () -> Void
 
   var body: some View {
     MoveMarkerCard(text: card.record.text, identifier: "move-record") {
+      if let note = card.note {
+        Text(verbatim: note)
+          .font(MacTheme.ui(MacTheme.TypeScale.caption))
+          .foregroundStyle(MacTheme.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("move-record-note")
+      }
       HStack(spacing: MacTheme.Space.x8) {
         Spacer()
-        Button(ClientPolicy.moveBringBack, action: bringBack)
-          .buttonStyle(.panePrimary)
-          .disabled(!card.canBringBack)
-          .help(card.bringBackReason ?? "")
-          .accessibilityIdentifier("move-bring-back")
+        switch card.action {
+        case .cancelMove:
+          Button(ClientPolicy.moveBringBack, action: answer)
+            .buttonStyle(.panePrimary)
+            .accessibilityIdentifier("move-bring-back")
+        case .force:
+          Button(MoveAction.force.title, action: answer)
+            .buttonStyle(.paneSecondary)
+            .accessibilityIdentifier("move-release")
+        case .finish, nil: EmptyView()
+        }
         // The window does not go from the record to the pane on the other computer yet: the button
         // is there and says so.
         Button(ClientPolicy.moveOpenThere) {}
