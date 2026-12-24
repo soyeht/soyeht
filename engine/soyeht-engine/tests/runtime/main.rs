@@ -56,6 +56,7 @@ mod attack_web;
 mod attack_wire;
 mod beat_board_and_messages;
 mod cancel_and_agent_auth;
+mod cancelled_tool_calls;
 mod chief_notices;
 mod chief_opens_panes;
 mod device_revoke_command;
