@@ -275,6 +275,8 @@ struct ScreenplayViewport: WritingScrollViewport {
     private func scroll(to line: UInt32) {
       guard let location = text.utf16Location(ofLine: line) else { return }
       textView.placeCaret(at: location)
+      // The text view says nothing when it already showed its caret there.
+      placeCaret()
       parent.activeLine = line
       publishElementMenuAnchor(deferred: true)
     }

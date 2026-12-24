@@ -131,6 +131,8 @@
       let taken = text.take(
         view, selection: selection, target: target, caret: keeper, in: engine.client)
       selection = taken ?? selection
+      // One that does not page as it is scrolled shows the page of the caret.
+      if taken != nil, visibleFrom == nil { keeper.bringBack() }
       guard let page = view.viewport, visibleFrom != nil else { return }
       if text.landing(), let line = caret?.first { visibleFrom = line > 10 ? line - 10 : 0 }
       pager.follow("file-1", in: engine.client)

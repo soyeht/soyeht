@@ -339,8 +339,8 @@ struct PhoneWritingLeaf: View {
         {
           PhoneWritingScreenplaySurface(
             client: client, identity: leaf.identity, writing: writing, file: file,
-            structure: structure, viewportSize: size, pageSize: pageSize,
-            fitScale: fitScale, zoomMultiplier: leaf.screenplayZoom,
+            structure: structure, target: client.editorNavigationTarget, viewportSize: size,
+            pageSize: pageSize, fitScale: fitScale, zoomMultiplier: leaf.screenplayZoom,
             accessibilityName: leaf.name,
             onEditingActivity: { updateChrome(.edited) },
             onSelectionActivity: { updateChrome(.selectionChanged($0)) },

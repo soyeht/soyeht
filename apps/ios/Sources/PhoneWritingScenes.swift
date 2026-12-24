@@ -48,8 +48,7 @@ struct PhoneWritingScenes: View {
   private func open(_ scene: ScreenplayScene) {
     Task { @MainActor in
       do {
-        try await client.loadEditorViewport(
-          fileId: writing.document.file.fileId, fromLine: scene.line)
+        try await client.goToEditorLine(writing.document.file.fileId, line: scene.line)
         dismiss()
       } catch {
         client.problem = "Could not open that scene."
