@@ -189,6 +189,11 @@ mod tests {
                 "../../../soyeht-transcript/tests/fixtures/claude/prompts/typed.ansi"
             ),
             recorded!(
+                "claude",
+                "long-paste",
+                "../../../soyeht-transcript/tests/fixtures/claude/prompts/long-paste.ansi"
+            ),
+            recorded!(
                 "codex",
                 "empty-placeholder",
                 "../../../soyeht-transcript/tests/fixtures/codex/prompts/empty-placeholder.ansi"
@@ -208,6 +213,11 @@ mod tests {
                 "typed",
                 "../../../soyeht-transcript/tests/fixtures/codex/prompts/typed.ansi"
             ),
+            recorded!(
+                "codex",
+                "long-paste",
+                "../../../soyeht-transcript/tests/fixtures/codex/prompts/long-paste.ansi"
+            ),
         ];
         let second = Duration::from_secs(1);
         for (slug, name, output) in recorded {
@@ -225,7 +235,9 @@ mod tests {
                 .unwrap();
             std::fs::remove_dir_all(directory).unwrap();
             assert!(prompt.takes(&rows), "{slug} {name}");
-            assert_eq!(prompt.bare(&rows), name != "typed", "{slug} {name}");
+            // A long paste is drawn as a short mark that stands for it, which is text too.
+            let held = matches!(name, "typed" | "long-paste");
+            assert_eq!(prompt.bare(&rows), !held, "{slug} {name}");
         }
         // Text a person typed stays, also with the cursor drawn on its first character, and a
         // lone character under the cursor is a draft. A wrapped suggestion is not.
