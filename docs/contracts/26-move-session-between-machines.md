@@ -1028,8 +1028,8 @@ and can finish it from the engines' states alone.
   or cancel it:
   - the machine **answers**: "Remove" says `machineRemoveMoveOpen` and changes nothing;
   - the machine is **away**: "Remove" asks its question with `machineRemoveMoveAway` added, Return
-    never removes the machine, and removing it is a press of its own. A machine that never comes back is not
-    kept in the list for ever;
+    never removes the machine, and removing it is a press of its own. A machine that never comes back
+    is not kept in the list for ever;
   - the machine revoked this computer, or answers as another engine: the ordinary question, because
     nothing could be decided there any more.
 
