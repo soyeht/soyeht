@@ -684,7 +684,8 @@ pub(crate) fn prompt_response(
             TurnStopReason::Error
         }
     };
-    super::questions::decide_open_as_system(store, &saved.pane.pane_id, state, changes, timestamp)?;
+    let pane = &saved.pane.pane_id;
+    super::questions::decide_open_of_ended_turn(store, pane, state, changes, timestamp)?;
     // An agent that dropped the cancel ran its turn to the end; one that answered it with an
     // error was cancelled all the same.
     let cancelled =
