@@ -20,8 +20,19 @@ pub(super) fn under_the_lock<T>(apply: impl FnOnce() -> T) -> T {
 impl Offload {
     /// Runs both steps while the caller waits, for callers that hold no lock.
     pub(crate) fn run_inline(self, core: &mut Core) -> Result<Outcome> {
+        self.run_inline_after(core, |_| {})
+    }
+
+    /// [`Offload::run_inline`] with `before` run ahead of each wait, for a test that first ends
+    /// what the wait is for.
+    pub(crate) fn run_inline_after(
+        self,
+        core: &mut Core,
+        before: impl Fn(&Core),
+    ) -> Result<Outcome> {
         let mut work = self.work;
         loop {
+            before(core);
             let apply = off_the_lock(work);
             match under_the_lock(|| apply(core)) {
                 // A request may ask to wait again (see `resolve_offload`).

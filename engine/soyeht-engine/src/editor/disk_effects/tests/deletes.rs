@@ -110,7 +110,7 @@ async fn a_delete_that_fails_closes_nothing_and_can_be_asked_again() {
     // Another program was faster.
     fs::remove_file(rig.path()).unwrap();
     gate.release();
-    let failed = offload.run_inline(&mut rig.fixture.core).err().unwrap();
+    let failed = rig.answer(offload).err().unwrap();
     assert!(matches!(
         crate::errors::wire(failed).data.kind,
         soyeht_protocol::ErrorKind::NotFound
@@ -153,6 +153,7 @@ async fn a_delete_that_waits_for_a_save_keeps_its_place_until_it_started() {
     rig.writes.release();
     while rig.fixture.core.project_deletes().is_empty() {
         assert!(!wait.is_concurrent(), "the requests behind it went on");
+        end_jobs(&rig.fixture.core);
         let (_, work, _) = wait.into_parts();
         wait = Rig::waiting(work()(&mut rig.fixture.core).unwrap());
     }
