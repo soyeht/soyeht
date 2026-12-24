@@ -8,6 +8,7 @@
 mod disk_gate;
 mod support;
 
+use disk_gate::{Gate, reply_after_the_others};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -16,7 +17,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use support::{Rig, Ticker, longest_gap, wait_until};
+use support::{Client, Rig, Ticker, longest_gap, wait_until};
 
 /// How long the fake usage source blocks. Before ADR 0079 the engine held its
 /// Core lock for all of it, and no terminal output reached any client.
@@ -304,4 +305,81 @@ fn a_supervisor_that_stops_answering_does_not_stall_requests_while_a_prompt_is_d
             .iter()
             .any(|message| message["role"] == "user" && message["text"] == "while stopped")
     });
+}
+
+/// The user's skill `name`, which an agent gave a folder of its own, and the folder of the skill.
+fn skill_with_a_folder(client: &mut Client, name: &str) -> std::path::PathBuf {
+    let made = client.call("skills.create", skill(name));
+    let folder = std::path::PathBuf::from(made["skill"]["path"].as_str().unwrap());
+    fs::create_dir_all(folder.join("scripts/deep")).unwrap();
+    fs::write(folder.join("scripts/deep/run.sh"), "true\n").unwrap();
+    folder
+}
+
+fn skill(name: &str) -> Value {
+    json!({"name":name,"description":"Reviews a change.","idempotencyKey":format!("create-{name}")})
+}
+
+/// A skill's folder holds whatever somebody put there, so its removal takes as long as that does.
+#[test]
+fn removing_the_folder_of_a_skill_holds_back_nobody_else() {
+    let rig = Rig::new();
+    let mut asker = rig.client();
+    let folder = skill_with_a_folder(&mut asker, "review");
+    let delete = json!({"name":"review","idempotencyKey":"delete"});
+
+    let reply = reply_after_the_others(&rig, &mut asker, "skills.delete", delete.clone());
+
+    assert_eq!(reply["result"], json!({"name":"review","removed":true}));
+    assert!(!folder.exists());
+    // The same request again has the same answer, and a skill of that name can be made again.
+    assert_eq!(asker.call("skills.delete", delete), reply["result"]);
+    let mut again = skill("review");
+    again["idempotencyKey"] = json!("create-again");
+    asker.call("skills.create", again);
+    assert!(folder.is_dir());
+}
+
+/// What anybody wrote into the folder while it is removed would go with it.
+#[test]
+fn a_skill_being_removed_is_changed_by_nobody_else() {
+    let rig = Rig::new();
+    let (mut asker, mut other) = (rig.client(), rig.client());
+    let folder = skill_with_a_folder(&mut asker, "review");
+    let read = asker.call("skills.read", json!({"name":"review"}));
+
+    let gate = Gate::close(&rig, "skills.delete");
+    let delete = asker.send(
+        "skills.delete",
+        json!({"name":"review","idempotencyKey":"delete"}),
+    );
+    gate.wait_for(1);
+    let mut make = skill("review");
+    make["idempotencyKey"] = json!("make");
+    let changes = [
+        ("skills.create", make),
+        (
+            "skills.update",
+            json!({"name":"review","content":read["content"],
+                "baseRevision":read["skill"]["revision"],"idempotencyKey":"update"}),
+        ),
+        (
+            "skills.delete",
+            json!({"name":"review","idempotencyKey":"another-delete"}),
+        ),
+    ];
+    // The connection that asked goes on as the others do.
+    for client in [&mut asker, &mut other] {
+        for (method, params) in &changes {
+            let reply = client.request(method, params.clone());
+            assert_eq!(reply["error"]["data"]["kind"], "stale_version", "{reply}");
+        }
+    }
+    other.call("skills.create", skill("another"));
+    assert!(folder.join("scripts/deep/run.sh").exists());
+    drop(gate);
+
+    let reply = asker.wait(delete);
+    assert_eq!(reply["result"]["removed"], true, "{reply}");
+    assert!(!folder.exists());
 }
