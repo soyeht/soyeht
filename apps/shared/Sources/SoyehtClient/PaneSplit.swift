@@ -33,6 +33,9 @@ public enum PaneSplitPolicy {
   }
 }
 
+/// Stands for the pane a split opens until the engine names it.
+private let newHalf = "split"
+
 extension EngineClient {
   /// Splits `anchorPaneId`: the pane `PaneSplitPolicy.kind` says opens beside it (`axis`
   /// horizontal puts it to the right, vertical below), in its workspace and folder, and takes the
@@ -57,7 +60,7 @@ extension EngineClient {
       sizing: sizing
     ).state.tree
     let slot = PaneLayoutProvisionalInsertion(
-      baseTree: base, placeholder: PaneLayoutLeaf(paneId: "split", kind: .terminal),
+      baseTree: base, placeholder: PaneLayoutLeaf(paneId: newHalf, kind: .terminal),
       placement: .split(anchorPaneId: anchorPaneId, axis: axis))
     let paneId: String
     let leafKind: PaneLayoutKind
