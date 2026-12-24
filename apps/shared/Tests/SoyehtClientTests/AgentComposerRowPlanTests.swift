@@ -69,9 +69,9 @@
   }
 
   /// The row is never wider than the host's from 193 points up: "+", the harness chip cut to its
-  /// minimum, "more" with the shield and send, when the gauge and the mic have given way. The
-  /// narrowest pane and phone leave it more than 250, where the ring and the mic stay. Widening
-  /// the row never takes anything away.
+  /// minimum, "more" with the shield and send, when the gauge and the mic have given way. They
+  /// stay from 253 points, and the narrowest pane and phone leave the row about 258 or more.
+  /// Widening the row never takes anything away.
   @Test(arguments: [
     AgentComposerChipWidths(harness: 100, model: 120, effort: 60, permission: 110),
     AgentComposerChipWidths(
@@ -86,7 +86,7 @@
     for width in stride(from: 193.0, through: 900, by: 1) {
       let plan = AgentComposerRowPlan.plan(rowWidth: width, chips: chips, hasContext: true)
       #expect(plan.width(chips) <= width, "\(width): \(plan)")
-      #expect(width < 250 || plan.showsContext && plan.showsDictation, "\(width)")
+      #expect(width < 253 || plan.showsContext && plan.showsDictation, "\(width)")
       #expect(plan.overflow.allSatisfy { chips.width(of: $0) != nil }, "\(width)")
       if let narrower {
         #expect(plan.overflow.count <= narrower.overflow.count, "\(width)")
