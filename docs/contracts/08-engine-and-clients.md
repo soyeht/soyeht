@@ -151,7 +151,13 @@ while the Mac's “Pair iPhone or iPad” window is open:
    reconnects with the normal handshake. Refusal reasons: `expired`,
    `consumed`, `bad_proof`, `denied`, `revoked`.
 `device.revoke {deviceId}` invalidates the token, closes open connections and
-removes that device's push tokens.
+removes that device's push tokens. From then on nothing its open connections send is applied (a
+request the engine had not begun, an attachment frame, a response) and nothing more is sent to them:
+no event, no terminal output, no replay, no answer, and what was queued for them is dropped unsent. A
+device that revokes itself is still sent one frame, the answer to that call, and then its connection
+closes. Only the frame being written at that moment, and what the system's own buffers already held,
+can arrive before the answer. The answer has 5 seconds from the revocation to be written, and the
+close at most 2 more: a device that does not read loses the connection without it.
 **The person's code (ADR 0164).** On a system that cannot attest the app, the engine asks for
 an action no program of the same user can fake. The rule is chosen by platform alone, never by a
 failed attestation: `SignedApp` on macOS (everything in this section as written), `PersonsCode`
@@ -403,8 +409,13 @@ supervisor replaces with a new secret each time it starts (after its singleton l
 binds the socket) and removes when it stops. A client connects first, reads the file second, and
 refuses a file that is not owner-only. The engine's own socket (`engine.sock`) does not ask: the
 apps and the command line reach it with the kernel's word for who the peer is. A connection that
-fails the proof is dropped without a reply; the supervisor logs `local.proof_refused`. A socket with
-no secret file beside it is a supervisor from before the proof, not an absent one.
+fails the proof is dropped without a reply, and only then does the supervisor log
+`local.proof_refused`: the first at once, then one line at the end of each minute that had any, with
+their `count` and the `seconds` since the line before. The 2 s are for the whole exchange, however
+its bytes arrive. The limit of 256 is that of section 2.5: a client that would have proved the
+secret is dropped when 256 newer connections arrive during its own exchange, and must connect
+again. A socket with no secret file beside it is a supervisor from before the proof, not an absent
+one.
 
 ## 3. State snapshot and events without loss (R05)
 - **State change and event originate in the same database transaction.** Every
@@ -708,7 +719,7 @@ and a later request succeeds once Git is installed),
 person's panes need more open files than the limit of the supervisor allows; the pane that could
 not start says so, and a start may pass when another pane closes, ADR 0169),
 `push_unavailable` (`push.register` while the engine cannot send alerts, §2.3; nothing is stored),
-`pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),
+`terminal_only` (`pane.view.say` for a pane whose screen the engine cannot know: the person types in the terminal, contract 28 §5), `harness_busy` (`pane.view.say` while the engine is not told the harness waits at its prompt: the client keeps the message and sends it when the page says `idle`, contract 28 §5), `pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),
 `adapter_not_acknowledged` (a built-in agent that its package runner downloads unchecked,
 `HarnessInfo.package` with `packageLocked` false, was asked to start without a person's
 acknowledgement of that exact `name@version`: `pane.create` and `pane.harness.switch` carry it as
