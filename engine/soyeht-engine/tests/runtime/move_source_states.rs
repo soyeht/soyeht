@@ -107,7 +107,7 @@ fn a_commit_whose_read_does_not_start_is_prepared_again_and_a_repeat_is_a_new_at
     // The same request twice: neither is answered `committing`.
     for _ in 0..2 {
         let error = call_error(&mut client, "move.commit", asked.clone());
-        assert_eq!(error["data"]["kind"], "internal", "{error}");
+        assert_eq!(error["data"]["kind"], "internal_error", "{error}");
         let row = status(&mut client, "move-no-read");
         assert_eq!(row["state"], "prepared", "{row}");
         assert_eq!(row["reason"], "commit_failed", "{row}");
