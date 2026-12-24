@@ -1,5 +1,6 @@
 #if os(macOS)
   import AppKit
+  import SoyehtTheme
   import Testing
 
   @testable import SoyehtClient
@@ -8,13 +9,16 @@
   @MainActor private struct Editor {
     let scroll: NSScrollView
     let textView = NSTextView(usingTextLayoutManager: false)
+    /// The font size, the ink and the line height the Mac's code view draws a page with.
     let look: [NSAttributedString.Key: Any]
+    static let lineHeight = CGFloat(PaneLayoutContentMetrics.editorLineHeight)
 
     init(_ text: String, wraps: Bool = false, width: CGFloat = 300) {
       scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: 200))
       scroll.documentView = textView
       textView.textContainerInset = NSSize(width: 10, height: 10)
-      let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+      let font = NSFont.monospacedSystemFont(
+        ofSize: PaneLayoutContentMetrics.editorFontPointSize, weight: .regular)
       let cell = ("0" as NSString).size(withAttributes: [.font: font]).width
       let columns =
         wraps
@@ -23,9 +27,9 @@
         : nil
       EditorTextLayout.configure(textView, wrapColumns: columns, characterWidth: cell)
       look = [
-        .font: font, .foregroundColor: NSColor.systemTeal,
+        .font: font, .foregroundColor: NSColor(SoyehtThemeColors.ink),
         .paragraphStyle: EditorTextLayout.paragraphStyle(
-          lineHeight: 20, characterWidth: cell, wraps: wraps),
+          lineHeight: Self.lineHeight, characterWidth: cell, wraps: wraps),
       ]
       textView.typingAttributes = look
       render(text)
@@ -41,7 +45,8 @@
     }
 
     func fit() {
-      var height = CGFloat(20 * textView.string.components(separatedBy: "\n").count + 20)
+      var height =
+        Self.lineHeight * CGFloat(textView.string.components(separatedBy: "\n").count) + 20
       if textView.textContainer?.widthTracksTextView == false, let layout = textView.layoutManager,
         let container = textView.textContainer
       {
@@ -120,30 +125,31 @@
   }
 
   /// What is typed is on screen before the engine has it. In an empty file, and after all of the
-  /// text is replaced, it has no text beside it to look like; the gutter counts 20 points a line.
-  @MainActor @Test func typedTextLooksLikeAPageBeforeTheEngineHasIt() throws {
-    let editor = Editor("")
-    for _ in 0..<24 {
-      try editor.type("x = 1")
-      try editor.type("\n")
-    }
+  /// text is deleted, it has no text beside it to look like.
+  @MainActor @Test(arguments: ["", "old text"])
+  func typedTextLooksLikeAPageBeforeTheEngineHasIt(old: String) throws {
+    let editor = Editor(old)
+    let all = NSRange(location: 0, length: old.utf16.count)
+    EditorTextLayout.apply(
+      EditorInputPlan(
+        replacements: [EditorLocalReplacement(range: all, text: "")],
+        selections: [NSRange(location: 0, length: 0)], edits: []),
+      to: editor.textView, attributes: editor.look)
+    #expect(editor.textView.string.isEmpty)
+    try editor.type("x")
     #expect(editor.looksLikeAPage)
+    // The page the engine answers with changes nothing on screen.
+    let typed = NSAttributedString(attributedString: editor.textView.attributedString())
+    editor.render("x")
+    #expect(editor.textView.attributedString() == typed)
+
+    for _ in 0..<24 { try editor.type("\n") }
+    #expect(editor.looksLikeAPage)
+    // The gutter gives each line this height.
     let layout = try #require(editor.textView.layoutManager)
     let container = try #require(editor.textView.textContainer)
     layout.ensureLayout(for: container)
-    #expect(layout.usedRect(for: container).height == 25 * 20)
-
-    let all = NSRange(location: 0, length: editor.textView.string.utf16.count)
-    for text in ["", "again"] {
-      let range = text.isEmpty ? all : NSRange(location: 0, length: 0)
-      EditorTextLayout.apply(
-        EditorInputPlan(
-          replacements: [EditorLocalReplacement(range: range, text: text)],
-          selections: [NSRange(location: text.utf16.count, length: 0)], edits: []),
-        to: editor.textView, attributes: editor.look)
-    }
-    #expect(editor.textView.string == "again")
-    #expect(editor.looksLikeAPage)
+    #expect(layout.usedRect(for: container).height == 25 * Editor.lineHeight)
   }
 
   /// The Markdown preview opening takes half of the editor's width.
