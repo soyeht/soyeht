@@ -71,7 +71,7 @@ impl Workbench {
     /// Decides what this frame's stage draws, and tells the state: what ends in a pane that is
     /// drawn is seen (contract 24, section 2).
     pub(super) fn set_stage(&mut self) -> OnStage {
-        let form = self.start_shown() && super::connection_hint(&self.state.connection).is_none();
+        let form = self.start_shown() && self.machines.engine_in_view(&self.state).answers();
         let place = self.destination;
         let panes = self
             .state
@@ -106,32 +106,18 @@ impl Workbench {
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let answers = self.machines.engine_in_view(&self.state).answers();
         if on_stage.form
             && let Some(form) = self.start_form(cx, palette)
         {
             return form;
         }
         // The phones are the engine's, not a workspace's: this place needs no workspace.
-        if self.destination == crate::destination::Destination::Phone
-            && super::connection_hint(&self.state.connection).is_none()
-        {
+        if self.destination == crate::destination::Destination::Phone && answers {
             return super::pairing::phone_place(self, cx, palette);
         }
         let Some(workspace) = self.state.selected_workspace() else {
-            return match super::connection_hint(&self.state.connection) {
-                Some(hint) => {
-                    let stage = empty_state(palette, None, hint, None);
-                    // Without an engine the report still has the logs, and this is when it is needed.
-                    if self.state.engine_down() {
-                        stage
-                            .child(self.diagnostics_action(palette, "stage", cx))
-                            .into_any_element()
-                    } else {
-                        stage.into_any_element()
-                    }
-                }
-                None => self.welcome(palette, cx),
-            };
+            return self.nothing_open(palette, cx);
         };
         let workspace_id = workspace.workspace_id.clone();
         let place = self.destination;
@@ -150,6 +136,9 @@ impl Workbench {
             );
         }
         let Some(tree) = on_stage.panes else {
+            if !answers {
+                return self.nothing_open(palette, cx);
+            }
             if place == crate::destination::Destination::Editor {
                 return self.editor_empty(cx, palette, &workspace_id);
             }
