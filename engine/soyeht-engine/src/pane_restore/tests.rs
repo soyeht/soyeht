@@ -74,13 +74,11 @@ fn output(core: &Core, pane: &str) -> Vec<u8> {
     bytes.collect::<Vec<_>>().concat()
 }
 
-fn names(folder: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(folder)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    names
+/// The files in the folder of `pane` beside its history file.
+fn set_aside(root: &Path, pane: &str) -> Vec<PathBuf> {
+    let entries = fs::read_dir(folder(root, pane)).unwrap();
+    let paths = entries.map(|entry| entry.unwrap().path());
+    paths.filter(|path| !path.ends_with(FILE)).collect()
 }
 
 #[test]
@@ -92,7 +90,7 @@ fn a_pane_with_damaged_history_costs_the_other_panes_nothing() {
     assert!(core.panes["one-pane"].screen.records());
     assert_eq!(output(&core, "two-pane"), b"firstsecond");
     assert_eq!(output(&core, "agent"), b"firstsecond");
-    assert_eq!(names(&folder(&root, "two-pane")), [FILE]);
+    assert!(set_aside(&root, "two-pane").is_empty());
     remove_after(core, root);
 }
 
@@ -130,8 +128,8 @@ fn the_damaged_files_of_a_pane_go_when_it_closes() {
     let mut core = Core::open(&root).unwrap();
     core.background = crate::offload::Background::inline();
     for pane in panes {
-        let kept = names(&folder(&root, pane));
-        assert_eq!(kept, [FILE.to_owned(), format!("{FILE}.damaged-1")]);
+        let kept = folder(&root, pane).join(format!("{FILE}.damaged-1"));
+        assert_eq!(set_aside(&root, pane), [kept]);
     }
     let close = |id: &str| {
         json!({"jsonrpc":"2.0","id":1,"method":"pane.close",
@@ -141,7 +139,8 @@ fn the_damaged_files_of_a_pane_go_when_it_closes() {
     for pane in panes {
         core.dispatch_inline(&person, close(pane)).unwrap();
         core.apply_background();
-        assert_eq!(names(&folder(&root, pane)), [FILE], "{pane}");
+        assert!(set_aside(&root, pane).is_empty(), "{pane}");
+        assert!(folder(&root, pane).join(FILE).exists(), "{pane}");
     }
     remove_after(core, root);
 }
