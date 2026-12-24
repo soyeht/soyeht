@@ -2,6 +2,7 @@
 //! workspace's skill folders, change announcements, and the folders an agent
 //! session receives. The folder format and layout belong to `soyeht-skills`.
 
+mod deletion;
 mod delivery;
 mod watch;
 
@@ -10,14 +11,13 @@ pub use watch::Watches;
 
 use crate::{
     core::Core,
+    dispatch::Outcome,
     errors::{self, Result},
-    model,
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{
-    Skill, SkillScope, SkillsChangedEvent, SkillsCreateParams, SkillsDeleteParams,
-    SkillsDeleteResult, SkillsListResult, SkillsReadParams, SkillsReadResult, SkillsUpdateParams,
-    event, method,
+    Skill, SkillScope, SkillsChangedEvent, SkillsCreateParams, SkillsListResult, SkillsReadParams,
+    SkillsReadResult, SkillsUpdateParams, event, method,
 };
 use soyeht_skills::{Entry, Store, home};
 use std::path::Path;
@@ -96,7 +96,7 @@ impl Core {
     }
 
     pub(crate) fn workspace_skills(&self, workspace_id: &str) -> Result<Scoped> {
-        let workspace = model::workspace(&self.store, workspace_id)?;
+        let workspace = crate::model::workspace(&self.store, workspace_id)?;
         Ok(Scoped {
             store: Store::new(home::workspace_store(Path::new(&workspace.path))),
             scope: SkillScope::Workspace,
@@ -116,27 +116,30 @@ impl Core {
         connection: &str,
         method: &str,
         params: &Value,
-    ) -> Result<Value> {
+    ) -> Result<Outcome> {
         if method != method::SKILLS_LIST
             && method != method::SKILLS_READ
             && let Some(result) = self.repeated_mutation(connection, method, params)?
         {
-            return Ok(result);
+            return Ok(Outcome::Reply(result));
         }
         let result = match method {
-            method::SKILLS_LIST => return self.list_skills(connection, params),
+            method::SKILLS_LIST => {
+                return self.list_skills(connection, params).map(Outcome::Reply);
+            }
             method::SKILLS_READ => {
                 let request: SkillsReadParams = parse(params)?;
                 let scoped = self.skills_in(request.workspace_id.as_deref())?;
                 let (entry, content) = scoped.store.read(&request.name).map_err(skill_error)?;
-                return Ok(json!(SkillsReadResult {
+                return Ok(Outcome::Reply(json!(SkillsReadResult {
                     skill: scoped.wire(entry),
                     content,
-                }));
+                })));
             }
             method::SKILLS_CREATE => {
                 let request: SkillsCreateParams = parse(params)?;
                 let scoped = self.skills_in(request.workspace_id.as_deref())?;
+                deletion::refuse_while_deleting(self, &scoped, &request.name)?;
                 let instructions = request.instructions.unwrap_or_default();
                 let entry = scoped
                     .store
@@ -147,6 +150,7 @@ impl Core {
             method::SKILLS_UPDATE => {
                 let request: SkillsUpdateParams = parse(params)?;
                 let scoped = self.skills_in(request.workspace_id.as_deref())?;
+                deletion::refuse_while_deleting(self, &scoped, &request.name)?;
                 let entry = scoped
                     .store
                     .write(&request.name, &request.content, &request.base_revision)
@@ -154,16 +158,22 @@ impl Core {
                 json!({"skill":scoped.wire(entry)})
             }
             method::SKILLS_DELETE => {
-                let request: SkillsDeleteParams = parse(params)?;
-                let scoped = self.skills_in(request.workspace_id.as_deref())?;
-                scoped.store.delete(&request.name).map_err(skill_error)?;
-                json!(SkillsDeleteResult {
-                    name: request.name,
-                    removed: true,
-                })
+                return deletion::delete(self, connection, params, parse(params)?);
             }
             _ => return Err(errors::invalid("Unknown skills method")),
         };
+        self.record_skill_change(connection, method, params, result)
+            .map(Outcome::Reply)
+    }
+
+    /// Stores the answer of a request that changed a skill folder, and has the folder read again.
+    fn record_skill_change(
+        &mut self,
+        connection: &str,
+        method: &str,
+        params: &Value,
+        result: Value,
+    ) -> Result<Value> {
         let now = self.now_ms();
         self.skill_watches
             .touch(params["workspaceId"].as_str(), now);
