@@ -572,6 +572,7 @@ fn execute(rpc: &Rpc, command: &Command) -> Result<Option<Event>> {
         Command::KeepAwake(command) => return keep_awake::run(rpc, command),
         Command::LoadQueue { pane_id } => return paging::queue(rpc, pane_id).map(Some),
         Command::LoadTasks { workspace_id } => return paging::tasks(rpc, workspace_id).map(Some),
+        Command::LoadHarnesses { rescan } => return paging::harnesses(rpc, *rescan).map(Some),
         // A harness whose models cannot be read is told apart from a failed request: the
         // popover says so beside that harness and offers to try again.
         Command::LoadCatalogue { harness } => {
