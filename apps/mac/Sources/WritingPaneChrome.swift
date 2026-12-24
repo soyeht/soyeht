@@ -20,8 +20,13 @@ import SwiftUI
     return client.editorFiles[fileId]
   }
 
-  /// Which lines of the document the pane has, when it does not have all of them.
-  var part: String? { WritingDisplayText.part(file?.viewport) }
+  /// The line under the page (`WritingDisplayText.footnote`).
+  var footnote: String? { WritingDisplayText.footnote(file?.viewport, of: writing) }
+
+  /// What the pane says in place of a document that no structure will come for.
+  var pastLimits: String? {
+    writing.flatMap { $0.isPastLimits ? WritingDisplayText.pastLimits($0.document.kind) : nil }
+  }
 
   var loadKey: String { writing?.loadIdentity ?? "missing" }
 
@@ -132,8 +137,8 @@ struct WritingPaneChrome<Ready, Header: View, Surface: View>: View {
   let chrome: WritingChromeModel
   /// Whether the planned page is clipped to the card's corners as well as the scroll view.
   var clipsPage = false
-  /// The line that says which part of the document is shown, under the page.
-  var part: String?
+  /// The line under the page.
+  var footnote: String?
   /// What the placeholder says when no plan will come.
   var pastLimits: String?
   let resolve: (CGSize) -> WritingResolvedPane<Ready>?
@@ -144,7 +149,8 @@ struct WritingPaneChrome<Ready, Header: View, Surface: View>: View {
   var body: some View {
     GeometryReader { proxy in
       let size = CGSize(
-        width: proxy.size.width, height: max(0, proxy.size.height - (part == nil ? 0 : partHeight)))
+        width: proxy.size.width,
+        height: max(0, proxy.size.height - (footnote == nil ? 0 : footnoteHeight)))
       if let resolved = resolve(size) {
         VStack(spacing: 0) {
           ScrollView(
@@ -157,7 +163,9 @@ struct WritingPaneChrome<Ready, Header: View, Surface: View>: View {
           .scrollBounceBehavior(.basedOnSize)
           .scrollDisabled(resolved.plan.overflowAxes.isEmpty)
           .frame(width: size.width, height: size.height)
-          if let part { note(part).frame(width: size.width, height: partHeight) }
+          if let footnote {
+            note(footnote).frame(width: size.width, height: footnoteHeight)
+          }
         }
         .background(MacTheme.face)
         .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.card))
@@ -176,7 +184,7 @@ struct WritingPaneChrome<Ready, Header: View, Surface: View>: View {
     }
   }
 
-  private var partHeight: CGFloat { WritingChromeMetrics.standard.headerHeight }
+  private var footnoteHeight: CGFloat { WritingChromeMetrics.standard.headerHeight }
 
   private func note(_ words: String) -> some View {
     Text(words)

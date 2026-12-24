@@ -23,7 +23,7 @@ struct WritingTextPane: View {
 
   var body: some View {
     WritingPaneChrome(
-      chrome: chrome, part: context.part,
+      chrome: chrome, footnote: context.footnote,
       resolve: { size -> WritingResolvedPane<WritingDocument>? in
         guard let document = context.writing?.document,
           let plan = layoutPlan(size: size, document: document)
