@@ -33,6 +33,7 @@ pub(super) fn question(
             message: plan.detail().to_owned(),
             confirm_title: "Keep this one".to_owned(),
         },
+        None,
         palette,
         cx,
         move |this, keep, cx| this.answer_keep_race(&owner, keep, cx),

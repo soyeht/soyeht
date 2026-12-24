@@ -23,6 +23,11 @@ impl EditorFile {
         "This text has line breaks the desktop client cannot edit yet.";
     /// Why an edit the engine would refuse for its size is refused here.
     pub const TOO_LARGE: &'static str = "That change is too large to make at once.";
+    /// Why an edit made while a choice between two texts is on its way is refused.
+    pub const CHOOSING: &'static str = "Your choice is on its way. Type again when it has arrived.";
+    /// Why an edit made on a page from before a lost connection is refused.
+    pub const REREADING: &'static str =
+        "This text is being read again. Type again when it has arrived.";
 
     /// Why this file's text cannot be edited as a string, when it cannot: the page is not the
     /// whole document, or a line holds a lone `\r`, which the field would read as a line break
@@ -65,6 +70,14 @@ impl EditorFile {
         let Some(change) = document::change_between(&before, after, 0) else {
             return Ok(Vec::new());
         };
+        // The text the field holds may be about to be replaced, or is not the file's.
+        if self.text_may_be_replaced() {
+            return Err(if self.page_behind {
+                Self::REREADING
+            } else {
+                Self::CHOOSING
+            });
+        }
         // A document that breaks its lines with `\r\n` takes the new lines the same way.
         let ending = page.ending(change.range.start.line);
         let text = if ending == CRLF {
@@ -97,6 +110,10 @@ impl EditorFile {
 
     /// Formats the part of the text the engine is told of, once the edits before it have arrived.
     pub fn format(&mut self, range: TextRange, kind: WritingFormatKind) -> Vec<Effect> {
+        // Nothing is formatted while the choice may replace the text the range is of.
+        if self.text_may_be_replaced() {
+            return Vec::new();
+        }
         if self.has_unsent() {
             self.defer(Deferred::Format { range, kind });
             return Vec::new();

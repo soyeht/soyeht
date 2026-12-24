@@ -25,17 +25,17 @@ mod workspace_close;
 
 pub use commands::{EditorCommand, EditorEvent, Failure};
 use file::Action;
-pub use file::EditorFile;
+pub use file::{ConflictView, EditorFile, Shown};
 pub use load::PaneLoad;
 pub use trees::ProjectTrees;
 pub use viewport::PAGE_LINES;
 
-use crate::Effect;
+use crate::{Effect, snapshot::offers};
 use selection::{Motion, Selection};
 use serde_json::Value;
 use soyeht_protocol::{
-    EditorTab, EventName, FileChangedOnDiskEvent, FileConflictEvent, FileDocument,
-    FileSaveFailedEvent, FileSavedEvent, Pane, PaneMode, ProjectEntryRenamedEvent,
+    EditorTab, EngineCapability, EventName, FileChangedOnDiskEvent, FileConflictEvent,
+    FileDocument, FileSaveFailedEvent, FileSavedEvent, Pane, PaneMode, ProjectEntryRenamedEvent,
     ProjectTreeChangedEvent, TextPosition, limits::EDITOR_EDIT_BYTES,
 };
 use std::collections::{HashMap, HashSet};
@@ -69,6 +69,8 @@ pub struct Editors {
     /// The workspaces the person closed while a document of theirs still had edits on their
     /// way: each closes once those edits have reached the engine (`workspace_close`).
     closing: HashSet<String>,
+    /// The engine takes the person's choice in a conflict (`conflict-choice`).
+    choice_offered: bool,
     pub trees: ProjectTrees,
 }
 
@@ -93,13 +95,27 @@ impl Editors {
         self.files.get(file_id)
     }
 
+    /// Takes the capabilities of the engine's snapshot: without `conflict-choice` it ignores a
+    /// choice, so none is offered.
+    pub fn note_capabilities(&mut self, capabilities: &[Value]) {
+        self.choice_offered = offers(capabilities, EngineCapability::ConflictChoice);
+        for file in self.files.values_mut() {
+            file.offer_choice(self.choice_offered);
+        }
+    }
+
+    /// Whether the text on screen of any file may be about to be replaced.
+    pub fn is_choosing(&self) -> bool {
+        self.files.values().any(EditorFile::text_may_be_replaced)
+    }
+
     /// A file the engine told of with its pane (a writing document made by another client):
     /// its first page is read.
     pub fn adopt_file(&mut self, doc: FileDocument) -> Vec<Effect> {
         if self.files.contains_key(&doc.file_id) {
             return Vec::new();
         }
-        let mut file = EditorFile::new(doc);
+        let mut file = EditorFile::new(doc, self.choice_offered);
         let effects = file.show(0, 0);
         self.files.insert(file.doc.file_id.clone(), file);
         effects
@@ -309,7 +325,7 @@ impl Editors {
                     file
                 }
                 None => {
-                    let mut file = EditorFile::new(doc);
+                    let mut file = EditorFile::new(doc, self.choice_offered);
                     effects.extend(file.show(0, 0));
                     file
                 }
@@ -370,11 +386,11 @@ impl Editors {
                     return Vec::new();
                 }
                 self.failures.remove(&opened.file.pane_id);
-                let jump = self.jumps_to(&opened.file);
+                let (jump, offered) = (self.jumps_to(&opened.file), self.choice_offered);
                 let file = self
                     .files
                     .entry(opened.file.file_id.clone())
-                    .or_insert_with(|| EditorFile::new(opened.file.clone()));
+                    .or_insert_with(|| EditorFile::new(opened.file.clone(), offered));
                 let mut effects = file.opened(&opened.file, &opened.viewport);
                 if let Some(at) = jump {
                     effects.extend(file.place(Selection::caret(at)));
@@ -386,9 +402,10 @@ impl Editors {
                     return Vec::new();
                 }
                 self.failures.remove(&read.file.pane_id);
+                let offered = self.choice_offered;
                 self.files
                     .entry(read.file.file_id.clone())
-                    .or_insert_with(|| EditorFile::new(read.file.clone()))
+                    .or_insert_with(|| EditorFile::new(read.file.clone(), offered))
                     .install(&read, PAGE_LINES)
             }
             EditorEvent::Written { file_id, result } => self
@@ -400,6 +417,15 @@ impl Editors {
                 .files
                 .get_mut(&file_id)
                 .map(|file| file.replayed(*result))
+                .unwrap_or_default(),
+            EditorEvent::Kept {
+                file_id,
+                keep,
+                file,
+            } => self
+                .files
+                .get_mut(&file_id)
+                .map(|held| held.kept(&keep, *file))
                 .unwrap_or_default(),
             EditorEvent::Tabs(listed) => self.set_tabs(listed.workspace_id, listed.tabs, panes),
             EditorEvent::Listed(listing) => self.trees.listed(&listing),
@@ -446,6 +472,11 @@ impl Editors {
                 .files
                 .get_mut(&file_id)
                 .map(EditorFile::edit_failed)
+                .unwrap_or_default(),
+            Failure::Choice { file_id, stale } => self
+                .files
+                .get_mut(&file_id)
+                .map(|file| file.choice_failed(stale))
                 .unwrap_or_default(),
             Failure::Read {
                 file_id, attempt, ..
@@ -520,8 +551,15 @@ impl Editors {
                 let event: FileChangedOnDiskEvent = serde_json::from_value(params)?;
                 match self.files.get_mut(&event.file_id) {
                     Some(file) => {
+                        // With no line changed on the same version of the disk, a conflict
+                        // ended with the draft kept: the marks on screen are still true.
+                        if event.disk_revision != file.doc.disk_revision
+                            || !event.changed_lines.is_empty()
+                        {
+                            file.changed_lines = event.changed_lines;
+                        }
                         file.doc.disk_revision = event.disk_revision;
-                        file.changed_lines = event.changed_lines;
+                        file.conflict_ended();
                         file.reload()
                     }
                     None => Vec::new(),
@@ -568,7 +606,7 @@ impl Editors {
                 let event: ProjectEntryRenamedEvent = serde_json::from_value(params)?;
                 for doc in event.files {
                     if let Some(file) = self.files.get_mut(&doc.file_id) {
-                        file.doc = doc;
+                        file.adopt_doc(doc);
                     }
                 }
                 Vec::new()
@@ -684,6 +722,8 @@ impl Editors {
     }
 }
 
+#[cfg(test)]
+mod conflict_tests;
 #[cfg(test)]
 mod jump_tests;
 #[cfg(test)]

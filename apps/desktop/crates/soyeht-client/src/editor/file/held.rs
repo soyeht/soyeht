@@ -64,6 +64,17 @@ impl Action {
         }
     }
 
+    fn changes_text(&self) -> bool {
+        matches!(
+            self,
+            Self::Insert(_)
+                | Self::Paste(_)
+                | Self::Delete { .. }
+                | Self::DeleteWord { .. }
+                | Self::Replay { .. }
+        )
+    }
+
     /// Whether `next`, coming straight after `self`, makes it needless: a run of drags to one
     /// side or another, of clicks, or of jumps to the same end of the file leaves the last one
     /// where the whole run would. Motions that depend on where the caret is (`Down`, `WordLeft`)
@@ -88,9 +99,17 @@ impl Action {
 }
 
 impl EditorFile {
-    /// Does `action`, or keeps it until the caret that is on its way has landed.
+    /// Does `action`, or keeps it until the caret that is on its way has landed, or until the
+    /// choice of a conflict that is on its way is answered: the text it would edit may be
+    /// replaced by it.
     pub fn act(&mut self, action: Action) -> Vec<Effect> {
-        if self.is_landing() || !self.held.is_empty() {
+        if self.awaits_disk_text() {
+            if action.changes_text() {
+                self.dropped_keys = self.dropped_keys.saturating_add(1);
+            }
+            return Vec::new();
+        }
+        if self.is_landing() || self.choice.sending || !self.held.is_empty() {
             self.hold(action);
             return Vec::new();
         }
@@ -147,7 +166,7 @@ impl EditorFile {
     pub(super) fn release(&mut self) -> Vec<Effect> {
         let mut effects = Vec::new();
         let mut released = false;
-        while !self.is_landing() {
+        while !self.is_landing() && !self.choice.sending {
             let Some(action) = self.held.pop_front() else {
                 break;
             };

@@ -5,7 +5,7 @@
 use super::{Effect, State};
 use crate::{
     Command,
-    editor::{EditorCommand, EditorEvent, Editors},
+    editor::{EditorCommand, EditorEvent, EditorFile, Editors},
 };
 use soyeht_protocol::{EventName, PaneMode, TextPosition};
 
@@ -19,6 +19,12 @@ impl State {
         }
         effects.extend(self.editors.apply(event, &self.panes));
         effects.extend(self.editors.settled_workspace_closes());
+        // What was said of typing during a wait is not left once the text is there.
+        let waited = [EditorFile::CHOOSING, EditorFile::REREADING];
+        if self.problem().is_some_and(|said| waited.contains(&said)) && !self.editors.is_choosing()
+        {
+            self.dismiss_problem();
+        }
         effects
     }
 

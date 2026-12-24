@@ -5,6 +5,7 @@
 //! the queue is not empty: a page read then would not have the keystrokes yet. What was asked in
 //! the meantime waits and is done when the queue is empty.
 
+mod conflict;
 mod held;
 mod retype;
 
@@ -22,11 +23,13 @@ use crate::{
     markdown::{Preview, Refusal},
 };
 use soyeht_protocol::{
-    EditorLanguage, FileAuthor, FileDocument, FileFindQuery, FileFindResult, FileReadResult,
-    FileUndoResult, FileWriteResult, TextEdit, TextPosition, TextRange, WritingFormatKind,
+    EditorLanguage, FileAuthor, FileConflictChoice, FileDocument, FileFindQuery, FileFindResult,
+    FileReadResult, FileUndoResult, FileWriteResult, TextEdit, TextPosition, TextRange,
+    WritingFormatKind,
 };
 use std::collections::VecDeque;
 
+pub use conflict::{ConflictView, Shown};
 pub use held::Action;
 
 /// What waits for the edits on their way to the engine.
@@ -38,6 +41,11 @@ enum Deferred {
         redo: bool,
     },
     Close,
+    /// The person's choice between the two texts of a conflict (`file/conflict.rs`).
+    Keep {
+        keep: FileConflictChoice,
+        disk_revision: String,
+    },
     /// A format of the selected text of a writing pane (`writing::Command::Format`).
     Format {
         range: TextRange,
@@ -67,6 +75,12 @@ pub struct EditorFile {
     pub saved_by: Option<FileAuthor>,
     /// Why the engine could not save the file, when it could not.
     pub save_status: SaveStatus,
+    /// Where the person is in the choice of a conflict (`file/conflict.rs`).
+    choice: conflict::Choice,
+    /// The engine of the file takes such a choice.
+    choice_offered: bool,
+    /// The page on screen is from before a lost connection, and the file moved on since.
+    page_behind: bool,
     pub search: Search,
     queue: VecDeque<Vec<TextEdit>>,
     in_flight: bool,
@@ -101,7 +115,7 @@ fn added_lines(text: &str, removed: u32) -> i64 {
 }
 
 impl EditorFile {
-    pub fn new(doc: FileDocument) -> Self {
+    pub fn new(doc: FileDocument, choice_offered: bool) -> Self {
         Self {
             lines: doc.line_count,
             doc,
@@ -110,6 +124,9 @@ impl EditorFile {
             changed_lines: Vec::new(),
             saved_by: None,
             save_status: SaveStatus::default(),
+            choice: conflict::Choice::default(),
+            choice_offered,
+            page_behind: false,
             search: Search::default(),
             queue: VecDeque::new(),
             in_flight: false,
@@ -136,8 +153,21 @@ impl EditorFile {
         // What waited for edits that are lost is not done: closing the pane the person is
         // editing, by a write that comes later, least of all.
         self.deferred.clear();
+        self.abandon_choice();
+        self.drop_left_over_page();
         self.lines = doc.line_count;
+        // A new connection takes the engine's word outright: it may count from lower than
+        // before, as after its database was restored.
+        let was_conflicted = self.doc.conflicted;
         self.doc = doc;
+        if !self.doc.conflicted {
+            self.say_nothing();
+        }
+        let behind = |page: &Page| page.revision != self.doc.revision;
+        if self.page.as_ref().is_some_and(behind) {
+            self.page_fell_behind(was_conflicted);
+            return self.reread();
+        }
         self.reload()
     }
 
@@ -252,11 +282,18 @@ impl EditorFile {
         if self.reading == Some(result.from_line) {
             self.reading = None;
         }
-        // A page read before the latest edit describes an older file.
-        if self.has_unsent() || !at_least(&result.file.revision, &self.doc.revision) {
+        // A page read before the latest edit, or before the last conflict told of, describes an
+        // older file.
+        if self.has_unsent()
+            || !at_least(&result.file.revision, &self.doc.revision)
+            || !at_least(&result.file.disk_revision, &self.doc.disk_revision)
+        {
             return self.reload();
         }
-        self.doc = result.file.clone();
+        self.adopt_doc(result.file.clone());
+        self.choice.replacing = false;
+        self.page_behind = false;
+        self.tell_refusal();
         self.save_status.read(result);
         self.lines = self.doc.line_count;
         let mut page = Page::from_read(result);
@@ -303,7 +340,7 @@ impl EditorFile {
 
     /// Opens the file from the answer to `file.open`, with the caret where it was.
     pub fn opened(&mut self, doc: &FileDocument, viewport: &FileReadResult) -> Vec<Effect> {
-        self.doc = doc.clone();
+        self.adopt_doc(doc.clone());
         // The engine's first page of a file is a short one by choice.
         self.install(
             viewport,
@@ -428,7 +465,7 @@ impl EditorFile {
     /// The engine took a write.
     pub fn written(&mut self, result: FileWriteResult) -> Vec<Effect> {
         self.in_flight = false;
-        self.doc = result.file;
+        self.adopt_doc(result.file);
         self.changed_lines = result.changed_lines;
         if let Some(page) = self.page.as_mut() {
             page.revision.clone_from(&self.doc.revision);
@@ -451,9 +488,21 @@ impl EditorFile {
         self.pending = None;
         self.replaying = false;
         self.abandon();
+        // A choice that waited for the discarded edits is not made.
+        if self
+            .deferred
+            .iter()
+            .any(|step| matches!(step, Deferred::Keep { .. }))
+        {
+            self.abandon_choice();
+        }
         // A format carries the range of text the discarded edits had changed: it is not made.
-        self.deferred
-            .retain(|step| !matches!(step, Deferred::Reload | Deferred::Format { .. }));
+        self.deferred.retain(|step| {
+            !matches!(
+                step,
+                Deferred::Reload | Deferred::Keep { .. } | Deferred::Format { .. }
+            )
+        });
         let mut effects = self.settled();
         effects.extend(self.reload());
         effects
@@ -467,6 +516,13 @@ impl EditorFile {
         let ours = self.reading == Some(failed);
         if ours {
             self.reading = None;
+        }
+        // The page that was to replace one whose text is not the file's did not come: that one
+        // is taken down and the head of the file is read, which every text has. What waits for
+        // the caret stays.
+        if ours && self.drop_left_over_page() {
+            self.pending = Some((0, self.selection.clone()));
+            return self.read(0);
         }
         // The caret never lands when the page it waits for fails, or when no read is left that
         // could bring it: what waited for it has no place to go.
@@ -497,6 +553,16 @@ impl EditorFile {
 
     /// What was asked while edits were on their way is done now.
     fn settled(&mut self) -> Vec<Effect> {
+        let keeps = |step: &Deferred| matches!(step, Deferred::Keep { .. });
+        // A conflict that ended while the edits were on their way leaves nothing to choose. What
+        // was typed meanwhile is done now, before anything else that waits.
+        if !self.doc.conflicted && self.deferred.iter().any(keeps) {
+            self.deferred.retain(|step| !keeps(step));
+            self.abandon_choice();
+            if !self.held.is_empty() && !self.is_landing() {
+                return self.release();
+            }
+        }
         let mut effects = Vec::new();
         for step in std::mem::take(&mut self.deferred) {
             effects.extend(match step {
@@ -504,6 +570,19 @@ impl EditorFile {
                 Deferred::Save => self.save(),
                 Deferred::Replay { redo } => self.replay(redo),
                 Deferred::Close => vec![self.close_effect()],
+                // The draft on screen holds the edits that have just arrived: its revision
+                // is the one they made.
+                Deferred::Keep {
+                    keep,
+                    disk_revision,
+                } => {
+                    let revision = self.doc.revision.clone();
+                    let shown = Shown {
+                        disk_revision,
+                        revision,
+                    };
+                    self.send_choice(keep, shown)
+                }
                 Deferred::Format { range, kind } => self.format(range, kind),
             });
         }
@@ -566,20 +645,35 @@ impl EditorFile {
     /// goes where the edit was.
     pub fn replayed(&mut self, result: FileUndoResult) -> Vec<Effect> {
         self.replaying = false;
-        self.doc = result.file;
+        self.adopt_doc(result.file);
         self.changed_lines = result.changed_lines;
         if !result.applied {
             return self.release();
         }
         // What is done next is done on the page that shows the result, not on this one.
-        let start = match result.cursor {
-            Some(cursor) => self.wait_for(Selection::caret(cursor)),
-            None => {
-                let start = self.start();
-                self.pending = Some((start, self.selection.clone()));
-                start
+        match result.cursor {
+            Some(cursor) => {
+                let start = self.wait_for(Selection::caret(cursor));
+                self.reading = None;
+                self.read(start)
             }
-        };
+            None => self.reread(),
+        }
+    }
+
+    /// Reads the page again because the text behind it is another: what the person does next
+    /// waits for it, and the caret stays where it is.
+    fn reread(&mut self) -> Vec<Effect> {
+        // A text that became shorter than where the page was is read from its head: the engine
+        // refuses a page that starts past the end. The caret stays within the text.
+        let last = self.doc.line_count.saturating_sub(1);
+        let start = Some(self.start())
+            .filter(|start| *start <= last)
+            .unwrap_or(0);
+        let within = |at: &TextPosition| position(at.line.min(last), at.column);
+        let target =
+            Selection::selecting(within(&self.selection.anchor), within(&self.selection.head));
+        self.pending = Some((start, target));
         self.reading = None;
         self.read(start)
     }
@@ -591,7 +685,7 @@ impl EditorFile {
             if !self.has_unsent() {
                 self.lines = doc.line_count;
             }
-            self.doc = doc;
+            self.adopt_doc(doc);
         }
         self.reload()
     }

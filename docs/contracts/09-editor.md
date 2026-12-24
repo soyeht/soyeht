@@ -91,10 +91,13 @@ watches the disk, keeps history); the app renders and edits.
     the file again and finds it without a conflict. So a client
     that lost the answer sends the choice again without an idempotency key (the
     method is no `mutation` in the contract: that flag asks for a key), and on
-    `stale_version` reads the file again and says `editorConflictChanged`. An
+    `stale_version` reads the file again and, when the conflict is still open,
+    says `editorConflictChanged`. An
     engine that takes `keep` lists `conflict-choice` in its `capabilities`. For
     one that does not, by its latest greeting, a client sends no `keep` and
-    shows `editorConflictNotTaken` in place of the choices (ADR 0047).
+    shows `editorConflictNotTaken` in place of the choices (ADR 0047). Until the person
+    chooses, the pane says that the draft is not saved. The editor offers the
+    choice where the two versions are compared; a writing pane, in its banner.
 16. Local history for every file, even without git: every write becomes a
     version in the engine, with who wrote it (you or which agent); "restore
     this version".

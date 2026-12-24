@@ -9,7 +9,7 @@ use soyeht_protocol::limits::EDITOR_VIEWPORT_LINES;
 fn file(language: &str, text: &str, from: u32, lines: u32) -> EditorFile {
     let mut document = doc("f1", "e1", 1, lines, false);
     document["language"] = json!(language);
-    let mut file = EditorFile::new(serde_json::from_value(document).unwrap());
+    let mut file = EditorFile::new(serde_json::from_value(document).unwrap(), false);
     file.page = Some(Page::of_text(from, text));
     file
 }

@@ -4,8 +4,9 @@ use super::{Paste, Workbench};
 use crate::{
     composer_field::{chord_with_text, edit_of},
     destination::Destination,
+    views::focus_conflict_choices,
 };
-use gpui::{App, Context, KeyDownEvent, ScrollWheelEvent, Window};
+use gpui::{App, Context, Focusable, KeyDownEvent, ScrollWheelEvent, Window};
 use soyeht_client::{
     editor::keys::types_text,
     keys::{self, Modifiers},
@@ -93,6 +94,11 @@ impl Workbench {
                 crate::pairing_ui::close(self, cx);
                 cx.stop_propagation();
             }
+            return;
+        }
+        // F6 goes from a text in conflict to its choices.
+        if focus_conflict_choices(self, event, window, cx) {
+            cx.stop_propagation();
             return;
         }
         // Escape leaves the zoom, unless the keyboard needs it (a terminal gets every Escape).
@@ -199,6 +205,20 @@ impl Workbench {
             }
             _ => None,
         }
+    }
+
+    /// The pane whose text has the keyboard: the editor in front, or the document whose field
+    /// holds it.
+    pub(crate) fn text_with_keyboard(&self, window: &Window, cx: &App) -> Option<String> {
+        if let Some(KeyTarget::Editor(pane_id)) = self.keys_target(window, cx) {
+            return Some(pane_id);
+        }
+        let pane_id = &self.state.focused_pane()?.pane_id;
+        let field = self.panes.get(pane_id)?.writing.field.as_ref()?;
+        field
+            .focus_handle(cx)
+            .is_focused(window)
+            .then(|| pane_id.clone())
     }
 
     /// Typing returns the view to the live bottom, as in every terminal.
