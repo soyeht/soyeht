@@ -189,6 +189,8 @@ impl WebSurface {
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         if self.edit(keystroke, cx) {
+            // A paste or a cut changes the page as a typed key does.
+            self.page.control().note_person();
             cx.stop_propagation();
             return;
         }
@@ -477,6 +479,10 @@ impl EntityInputHandler for WebSurface {
         _on: &mut Window,
         _context: &mut Context<Self>,
     ) {
+        // Text an input method or the emoji picker commits is the person's, as a key is.
+        if !text.is_empty() {
+            self.page.control().note_person();
+        }
         self.page.view().insert_text(text);
     }
 
