@@ -24,10 +24,22 @@ struct WritingTextViewport: WritingScrollViewport {
     private let pager = EditorPager()
     private var pageView: WritingPageView?
     var text = WritingViewportText()
-    private var renderedFont: WritingFont?
-    private var renderedTheme: TerminalColorTheme?
+    private var drawnLook: Look?
     private var rendering = false
     private weak var scrollView: NSScrollView?
+
+    /// What every line on the page has its looks from.
+    private struct Look: Equatable {
+      let font: WritingFont
+      let theme: TerminalColorTheme
+      let focus: Bool
+    }
+
+    private var look: Look {
+      Look(
+        font: parent.document.font, theme: SoyehtThemeStore.shared.activeTheme,
+        focus: parent.document.focusMode)
+    }
 
     init(_ parent: WritingTextViewport) { self.parent = parent }
 
@@ -54,15 +66,11 @@ struct WritingTextViewport: WritingScrollViewport {
     func redraw() {
       guard let (page, taken, landing) = takePage() else { return }
       pager.follow(page.file.fileId, in: parent.client)
-      if taken != nil || renderedFont != parent.document.font
-        || renderedTheme != SoyehtThemeStore.shared.activeTheme
-      {
-        renderedFont = parent.document.font
-        renderedTheme = SoyehtThemeStore.shared.activeTheme
+      if taken != nil || drawnLook?.font != look.font || drawnLook?.theme != look.theme {
         render(
           selection: taken ?? textView.selectedRange(), page: taken == nil ? nil : page,
           landing: landing, restyles: true)
-      } else if parent.activeLine != caretLine || parent.document.focusMode != focusApplied {
+      } else if parent.activeLine != caretLine || drawnLook != look {
         render(selection: text.clamped(textView.selectedRange()))
       }
       if let landing { textView.showLanding(landing) }
@@ -98,24 +106,20 @@ struct WritingTextViewport: WritingScrollViewport {
       parent.client.does(selector, of: textView, caret: caret, in: parent.view)
     }
 
-    private var focusApplied: Bool {
-      guard let storage = textView.textStorage, storage.length > 0 else { return false }
-      return storage.attribute(.writingFocus, at: 0, effectiveRange: nil) as? Bool ?? false
-    }
-
     private func render(
       selection: NSRange, page: FileReadResult? = nil, landing: NSRange? = nil,
       restyles: Bool = false
     ) {
       rendering = true
-      let projection = WritingMarkdownProjection.render(
-        source: text.source, firstLine: text.firstLine, activeLine: parent.activeLine)
-      let attributed = WritingTextStyle.attributed(
-        projection, font: parent.document.font, focus: parent.document.focusMode)
+      let look = self.look
       pageView?.replaceText(with: page, landing: landing, restyles: restyles && page == nil) {
-        pageView?.show(attributed)
+        pageView?.show(
+          text.source, firstLine: text.firstLine, activeLine: parent.activeLine,
+          anew: look != drawnLook
+        ) { WritingTextStyle.attributed($0, font: look.font, focus: look.focus) }
         textView.setSelectedRange(text.clamped(selection))
       }
+      drawnLook = look
       textView.needsDisplay = true
       rendering = false
       publishSelectionGeometry(deferred: true)
@@ -187,7 +191,6 @@ struct WritingTextViewport: WritingScrollViewport {
       string: projection.text,
       attributes: [
         .font: base, .foregroundColor: NSColor(MacTheme.ink), .paragraphStyle: paragraph,
-        .writingFocus: focus,
       ])
     for line in projection.lines { style(line, in: result, font: font, focus: focus) }
     for span in projection.spans { style(span, in: result, base: base) }
@@ -302,8 +305,4 @@ struct WritingTextViewport: WritingScrollViewport {
     }
     return style
   }
-}
-
-extension NSAttributedString.Key {
-  fileprivate static let writingFocus = NSAttributedString.Key("soyeht.writing.focus")
 }
