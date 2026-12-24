@@ -304,6 +304,31 @@ fn every_editor_revision_is_synchronized_with_the_live_language_server() {
     );
 }
 
+/// The supervisor and the pipe to the server both take less than the text of these files at once.
+#[test]
+fn a_large_file_keeps_its_language_server_while_it_is_edited() {
+    let rig = Rig::new();
+    let repository = rig.path.join("language-large-repository");
+    fs::create_dir_all(&repository).unwrap();
+    let rest = "fn other() { bravo(); }\n".repeat(900 * 1024 / 24);
+    let text = format!("fn main() {{ alpha(); }}\n{rest}");
+    fs::write(repository.join("main.rs"), text).unwrap();
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Large", &repository, "large-workspace");
+    trust_folder(&rig, &workspace);
+    let opened = client.call(
+        "file.open",
+        json!({"workspaceId":workspace,"path":"main.rs","idempotencyKey":"large-open"}),
+    );
+    let file_id = opened["file"]["fileId"].as_str().unwrap().to_owned();
+    wait_lsp_ready(&mut client, &workspace, 1);
+    wait_for_lsp_revision(&rig, "1");
+    edit_first_line(&mut client, &file_id, (12, 17), "bravo", "large-write");
+    wait_for_lsp_revision(&rig, "2");
+    // The same process answered all along.
+    wait_lsp_ready(&mut client, &workspace, 1);
+}
+
 pub(super) fn wait_for_lsp_revision(rig: &Rig, revision: &str) {
     let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
     loop {
