@@ -505,13 +505,19 @@ extension EngineClient {
   /// Undoes or redoes in the file of a writing pane, as `replayEditorHistory` does, and tells the
   /// person when it cannot. The caret then lands where the change was (`WritingViewportText.take`).
   /// `nothingToReplay` runs when the engine's history has no such step. Nil when nothing was
-  /// asked: an Undo or a Redo is on its way, or there is no connection.
+  /// asked: an Undo or a Redo is on its way, the pane waits for a page, or there is no
+  /// connection.
   @discardableResult
   public func replayWritingHistory(
     _ fileId: String, _ direction: EditorHistoryDirection,
     nothingToReplay: (@MainActor () -> Void)? = nil
   ) -> Task<Void, Never>? {
     guard writingHistoryHolds[fileId] != .asked, editorFiles[fileId] != nil else { return nil }
+    // The text on screen is not the engine's: Undo is answered as a key is.
+    guard editorFiles[fileId]?.awaitedPage == nil else {
+      answerRefusedKey(fileId)
+      return nil
+    }
     // A request would wait for a connection, and change the text when nobody expects it.
     guard connected else {
       tell(ClientFailure.disconnected)
@@ -519,19 +525,21 @@ extension EngineClient {
     }
     let earlier = writingHistoryHolds[fileId]
     writingHistoryHolds[fileId] = .asked
+    // Counted at the key: the engine may refuse what was typed before the task runs.
+    let discards = editorFiles[fileId]?.textDiscards
     return Task {
-      if await replayHeldWritingHistory(fileId, direction, after: earlier) == false {
-        nothingToReplay?()
-      }
+      let applied = await replayHeldWritingHistory(
+        fileId, direction, after: earlier, discards: discards)
+      if applied == false { nothingToReplay?() }
     }
   }
 
   /// Whether the engine changed the text; nil when it was not asked or did not say. `earlier` is
   /// what an Undo before this one still waits for, which stays when this one changes nothing.
   private func replayHeldWritingHistory(
-    _ fileId: String, _ direction: EditorHistoryDirection, after earlier: WritingHistoryHold?
+    _ fileId: String, _ direction: EditorHistoryDirection, after earlier: WritingHistoryHold?,
+    discards: Int?
   ) async -> Bool? {
-    let discards = editorFiles[fileId]?.textDiscards
     sendAgainWhatWasUnanswered(fileId)
     await settleEditorWrites(fileId)
     // The engine refused what was typed while it was on its way, and the person was told. An

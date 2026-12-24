@@ -88,13 +88,15 @@
     await undo?.value
     #expect(pane.engine.text == "", "the three letters were in the file before the Undo")
     #expect(try !pane.takes("x"), "what the Undo left is not drawn")
+    await pane.engine.client.replayWritingHistory("file-1", .undo)?.value
+    #expect(try !pane.takes("x"), "an Undo with nothing left opens nothing")
 
     try pane.draw()
     #expect(pane.source == "")
     #expect(try pane.takes("x"))
     try await pane.settle()
     #expect(pane.engine.text == pane.source)
-    #expect(pane.engine.replays == [.fileUndo])
+    #expect(pane.engine.replays == [.fileUndo, .fileUndo])
   }
 
   /// The engine made the change and the page that shows it cannot be read: a key would go to a
@@ -120,9 +122,11 @@
       try await until { client.editorRefreshTasks["file-1"] == nil }
     }
     #expect(pane.engine.reads >= reads + 2, "each key asks for the page again")
-    // An Undo with nothing left to undo does not open the pane to keys.
+    // So is an Undo, which asks the engine nothing.
+    client.problem = nil
     try await pane.replay(.undo)
-    #expect(try !pane.takes("z"))
+    #expect(client.problem?.contains("no page") == true)
+    #expect(pane.engine.replays == [.fileUndo])
     try await until { client.editorRefreshTasks["file-1"] == nil }
     #expect(pane.source == "abc")
     #expect(pane.engine.text == "" && !client.hasUnacknowledgedEdits("file-1"))
@@ -180,16 +184,27 @@
   }
 
   /// The words before the refused one are still on screen: they are not what the person just
-  /// typed, and stay.
-  @MainActor @Test func anUndoAfterWhatTheEngineRefusedOnItsWayAsksNothing() async throws {
+  /// typed, and stay. The refusal may come before the key of the Undo runs or after it.
+  @MainActor @Test(arguments: [false, true])
+  func anUndoAfterWhatTheEngineRefusedAsksNothing(refusedFirst: Bool) async throws {
     let pane = try await paneRefusing(.disk_full)
+    var fails = true
+    pane.engine.beforeRead = { _ in
+      if fails { throw ClientFailure.remote(ErrorKind.internal_error.rawValue, "no page") }
+    }
+    if refusedFirst {
+      try await until { pane.engine.client.editorWriteTasks["file-1"] == nil }
+    }
 
     try await pane.replay(.undo)
-    try await pane.settle()
+    fails = false
 
     #expect(pane.engine.replays.isEmpty)
+    #expect(!pane.engine.text.isEmpty)
+    try await until { pane.engine.client.editorRefreshTasks["file-1"] == nil }
+    _ = try pane.takes("e")
+    try await pane.settle()
     #expect(pane.source == "abc")
-    #expect(pane.engine.client.problem == "no")
   }
 
   @MainActor @Test func redoWithNothingToRedoChangesNothingAndSaysSo() async throws {

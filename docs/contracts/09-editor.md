@@ -91,7 +91,7 @@ watches the disk, keeps history); the app renders and edits.
     presentation has no step of its own for a key or an element. What was typed and is still on
     its way is written first; when the engine refuses it, nothing is undone. Without a
     connection, or when the engine refuses, the text does not change and the person is told. The
-    caret goes where the change was made. No key is taken from the moment Undo or Redo is asked
+    caret goes where the change was made, and the pane keeps the lines above it. No key is taken from the moment Undo or Redo is asked
     until the pane shows what it left; when that page cannot be read, each key says so and asks
     for it again, as after a refused edit. The menu never dims them, and `Cmd+Shift+Z` with
     nothing to redo zooms the pane, both as in the code view.

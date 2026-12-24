@@ -446,9 +446,11 @@ extension EngineClient {
   /// `line` lies outside the loaded page.
   func reloadEditorPage(_ fileId: String, showing line: UInt32?) async throws {
     guard let loaded = editorFiles[fileId]?.viewport else { return }
+    // A page that ends the document is short for that: the engine did not cut it.
+    let ends = loaded.toLine >= loaded.file.lineCount
     let fromLine = EditorViewportPaging.landingStart(
       line: line ?? loaded.fromLine, loadedFrom: loaded.fromLine, loadedTo: loaded.toLine,
-      askedLines: editorFiles[fileId]?.viewportRequestedLines)
+      askedLines: ends ? nil : editorFiles[fileId]?.viewportRequestedLines)
     try await readEditorLines(fileId, from: fromLine, holding: line)
   }
 
