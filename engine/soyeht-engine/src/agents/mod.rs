@@ -91,8 +91,8 @@ pub struct Running {
     pub state: State,
     pub decoder: Decoder,
     pub(crate) idle: idle::Idle,
-    /// Since when the disk work of its file requests runs, off the lock (see `effects`).
-    files_under_way: Option<i64>,
+    /// The disk work of its file requests that is out, off the lock (see `effects`).
+    files_under_way: Option<effects::file_work::UnderWay>,
     prompt_files: Option<prompt_files::Read>,
 }
 impl Running {

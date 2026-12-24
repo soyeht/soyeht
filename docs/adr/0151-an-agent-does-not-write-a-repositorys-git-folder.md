@@ -27,9 +27,16 @@ project files could reach code that runs outside every permission it was given.
   `filesystem::write_with_key` refuses the same paths too, for any caller, and the effect gives that
   refusal the same code. The log gets one line, `engine.agent_write_refused` with `reason=git_folder`, so an agent
   that probes for the folder is visible. Reads are unchanged.
-- **A file the editor has open is also refused by its real path.** The editor follows a link of the project to
-  the file, so it checks where the path leads, when the write is decided and again right before it is made. The
-  answer and the line in the log are the same.
+- **A write is also refused by its real path.** An agent may name a file by any spelling whose real path is
+  inside the pane's folder: a project is often opened through a link (a synced folder on a Mac, for one),
+  and the agent may know it by that name. So the path is resolved first, off the Core lock (ADR 0097), and what
+  it leads to is what is checked, against the pane's folder and for a `.git` component. The answer and the line
+  in the log are the same as for the name.
+- **The file is opened by the resolved path**, from the root of the disk and with no link followed, so a link
+  that leads out of the folder is refused by every spelling. The path is resolved again right before a write. If it
+  leads to another place by then, the write is refused with the same code and logged with `reason=moved`.
+- **A path that does not lead into the pane's folder is refused, for a file the editor has open too**, and the
+  answer names the folder, so that the agent can correct the path.
 
 ## What this does not cover
 

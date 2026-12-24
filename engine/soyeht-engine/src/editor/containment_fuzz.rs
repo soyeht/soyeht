@@ -226,6 +226,15 @@ fn an_agents_text_access_follows_no_link_and_never_touches_a_file_outside_the_wo
         }
         filesystem::permits_edit(&fixture.root, &path);
         drop(filesystem::write(&fixture.root, &path, "pwned"));
+        // By the spelling an agent gives, resolved first: a link may lead to another file of the
+        // workspace, and to none outside it.
+        if let Ok(real) = filesystem::locate_to_write(&fixture.root, &path) {
+            assert!(
+                real.starts_with(&fixture.root),
+                "{relative:?} led to {real:?}"
+            );
+            drop(filesystem::write(&fixture.root, &real, "pwned"));
+        }
         fixture.unchanged_outside(&before, &relative);
         // A path given as absolute outside the workspace is refused outright.
         let outside = fixture.base.join("outside").join("secret");

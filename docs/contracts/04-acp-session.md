@@ -179,7 +179,9 @@ shows those names; the harness decides which actions it asks about.
 ## 5. Capabilities the engine offers the agent
 
 - `fs/read_text_file` and `fs/write_text_file`: yes, restricted to the pane
-  worktree; refuse paths outside it with an error.
+  worktree. A path may be any spelling of a file whose real path is inside it,
+  also one through a link. Refuse the others with an error that names the
+  worktree.
 - `terminal/*` (the agent asks the client to run a command and read its output):
   **DECIDED (Caio, 2026-09-10): yes.** The command runs in a Soyeht terminal
   attached to the pane, and output appears as a terminal line within the conversation.

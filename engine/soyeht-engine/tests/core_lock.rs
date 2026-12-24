@@ -78,6 +78,13 @@ fn the_write_of_an_agent_holds_back_nobody_else() {
     assert_eq!(told, "fs/write_text_file: {}\nattacker\n");
 }
 
+/// Where the path of the write leads is asked of the disk too, before the write is decided.
+#[test]
+fn the_lookup_of_the_file_an_agent_writes_holds_back_nobody_else() {
+    let told = answer_after_the_others("before\n", "agent.file_lookup", "fs-write");
+    assert_eq!(told, "fs/write_text_file: {}\nattacker\n");
+}
+
 #[test]
 fn the_read_of_an_agent_holds_back_nobody_else() {
     let told = answer_after_the_others("before\n", "fs/read_text_file", "fs-read");

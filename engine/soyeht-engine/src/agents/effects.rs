@@ -7,7 +7,7 @@ use crate::{
     errors::{self, Result},
     ports::StorePort,
 };
-use file_work::{FileEffect, Work};
+use file_work::{FileEffect, Found, Lookup, UnderWay, Work};
 use serde_json::{Value, json};
 use soyeht_acp::{Message, RpcError};
 use soyeht_protocol::{ErrorKind, error_code};
@@ -15,11 +15,19 @@ use soyeht_store::agents::{self, NativeRequest};
 use std::{path::Path, sync::Arc};
 use uuid::Uuid;
 
+/// What a file request is to do.
+enum Step {
+    Read(Work),
+    Find(Lookup),
+}
+
 /// What a file request is to do, or why it is refused.
-type Decided = std::result::Result<Work, RpcError>;
+type Decided = std::result::Result<Step, RpcError>;
 
 /// The key of the work on the files of one agent that no editor has open.
 const FILES_PREFIX: &str = "agent.files:";
+/// The key of the lookup of the file that one agent writes.
+const LOOKUP_PREFIX: &str = "agent.file_lookup:";
 /// How long the disk may take for one piece of work before the agent is told that it does not
 /// answer. The work cannot be stopped, and nothing else is written for the agent until it ends.
 pub(super) const FILE_WAIT_MS: i64 = 60_000;
@@ -66,9 +74,9 @@ fn write_refused(message: impl Into<String>) -> RpcError {
 /// The answer to a write that failed: the refusal of a path keeps its code, the rest are failures.
 /// Each refusal is logged, wherever the path was refused.
 fn write_failure(error: &errors::Error) -> RpcError {
-    if filesystem::is_control_refusal(error) {
+    if let Some(reason) = filesystem::refusal_reason(error) {
         // The kind only, so that an agent that probes for the folder shows in the log.
-        soyeht_platform::log::event("engine.agent_write_refused", &[("reason", "git_folder")]);
+        soyeht_platform::log::event("engine.agent_write_refused", &[("reason", reason)]);
         write_refused(error.to_string())
     } else {
         failure(error.to_string())
@@ -94,22 +102,22 @@ fn decide_read(root: &Path, path: &Path, params: &Value) -> Decided {
                 .ok_or_else(|| failure(refusal))
         })
     };
-    Ok(Work::Read {
+    Ok(Step::Read(Work::Read {
         root: root.to_owned(),
         path: path.to_owned(),
         from: positive("line", 1, "Line must be a positive integer")? - 1,
         lines: positive("limit", usize::MAX, "Line limit must be a positive integer")?,
-    })
+    }))
 }
 
 impl Core {
     /// Starts what the agent of `pane` asked of its files. Each request is decided here, on a copy
-    /// of its inputs, and its disk work runs off the lock. One piece of work of an agent runs at a
-    /// time, so its requests take effect in the order it made them: reads that follow each other go
-    /// together, a write goes alone.
+    /// of its inputs, and its disk work runs off the lock: where its path leads is a part of that. One
+    /// piece of work of an agent runs at a time, so its requests take effect in the order it made
+    /// them: reads that follow each other go together, a write goes alone.
     pub fn run_native_files(&mut self, pane: &str) -> Result<()> {
         if self.file_work_of(pane)? != FileWork::Idle {
-            return Ok(());
+            return self.start_waiting_write(pane);
         }
         let requests = self
             .store
@@ -123,22 +131,18 @@ impl Core {
         {
             match self.decide_file_request(pane, &request)? {
                 Err(error) => self.answer_file_request(&request, Err(error), None)?,
-                Ok(work) => {
-                    let effect = FileEffect { request, work };
-                    if effect.is_read() {
-                        reads.push(effect);
-                    } else if reads.is_empty() {
-                        return self.start_file_write(pane, effect);
-                    } else {
-                        break;
-                    }
+                Ok(Step::Read(work)) => reads.push(FileEffect { request, work }),
+                Ok(Step::Find(lookup)) if reads.is_empty() => {
+                    return self.start_file_lookup(pane, request, lookup);
                 }
+                Ok(Step::Find(_)) => break,
             }
         }
         if reads.is_empty() {
             return Ok(());
         }
-        self.start_file_work(pane, format!("{FILES_PREFIX}{pane}"), reads)
+        let (key, since_ms) = (format!("{FILES_PREFIX}{pane}"), self.now_ms());
+        self.start_file_work(pane, key, since_ms, reads)
     }
 
     fn decide_file_request(&self, pane: &str, request: &NativeRequest) -> Result<Decided> {
@@ -173,69 +177,167 @@ impl Core {
         let content = request.params["content"]
             .as_str()
             .ok_or_else(|| failure("Text content is required"))?;
-        // By its name, before the editor sees it: a file the editor tracks is written by another
-        // route than the file API. The editor also refuses it by where it leads.
-        let edit = if filesystem::is_repository_control(root, path) {
+        // By its name, before the disk is asked where it leads, which is judged too.
+        let editor = if filesystem::is_repository_control(root, path) {
             Err(filesystem::control_refusal())
         } else {
-            self.prepare_agent_write(pane, path, content)
+            self.editor_lookup(pane)
         }
         .map_err(|error| write_failure(&error))?;
-        Ok(edit.map_or_else(
-            || Work::Write {
-                root: root.to_owned(),
-                path: path.to_owned(),
-                content: content.to_owned(),
-            },
-            Work::Edit,
-        ))
+        Ok(Step::Find(Lookup {
+            root: root.to_owned(),
+            path: path.to_owned(),
+            content: content.to_owned(),
+            editor,
+        }))
     }
 
-    /// Records that the write begins, for an engine that stops before its answer, and starts it.
-    fn start_file_write(&mut self, pane: &str, effect: FileEffect) -> Result<()> {
-        // The write of a file the editor has open is the job of that file, like the editor's own
-        // save and check of it, and waits for one that runs.
-        let key = effect
-            .edit()
-            .map_or_else(|| format!("{FILES_PREFIX}{pane}"), AgentWrite::job_key);
-        if !self.background.accepts(&key) {
+    /// Finds the file of a write and goes on with the write from there.
+    fn start_file_lookup(
+        &mut self,
+        pane: &str,
+        request: NativeRequest,
+        lookup: Lookup,
+    ) -> Result<()> {
+        let (hooks, asked) = (Arc::clone(&self.hooks), request.clone());
+        let (owner, since_ms) = (pane.to_owned(), self.now_ms());
+        let started = self.start_file_job(
+            pane,
+            format!("{LOOKUP_PREFIX}{pane}"),
+            since_ms,
+            move || {
+                hooks.before_disk_work(file_work::LOOKUP);
+                let found = lookup.run(&request);
+                (request, found)
+            },
+            move |core, (request, found)| core.start_found_write(&owner, request, found, since_ms),
+        );
+        let Err(error) = started else { return Ok(()) };
+        self.answer_file_request(&asked, Err(failure(error.to_string())), None)
+    }
+
+    /// Goes on with the write that waited for another job on its file.
+    fn start_waiting_write(&mut self, pane: &str) -> Result<()> {
+        let agent = self.agents.get_mut(pane);
+        let under_way = agent.and_then(|agent| {
+            let work = &mut agent.files_under_way;
+            work.take_if(|work| work.waiting.is_some())
+        });
+        let Some((since_ms, (request, found))) =
+            under_way.and_then(|work| Some((work.since_ms, work.waiting?)))
+        else {
+            return Ok(());
+        };
+        self.start_found_write(pane, request, Ok(found), since_ms)
+    }
+
+    /// Decides what the write is, by what the editor has at the file that was found, records that it
+    /// begins, for an engine that stops before its answer, and starts it.
+    fn start_found_write(
+        &mut self,
+        pane: &str,
+        request: NativeRequest,
+        found: std::result::Result<Found, RpcError>,
+        since_ms: i64,
+    ) -> Result<()> {
+        if !self.awaits_file_answer(&request)? {
             return Ok(());
         }
-        if file_work::write_began(&effect.request) {
-            return self.start_file_work(pane, key, vec![effect]);
+        let decided = found.and_then(|found| {
+            let edit = found.in_editor.as_ref().map(|file| {
+                self.prepare_agent_write(pane, file, &found.content)
+                    .map_err(|error| write_failure(&error))
+            });
+            Ok((edit.transpose()?.flatten(), found))
+        });
+        let (edit, found) = match decided {
+            Ok(decided) => decided,
+            Err(error) => return self.answer_file_request(&request, Err(error), None),
+        };
+        // The write of a file the editor has open is the job of that file, like the editor's own
+        // save and check of it, and waits for one that runs.
+        let key = edit
+            .as_ref()
+            .map_or_else(|| format!("{FILES_PREFIX}{pane}"), AgentWrite::job_key);
+        if !self.background.accepts(&key) {
+            let waiting = Some((request, found));
+            self.mark_files_under_way(pane, Some(UnderWay { since_ms, waiting }));
+            return Ok(());
         }
-        let request = effect.request.clone();
+        let work = edit.map_or_else(
+            || Work::Write {
+                root: found.root,
+                path: found.path,
+                content: found.content,
+            },
+            Work::Edit,
+        );
+        let effects = vec![FileEffect {
+            request: request.clone(),
+            work,
+        }];
+        if file_work::write_began(&request) {
+            return self.start_file_work(pane, key, since_ms, effects);
+        }
         let started = self
             .start_native_file_effect(&request)
-            .and_then(|()| self.start_file_work(pane, key, vec![effect]));
+            .and_then(|()| self.start_file_work(pane, key, since_ms, effects));
         // Nothing was written: the next look must not search the disk for a write that never ran.
         let Err(error) = started else { return Ok(()) };
         self.answer_file_request(&request, Err(failure(error.to_string())), None)
     }
 
-    fn start_file_work(&mut self, pane: &str, key: String, effects: Vec<FileEffect>) -> Result<()> {
-        if !self.background.accepts(&key) {
-            return Ok(());
-        }
-        self.mark_files_under_way(pane, Some(self.now_ms()));
-        self.background.run_alone(&key);
-        let (hooks, owner) = (Arc::clone(&self.hooks), pane.to_owned());
-        let started = self.spawn_prompt_background(
+    fn start_file_work(
+        &mut self,
+        pane: &str,
+        key: String,
+        since_ms: i64,
+        effects: Vec<FileEffect>,
+    ) -> Result<()> {
+        let hooks = Arc::clone(&self.hooks);
+        self.start_file_job(
+            pane,
             key,
+            since_ms,
             move || {
                 let run = |effect: FileEffect| {
                     hooks.before_disk_work(&effect.request.method);
                     let result = effect.run();
                     (effect, result)
                 };
-                Ok(effects.into_iter().map(run).collect::<Vec<_>>())
+                effects.into_iter().map(run).collect::<Vec<_>>()
             },
-            move |core, done| {
-                core.mark_files_under_way(&owner, None);
-                for (effect, result) in done? {
+            |core, done| {
+                for (effect, result) in done {
                     core.finish_file_effect(&effect, result)?;
                 }
                 Ok(())
+            },
+        )
+    }
+
+    /// Runs `work` on a thread of its own, as the disk work of the agent since `since_ms`, and
+    /// `apply` under the lock when it ends.
+    fn start_file_job<T: Send + 'static>(
+        &mut self,
+        pane: &str,
+        key: String,
+        since_ms: i64,
+        work: impl FnOnce() -> T + Send + 'static,
+        apply: impl FnOnce(&mut Core, T) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
+        if !self.background.accepts(&key) {
+            return Ok(());
+        }
+        self.mark_files_under_way(pane, Some(UnderWay::since(since_ms)));
+        self.background.run_alone(&key);
+        let owner = pane.to_owned();
+        let started = self.spawn_prompt_background(
+            key,
+            move || Ok(work()),
+            move |core, done| {
+                core.mark_files_under_way(&owner, None);
+                apply(core, done?)
             },
             |_| true,
         );
@@ -245,17 +347,17 @@ impl Core {
         started
     }
 
-    fn mark_files_under_way(&mut self, pane: &str, since_ms: Option<i64>) {
+    fn mark_files_under_way(&mut self, pane: &str, work: Option<UnderWay>) {
         if let Some(agent) = self.agents.get_mut(pane) {
-            agent.files_under_way = since_ms;
+            agent.files_under_way = work;
         }
     }
 
     pub(super) fn file_work_of(&self, pane: &str) -> Result<FileWork> {
-        let since = self.agents.require(pane)?.files_under_way;
-        Ok(match since {
+        let work = &self.agents.require(pane)?.files_under_way;
+        Ok(match work {
             None => FileWork::Idle,
-            Some(since) if self.now_ms() - since < FILE_WAIT_MS => FileWork::Running,
+            Some(work) if self.now_ms() - work.since_ms < FILE_WAIT_MS => FileWork::Running,
             Some(_) => FileWork::Stuck,
         })
     }

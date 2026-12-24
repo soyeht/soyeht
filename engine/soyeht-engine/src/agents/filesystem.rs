@@ -1,11 +1,12 @@
-//! Text access for agents. No component of an agent-supplied path follows a symlink. Atomic
-//! replacement never truncates another hard link.
+//! Text access for agents. The path an agent supplies is resolved first (`locate`), and has to lead
+//! into the pane's folder. The file is then opened by the resolved path, no component of which
+//! follows a symlink. Atomic replacement never truncates another hard link.
 use crate::errors::{self, Error, Result};
 use soyeht_protocol::limits;
 use std::{
     fs::File,
     io::{self, Read, Write},
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 use uuid::Uuid;
 
@@ -90,9 +91,71 @@ pub(crate) fn control_refusal() -> Error {
     invalid(CONTROL_REFUSAL)
 }
 
-/// Whether `error` is the refusal of a write into a repository's control folder.
-pub fn is_control_refusal(error: &Error) -> bool {
-    matches!(error, Error::InvalidParams(message) if message == CONTROL_REFUSAL)
+/// What a write is told whose path led to another file when it was decided.
+const MOVED_REFUSAL: &str = "The path leads to another place than when the write was decided";
+
+/// Why a write was refused for where it goes, as the log says it. `None` for any other failure.
+pub(crate) fn refusal_reason(error: &Error) -> Option<&'static str> {
+    match error {
+        Error::InvalidParams(message) if message == CONTROL_REFUSAL => Some("git_folder"),
+        Error::InvalidParams(message) if message == MOVED_REFUSAL => Some("moved"),
+        _ => None,
+    }
+}
+
+/// The file that `path` really names, or `None` when that is not inside `root`, the pane's folder.
+/// `root` is canonical since the pane was made, and is not resolved again: a link in its place is
+/// another folder. The file itself may be missing, its folder not.
+fn real_path(root: &Path, path: &Path) -> Result<Option<PathBuf>> {
+    crate::disk_walk::refuse_under_lock("the lookup of an agent's file")?;
+    if !path.is_absolute() {
+        return Err(invalid("Agent file path must be absolute"));
+    }
+    let real = match soyeht_platform::fs::canonicalize(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+                return Err(invalid("a file inside the worktree is required"));
+            };
+            soyeht_platform::fs::canonicalize(folder).map(|folder| folder.join(name))
+        }
+        real => real,
+    };
+    match real {
+        Ok(real) => Ok(real.starts_with(root).then_some(real)),
+        Err(error) if path.starts_with(root) => Err(error.into()),
+        // ignored: A path outside the folder is told the same whether it exists or not.
+        Err(_) => Ok(None),
+    }
+}
+
+/// The file that `path` names, by whatever spelling: a project is often opened through a link, and
+/// its agent may know it by that name. The refusal says which folder the agent has.
+pub(crate) fn locate(root: &Path, path: &Path) -> Result<PathBuf> {
+    real_path(root, path)?.ok_or_else(|| {
+        errors::invalid(format!(
+            "The path does not lead into the folder of this agent, {}",
+            root.display()
+        ))
+    })
+}
+
+/// [`locate`], for a file to be written.
+pub(crate) fn locate_to_write(root: &Path, path: &Path) -> Result<PathBuf> {
+    let real = locate(root, path)?;
+    if is_repository_control(root, &real) {
+        return Err(control_refusal());
+    }
+    Ok(real)
+}
+
+/// Refuses a write to `located`, which [`locate_to_write`] gave, if a part of it became a link
+/// since: what was decided for the first place is not written to the second.
+pub(crate) fn require_unmoved(root: &Path, located: &Path) -> Result<()> {
+    match real_path(root, located)? {
+        Some(real) if real == located => Ok(()),
+        Some(real) if is_repository_control(root, &real) => Err(control_refusal()),
+        _ => Err(invalid(MOVED_REFUSAL)),
+    }
 }
 
 pub fn read(root: &Path, path: &Path) -> Result<String> {
@@ -261,17 +324,33 @@ mod tests {
             root.join(".git::$INDEX_ALLOCATION/config"),
         ] {
             let refused = write(&root, &path, "#!/bin/sh\n").unwrap_err();
-            assert!(
-                is_control_refusal(&refused),
+            assert_eq!(
+                refusal_reason(&refused),
+                Some("git_folder"),
                 "{}: {refused}",
                 path.display()
             );
             assert!(!path.exists(), "{}", path.display());
         }
-        assert!(!is_control_refusal(&invalid(
-            "path is outside the worktree"
-        )));
+        let other = invalid("path is outside the worktree");
+        assert_eq!(refusal_reason(&other), None);
         assert_no_temporary_left(&root);
+    }
+
+    #[test]
+    fn where_a_path_leads_is_not_asked_under_the_lock() {
+        let (_fixture, root, _) = fixture();
+        let _held = soyeht_process::forbid("Core");
+        let file = root.join("note.txt");
+        for refused in [
+            locate(&root, &file).err(),
+            require_unmoved(&root, &file).err(),
+        ] {
+            let refused = std::error::Error::source(&refused.unwrap())
+                .unwrap()
+                .to_string();
+            assert!(refused.contains("the Core lock is held"), "{refused}");
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@ use super::{
     disk_effects::job_key,
     persistence::{next_revision, stored_version},
     save_failure::ReadOnly,
-    service::{FileSystemPort, ResolvedPath, read_disk_from, resolve_in},
+    service::{FileSystemPort, ResolvedPath, read_disk_from, resolve_absolute_if_contained},
 };
 use crate::{
     agents::filesystem,
@@ -51,9 +51,10 @@ impl AgentWriteChange {
 /// under it, and what the editor's file is compared with once the text is on the disk.
 pub(crate) struct AgentWrite {
     files: Arc<dyn FileSystemPort>,
-    workspace_root: PathBuf,
+    /// The folder of the agent, and the file in it that the lookup of the write found.
+    root: PathBuf,
+    path: PathBuf,
     file_id: String,
-    relative_path: String,
     /// The text the editor knows the disk to hold.
     known: SharedText,
     /// The revision of the editor's file when the write was decided.
@@ -72,15 +73,12 @@ impl AgentWrite {
     /// Puts the text on the disk if the disk still holds what the editor knew. A write that began
     /// before the engine stopped (`recovering`) is only looked for.
     pub(crate) fn run(&self, recovering: bool) -> Result<()> {
-        let path = resolve_in(&*self.files, &self.workspace_root, &self.relative_path)?;
-        // Again: a folder may have become a link since the write was decided.
-        refuse_control(&path)?;
-        let path = path.canonical;
+        filesystem::require_unmoved(&self.root, &self.path)?;
         let written = if recovering {
-            read_disk_from(&*self.files, &path)? == self.content
+            read_disk_from(&*self.files, &self.path)? == self.content
         } else {
             self.files
-                .write_text_if_unchanged(&path, &self.known, &self.content, ReadOnly::Replace)
+                .write_text_if_unchanged(&self.path, &self.known, &self.content, ReadOnly::Replace)
                 .map_err(errors::io)?
         };
         if written {
@@ -92,33 +90,48 @@ impl AgentWrite {
     }
 }
 
+/// Finds the file of an agent's write as the editor names it, off the lock.
+pub(crate) struct EditorLookup {
+    files: Arc<dyn FileSystemPort>,
+    workspace_root: PathBuf,
+}
+
+impl EditorLookup {
+    /// The file at `path`, if it is one of the workspace.
+    pub(crate) fn run(&self, path: &Path) -> Result<Option<ResolvedPath>> {
+        resolve_absolute_if_contained(&*self.files, &self.workspace_root, path)
+    }
+}
+
 pub(crate) struct PreparedAgentWrite {
     pub(crate) change: AgentWriteChange,
     pub(crate) events: Vec<(String, Value)>,
 }
 
 impl Core {
-    /// The write of `content` to `path`, if the editor has that file open. It is refused here,
-    /// before a byte is written, when the editor could not record it.
+    /// What the lookup of a file that the agent of `pane_id` writes needs of the editor.
+    pub(crate) fn editor_lookup(&self, pane_id: &str) -> Result<EditorLookup> {
+        let workspace =
+            model::workspace(&self.store, &self.pane(pane_id)?.stored.pane.workspace_id)?;
+        Ok(EditorLookup {
+            files: Arc::clone(&self.editor.files),
+            workspace_root: workspace.path.into(),
+        })
+    }
+
+    /// The write of `content` to the file at `resolved`, which its lookup found in the workspace of
+    /// the agent, if the editor has that file open. It is refused here, before a byte is written,
+    /// when the editor could not record it.
     pub(crate) fn prepare_agent_write(
         &self,
         pane_id: &str,
-        path: &Path,
+        resolved: &ResolvedPath,
         content: &str,
     ) -> Result<Option<AgentWrite>> {
-        let pane = self
-            .panes
-            .get(pane_id)
-            .ok_or_else(|| errors::not_found("Agent pane not found"))?;
-        let workspace = model::workspace(&self.store, &pane.stored.pane.workspace_id)?;
-        let root = Path::new(&workspace.path);
-        let Some(resolved) = self.editor.resolve_absolute_if_contained(root, path)? else {
-            return Ok(None);
-        };
-        refuse_control(&resolved)?;
+        let pane = &self.pane(pane_id)?.stored.pane;
         let Some(file) = self
             .store
-            .editor_file_for_path(&workspace.workspace_id, &resolved.relative)
+            .editor_file_for_path(&pane.workspace_id, &resolved.relative)
             .map_err(errors::storage)?
         else {
             return Ok(None);
@@ -134,9 +147,9 @@ impl Core {
         self.review_baseline(&file, file.revision, pane_id)?;
         Ok(Some(AgentWrite {
             files: Arc::clone(&self.editor.files),
-            workspace_root: root.to_owned(),
+            root: PathBuf::from(&pane.cwd),
+            path: resolved.canonical.clone(),
             file_id: file.file_id,
-            relative_path: file.relative_path,
             known: file.disk_text,
             revision: file.revision,
             content: content.into(),
@@ -471,15 +484,6 @@ impl ResolvedReview {
         }
         Ok(())
     }
-}
-
-/// Refuses a path that really leads into a repository's control folder: a link of the project may
-/// name the folder without its name.
-fn refuse_control(resolved: &ResolvedPath) -> Result<()> {
-    if filesystem::is_repository_control(Path::new(""), Path::new(&resolved.relative)) {
-        return Err(filesystem::control_refusal());
-    }
-    Ok(())
 }
 
 fn review_baseline(
