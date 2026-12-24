@@ -22,7 +22,7 @@ use crate::{
 use gpui::{Context, Task};
 use press::show_dialling;
 use soyeht_client::{
-    Command, Connection, Effect, Engine, Error, Event, State,
+    Command, Connection, Effect, Engine, Error, Event, InView, State,
     attention::Cursor,
     file_links::Dialect,
     machines::{
@@ -92,6 +92,8 @@ impl Parked {
     fn exchange(&mut self, window: &mut Workbench) {
         use std::mem::swap;
         swap(&mut self.state, &mut window.state);
+        // Nothing of the machine that leaves is drawn; the one that arrives says so on its frame.
+        self.state.show(InView::Nothing);
         swap(&mut self.panes, &mut window.panes);
         swap(&mut self.tasks_ui, &mut window.tasks_ui);
         swap(&mut self.markdown, &mut window.markdown);
@@ -620,6 +622,15 @@ pub(crate) mod testing {
     pub(crate) fn tell(window: &mut Workbench, events: Vec<Event>, cx: &mut Context<Workbench>) {
         let machine = window.machines.current.clone();
         apply_from(window, &machine, events, cx);
+    }
+
+    /// What the engine of this computer tells the window, whichever machine is in view.
+    pub(crate) fn tell_local(
+        window: &mut Workbench,
+        events: Vec<Event>,
+        cx: &mut Context<Workbench>,
+    ) {
+        apply_from(window, &MachineId::local(), events, cx);
     }
 
     /// The engine of the machine in view asks for the person's code, and tells the window of the

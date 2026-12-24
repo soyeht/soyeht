@@ -31,13 +31,16 @@ struct Model {
 
 impl Model {
     fn new(height: f64) -> Self {
+        // A read is an agent's command, admitted before the walk starts.
+        let handoff = Handoff::default();
+        handoff.agent_may_drive().unwrap();
         Self {
             height,
             view: Mutex::new((WIDTH, 600.0)),
             scroll: Mutex::new(0.0),
             fixed_top: 0.0,
             inner_top: None,
-            handoff: Handoff::default(),
+            handoff,
             take_over_at: None,
             resize_at: None,
             scrolls: Mutex::new(0),
