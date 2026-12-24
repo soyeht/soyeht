@@ -2,7 +2,7 @@
 //! task it dispatches (`task.dispatch`, or `task.create` with `dispatch`). A chief may fill a
 //! workspace only to a ceiling, and may make only a few panes a minute, whichever door it uses.
 
-use super::methods::message_retry_after;
+use super::message_rate;
 use crate::{
     core::Core,
     errors::{self, Result},
@@ -44,25 +44,13 @@ fn require_room_for_chief(core: &Core, workspace: &str) -> Result<()> {
 
 /// Refuses with the time to wait when the chief's window is full, and answers the time it checked.
 fn require_rate_left(core: &Core, chief: &str) -> Result<i64> {
-    let now_ms = core.now_ms();
-    let times = agents::message_times(
-        &core.store,
+    message_rate::admit(
+        core,
         chief,
         method::AGENT_PANE_OPEN,
-        window_start(now_ms),
+        "This chief has opened too many panes; wait before opening another",
     )
-    .map_err(errors::storage)?;
-    match message_retry_after(&times, now_ms) {
-        Some(retry_after_sec) => Err(errors::rate_limited(
-            "This chief has opened too many panes; wait before opening another",
-            retry_after_sec,
-        )),
-        None => Ok(now_ms),
-    }
-}
-
-fn window_start(now_ms: i64) -> i64 {
-    now_ms.saturating_sub((limits::AGENT_MESSAGE_WINDOW_SEC as i64) * 1000)
+    .map(|window| window.now_ms)
 }
 
 /// Counts one open of the chief in the rate window of its messages (`agentMessagesPerWindow` in
@@ -70,7 +58,7 @@ fn window_start(now_ms: i64) -> i64 {
 /// window is full. A call counts when it passed the checks that need no process, whether or
 /// not the pane then opens: a loop of failing calls is as much a flood as one of working ones.
 fn count_chief_open(core: &mut Core, chief: &str, now_ms: i64) -> Result<()> {
-    let since_ms = window_start(now_ms);
+    let since_ms = message_rate::window_start(now_ms);
     StorePort::mutate(
         &mut core.store,
         "engine",
