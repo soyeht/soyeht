@@ -35,7 +35,7 @@ mod inline;
 /// Background jobs run concurrently on this many threads; more wait in line.
 const BACKGROUND_WORKERS: usize = 4;
 /// A job whose apply failed is not started again for this long.
-const BACKGROUND_RETRY_AFTER: Duration = Duration::from_secs(1);
+pub(crate) const BACKGROUND_RETRY_AFTER: Duration = Duration::from_secs(1);
 
 type ApplyOutcome = Box<dyn FnOnce(&mut Core) -> Result<Outcome> + Send>;
 type ApplyJob = Box<dyn FnOnce(&mut Core) -> Result<()> + Send>;

@@ -430,8 +430,10 @@ ceiling at a minute to show that none relies on the safety net.
 The helpers that walk a project folder, hash a program or prepare a harness, listed in ADR 0079
 ("Enforcement"), refuse a thread that holds the lock (`disk_walk::refuse_under_lock`); a new helper of
 that kind does too. `disk_walk::Accepted` lists the walks the ADR accepts there.
+A write to a file waits as well, for as long as the disk does. A terminal's output is queued with
+`Screen::append_deferred` and written off the lock by `terminal_writes` (ADR 0095).
 `tests/blocking_io_rule.rs` and `tests/core_lock.rs` enforce this; the first counts the callers
-of `pty_request` that have not moved yet, and the count may not grow.
+of `pty_request` and the segment writes that have not moved yet, and the counts may not grow.
 
 ## Test hooks
 
