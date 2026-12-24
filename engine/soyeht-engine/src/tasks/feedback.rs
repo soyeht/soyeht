@@ -153,6 +153,14 @@ impl Core {
         let facts = self.feedback_pane_facts(pane.as_deref())?;
         let decision = evaluate(&task, revision, prior.as_ref(), &facts)?;
         let attention = self.feedback_attention(&decision, pane.as_deref())?;
+        // A poll that finds what is already stored writes and publishes nothing.
+        if decision.task == task
+            && prior.as_ref() == Some(&decision.state)
+            && decision.message.is_none()
+            && attention.next == attention.prior
+        {
+            return Ok(());
+        }
         if let Some(pane) = pane
             .as_ref()
             .filter(|pane| self.agents.has(pane.as_str()))
@@ -237,7 +245,7 @@ impl Core {
         let emitted = feedback_events(
             &current,
             &decision.task,
-            prompt.as_ref().map(|prompt| (prompt, state.queue.len())),
+            prompt.map(|_| (&state, self.now_ms())),
             &attention,
         )?;
         let mut changes = Changes {
@@ -325,23 +333,19 @@ fn persist_attention_change(
 fn feedback_events(
     current: &Task,
     updated: &Task,
-    prompt: Option<(&soyeht_protocol::PromptItem, usize)>,
+    queued: Option<(&State, i64)>,
     attention: &AttentionChange,
 ) -> Result<Vec<(String, Value)>> {
     let mut emitted = Vec::new();
     if current != updated {
         emitted.extend(events::revised(updated, current.phrase != updated.phrase));
     }
-    if let Some((prompt, count)) = prompt {
-        emitted.push(crate::model::pane_queued(
-            updated
-                .owner_pane_id
-                .as_deref()
-                .ok_or_else(|| errors::internal("Queued feedback has no owner pane"))?,
-            count,
-            vec![prompt.prompt_id.clone()],
-            false,
-        )?);
+    if let Some((state, now_ms)) = queued {
+        let pane = updated
+            .owner_pane_id
+            .as_deref()
+            .ok_or_else(|| errors::internal("Queued feedback has no owner pane"))?;
+        emitted.push(crate::agents::methods::queued(pane, state, now_ms, None)?);
     }
     if attention.next.is_some() && attention.next != attention.prior {
         emitted.push(events::attention(updated));

@@ -279,17 +279,17 @@ fn tell_chiefs(
         if state.harness_switch.is_some() {
             continue;
         }
-        let prompt = state.enqueue(
+        state.enqueue(
             format!("Update from the workspace: {text}"),
             PromptOrigin::Automatic,
             core.timestamp(),
         )?;
         let saved = core.pane(&chief)?.stored.clone();
-        let events = vec![model::pane_queued(
+        let events = vec![crate::agents::methods::queued(
             &chief,
-            state.queue.len(),
-            vec![prompt.prompt_id],
-            false,
+            &state,
+            core.now_ms(),
+            None,
         )?];
         core.commit_agent(
             saved,
@@ -366,5 +366,25 @@ mod tests {
             assert!(!noted(event::PANE_TURN_ENDED, ended(reason)), "{reason}");
         }
         assert!(!noted(event::TASK_COMMENTED, json!({})));
+    }
+
+    #[test]
+    fn a_notice_queued_behind_a_draft_says_the_draft_holds_the_queue() {
+        let (mut core, directory) = crate::test_panes::core_with_workspace("w");
+        crate::test_panes::insert_agent_pane(&mut core, &directory, "chief", "w");
+        let state = &mut core.agents.get_mut("chief").unwrap().state;
+        state.mcp_role = Role::Chief;
+        state.draft_until_ms = i64::MAX;
+
+        tell_chiefs(&mut core, "w", "a task moved", |_, _| false).unwrap();
+
+        let events = core.store.replay(0).unwrap().1;
+        let queued = events
+            .iter()
+            .find(|found| found.method == soyeht_protocol::event::PANE_QUEUED)
+            .unwrap();
+        assert_eq!(queued.params["draft"], true);
+        assert_eq!(queued.params["n"], 1);
+        crate::test_paths::remove_after(core, directory);
     }
 }
