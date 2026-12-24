@@ -3,7 +3,10 @@
 
 use crate::{
     shortcuts::ON_MAC,
-    workbench::{Workbench, machines::testing},
+    workbench::{
+        Workbench,
+        machines::testing::{self, typed},
+    },
 };
 use gpui::{
     Entity, Focusable, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
@@ -17,10 +20,6 @@ use soyeht_client::{
 use soyeht_protocol::{EngineCapability, EventName, FileConflictChoice, WritingKind};
 
 const PANES: [&str; 2] = ["editor", "writing"];
-
-fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
-    serde_json::from_value(value).unwrap()
-}
 
 /// The file of the pane `t`, at `revision`: in conflict with version 2 of the disk, or not.
 fn doc(revision: u64, conflicted: bool) -> Value {
@@ -82,6 +81,17 @@ fn in_conflict_with<'a>(
     });
     redraw(window);
     (workbench, window)
+}
+
+/// Runs `check` on a conflict in the editor pane, and again in the writing pane.
+fn in_both_panes(
+    cx: &mut TestAppContext,
+    check: impl Fn(&str, &Entity<Workbench>, &mut VisualTestContext),
+) {
+    for mode in PANES {
+        let (workbench, window) = in_conflict(cx, mode);
+        check(mode, &workbench, window);
+    }
 }
 
 fn view(workbench: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<ConflictView> {
@@ -159,8 +169,7 @@ fn ask_from_the_keyboard(cx: &mut VisualTestContext) {
 
 #[gpui::test]
 fn both_panes_draw_the_same_banner_and_enter_in_the_text_chooses_nothing(cx: &mut TestAppContext) {
-    for mode in PANES {
-        let (workbench, cx) = in_conflict(cx, mode);
+    in_both_panes(cx, |mode, workbench, cx| {
         for part in [
             "conflict-banner",
             "conflict-keep-draft",
@@ -168,67 +177,63 @@ fn both_panes_draw_the_same_banner_and_enter_in_the_text_chooses_nothing(cx: &mu
         ] {
             assert!(cx.debug_bounds(part).is_some(), "{mode}: {part}");
         }
-        let before = text(&workbench, cx);
+        let before = text(workbench, cx);
         enter(cx);
-        assert_ne!(text(&workbench, cx), before, "{mode}: Enter is the text's");
-        let shown = view(&workbench, cx).unwrap();
+        assert_ne!(text(workbench, cx), before, "{mode}: Enter is the text's");
+        let shown = view(workbench, cx).unwrap();
         assert!(!shown.sending && shown.asked.is_none(), "{mode}");
-    }
+    });
 }
 
 #[gpui::test]
 fn the_keyboard_keeps_the_draft_and_a_choice_in_flight_cannot_be_pressed_again(
     cx: &mut TestAppContext,
 ) {
-    for mode in PANES {
-        let (workbench, cx) = in_conflict(cx, mode);
+    in_both_panes(cx, |mode, workbench, cx| {
         press(cx, "f6");
-        assert!(!text_has_keyboard(&workbench, cx), "{mode}");
-        assert!(!view(&workbench, cx).unwrap().sending, "F6 chooses nothing");
+        assert!(!text_has_keyboard(workbench, cx), "{mode}");
+        assert!(!view(workbench, cx).unwrap().sending, "F6 chooses nothing");
         enter(cx);
-        assert!(view(&workbench, cx).unwrap().sending, "{mode}");
-        assert!(text_has_keyboard(&workbench, cx), "{mode}");
+        assert!(view(workbench, cx).unwrap().sending, "{mode}");
+        assert!(text_has_keyboard(workbench, cx), "{mode}");
         click(cx, "conflict-use-disk", 1);
-        assert_eq!(view(&workbench, cx).unwrap().asked, None, "disabled");
-    }
+        assert_eq!(view(workbench, cx).unwrap().asked, None, "disabled");
+    });
 }
 
 #[gpui::test]
 fn the_question_starts_on_cancel_and_enter_there_keeps_the_draft(cx: &mut TestAppContext) {
-    for mode in PANES {
-        let (workbench, cx) = in_conflict(cx, mode);
+    in_both_panes(cx, |mode, workbench, cx| {
         ask_from_the_keyboard(cx);
-        assert_eq!(view(&workbench, cx).unwrap().asked.as_deref(), Some("2"));
+        assert_eq!(view(workbench, cx).unwrap().asked.as_deref(), Some("2"));
         assert!(cx.debug_bounds("conflict-confirm").is_some(), "{mode}");
         enter(cx);
-        let shown = view(&workbench, cx).unwrap();
+        let shown = view(workbench, cx).unwrap();
         assert!(shown.asked.is_none() && !shown.sending, "{mode}");
-        assert!(text_has_keyboard(&workbench, cx), "{mode}");
+        assert!(text_has_keyboard(workbench, cx), "{mode}");
         // A second Enter is the text's, not a button's.
         enter(cx);
-        assert!(!view(&workbench, cx).unwrap().sending, "{mode}");
-    }
+        assert!(!view(workbench, cx).unwrap().sending, "{mode}");
+    });
 }
 
 #[gpui::test]
 fn the_disk_version_is_confirmed_from_the_keyboard_but_not_by_a_double_click(
     cx: &mut TestAppContext,
 ) {
-    for mode in PANES {
-        let (workbench, cx) = in_conflict(cx, mode);
+    in_both_panes(cx, |mode, workbench, cx| {
         click(cx, "conflict-use-disk", 1);
         click(cx, "conflict-confirm", 2);
-        assert!(!view(&workbench, cx).unwrap().sending, "{mode}");
+        assert!(!view(workbench, cx).unwrap().sending, "{mode}");
         press(cx, "tab");
         enter(cx);
-        assert!(view(&workbench, cx).unwrap().sending, "{mode}");
-    }
+        assert!(view(workbench, cx).unwrap().sending, "{mode}");
+    });
 }
 
 #[gpui::test]
 fn a_choice_made_elsewhere_gives_the_keyboard_back_to_the_text(cx: &mut TestAppContext) {
-    for mode in PANES {
-        let (workbench, cx) = in_conflict(cx, mode);
+    in_both_panes(cx, |mode, workbench, cx| {
         press(cx, "f6");
         let told = Event::Notification {
             name: EventName::FileChangedOnDisk,
@@ -237,11 +242,11 @@ fn a_choice_made_elsewhere_gives_the_keyboard_back_to_the_text(cx: &mut TestAppC
                 "changedLines": [0]
             }),
         };
-        tell(&workbench, cx, vec![told]);
-        assert_eq!(view(&workbench, cx), None, "{mode}");
+        tell(workbench, cx, vec![told]);
+        assert_eq!(view(workbench, cx), None, "{mode}");
         assert!(cx.debug_bounds("conflict-banner").is_none(), "{mode}");
-        assert!(text_has_keyboard(&workbench, cx), "{mode}");
-    }
+        assert!(text_has_keyboard(workbench, cx), "{mode}");
+    });
 }
 
 #[gpui::test]
@@ -262,17 +267,16 @@ fn undo_after_the_disk_version_brings_no_draft_back_into_a_document(cx: &mut Tes
 
 #[gpui::test]
 fn a_choice_that_got_no_answer_leaves_the_banner_to_be_pressed_again(cx: &mut TestAppContext) {
-    for mode in PANES {
-        let (workbench, cx) = in_conflict(cx, mode);
+    in_both_panes(cx, |_, workbench, cx| {
         click(cx, "conflict-keep-draft", 1);
         let failed = Event::Editor(EditorEvent::Failed(Failure::Choice {
             file_id: "f".into(),
             stale: false,
         }));
-        tell(&workbench, cx, vec![failed]);
+        tell(workbench, cx, vec![failed]);
         click(cx, "conflict-use-disk", 1);
-        assert_eq!(view(&workbench, cx).unwrap().asked.as_deref(), Some("2"));
-    }
+        assert_eq!(view(workbench, cx).unwrap().asked.as_deref(), Some("2"));
+    });
 }
 
 #[gpui::test]

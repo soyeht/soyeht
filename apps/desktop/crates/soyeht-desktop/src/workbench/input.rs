@@ -4,6 +4,7 @@ use super::{Paste, Workbench};
 use crate::{
     composer_field::{chord_with_text, edit_of},
     destination::Destination,
+    views::focus_conflict_choices,
 };
 use gpui::{App, Context, Focusable, KeyDownEvent, ScrollWheelEvent, Window};
 use soyeht_client::{
@@ -96,7 +97,7 @@ impl Workbench {
             return;
         }
         // F6 goes from a text in conflict to its choices.
-        if self.focus_conflict_choices(event, window, cx) {
+        if focus_conflict_choices(self, event, window, cx) {
             cx.stop_propagation();
             return;
         }

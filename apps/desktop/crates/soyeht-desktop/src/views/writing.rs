@@ -6,6 +6,7 @@
 //! `writing_flow` says.
 
 use super::{
+    conflict::conflict_banner,
     editor::save_failure_banner,
     menus,
     pane::{Action, notice_body},
@@ -140,7 +141,7 @@ impl Workbench {
         column()
             .flex_1()
             .min_h_0()
-            .children(self.conflict_banner(&pane_id, palette, cx))
+            .children(conflict_banner(self, (palette, &pane_id), cx))
             .children(save_failure.map(|text| save_failure_banner(text, &pane_id, palette, cx)))
             .child(content)
             .into_any_element()

@@ -4,6 +4,7 @@
 
 use super::{
     cards::{Role, button},
+    conflict::conflict_banner,
     editor_preview::beside_lines,
     pane::Action,
     prelude::*,
@@ -169,7 +170,7 @@ impl Workbench {
         let panel =
             (!hidden).then(|| self.project_panel(cx, palette, Some(&pane.pane_id), &workspace));
         let pane_id = pane.pane_id.clone();
-        let conflict = self.conflict_banner(&pane_id, palette, cx);
+        let conflict = conflict_banner(self, (palette, &pane_id), cx);
         let refused = self.state.editors.refusal(&workspace).is_some();
         let text = if let Some(refusal) = self.state.editors.refusal(&workspace) {
             refusal_state(refusal, palette).into_any_element()

@@ -36,7 +36,7 @@ mod message_flow;
 mod move_cards;
 mod move_sheet;
 mod pane_questions;
-pub(crate) use conflict::ConflictKeys;
+pub(crate) use conflict::{ConflictKeys, focus_conflict_choices};
 pub(crate) use markdown::Replies;
 mod avatar_face;
 mod avatar_settings;
@@ -114,7 +114,7 @@ impl Render for Workbench {
         );
         self.hold_trust_keys(window, cx);
         crate::inbox_flow::settle(self, window, cx);
-        self.settle_conflict_keys(window, cx);
+        conflict::settle_conflict_keys(self, window, cx);
         self.apply_focus_request(window, cx);
         self.settle_preedit(window, cx);
         self.settle_rename(window, cx);
