@@ -63,6 +63,58 @@ import Testing
   #expect(cursor == source.utf16.count)
 }
 
+private let pausedText = WritingViewportText(source: "INT. ROOM - DAY\n\nana", firstLine: 4)
+
+private func screenplayFile(paused: Bool) -> EditorFileView {
+  var view = EditorFileView(file: screenplayStructure().document.file)
+  if paused { view.refusal = .full }
+  return view
+}
+
+/// The text view's `isEditable` stops what is typed; Return, Tab and the element menu make their
+/// edits themselves, on the Mac and on the phone, so the file is asked.
+@Test func returnAndTabMakeNoEditWhileAScreenplayIsPaused() throws {
+  for tab in [false, true] {
+    func advance(paused: Bool) -> ScreenplayTypingEdit? {
+      screenplayFile(paused: paused)
+        .screenplayAdvance(in: pausedText, cursor: 20, kind: .character, tab: tab)
+    }
+    #expect(advance(paused: true) == nil)
+    let edit = try #require(advance(paused: false))
+    #expect(edit.range == NSRange(location: 17, length: 3))
+    #expect(edit.source.hasPrefix("INT. ROOM - DAY\n\nana\n\n"))
+    #expect(edit.wireEdit.range.start.line == 6)
+  }
+}
+
+/// The Mac's menu names a kind and keeps the words of the line, or brings the words with it.
+@Test func theElementMenuOfTheMacChangesNothingWhileAScreenplayIsPaused() throws {
+  let line = pausedText.contentRange(atLocation: 18)
+  for (words, made) in [(nil, "@ANA"), ("bob", "@BOB")] as [(String?, String)] {
+    func apply(paused: Bool) -> ScreenplayTypingEdit? {
+      screenplayFile(paused: paused)
+        .screenplayLine(in: pausedText, range: line, words: words, as: .character)
+    }
+    #expect(apply(paused: true) == nil)
+    let edit = try #require(apply(paused: false))
+    #expect(edit.source == "INT. ROOM - DAY\n\n" + made)
+    #expect(edit.wireEdit.text == made)
+  }
+}
+
+/// The phone's menu shows on an empty line, and writes the start of an element there.
+@Test func theElementMenuOfThePhoneChangesNothingWhileAScreenplayIsPaused() throws {
+  let empty = NSRange(location: 16, length: 0)
+  func apply(paused: Bool) -> ScreenplayTypingEdit? {
+    screenplayFile(paused: paused)
+      .screenplayLine(in: pausedText, range: empty, words: "", as: .scene_heading)
+  }
+  #expect(apply(paused: true) == nil)
+  let edit = try #require(apply(paused: false))
+  #expect(edit.source == "INT. ROOM - DAY\n.INT. \nana")
+  #expect(edit.cursor == 22)
+}
+
 @Test func screenplaySmartTypeUsesOnlyKnownBoundedFacts() {
   let structure = screenplayStructure()
   #expect(ScreenplayInteraction.suggestions(for: .character, prefix: "a", in: structure) == ["ANA"])

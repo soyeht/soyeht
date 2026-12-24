@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SoyehtVoice
 
 /// The microphone, as every dictation engine uses it: the permission request and one running
 /// audio engine whose buffers go to the engine's sink.
@@ -12,11 +13,15 @@ import Foundation
 /// once, and one that is running on its own engine when the loop starts is moved onto the session.
 /// When the loop stops, a capture that it holds is handed back to an engine of its own, or ended
 /// with `onEnded` when that fails.
+///
+/// The engine lives on `SystemAudio`: the system can hold its start for as long as it likes, and
+/// neither `start` nor `stop` waits for it. `opened` does, and a start that fails, or is not over in
+/// time, ends the capture with `onEnded`.
 @MainActor public final class MicrophoneCapture {
   public typealias Sink = @Sendable (AVAudioPCMBuffer) -> Void
 
   /// The frames of one tap buffer, for every capture of the app.
-  static let tapBufferFrames: AVAudioFrameCount = 1_024
+  nonisolated static let tapBufferFrames: AVAudioFrameCount = 1_024
 
   private struct Weak {
     weak var capture: MicrophoneCapture?
@@ -29,18 +34,30 @@ import Foundation
   /// The captures running on an engine of their own now.
   static var ownEngineCaptures: [MicrophoneCapture] {
     live = live.filter { $0.capture != nil }
-    return live.compactMap(\.capture).filter { $0.engine != nil }
+    return live.compactMap(\.capture).filter { $0.own != nil }
   }
 
-  private var engine: AVAudioEngine?
+  private let line: SystemAudioLine
+  private let makeEngine: @SystemAudio @Sendable () -> any MicrophoneEngine
+  /// The engine of its own, from the request to start it until it is let go of.
+  private var own: SystemAudioUse<any MicrophoneEngine>?
   private var sink: Sink?
+  private var keeper: FormatKeeper?
   /// Set while this capture listens through the voice loop's session instead of its own engine.
   private var joined: (session: VoiceAudioSession, token: Int)?
-  /// The capture ended without `stop()`: the loop that held it stopped and no engine of its own
-  /// could be opened for it.
+  /// The capture ended without `stop()`: no engine of its own could be opened for it, when it
+  /// started or when the loop that held it stopped, or its audio cannot be given on.
   public var onEnded: (@MainActor (any Error) -> Void)?
 
-  public init() {}
+  public convenience init() { self.init(line: .shared) { SystemMicrophoneEngine() } }
+
+  /// A test passes a line and an engine of its own.
+  init(
+    line: SystemAudioLine, makeEngine: @escaping @SystemAudio @Sendable () -> any MicrophoneEngine
+  ) {
+    self.line = line
+    self.makeEngine = makeEngine
+  }
 
   /// A capture that is dropped without `stop()` lets go of the device and of the loop's session.
   isolated deinit {
@@ -70,7 +87,8 @@ import Foundation
 
   /// Starts delivering buffers to `sink`. Replaces a capture that is already running. While a
   /// voice loop runs, the capture joins its echo-cancelled session rather than opening the device.
-  public func start(_ sink: @escaping Sink) throws {
+  /// It returns at once: `opened` waits for the microphone, and `onEnded` says why there is none.
+  public func start(_ sink: @escaping Sink) {
     stop()
     let keeper = FormatKeeper { [weak self] error in
       Task { @MainActor in self?.fail(error) }
@@ -78,73 +96,86 @@ import Foundation
     let sink: Sink = { buffer in
       if let steady = keeper.steady(buffer) { sink(steady) }
     }
+    self.keeper = keeper
     self.sink = sink
     if let session = VoiceAudioSession.active {
       joined = (session, session.attach(sink, owner: self))
       return
     }
-    do {
-      try openOwnEngine(sink)
-    } catch {
-      self.sink = nil
-      throw error
+    openOwnEngine(sink)
+  }
+
+  /// Waits for the start to be over: true when the microphone is heard, on an engine of its own or
+  /// through the loop's session. A capture that is moved from one to the other meanwhile waits for
+  /// the one it was moved to.
+  public func opened() async -> Bool {
+    while true {
+      if let session = joined?.session {
+        await session.settled()
+        if joined?.session === session { return true }
+      } else if let opening = own {
+        await opening.settled()
+        if own === opening { return opening.device != nil }
+      } else {
+        return false
+      }
     }
   }
 
   public func stop() {
+    // The engine stops a moment later than this returns: what it still delivers is not passed on.
+    keeper?.end()
+    keeper = nil
     sink = nil
     if let joined {
       joined.session.detach(joined.token)
       self.joined = nil
       return
     }
+    #if os(iOS)
+      // The loop's session is its own: a dictation ending must not deactivate it. A start that was
+      // refused took nothing.
+      let givesBack = own?.wasAsked == true && VoiceAudioSession.active == nil
+    #endif
     closeOwnEngine()
     #if os(iOS)
-      // The loop's session is its own: a dictation ending must not deactivate it.
-      guard VoiceAudioSession.active == nil else { return }
-      _ = ClientDiagnostics.attempt("dictation_audio_session_release_failed", key: "dictation") {
-        try AVAudioSession.sharedInstance().setActive(
-          false, options: .notifyOthersOnDeactivation)
+      if givesBack {
+        line.run { releaseAudioSession("dictation_audio_session_release_failed", key: "dictation") }
       }
     #endif
   }
 
-  /// The audio cannot be given to the sink any more (a change of format that cannot be converted):
-  /// the capture ends and says why, rather than going on with a hole in what the recognizer hears.
+  /// The microphone was not opened, or its audio cannot be given to the sink any more (a change of
+  /// format that cannot be converted): the capture ends and says why, rather than going on with a
+  /// hole in what the recognizer hears.
   func fail(_ error: any Error) {
     guard sink != nil || joined != nil else { return }
     stop()
     onEnded?(error)
   }
 
-  private func openOwnEngine(_ sink: @escaping Sink) throws {
-    #if os(iOS)
-      let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.record, mode: .measurement, options: .duckOthers)
-      try session.setActive(true, options: .notifyOthersOnDeactivation)
-    #endif
-    let engine = AVAudioEngine()
-    let input = engine.inputNode
-    input.installTap(
-      onBus: 0, bufferSize: Self.tapBufferFrames, format: input.outputFormat(forBus: 0),
-      block: Self.tap(sink))
-    engine.prepare()
-    do {
-      try engine.start()
-    } catch {
-      input.removeTap(onBus: 0)
-      throw error
-    }
-    self.engine = engine
+  private func openOwnEngine(_ sink: @escaping Sink) {
+    let opening = SystemAudioUse<any MicrophoneEngine>(
+      on: line, orThrow: VoiceAudioError.noInput, make: makeEngine,
+      start: { engine, checkWanted in try engine.start(sink, checkWanted: checkWanted) },
+      stop: { $0.stop() })
+    own = opening
     Self.live = Self.live.filter { $0.capture != nil }
     if !Self.live.contains(where: { $0.capture === self }) { Self.live.append(Weak(capture: self)) }
+    Task { [weak self] in
+      do {
+        try await opening.opened()
+      } catch {
+        // One that was let go of (a stop, a move to the loop's session) has not failed.
+        guard let self, self.own === opening else { return }
+        self.fail(error)
+      }
+    }
   }
 
   private func closeOwnEngine() {
-    guard let engine else { return }
-    engine.stop()
-    engine.inputNode.removeTap(onBus: 0)
-    self.engine = nil
+    own?.close()
+    own = nil
   }
 
   /// The voice loop starts: the capture lets go of the device and keeps its sink, which the loop's
@@ -161,13 +192,7 @@ import Foundation
   /// The voice loop stops: an engine of the capture's own again, or an end with the reason.
   func handBack() {
     joined = nil
-    guard let sink else { return }
-    do {
-      try openOwnEngine(sink)
-    } catch {
-      self.sink = nil
-      onEnded?(error)
-    }
+    if let sink { openOwnEngine(sink) }
   }
 
   /// Built outside the main actor: the tap block runs on the audio thread.
@@ -197,7 +222,10 @@ final class FormatKeeper: @unchecked Sendable {
     custom = convert
   }
 
-  /// The buffer in the first format, or nil when it cannot be converted.
+  /// The capture was stopped: nothing more is passed on.
+  func end() { lock.withLock { broken = true } }
+
+  /// The buffer in the first format, or nil when it cannot be converted or the capture is over.
   func steady(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
     lock.withLock {
       guard !broken else { return nil }

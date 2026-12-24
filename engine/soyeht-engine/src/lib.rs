@@ -72,6 +72,7 @@ mod slow_holds;
 mod spawn_retry;
 #[cfg(test)]
 mod stage_laps;
+mod store_checkpoint;
 pub use soyeht_platform::log::streak;
 pub mod streams;
 pub mod supervisor_handle;
@@ -83,6 +84,7 @@ mod terminal_capture;
 mod terminal_drain;
 mod terminal_foreground;
 mod terminal_harness;
+mod terminal_inbox;
 pub mod terminal_projection;
 mod terminal_status;
 #[cfg(feature = "test-hooks")]
