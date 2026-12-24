@@ -66,7 +66,9 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       guard needsContent || needsStyle else { return }
       let selection =
         needsContent
-        ? text.show(viewport, selection: textView.selectedRange) : textView.selectedRange
+        ? text.show(
+          viewport, selection: textView.selectedRange, lineMove: parent.view.lineMove)
+        : textView.selectedRange
       textView.attributedText = NSAttributedString(string: text.source, attributes: attributes())
       textView.selectedRange = text.clamped(selection)
       textView.typingAttributes = attributes()

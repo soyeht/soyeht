@@ -138,6 +138,17 @@ watches the disk, keeps history); the app renders and edits.
       the edits were typed on is gone, so that is the only offer. After any other reason, such
       as `disk_full`, the line has the engine's words and offers to try again too, which sends
       the edits once for each press.
+    - A key names a place in the text it was typed on, and is sent with that text's revision, also
+      when the client has heard of a newer one and has not read it. Typed while connected on a
+      file that another writer changed meanwhile, it goes on the same line of the new text: the
+      client reads that text, finds which lines are as they were, and sends the edits again on it.
+      A line before the change keeps its number; one after it moves by the lines added or removed,
+      and the caret moves with it. The client places an edit only when it is sure of the line:
+      every line it holds from that one to the start or to the end of the text is as it was, and
+      only one of the two is so when the number of lines changed. Typing is paused as above when
+      the line itself changed, when the edits are on both sides of the change, when two places are
+      as good (a blank line beside lines that were added), over a conflict, for text that waited
+      for a connection, and at the third refusal in a row.
     - Only an answer of the engine is a refusal: after a connection that ends, or an answer that
       does not come in time, the edits are sent again. An answer the client cannot read is told
       once, and the next keystroke, a save, a command that changes the text (format, revert,
@@ -159,7 +170,8 @@ watches the disk, keeps history); the app renders and edits.
     - A pane that the engine or another client closes takes its unsent edits with it, and the
       client says so, with the file.
     - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
-      over a conflict, and an edit the engine refuses is told and dropped.
+      over a conflict, and an edit the engine refuses and that has no sure place is told and
+      dropped.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently.

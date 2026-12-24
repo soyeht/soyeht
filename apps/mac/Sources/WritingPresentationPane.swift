@@ -304,7 +304,8 @@ private struct WritingPresentationViewport: NSViewRepresentable {
       textView.follow(parent.view)
       let nextRevision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       if nextRevision != revision || renderedTheme != SoyehtThemeStore.shared.activeTheme {
-        let selection = text.show(viewport, selection: textView.selectedRange())
+        let selection = text.show(
+          viewport, selection: textView.selectedRange(), lineMove: parent.view.lineMove)
         revision = nextRevision
         renderedTheme = SoyehtThemeStore.shared.activeTheme
         render(selection: selection)

@@ -51,6 +51,7 @@ import SoyehtProtocol
   private var fileId = ""
   /// The newest page the client held when the text on screen was last edited.
   private var editedOver: UInt64?
+  private var moves = EditorLineMoves()
 
   public init() {}
 
@@ -60,6 +61,8 @@ import SoyehtProtocol
     guard self.fileId != fileId else { return }
     self.fileId = fileId
     (away, waiting, asking, told, editedOver) = (nil, [], nil, false, nil)
+    // The text on screen is another file's: nothing in it moved.
+    _ = moves.take(client.editorFiles[fileId]?.lineMove)
   }
 
   // MARK: The page and the edits
@@ -83,19 +86,26 @@ import SoyehtProtocol
   /// The selections of the text view once `viewport` replaced `text`, which began at line
   /// `start` and had `previous`: each where its lines now are. When the viewport does not hold
   /// them the caret is `away`, and the text view gets the start of its text, where nothing is
-  /// typed. `published` is the caret last shown for this file, for a view that is new.
+  /// typed. `published` is the caret last shown for this file, for a view that is new. A caret on
+  /// lines that `lineMove` moved goes with them, on screen or not.
   public func selections(
     in viewport: FileReadResult, previous: [NSRange], text: String, from start: UInt32,
-    published: TextPosition?
+    published: TextPosition?, lineMove: EditorLineMove? = nil
   ) -> [NSRange] {
+    let made = moves.take(lineMove)
+    // A view that is new has no text whose lines moved.
+    let move = text.isEmpty ? nil : made
+    away = away.map { move?.moved($0) ?? $0 }
     if away == nil {
       if !text.isEmpty || start == viewport.fromLine,
-        let carried = EditorDisplayWindow.carried(previous, text: text, from: start, into: viewport)
+        let carried = EditorDisplayWindow.carried(
+          previous, text: text, from: start, into: viewport, moved: move)
       {
         return carried
       }
       let caret = EditorEditing.textPosition(
-        text: text, viewportStartLine: start, utf16Offset: previous.first?.location ?? 0)
+        text: text, viewportStartLine: start, utf16Offset: previous.first?.location ?? 0
+      ).map { move?.moved($0) ?? $0 }
       away = (text.isEmpty ? published : nil) ?? caret ?? TextPosition(line: start, column: 0)
     }
     // The file got shorter than that: its end is the caret's place.

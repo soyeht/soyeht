@@ -142,7 +142,8 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
         String(describing: SoyehtThemeStore.shared.activeTheme),
       ].joined(separator: ":")
       if identity != renderedIdentity {
-        let selection = text.show(viewport, selection: textView.selectedRange)
+        let selection = text.show(
+          viewport, selection: textView.selectedRange, lineMove: parent.file.lineMove)
         renderedIdentity = identity
         render(selection: selection)
       }

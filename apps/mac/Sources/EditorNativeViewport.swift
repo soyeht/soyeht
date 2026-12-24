@@ -173,7 +173,7 @@ struct EditorNativeViewport: NSViewRepresentable {
         guard let storage = textView.textStorage else { return }
         let selections = caret.selections(
           in: viewport, previous: selectedRanges, text: textView.string,
-          from: previousViewportStart, published: parent.selectedPosition)
+          from: previousViewportStart, published: parent.selectedPosition, lineMove: view.lineMove)
         storage.setAttributedString(attributed(viewport, diagnostics: view.diagnostics))
         renderedIdentity = identity
         renderedContent = content

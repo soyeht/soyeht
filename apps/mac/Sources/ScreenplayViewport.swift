@@ -51,7 +51,8 @@ struct ScreenplayViewport: WritingScrollViewport {
       applyPageGeometry(scrollView)
       let revision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       if revision != renderedRevision || renderedTheme != SoyehtThemeStore.shared.activeTheme {
-        let selection = text.show(viewport, selection: textView.selectedRange())
+        let selection = text.show(
+          viewport, selection: textView.selectedRange(), lineMove: parent.view.lineMove)
         renderedRevision = revision
         renderedTheme = SoyehtThemeStore.shared.activeTheme
         render(selection: selection)

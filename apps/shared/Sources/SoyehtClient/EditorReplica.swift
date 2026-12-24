@@ -26,9 +26,12 @@ public struct EditorFileView: Sendable {
   public internal(set) var refusal: EditorEditRefusal?
   /// Whether the pane asks if the refused edits are to be given up.
   public internal(set) var asksToDiscard = false
-  /// The revision of the text on screen while the engine has another: after a snapshot, until
-  /// the page is read again. An edit typed in between is an edit of this one.
+  /// The revision of the text on screen while the engine has another: after a snapshot or a
+  /// change of another writer, until the page is read again. An edit typed in between is an edit
+  /// of this one.
   var textRevision: String?
+  /// The lines the last page that took typed text to another place moved.
+  public internal(set) var lineMove: EditorLineMove?
   /// How many times the person gave up typed text: the page that follows is another text, also
   /// when its revision is the one that was on screen.
   var textDiscards = 0
@@ -56,6 +59,7 @@ public struct EditorFileView: Sendable {
     refusal = held.refusal
     asksToDiscard = held.asksToDiscard
     textDiscards = held.textDiscards
+    lineMove = held.lineMove
     selectionNotice = held.selectionNotice
     let shown = held.textRevision ?? held.file.revision
     if shown == file.revision {
@@ -65,6 +69,11 @@ public struct EditorFileView: Sendable {
     } else {
       textRevision = shown
     }
+  }
+
+  /// The engine has `revision` now, and the page on screen is not read again yet.
+  mutating func keepTextRevision(before revision: String) {
+    if viewport != nil, file.revision != revision { textRevision = textRevision ?? file.revision }
   }
 }
 
@@ -732,6 +741,7 @@ extension EngineClient {
       view.diagnosticRevision = nil
     }
     if view.review?.revision != file.revision { view.review = nil }
+    view.keepTextRevision(before: file.revision)
     view.file = file
     view.file.dirty = file.dirty || hasUnacknowledgedEdits(file.fileId)
     update(&view)

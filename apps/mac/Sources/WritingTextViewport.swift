@@ -47,7 +47,8 @@ struct WritingTextViewport: WritingScrollViewport {
       if revision != renderedRevision || renderedFont != parent.document.font
         || renderedTheme != SoyehtThemeStore.shared.activeTheme
       {
-        let selection = text.show(viewport, selection: textView.selectedRange())
+        let selection = text.show(
+          viewport, selection: textView.selectedRange(), lineMove: parent.view.lineMove)
         renderedRevision = revision
         renderedFont = parent.document.font
         renderedTheme = SoyehtThemeStore.shared.activeTheme

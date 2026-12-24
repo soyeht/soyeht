@@ -21,6 +21,7 @@
     private(set) var reads = 0
     /// Another program wrote the file while it had a draft.
     var conflicted = false
+    private var changedByOthers = false
 
     init(_ text: String, opened: UInt32 = 200) throws {
       lines = text.components(separatedBy: "\n")
@@ -60,6 +61,13 @@
       try await client.settleConnection(followsEveryTerminal: false)
     }
 
+    /// Another writer changes the text, and the client has not heard of it.
+    func change(to text: String) {
+      lines = text.components(separatedBy: "\n")
+      revision += 1
+      changedByOthers = true
+    }
+
     /// Another program leaves only the first `count` lines, and the engine says the file changed.
     func truncate(to count: Int) throws {
       lines = Array(lines.prefix(count))
@@ -97,7 +105,10 @@
       case .fileWrite:
         let write = try params.decoded(FileWriteParams.self)
         if let refusal { throw refusal }
-        #expect(write.baseRevision == "\(revision)")
+        guard write.baseRevision == "\(revision)" else {
+          #expect(changedByOthers)
+          throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "File revision changed")
+        }
         for edit in write.edits.reversed() { apply(edit) }
         revision += 1
         return try .encoded(FileWriteResult(file: file, changedLines: []))

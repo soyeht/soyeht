@@ -42,6 +42,7 @@ extension EngineClient {
     view.document.sidecarRevision = event.sidecarRevision
     writingDocuments[event.fileId] = view
     if var file = editorFiles[event.fileId] {
+      file.keepTextRevision(before: event.revision)
       file.file.revision = event.revision
       editorFiles[event.fileId] = file
     }

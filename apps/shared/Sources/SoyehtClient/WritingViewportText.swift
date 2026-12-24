@@ -11,6 +11,7 @@ public struct WritingViewportText: Sendable {
   /// and an edit pushed the line past it. Nothing is typed until the person puts the caret
   /// somewhere, since the end of the text, where it is drawn, is not where they left it.
   public private(set) var away: TextPosition?
+  private var moves = EditorLineMoves()
 
   public init(source: String = "", firstLine: UInt32 = 0) {
     self.source = source
@@ -18,12 +19,19 @@ public struct WritingViewportText: Sendable {
   }
 
   /// Shows `viewport` in place of the text, and returns `selection` where its lines now are, or
-  /// the end of the text when the viewport does not hold them (`away`).
-  public mutating func show(_ viewport: FileReadResult, selection: NSRange) -> NSRange {
-    let caret = away ?? position(utf16Offset: selection.location)
+  /// the end of the text when the viewport does not hold them (`away`). A caret on lines that
+  /// `lineMove` moved goes with them.
+  public mutating func show(
+    _ viewport: FileReadResult, selection: NSRange, lineMove: EditorLineMove? = nil
+  ) -> NSRange {
+    let made = moves.take(lineMove)
+    // A view that is new has no text whose lines moved.
+    let move = source.isEmpty ? nil : made
+    let caret = (away ?? position(utf16Offset: selection.location)).map { move?.moved($0) ?? $0 }
     let carried =
       away == nil
-      ? EditorDisplayWindow.carried([selection], text: source, from: firstLine, into: viewport)
+      ? EditorDisplayWindow.carried(
+        [selection], text: source, from: firstLine, into: viewport, moved: move)
       : nil
     source = EditorEditing.viewportText(viewport.lines)
     firstLine = viewport.fromLine

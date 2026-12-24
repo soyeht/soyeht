@@ -73,8 +73,9 @@ extension EngineClient {
     guard !edits.isEmpty, let view = editorFiles[fileId] else { return }
     invalidateEditorRefresh(fileId)
     let (base, disk) = (view.textRevision ?? view.file.revision, view.file.diskRevision)
-    editorWriteQueues[fileId, default: EditorWriteQueue(base: base, seenDiskRevision: disk)]
-      .append(edits, base: base, seenDiskRevision: disk)
+    let queue = EditorWriteQueue(base: base, seenDiskRevision: disk, page: view.viewport)
+    editorWriteQueues[fileId, default: queue].append(edits, base: base, seenDiskRevision: disk)
+    if !connected { editorWriteQueues[fileId]?.waitedForConnection = true }
     if !view.file.dirty { updateEditor(fileId) { $0.file.dirty = true } }
     // Typing over a conflict on screen is the person's choice of their draft, and a keystroke on a
     // connection that is up tries again what got no answer on it.
@@ -176,7 +177,12 @@ extension EngineClient {
       } catch {
         guard editorWriteQueues[fileId]?.next?.key == batch.key else { return }
         // Only an answer of the engine refuses an edit; anything else leaves it to be sent again.
-        if let refusal = EditorEditRefusal(error) { return refuse(fileId, refusal, error) }
+        if let refusal = EditorEditRefusal(error) {
+          if await placeRefusedEdits(fileId, error) { continue }
+          guard editorWriteQueues[fileId]?.next?.key == batch.key else { return }
+          guard connected else { return halt(fileId, .unanswered) }
+          return refuse(fileId, refusal, error)
+        }
         guard connected else { return halt(fileId, .unanswered) }
         // A connection that came back since the request was made takes it at once.
         guard connectionRevision == connection else { continue }
@@ -200,6 +206,33 @@ extension EngineClient {
       }
     }
     scheduleEditorReload(fileId)
+  }
+
+  /// Puts the edits the engine refused on the text another writer made of the one they were typed
+  /// on, and shows it with them. False when they stay refused: `error` is another reason, or their
+  /// place there is not sure.
+  private func placeRefusedEdits(_ fileId: String, _ error: any Error) async -> Bool {
+    guard case ClientFailure.remote(ErrorKind.stale_version.rawValue, _, _) = error,
+      let refused = editorWriteQueues[fileId], refused.mayBePlaced
+    else { return false }
+    let read: FileReadResult
+    do {
+      guard let page = try await readHeldEditorPage(fileId) else { return false }
+      read = page
+    } catch {
+      // The refusal is what the person is told, and it holds the edits.
+      return false
+    }
+    // More can have been typed meanwhile, on the same old text.
+    guard let queue = editorWriteQueues[fileId], queue.next?.key == refused.next?.key,
+      queue.mayBePlaced, !read.file.conflicted, let placed = queue.placed(on: read)
+    else { return false }
+    editorWriteQueues[fileId] = placed.queue
+    acceptEditorRead(read, requested: EditorViewportPaging.pageLines)
+    updateEditor(fileId) {
+      $0.lineMove = EditorLineMove(page: $0.pageRead, from: placed.from, by: placed.by)
+    }
+    return true
   }
 
   private static let editorRetryWait = Duration.milliseconds(ClientPolicy.editorSaveRetryMs)
@@ -352,6 +385,7 @@ extension EngineClient {
       return nil
     }
     editorWriteQueues[fileId]?.shown = queue.batches.count
+    editorWriteQueues[fileId]?.page = read
     return page
   }
 
@@ -359,6 +393,7 @@ extension EngineClient {
   func holdEditorWrites() {
     for (fileId, queue) in editorWriteQueues {
       halt(fileId, queue.halt ?? .unanswered)
+      if queue.hasUnacknowledged { editorWriteQueues[fileId]?.waitedForConnection = true }
     }
   }
 
