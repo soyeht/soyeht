@@ -58,8 +58,7 @@ struct WritingTextViewport: WritingScrollViewport {
     func textViewDidChangeSelection(_ notification: Notification) {
       guard !rendering else { return }
       let range = textView.selectedRange()
-      text.selected(range)
-      guard let start = text.position(utf16Offset: range.location),
+      guard let start = text.selected(range),
         let end = text.position(utf16Offset: NSMaxRange(range))
       else { return }
       parent.selection = SoyehtProtocol.TextRange(start: start, end: end)

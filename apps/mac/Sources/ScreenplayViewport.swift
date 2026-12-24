@@ -110,9 +110,7 @@ struct ScreenplayViewport: WritingScrollViewport {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-      if !applying { text.selected(textView.selectedRange()) }
-      guard !applying, let position = text.position(utf16Offset: textView.selectedRange().location)
-      else { return }
+      guard !applying, let position = text.selected(textView.selectedRange()) else { return }
       if parent.activeLine != position.line {
         parent.activeLine = position.line
         restyle(selection: textView.selectedRange())
