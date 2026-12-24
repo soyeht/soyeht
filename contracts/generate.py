@@ -10,7 +10,7 @@ from client_policy import render_client_policy
 from compat import _reachable as reachable
 from compat import released_problems
 from design_tokens import TOKENS_PATH, render_tokens
-from generated_header import header_text, rustfmt
+from generated_header import header_text, impostors, rustfmt
 from legacy import LEGACY_SOURCE, render_legacy, validate_legacy
 from move_rules import render_move_rules
 from profile_contract import PROFILES_SOURCE, render_profiles, validate_profiles
@@ -653,6 +653,9 @@ def main():
             path.write_text(content)
     if mismatches:
         raise SystemExit("Generated files differ:\n" + "\n".join(mismatches))
+    if args.check and (strangers := impostors(ROOT, outputs)):
+        raise SystemExit("The gates take these files for generated ones, and the generator does not write them. Remove "
+                         "the header, rename the file, or delete what is left of an old output:\n" + "\n".join(strangers))
 
 
 if __name__ == "__main__":
