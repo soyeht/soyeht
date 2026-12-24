@@ -87,10 +87,10 @@ fn a_file_request_does_not_expire_while_its_work_runs() {
         .unwrap();
 
     let open = |core: &Core| core.store.agent_open_requests("agent").unwrap().len();
-    core.agents.get_mut("agent").unwrap().files_under_way = true;
+    core.agents.get_mut("agent").unwrap().files_under_way = Some(core.now_ms());
     core.decide_open_questions("agent", &mut state).unwrap();
     assert_eq!(open(&core), 1);
-    core.agents.get_mut("agent").unwrap().files_under_way = false;
+    core.agents.get_mut("agent").unwrap().files_under_way = None;
     core.decide_open_questions("agent", &mut state).unwrap();
     assert_eq!(open(&core), 0, "nothing works on it, so its time ran out");
     crate::test_paths::remove_after(core, root);

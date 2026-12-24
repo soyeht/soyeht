@@ -156,6 +156,10 @@ struct WebPaneKey: Hashable {
   private let pageObservation: WebPageObservation
   @ObservationIgnored
   private var inputMonitor: Any?
+  /// Whether the page is drawn where the person sees it. A pane behind another in a tab group
+  /// stays mounted at the same place, and takes no input.
+  @ObservationIgnored
+  var onScreen = false
   let elementPicker: WebElementPicker
   @ObservationIgnored
   private let reader: WebPageReader
@@ -589,16 +593,8 @@ struct WebPaneKey: Hashable {
   }
 
   private func observeHumanInput(_ event: NSEvent, in view: WKWebView?) {
-    guard let view, event.window === view.window else { return }
-    if event.type == .keyDown {
-      guard let responder = view.window?.firstResponder as? NSView,
-        responder === view || responder.isDescendant(of: view)
-      else { return }
-      noteHumanInput()
-      return
-    }
-    let point = view.convert(event.locationInWindow, from: nil)
-    if view.bounds.contains(point) { noteHumanInput() }
+    guard let view, WebPagePersonInput.takes(event, page: view, onScreen: onScreen) else { return }
+    noteHumanInput()
   }
 }
 

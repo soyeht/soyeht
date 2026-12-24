@@ -36,7 +36,7 @@ extension EngineClient {
   func perform(onPane paneId: String, _ action: @escaping @MainActor () async throws -> Void) {
     Task {
       do { try await action() } catch {
-        if !absorbMissingPane(paneId, error) { problem = error.localizedDescription }
+        if !absorbMissingPane(paneId, error) { tell(error) }
       }
     }
   }
@@ -111,7 +111,7 @@ extension EngineClient {
     _ error: any Error, kind: String, key: String, rereading paneId: String? = nil
   ) {
     guard let failure = error as? ClientFailure, failure.isTransient else {
-      problem = error.localizedDescription
+      tell(error)
       return
     }
     ClientDiagnostics.reportOnce(

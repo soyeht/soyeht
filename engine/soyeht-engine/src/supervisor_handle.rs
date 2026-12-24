@@ -517,7 +517,8 @@ impl Core {
             .collect();
         // A confirmation says the supervisor may forget an operation, so it follows every input
         // on its way: one for that operation that the supervisor has not yet seen would find it
-        // forgotten and write again.
+        // forgotten and write again. One key is used again after its confirmation, on purpose: the
+        // part of a language server's write that the process took nothing of (`part_taken`).
         if batch
             .iter()
             .any(|request| matches!(request, Request::ConfirmInput { .. }))
