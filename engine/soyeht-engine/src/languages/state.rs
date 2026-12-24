@@ -235,17 +235,19 @@ impl Server {
                         );
                     }
                 }
-                Incoming::Diagnostics { uri, diagnostics } => {
-                    if let Some(document) = self.documents.get(&uri) {
-                        let items: Vec<FileDiagnostic> = diagnostics
+                Incoming::Diagnostics(published) => {
+                    if let Some(document) = self.documents.get(&published.uri) {
+                        let items: Vec<FileDiagnostic> = published
+                            .diagnostics
                             .into_iter()
                             .map(super::runtime::wire_diagnostic)
                             .collect();
-                        let (items, omitted) = super::runtime::bounded_diagnostics(
+                        let (items, unsent) = super::runtime::bounded_diagnostics(
                             &document.file_id,
                             document.revision,
                             items,
                         )?;
+                        let omitted = published.omitted + unsent;
                         if omitted > 0 {
                             Line::new("engine.lsp_diagnostics_truncated")
                                 .field("fileId", &document.file_id)
