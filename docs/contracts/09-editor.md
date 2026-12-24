@@ -112,7 +112,8 @@ watches the disk, keeps history); the app renders and edits.
 14a. Text typed without a connection to the engine stays in the pane and in the client, and the
     next connection sends it, with the revision it was typed on and the same idempotency key, so
     an edit whose answer was lost is made once. The client holds it in memory only: until the
-    engine has it, quitting the app loses it. The page, the scroll position, the caret and the
+    engine has it, it ends with the app (what the Mac does when asked to quit is item 14b). The
+    page, the scroll position, the caret and the
     keyboard stay where they were; the status bar says that there is no connection, with no
     dialog, and the header says "saved" only of text the engine has and wrote to the disk.
     - The caret can be off the page the pane has, which no connection can bring (item 9e). A key
@@ -160,6 +161,15 @@ watches the disk, keeps history); the app renders and edits.
       client says so, with the file.
     - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
       over a conflict, and an edit the engine refuses is told and dropped.
+14b. The Mac app does not quit with text of 14a that no engine has without asking: from the
+    menu or `Cmd+Q`, the Dock, a logout or a restart of the Mac, or by closing its window. It
+    sends the text first, for at most `x-clientPolicy.timeouts.machineProbeMs`, and quits when
+    all of it arrived, or when there was none. Otherwise one question, over whatever sheet is
+    up, names the files (`x-clientPolicy.caps.quitFilesNamed` of them, then how many more).
+    Keeping the app open is the primary answer, given by Return and Escape; only the button that
+    says so quits and loses the text. A logout or restart waits for that answer. Removing a
+    saved machine, and going on with a changed engine of one, say in their questions which files
+    of that machine lose their changes; a removal sends them first, in the same time.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently.

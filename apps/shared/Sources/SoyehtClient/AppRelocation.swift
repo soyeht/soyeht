@@ -79,7 +79,7 @@
           bundleId: profile.appBundleId, appName: profile.macAppName,
           folders: AppPlacement.installFolders(home: home)),
         relauncher: WorkspaceRelauncher(), preferences: UserDefaultsClientPreferenceStore(),
-        quit: { NSApplication.shared.terminate(nil) })
+        quit: { NSApplication.shared.terminateFromRunLoop() })
     }
 
     /// `carriesPrograms` is whether the bundle holds the command line: a copy without it starts

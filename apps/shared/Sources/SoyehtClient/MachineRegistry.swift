@@ -126,6 +126,9 @@ public final class MachineRegistry {
     }
   }
 
+  /// The local engine's client and each machine's.
+  public var clients: [EngineClient] { [local] + handles.map(\.client) }
+
   /// The engine the window shows. A machine that was removed leaves the window on the local one.
   public var active: EngineClient {
     machineInView?.client ?? local
@@ -194,6 +197,8 @@ public final class MachineRegistry {
   /// confirmed: `leavingMoveOpen`.
   @discardableResult
   public func remove(_ id: String, leavingMoveOpen: Bool = false) async throws -> Removal {
+    // What was typed there goes first: the client that holds it goes with the machine.
+    await EngineClient.sendUnsentEdits(of: handles.filter { $0.id == id }.map(\.client))
     guard let index = handles.firstIndex(where: { $0.id == id }) else { return .removed }
     try keepForAMove(id, leavingMoveOpen: leavingMoveOpen)
     var removal = Removal.removed

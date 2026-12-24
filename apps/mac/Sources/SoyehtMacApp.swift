@@ -9,6 +9,7 @@ import os
 
 @main @MainActor
 struct SoyehtMacApp: App {
+  @NSApplicationDelegateAdaptor private var quitDelegate: QuitDelegate
   @State private var client: EngineClient
   @State private var machines: MachineRegistry
   @State private var themeStore = SoyehtThemeStore.shared
@@ -164,6 +165,7 @@ struct SoyehtMacApp: App {
       .modifier(
         AppQuestions(relocation: appRelocation, engineService: engineService, client: client)
       )
+      .modifier(QuitWiring(delegate: quitDelegate, machines: machines))
       .questionsNeverHoldQuit()
   }
 

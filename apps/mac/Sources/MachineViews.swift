@@ -152,6 +152,7 @@ struct MachineStrip: View {
   @Bindable var machines: MachineRegistry
   let handle: MachineHandle
   @State private var confirmsRemoval = false
+  @State private var asksToConfirm = false
   /// What the question of the removal said about a move of the machine.
   @State private var removal = MachineRemoval.asks
 
@@ -195,15 +196,24 @@ struct MachineStrip: View {
     } message: {
       Text(
         (["Its workspaces keep running on that machine. This window forgets it."]
-          + [removal.note].compactMap { $0 } + handle.removalNotes).joined(separator: " "))
+          + [
+            removal.note, handle.client.unsentEditsNote(ClientPolicy.machineRemoveUnsentLoss),
+          ].compactMap { $0 } + handle.removalNotes).joined(separator: " "))
     }
   }
 
   @ViewBuilder private func actions(_ status: MachineStatus) -> some View {
     HStack(spacing: MacTheme.Space.x8) {
       if let title = status.confirmTitle {
-        Button(title) { confirm() }.buttonStyle(.panePrimary)
+        Button(title) { askConfirmation() }.buttonStyle(.panePrimary)
           .accessibilityIdentifier("machine-confirm")
+          .confirmationDialog(title, isPresented: $asksToConfirm) {
+            Button(title, role: .destructive) { confirm() }
+            // Return keeps what was typed.
+            Button(ClientPolicy.cancel, role: .cancel) {}.keyboardShortcut(.defaultAction)
+          } message: {
+            Text(changeNote ?? "")
+          }
       }
       if status.canTryAgain {
         Button(status.retryTitle) { handle.tryAgain() }.buttonStyle(.panePrimary)
@@ -230,6 +240,15 @@ struct MachineStrip: View {
       }
       .buttonStyle(.paneSecondary)
     }
+  }
+
+  /// What going on with another engine loses of what was typed here; nil when nothing.
+  private var changeNote: String? {
+    handle.client.unsentEditsNote(ClientPolicy.machineChangeUnsentLoss)
+  }
+
+  private func askConfirmation() {
+    if changeNote == nil { confirm() } else { asksToConfirm = true }
   }
 
   private func confirm() {
