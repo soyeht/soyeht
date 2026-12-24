@@ -45,6 +45,8 @@ fn child(parent: &File, name: &CString, flags: i32, mode: libc::mode_t) -> Resul
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
+/// Opens each folder from `/` on. The root's own folders are walked like the rest, so the root must
+/// be canonical: one spelled through a link (on macOS, anything under `/var` or `/tmp`) is refused.
 pub(super) fn open_directory<'a>(
     components: impl Iterator<Item = Component<'a>>,
 ) -> Result<Directory> {

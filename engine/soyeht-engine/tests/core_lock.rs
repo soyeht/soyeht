@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
+    path::Path,
     process::Command,
     thread,
     time::{Duration, Instant},
@@ -50,9 +51,12 @@ fn install_slow_usage_source(rig: &Rig) {
 /// served meanwhile. What the agent was told.
 fn answer_after_the_others(note: &str, method: &str, prompt: &str) -> String {
     let rig = Rig::new();
-    let path = rig.path.join("agent-note.txt");
-    fs::write(&path, note).unwrap();
     let (mut client, pane) = rig.agent();
+    // The agent names the file by the folder it was given, which holds no link: the rig's own does
+    // on macOS.
+    let folder = client.pane(&pane)["cwd"].as_str().unwrap().to_owned();
+    let path = Path::new(&folder).join("agent-note.txt");
+    fs::write(&path, note).unwrap();
     let text = format!("{prompt}:{}", path.display());
     disk_gate::others_served_during(&rig, method, || {
         let prompt = json!({"paneId":pane,"text":text,"idempotencyKey":"file"});
