@@ -156,8 +156,9 @@ pub enum Unsent {
     Disconnected,
     /// No answer came, or the request could not be queued: they are sent again shortly.
     Late,
-    /// An answer this client cannot read. The next keystroke or connection sends them again.
-    Unreadable,
+    /// The same request would get the same again at once: an answer this client cannot read, or
+    /// a request it does not make of this engine. Each try waits longer than the one before.
+    Recurring,
 }
 
 impl Unsent {
@@ -165,13 +166,14 @@ impl Unsent {
         match error {
             Error::Remote(_) => Self::Refused,
             Error::Disconnected => Self::Disconnected,
-            Error::Json(_) | Error::Protocol(_) | Error::Invalid(_) => Self::Unreadable,
-            Error::Io(_)
-            | Error::Timeout(_)
-            | Error::Busy
+            Error::Json(_)
+            | Error::Protocol(_)
+            | Error::Invalid(_)
             | Error::Pairing(_)
-            | Error::NotOffered(_)
-            | Error::TerminalNotTakingInput => Self::Late,
+            | Error::NotOffered(_) => Self::Recurring,
+            Error::Io(_) | Error::Timeout(_) | Error::Busy | Error::TerminalNotTakingInput => {
+                Self::Late
+            }
         }
     }
 }
@@ -515,6 +517,7 @@ mod tests {
             (file_id.as_str(), send, why),
             ("f", 4, Unsent::Disconnected)
         );
+        assert_eq!(Unsent::of(&Error::NotOffered("no")), Unsent::Recurring);
         assert!(
             failure(
                 &EditorCommand::Watch {

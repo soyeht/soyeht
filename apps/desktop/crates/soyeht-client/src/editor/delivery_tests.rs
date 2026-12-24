@@ -157,12 +157,17 @@ fn a_write_with_no_answer_is_sent_again_shortly_and_its_late_failure_is_not_the_
 }
 
 #[test]
-fn an_answer_that_cannot_be_read_waits_for_the_next_key() {
+fn an_answer_that_would_come_again_is_tried_after_a_growing_wait() {
     let mut state = ab();
     let first = writes(&type_text(&mut state, "x")).remove(0);
-    assert!(writes(&fail_write(&mut state, "main", Unsent::Unreadable)).is_empty());
-    let next = writes(&type_text(&mut state, "y")).remove(0);
-    assert_eq!((next.key, next.text), (first.key, first.text));
+    let again = writes(&fail_write(&mut state, "main", Unsent::Recurring)).remove(0);
+    let later = writes(&fail_write(&mut state, "main", Unsent::Recurring)).remove(0);
+    assert!(Duration::ZERO < again.after && again.after < later.after);
+    assert_eq!((later.key, later.text), (first.key, first.text));
+    assert_eq!(notice(&state), Some(EDITOR_EDITS_HELD));
+
+    answer(&mut state, written("main", "e1", 2, 1));
+    assert_eq!(notice(&state), None);
 }
 
 #[test]
@@ -298,6 +303,14 @@ fn an_undo_is_not_taken_while_nothing_can_be_sent_and_no_key_waits_for_it() {
     type_text(&mut state, "x");
     state.editors.replay("e1", false);
     fail_write(&mut state, "main", Unsent::Late);
+    let after = answer(&mut state, written("main", "e1", 2, 1));
+    assert!(!replays(&after), "{after:?}");
+
+    // Asked while a write that already failed is on its way again.
+    let mut state = ab();
+    type_text(&mut state, "x");
+    fail_write(&mut state, "main", Unsent::Late);
+    state.editors.replay("e1", false);
     let after = answer(&mut state, written("main", "e1", 2, 1));
     assert!(!replays(&after), "{after:?}");
 }

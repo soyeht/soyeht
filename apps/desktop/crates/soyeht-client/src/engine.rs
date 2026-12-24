@@ -323,8 +323,10 @@ impl Engine {
             let queue = queue.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(wait);
-                // ignored: the worker is gone only when the application quits.
-                if queue.send(command).is_err() {}
+                // The worker is gone only when the application quits.
+                if queue.send(command).is_err() {
+                    soyeht_platform::log::event("desktop.delayed_command_dropped", &[]);
+                }
             });
             return Ok(());
         }

@@ -56,10 +56,14 @@ impl EditorFile {
         !self.writing && self.doc.conflicted && !self.queue.has_seen(&self.doc.disk_revision)
     }
 
-    /// Whether nothing moves the queue: there is no connection, or edits wait with no write on
-    /// its way.
+    /// Whether the engine is not taking the queue: there is no connection, edits wait with no
+    /// write on its way, or the write on its way is one that already failed.
     pub(super) fn is_stalled(&self) -> bool {
-        self.offline || (self.has_unsent() && !self.queue.is_sending())
+        self.offline || self.is_held_up()
+    }
+
+    fn is_held_up(&self) -> bool {
+        self.has_unsent() && (!self.queue.is_sending() || self.queue.is_unanswered())
     }
 
     /// Whether as much waits for the engine as the client keeps: no more is typed until it is
@@ -86,7 +90,8 @@ impl EditorFile {
         } else if self.offline {
             Some(EDITOR_NOT_CONNECTED)
         } else {
-            (self.has_unsent() && self.waits_for_choice()).then_some(EDITOR_EDITS_HELD)
+            (self.is_held_up() || (self.has_unsent() && self.waits_for_choice()))
+                .then_some(EDITOR_EDITS_HELD)
         }
     }
 
@@ -125,13 +130,13 @@ impl EditorFile {
         self.give_up_commands();
         match why {
             Unsent::Late => self.send_after(RETRY),
-            // It would come again at once, with everything sent each time: the next keystroke
-            // tries, and when a full queue takes none, a try after a longer wait each time.
-            Unsent::Unreadable if self.is_full() => {
+            // It would come again at once, with everything sent each time, so the tries come
+            // further apart until one is taken, as the Mac's do.
+            Unsent::Recurring => {
                 let wait = self.backoff.next();
                 self.send_after(wait)
             }
-            Unsent::Unreadable | Unsent::Disconnected | Unsent::Refused => Vec::new(),
+            Unsent::Disconnected | Unsent::Refused => Vec::new(),
         }
     }
 

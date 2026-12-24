@@ -40,6 +40,8 @@ pub(super) struct WriteQueue {
     /// The disk revision the person had on screen at the last keystroke.
     seen_disk: String,
     sending: Option<u64>,
+    /// A send got no answer it could use, and no batch has been taken since.
+    unanswered: bool,
     sends: u64,
     bytes: usize,
 }
@@ -80,6 +82,10 @@ impl WriteQueue {
 
     pub fn is_sending(&self) -> bool {
         self.sending.is_some()
+    }
+
+    pub fn is_unanswered(&self) -> bool {
+        self.unanswered
     }
 
     #[cfg(test)]
@@ -146,6 +152,7 @@ impl WriteQueue {
         };
         self.bytes -= weight(&batch.edits);
         self.sending = None;
+        self.unanswered = false;
         revision.clone_into(&mut self.base);
         true
     }
@@ -156,6 +163,7 @@ impl WriteQueue {
         let ours = self.sending == Some(send);
         if ours {
             self.sending = None;
+            self.unanswered = true;
         }
         ours
     }
@@ -175,6 +183,7 @@ impl WriteQueue {
     pub fn discard(&mut self) {
         self.batches.clear();
         self.sending = None;
+        self.unanswered = false;
         self.bytes = 0;
     }
 }
@@ -192,7 +201,11 @@ mod tests {
         for case in cases {
             let edit =
                 |key: &str| -> TextEdit { serde_json::from_value(case[key].clone()).unwrap() };
-            let (waiting, typed) = (edit("waiting"), edit("typed"));
+            let (mut waiting, typed) = (edit("waiting"), edit("typed"));
+            let times = case["waitingTimes"].as_u64();
+            if let Some(times) = times {
+                waiting.text = waiting.text.repeat(usize::try_from(times).unwrap());
+            }
             let mut queue = WriteQueue::default();
             queue.push(std::slice::from_ref(&waiting), "1", "1");
             queue.push(std::slice::from_ref(&typed), "1", "1");
@@ -202,9 +215,13 @@ mod tests {
                 .map(|batch| batch.edits.clone())
                 .collect();
             let wanted = match case["joined"].as_str() {
+                // A case that repeats the waiting text writes only what follows it.
                 Some(text) => vec![vec![TextEdit {
                     range: waiting.range.clone(),
-                    text: text.into(),
+                    text: match times {
+                        Some(_) => format!("{}{text}", waiting.text),
+                        None => text.into(),
+                    },
                 }]],
                 None => vec![vec![waiting], vec![typed]],
             };
