@@ -10,11 +10,15 @@ use std::{
     env,
     path::PathBuf,
     process::ExitCode,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+/// The bound on `ptyd.log`, from the moment this supervisor is the only one of its folder.
+type Log = Arc<Mutex<Option<StderrRotation>>>;
+
 fn main() -> ExitCode {
-    match run() {
+    let log = Log::default();
+    let status = match run(&log) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             // Copy diagnostics keeps only structured lines, so the reason it will not start is one:
@@ -24,10 +28,13 @@ fn main() -> ExitCode {
             eprintln!("soyeht-ptyd: {error}");
             ExitCode::FAILURE
         }
-    }
+    };
+    // After the reason above, which belongs in the live file and not in one put aside.
+    end_log(&log);
+    status
 }
 
-fn run() -> Result<()> {
+fn run(log: &Log) -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.as_slice() == ["--protocol-version"] {
         println!("{}", soyeht_ptyd::wire::VERSION);
@@ -41,8 +48,6 @@ fn run() -> Result<()> {
         soyeht_ptyd::pipe_guard::run(fd)?;
         return Ok(());
     }
-    // The guardian above has a log of its own.
-    let log = KeptLog(Arc::new(Mutex::new(stderr_rotation::bound_stderr())));
     // One descriptor or more for every terminal and agent: the limit a service starts with holds
     // about seventy panes. The guardian above is not a supervisor and keeps the one it got.
     soyeht_platform::descriptors::raise_and_log();
@@ -61,21 +66,19 @@ fn run() -> Result<()> {
         data: directory.clone(),
         log: PTYD_LOG,
     });
-    let at_exit = Arc::clone(&log.0);
-    soyeht_ptyd::server::run(&directory, move || end_log(&at_exit))?;
-    Ok(())
+    let at_exit = Arc::clone(log);
+    soyeht_ptyd::server::run(
+        &directory,
+        || *kept(log) = stderr_rotation::bound_stderr(),
+        move || end_log(&at_exit),
+    )
 }
 
-/// The bound on `ptyd.log`, until `run` ends or the supervisor exits because its program is gone.
-struct KeptLog(Arc<Mutex<Option<StderrRotation>>>);
-
-impl Drop for KeptLog {
-    fn drop(&mut self) {
-        end_log(&self.0);
-    }
+fn kept(log: &Log) -> MutexGuard<'_, Option<StderrRotation>> {
+    log.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Writes the last lines into the file.
-fn end_log(log: &Mutex<Option<StderrRotation>>) {
-    drop(log.lock().unwrap_or_else(PoisonError::into_inner).take());
+fn end_log(log: &Log) {
+    drop(kept(log).take());
 }

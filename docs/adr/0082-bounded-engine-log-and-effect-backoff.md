@@ -73,8 +73,9 @@ the first thread needs to copy 64 KiB of memory.
 - On shutdown the engine writes a marker line into the pipe and waits until the
   copy threads have passed it, so every line written before shutdown is in the
   file, but for those counted as lost, even when a process the engine started
-  still holds the pipe or the host is slow. The wait is bounded (10 s) only against a disk that has stopped
-  answering; lines still in the pipe or in memory after that are lost.
+  still holds the pipe or the host is slow. The wait is bounded (10 s) only
+  against a disk that has stopped answering; lines still in the pipe or in memory
+  after that are lost.
 - A log on a disk that has stopped answering costs about 2 MiB of memory: the
   lines that wait and the ones being written, beside short copies of a line or of
   what was just read.
@@ -84,5 +85,7 @@ the first thread needs to copy 64 KiB of memory.
 - `ptyd.log` was not covered at first, since the supervisor writes a few lines per
   start. It is now (2026-12-24): both programs use the same rotation
   (`soyeht_platform::log::stderr_rotation`), whose own events are named `log.*` in
-  either file. A supervisor that ends because its program was removed waits for
-  its last lines first.
+  either file. A supervisor bounds the file only once it holds the lock of its data
+  directory, so one that finds another running never rotates that one's log. One that
+  ends, because it failed or because its program was removed, waits for its last lines
+  first.

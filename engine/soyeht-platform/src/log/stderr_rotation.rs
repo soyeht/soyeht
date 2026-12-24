@@ -111,18 +111,18 @@ impl Drop for StderrRotation {
 /// Waits until the copy threads have written everything `writer` carried before this call.
 /// The marker travels behind those bytes, so the wait ends when they are in the file, even
 /// when a process this one started still holds the pipe open. `false` means one of them
-/// is gone or did not answer in `deadline`.
+/// is gone or did not answer in `deadline`, or that the system had no thread for the marker.
 fn flush(writer: &PipeWriter, flushed: &mpsc::Receiver<()>, deadline: Duration) -> bool {
     // A thread writes the marker so that a pipe nobody drains cannot hold the caller past
     // `deadline`. The marker is shorter than the atomic pipe write, so it stays one line.
     let Ok(mut writer) = writer.try_clone() else {
         return false;
     };
-    thread::spawn(move || {
+    let writing = thread::Builder::new().spawn(move || {
         // ignored: A failed write means the reading thread is gone; the caller sees that on `flushed`.
         let _ = writer.write_all(FLUSH_MARKER);
     });
-    flushed.recv_timeout(deadline).is_ok()
+    writing.is_ok() && flushed.recv_timeout(deadline).is_ok()
 }
 
 #[cfg(test)]

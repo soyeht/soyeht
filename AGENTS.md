@@ -24,13 +24,14 @@ Each layer depends only on the layers listed above it.
    `engine/soyeht-platform` sits at the same level: the operating-system seams
    (the local endpoint, owner-only files, process launch and termination, the user's
    identity, whether what the account started outlives its last session, the native data directory,
-   the structured log line, the limit of open files, and the program's own file with the Linux login
-   units that name it: `program` and `program::unit`). It has no Soyeht dependencies, and these system
+   the structured log line, the limit on the size of a program's standard-error log
+   (`log::stderr_rotation`, ADR 0082), the limit of open files, and the program's own file with the
+   Linux login units that name it: `program` and `program::unit`). It has no Soyeht dependencies, and these system
    calls live there (ADR 0086). It also holds `hold_cost`, an accounting facility like `log`
    and not an operating-system seam: the time a hold of the engine's Core lock spent on
    statements, segment files and the file port (ADR 0147). A crate above it may keep a `cfg` module for a concern
-   specific to its own job (`soyeht-ptyd`'s child, pty and login session, the engine's log rotation, the
-   desktop's `os_notify`), under the rule below: the same public shape on every system.
+   specific to its own job (`soyeht-ptyd`'s child, pty and login session, the desktop's
+   `os_notify`), under the rule below: the same public shape on every system.
    `engine/soyeht-process`, the bounded runner for every external command the engine
    starts, depends on nothing but `soyeht-platform` (ADR 0079). Its `curl` module is the engine's
    one place that builds a request for the system's `curl` (no `.curlrc`, no globbing, no redirect
