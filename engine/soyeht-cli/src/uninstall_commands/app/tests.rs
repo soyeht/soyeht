@@ -161,7 +161,11 @@ fn no_folder_is_removed_when_the_processes_cannot_all_be_read() {
     let folder = unpacked(&temporary, "appimage_extracted_unread");
     let folders = [temporary];
     let unread = || Err(io::Error::other("past a bound"));
-    assert_eq!(forget_unused(&folders, unread), Vec::<String>::new());
+    let named = format!(
+        "the folder the AppImage unpacked, {} (the running programs could not all be read)",
+        folder.display()
+    );
+    assert_eq!(forget_unused(&folders, unread), [named]);
     assert!(folder.is_dir());
     assert_eq!(
         forget_unused(&folders, || Ok(Vec::new())),

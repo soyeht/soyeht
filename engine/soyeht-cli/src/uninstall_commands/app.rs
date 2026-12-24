@@ -33,7 +33,7 @@ pub(super) fn forget_extracted(temporary: &[PathBuf]) -> Vec<String> {
 }
 
 /// [`forget_extracted`], with what says where the processes of this person are from. When that
-/// cannot be said, nothing is removed.
+/// cannot be said, nothing is removed and each folder is returned.
 fn forget_unused(
     temporary: &[PathBuf],
     places: impl FnOnce() -> io::Result<Vec<PathBuf>>,
@@ -64,9 +64,15 @@ fn forget_unused(
             .iter()
             .map(|place| resolved(place))
             .collect::<Vec<_>>(),
-        // Not knowing what is in use, nothing is removed.
+        // Not knowing what is in use, nothing is removed, and the person is told what stayed.
         Err(error) => {
             soyeht_platform::log::failure("uninstall.processes_unreadable", &error);
+            left.extend(found.iter().map(|path| {
+                format!(
+                    "the folder the AppImage unpacked, {} (the running programs could not all be read)",
+                    path.display()
+                )
+            }));
             return left;
         }
     };

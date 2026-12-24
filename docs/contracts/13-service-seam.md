@@ -403,7 +403,7 @@ of this person still uses: its program is inside, or its environment names the f
 The window of another profile is such a process (its programs run from the copy and name the
 folder), and so is a run started from the folder itself; their runtime removes it when they end.
 When the processes cannot all be read (more of them, or a longer environment, than the run reads),
-none of these folders is removed.
+none of these folders is removed, and the report names each of them as left behind.
 
 **The machines this computer paired with** (contract 22) go with the data too. Two things are kept:
 here, the access to each (its device key and token), and there, this computer's entry in that
