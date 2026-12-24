@@ -13,7 +13,8 @@ struct WritingTextViewport: WritingScrollViewport {
   let onEditingActivity: () -> Void
   let onFormatShortcut: (WritingFormatKind, SoyehtProtocol.TextRange) -> Void
 
-  @MainActor final class Coordinator: NSObject, WritingTextCoordinator, WritingViewportCoordinator {
+  @MainActor
+  final class Coordinator: WritingTextDelegate, WritingTextCoordinator, WritingViewportCoordinator {
     var parent: WritingTextViewport
     var client: EngineClient { parent.client }
     var file: EditorFileView { parent.view }
@@ -41,9 +42,7 @@ struct WritingTextViewport: WritingScrollViewport {
       scrollView = scroll
       configureTextView()
       listen()
-      pager.shown = { [weak self] in
-        self.flatMap { $0.pageView?.shown(of: $0.parent.view, as: $0.text) }
-      }
+      turnPages(with: pager, on: pageView)
       textView.writingFormatShortcutHandler = { [weak self] kind in
         self?.applyFormatShortcut(kind)
       }
@@ -85,20 +84,8 @@ struct WritingTextViewport: WritingScrollViewport {
       }
     }
 
-    func textView(
-      _ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange,
-      replacementString: String?
-    ) -> Bool {
-      edit(affectedCharRange, replacementString ?? "")
-      return false
-    }
-
-    func edit(_ range: NSRange, _ replacement: String) {
-      if waits(range, replacement) { return }
-      guard
-        let change = parent.client.type(
-          replacement, over: range, in: &text, caret: caret, of: fileId)
-      else { return }
+    override func edit(_ range: NSRange, _ replacement: String) {
+      guard let change = type(replacement, over: range) else { return }
       parent.onEditingActivity()
       let cursorPosition = text.position(utf16Offset: change.cursor) ?? change.edit.range.start
       parent.activeLine = cursorPosition.line

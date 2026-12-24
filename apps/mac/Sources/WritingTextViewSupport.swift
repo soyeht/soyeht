@@ -101,9 +101,23 @@ extension NSTextView {
   }
 }
 
+/// Takes every change of a writing text view for the document, which draws it: the text view makes
+/// none itself.
+@MainActor class WritingTextDelegate: NSObject, NSTextViewDelegate {
+  /// Puts `replacement` in place of `range` in the document.
+  func edit(_ range: NSRange, _ replacement: String) {}
+
+  func textView(
+    _ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?
+  ) -> Bool {
+    edit(range, replacementString ?? "")
+    return false
+  }
+}
+
 /// The coordinator of a writing text view. What it does the same way whatever the text looks like
 /// is here: whose place is the caret, and which page is drawn.
-@MainActor protocol WritingTextCoordinator: NSObject, NSTextViewDelegate {
+@MainActor protocol WritingTextCoordinator: WritingTextDelegate {
   associatedtype TextView: HostFileTextView
   var textView: TextView { get }
   var caret: EditorCaretKeeper { get }
@@ -112,8 +126,6 @@ extension NSTextView {
   var file: EditorFileView { get }
   /// Draws the document as the client has it now.
   func redraw()
-  /// Puts `replacement` in place of `range`, unless that waits for the page of the caret (`waits`).
-  func edit(_ range: NSRange, _ replacement: String)
 }
 
 extension WritingTextCoordinator {
@@ -163,6 +175,20 @@ extension WritingTextCoordinator {
     guard range == textView.selectedRange() else { return false }
     return client.keeps(
       { [weak self] in if let self { edit(textView.selectedRange(), replacement) } }, for: caret)
+  }
+
+  /// Makes an edit in the text on screen, and sends it (`EngineClient.type`). Nil when it waits, or
+  /// is not made.
+  func type(_ replacement: String, over range: NSRange) -> (edit: TextEdit, cursor: Int)? {
+    guard !waits(range, replacement) else { return nil }
+    return client.type(replacement, over: range, in: &text, caret: caret, of: fileId)
+  }
+
+  /// Reads the next page as `pageView` is scrolled.
+  func turnPages(with pager: EditorPager, on pageView: WritingPageView) {
+    pager.shown = { [weak self, weak pageView] in
+      self.flatMap { pageView?.shown(of: $0.file, as: $0.text) }
+    }
   }
 }
 
