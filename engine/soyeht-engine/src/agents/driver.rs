@@ -124,7 +124,7 @@ impl Core {
                 true
             }
             Message::Notification { method, params } => {
-                if method == "session/update" {
+                if method == soyeht_acp::session::UPDATE {
                     let observed = updates::update(
                         &self.store,
                         pane,
@@ -581,8 +581,7 @@ impl Core {
         };
         if open.is_empty() && saved.pane.state == PaneState::WaitingForYou && state.active.is_some()
         {
-            saved.pane.state = PaneState::Working;
-            saved.pane.phrase = "Agent is working".into();
+            super::show_working(&mut saved.pane);
             self.commit_agent(
                 saved.clone(),
                 state.clone(),
@@ -623,8 +622,7 @@ impl Core {
             &Purpose::identified(&prompt.prompt_id),
             self.now_ms(),
         )?;
-        saved.pane.state = PaneState::Working;
-        saved.pane.phrase = "Agent is working".into();
+        super::show_working(&mut saved.pane);
         self.commit_agent(saved, state, changes, None, json!({}))?;
         Ok(())
     }
