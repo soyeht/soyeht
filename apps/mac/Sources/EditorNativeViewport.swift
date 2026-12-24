@@ -265,6 +265,8 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     @objc private func visibleBoundsChanged(_ notification: Notification) {
+      // A render has not scrolled to where it goes until it ends; it asks for its page then.
+      guard !updating else { return }
       moveWindowIfNeeded()
       requestViewportIfNeeded()
     }
@@ -555,7 +557,7 @@ struct EditorNativeViewport: NSViewRepresentable {
         selections: ranges, language: language)
       if let plan = result.plan { apply(plan) }
       if let selections = result.selections {
-        textView.selectedRanges = selections.map(NSValue.init(range:))
+        EditorTextLayout.select(selections, in: textView)
         selectionChanged()
       }
       if let effect = result.effect { perform(effect) }
@@ -593,22 +595,13 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     private func apply(_ plan: EditorInputPlan) {
-      let changes = plan.replacements.filter { $0.range.length > 0 || !$0.text.isEmpty }
-      if !changes.isEmpty {
-        let storage = textView.textStorage
-        storage?.beginEditing()
-        for replacement in changes.sorted(by: { $0.range.location > $1.range.location }) {
-          storage?.replaceCharacters(in: replacement.range, with: replacement.text)
-        }
-        storage?.endEditing()
-        textView.didChangeText()
-      }
-      textView.selectedRanges = plan.selections.map(NSValue.init(range:))
-      selectionChanged()
-      measureWrap()
+      // Queued first: following the caret may ask for a page, and that read waits for the edits.
       if !plan.edits.isEmpty {
         parent.client.enqueueEditorEdits(fileId: parent.view.file.fileId, edits: plan.edits)
       }
+      EditorTextLayout.apply(plan, to: textView)
+      selectionChanged()
+      measureWrap()
     }
 
     private func attributed(
