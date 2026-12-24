@@ -186,40 +186,36 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
   var onCopy: (() -> Void)?
   /// Runs before text is composed (a dead key, an input method). False: it is not.
   var onCompose: (() -> Bool)?
-  /// Runs when the composition is over, unless its text was inserted, which the delegate hears.
+  /// Runs when the composition is over, however it ended.
   var onComposed: (() -> Void)?
   /// Keeps a Backspace while the caret is not on screen, and says whether it did: at the start of
   /// the text, where the text view then has its own, UIKit tells the delegate of none.
   var onDelete: (() -> Bool)?
-  private(set) var isMarking = false
-  private var isInserting = false
+  /// A call that starts, changes or ends a composition is being made. What UIKit asks and tells
+  /// the delegate meanwhile is a step of it.
+  private(set) var isComposing = false
 
   override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
-    if markedTextRange == nil, markedText?.isEmpty == false, onCompose?() == false { return }
-    ending {
-      isMarking = true
-      defer { isMarking = false }
-      super.setMarkedText(markedText, selectedRange: selectedRange)
-    }
+    let starts = markedTextRange == nil && markedText?.isEmpty == false
+    if starts, onCompose?() == false { return }
+    compose(starts) { super.setMarkedText(markedText, selectedRange: selectedRange) }
   }
 
-  override func unmarkText() { ending { super.unmarkText() } }
+  override func unmarkText() { compose { super.unmarkText() } }
 
-  override func insertText(_ text: String) {
-    let wasInserting = isInserting
-    isInserting = true
-    defer { isInserting = wasInserting }
-    super.insertText(text)
-  }
+  override func insertText(_ text: String) { compose { super.insertText(text) } }
 
-  private func ending(_ change: () -> Void) {
-    let composed = markedTextRange != nil
+  private func compose(_ starts: Bool = false, _ change: () -> Void) {
+    let isStep = isComposing
+    let composes = starts || markedTextRange != nil
+    isComposing = isStep || composes
     change()
-    if composed, markedTextRange == nil, !isInserting { onComposed?() }
+    isComposing = isStep
+    if !isStep, composes, markedTextRange == nil { onComposed?() }
   }
 
   override func deleteBackward() {
-    if onDelete?() != true { super.deleteBackward() }
+    if onDelete?() != true { compose { super.deleteBackward() } }
   }
 
   override func copy(_ sender: Any?) {
@@ -258,7 +254,7 @@ extension PhoneWritingTextView: WritingTextView {
     get { selectedRange }
     set { selectedRange = newValue }
   }
-  var hasComposition: Bool { isMarking || markedTextRange != nil }
+  var hasComposition: Bool { isComposing || markedTextRange != nil }
 
   func takeEdits(as file: EditorFileView) {
     if isEditable != file.takesEdits { isEditable = file.takesEdits }
