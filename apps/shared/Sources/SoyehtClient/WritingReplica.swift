@@ -517,15 +517,19 @@ extension EngineClient {
       tell(ClientFailure.disconnected)
       return nil
     }
+    let earlier = writingHistoryHolds[fileId]
     writingHistoryHolds[fileId] = .asked
     return Task {
-      if await replayHeldWritingHistory(fileId, direction) == false { nothingToReplay?() }
+      if await replayHeldWritingHistory(fileId, direction, after: earlier) == false {
+        nothingToReplay?()
+      }
     }
   }
 
-  /// Whether the engine changed the text; nil when it was not asked or did not say.
+  /// Whether the engine changed the text; nil when it was not asked or did not say. `earlier` is
+  /// what an Undo before this one still waits for, which stays when this one changes nothing.
   private func replayHeldWritingHistory(
-    _ fileId: String, _ direction: EditorHistoryDirection
+    _ fileId: String, _ direction: EditorHistoryDirection, after earlier: WritingHistoryHold?
   ) async -> Bool? {
     let discards = editorFiles[fileId]?.textDiscards
     sendAgainWhatWasUnanswered(fileId)
@@ -533,41 +537,48 @@ extension EngineClient {
     // The engine refused what was typed while it was on its way, and the person was told. An
     // Undo now would take back the words before it, which are still on screen.
     guard editorFiles[fileId]?.textDiscards == discards else {
-      writingHistoryHolds[fileId] = nil
+      writingHistoryHolds[fileId] = earlier
       return nil
     }
     let before = editorFiles[fileId]?.file.revision
     var applied: Bool?
+    var failure: (any Error)?
     do {
       applied = try await replayEditorHistory(fileId, direction: direction).applied
     } catch {
-      tell(error)
+      failure = error
     }
     let view = editorFiles[fileId]
-    writingHistoryHolds[fileId] =
-      view?.file.revision == before
-      ? nil : view.flatMap { UInt64($0.file.revision) }.map(WritingHistoryHold.awaitsPage)
+    let changed = view?.file.revision != before
+    let left = view.flatMap { UInt64($0.file.revision) }.map(WritingHistoryHold.awaitsPage)
+    writingHistoryHolds[fileId] = changed ? left : earlier
+    let behind = view?.viewport?.file.revision != view?.file.revision
+    if changed, behind {
+      // Typing waits for the page of what the engine changed, and a key is answered as after an
+      // edit it refused.
+      updateEditor(fileId) { $0.awaitedPage = .asked }
+      if let failure { _ = pauseWithoutPage(fileId, failure) }
+    } else if let failure {
+      tell(failure)
+    }
     // The request put off the reload that the last key was owed, or the new page did not come.
-    if view?.viewport?.file.revision != view?.file.revision { scheduleEditorReload(fileId) }
+    if behind { scheduleEditorReload(fileId) }
     return applied
   }
 
   /// Whether a key of a writing pane that shows `text` is not taken: an Undo or a Redo is on its
   /// way, or what it left is not on screen yet.
   func holdsKeyForHistory(_ text: WritingViewportText, of fileId: String) -> Bool {
-    guard let hold = writingHistoryHolds[fileId], let view = editorFiles[fileId] else {
-      return false
-    }
-    if case .awaitsPage(let revision) = hold, text.revision >= revision {
-      writingHistoryHolds[fileId] = nil
-      return false
-    }
-    if !connected {
+    guard let hold = writingHistoryHolds[fileId] else { return false }
+    if case .awaitsPage(let revision) = hold {
+      if text.revision >= revision {
+        writingHistoryHolds[fileId] = nil
+        return false
+      }
+      // Nothing is said while the page is on its way; once its read failed, every key is.
+      answerRefusedKey(fileId)
+    } else if !connected {
       tell(ClientFailure.disconnected)
-    } else if hold != .asked, editorRefreshTasks[fileId] == nil,
-      view.viewport?.file.revision != view.file.revision
-    {
-      scheduleEditorReload(fileId)
     }
     return true
   }

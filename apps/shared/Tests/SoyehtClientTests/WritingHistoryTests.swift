@@ -97,29 +97,42 @@
     #expect(pane.engine.replays == [.fileUndo])
   }
 
-  /// The engine made the change and the page that shows it did not come: a key would go to a place
-  /// of the text that is gone.
-  @MainActor @Test func noKeyIsTakenUntilThePageAnUndoLeftIsRead() async throws {
+  /// The engine made the change and the page that shows it cannot be read: a key would go to a
+  /// place of the text that is gone. Each one is answered, as after a refused edit.
+  @MainActor @Test func keysAreAnsweredWhileThePageAnUndoLeftCannotBeRead() async throws {
     let pane = try WritingSurface("", .text)
+    let client = pane.engine.client
     try pane.type("abc")
     try await pane.settle()
     var fails = true
     pane.engine.beforeRead = { _ in
-      if fails { throw ClientFailure.requestTimeout(RequestMethod.fileRead.rawValue) }
+      if fails { throw ClientFailure.remote(ErrorKind.internal_error.rawValue, "no page") }
     }
 
     try await pane.replay(.undo)
-    #expect(pane.engine.text == "")
+    #expect(client.problem?.contains("no page") == true)
+    try await until { client.editorRefreshTasks["file-1"] == nil }
+    let reads = pane.engine.reads
+    for key: Character in ["x", "y"] {
+      client.problem = nil
+      #expect(try !pane.takes(key))
+      #expect(client.problem?.contains("no page") == true)
+      try await until { client.editorRefreshTasks["file-1"] == nil }
+    }
+    #expect(pane.engine.reads >= reads + 2, "each key asks for the page again")
+    // An Undo with nothing left to undo does not open the pane to keys.
+    try await pane.replay(.undo)
+    #expect(try !pane.takes("z"))
+    try await until { client.editorRefreshTasks["file-1"] == nil }
     #expect(pane.source == "abc")
-    #expect(pane.engine.client.problem != nil)
-    #expect(try !pane.takes("x"))
+    #expect(pane.engine.text == "" && !client.hasUnacknowledgedEdits("file-1"))
 
-    try await until { pane.engine.client.editorRefreshTasks["file-1"] == nil }
     fails = false
-    #expect(try !pane.takes("x"), "the key asks for the page again")
+    #expect(try !pane.takes("x"))
     try await pane.settle()
     #expect(pane.source == "")
-    #expect(try pane.takes("x"))
+    #expect(client.problem == nil)
+    try pane.type("x")
     try await pane.settle()
     #expect(pane.engine.text == "x")
   }

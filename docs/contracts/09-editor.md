@@ -92,8 +92,9 @@ watches the disk, keeps history); the app renders and edits.
     its way is written first; when the engine refuses it, nothing is undone. Without a
     connection, or when the engine refuses, the text does not change and the person is told. The
     caret goes where the change was made. No key is taken from the moment Undo or Redo is asked
-    until the pane shows what it left. The menu never dims them, and `Cmd+Shift+Z` with nothing
-    to redo zooms the pane, both as in the code view.
+    until the pane shows what it left; when that page cannot be read, each key says so and asks
+    for it again, as after a refused edit. The menu never dims them, and `Cmd+Shift+Z` with
+    nothing to redo zooms the pane, both as in the code view.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
