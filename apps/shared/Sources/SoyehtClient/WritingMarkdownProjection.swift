@@ -57,7 +57,7 @@ public struct WritingMarkdownProjection: Equatable, Sendable {
     self.spans = spans
   }
 
-  public static func render(
+  static func render(
     source: String, firstLine: UInt32 = 0, activeLine: UInt32
   ) -> WritingMarkdownProjection {
     var page = WritingMarkdownPage()
