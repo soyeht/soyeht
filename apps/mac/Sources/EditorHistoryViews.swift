@@ -26,7 +26,7 @@ struct EditorHistorySheet: View {
       }
       footer
     }
-    .padding(MacTheme.Space.x14).macSheetSurface(.editorHistory)
+    .padding(MacTheme.Space.x14).macSheetSurface(.editorHistory).closesOnEscape { dismiss() }
     .task(id: file.fileId) { await loadFirstPage() }
   }
 
@@ -172,7 +172,7 @@ struct EditorConflictSheet: View {
       }
       conflictFooter
     }
-    .padding(MacTheme.Space.x14).macSheetSurface(.editorConflict)
+    .padding(MacTheme.Space.x14).macSheetSurface(.editorConflict).closesOnEscape { dismiss() }
     .task(id: file.diskRevision) { await load() }
   }
 

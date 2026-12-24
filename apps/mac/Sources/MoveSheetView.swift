@@ -19,7 +19,7 @@ struct MoveSheetView: View {
     }
     .padding(MacTheme.Space.x18)
     .macSheetSurface(.moveSession)
-    .onExitCommand(perform: close)
+    .closesOnEscape(close)
     .interactiveDismissDisabled(!model.canDismiss)
     .task { model.check() }
     .accessibilityElement(children: .contain)

@@ -368,7 +368,7 @@ private struct CustomHarnessEditor: View {
     .padding(MacTheme.Space.x24)
     .macSheetSurface(.harnessEditor)
     .foregroundStyle(MacTheme.ink)
-    .onExitCommand { isPresented = false }
+    .closesOnEscape { isPresented = false }
   }
 
   private var parsedEnvironment: [HarnessEnvironmentVariable]? {

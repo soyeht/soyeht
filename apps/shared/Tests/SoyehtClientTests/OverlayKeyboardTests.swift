@@ -50,7 +50,7 @@
               .keyboardShortcut(.return, modifiers: .command)
           }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8)).shadow(radius: 4)
+        .clipShape(Capsule()).shadow(radius: 4)
       }
     }
 
@@ -76,7 +76,7 @@
               .disabled(true)
           }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8)).shadow(radius: 4)
+        .clipShape(Capsule()).shadow(radius: 4)
         .overlayReturn { model.returns += 1 }
         .task {
           await Task.yield()
@@ -139,6 +139,13 @@
     var terminal: TerminalView? { find(TerminalView.self) }
     var composer: NSTextField? { field("Composer") }
 
+    /// The composer, with the keyboard.
+    func editComposer() throws -> NSTextField {
+      let composer = try #require(composer)
+      window.makeFirstResponder(composer)
+      return composer
+    }
+
     func field(_ name: String) -> NSTextField? {
       find(NSTextField.self) { $0.placeholderString == name }
     }
@@ -153,11 +160,7 @@
     func press(
       _ characters: String, code: UInt16 = 0, _ flags: NSEvent.ModifierFlags = []
     ) throws {
-      let event = try #require(
-        NSEvent.keyEvent(
-          with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
-          windowNumber: window.windowNumber, context: nil, characters: characters,
-          charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+      let event = try keyPress(characters, code: code, flags, in: window)
       guard let left = try #require(keyboard).filter(event) else { return }
       if flags.contains(.command), window.performKeyEquivalent(with: left) { return }
       window.sendEvent(left)
@@ -199,8 +202,7 @@
     @Test func aFieldOfTheOverlayTakesTheKeysAndThePaneGetsItsOwnBack() async throws {
       let desk = try await Desk()
       defer { desk.close() }
-      let composer = try #require(desk.composer)
-      desk.window.makeFirstResponder(composer)
+      let composer = try desk.editComposer()
       composer.currentEditor()?.selectedRange = NSRange(location: 2, length: 0)
       desk.menu.open(.needsYou)
       try await desk.settle()
@@ -229,8 +231,7 @@
     @Test func anOverlayClosedAsItsFieldAsksForTheKeyboardStillGivesItBack() async throws {
       let desk = try await Desk()
       defer { desk.close() }
-      let composer = try #require(desk.composer)
-      desk.window.makeFirstResponder(composer)
+      let composer = try desk.editComposer()
       desk.menu.open(.needsYou)
       try await desk.settle(.milliseconds(1))
       desk.menu.close(.needsYou)

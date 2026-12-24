@@ -232,7 +232,7 @@ private struct WritingDocumentCreateSheet: View {
       }
     }
     .padding(MacTheme.Space.x18)
-    .macSheetSurface(.writingCreate)
+    .macSheetSurface(.writingCreate).closesOnEscape { dismiss() }
   }
 
   private func create() {

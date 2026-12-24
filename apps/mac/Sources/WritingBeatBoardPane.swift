@@ -301,7 +301,7 @@ private struct BeatEditorSheet: View {
           .buttonStyle(.floatingPrimary).disabled(!valid || saving)
       }
     }
-    .padding(MacTheme.Space.x18).macSheetSurface(.ideaEditor)
+    .padding(MacTheme.Space.x18).macSheetSurface(.ideaEditor).closesOnEscape { dismiss() }
   }
 
   private var categoryPicker: some View {

@@ -555,6 +555,7 @@ private struct EditorReviewCommentSheet: View {
       }
     }
     .padding(MacTheme.Space.x16).macSheetSurface(.reviewComment)
+    .closesOnEscape { isPresented = false }
     .foregroundStyle(MacTheme.ink)
   }
 }
@@ -577,6 +578,7 @@ private struct EditorDiffSheet: View {
       }
     }
     .padding(MacTheme.Space.x14).macSheetSurface(.editorDiff)
+    .closesOnEscape { isPresented = false }
     .foregroundStyle(MacTheme.ink)
   }
 
@@ -747,6 +749,7 @@ private struct EditorReferencesSheet: View {
       }
     }
     .padding(MacTheme.Space.x16).macSheetSurface(.editorReferences)
+    .closesOnEscape { isPresented = false }
     .foregroundStyle(MacTheme.ink)
   }
 

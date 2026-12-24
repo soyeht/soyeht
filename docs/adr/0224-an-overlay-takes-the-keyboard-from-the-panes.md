@@ -34,6 +34,13 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
   so it is given back again when the overlay's view has left.
 - **Escape** closes the top overlay, always, except while an input method is composing. Command-W does the
   same: it would otherwise close the tab or the window behind.
+- **Escape in a sheet** is the sheet's Cancel or Done (`closesOnEscape`), because a sheet's window has
+  keys of its own. SwiftUI hears Escape in two places, a view that has the keyboard and a cancel button
+  while none has it, and most sheets had neither or one. The two that must be answered, "Trust this
+  folder?" and the deletion of captured data, do not use it.
+- **A Command key in a sheet** presses no button of a pane: AppKit offers it to the other windows too, but
+  SwiftUI answers only in the key window. A monitor sees every window's keys, so a pane's monitor asks
+  `panesTakeKeys` or compares the window.
 - **One at a time.** With an overlay up only its own command acts; under a sheet none does. The menu items
   are disabled, and the same rule (`allows`) answers a command asked for in another way. A sheet the
   engine or an overlay raises comes on top. The order is sheet, overlay, new-pane form, panes.

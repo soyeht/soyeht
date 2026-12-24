@@ -573,7 +573,7 @@ struct WorkspaceWindow: View {
     if destination != .agents { newPaneDraft = nil }
   }
   private var pairing: some View {
-    ScrollView { pairingContent }.macSheetSurface(.pairing)
+    ScrollView { pairingContent }.macSheetSurface(.pairing).closesOnEscape { showPairing = false }
   }
   private var pairingContent: some View {
     VStack(spacing: 20) {
