@@ -169,6 +169,8 @@ public final class EngineClient {
   @ObservationIgnored var editorPageTurns: [String: UInt64] = [:]
   /// How many pages a command of the person is waiting for, by file.
   @ObservationIgnored var editorCommandReads: [String: Int] = [:]
+  /// The line a scroll asked for while a command was reading, by file.
+  @ObservationIgnored var editorDroppedScrolls: [String: UInt32] = [:]
   @ObservationIgnored var writingRefreshTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var writingRefreshGeneration: [String: UInt64] = [:]
   @ObservationIgnored let socket: String
@@ -261,6 +263,7 @@ public final class EngineClient {
     editorRefreshGeneration.removeAll()
     editorPageTurns.removeAll()
     editorCommandReads.removeAll()
+    editorDroppedScrolls.removeAll()
     for task in writingRefreshTasks.values { task.cancel() }
     writingRefreshTasks.removeAll()
     writingRefreshGeneration.removeAll()

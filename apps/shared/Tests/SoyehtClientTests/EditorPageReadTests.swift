@@ -73,6 +73,26 @@
       client.enqueueEditorEdits(fileId: "file-1", edits: [edit])
     }
 
+    func find() -> Task<FileFindResult, any Error> {
+      Task {
+        try await client.findInEditorFile(
+          "file-1",
+          query: FileFindQuery(text: "line", caseSensitive: false, wholeWord: false, regex: false),
+          from: TextPosition(line: 0, column: 0), direction: .next)
+      }
+    }
+
+    /// Answers the engine's search: one match at the start of `line`.
+    func answerFind(line: UInt32, revision: String = "3") async throws {
+      let range = SoyehtProtocol.TextRange(
+        start: TextPosition(line: line, column: 0), end: TextPosition(line: line, column: 4))
+      try await next(.fileFind).answer.resume(
+        returning: try .encoded(
+          FileFindResult(
+            revision: revision, total: 1, current: FileFindMatch(index: 0, range: range),
+            visible: [])))
+    }
+
     /// What the view asks for as it scrolls.
     func scroll(to line: UInt32) -> Task<Void, any Error> {
       Task { try await client.loadEditorViewport(fileId: "file-1", fromLine: line) }
@@ -169,6 +189,10 @@
     try await engine.answerWrite()
     try await until { engine.revision == "4" }
     try engine.answer(first, from: 1_500)
+    await engine.settle()
+    // A revision gone back would have the next key's write refused and its queue dropped.
+    #expect(engine.shownFrom == 0)
+    #expect(engine.revision == "4")
     try await engine.answerRead(from: 1_500, revision: "4")
     try await load.value
     #expect(engine.revision == "4")
@@ -186,6 +210,9 @@
     try await engine.answerWrite()
     _ = try await kept.value
     try engine.answer(first, from: 1_500)
+    await engine.settle()
+    #expect(engine.shownFrom == 0)
+    #expect(engine.revision == "4")
     try await engine.answerRead(from: 1_500, revision: "4")
     try await load.value
     #expect(engine.revision == "4")
@@ -213,11 +240,17 @@
     let engine = HeldEngine()
     let goTo = engine.goTo(19_998)
     let read = try await engine.next(.fileRead)
-    try await engine.scroll(to: 1_500).value
-    #expect(engine.reads == 1)
+    let scroll = engine.scroll(to: 1_500)
+    await engine.settle()
+    // Waiting for a read it should not have sent would hang here.
+    try #require(engine.reads == 1)
+    try await scroll.value
     try engine.answer(read, from: 19_498)
     try await goTo.value
     #expect(try engine.textAtTarget().hasPrefix("line 19998\n"))
+    // The page was drawn: the dropped request is not asked again.
+    await engine.settle()
+    #expect(engine.reads == 1)
     // With the jump landed, the view's own requests are served again.
     let after = engine.scroll(to: 1_500)
     try await engine.answerRead(from: 1_500)
@@ -249,13 +282,92 @@
     let first = try await engine.next(.fileRead)
     let far = engine.goTo(19_998)
     let second = try await engine.next(.fileRead)
+    try await engine.scroll(to: 3_000).value
+    // The jump replaces the scroll position, so the request dropped above is forgotten.
     try await engine.goTo(5).value
     try engine.answer(first, from: 1_500)
     try engine.answer(second, from: 19_498)
     try await scroll.value
     try await far.value
+    await engine.settle()
     #expect(engine.shownFrom == 0)
+    #expect(engine.reads == 2)
     #expect(try engine.textAtTarget().hasPrefix("line 5\n"))
+  }
+
+  /// A command that fails draws nothing, so the view would not ask again by itself.
+  @MainActor @Test func aScrollDroppedForACommandThatFailsIsAskedAgain() async throws {
+    let engine = HeldEngine()
+    let goTo = engine.goTo(19_998)
+    let read = try await engine.next(.fileRead)
+    let scroll = engine.scroll(to: 1_500)
+    await engine.settle()
+    try #require(engine.reads == 1)
+    try await scroll.value
+    read.answer.resume(throwing: ClientFailure.timeout)
+    await #expect(throws: ClientFailure.self) { try await goTo.value }
+    try await engine.answerRead(from: 1_500)
+    try await until { engine.shownFrom == 1_500 }
+  }
+
+  @MainActor @Test func aScrollDuringAFindJumpIsDroppedAndTheHitIsReached() async throws {
+    let engine = HeldEngine()
+    let jump = engine.find()
+    try await engine.answerFind(line: 19_998)
+    let read = try await engine.next(.fileRead)
+    let scroll = engine.scroll(to: 1_500)
+    await engine.settle()
+    try #require(engine.reads == 1)
+    try await scroll.value
+    try engine.answer(read, from: 19_498)
+    // The matches of the page the hit is on.
+    try await engine.answerFind(line: 19_998)
+    _ = try await jump.value
+    #expect(engine.shownFrom == 19_498)
+    #expect(try engine.textAtTarget().hasPrefix("line"))
+  }
+
+  @MainActor @Test func aKeyTypedDuringAFindJumpStaysOnScreen() async throws {
+    let engine = HeldEngine()
+    let jump = engine.find()
+    try await engine.answerFind(line: 19_998)
+    let read = try await engine.next(.fileRead)
+    engine.type()
+    try engine.answer(read, from: 19_498)
+    await engine.settle()
+    #expect(engine.shownFrom == 0)
+    try await engine.answerWrite()
+    try await engine.answerRead(from: 19_498, revision: "4")
+    try await engine.answerFind(line: 19_998, revision: "4")
+    _ = try await jump.value
+    #expect(engine.shownFrom == 19_498)
+    #expect(engine.revision == "4")
+  }
+
+  @MainActor @Test func aPageReadAcrossACloseAndReopenIsNotTaken() async throws {
+    let engine = HeldEngine()
+    let load = engine.scroll(to: 1_500)
+    let read = try await engine.next(.fileRead)
+    engine.client.discardEditorPane("pane-1")
+    engine.client.acceptEditorRead(largeFilePage(total: 20_000, from: 0))
+    try engine.answer(read, from: 1_500)
+    try await load.value
+    #expect(engine.shownFrom == 0)
+  }
+
+  /// `:%s` reads the loaded page once after its write, not once more from the write's reload.
+  @MainActor @Test func aSubstitutionLeavesNoSecondReloadBehind() async throws {
+    let engine = HeldEngine()
+    let substituted = Task {
+      try await engine.client.substituteEditorFile(
+        fileId: "file-1", baseRevision: "3", pattern: "line", replacement: "row",
+        everyMatch: false)
+    }
+    try await engine.answerRead(from: 0, total: 100)
+    try await engine.answerWrite()
+    try await engine.answerRead(from: 0, revision: "4")
+    _ = try await substituted.value
+    #expect(engine.client.editorRefreshTasks["file-1"] == nil)
   }
 
   /// Undo and Replace All read through the same path and name no target of their own here.
