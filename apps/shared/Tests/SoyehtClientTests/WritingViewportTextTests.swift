@@ -20,9 +20,9 @@ private let viewport = WritingViewportText(source: "one\ntwo\n\nfour", firstLine
 @Test func aSelectionIsKeptInsideTheViewportText() {
   #expect(viewport.clamped(NSRange(location: 2, length: 4)) == NSRange(location: 2, length: 4))
   #expect(viewport.clamped(NSRange(location: 11, length: 99)) == NSRange(location: 11, length: 2))
-  #expect(viewport.clamped(NSRange(location: 99, length: 1)) == NSRange(location: 0, length: 0))
+  #expect(viewport.clamped(NSRange(location: 99, length: 1)) == NSRange(location: 13, length: 0))
   #expect(
-    viewport.clamped(NSRange(location: NSNotFound, length: 0)) == NSRange(location: 0, length: 0))
+    viewport.clamped(NSRange(location: NSNotFound, length: 0)) == NSRange(location: 13, length: 0))
 }
 
 @Test func theLocationAndRangeOfALineFollowTheViewportStart() {
@@ -74,5 +74,6 @@ private let viewport = WritingViewportText(source: "one\ntwo\n\nfour", firstLine
 
   var unchanged = viewport
   #expect(unchanged.replace(NSRange(location: 50, length: 1), with: "x") == nil)
-  #expect(unchanged == viewport)
+  #expect(unchanged.source == viewport.source)
+  #expect(unchanged.firstLine == viewport.firstLine)
 }

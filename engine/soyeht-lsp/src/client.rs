@@ -35,14 +35,20 @@ pub enum Incoming {
         code: i64,
         message: String,
     },
-    Diagnostics {
-        uri: String,
-        diagnostics: Vec<Diagnostic>,
-    },
+    Diagnostics(Publication),
     Notification {
         method: String,
         params: Value,
     },
+}
+
+/// What a server says is wrong in one document.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Publication {
+    pub uri: String,
+    pub diagnostics: Vec<Diagnostic>,
+    /// How many more the server sent, after these, that were too many to keep.
+    pub omitted: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -229,11 +235,12 @@ fn diagnostics(params: Value) -> Result<Incoming> {
         .get("diagnostics")
         .and_then(Value::as_array)
         .ok_or(Error::InvalidPayload("diagnostics"))?;
-    if values.len() > 500 {
-        return Err(Error::InvalidPayload("diagnostics"));
-    }
-    let diagnostics = values.iter().map(diagnostic).collect::<Result<_>>()?;
-    Ok(Incoming::Diagnostics { uri, diagnostics })
+    let kept = values.iter().take(RESULT_LIMIT);
+    Ok(Incoming::Diagnostics(Publication {
+        uri,
+        diagnostics: kept.map(diagnostic).collect::<Result<_>>()?,
+        omitted: values.len().saturating_sub(RESULT_LIMIT),
+    }))
 }
 
 fn array_or_null(value: &Value) -> Result<&[Value]> {
@@ -268,6 +275,7 @@ fn method(kind: RequestKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soyeht_protocol::limits;
 
     #[test]
     fn restart_state_preserves_request_correlation_and_utf16_capability() {
@@ -302,7 +310,7 @@ mod tests {
         let event = client.accept(json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{
             "uri":"file:///workspace/main.rs","diagnostics":[{"range":range,"severity":2,"message":"warning","source":"fake"}]}})).unwrap();
         assert!(
-            matches!(event, Incoming::Diagnostics { diagnostics, .. } if diagnostics[0].severity == soyeht_protocol::DiagnosticSeverity::Warning)
+            matches!(event, Incoming::Diagnostics(published) if published.diagnostics[0].severity == soyeht_protocol::DiagnosticSeverity::Warning)
         );
         assert_eq!(
             symbols(&json!([{"name":"main","kind":12,"range":range,"selectionRange":range}]))
@@ -320,6 +328,69 @@ mod tests {
             edits(&json!([{"range":range,"newText":"formatted"}])).unwrap()[0].text,
             "formatted"
         );
+    }
+
+    fn published(diagnostics: Value) -> Publication {
+        let incoming = Client::default()
+            .accept(json!({
+                "jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
+                "params":{"uri":"file:///workspace/main.rs","diagnostics":diagnostics}
+            }))
+            .unwrap();
+        let Incoming::Diagnostics(publication) = incoming else {
+            panic!("not a publication: {incoming:?}");
+        };
+        publication
+    }
+
+    fn saying(message: &str) -> Value {
+        let place = json!({"line":1,"character":2});
+        json!({"range":{"start":place,"end":place},"severity":1,"message":message,"source":"fake"})
+    }
+
+    #[test]
+    fn a_message_over_the_limit_is_cut_and_the_others_are_kept() {
+        let limit = limits::DIAGNOSTIC_MESSAGE_CHARS;
+        let exact = "界".repeat(limit);
+        let publication = published(json!([
+            saying("first"),
+            saying(&"é".repeat(limit + 1)),
+            // Under the limit in characters and three times over it in bytes.
+            saying(&exact),
+            saying("last"),
+        ]));
+        let messages: Vec<_> = publication
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.as_str())
+            .collect();
+        let cut = format!("{}…", "é".repeat(limit - 1));
+        assert_eq!(messages, ["first", &cut, &exact, "last"]);
+        assert_eq!(cut.chars().count(), limit);
+        assert_eq!(publication.omitted, 0);
+    }
+
+    #[test]
+    fn a_long_source_is_cut_and_the_diagnostic_is_kept() {
+        let mut value = saying("message");
+        value["source"] = json!("é".repeat(129));
+        let publication = published(json!([value]));
+        assert_eq!(
+            publication.diagnostics[0].source,
+            format!("{}…", "é".repeat(127))
+        );
+    }
+
+    #[test]
+    fn too_many_diagnostics_lose_the_last_ones_and_say_how_many() {
+        let all: Vec<_> = (0..RESULT_LIMIT + 3)
+            .map(|index| saying(&index.to_string()))
+            .collect();
+        let publication = published(json!(all));
+        assert_eq!(publication.diagnostics.len(), RESULT_LIMIT);
+        let last = (RESULT_LIMIT - 1).to_string();
+        assert_eq!(publication.diagnostics[RESULT_LIMIT - 1].message, last);
+        assert_eq!(publication.omitted, 3);
     }
 
     #[test]

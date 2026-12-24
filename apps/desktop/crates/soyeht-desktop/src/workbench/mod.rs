@@ -290,6 +290,7 @@ impl Workbench {
         }
         crate::pairing_ui::settle(self, cx);
         if self.switch.is_some() {
+            self.settle_switch();
             self.choose_first_harness(cx);
         }
         if repaint {
