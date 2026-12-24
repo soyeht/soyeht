@@ -11,8 +11,8 @@ use soyeht_protocol::{LspState, limits::TERMINAL_PAYLOAD_BYTES};
 #[derive(Default)]
 struct Received {
     bytes: Vec<u8>,
-    inputs: usize,
-    largest: usize,
+    /// The size of each input it was sent, whatever the process took of it.
+    sizes: Vec<usize>,
     receipts: std::collections::BTreeMap<String, (usize, String)>,
 }
 
@@ -36,10 +36,12 @@ fn link_taking(core: &mut Core, takes: &[usize]) -> Arc<std::sync::Mutex<Receive
                     return Response::Accepted { bytes: *accepted };
                 }
                 let bytes = STANDARD.decode(bytes).unwrap();
-                let taken = takes.get(received.inputs).copied().unwrap_or(usize::MAX);
+                let taken = takes
+                    .get(received.sizes.len())
+                    .copied()
+                    .unwrap_or(usize::MAX);
                 let taken = taken.min(bytes.len());
-                received.inputs += 1;
-                received.largest = received.largest.max(bytes.len());
+                received.sizes.push(bytes.len());
                 received.bytes.extend(&bytes[..taken]);
                 let receipt = (taken, fingerprint);
                 received.receipts.insert(operation_key, receipt);
@@ -102,9 +104,37 @@ fn a_large_document_goes_in_parts_in_order_whatever_the_process_takes_at_once() 
 
     let received = received.lock().unwrap();
     assert_eq!(texts(&received.bytes), [large, "short".into()]);
-    assert_eq!(received.largest, TERMINAL_PAYLOAD_BYTES);
+    assert_eq!(received.sizes.iter().max(), Some(&TERMINAL_PAYLOAD_BYTES));
     assert!(received.receipts.is_empty(), "a receipt was left behind");
     assert_eq!(state(&core, &key), (LspState::Ready, 1, 0));
+}
+
+#[test]
+fn a_write_is_split_only_past_what_the_supervisor_takes_at_once() {
+    let whole = TERMINAL_PAYLOAD_BYTES;
+    for (size, parts) in [
+        (whole, vec![whole]),
+        (whole + 1, vec![whole, 1]),
+        (whole * 4 + 3, vec![whole, whole, whole, whole, 3]),
+    ] {
+        let (mut core, directory, key) = core_with_a_ready_server_and_no_link();
+        let received = link_taking(&mut core, &[]);
+        let mut file = open_rust_file(&mut core, "open");
+        let uri = file_uri(&directory, &file.relative_path).unwrap();
+        // A text that makes the first message of the file exactly `size` bytes.
+        let frame = |length: usize| {
+            let message = soyeht_lsp::did_open(&uri, "rust", 2, &"x".repeat(length));
+            soyeht_lsp::encode(&message).unwrap().len()
+        };
+        let length = size - (frame(size) - size);
+        assert_eq!(frame(length), size);
+
+        edit(&mut core, &key, &mut file, &"x".repeat(length));
+        apply_until_idle(&mut core);
+
+        assert_eq!(received.lock().unwrap().sizes, parts, "{size} bytes");
+        assert_eq!(state(&core, &key), (LspState::Ready, 1, 0));
+    }
 }
 
 #[test]
