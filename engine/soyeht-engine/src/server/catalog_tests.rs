@@ -29,7 +29,7 @@ async fn a_blocked_catalog_worker_does_not_hold_the_next_rpc_on_the_same_socket(
         )
         .unwrap();
     let core = Arc::new(std::sync::Mutex::new(state));
-    let (catalog_tx, mut catalog_rx) = mpsc::channel(CATALOG_QUEUE_CAPACITY);
+    let (catalog_tx, mut catalog_rx) = mpsc::channel::<CatalogJob>(CATALOG_QUEUE_CAPACITY);
     // A worker that takes the job and is held until the test opens the gate.
     let (taken, job_taken) = oneshot::channel();
     let (gate, opened) = oneshot::channel::<()>();
