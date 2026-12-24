@@ -201,7 +201,9 @@ fn a_permission_the_new_agent_asks_for_in_its_first_turn_is_asked_of_the_person(
 #[test]
 fn a_file_the_new_agent_reads_in_its_first_turn_is_served() {
     let (rig, mut client, pane) = handover("");
-    let note = rig.path.join("first-turn-note.txt");
+    // By the folder the agent was given: the rig's own spelling has a link in it on macOS.
+    let folder = client.pane(&pane)["cwd"].as_str().unwrap().to_owned();
+    let note = Path::new(&folder).join("first-turn-note.txt");
     fs::write(&note, "from the workspace").unwrap();
     fs::write(
         rig.path.join("next-native/first-turn"),
