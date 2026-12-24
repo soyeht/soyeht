@@ -77,7 +77,8 @@ pub(crate) fn open(core: &mut Core, connection: &str, raw: &Value) -> Result<Out
         }),
         apply: Box::new(|_, _| Ok(())),
     });
-    core.create_process_pane(connection, (method::AGENT_PANE_OPEN, raw), &create, extras)
+    let request = (method::AGENT_PANE_OPEN, raw);
+    core.create_process_pane(connection, request, &create, None, extras)
         .map(|outcome| log_opened(&mode, outcome))
 }
 
