@@ -347,8 +347,12 @@ them against the `ssh` of each system, and a text that differs there is added to
   (`reconnectDelayMs` doubling to `reconnectCeilingMs`). Every other reason waits for the person:
   the machine shows the reason and a "Try again" action, and nothing dials until they use it. So a
   machine whose services are not registered is asked to start them once, not at every wait. A press
-  shows as taken for at least `copiedFeedbackMs`, since a machine that refuses ends the dial at once
-  (the Mac's button says "Trying…").
+  shows as taken for at least `copiedFeedbackMs`, since a machine that refuses ends the dial at once;
+  an engine that answers is shown at once. The Mac's button says "Trying…" beside the reason. In the
+  Windows and Linux window `engineConnecting` takes the place of the reason, its command and the
+  button until that time has passed, and a press of `machineEngineChangedConfirm`, which accepts
+  another engine, shows in the same way and for the same least time. The cases are
+  `contracts/vectors/machine-try-again.json`, which both pass.
 - A target that needs a password, a code or an answer about a host key is not connected in this
   version: the reason says so, and the command the person runs once in a terminal is beside it.
 - The programs the client starts are ended with the route: closing a machine, or the app, ends its
@@ -564,7 +568,12 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
    the editors' place show its "Open a file" surface, and the web place its list of local servers.
    The setup part of Preferences follows the same rule, and shows the name and the state of a machine
    that is not connected. The Diagnostics and Updates parts of Preferences are this computer's,
-   whichever machine is in view. The rule is `EngineInView` in the Swift client.
+   whichever machine is in view. The Windows and Linux window starts its own engine (ADR 0102), so
+   for this computer it says how that stands instead of the checklist, with the diagnostics; and it
+   has no strip, so the state of a machine, its command and `Try again` stand in the same place, and
+   `Remove` is in its list of machines. The rule is `EngineInView` in the Swift client and in
+   `soyeht_client::machines`, and its cases are `contracts/vectors/engine-in-view.json`, which both
+   pass.
 8. **Two engines may differ in version.** A client reads each engine's `welcome` and offers on each
    machine what that engine offers (`capabilities`).
 9. **A question names its machine.** The trust prompt of a folder (contract 18), a permission

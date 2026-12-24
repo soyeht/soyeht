@@ -1023,10 +1023,28 @@ and can finish it from the engines' states alone.
   neither the record nor the banner has a computer to ask any more: the person cancels again or
   releases by force. A move between two other machines goes on with all its choices. In both cases
   "Try again" opens the sheet afresh, over the engines as they are, or closes it when no other machine
-  is left. A move that starts on the machine ends with its old engine when that changed. **The source
-  of a move that has begun cannot be removed** until the move is finished or cancelled: its engine
-  holds the session and is the one that cancels, and nobody could ask it once the machine is
-  forgotten. "Remove this machine" then says `machineRemoveMoveOpen` and changes nothing.
+  is left. A move that starts on the machine ends with its old engine when that changed. The machine a
+  move starts from has a rule of its own, which is the next point.
+- **The machine a move starts from.** Its engine holds the session and is the one that finishes or
+  cancels, and nobody could ask it from here once the machine is forgotten. So on the Mac, and in
+  the Windows and Linux window, while a move that starts on it is open, and this window could finish
+  or cancel it:
+  - the machine **answers**: "Remove" says `machineRemoveMoveOpen` and changes nothing;
+  - the machine is **away**: "Remove" asks its question with `machineRemoveMoveAway` added, Return
+    never removes the machine, and removing it is a press of its own. A machine that never comes back
+    is not kept in the list for ever;
+  - the machine revoked this computer, or answers as another engine: the ordinary question, because
+    nothing could be decided there any more.
+
+  The Mac asks a paired machine to revoke this computer first, and reads the rule again if it did
+  not: a move may have opened meanwhile. The Windows and Linux window removes only the machines
+  reached by `ssh`, which have nothing to revoke. The cases are
+  `contracts/vectors/machine-remove.json`, which both clients pass. An open move is one the machine's
+  engine last told of; the Windows and Linux window adds the one it carries itself, which that engine
+  may not have told of yet. Its question is the second press of the same button, and it answers what
+  the first one showed: when the machine comes back or goes away in between, the press asks, or
+  refuses, afresh. The second click of a double click, by the system's own interval, never removes a
+  machine, with an open move or without.
 - **Which computers the Mac gives a move.** `MachineRegistry.moveRoute` (`apps/shared`) is the one
   source of "Move to…", of the banner of section 10.5 and its Finish, of "Bring it back" and of the
   name of the computer in view. The machine in view, whose pane it is, is the source, and every
@@ -1046,6 +1064,9 @@ and can finish it from the engines' states alone.
   - `peer` carries the name the person gave a saved machine, and for this computer the name its
     engine gives in `welcome`. When there is none it is `moveAnotherComputer`, because the other end
     shows it on its own machine; in this window the words still say `moveThisComputer`.
+  - The Mac goes by the moves the machine's engine last told it (see "The machine a move starts
+    from" above), so the rule holds after the sheet was closed, and after the app started again once
+    the machine has answered.
   - A machine that is removed, or whose changed engine the person confirms, takes its handle with
     it: a move that is open on the old one is not carried to the new engine, and its sheet says that
     the computer does not answer.
