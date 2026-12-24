@@ -1,4 +1,4 @@
-use super::{Changes, peer, reset};
+use super::{Changes, peer, queued_cancel, reset};
 use crate::model;
 use crate::{
     core::Core,
@@ -617,14 +617,12 @@ impl Core {
                 changes.events.push(queued(pane, &state, now_ms, None)?);
                 result
             }
-            method::PANE_CANCEL => cancel(
+            method::PANE_CANCEL => queued_cancel::pane_cancel(
                 &self.store,
-                pane,
                 &mut state,
                 &mut saved,
                 &mut changes,
-                now_ms,
-                &timestamp,
+                (now_ms, &timestamp),
             )?,
             method::PANE_QUEUE_RESUME => {
                 resume_queue(pane, &mut state, &mut changes);

@@ -375,9 +375,14 @@ messages between turns". The method and its `{promptId}` event
 must be added together with the first proven adapter. The queue pauses by itself
 when the user cancels the current turn (⌘.) with messages waiting, and shows "queue
 paused because you interrupted" with a "Resume" button; nothing is sent until the user
-resumes. An interruption holds only what already waits: a cancel while no turn runs
-(`cancelling: false`) interrupts nothing, and a cancel with nothing queued holds nothing, so
-the next message the person sends runs at once, as it does in the plain CLI. When the
+resumes. An interruption holds only what already waits: a cancel while no turn runs and none
+is about to begin (`cancelling: false`) interrupts nothing, and a cancel with nothing queued holds
+nothing, so the next message the person sends runs at once, as it does in the plain CLI. A
+`pane.cancel` that arrives after a prompt was queued and before its turn begins cancels that prompt:
+it is not sent to the agent, it is recorded and ends as a cancelled turn does (`pane.turn_ended` with
+the reason `cancelled`), the answer says `cancelling: true`, and the messages behind it are held. A
+prompt that waits for the person (a paused queue, one a draft holds, a pane that needs sign-in) is
+not about to begin, and the engine's own continuation package is not cancelled this way. When the
 person removes the last waiting message of a paused queue, the engine gives the queue back
 (`pane.queue.resumed`), so an interruption never leaves an empty queue paused.
 A harness switch the person asks for holds the queue while the new session starts and gives it

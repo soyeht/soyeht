@@ -49,6 +49,7 @@ mod prompt_files;
 mod prompt_request;
 pub mod purpose;
 pub mod questions;
+mod queued_cancel;
 pub mod recovery;
 pub mod registry;
 mod reset;

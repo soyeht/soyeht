@@ -1,0 +1,262 @@
+use super::*;
+use crate::{
+    agents::{continuation, responses},
+    core::Core,
+    model::StoredPane,
+    test_panes,
+};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde_json::json;
+use soyeht_protocol::{PromptOrigin, event, method};
+use soyeht_ptyd::wire::{Request, Response};
+use std::sync::{Arc, Mutex};
+
+const PANE: &str = "agent";
+
+/// An idle agent pane with a session open, a person connected to it, and what its process was sent.
+struct Office {
+    core: Core,
+    folder: std::path::PathBuf,
+    connection: String,
+    sent: Arc<Mutex<String>>,
+}
+
+/// What a person sees once nothing runs.
+#[derive(Debug, PartialEq)]
+struct Seen {
+    state: PaneState,
+    phrase: String,
+    transcript: Vec<(TranscriptRole, String)>,
+    waiting: Vec<String>,
+    paused: bool,
+    finished_a_turn: bool,
+}
+
+impl Office {
+    fn new(messages: &[&str]) -> Self {
+        let (mut core, folder) = test_panes::core_with_agent(&[]);
+        let sent = Arc::<Mutex<String>>::default();
+        let written = Arc::clone(&sent);
+        core.link_supervisor(Box::new(test_panes::Answering(move |request| {
+            Ok(match request {
+                Request::Input { bytes, .. } => {
+                    let bytes = STANDARD.decode(bytes).unwrap();
+                    let text = String::from_utf8_lossy(&bytes);
+                    written.lock().unwrap().push_str(&text);
+                    Response::Accepted { bytes: bytes.len() }
+                }
+                _ => Response::Ok,
+            })
+        })));
+        let (connection, receiver) = test_panes::handshaken_connection(&mut core);
+        std::mem::forget(receiver);
+        let mut office = Self {
+            core,
+            folder,
+            connection,
+            sent,
+        };
+        office.change(|state, _| state.session_id = Some("native".into()));
+        for text in messages {
+            let params = json!({"paneId":PANE,"text":text,"idempotencyKey":text});
+            crate::agents::prompt(&mut office.core, &office.connection, &params, Vec::new())
+                .unwrap();
+        }
+        office
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut State, &mut StoredPane)) {
+        let mut saved = self.core.pane(PANE).unwrap().stored.clone();
+        let mut state = self.core.agent_state(PANE).unwrap();
+        change(&mut state, &mut saved);
+        self.core
+            .commit_agent(saved, state, Changes::default(), None, json!({}))
+            .unwrap();
+    }
+
+    fn cancel(&mut self) -> Value {
+        let params = json!({"paneId":PANE,"idempotencyKey":"cancel"});
+        self.core
+            .agent_method(&self.connection, method::PANE_CANCEL, &params)
+            .unwrap()
+    }
+
+    /// The agent answers the turn it was told to cancel.
+    fn agent_confirms(&mut self) {
+        let mut saved = self.core.pane(PANE).unwrap().stored.clone();
+        let mut state = self.core.agent_state(PANE).unwrap();
+        let mut changes = Changes::default();
+        let turn = state.active.as_ref().unwrap().prompt_id.clone();
+        responses::prompt_response(
+            &self.core.store,
+            &mut state,
+            &mut saved,
+            &turn,
+            &mut changes,
+            Ok(json!({"stopReason":"cancelled"})),
+            (self.core.now_ms(), &self.core.timestamp()),
+        )
+        .unwrap();
+        self.core
+            .commit_agent(saved, state, changes, None, json!({}))
+            .unwrap();
+    }
+
+    fn seen(&self) -> Seen {
+        let state = self.core.agent_state(PANE).unwrap();
+        assert!(state.active.is_none());
+        let pane = &self.core.pane(PANE).unwrap().stored.pane;
+        let transcript = self.core.store.agent_transcript(PANE, None, 50).unwrap();
+        Seen {
+            state: pane.state.clone(),
+            phrase: pane.phrase.clone(),
+            transcript: transcript
+                .items
+                .into_iter()
+                .map(|item| (item.role, item.text))
+                .collect(),
+            waiting: state.queue.iter().map(|item| item.text.clone()).collect(),
+            paused: state.queue_paused,
+            finished_a_turn: state.has_finished_turn,
+        }
+    }
+
+    /// The events of the queue and of the turn published after `since`.
+    fn told(&mut self, since: u64) -> Vec<(String, Value)> {
+        let (_, events) = self.core.store.replay(since).unwrap();
+        let told = [
+            event::PANE_QUEUED,
+            event::PANE_QUEUE_PAUSED,
+            event::PANE_TURN_ENDED,
+        ];
+        events
+            .into_iter()
+            .filter(|event| told.contains(&event.method.as_str()))
+            .map(|event| {
+                let shown = ["n", "reason", "stopReason"].map(|key| event.params[key].clone());
+                (event.method, json!(shown))
+            })
+            .collect()
+    }
+
+    fn now(&mut self) -> u64 {
+        self.core.store.replay(0).unwrap().0
+    }
+
+    fn end(self) {
+        crate::test_paths::remove_after(self.core, self.folder);
+    }
+}
+
+/// The turn of the first message begins, is cancelled and is confirmed by the agent; and the same
+/// messages cancelled before it begins. Both leave the same, which `check` looks at.
+fn same_as_a_cancelled_turn(messages: &[&str], check: impl FnOnce(&Seen)) {
+    let mut running = Office::new(messages);
+    let since = running.now();
+    running.core.advance_pass(PANE).unwrap();
+    assert!(running.sent.lock().unwrap().contains("session/prompt"));
+    assert_eq!(running.cancel()["cancelling"], true);
+    running.agent_confirms();
+
+    let mut waiting = Office::new(messages);
+    let from = waiting.now();
+    let next = waiting.core.agent_state(PANE).unwrap().queue[0].clone();
+    let answer = waiting.cancel();
+    assert_eq!(
+        answer,
+        json!({"paneId":PANE,"promptId":next.prompt_id,"cancelling":true})
+    );
+    waiting.core.advance_pass(PANE).unwrap();
+    assert_eq!(*waiting.sent.lock().unwrap(), "", "the agent was told");
+
+    let seen = waiting.seen();
+    assert_eq!(seen, running.seen());
+    assert_eq!(waiting.told(from), running.told(since));
+    check(&seen);
+    running.end();
+    waiting.end();
+}
+
+#[test]
+fn a_prompt_cancelled_before_its_turn_ends_as_a_cancelled_turn_and_never_reaches_the_agent() {
+    same_as_a_cancelled_turn(&["first"], |seen| {
+        let said = [
+            (TranscriptRole::User, "first".to_owned()),
+            (TranscriptRole::System, CANCELLED_NOTICE.to_owned()),
+        ];
+        assert_eq!(seen.transcript, said);
+        assert_eq!(seen.state, PaneState::Idle);
+        assert!(!seen.paused, "nothing waits, so nothing is held");
+    });
+}
+
+#[test]
+fn a_prompt_behind_the_cancelled_one_is_held_until_the_person_resumes_the_queue() {
+    same_as_a_cancelled_turn(&["first", "second"], |seen| {
+        assert_eq!(seen.waiting, ["second"]);
+        assert!(seen.paused);
+    });
+}
+
+#[test]
+fn a_cancel_with_no_turn_and_nothing_about_to_start_changes_nothing() {
+    type Case = (
+        &'static str,
+        &'static [&'static str],
+        fn(&mut State, &mut StoredPane),
+    );
+    let cases: [Case; 5] = [
+        ("nothing queued", &[], |_, _| ()),
+        ("held by an earlier cancel", &["waits"], |state, _| {
+            state.queue_paused = true;
+        }),
+        ("held by a draft", &["waits"], |state, _| {
+            state.queue[0].origin = PromptOrigin::Automatic;
+            state.draft_until_ms = i64::MAX;
+        }),
+        ("waits for sign-in", &["waits"], |state, _| {
+            state.phase = Phase::NeedsLogin;
+        }),
+        ("the engine's package", &["waits"], |state, _| {
+            state.queue[0].prompt_id = format!("{}one", continuation::PROMPT_PREFIX);
+        }),
+    ];
+    for (case, messages, prepare) in cases {
+        let mut office = Office::new(messages);
+        office.change(prepare);
+        let before = office.seen();
+        let since = office.now();
+
+        let answer = office.cancel();
+
+        assert_eq!(answer, json!({"paneId":PANE,"cancelling":false}), "{case}");
+        assert_eq!(office.seen(), before, "{case}");
+        assert_eq!(office.told(since), [], "{case}");
+        office.end();
+    }
+}
+
+#[test]
+fn a_prompt_cancelled_while_the_agent_starts_leaves_the_pane_starting() {
+    let mut office = Office::new(&["first"]);
+    office.change(|state, saved| {
+        state.phase = Phase::Opening;
+        saved.pane.state = PaneState::Starting;
+        saved.pane.phrase = "Opening a session".into();
+    });
+
+    assert_eq!(office.cancel()["cancelling"], true);
+
+    let seen = office.seen();
+    assert_eq!(seen.state, PaneState::Starting);
+    assert_eq!(seen.phrase, "Opening a session");
+    assert_eq!(seen.waiting, [""; 0]);
+    assert!(!seen.finished_a_turn);
+    let harness = office.core.agent_state(PANE).unwrap().launch.id;
+    let known = office.core.store.harness_readiness(&harness).unwrap();
+    assert!(
+        known.is_none(),
+        "a harness that never answered is not ready"
+    );
+    office.end();
+}
