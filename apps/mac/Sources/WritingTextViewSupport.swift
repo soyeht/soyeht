@@ -92,6 +92,14 @@ extension NSTextView {
   }
 }
 
+extension HostFileTextView {
+  /// What every update takes: the palette, and whether the file takes edits.
+  func follow(_ file: EditorFileView) {
+    applyWritingPalette()
+    takeEdits(as: file)
+  }
+}
+
 extension Collection {
   /// The element at `index`, or nil when the collection has none there.
   subscript(safe index: Index) -> Element? {
