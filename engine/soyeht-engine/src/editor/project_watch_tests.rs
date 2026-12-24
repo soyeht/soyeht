@@ -296,7 +296,7 @@ async fn the_event_source_starts_before_the_first_listing_is_read() {
     let fixture = EditorFixture::new(&[("src/lib.rs", "lib\n")]).await;
     let root = fixture.project();
     let project = ProjectRoot::open(&root).unwrap();
-    let before = project.fingerprint("src");
+    let before = project.fingerprint("src").unwrap();
     // A source that changes the folder while it starts: a listing read before the start
     // would miss the change, and no event would report it.
     let plan = Plan {
@@ -309,7 +309,10 @@ async fn the_event_source_starts_before_the_first_listing_is_read() {
     };
     let prepared = prepare_watch(&root, &["src".to_owned()], plan).unwrap();
     assert_ne!(prepared.fingerprints[0].1, before);
-    assert_eq!(prepared.fingerprints[0].1, project.fingerprint("src"));
+    assert_eq!(
+        prepared.fingerprints[0].1,
+        project.fingerprint("src").unwrap()
+    );
 }
 
 #[tokio::test]

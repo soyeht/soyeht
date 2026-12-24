@@ -212,3 +212,42 @@ fn a_loop_without_a_limit_ends_after_three_tasks_its_pane_could_not_start_for() 
     assert!(core.supervisor_retry.dispatch_retries.lost.is_empty());
     crate::test_paths::remove_after(core, directory);
 }
+
+#[test]
+fn a_pane_that_started_leaves_no_failure_behind_when_its_prompt_fails() {
+    let (mut core, directory, started) = core_with_a_pane_to_start_again();
+    // The prompt names the branch, which this row does not have.
+    let row = DispatchCheckpoint {
+        stage: "worktree_created".into(),
+        branch: None,
+        ..opened(Some("pane-1"))
+    };
+    let store = &mut core.store;
+    store
+        .record_dispatch_checkpoint(WORKSPACE, "A-1", &row)
+        .unwrap();
+    try_again(&mut core);
+    assert!(super::super::retry::failure(&core, WORKSPACE, "A-1").is_err());
+
+    install_harness(&directory);
+    try_again(&mut core);
+
+    assert_eq!(stage(&core, "A-1"), "pane_opened", "the prompt failed");
+    assert_eq!(*started.lock().unwrap(), ["/work/task"]);
+    super::super::retry::failure(&core, WORKSPACE, "A-1").unwrap();
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn a_task_taken_back_between_two_tries_leaves_nothing_waiting() {
+    let (mut core, directory, _) = core_with_a_pane_to_start_again();
+    try_again(&mut core);
+    assert_eq!(core.supervisor_retry.dispatch_retries.waiting.len(), 1);
+
+    let to_do = json!({"workspaceId":WORKSPACE,"taskId":"A-1","state":"todo","reason":"not now"});
+    take_back(&mut core, method::TASK_MOVE, to_do);
+    try_again(&mut core);
+
+    assert!(core.supervisor_retry.dispatch_retries.waiting.is_empty());
+    crate::test_paths::remove_after(core, directory);
+}
