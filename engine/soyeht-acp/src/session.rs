@@ -220,6 +220,23 @@ pub enum Update {
     Subagent(crate::subagents::Lifecycle),
 }
 
+impl Update {
+    /// Whether the update is output of the turn that runs: what it says, thinks, plans or does.
+    /// Usage, configuration, mode and the command list are not (contract 04 section 8): some
+    /// adapters send them while the provider is wedged, and most send them when a session opens.
+    /// An echo of the prompt says nothing either.
+    pub fn is_turn_output(&self) -> bool {
+        match self {
+            Self::Message { .. } | Self::Tool { .. } | Self::Plan(_) | Self::Subagent(_) => true,
+            Self::UserMessage { .. }
+            | Self::Usage(_)
+            | Self::Configuration(_)
+            | Self::Mode(_)
+            | Self::Commands(_) => false,
+        }
+    }
+}
+
 /// Session identity is checked before any update can change the owning pane.
 /// `owns` accepts the pane's session and the subagent sessions it reported.
 pub fn update(owns: impl Fn(&str) -> bool, params: &Value) -> Result<Option<Update>, Error> {
@@ -294,6 +311,33 @@ mod tests {
         assert_eq!(named(json!("a".repeat(257))).name, "");
         let anonymous = Initialization::parse(&json!({"protocolVersion":1})).unwrap();
         assert_eq!(anonymous.name, "");
+    }
+
+    #[test]
+    fn only_what_an_agent_at_work_sends_is_turn_output() {
+        let is_output = |fields: Value| {
+            update(|_| true, &json!({"sessionId":"s","update":fields}))
+                .unwrap()
+                .unwrap()
+                .is_turn_output()
+        };
+        let text = json!({"type":"text","text":"x"});
+        for fields in [
+            json!({"sessionUpdate":"agent_message_chunk","content":text}),
+            json!({"sessionUpdate":"agent_thought_chunk","content":text}),
+            json!({"sessionUpdate":"tool_call","toolCallId":"1","title":"Read"}),
+            json!({"sessionUpdate":"plan","entries":[]}),
+        ] {
+            assert!(is_output(fields.clone()), "{fields}");
+        }
+        for fields in [
+            json!({"sessionUpdate":"user_message_chunk","content":text}),
+            json!({"sessionUpdate":"usage_update","used":1,"size":10}),
+            json!({"sessionUpdate":"current_mode_update","currentModeId":"plan"}),
+            json!({"sessionUpdate":"available_commands_update","availableCommands":[]}),
+        ] {
+            assert!(!is_output(fields.clone()), "{fields}");
+        }
     }
 
     #[test]

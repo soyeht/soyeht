@@ -23,22 +23,47 @@ use uuid::Uuid;
 
 #[derive(Default)]
 pub(crate) struct DispatchRetries {
-    /// The dispatches that wait to try again, by their job, each with its last failure.
-    waiting: BTreeMap<String, (Pending, RpcError)>,
+    /// The dispatches that wait to try again, by workspace and task.
+    pub(super) waiting: BTreeMap<(String, String), Waiting>,
     /// How many tasks each pane lost, one after the other, because it could not start for them. It
     /// ends the loop of the pane (`looping::end_after_lost_tasks`).
     pub(super) lost: BTreeMap<String, u32>,
 }
 
+/// A dispatch that waits to try again: for which claim of its task, and its last failure.
+pub(super) struct Waiting {
+    attempt: u32,
+    pending: Pending,
+    error: RpcError,
+}
+
 impl DispatchRetries {
-    /// Whether the job may try now, and how its last try ended.
-    pub(super) fn last(&self, job: &str, now: i64) -> (bool, Result<()>) {
+    /// Whether the job of `task` may try now, and how its last try for this claim ended.
+    pub(super) fn last(&self, task: &Task, now: i64) -> (bool, Result<()>) {
         self.waiting
-            .get(job)
-            .map_or((true, Ok(())), |(pending, error)| {
-                let failed = errors::Error::RecordedRpc(error.clone());
-                (pending.is_due(now), Err(failed))
+            .get(&key(task))
+            .filter(|waiting| waiting.attempt == task.current_attempt)
+            .map_or((true, Ok(())), |waiting| {
+                let failed = errors::Error::RecordedRpc(waiting.error.clone());
+                (waiting.pending.is_due(now), Err(failed))
             })
+    }
+
+    /// The claim `claimed` waits no more. What a later claim of the task waits after stays.
+    fn done(&mut self, claimed: &Task) {
+        let key = key(claimed);
+        if self
+            .waiting
+            .get(&key)
+            .is_some_and(|waiting| waiting.attempt == claimed.current_attempt)
+        {
+            self.waiting.remove(&key);
+        }
+    }
+
+    /// The dispatch of the task ended, so nothing waits to be tried for it.
+    pub(super) fn ended(&mut self, workspace: &str, task_id: &str) {
+        self.waiting.remove(&(workspace.into(), task_id.into()));
     }
 
     /// The pane started, closed or had its loop set again: what it lost before does not count any
@@ -53,6 +78,10 @@ impl DispatchRetries {
         *lost = lost.saturating_add(1);
         *lost
     }
+}
+
+fn key(task: &Task) -> (String, String) {
+    (task.workspace_id.clone(), task.task_id.clone())
 }
 
 /// The job that reads the harness for `task`: one for each time the task is claimed.
@@ -87,20 +116,20 @@ pub(super) fn started(core: &mut Core, pane: &str) {
 pub(super) fn failure(core: &Core, workspace: &str, task_id: &str) -> Result<()> {
     let task = api::task(&core.store, workspace, task_id)?;
     let retries = &core.supervisor_retry.dispatch_retries;
-    retries.last(&job(&task), core.now_ms()).1
+    retries.last(&task, core.now_ms()).1
 }
 
 /// Settles one try of the job for the claim `claimed`. A failure that every pane shares (storage,
 /// the supervisor), or one after the pane has started, is the job's own and says nothing of the
-/// harness.
+/// harness: the claim then waits after nothing.
 pub(super) fn settle(core: &mut Core, claimed: &Task, result: Result<()>) -> Result<()> {
-    let job = job(claimed);
     let Err(error) = result else {
-        core.supervisor_retry.dispatch_retries.waiting.remove(&job);
+        core.supervisor_retry.dispatch_retries.done(claimed);
         return Ok(());
     };
     let (workspace, task_id) = (&claimed.workspace_id, &claimed.task_id);
     let Some(checkpoint) = waiting(core, workspace, task_id)? else {
+        core.supervisor_retry.dispatch_retries.done(claimed);
         return Err(error);
     };
     if errors::agent_poll_failure_is_global(&error) {
@@ -111,20 +140,34 @@ pub(super) fn settle(core: &mut Core, claimed: &Task, result: Result<()>) -> Res
         && task.current_attempt == claimed.current_attempt;
     let Some(pane) = task.owner_pane_id.clone().filter(|_| same) else {
         // The task was taken back: nobody waits for this harness any more.
-        core.supervisor_retry.dispatch_retries.waiting.remove(&job);
+        core.supervisor_retry.dispatch_retries.done(claimed);
         return Ok(());
     };
     let hopeless = error.unstartable_reason().is_some();
     let error = errors::wire(error);
     let now = core.now_ms();
     let retries = &mut core.supervisor_retry.dispatch_retries;
-    let first = !retries.waiting.contains_key(&job);
-    let (pending, last) = retries
+    let first = retries.last(claimed, now).1.is_ok();
+    if first {
+        let attempt = claimed.current_attempt;
+        let (pending, error) = (Pending::new(now), error.clone());
+        retries.waiting.insert(
+            key(claimed),
+            Waiting {
+                attempt,
+                pending,
+                error,
+            },
+        );
+    }
+    let more = retries
         .waiting
-        .entry(job.clone())
-        .or_insert_with(|| (Pending::new(now), error.clone()));
-    last.clone_from(&error);
-    if pending.failed(now) && !hopeless {
+        .get_mut(&key(claimed))
+        .is_some_and(|waiting| {
+            waiting.error.clone_from(&error);
+            waiting.pending.failed(now)
+        });
+    if more && !hopeless {
         if first {
             let text = format!(
                 "The pane of this task could not start: {}. It is tried again.",
@@ -134,7 +177,6 @@ pub(super) fn settle(core: &mut Core, claimed: &Task, result: Result<()>) -> Res
         }
         return Ok(());
     }
-    retries.waiting.remove(&job);
     // The pane of a dispatch may be gone; there is no loop of it to end.
     let lost = if core.panes.contains_key(&pane) {
         retries.count_lost_task(&pane)
