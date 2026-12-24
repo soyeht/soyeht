@@ -6701,6 +6701,10 @@
           "items": {
             "$ref": "#/$defs/ConfigOption"
           }
+        },
+        "text": {
+          "type": "string",
+          "description": "The line the engine put in the transcript for this change, shown as it is"
         }
       },
       "required": [
