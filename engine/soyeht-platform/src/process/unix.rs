@@ -247,6 +247,7 @@ fn parent_links() -> Vec<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{eventually, is_running};
     use std::{
         io::{BufRead, BufReader},
         os::unix::process::CommandExt,
@@ -255,15 +256,10 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    fn alive(pid: u32) -> bool {
-        // SAFETY: signal 0 only checks that the process exists.
-        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
-    }
-
     fn wait_gone(pid: u32) -> bool {
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
-            if !alive(pid) {
+            if !is_running(pid).unwrap() {
                 return true;
             }
             thread::sleep(Duration::from_millis(20));
@@ -272,7 +268,7 @@ mod tests {
     }
 
     /// A shell that leads a group, with one sleeper in the group and one in a session of its own,
-    /// and the ids of the two sleepers.
+    /// and the ids of the two sleepers. The second has left the group when this returns.
     fn tree_with_an_escaped_child() -> (std::process::Child, [u32; 2]) {
         let mut leader = Command::new("sh")
             .args([
@@ -286,6 +282,11 @@ mod tests {
         let mut lines = BufReader::new(leader.stdout.take().unwrap()).lines();
         let mut next_pid = || lines.next().unwrap().unwrap().parse::<u32>().unwrap();
         let sleepers = [next_pid(), next_pid()];
+        let escaped = sleepers[1] as libc::pid_t;
+        eventually("the second sleeper never left the group", || {
+            // SAFETY: only reads the group of a process this test started.
+            unsafe { libc::getpgid(escaped) == escaped }
+        });
         (leader, sleepers)
     }
 
@@ -316,9 +317,7 @@ mod tests {
     fn kill_tree_ends_the_group_and_a_descendant_that_left_it() {
         let _serial = crate::testing::serialize_processes();
         let (mut leader, [in_group, escaped]) = tree_with_an_escaped_child();
-        // Give perl time to leave the group before the tree is read.
-        thread::sleep(Duration::from_millis(500));
-        assert!(alive(in_group) && alive(escaped));
+        assert!(is_running(in_group).unwrap() && is_running(escaped).unwrap());
 
         kill_tree(leader.id());
 
@@ -334,8 +333,6 @@ mod tests {
     fn kill_trees_ends_every_tree_it_is_given_and_refuses_pid_zero_and_one() {
         let _serial = crate::testing::serialize_processes();
         let trees: Vec<_> = (0..3).map(|_| tree_with_an_escaped_child()).collect();
-        // Give perl time to leave the groups before the trees are read.
-        thread::sleep(Duration::from_millis(500));
         let mut ids: Vec<u32> = trees.iter().map(|(leader, _)| leader.id()).collect();
         ids.extend([0, 1]);
 
@@ -356,8 +353,11 @@ mod tests {
             .args(["-c", "sleep 60 & wait"])
             .spawn()
             .unwrap();
-        thread::sleep(Duration::from_millis(300));
-        let found = descendants(&children_by_parent(), shell.id());
+        let mut found = Vec::new();
+        eventually("the shell started nothing", || {
+            found = descendants(&children_by_parent(), shell.id());
+            !found.is_empty()
+        });
         for pid in &found {
             // SAFETY: SIGKILL to a process this test just found below its own child.
             unsafe { libc::kill(*pid as libc::pid_t, libc::SIGKILL) };

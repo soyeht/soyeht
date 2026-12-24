@@ -149,7 +149,10 @@ Each layer depends only on the layers listed above it.
    pane) and the loop that drives them, which reaches the microphone, the
    speaker, the recognizer and the voice only through its own traits, with no audio, no model
    and no device of its own. `soyeht-voice-audio` implements the microphone and the speaker with
-   cpal (the one crate that talks to the system's audio); `soyeht-voice-models` implements the
+   cpal (the one crate that talks to the system's audio; besides `soyeht-voice` it may depend only on
+   `soyeht-protocol`, for the deadline of a device's start from the shared policy, and on
+   `soyeht-platform`, for the log line through `soyeht_platform::log` and its panic guard, ADR 0229);
+   `soyeht-voice-models` implements the
    voice-activity and end-of-turn models, Whisper and Kokoro on the ONNX Runtime, which is
    `soyeht-onnx-runtime`'s (loaded at run time from a file the person installs with the models; its
    folder is the one the avatar build reads), and the pinned, checked, opt-in download of those
@@ -242,7 +245,8 @@ ADR when you change a boundary.
   (`remote`, contract 22; `contracts/vectors/ssh-route.json` holds its cases), the Mac client's apply
   slice, the web read's settle poll
   and deadline share, the terminal input chunk, the `caps` (waiting messages read, links found in one
-  text, pages of a model catalogue, tool calls the ticker lists, the bytes the client's backlog of
+  text, pages of a model catalogue, tool calls the ticker lists, characters of a subject the pane
+  header shows, the bytes the client's backlog of
   unapplied frames may hold, the requests it lets wait for the engine at once and the deadline windows
   a request waits while the engine answers others), the usage and context band thresholds and ring opacities,
   the weekly-window rule, provider names, which configuration selector is the model, effort or
@@ -313,8 +317,11 @@ ADR when you change a boundary.
   (`parse`, `try_from`, `from_utf8`, `parse_from_rfc3339`, ... the `CONVERSIONS` of the script;
   the call does no IO, and `None` says all it can fail with), and a site that carries a
   `// ignored: <reason>` comment at the end of its line or alone on the line(s) directly above
-  it, saying why dropping the error is correct. `uv run python scripts/check_swallowed_errors.py`
-  lists every counted site, and `--exempt` the others with the form that exempts them.
+  it, saying why dropping the error is correct. Test code is not counted: crate
+  `tests/`, inline `#[cfg(test)]` items, modules declared `#[cfg(test)] mod x;` with their
+  submodules, the file names of `IGNORED_FILES`, and Swift `Tests` directories.
+  `uv run python scripts/check_swallowed_errors.py` lists every counted site, and `--exempt` the
+  others with the form that exempts them.
 - The four counts of `central_objects` may not grow: the engine files that hold an inherent
   `impl Core`, including a path-qualified one such as `impl crate::core::Core`, the `pub`,
   `pub(crate)` and `pub(super)` fields of `struct Core`, the shared-client files with an
@@ -393,7 +400,8 @@ non-blank lines of Rust files under a `tests` or `benches` directory, of Rust mo
 `androidTest` source set; of TypeScript `*.test.ts` and `test` directories. Generated files
 never count, and neither do the shared vectors of `contracts/vectors/` (JSON), `scripts/e2e*.py`
 or a test-support module that no `#[cfg(test)] mod x;` declares. (`check_quality.py` and
-`check_swallowed_errors.py` tell test code from production code by their own path lists;
+`check_swallowed_errors.py` find those modules with the same function,
+`hardening_gate.test_module_files`, but keep their own lists of directories and file names;
 sharing one is a follow-up.) More than 400 needs a line in the PR body that says why:
 `Test growth allowance: <N> lines because <reason>`, with N from the net to the net plus
 10% (at least 50) and a reason of at least three words. The pre-merge gate reads it from the
@@ -422,8 +430,13 @@ The tick sleeps until the earliest deadline its subsystems report (`tick_due.rs`
 by an event, so new work in `poll_output` reports when it needs the tick, or starts only from an
 event that raises it (ADR 0147, step 1b); `tests/tick_deadlines.rs` runs the engine with the
 ceiling at a minute to show that none relies on the safety net.
+The helpers that walk a project folder, hash a program or prepare a harness, listed in ADR 0079
+("Enforcement"), refuse a thread that holds the lock (`disk_walk::refuse_under_lock`); a new helper of
+that kind does too. `disk_walk::Accepted` lists the walks the ADR accepts there.
+A write to a file waits as well, for as long as the disk does. A terminal's output is queued with
+`Screen::append_deferred` and written off the lock by `terminal_writes` (ADR 0095).
 `tests/blocking_io_rule.rs` and `tests/core_lock.rs` enforce this; the first counts the callers
-of `pty_request` that have not moved yet, and the count may not grow.
+of `pty_request` and the segment writes that have not moved yet, and the counts may not grow.
 
 ## Test hooks
 

@@ -40,7 +40,8 @@ public final class AgentPromptDrafts {
   }
 
   /// Sends what is typed in the pane's composer with the files attached to it. False, with
-  /// nothing changed, when there is no text to send. `expanding` turns the typed text into the
+  /// nothing changed, when there is no text to send or a switch of agent runs, which the engine
+  /// takes no message during. `expanding` turns the typed text into the
   /// prompt the engine receives (a slash command becomes its instruction); `beforeSend` runs once
   /// the composer is empty and the prompt is about to leave.
   ///
@@ -59,7 +60,9 @@ public final class AgentPromptDrafts {
   ) -> Bool {
     let typed = text(for: paneId)
     let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty else { return false }
+    guard !text.isEmpty,
+      !HarnessSwitchModel.isSwitching(client.agentPanes[paneId]?.harnessSwitch)
+    else { return false }
     set("", for: paneId)
     beforeSend()
     let sent = (
@@ -71,7 +74,7 @@ public final class AgentPromptDrafts {
         try await client.deliverPrompt(paneId, text: sent.prompt, attachments: sent.files)
       } catch {
         restore(typed: typed, files: sent.files, to: paneId, client: client)
-        client.problem = error.localizedDescription
+        client.tell(error)
         return
       }
       do { try await client.loadAgentPane(paneId, replacing: false) } catch {
