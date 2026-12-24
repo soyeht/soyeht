@@ -74,7 +74,7 @@ enum WritingImageInsertion {
     client: EngineClient, fileId: String
   ) -> Bool {
     let selection = textView.selectedRange()
-    guard let start = text.position(utf16Offset: selection.location),
+    guard text.away == nil, let start = text.position(utf16Offset: selection.location),
       let end = text.position(utf16Offset: NSMaxRange(selection)),
       let image = NSImage(pasteboard: pasteboard)
     else { return false }

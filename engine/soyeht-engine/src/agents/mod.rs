@@ -31,6 +31,7 @@ pub mod idle;
 pub(crate) mod launch_refresh;
 pub mod lifecycle;
 pub mod mcp;
+pub(crate) mod message_rate;
 pub mod methods;
 pub(crate) mod mode_ceiling;
 pub mod naming;
@@ -60,6 +61,7 @@ pub mod state;
 pub mod subagents;
 pub mod switching;
 pub mod terminals;
+mod tool_outcome;
 pub mod transcript;
 pub mod updates;
 pub(crate) mod user_cli;
@@ -91,8 +93,8 @@ pub struct Running {
     pub state: State,
     pub decoder: Decoder,
     pub(crate) idle: idle::Idle,
-    /// The disk work of its file requests runs, off the lock (see `effects`).
-    files_under_way: bool,
+    /// Since when the disk work of its file requests runs, off the lock (see `effects`).
+    files_under_way: Option<i64>,
     prompt_files: Option<prompt_files::Read>,
 }
 impl Running {
@@ -101,7 +103,7 @@ impl Running {
             decoder: Decoder::new(state.acknowledged_offset),
             state,
             idle: Default::default(),
-            files_under_way: false,
+            files_under_way: None,
             prompt_files: None,
         }
     }

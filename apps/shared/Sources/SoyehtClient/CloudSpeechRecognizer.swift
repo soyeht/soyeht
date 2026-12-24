@@ -4,9 +4,11 @@ import SoyehtProtocol
 
 /// The microphone as the cloud recognizer needs it: buffers to a sink until it stops.
 @MainActor protocol AudioCapturing: AnyObject {
-  func start(_ sink: @escaping MicrophoneCapture.Sink) throws
+  func start(_ sink: @escaping MicrophoneCapture.Sink)
+  func opened() async -> Bool
   func stop()
-  /// The capture ended without `stop()`: the audio it joined went away and could not be given back.
+  /// The capture ended without `stop()`: the microphone did not open, or the audio it joined went
+  /// away and could not be given back.
   var onEnded: (@MainActor (any Error) -> Void)? { get set }
 }
 
@@ -55,7 +57,7 @@ extension MicrophoneCapture: AudioCapturing {}
     if let reason = unavailableReason() { throw CloudSpeechError.invalidConfiguration(reason) }
     let recording = Recording(limit: WaveAudio.recordingSampleRate * Self.maximumSeconds)
     let resampler = try AudioResampler(sampleRate: Double(WaveAudio.recordingSampleRate))
-    try capture.start(Self.sink(resampler, recording))
+    capture.start(Self.sink(resampler, recording))
     capture.onEnded = { [weak self] error in
       self?.cancel()
       onEvent(.failed(error.localizedDescription))
@@ -65,6 +67,8 @@ extension MicrophoneCapture: AudioCapturing {}
     self.onEvent = onEvent
     recordingWasCut = false
   }
+
+  func opened() async -> Bool { await capture.opened() }
 
   func finish() {
     capture.stop()
