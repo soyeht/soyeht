@@ -176,16 +176,15 @@
       client.wake.clock = clock.rest
       defer { client.stop() }
       client.start()
-      func dials(_ count: Int) async -> Bool { await onlyDials(count, launcher, clock) }
-      #expect(await dials(1))
+      #expect(await onlyDials(1, launcher, clock))
       // The time is held: there is no dial until the whole wait has passed, then the timer's.
       clock.pass(ReconnectBackoff.first - .milliseconds(1))
-      #expect(await dials(1))
+      #expect(await onlyDials(1, launcher, clock))
       clock.pass(.milliseconds(1))
-      #expect(await dials(2))
+      #expect(await onlyDials(2, launcher, clock))
       // No time passes from here on: only the wake can dial.
       client.systemWoke()
-      #expect(await dials(3))
+      #expect(await onlyDials(3, launcher, clock))
       #expect(client.routeProblem == nil)
     }
 
