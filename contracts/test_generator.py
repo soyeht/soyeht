@@ -431,8 +431,7 @@ class SchemaTests(unittest.TestCase):
 
     def test_a_diagnostic_message_is_bounded_by_the_named_limit(self):
         """The longest message a language server diagnostic carries is a limit with a name."""
-        message = self.schema["$defs"]["FileDiagnostic"]["properties"]["message"]
-        self.assertEqual(message["maxLength"], self.schema["x-limits"]["diagnosticMessageChars"])
+        self.assert_fields_bounded_by_limits({"diagnosticMessageChars": [("FileDiagnostic", "message")]})
 
     def test_the_name_of_a_symbol_is_bounded_by_the_named_limit(self):
         """The engine cuts a longer name to the length the contract takes."""
