@@ -7,6 +7,7 @@ pub mod agents;
 pub mod auth;
 pub mod avatar_builder;
 mod avatars;
+mod caller;
 #[cfg(test)]
 mod close_together_tests;
 pub mod core;

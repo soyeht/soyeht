@@ -34,7 +34,7 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
@@ -205,10 +205,26 @@ pub(crate) async fn connection(
         Ok(id) => id,
         Err(error) => return log::failure("engine.connection_refused", &error),
     };
-    let mut write_task = tokio::spawn(write_frames(receiver, writer));
+    let mut write_task = tokio::spawn(crate::frames::write_frames(receiver, writer));
+    let mut reading = Box::pin(read_requests(
+        Arc::clone(&core),
+        &catalog_tx,
+        &id,
+        &outbox,
+        &mut reader,
+    ));
     let reason = tokio::select! {
-        reason=read_requests(Arc::clone(&core),&catalog_tx,&id,&outbox,&mut reader)=>reason,
-        result=&mut write_task=>result.unwrap_or(CloseReason::WorkerFailed),
+        reason=&mut reading=>reason,
+        result=&mut write_task=>{
+            if outbox.has_answered_last() {
+                // What the client sent before it read the answer, left unread, would make the
+                // system reset the socket and could take the answer with it: it is read, and
+                // thrown away, until the client closes too.
+                // ignored: a client that does not close is not waited for any longer.
+                let _ = tokio::time::timeout(outbox::READ_ON, &mut reading).await;
+            }
+            result.unwrap_or(CloseReason::WorkerFailed)
+        }
     };
     outbox.close(reason);
     write_task.abort();
@@ -228,52 +244,6 @@ pub(crate) async fn connection(
     connection_close_record(&id, local, reason).emit();
 }
 
-async fn write_frames(
-    mut receiver: outbox::Receiver,
-    mut writer: transport::Writer,
-) -> CloseReason {
-    let reason = loop {
-        let mut packet = match receiver.next().await {
-            Ok(Some(packet)) => packet,
-            Ok(None) => {
-                break receiver
-                    .close_reason()
-                    .unwrap_or(CloseReason::WriterStopped);
-            }
-            Err(error) => {
-                log::failure("engine.connection_writer_failed", &error);
-                break CloseReason::WorkerFailed;
-            }
-        };
-        if !packet.is_current() {
-            continue;
-        }
-        if let Some(reason) = packet.closes_connection() {
-            if matches!(
-                tokio::time::timeout(Duration::from_secs(5), writer.write(&packet.frame)).await,
-                Ok(Ok(()))
-            ) {
-                packet.written();
-            }
-            break reason;
-        }
-        let result = tokio::select! {
-            result=writer.write(&packet.frame)=>result,
-            reason=receiver.closed()=>{
-                break reason;
-            }
-        };
-        match result {
-            Ok(()) => packet.written(),
-            // ignored: the close reason is the record: it is logged when the connection closes.
-            Err(_) => break CloseReason::WriteError,
-        }
-    };
-    // ignored: bounded best effort; the reason below already says why the connection ended.
-    let _ = tokio::time::timeout(Duration::from_secs(1), writer.close()).await;
-    reason
-}
-
 async fn read_requests(
     core: Shared,
     catalog_tx: &mpsc::Sender<CatalogJob>,
@@ -285,6 +255,8 @@ async fn read_requests(
     let concurrent = Arc::new(Semaphore::new(CONCURRENT_OFFLOADS));
     loop {
         let frame = match crate::frames::next_frame(&core, id, reader, &mut authenticated).await {
+            // Thrown away; `connection` says why it is read at all.
+            Ok(_) if outbox.is_closed() => continue,
             Ok(Frame::Json(bytes)) => bytes,
             Ok(Frame::Attachment { header, bytes }) => {
                 let connection = id.to_owned();
@@ -325,8 +297,8 @@ async fn read_requests(
             state.dispatch(&connection, request)
         })
         .await;
-        let outcome = match outcome {
-            Ok(Outcome::Offload(offload)) if offload.is_concurrent() => {
+        let outcome = match resolve_offload(&core, outcome, true).await {
+            Ok(Outcome::Offload(offload)) => {
                 // Its reply goes out when the work is done. The requests behind it do not wait.
                 let Ok(permit) = Arc::clone(&concurrent).acquire_owned().await else {
                     return CloseReason::WorkerFailed;
@@ -344,7 +316,7 @@ async fn read_requests(
                 ));
                 continue;
             }
-            other => resolve_offload(&core, other).await,
+            other => other,
         };
         let outcome = match outcome {
             Ok(Outcome::Catalog { method, params }) => {
@@ -402,7 +374,7 @@ async fn answer_concurrent(
     request: Concurrent,
     _permit: OwnedSemaphorePermit,
 ) {
-    let outcome = resolve_offload(&core, Ok(Outcome::Offload(request.offload))).await;
+    let outcome = resolve_offload(&core, Ok(Outcome::Offload(request.offload)), false).await;
     request.operation.finish(&outcome);
     if let Err(reason) =
         send_outcome(&outbox, request.method, request.request_id, false, outcome).await
@@ -573,13 +545,17 @@ async fn catalog_result(
 /// applies its result under the Core lock (ADR 0079). Late or failed work is
 /// answered with the request's timeout error; its result is discarded. The apply
 /// step may itself ask to wait again (a delete that waits for the saves it started
-/// after the jobs that were running); the request decides how many times.
+/// after the jobs that were running); the request decides how many times. With `in_order` it
+/// gives back a wait that lets the requests behind this one go on (`Offload::concurrent`).
 async fn resolve_offload(
     core: &Shared,
-    outcome: crate::errors::Result<Outcome>,
+    mut outcome: crate::errors::Result<Outcome>,
+    in_order: bool,
 ) -> crate::errors::Result<Outcome> {
-    let mut outcome = outcome;
     while let Ok(Outcome::Offload(offload)) = outcome {
+        if in_order && offload.is_concurrent() {
+            return Ok(Outcome::Offload(offload));
+        }
         let (timeout, work, expire) = offload.into_parts();
         let apply = match tokio::time::timeout(timeout, tokio::task::spawn_blocking(work)).await {
             Ok(Ok(apply)) => apply,
@@ -630,6 +606,7 @@ fn send_attachment_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
     use tokio::io::AsyncWriteExt;
 
     /// The close that waits for the answer to `device.revoke`, with `outcome` as the result of that
@@ -778,7 +755,7 @@ mod tests {
             },
             |_, result| result.map(|()| Outcome::Queued),
         );
-        let result = resolve_offload(&core, Ok(Outcome::Offload(offload))).await;
+        let result = resolve_offload(&core, Ok(Outcome::Offload(offload)), false).await;
         assert!(matches!(
             result,
             Err(Error::Internal(message)) if message == "bounded work timed out"

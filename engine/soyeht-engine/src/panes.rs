@@ -1,9 +1,9 @@
 use crate::{
+    agents::{preparation::prepare_harness, registry::PreparedHarness},
     core::{Core, persist_pane, write_pane},
     dispatch::Outcome,
     errors::{self, Result},
     model::{self, PaneSetup as _, RunningPane, StoredPane},
-    offload::Offload,
     ports::StorePort,
     screen::Screen,
     settings,
@@ -15,12 +15,8 @@ use soyeht_protocol::{
 };
 use soyeht_ptyd::wire::Request;
 use soyeht_store::database::{Change, Result as StoreResult};
-use std::{path::Path, sync::Arc, time::Duration};
+use std::path::Path;
 use uuid::Uuid;
-
-/// Longest a harness's program may take to be found, and the files it starts with to be written,
-/// before the request that starts it in a terminal pane fails.
-const HARNESS_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, PartialEq, Eq)]
 struct PaneDefaults {
@@ -100,19 +96,21 @@ pub(crate) fn pane_created(saved: &StoredPane) -> Result<(Value, Vec<(String, Va
     ))
 }
 
-fn new_agent(
-    directory: &Path,
-    store: &impl StorePort,
-    create: &PaneCreateParams,
-) -> Result<Option<crate::agents::state::State>> {
-    if create.mode != PaneMode::Agent {
-        return Ok(None);
-    }
-    let harness = create
+/// The harness an agent pane is asked to run.
+fn agent_harness(create: &PaneCreateParams) -> Result<&str> {
+    create
         .harness
         .as_deref()
-        .ok_or_else(|| errors::invalid("Agent panes require a harness"))?;
-    let (launch, digest) = crate::agents::registry::prepare(directory, harness)?;
+        .ok_or_else(|| errors::invalid("Agent panes require a harness"))
+}
+
+fn new_agent(
+    prepared: PreparedHarness,
+    store: &impl StorePort,
+    create: &PaneCreateParams,
+) -> Result<crate::agents::state::State> {
+    let harness = agent_harness(create)?;
+    let (launch, digest) = prepared.of(harness)?;
     let mode = match &create.permission_mode {
         Some(mode) => Some(mode.clone()),
         None => settings::default_agent_mode(store, harness)?,
@@ -125,11 +123,18 @@ fn new_agent(
                 .insert(name.into(), soyeht_protocol::ConfigValue::V0(value.clone()));
         }
     }
-    Ok(Some(agent))
+    Ok(agent)
 }
 
 /// The session of a harness a terminal pane runs, and the harness's name.
 type HarnessTerminal = (TerminalHarnessSession, String);
+
+/// What the process of a new pane was prepared with, off the lock.
+pub(crate) enum Prepared {
+    Shell,
+    Terminal(HarnessTerminal),
+    Agent(PreparedHarness),
+}
 
 /// A reply and the events that go ahead of a new pane's own.
 pub(crate) type Reply = (Value, Vec<(String, Value)>);
@@ -264,14 +269,27 @@ impl Core {
         {
             return self.harness_terminal_create(connection, params, create, harness);
         }
+        if create.mode == PaneMode::Agent {
+            let harness = agent_harness(&create)?.to_owned();
+            return Ok(prepare_harness(
+                self,
+                connection,
+                method::PANE_CREATE,
+                params,
+                move |directory| crate::agents::registry::prepare(directory, &harness),
+                move |core, connection, params, prepared| {
+                    let request = (method::PANE_CREATE, params);
+                    let prepared = Prepared::Agent(prepared);
+                    core.create_process_pane(connection, request, &create, prepared, None)
+                },
+            ));
+        }
         let request = (method::PANE_CREATE, params);
-        self.create_process_pane(connection, request, &create, None, None)
+        self.create_process_pane(connection, request, &create, Prepared::Shell, None)
     }
 
-    /// `pane.create` of a terminal that runs a harness. Looking for the program on the search path
-    /// and writing the files the harness starts with take as long as the disk does, so they run off
-    /// the Core lock (ADR 0079). The pane is made under it, from what is true then: a workspace that
-    /// closed meanwhile refuses it, and a repeat of a request that made its pane gets that answer.
+    /// `pane.create` of a terminal that runs a harness. The pane is made under the lock, from what is
+    /// true then: a workspace that closed meanwhile refuses it.
     fn harness_terminal_create(
         &mut self,
         connection: &str,
@@ -281,20 +299,19 @@ impl Core {
     ) -> Result<Outcome> {
         let defaults = pane_defaults(&self.store)?;
         let workspace = model::workspace(&self.store, &create.workspace_id)?;
-        let directory = self.directory.clone();
-        let hooks = Arc::clone(&self.hooks);
-        let (connection, params) = (connection.to_owned(), params.clone());
+        let managed_servers = self.hooks.claude_managed_servers();
         let asked = create.clone();
-        Ok(Outcome::Offload(Offload::new(
-            "Harness start timed out",
-            HARNESS_TIMEOUT,
-            move || {
-                hooks.before_disk_work(method::PANE_CREATE);
+        Ok(prepare_harness(
+            self,
+            connection,
+            method::PANE_CREATE,
+            params,
+            move |directory| {
                 let cwd = process_directory(asked.cwd.as_deref().unwrap_or(&workspace.path))?;
                 TerminalHarnessSession::prepare(
-                    &directory,
+                    directory,
                     &harness,
-                    hooks.claude_managed_servers(),
+                    managed_servers,
                     Uuid::new_v4().to_string(),
                     model::FIRST_GENERATION,
                     cwd,
@@ -304,48 +321,32 @@ impl Core {
                         .map_err(|_| errors::invalid("Pane rows exceed the terminal range"))?,
                 )
             },
-            move |core, prepared| {
-                // The same request may have made its pane while this one prepared. It is answered
-                // before a pane, and the folder of its session, are made for it.
-                if let Some(pane) =
-                    core.repeated_mutation(&connection, method::PANE_CREATE, &params)?
-                {
-                    return Ok(Outcome::Reply(pane));
-                }
-                let request = (method::PANE_CREATE, &params);
-                core.create_process_pane(&connection, request, &create, Some(prepared?), None)
+            move |core, connection, params, prepared| {
+                let request = (method::PANE_CREATE, params);
+                let prepared = Prepared::Terminal(prepared);
+                core.create_process_pane(connection, request, &create, prepared, None)
             },
-        )))
+        ))
     }
 
     /// The agent `create` asks for, and the package the request acknowledges, after the checks that can
     /// refuse it: an unknown harness, and a package nobody acknowledged (ADR 0143: such an agent starts
     /// only once a person acknowledged that exact package, and this request's own acknowledgement
-    /// counts). `None` for a pane that is not an agent's.
+    /// counts). It is judged on the launch whose program was read.
     fn agent_to_start(
         &self,
         connection: &str,
         create: &PaneCreateParams,
-    ) -> Result<(Option<crate::agents::state::State>, Option<String>)> {
-        let agent = new_agent(&self.directory, &self.store, create)?;
-        let acknowledging = agent
-            .as_ref()
-            .map(|agent| {
-                let package = self.acknowledgement_of(
-                    connection,
-                    create.acknowledged_package.as_deref(),
-                    &agent.launch,
-                )?;
-                crate::agents::adapter_consent::require(
-                    &self.store,
-                    &agent.launch,
-                    package.as_deref(),
-                )?;
-                Ok::<_, errors::Error>(package)
-            })
-            .transpose()?
-            .flatten();
-        Ok((agent, acknowledging))
+        prepared: PreparedHarness,
+    ) -> Result<(crate::agents::state::State, Option<String>)> {
+        let agent = new_agent(prepared, &self.store, create)?;
+        let package = self.acknowledgement_of(
+            connection,
+            create.acknowledged_package.as_deref(),
+            &agent.launch,
+        )?;
+        crate::agents::adapter_consent::require(&self.store, &agent.launch, package.as_deref())?;
+        Ok((agent, package))
     }
 
     /// Whether the pane `create` describes would be refused for what it asks (see `agent_to_start`),
@@ -354,8 +355,10 @@ impl Core {
         &self,
         connection: &str,
         create: &PaneCreateParams,
+        prepared: &PreparedHarness,
     ) -> Result<()> {
-        self.agent_to_start(connection, create).map(drop)
+        self.agent_to_start(connection, create, prepared.clone())
+            .map(drop)
     }
 
     /// The pane and the agent `create` describes with no process to start for them, and the
@@ -364,10 +367,10 @@ impl Core {
     pub(crate) fn unstarted_agent_pane(
         &self,
         create: &PaneCreateParams,
+        prepared: PreparedHarness,
     ) -> Result<(StoredPane, crate::agents::state::State, Screen)> {
         let defaults = pane_defaults(&self.store)?;
-        let (agent, _) = self.agent_to_start("", create)?;
-        let agent = errors::required(agent, "An agent pane needs a harness")?;
+        let (agent, _) = self.agent_to_start("", create, prepared)?;
         let saved = self.prepare_process_pane(create, &defaults, Some(&agent), None)?;
         let screen = Screen::open(
             &self.directory.join("sessions").join(&saved.pane.pane_id),
@@ -396,23 +399,27 @@ impl Core {
 
     /// Creates the process pane `create` describes, in one change with whatever `extras` adds. The
     /// request that asked for it is `(method, params)`, whose idempotency key makes a repeat answer
-    /// with the stored reply and start nothing. `terminal_harness` is what the harness of a terminal
-    /// pane was prepared with, off the lock (`harness_terminal_create`).
+    /// with the stored reply and start nothing. `prepared` is what the harness of the pane was
+    /// prepared with, off the lock (`prepare_harness`).
     pub(crate) fn create_process_pane(
         &mut self,
         connection: &str,
         (request, params): (&str, &Value),
         create: &PaneCreateParams,
-        terminal_harness: Option<HarnessTerminal>,
+        prepared: Prepared,
         extras: Option<Extras<'_>>,
     ) -> Result<Outcome> {
-        if create.mode == PaneMode::Terminal
-            && create.harness.is_some() != terminal_harness.is_some()
-        {
-            return Err(errors::internal("Terminal harness was not prepared"));
-        }
         let defaults = pane_defaults(&self.store)?;
-        let (mut agent, acknowledging) = self.agent_to_start(connection, create)?;
+        let harness = create.harness.is_some();
+        let (mut agent, acknowledging, terminal_harness) = match (prepared, &create.mode) {
+            (Prepared::Agent(prepared), PaneMode::Agent) => {
+                let (agent, package) = self.agent_to_start(connection, create, prepared)?;
+                (Some(agent), package, None)
+            }
+            (Prepared::Terminal(session), PaneMode::Terminal) => (None, None, Some(session)),
+            (Prepared::Shell, PaneMode::Terminal) if !harness => (None, None, None),
+            _ => return Err(errors::internal("The pane's harness was not prepared")),
+        };
         let extras = extras.map(|extras| {
             if let Some(agent) = agent.as_mut() {
                 (extras.setup)(agent);
@@ -697,6 +704,7 @@ impl Core {
         crate::rendered_view::forget_pane(self, id);
         self.terminal_status_mut().forget(id);
         self.foreground_mut().forget(id);
+        self.supervisor_retry.dispatch_retries.forget_lost_tasks(id);
         self.forget_reads(&crate::read_ahead::agent(id));
         for client in self.clients.values_mut() {
             client.streams.remove(id);
