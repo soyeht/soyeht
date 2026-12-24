@@ -21,7 +21,7 @@ use std::{
     io::{self, PipeWriter, Write},
     sync::{Arc, mpsc},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The longest a shutdown waits for the copy threads to reach the marker. Their
@@ -78,8 +78,7 @@ fn capture_stderr(max_bytes: u64, keep: usize) -> io::Result<Option<StderrRotati
             let _ = filling.fill(reader);
         })?;
     thread::Builder::new().name("log".into()).spawn(move || {
-        // ignored: nowhere to report: this is the log.
-        let _ = backlog.drain(&mut log, || {
+        backlog.drain(&mut log, || {
             // ignored: the sender only wakes a waiting drop, and a drop that finds the
             // thread gone has nothing left to wait for
             let _ = acknowledge.send(());
@@ -101,11 +100,10 @@ impl Drop for StderrRotation {
         if let Err(error) = system::restore_stderr(&self.original) {
             log::failure("log.restore_failed", &error);
         }
+        let started = Instant::now();
         if !flush(&self.writer, &self.flushed, FLUSH_DEADLINE) {
-            log::event(
-                "log.flush_failed",
-                &[("deadline_ms", &FLUSH_DEADLINE.as_millis().to_string())],
-            );
+            let waited = started.elapsed().as_millis();
+            log::event("log.flush_failed", &[("waitedMs", &waited.to_string())]);
         }
     }
 }
@@ -147,7 +145,7 @@ mod tests {
         let backlog = Backlog::default();
         thread::scope(|scope| {
             let filling = scope.spawn(|| backlog.fill(source));
-            backlog.drain(log, flushed)?;
+            backlog.drain(log, flushed);
             filling.join().unwrap()
         })
     }
@@ -329,12 +327,36 @@ mod tests {
         backlog.fill(Cursor::new(input)).unwrap();
 
         let mut seen = Vec::new();
-        backlog
-            .drain(&mut log, || seen.push(fs::read_to_string(&path).unwrap()))
-            .unwrap();
+        backlog.drain(&mut log, || seen.push(fs::read_to_string(&path).unwrap()));
         assert_eq!(seen.len(), 1);
         assert!(seen[0].len() <= BACKLOG_BYTES + 100, "{}", seen[0].len());
         assert!(lost_of(&seen[0], FLOOD) > 0);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// A folder in the place of the older file makes the rotation fail, until it is gone.
+    #[test]
+    fn a_log_that_was_refused_is_written_again_and_says_what_is_missing() {
+        let directory = scratch_dir("stderr");
+        let (path, older) = (directory.join("engine.log"), directory.join("engine.log.1"));
+        fs::create_dir_all(older.join("in-the-way")).unwrap();
+        let mut log = RotatingFile::open(&path, 5_000, 1).unwrap();
+        let (first, all) = (records(60), records(80));
+        let (reader, writer) = io::pipe().unwrap();
+        let mut writer = Some(writer);
+        let sent = [&first, FLUSH_MARKER].concat();
+        copy(Cursor::new(sent).chain(reader), &mut log, || {
+            assert!(fs::metadata(&path).unwrap().len() <= 5_000);
+            fs::remove_dir_all(&older).unwrap();
+            writer
+                .take()
+                .unwrap()
+                .write_all(&all[first.len()..])
+                .unwrap();
+        })
+        .unwrap();
+        let text = [&older, &path].map(|file| fs::read_to_string(file).unwrap());
+        assert!(lost_of(&text.concat(), 80) > 0);
         fs::remove_dir_all(directory).unwrap();
     }
 
