@@ -535,7 +535,7 @@ extension EngineClient {
         try await settleEditorWritesFully(file.fileId)
       }
     }
-    try await mutation(
+    return try await mutation(
       .fileSearch,
       FileSearchParams(
         workspaceId: workspaceId, scope: scope, query: query, replacement: replacement,
