@@ -125,11 +125,11 @@ Which route a machine takes:
   offers to revoke none. The notice of the devices added is not shown there at all: the engine keeps
   it, undismissed, for the machine's own window. Who pairs and who is revoked is decided at the
   machine, whether its engine would refuse the request (a Mac) or accept it (Linux).
-- **Known limit: a machine with no window of its own**, such as a Linux server reached by `ssh` only.
-  Nobody at it can revoke a paired device or is shown the notice: `soyeht device list` names the
-  devices, and no command of `soyeht` revokes one. It pairs no new device either, since no window
-  there can approve one, but a device that was paired before stays paired until it revokes itself.
-  The command that revokes one at the machine comes after this version (section 9).
+- **A machine with no window of its own**, such as a Linux server reached by `ssh` only. `soyeht device
+  list` names its paired devices, with when and from which node each was added, and `soyeht device
+  revoke ID` revokes one (contract 08, section 2.2), typed on the machine itself or in a shell over
+  `ssh`, which is the machine's own account. The notice of the devices added still has no place there,
+  and the machine pairs no new device, since no window there can approve one.
 
 ### The identity of a remote engine
 
@@ -147,6 +147,10 @@ Which route a machine takes:
   nothing but the handshake, and reuses nothing it kept for the old id, until the person confirms
   (`machineEngineChangedConfirm`). Confirming records the new id and drops what was kept for the old
   one. On the `paired` route a changed engine fails its proof first (section 5).
+- **A move is given the machines whose engine the client has recorded** (contract 26, section 10.2):
+  the id above, the name, the engine handle, and the `capabilities` of the last snapshot, which are
+  dropped with the old engine when the person confirms a changed one. A machine that is away keeps
+  them, so a move that is open on it can still be decided.
 - **Two saved machines are never one engine.** When a machine answers with the id of the local engine
   or of another saved machine, the client closes that connection and shows `machineSameEngine`. It is
   refused, not merged: two routes into one engine carry two roles, and state kept for one would be
@@ -342,7 +346,13 @@ them against the `ssh` of each system, and a text that differs there is added to
 - **Only `unreachable` and `ended` are tried again by a timer**, with the client's reconnect waits
   (`reconnectDelayMs` doubling to `reconnectCeilingMs`). Every other reason waits for the person:
   the machine shows the reason and a "Try again" action, and nothing dials until they use it. So a
-  machine whose services are not registered is asked to start them once, not at every wait.
+  machine whose services are not registered is asked to start them once, not at every wait. A press
+  shows as taken for at least `copiedFeedbackMs`, since a machine that refuses ends the dial at once;
+  an engine that answers is shown at once. The Mac's button says "Trying…" beside the reason. In the
+  Windows and Linux window `engineConnecting` takes the place of the reason, its command and the
+  button until that time has passed, and a press of `machineEngineChangedConfirm`, which accepts
+  another engine, shows in the same way and for the same least time. The cases are
+  `contracts/vectors/machine-try-again.json`, which both pass.
 - A target that needs a password, a code or an answer about a host key is not connected in this
   version: the reason says so, and the command the person runs once in a terminal is beside it.
 - The programs the client starts are ended with the route: closing a machine, or the app, ends its
@@ -412,12 +422,13 @@ person's code on Linux, ADR 0164).
 | connected | `welcome`, with the engine's proof | the machine and its workspaces | |
 | not reachable | no answer at the address the pairing named | `machineUnreachable` | by the timer |
 | no tailnet | this computer has no tailnet address | `machineNoTailnet` | when the address comes back |
-| another engine answered | the proof is absent or does not verify (`not_your_mac` on a phone), or the greeting names another engine than the paired one (`engine_identity_changed`) | `machineNotPairedEngine` | by the timer: only the paired engine's own refusal stops the route |
+| another engine answered | the proof is absent or does not verify (`not_your_mac` on a phone), or the greeting names another engine than the paired one (`engine_identity_changed`) | `machineNotPairedEngine` | by the timer: only the paired engine's own refusal of the access stops the route |
+| connection limit | the paired engine knows this computer, which already holds 8 connections to it (`connection_limit_reached`) | `deviceConnectionLimit` | by the timer |
 | revoked | the paired engine refuses the signed `hello` (`unauthorized`) | `machineRevoked` | no: the person pairs again |
 | version | `protocol_version_unsupported` | `machineVersion` | no |
 
 The client reports each of these as the end of the route, with the reasons of `ssh-route.json` and
-these: `no_tailnet`, `not_paired_engine` and `revoked`. What ends a connection, and the reason it
+these: `no_tailnet`, `not_paired_engine`, `connection_limit` and `revoked`. What ends a connection, and the reason it
 gets, are the cases of `contracts/vectors/paired-route.json`; the no-tailnet case is a failed dial
 to a tailnet address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) when the way to it from this computer
 starts from none (a datagram socket connected to the address says which address that is, and sends
@@ -547,7 +558,22 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
    this rule.
 6. **Voice, the avatar's drawing and dictation run in the client** (contract 20). Only text crosses.
 7. **Usage, readiness, settings and skills are per engine.** A client shows them for the machine in
-   view and does not add them across machines.
+   view and does not add them across machines. A place of panes with none to draw speaks of the
+   computer in view and no other. This computer, when its engine does not answer, shows its checklist
+   (contract 12), with the way to start that engine and to copy this computer's diagnostics. A saved
+   machine that is not connected, for whatever reason, shows its name, `machineAway` and the way back
+   to this computer, under the strip that holds its state, `Try again` and `Remove`; it never shows
+   this computer's checklist, service or diagnostics. An engine that answers, here or on a machine,
+   offers to open a pane and shows its own checklist while something is missing there; only then does
+   the editors' place show its "Open a file" surface, and the web place its list of local servers.
+   The setup part of Preferences follows the same rule, and shows the name and the state of a machine
+   that is not connected. The Diagnostics and Updates parts of Preferences are this computer's,
+   whichever machine is in view. The Windows and Linux window starts its own engine (ADR 0102), so
+   for this computer it says how that stands instead of the checklist, with the diagnostics; and it
+   has no strip, so the state of a machine, its command and `Try again` stand in the same place, and
+   `Remove` is in its list of machines. The rule is `EngineInView` in the Swift client and in
+   `soyeht_client::machines`, and its cases are `contracts/vectors/engine-in-view.json`, which both
+   pass.
 8. **Two engines may differ in version.** A client reads each engine's `welcome` and offers on each
    machine what that engine offers (`capabilities`).
 9. **A question names its machine.** The trust prompt of a folder (contract 18), a permission
@@ -656,8 +682,7 @@ class of service `ssh` gives a session without a terminal (`IPQoS`) costs latenc
 network.
 
 After these: approving a pairing on a Linux server without a screen, at the terminal or through a
-client on the `ssh` route (a decision under ADR 0164); a command of `soyeht` that lists and revokes the
-paired devices of a machine with no window (section 3); copying the server package from the client;
+client on the `ssh` route (a decision under ADR 0164); copying the server package from the client;
 the phones and tablets with several machines; `agent.message` and helper agents across engines; an
 id of the installation, apart from the engine's, if a machine must be known across a reset of its
 data.
