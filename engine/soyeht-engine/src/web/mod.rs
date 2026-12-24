@@ -1,5 +1,6 @@
 //! Browser composition owned by the engine.
 
+mod agent_programs;
 mod commands;
 mod host;
 mod host_state;
@@ -30,7 +31,10 @@ use crate::{
 use serde_json::Value;
 use soyeht_protocol::{LocalServer, ServersLocalListResult, event, method};
 use soyeht_web::LocalServerScan;
-use std::time::Duration;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 const REFRESH_INTERVAL_MS: i64 = 5_000;
 const SCAN_JOB: &str = "local_servers";
@@ -87,11 +91,18 @@ impl Service {
         Some(self.scan.clone())
     }
 
-    fn finish(&mut self, observation: PortScanObservation) -> Result<Refresh> {
+    fn finish(&mut self, scanned: Scanned, agent_programs: &BTreeSet<u32>) -> Result<Refresh> {
+        let Scanned {
+            observation,
+            groups,
+        } = scanned;
         let mut servers =
             LocalServerScan::parse_lsof(&observation.listeners, &observation.directories, &[])?
                 .into_servers();
-        servers.retain(|server| server.pid != self.own_pid);
+        servers.retain(|server| {
+            server.pid != self.own_pid
+                && !agent_programs::is_an_agents(server.pid, &groups, agent_programs)
+        });
         let changed = servers != self.servers;
         self.servers.clone_from(&servers);
         Ok(Refresh { servers, changed })
@@ -112,9 +123,20 @@ impl Service {
     }
 }
 
-/// Runs `lsof`; called off the Core lock.
-fn scan(scanner: &SharedPort<dyn PortScanPort>) -> Result<PortScanObservation> {
-    scanner.with(|port| port.scan().map_err(errors::Error::from))
+/// What one scan saw: what `lsof` said, and the process group of each listener in it.
+struct Scanned {
+    observation: PortScanObservation,
+    groups: BTreeMap<u32, u32>,
+}
+
+/// Runs `lsof` and reads the listeners' groups; called off the Core lock.
+fn scan(scanner: &SharedPort<dyn PortScanPort>) -> Result<Scanned> {
+    let observation = scanner.with(|port| port.scan().map_err(errors::Error::from))?;
+    let groups = agent_programs::listener_groups(&observation.listeners)?;
+    Ok(Scanned {
+        observation,
+        groups,
+    })
 }
 
 impl Core {
@@ -131,8 +153,8 @@ impl Core {
                 "Local server scan timed out",
                 LIST_TIMEOUT,
                 move || scan(&scanner),
-                |core, observation| {
-                    core.record_local_servers(observation?)?;
+                |core, scanned| {
+                    core.record_local_servers(scanned?)?;
                     core.cached_local_servers().map(Outcome::Reply)
                 },
             )
@@ -147,7 +169,7 @@ impl Core {
         self.spawn_background(
             SCAN_JOB.into(),
             move || scan(&scanner),
-            |core, observation| core.record_local_servers(observation?),
+            |core, scanned| core.record_local_servers(scanned?),
         )
     }
 
@@ -167,8 +189,9 @@ impl Core {
         .map_err(|_| errors::internal("Local server list serialization failed"))
     }
 
-    fn record_local_servers(&mut self, observation: PortScanObservation) -> Result<()> {
-        let refresh = self.web.finish(observation)?;
+    fn record_local_servers(&mut self, scanned: Scanned) -> Result<()> {
+        let agent_programs = self.agent_program_pids();
+        let refresh = self.web.finish(scanned, &agent_programs)?;
         if refresh.changed {
             self.transient_event(
                 event::SERVERS_LOCAL_CHANGED,
@@ -226,9 +249,10 @@ mod tests {
             calls: 0,
         }));
         let mut refresh_if_due = |now_ms| {
-            service
-                .claim_refresh(now_ms)
-                .map(|scanner| service.finish(scan(&scanner).unwrap()).unwrap())
+            service.claim_refresh(now_ms).map(|scanner| {
+                let scanned = scan(&scanner).unwrap();
+                service.finish(scanned, &BTreeSet::new()).unwrap()
+            })
         };
         let first = refresh_if_due(100).unwrap();
         assert!(first.changed);
@@ -258,7 +282,8 @@ mod tests {
             calls: 0,
         }));
         let scanner = service.claim_refresh(100).unwrap();
-        let refresh = service.finish(scan(&scanner).unwrap()).unwrap();
+        let scanned = scan(&scanner).unwrap();
+        let refresh = service.finish(scanned, &BTreeSet::new()).unwrap();
         let ports: Vec<u32> = refresh.servers.iter().map(|server| server.port).collect();
         assert_eq!(ports, [3000]);
     }

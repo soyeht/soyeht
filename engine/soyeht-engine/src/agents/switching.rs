@@ -98,6 +98,15 @@ struct Candidate {
     outgoing: Option<Message>,
 }
 
+impl HarnessSwitchRuntime {
+    /// The process of the candidate, once it has been started.
+    pub(crate) fn candidate_pid(&self) -> Option<u32> {
+        self.candidate
+            .as_ref()
+            .map(|candidate| candidate.instance.pid)
+    }
+}
+
 /// A candidate whose process has not been started yet.
 struct Draft {
     saved: crate::model::StoredPane,

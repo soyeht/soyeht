@@ -273,8 +273,11 @@ record and routes agent calls to that client.
   tools fail with `WEB_HOST_UNAVAILABLE`.
 - `servers.local.list` → `[{port, pid, command, cwd, title?}]`; event
   `servers.local.changed`. The list leaves out the engine itself and any
-  other program whose command starts with `soyeht`: they listen on ports but
-  are not a project to open.
+  other program whose command starts with `soyeht`, and the program the engine
+  runs for an agent with what runs in its process group (the harness's own
+  ports); a server the agent starts in a group of its own stays, as does one
+  whose group cannot be read. None of these is a project to open, and the
+  address bar still opens any address.
 - Events `web.navigated {paneId, url, title}`, `web.console_counts {paneId,
   warnings, errors}`, `web.agent_driving {paneId, on}`.
 - Errors: `STALE_REFERENCE`, `HUMAN_TOOK_OVER`, `WEB_HOST_UNAVAILABLE`,

@@ -121,6 +121,13 @@ impl Agents {
         self.switches.keys().cloned().collect()
     }
 
+    /// The processes of the candidates of the switches in flight.
+    pub(crate) fn candidate_pids(&self) -> impl Iterator<Item = u32> {
+        self.switches
+            .values()
+            .filter_map(HarnessSwitchRuntime::candidate_pid)
+    }
+
     pub(crate) fn has_switches(&self) -> bool {
         !self.switches.is_empty()
     }
