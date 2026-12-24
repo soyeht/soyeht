@@ -11,6 +11,7 @@ pub mod links;
 mod minimum;
 mod pointer;
 mod reflow;
+mod replay;
 pub mod selection;
 pub mod settle;
 
@@ -98,6 +99,8 @@ pub struct TerminalScreen {
     history: usize,
     /// What a narrower screen cut from the cursor's line, until something is written to it.
     cut: Option<reflow::Cut>,
+    /// A replay with output of another size, until all of it is here and a view shows it.
+    held: replay::Held,
     /// Whether the parser has already panicked on this screen, so that a program that repeats the
     /// bytes which did it is logged once and not on every write.
     parser_failed: Cell<bool>,
@@ -138,6 +141,7 @@ impl TerminalScreen {
             selection: None,
             history: 0,
             cut: None,
+            held: replay::Held::default(),
             parser_failed: Cell::new(false),
             damaged: Cell::new(false),
             #[cfg(test)]
@@ -146,6 +150,12 @@ impl TerminalScreen {
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
+        if !self.hold(bytes) {
+            self.feed_now(bytes);
+        }
+    }
+
+    fn feed_now(&mut self, bytes: &[u8]) {
         self.feed_with(bytes, |parser| parser.process(bytes));
     }
 
@@ -175,6 +185,7 @@ impl TerminalScreen {
 
     /// Forgets everything shown, as a replay that starts from scratch requires.
     pub fn reset(&mut self) {
+        self.held = replay::Held::default();
         let (rows, cols) = self.size();
         self.restart(rows, cols);
     }

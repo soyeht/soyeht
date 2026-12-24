@@ -84,6 +84,7 @@ public enum PaneInteriorFont {
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
+      if window != nil { drawHistory() }
       scrollerFade.attach()
       claimInitialFocusIfNeeded()
     }
@@ -99,7 +100,33 @@ public enum PaneInteriorFont {
       self?.feed(batch)
     }
 
-    func receive(_ bytes: Data, reset: Bool) { output.enqueue(bytes, reset: reset) }
+    func receive(_ bytes: Data, reset: Bool) {
+      if reset { history.forget() }
+      if history.hold(bytes) { return }
+      drawHistory()
+      output.enqueue(bytes, reset: reset)
+    }
+
+    /// A replay with output that was written at another size than the view has.
+    private var history = TerminalHistory()
+
+    /// What is received next was written at `grid`, or at the size of the view (`TerminalHistory`).
+    /// A surface with no window belongs to a tab that is not shown, and draws when it is.
+    func written(at grid: TerminalGrid?) {
+      let terminal = getTerminal()
+      history.written(at: grid, view: TerminalGrid(cols: terminal.cols, rows: terminal.rows))
+      if window != nil { drawHistory() }
+    }
+
+    /// Draws the replay that waits, if all of it is here.
+    func drawHistory() {
+      let drawn = history.takeWhole()
+      guard !drawn.isEmpty else { return }
+      flushOutput()
+      isReceivingOutput = true
+      defer { isReceivingOutput = false }
+      TerminalHistory.draw(drawn, on: getTerminal()) { feed(byteArray: Array($0)[...]) }
+    }
 
     /// Feeds what waits, before something that must see the screen as it is: a new grid.
     func flushOutput() { output.flush() }
@@ -205,9 +232,9 @@ public enum PaneInteriorFont {
       view.linkHighlightMode = .hover
       view.setAccessibilityLabel("Terminal pane")
       view.updateKeyboardInputEnabled(keyboardInputEnabled)
-      client.claimTerminalOutput(paneId: paneId, owner: view) { [weak view] bytes, reset in
-        view?.receive(bytes, reset: reset)
-      }
+      client.claimTerminalOutput(
+        paneId: paneId, owner: view, sizes: { [weak view] in view?.written(at: $0) },
+        sink: { [weak view] bytes, reset in view?.receive(bytes, reset: reset) })
       context.coordinator.attach(view, refresh: registered.isNew)
       return view
     }

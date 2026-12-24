@@ -15,6 +15,7 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
   private var openFile: (String, FilePathReference) -> Void
   private var openWeb: (String, URL) -> Void
   private var feeding = false
+  private var history = TerminalHistory()
   private var selection: String?
   private var applyingRemoteSize = false
   private var sizeMode: TerminalSizeMode
@@ -90,17 +91,30 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
       guard let self, let view else { return }
       feeding = true
       defer { feeding = false }
-      if reset { view.getTerminal().resetToInitialState() }
-      view.feed(byteArray: Array(bytes)[...])
+      if reset {
+        history.forget()
+        view.getTerminal().resetToInitialState()
+      }
+      if !history.hold(bytes) { view.feed(byteArray: Array(bytes)[...]) }
+    }
+    let sizes: TerminalOutputSinks.Sizes = { [weak self, weak view] grid in
+      guard let self, let view else { return }
+      feeding = true
+      defer { feeding = false }
+      let terminal = view.getTerminal()
+      history.written(at: grid, view: TerminalGrid(cols: terminal.cols, rows: terminal.rows))
+      TerminalHistory.draw(history.takeWhole(), on: terminal) {
+        view.feed(byteArray: Array($0)[...])
+      }
     }
     if paneId == nil {
-      client.claimTerminalOutput(owner: self, sink: sink)
+      client.claimTerminalOutput(owner: self, sizes: sizes, sink: sink)
     } else {
       #if !os(macOS)
         // A board draws several terminals, each taking its own pane's output, and asks for the
         // pane's screen itself. The Mac surface claims its pane itself.
         if let paneId {
-          client.claimTerminalOutput(paneId: paneId, owner: self, sink: sink)
+          client.claimTerminalOutput(paneId: paneId, owner: self, sizes: sizes, sink: sink)
           client.attachBoardTerminal(paneId: paneId, owner: self)
           return
         }
@@ -183,7 +197,7 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
   }
 
   public func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-    guard !applyingRemoteSize else { return }
+    guard !applyingRemoteSize, !isReceiving(source) else { return }
     perform(
       TerminalSizePolicy.layoutChanged(
         mode: sizeMode, pane: representedPane.map(grid(of:)),
@@ -193,17 +207,22 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
 
   public func send(source: TerminalView, data: ArraySlice<UInt8>) {
     // Replayed control sequences must not become new input to the shell.
-    #if os(macOS)
-      let isReceivingOutput = (source as? TerminalSurface)?.isReceivingOutput == true
-    #else
-      let isReceivingOutput = false
-    #endif
-    guard acceptsInput && !feeding && !isReceivingOutput else { return }
+    guard acceptsInput && !isReceiving(source) else { return }
     #if os(macOS)
       (source as? TerminalSurface)?.noteUserInput()
     #endif
     if let claimedPane { client.paneSizes.used(claimedPane) }
     sendInput(Data(data))
+  }
+
+  /// Whether the view is drawing output now: what it says then is no act of the person, and a size
+  /// it takes is that of the history it draws.
+  private func isReceiving(_ view: TerminalView) -> Bool {
+    #if os(macOS)
+      return feeding || (view as? TerminalSurface)?.isReceivingOutput == true
+    #else
+      return feeding
+    #endif
   }
 
   public func setTerminalTitle(source: TerminalView, title: String) {}

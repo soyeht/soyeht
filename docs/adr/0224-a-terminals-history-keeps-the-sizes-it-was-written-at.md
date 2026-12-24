@@ -1,7 +1,6 @@
 # ADR 0224: A terminal's history keeps the sizes it was written at
 
-- Status: accepted. The engine keeps the sizes and tells them; the clients draw with them in the next
-  pull request.
+- Status: accepted.
 - Date: 2026-12-23
 - Builds on ADR 0095 (the terminal tick writes without waiting for the disk), ADR 0117 (requests to
   the supervisor go off the Core lock), ADR 0122 (an update keeps the running supervisor), ADR 0168
@@ -91,6 +90,10 @@ byte stream every client reads.
    - Output before the first size of the list is of a size nobody noted: the history from before this
      decision. A client draws it at the size of its view, as today. A list that is absent says that of
      all of the replay.
+   - From the first stretch of another size than the view's on, a client keeps the replay, and draws it
+     in one step once all of it has come and the pane is on screen. So no frame shows a size the view
+     does not have, and a tab that is not shown costs no layout until it is. A program in such a tab
+     that writes again has its history drawn then, for its bell to ring when it rings.
 6. **The shell is never resized for a reader.** A list is what was, not a request.
 
 ## What this does not do

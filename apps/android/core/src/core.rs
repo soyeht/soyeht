@@ -203,7 +203,7 @@ impl Core {
     pub fn terminal(&self, pane_id: String) -> Option<TerminalFrame> {
         lock(&self.replica)
             .state
-            .screen(&pane_id)
+            .shown_screen(&pane_id)
             .map(terminal::frame)
     }
 

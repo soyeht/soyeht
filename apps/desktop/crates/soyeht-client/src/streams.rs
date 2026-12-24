@@ -3,8 +3,11 @@
 //! the position, so interleaved output can never reach another pane.
 
 use crate::{Error, Result};
-use soyeht_protocol::{StreamGapEvent, StreamInfo, StreamReplayDoneEvent, StreamReplayStartEvent};
-use std::collections::HashMap;
+use soyeht_protocol::{
+    StreamGapEvent, StreamInfo, StreamReplayDoneEvent, StreamReplayStartEvent, StreamResizedEvent,
+    StreamSize,
+};
+use std::collections::{HashMap, VecDeque};
 
 /// What a stream produced for the pane that owns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,15 +24,22 @@ pub enum StreamOutput {
     Gap {
         pane_id: String,
     },
+    /// The bytes of a replay that follow were written for a terminal of `size` (rows, columns).
+    /// `None`: the replay is over, and the bytes are of the size the pane has now (ADR 0224).
+    WrittenAt {
+        pane_id: String,
+        size: Option<(u16, u16)>,
+    },
 }
 
 impl StreamOutput {
     /// The pane the output belongs to.
     pub fn pane_id(&self) -> &str {
         match self {
-            Self::Reset { pane_id } | Self::Bytes { pane_id, .. } | Self::Gap { pane_id } => {
-                pane_id
-            }
+            Self::Reset { pane_id }
+            | Self::Bytes { pane_id, .. }
+            | Self::Gap { pane_id }
+            | Self::WrittenAt { pane_id, .. } => pane_id,
         }
     }
 }
@@ -40,6 +50,8 @@ struct Position {
     reference: u32,
     generation: u32,
     next: Option<u64>,
+    /// The sizes of a replay that is on its way, the ones its bytes have not reached yet.
+    sizes: Option<VecDeque<(u64, (u16, u16))>>,
 }
 
 impl Position {
@@ -54,7 +66,41 @@ impl Position {
             return Err(Error::Invalid("replay start does not continue the stream"));
         }
         self.next = Some(from);
+        let sizes = event.sizes.iter().flatten().map(size_of);
+        self.sizes = Some(sizes.collect::<Result<_>>()?);
         Ok(event.reset)
+    }
+
+    /// `bytes`, which end at the position now, cut where the size they were written at changes.
+    fn stretches(&mut self, pane_id: &str, mut bytes: Vec<u8>) -> Vec<StreamOutput> {
+        let mut outputs = Vec::new();
+        let end = self.next.unwrap_or_default();
+        while let Some((from, size)) = self.sizes.as_mut().and_then(|sizes| {
+            sizes
+                .front()
+                .is_some_and(|(from, _)| *from < end)
+                .then(|| sizes.pop_front())
+                .flatten()
+        }) {
+            let rest = usize::try_from(end - from).unwrap_or(usize::MAX);
+            let later = bytes.split_off(bytes.len().saturating_sub(rest));
+            if !bytes.is_empty() {
+                outputs.push(StreamOutput::Bytes {
+                    pane_id: pane_id.to_owned(),
+                    bytes,
+                });
+            }
+            outputs.push(StreamOutput::WrittenAt {
+                pane_id: pane_id.to_owned(),
+                size: Some(size),
+            });
+            bytes = later;
+        }
+        outputs.push(StreamOutput::Bytes {
+            pane_id: pane_id.to_owned(),
+            bytes,
+        });
+        outputs
     }
 
     fn accept(&mut self, generation: u32, offset: u64, length: usize) -> Result<()> {
@@ -78,6 +124,17 @@ impl Position {
         self.next = Some(to);
         Ok(to > from)
     }
+}
+
+/// The offset and the (rows, columns) of a size of the wire.
+fn size_of(size: &StreamSize) -> Result<(u64, (u16, u16))> {
+    let cells = |cells: u32| {
+        u16::try_from(cells).map_err(|_| Error::Invalid("a stream size is out of range"))
+    };
+    Ok((
+        decimal(&size.from_offset)?,
+        (cells(size.rows)?, cells(size.cols)?),
+    ))
 }
 
 fn decimal(text: &str) -> Result<u64> {
@@ -116,6 +173,7 @@ impl TerminalStreams {
                 reference: info.binary_pane_ref,
                 generation: info.generation,
                 next: None,
+                sizes: None,
             },
         );
         self.pane_by_reference
@@ -147,20 +205,32 @@ impl TerminalStreams {
         Ok(step(position)?.then(|| output(pane_id)))
     }
 
-    /// Binary output. Frames of a reference nobody subscribed to are ignored.
+    /// Binary output, in order. Frames of a reference nobody subscribed to are ignored.
     pub fn accept(
         &mut self,
         reference: u32,
         generation: u32,
         offset: u64,
         bytes: Vec<u8>,
-    ) -> Result<Option<StreamOutput>> {
+    ) -> Result<Vec<StreamOutput>> {
         let owner = self.pane_by_reference.get(&reference).cloned();
         let Some((pane_id, position)) = self.tracked(owner) else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         position.accept(generation, offset, bytes.len())?;
-        Ok(Some(StreamOutput::Bytes { pane_id, bytes }))
+        Ok(position.stretches(&pane_id, bytes))
+    }
+
+    /// The size of the output changed. It matters to a replay only: live output is drawn at the
+    /// size the pane has, which is the one it is written at.
+    pub fn resized(&mut self, event: &StreamResizedEvent) -> Result<()> {
+        let owner = self.pane_by_stream.get(&event.stream_id).cloned();
+        if let Some((_, position)) = self.tracked(owner)
+            && let Some(sizes) = &mut position.sizes
+        {
+            sizes.push_back(size_of(&event.size)?);
+        }
+        Ok(())
     }
 
     pub fn start(&mut self, event: &StreamReplayStartEvent) -> Result<Option<StreamOutput>> {
@@ -179,19 +249,17 @@ impl TerminalStreams {
         )
     }
 
-    pub fn finish(&self, event: &StreamReplayDoneEvent) -> Result<()> {
-        let Some(position) = self
-            .pane_by_stream
-            .get(&event.stream_id)
-            .and_then(|pane_id| self.positions.get(pane_id))
-        else {
-            return Ok(());
+    pub fn finish(&mut self, event: &StreamReplayDoneEvent) -> Result<Option<StreamOutput>> {
+        let owner = self.pane_by_stream.get(&event.stream_id).cloned();
+        let Some((pane_id, position)) = self.tracked(owner) else {
+            return Ok(None);
         };
-        if position.next.map(|next| next.to_string()).as_deref() == Some(&event.next_offset) {
-            Ok(())
-        } else {
-            Err(Error::Invalid("replay ended at an unexpected offset"))
+        if position.next.map(|next| next.to_string()).as_deref() != Some(&event.next_offset) {
+            return Err(Error::Invalid("replay ended at an unexpected offset"));
         }
+        position.sizes = None;
+        let size = None;
+        Ok(Some(StreamOutput::WrittenAt { pane_id, size }))
     }
 
     /// Forgets a pane's stream, as its position must not outlive the pane.
@@ -258,10 +326,10 @@ mod tests {
         let first = streams.accept(7, 3, 0, b"ab".to_vec()).unwrap();
         assert_eq!(
             first,
-            Some(StreamOutput::Bytes {
+            [StreamOutput::Bytes {
                 pane_id: "p1".into(),
                 bytes: b"ab".to_vec()
-            })
+            }]
         );
         streams.accept(7, 3, 2, b"cd".to_vec()).unwrap();
         streams
@@ -284,7 +352,7 @@ mod tests {
     #[test]
     fn frames_of_unknown_references_are_ignored() {
         let mut streams = TerminalStreams::default();
-        assert_eq!(streams.accept(9, 1, 0, vec![1]).unwrap(), None);
+        assert_eq!(streams.accept(9, 1, 0, vec![1]).unwrap(), []);
     }
 
     #[test]
@@ -297,18 +365,18 @@ mod tests {
         let second = streams.accept(2, 3, 0, b"x".to_vec()).unwrap();
         assert_eq!(
             second,
-            Some(StreamOutput::Bytes {
+            [StreamOutput::Bytes {
                 pane_id: "p2".into(),
                 bytes: b"x".to_vec()
-            })
+            }]
         );
         let first = streams.accept(1, 3, 0, b"y".to_vec()).unwrap();
         assert_eq!(
             first,
-            Some(StreamOutput::Bytes {
+            [StreamOutput::Bytes {
                 pane_id: "p1".into(),
                 bytes: b"y".to_vec()
-            })
+            }]
         );
     }
 
@@ -354,7 +422,7 @@ mod tests {
         streams.install(&info("p1", "s1", 1)).unwrap();
         streams.remove("p1");
         // Its reference and stream id are free for another pane, and its frames are ignored.
-        assert_eq!(streams.accept(1, 1, 0, b"x".to_vec()).unwrap(), None);
+        assert_eq!(streams.accept(1, 1, 0, b"x".to_vec()).unwrap(), []);
         streams.install(&info("p2", "s2", 1)).unwrap();
     }
 }

@@ -157,6 +157,11 @@ impl State {
             StreamOutput::Gap { pane_id } => {
                 self.gaps.insert(pane_id);
             }
+            StreamOutput::WrittenAt { pane_id, size } => {
+                if let Some(screen) = self.screens.get_mut(&pane_id) {
+                    screen.written_at(size);
+                }
+            }
         }
     }
 }

@@ -138,6 +138,7 @@ impl Recorder {
                     StreamOutput::Bytes { bytes, .. } => dirty.bytes += bytes.len(),
                     StreamOutput::Reset { .. } => dirty.markers.push("reset"),
                     StreamOutput::Gap { .. } => dirty.markers.push("gap"),
+                    StreamOutput::WrittenAt { .. } => {}
                 }
             }
             Event::Connected(_) => self.mark_all("connected", at),
@@ -192,7 +193,7 @@ impl Recorder {
             .map(|(pane, _)| pane.clone())
             .collect();
         for pane in due {
-            let Some(seen) = self.state.screen(&pane).map(Seen::of) else {
+            let Some(seen) = self.state.shown_screen(&pane).map(Seen::of) else {
                 continue;
             };
             let record = screen_record(&seen, "interval");
@@ -261,7 +262,7 @@ impl Recorder {
     }
 
     fn begin(&mut self, pane: &Pane, header: Value, at: Stamp) {
-        let Some(seen) = self.state.screen(&pane.pane_id).map(Seen::of) else {
+        let Some(seen) = self.state.shown_screen(&pane.pane_id).map(Seen::of) else {
             return;
         };
         self.notes
@@ -283,7 +284,7 @@ impl Recorder {
 
     /// Records the change of `pane`'s screen, if what it shows changed.
     fn observe(&mut self, pane: &str, at: Stamp, bytes: usize) {
-        let Some(seen) = self.state.screen(pane).map(Seen::of) else {
+        let Some(seen) = self.state.shown_screen(pane).map(Seen::of) else {
             return;
         };
         let Some(trace) = self.traces.get_mut(pane) else {
@@ -334,7 +335,7 @@ impl Recorder {
         if trace.segment != Some(segment) {
             trace.segment = Some(segment);
             intro.push(stamped(trace.header.clone(), pane, at).to_string());
-            if let Some(seen) = self.state.screen(pane).map(Seen::of) {
+            if let Some(seen) = self.state.shown_screen(pane).map(Seen::of) {
                 intro.push(stamped(screen_record(&seen, "file"), pane, at).to_string());
                 trace.last_screen_ms = Some(at.mono_ms);
                 trace.screen_pending = false;

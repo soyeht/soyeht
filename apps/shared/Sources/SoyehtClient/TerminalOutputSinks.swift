@@ -8,9 +8,15 @@ final class TerminalOutputSinks {
   private struct Target {
     var owner: ObjectIdentifier
     var sink: (Data, Bool) -> Void
+    var sizes: Sizes?
   }
 
+  /// Told, between the bytes of a replay, the size the ones that follow were written at, and nil
+  /// when the replay is over (`TerminalHistory`).
+  typealias Sizes = (TerminalGrid?) -> Void
+
   private var selectedSink: ((Data, Bool) -> Void)?
+  private var selectedSizes: Sizes?
   private var selectedOwner: ObjectIdentifier?
   private var targets: [String: Target] = [:]
 
@@ -24,23 +30,35 @@ final class TerminalOutputSinks {
     get { selectedSink }
     set {
       selectedOwner = nil
+      selectedSizes = nil
       selectedSink = newValue
     }
   }
 
-  func claimSelected(owner: AnyObject, sink: @escaping (Data, Bool) -> Void) {
+  func claimSelected(
+    owner: AnyObject, sizes: Sizes?, sink: @escaping (Data, Bool) -> Void
+  ) {
     selectedOwner = ObjectIdentifier(owner)
+    selectedSizes = sizes
     selectedSink = sink
   }
 
   func releaseSelected(owner: AnyObject) {
     guard selectedOwner == ObjectIdentifier(owner) else { return }
     selectedOwner = nil
+    selectedSizes = nil
     selectedSink = nil
   }
 
-  func claim(paneId: String, owner: AnyObject, sink: @escaping (Data, Bool) -> Void) {
-    targets[paneId] = Target(owner: ObjectIdentifier(owner), sink: sink)
+  func claim(
+    paneId: String, owner: AnyObject, sizes: Sizes?, sink: @escaping (Data, Bool) -> Void
+  ) {
+    targets[paneId] = Target(owner: ObjectIdentifier(owner), sink: sink, sizes: sizes)
+  }
+
+  func written(at grid: TerminalGrid?, paneId: String, selectedPaneId: String?) {
+    targets[paneId]?.sizes?(grid)
+    if paneId == selectedPaneId { selectedSizes?(grid) }
   }
 
   /// Whether `owner` held the pane's sink, which is now released.

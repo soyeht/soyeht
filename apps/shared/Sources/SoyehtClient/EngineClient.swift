@@ -474,8 +474,10 @@ public final class EngineClient {
       if let paneId = try terminalStreams.gap(params.decoded(StreamGapEvent.self)) {
         replayGate.progress(paneId)
       }
+    case .streamResized: try terminalStreams.resized(params.decoded(StreamResizedEvent.self))
     case .streamReplayDone:
       if let paneId = try terminalStreams.finish(params.decoded(StreamReplayDoneEvent.self)) {
+        tellTerminalSize(nil, paneId: paneId)
         replayGate.replayEnded(paneId)
       }
     case .devicePairRequested, .devicePaired, .deviceRevoked:
@@ -515,8 +517,6 @@ public final class EngineClient {
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
       // The progress of a move is told by the phases of its updates (contract 26).
       .moveProgress,
-      // The sizes a terminal's output was written at (ADR 0224) are drawn with later.
-      .streamResized,
       // The keep-awake switch (contract 27) reads this later.
       .powerChanged:
       break

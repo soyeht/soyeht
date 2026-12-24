@@ -266,6 +266,14 @@ impl State {
         self.screens.get(pane_id)
     }
 
+    /// The screen of a pane a view is about to show: a replay that waited for it is drawn now
+    /// (ADR 0224).
+    pub fn shown_screen(&mut self, pane_id: &str) -> Option<&TerminalScreen> {
+        let screen = self.screens.get_mut(pane_id)?;
+        screen.draw_whole_replay();
+        Some(screen)
+    }
+
     pub fn screen_mut(&mut self, pane_id: &str) -> Option<&mut TerminalScreen> {
         self.screens.get_mut(pane_id)
     }
