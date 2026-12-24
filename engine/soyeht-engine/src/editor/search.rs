@@ -2,6 +2,7 @@ use super::persistence::{next_revision, stored_version};
 use super::project_reader::ProjectReader;
 use crate::{
     core::Core,
+    disk_walk::{Accepted, accept},
     dispatch::Outcome,
     errors::{self, Result},
     model,
@@ -128,7 +129,9 @@ impl Core {
         author: FileAuthor,
     ) -> Result<ReplacementPlan> {
         let workspace = model::workspace(&self.store, &request.workspace_id)?;
-        let project = self.editor.project_files(Path::new(&workspace.path))?;
+        let project = accept(Accepted::Replacement, || {
+            self.editor.project_files(Path::new(&workspace.path))
+        })?;
         let matcher = soyeht_editor::ContentMatcher::new(&request.query, request.case_sensitive)?;
         let replacement = request
             .replacement
