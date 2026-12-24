@@ -107,15 +107,15 @@ impl Rig {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
+}
 
-    /// Checks that the files of the pane hold the chunks up to `count`, whole and in order, as an
-    /// engine that starts reads them.
-    fn assert_written(&self, id: &str, count: u64) {
-        let log = Log::open(&self.root.join("sessions").join(id)).unwrap();
-        assert_eq!(log.next_offset(), count * CHUNK as u64);
-        let written = log.read(0, log.next_offset(), usize::MAX).unwrap();
-        assert_eq!(bytes_of(&written), expected(count));
-    }
+/// Checks that the files of the pane hold the chunks up to `count`, whole and in order, as an
+/// engine that starts reads them.
+fn assert_written(root: &std::path::Path, id: &str, count: u64) {
+    let log = Log::open(&root.join("sessions").join(id)).unwrap();
+    assert_eq!(log.next_offset(), count * CHUNK as u64);
+    let written = log.read(0, log.next_offset(), usize::MAX).unwrap();
+    assert_eq!(bytes_of(&written), expected(count));
 }
 
 fn expected(count: u64) -> Vec<u8> {
@@ -157,7 +157,7 @@ fn output_that_waits_is_read_whole_and_reaches_the_files_in_order_across_a_rotat
     let screen = &mut rig.core.panes.get_mut("shell-pane").unwrap().screen;
     let durable = screen.take_durable().unwrap();
     assert_eq!(durable.through, screen.next_offset());
-    rig.assert_written("shell-pane", PAST_A_SEGMENT);
+    assert_written(&rig.root, "shell-pane", PAST_A_SEGMENT);
     remove_after(rig.core, rig.root);
 }
 
@@ -179,7 +179,7 @@ fn a_write_the_disk_refused_is_made_again_and_nothing_is_lost_meanwhile() {
 
     rig.disk.set(|state| state.refuses = false);
     rig.run_until(all_written);
-    rig.assert_written("shell-pane", 2);
+    assert_written(&rig.root, "shell-pane", 2);
     remove_after(rig.core, rig.root);
 }
 
@@ -215,8 +215,8 @@ fn a_pane_that_closed_has_its_output_written_until_its_time_is_over() {
     rig.disk.set(|state| state.holds = false);
     rig.run_until(all_written);
     assert!(writes(&mut rig.core).closed.is_empty());
-    rig.assert_written("a-pane", 2);
-    rig.assert_written("b-pane", 0);
+    assert_written(&rig.root, "a-pane", 2);
+    assert_written(&rig.root, "b-pane", 0);
     remove_after(rig.core, rig.root);
 }
 
@@ -241,4 +241,6 @@ async fn an_engine_that_stops_writes_what_waits_and_waits_no_longer_than_it_may(
             .await
             .unwrap()
     );
+    assert_written(&rig.root, "shell-pane", 2);
+    remove_after(core, rig.root);
 }

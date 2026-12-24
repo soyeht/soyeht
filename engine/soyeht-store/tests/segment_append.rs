@@ -44,22 +44,14 @@ fn unsynced_records_are_readable_and_owe_one_flush_per_segment_until_it_is_taken
     assert!(log.take_unsynced().is_none());
     // Enough output to fill the first segment and move on to the next.
     for n in 0..10 {
-        append_unsynced(
-            &mut log,
-            Record::Data {
-                offset: n * 65536,
-                bytes: vec![66; 65536],
-            }
-            .into(),
-        )
-        .unwrap();
+        append_unsynced(&mut log, chunk(n)).unwrap();
     }
     assert_eq!(log.next_offset(), 10 * 65536);
     assert_eq!(
         log.read(0, 3, 3).unwrap(),
         vec![Record::Data {
             offset: 0,
-            bytes: vec![66; 3]
+            bytes: vec![0; 3]
         }]
     );
 
@@ -68,30 +60,16 @@ fn unsynced_records_are_readable_and_owe_one_flush_per_segment_until_it_is_taken
     assert!(log.take_unsynced().is_none(), "the flush is owed once");
 
     // A flush that failed is owed again, and a later synchronous append covers its segment.
-    append_unsynced(
-        &mut log,
-        Record::Gap {
-            from: 10 * 65536,
-            to: 10 * 65536 + 1,
-        },
-    )
-    .unwrap();
+    let gap = |n: u64| Record::Gap {
+        from: 10 * 65536 + n,
+        to: 10 * 65536 + n + 1,
+    };
+    append_unsynced(&mut log, gap(0)).unwrap();
     let failed = log.take_unsynced().unwrap();
     log.restore_unsynced(&failed);
     assert!(log.take_unsynced().is_some());
-    append_unsynced(
-        &mut log,
-        Record::Gap {
-            from: 10 * 65536 + 1,
-            to: 10 * 65536 + 2,
-        },
-    )
-    .unwrap();
-    log.append(Record::Gap {
-        from: 10 * 65536 + 2,
-        to: 10 * 65536 + 3,
-    })
-    .unwrap();
+    append_unsynced(&mut log, gap(1)).unwrap();
+    log.append(gap(2)).unwrap();
     assert!(log.take_unsynced().is_none());
 
     drop(log);
