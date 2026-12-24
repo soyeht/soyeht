@@ -41,3 +41,10 @@ impl Role {
         matches!(self, Self::HumanLocal | Self::HumanDevice)
     }
 }
+
+impl ToolStatus {
+    /// Whether a tool call is over, whichever way: a failed or cancelled call is a finished one.
+    pub fn is_finished(&self) -> bool {
+        matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
+    }
+}

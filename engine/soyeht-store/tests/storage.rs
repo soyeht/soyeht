@@ -3,7 +3,7 @@
 mod support;
 
 use serde_json::json;
-use soyeht_protocol::Workspace;
+use soyeht_protocol::{Workspace, limits};
 use soyeht_store::{
     database::{Error, Store},
     segments::{Log, Record, SharedRecord},
@@ -116,6 +116,44 @@ fn old_cursor_is_rejected_even_after_all_events_are_pruned() {
     store.prune().unwrap();
     assert!(matches!(store.replay(0), Err(Error::CursorTooOld)));
     assert_eq!(store.replay(1).unwrap().0, 1);
+}
+
+#[test]
+fn events_are_kept_to_the_contracts_count_and_age() {
+    assert_eq!((limits::EVENT_COUNT, limits::EVENT_DAYS), (10_000, 7));
+    let directory = Profile::new();
+    let mut store = Store::open(&directory.0).unwrap();
+    // Two events more than the count keeps. Of the newer ones, one is a day inside the age the
+    // contract keeps and one a day past it.
+    let now = chrono::Utc::now().timestamp();
+    let days = limits::EVENT_DAYS as i64;
+    let written = limits::EVENT_COUNT as i64 + 2;
+    store
+        .connection()
+        .execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?1) \
+             INSERT INTO events(id,method,params,created_unix) \
+             SELECT i,'engine.restarted','{}', \
+             CASE i WHEN 3 THEN ?3 WHEN 4 THEN ?4 ELSE ?2 END FROM n",
+            rusqlite::params![
+                written,
+                now,
+                now - (days - 1) * 86400,
+                now - (days + 1) * 86400
+            ],
+        )
+        .unwrap();
+    store.prune().unwrap();
+    let mut statement = store
+        .connection()
+        .prepare("SELECT id FROM events WHERE id<=5 ORDER BY id")
+        .unwrap();
+    let oldest: Vec<i64> = statement
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(oldest, [3, 5]);
 }
 
 #[test]

@@ -267,9 +267,7 @@ extension MoveCall {
       .source, releaseMethod, releaseParams, tries)
     switch released {
     case .success: return .end(outcome)
-    case .failure(.failed(let failure)) where failure.isBusy: return .end(.paused(.committing))
-    case .failure(.failed(let failure)) where failure.isLost: return .end(.paused(.cancellingHere))
-    case .failure(let halt): return .end(endedBy(.source, halt, .cancelled))
+    case .failure(let halt): return .end(unreleased(halt))
     }
   }
 
@@ -287,7 +285,7 @@ extension MoveCall {
   /// not answer its cancel is given up on when the source is cancelled too, as it is when the person
   /// cancels a move that has not committed (section 8.3): the source, which never started the move
   /// on the target, is released alone, so it is not left fenced; what the target holds ends with its
-  /// own cleanup.
+  /// own cleanup. A source that does not answer its own cancel still holds the move (`unreleased`).
   func release(_ run: MoveRun, _ undo: MoveUndo, _ outcome: MoveOutcome) async -> MoveNext {
     let tries = MovePersist.times(UInt64(ClientPolicy.movePartRetries))
     if undo != .source, case .failure(let halt) = await cancel(.target, run, tries) {
@@ -298,7 +296,18 @@ extension MoveCall {
     if undo == .target { return .end(outcome) }
     switch await cancel(.source, run, tries) {
     case .success: return .end(outcome)
-    case .failure(let halt): return .end(endedBy(.source, halt, .cancelled))
+    case .failure(let halt): return .end(unreleased(halt))
+    }
+  }
+
+  /// How a cancel ends that the source did not take. One that did not answer still holds the move, and
+  /// so does one that is busy, where the commit began after it was read. The person is told and can
+  /// cancel again: "Try again" would begin another move of a session that this one still holds.
+  func unreleased(_ halt: MoveHalt) -> MoveOutcome {
+    switch halt {
+    case .failed(let failure) where failure.isLost: .paused(.cancellingHere)
+    case .failed(let failure) where failure.isBusy: .paused(.committing)
+    default: endedBy(.source, halt, .cancelled)
     }
   }
 
