@@ -232,7 +232,7 @@
   }
 
   /// Counts what each drawing changes in the text.
-  private final class Changes: NSObject, NSTextStorageDelegate {
+  @MainActor private final class Changes: NSObject, NSTextStorageDelegate {
     var lengths: [Int] = []
     func textStorage(
       _ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions,
@@ -273,9 +273,44 @@
     #expect(changes.lengths.isEmpty)
   }
 
+  /// A text of one look, and of another in `bold`.
+  @MainActor private func look(_ text: String, bold: NSRange? = nil) -> NSAttributedString {
+    let look = NSMutableAttributedString(
+      string: text, attributes: [.font: NSFont.systemFont(ofSize: 17)])
+    if let bold { look.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: 28), range: bold) }
+    return look
+  }
+
+  /// Whatever changed, the text view has what it would have if all of the text were put in.
+  @MainActor @Test func aChangeAtTheEdgesOfATextIsDrawnInFull() throws {
+    let second = NSRange(location: 1, length: 1)
+    let third = NSRange(location: 2, length: 1)
+    let changes: [(old: NSAttributedString, new: NSAttributedString)] =
+      differences.map { (look($0.old), look($0.new)) } + [
+        // A letter put between equal ones, which look otherwise.
+        (look("aaa", bold: second), look("aaaa", bold: third)),
+        (look("aaa", bold: second), look("aaaa", bold: second)),
+        (look("aaa", bold: second), look("aaa", bold: third)),
+      ]
+    for change in changes {
+      let (kept, whole) = (Sheet([]), Sheet([]))
+      kept.page.replaceText { kept.page.show(change.old) }
+      kept.page.replaceText { kept.page.show(change.new) }
+      whole.page.replaceText { whole.textView.textStorage?.setAttributedString(change.new) }
+      let storage = try #require(whole.textView.textStorage)
+      #expect(kept.textView.string == change.new.string)
+      #expect(kept.textView.textStorage?.isEqual(to: storage) == true, "\(change.new.string)")
+      #expect(kept.textView.frame.height == whole.textView.frame.height)
+    }
+  }
+
   /// How long a key in the middle of a full page of prose takes to be drawn: the numbers in the
-  /// pull request. No clock decides here, on a machine that does other work.
-  @MainActor @Test func aKeyIsDrawnInAFullPageOfProse() throws {
+  /// pull request. No clock decides here, on a machine that does other work. It keeps the main
+  /// actor for all of its time, so it runs only when it is asked for.
+  @MainActor
+  @Test(
+    .enabled(if: ProcessInfo.processInfo.environment["SOYEHT_MEASURE_DRAWING"] != nil))
+  func aKeyIsDrawnInAFullPageOfProse() throws {
     let clock = ContinuousClock()
     func measure(_ name: String, _ draw: (Sheet, NSAttributedString) -> Void) throws {
       let sheet = Sheet([])
@@ -337,5 +372,31 @@
       replacementRange: NSRange(location: NSNotFound, length: 0))
     #expect(!textView.hasMarkedText())
     #expect(textView.string.isEmpty)
+  }
+
+  /// Two texts, and how much they have in common at their ends: as they are stored, and in whole
+  /// characters.
+  private let differences: [(old: String, new: String, ends: [Int], whole: [Int])] = [
+    ("one two", "xone two", [0, 7], [0, 7]),
+    ("one two", "one twox", [7, 0], [7, 0]),
+    ("one two", "one two", [7, 0], [7, 0]),
+    ("", "one", [0, 0], [0, 0]),
+    ("one", "", [0, 0], [0, 0]),
+    // The two emoji have their first half in common.
+    ("a😀b", "a😁b", [2, 1], [1, 1]),
+    // And these the second.
+    ("a😀b", "a\u{1FA00}b", [1, 2], [1, 1]),
+    ("cafe au", "cafe\u{301} au", [4, 3], [3, 3]),
+    ("cafe", "cafe\u{301}", [4, 0], [3, 0]),
+    ("aaa", "aaaa", [3, 0], [3, 0]),
+  ]
+
+  @Test func whatTwoTextsHaveInCommonAtTheirEnds() {
+    for (old, new, ends, whole) in differences {
+      let same = TextDifference.ends(old, new)
+      #expect([same.head, same.tail] == ends, "\(old) \(new)")
+      let characters = TextDifference.wholeCharacters(same, old, new)
+      #expect([characters.head, characters.tail] == whole, "\(old) \(new)")
+    }
   }
 #endif
