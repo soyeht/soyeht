@@ -254,8 +254,9 @@ struct MachineStrip: View {
   }
 
   private func askConfirmation() {
-    changeAsked = changeQuestion
-    if changeAsked == nil { confirm() }
+    let question = changeQuestion
+    changeAsked = question
+    if question == nil { confirm() }
   }
 
   private func confirm() {
