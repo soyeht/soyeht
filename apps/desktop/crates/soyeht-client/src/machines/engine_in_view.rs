@@ -35,7 +35,7 @@ impl EngineInView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::{
         Snapshot,
@@ -47,7 +47,7 @@ mod tests {
     const VECTORS: &str = include_str!("../../../../../../contracts/vectors/engine-in-view.json");
 
     /// The machine whose last event leaves it in the state the vectors call `name`.
-    fn machine(name: &str) -> Presence {
+    pub(in crate::machines) fn machine(name: &str) -> Presence {
         let ended = |reason| Event::RouteEnded(RouteEnd { reason, kind: None });
         let last = match name {
             "connecting" => return Presence::default(),

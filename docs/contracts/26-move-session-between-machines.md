@@ -1023,19 +1023,22 @@ and can finish it from the engines' states alone.
   is left. A move that starts on the machine ends with its old engine when that changed. The machine a
   move starts from has a rule of its own, which is the next point.
 - **The machine a move starts from.** Its engine holds the session and is the one that finishes or
-  cancels, and nobody could ask it from here once the machine is forgotten. So on the Mac, while a
-  move that starts on it is open, and this window could finish or cancel it:
+  cancels, and nobody could ask it from here once the machine is forgotten. So on the Mac, and in
+  the Windows and Linux window, while a move that starts on it is open, and this window could finish
+  or cancel it:
   - the machine **answers**: "Remove" says `machineRemoveMoveOpen` and changes nothing;
   - the machine is **away**: "Remove" asks its question with `machineRemoveMoveAway` added, Return
-    keeps the machine, and removing it is a press of its own. A machine that never comes back is not
+    never removes the machine, and removing it is a press of its own. A machine that never comes back is not
     kept in the list for ever;
   - the machine revoked this computer, or answers as another engine: the ordinary question, because
     nothing could be decided there any more.
 
   A paired machine is asked to revoke this computer first, and the rule is read again if it did not:
-  a move may have opened meanwhile. The cases are `contracts/vectors/machine-remove.json`. The
-  Windows and Linux window goes by the move it holds itself and does not ask yet while the machine is
-  away: it refuses until that move ends or the app is started again.
+  a move may have opened meanwhile. The cases are `contracts/vectors/machine-remove.json`, which both
+  clients pass. An open move is one the machine's engine last told of; the Windows and Linux window
+  adds the one it carries itself, which that engine may not have told of yet. Its question is the
+  second press of the same button, and it answers what the first one showed: when the machine comes
+  back or goes away in between, the press asks, or refuses, afresh.
 - **Which computers the Mac gives a move.** `MachineRegistry.moveRoute` (`apps/shared`) is the one
   source of "Move to…", of the banner of section 10.5 and its Finish, of "Bring it back" and of the
   name of the computer in view. The machine in view, whose pane it is, is the source, and every

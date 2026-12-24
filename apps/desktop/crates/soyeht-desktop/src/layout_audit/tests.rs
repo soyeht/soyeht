@@ -16,7 +16,7 @@ use crate::{
 use gpui::Context;
 use serde_json::{Value, json};
 use soyeht_client::{Event, keep_awake::text};
-use soyeht_protocol::client_policy::MACHINE_REMOVE_MOVE_OPEN;
+use soyeht_protocol::client_policy::{MACHINE_REMOVE_MOVE_AWAY, MACHINE_REMOVE_MOVE_OPEN};
 
 const VECTORS: &str = include_str!("../../../../../../contracts/vectors/layout-overlap.json");
 
@@ -425,6 +425,36 @@ fn a_machine_that_is_removed_ends_its_moves() -> Result<(), String> {
     }
 }
 
+/// Whether a line painted begins `sentence`, which a list breaks into lines.
+fn begins(lines: &[String], sentence: &str) -> bool {
+    let sentence = letters(sentence);
+    lines
+        .iter()
+        .any(|line| sentence.starts_with(line.as_str()) && line.len() > 9)
+}
+
+/// The first press of "Remove this machine" on one that is away, while a move that starts there is
+/// open, says under the button what is left open.
+fn a_machine_that_is_away_is_asked_about_with_the_move_it_leaves() -> Result<(), String> {
+    let mut window = settled_moves_window()?;
+    window.update(|wb, _, cx| {
+        to_the_other(wb, cx);
+        let studio = wb.machines.in_view().clone();
+        testing::tell(wb, vec![Event::Connected(testing::snapshot("agent"))], cx);
+        open_over(wb, "t", true, cx);
+        move_ui::act(wb, move_ui::Act::Close, cx);
+        testing::tell(wb, vec![Event::Disconnected("lost".into())], cx);
+        wb.toggle_menu(Menu::Machines, cx);
+        machines::form::remove(wb, &studio, cx);
+    })?;
+    let lines = painted(&seen(window.settled()?));
+    if begins(&lines, MACHINE_REMOVE_MOVE_AWAY) {
+        Ok(())
+    } else {
+        Err(format!("nothing says that the move stays open: {lines:?}"))
+    }
+}
+
 /// A machine is not removed while a move that starts there runs or waits for the person, in view or
 /// not: the list says why, and the move is as it was. Once the move is over the machine goes.
 fn a_machine_a_move_starts_from_is_not_removed() -> Result<(), String> {
@@ -453,11 +483,7 @@ fn a_machine_a_move_starts_from_is_not_removed() -> Result<(), String> {
             kept = held.is_some_and(|held| held.has_begun() && held.is_paused() == paused);
         })?;
         let lines = painted(&seen(window.settled()?));
-        // The list breaks the sentence into lines.
-        let why = letters(MACHINE_REMOVE_MOVE_OPEN);
-        let said = lines
-            .iter()
-            .any(|line| why.starts_with(line.as_str()) && line.len() > 9);
+        let said = begins(&lines, MACHINE_REMOVE_MOVE_OPEN);
         window.update(|wb, _, cx| {
             let studio = wb.machines.rows(None)[1].id.clone();
             let (cause, try_again) = (Cause::Cancelled, false);
@@ -465,7 +491,9 @@ fn a_machine_a_move_starts_from_is_not_removed() -> Result<(), String> {
             if let Some((Some(held), _)) = machines::moving_of(wb, &studio) {
                 held.told(Update::Ended { index: 0, outcome });
             }
-            machines::form::remove(wb, &studio, cx);
+            for _ in 0..2 {
+                machines::form::remove(wb, &studio, cx);
+            }
             gone = !wb.machines.has_remote();
         })?;
         if (kept, said, gone) != (true, true, true) {
@@ -492,6 +520,7 @@ fn no_view_collides_at_any_size() {
     report.extend(a_computer_that_changed_its_engine_ends_the_sheets_that_list_it().err());
     report.extend(a_machine_that_is_removed_ends_its_moves().err());
     report.extend(a_machine_a_move_starts_from_is_not_removed().err());
+    report.extend(a_machine_that_is_away_is_asked_about_with_the_move_it_leaves().err());
     for size in SIZES {
         report.extend(
             audit(size)

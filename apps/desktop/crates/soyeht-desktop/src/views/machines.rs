@@ -22,10 +22,10 @@ use gpui::{
     Anchor, AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, div, px, rgb,
 };
-use soyeht_client::machines::{MachineId, Presence};
+use soyeht_client::machines::{MachineId, Presence, RemovalRule};
 use soyeht_protocol::client_policy::{
     ENGINE_CONNECTING, MACHINE_AWAY, MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING,
-    MACHINE_REMOVE_MOVE_OPEN, TRY_AGAIN,
+    TRY_AGAIN,
 };
 
 /// The dot that marks something not as it should be: a connection that is not up.
@@ -195,16 +195,18 @@ fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> 
         let remove = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
             machines::form::remove(this, &machine, cx)
         };
-        let pressed = wb.menus.is_armed(row.id.as_str());
-        let refused = pressed && machines::form::is_moving_from(wb, &row.id);
-        let text = if pressed && !refused {
+        let rule = machines::form::removal(wb, &row.id);
+        let pressed = wb
+            .menus
+            .is_armed(&machines::form::removal_key(&row.id, rule));
+        let text = if pressed && rule != RemovalRule::Refuse {
             "Press again to remove"
         } else {
             "Remove this machine"
         };
         notes.push(pick(palette, "remove", row, text, None, cx, remove));
-        if refused {
-            notes.push(menus::note(palette, MACHINE_REMOVE_MOVE_OPEN).into_any_element());
+        if let Some(words) = rule.note().filter(|_| pressed) {
+            notes.push(menus::note(palette, words).into_any_element());
         }
     }
     if row.presence.changed_to().is_some() {

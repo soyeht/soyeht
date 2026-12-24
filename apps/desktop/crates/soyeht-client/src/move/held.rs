@@ -111,6 +111,13 @@ impl Computers {
             .filter(|_| open.side == MoveSide::Source)?;
         self.position(&peer.engine_id)
     }
+
+    /// Whether a move that starts on the source, as its engine last told `state`, waits and could
+    /// be finished or cancelled from this window.
+    pub fn hold_an_open_move(&self, state: &State) -> bool {
+        let open = state.unfinished_moves(&[], self.source_name());
+        open.iter().any(|open| self.holds_other_end(open).is_some())
+    }
 }
 
 /// Whether the person can find `move_id` again once its sheet is closed, which is what lets a

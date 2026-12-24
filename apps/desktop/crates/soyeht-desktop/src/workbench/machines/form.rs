@@ -9,7 +9,7 @@ use crate::{
 };
 use gpui::{Context, Entity};
 use soyeht_client::{
-    machines::{MachineId, Target, scrub},
+    machines::{MachineId, Presence, RemovalRule, Target, scrub},
     r#move::Held,
 };
 
@@ -95,30 +95,47 @@ pub(crate) fn submit(window: &mut Workbench, cx: &mut Context<Workbench>) {
     }
 }
 
-/// Whether a move that starts on the machine `id` has begun and is not over. Its engine holds the
-/// session and is the one that cancels, and nobody could ask it once the machine is forgotten.
-pub(crate) fn is_moving_from(window: &Workbench, id: &MachineId) -> bool {
-    let held = if id == window.machines.in_view() {
-        window.moving.as_ref()
+/// What "Remove this machine" does about the machine `id` now. An open move is one its engine last
+/// told of, or one this window carries, which that engine may not have told of yet.
+pub(crate) fn removal(window: &Workbench, id: &MachineId) -> RemovalRule {
+    let (state, held) = if id == window.machines.in_view() {
+        (Some(&window.state), window.moving.as_ref())
     } else {
         let parked = window.machines.parked.get(id);
-        parked.and_then(|parked| parked.moving.as_ref())
+        (
+            parked.map(|parked| &parked.state),
+            parked.and_then(|parked| parked.moving.as_ref()),
+        )
     };
-    held.is_some_and(Held::has_begun)
+    let computers = window.machines.set.computers(id);
+    let open = held.is_some_and(Held::has_begun)
+        || state.is_some_and(|state| computers.hold_an_open_move(state));
+    let unheard = Presence::default();
+    let presence = window.machines.presences.get(id).unwrap_or(&unheard);
+    RemovalRule::of(presence, open)
+}
+
+/// The second press the removal of `id` waits for. It answers the question the first press showed:
+/// when the machine comes back or goes away in between, the person is asked, or refused, afresh.
+pub(crate) fn removal_key(id: &MachineId, rule: RemovalRule) -> String {
+    format!("{} {rule:?}", id.as_str())
 }
 
 /// "Remove this machine", which asks for a second press: forgets a machine reached by `ssh`, and what
 /// the window kept for it goes. The machine in view, when it is the one forgotten, first gives the
-/// view back to this computer. A move to it is ended first, as when its engine changes; while one
-/// that has begun starts on it, it is not forgotten, and the press shows why under the button.
+/// view back to this computer. A move to it is ended first, as when its engine changes. While an
+/// open move starts on it, [`RemovalRule`] says what the first press shows under the button: why it
+/// is not forgotten, or what is left open once it is.
 pub(crate) fn remove(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
     if window.machines.set.target(id).is_none() {
         return;
     }
-    if is_moving_from(window, id) && window.menus.is_armed(id.as_str()) {
+    let rule = removal(window, id);
+    let key = removal_key(id, rule);
+    if rule == RemovalRule::Refuse && window.menus.is_armed(&key) {
         return;
     }
-    if !window.menus.confirm(id.as_str()) {
+    if !window.menus.confirm(&key) {
         cx.notify();
         return;
     }
@@ -143,10 +160,20 @@ pub(crate) fn remove(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
 
 #[cfg(test)]
 mod tests {
-    use super::{MachineId, NOT_A_TARGET, Roster, open, remove, submit};
-    use crate::workbench::{Workbench, machines::testing};
-    use gpui::{Context, TestAppContext};
-    use soyeht_client::{autostart::Autostart, machines::Set};
+    use super::{
+        MachineId, NOT_A_TARGET, RemovalRule, Roster, open, removal, removal_key, remove, submit,
+    };
+    use crate::{
+        open_menu::Menu,
+        workbench::{Workbench, machines::testing},
+    };
+    use gpui::{Context, Entity, TestAppContext};
+    use serde_json::json;
+    use soyeht_client::{
+        Event, Snapshot,
+        autostart::Autostart,
+        machines::{Reason, RouteEnd, Set},
+    };
     use soyeht_protocol::client_policy::MACHINE_NOT_SAVED;
     use std::path::PathBuf;
 
@@ -214,7 +241,7 @@ mod tests {
                 remove(this, &MachineId::local(), cx);
                 remove(this, &id, cx);
                 assert!(this.machines.has_remote(), "the first press only asks");
-                assert!(this.menus.is_armed(id.as_str()));
+                assert!(this.menus.is_armed(&removal_key(&id, RemovalRule::Ask)));
                 remove(this, &id, cx);
                 assert!(this.machines.in_view_is_local() && !this.machines.has_remote());
                 assert!(this.machines.parked_state(&id).is_none());
@@ -222,5 +249,100 @@ mod tests {
                 assert_eq!(this.state.problem().is_none(), in_view);
             });
         }
+    }
+
+    /// A window with the machine `box` in view, whose engine lists a move from there to this
+    /// computer, and the list of machines open.
+    fn moving_from_box(cx: &mut TestAppContext) -> (Entity<Workbench>, MachineId) {
+        let workbench = testing::window(cx, true);
+        let id = workbench.update(cx, |this, cx| {
+            let id = this.machines.in_view().clone();
+            let set = &this.machines.set;
+            set.replay_engine(&MachineId::local(), ("e-this", "here"), Vec::new());
+            set.replay_engine(&id, ("e-box", "box"), Vec::new());
+            testing::tell(this, vec![answers()], cx);
+            this.toggle_menu(Menu::Machines, cx);
+            id
+        });
+        (workbench, id)
+    }
+
+    /// The engine of `box` answers, and the move it lists is still open.
+    fn answers() -> Event {
+        let moves = json!([{"moveId": "m", "side": "source", "state": "prepared", "paneId": "t",
+            "peer": {"engineId": "e-this", "name": "here"}}]);
+        Event::Connected(Snapshot {
+            moves: serde_json::from_value(moves).unwrap(),
+            ..testing::snapshot("agent")
+        })
+    }
+
+    fn ends(reason: Reason) -> Vec<Event> {
+        let end = RouteEnd { reason, kind: None };
+        let ended = Event::Disconnected("ended".into());
+        vec![Event::RouteEnded(end), ended]
+    }
+
+    #[gpui::test]
+    fn a_move_the_machine_told_of_keeps_it_while_it_answers_and_warns_while_it_is_away(
+        cx: &mut TestAppContext,
+    ) {
+        let (workbench, id) = moving_from_box(cx);
+        workbench.update(cx, |this, cx| {
+            let armed = |this: &Workbench, rule| this.menus.is_armed(&removal_key(&id, rule));
+            for _ in 0..3 {
+                remove(this, &id, cx);
+                assert!(armed(this, RemovalRule::Refuse), "the list says why");
+            }
+            // It goes away: what was refused is asked now, from the first press.
+            testing::tell(this, ends(Reason::Unreachable), cx);
+            remove(this, &id, cx);
+            assert!(this.machines.has_remote() && armed(this, RemovalRule::AskWithWarning));
+            // It is back between the question and the second press.
+            testing::tell(this, vec![answers()], cx);
+            remove(this, &id, cx);
+            assert!(this.machines.has_remote() && armed(this, RemovalRule::Refuse));
+            testing::tell(this, ends(Reason::Unreachable), cx);
+            for _ in 0..2 {
+                assert!(this.machines.has_remote());
+                remove(this, &id, cx);
+            }
+            assert!(!this.machines.has_remote() && this.machines.in_view_is_local());
+        });
+    }
+
+    #[gpui::test]
+    fn a_machine_that_can_decide_nothing_any_more_is_asked_about_as_any_other(
+        cx: &mut TestAppContext,
+    ) {
+        let (workbench, id) = moving_from_box(cx);
+        workbench.update(cx, |this, cx| {
+            testing::tell(this, ends(Reason::Revoked), cx);
+            assert_eq!(removal(this, &id), RemovalRule::Ask);
+        });
+    }
+
+    #[gpui::test]
+    fn escape_cancels_the_question_and_return_never_answers_it(cx: &mut TestAppContext) {
+        let (workbench, id) = moving_from_box(cx);
+        let key = removal_key(&id, RemovalRule::AskWithWarning);
+        let window = testing::draw(cx, &workbench);
+        window.update(|window, cx| {
+            workbench.update(cx, |this, cx| {
+                testing::tell(this, ends(Reason::Unreachable), cx);
+                remove(this, &id, cx);
+                window.focus(&this.focus, cx);
+            });
+        });
+        window.simulate_keystrokes("enter space enter");
+        workbench.read_with(window, |this, _| {
+            assert!(this.machines.has_remote() && this.menus.is_armed(&key));
+        });
+        window.simulate_keystrokes("escape");
+        workbench.update(window, |this, cx| {
+            assert!(!this.menus.any_open() && !this.menus.is_armed(&key));
+            remove(this, &id, cx);
+            assert!(this.machines.has_remote(), "a new press only asks again");
+        });
     }
 }
