@@ -349,12 +349,12 @@ impl Engine {
         json!(lacking)
     }
 
-    /// The fault a call meets, if its turn has come.
+    /// The fault a call meets, if its turn has come. One on the engine's name alone is of every call.
     fn fault(&self, label: &str) -> Option<(String, Option<String>)> {
         let mut faults = locked(&self.faults);
         let fault = faults
             .iter_mut()
-            .find(|fault| fault.on == label && fault.left > 0)?;
+            .find(|fault| (fault.on == label || fault.on == self.name()) && fault.left > 0)?;
         if fault.skip > 0 {
             fault.skip -= 1;
             return None;

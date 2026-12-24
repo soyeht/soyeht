@@ -297,7 +297,6 @@ pub fn wait_until_ended(pid: u32) {
 }
 
 /// Whether a process with this id exists and has not ended.
-/// Whether a process with this id exists and has not ended.
 pub fn is_running(pid: u32) -> bool {
     soyeht_platform::testing::is_running(pid).unwrap()
 }
