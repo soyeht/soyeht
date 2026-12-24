@@ -567,7 +567,7 @@ pub(crate) fn prompt_response(
         let notice = if for_ceiling {
             super::configuration::MODE_CEILING_CANCELLED
         } else {
-            "Turn cancelled by the user."
+            super::queued_cancel::CANCELLED_NOTICE
         };
         changes.messages.push(transcript::new_message(
             state,

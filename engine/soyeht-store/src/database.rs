@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 mod migrations;
 
-pub const SCHEMA_VERSION: u32 = 43;
+pub const SCHEMA_VERSION: u32 = 44;
 /// What the operation key of a message of `pane.view.say` starts with. The engine's orphan sweep
 /// leaves its intent for [`Store::prune`]: a message is never typed a second time while its key is
 /// remembered.
@@ -367,10 +367,10 @@ impl Change<'_> {
 }
 
 fn backup_before_migration(connection: &Connection, directory: &Path) -> Result<()> {
-    let backups = directory.join("backups");
+    let backups = crate::backups::folder(directory);
     fs::create_dir_all(&backups)?;
     set_private_dir(&backups)?;
-    let backup = backups.join(format!("before-v{SCHEMA_VERSION}-{}.db", Uuid::new_v4()));
+    let backup = backups.join(crate::backups::file_name(SCHEMA_VERSION, Uuid::new_v4()));
     connection.backup("main", &backup, None)?;
     set_private_file(&backup)?;
     // Flushing needs a handle that can write; Windows refuses a read-only one.

@@ -73,6 +73,7 @@ mod slow_holds;
 mod spawn_retry;
 #[cfg(test)]
 mod stage_laps;
+mod store_backups;
 mod store_checkpoint;
 pub use soyeht_platform::log::streak;
 pub mod streams;
