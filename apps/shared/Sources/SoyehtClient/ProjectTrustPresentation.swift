@@ -16,25 +16,25 @@ public enum ProjectTrustSheetContent: Equatable, Sendable {
   case notRecorded(ProjectTrustNotice)
 }
 
-/// The words and the default of the "Trust this folder?" sheet and what the editor's status line
+/// The words and the choices of the "Trust this folder?" sheet and what the editor's status line
 /// says about a restricted folder. Every sentence is a `ClientPolicy` text, so the Mac, the
 /// iPhone and the desktop say the same.
 public enum ProjectTrustPresentation {
   public struct Choice: Equatable, Sendable {
     public let choice: ProjectTrustChoice
     public let label: String
-    /// The choice Return picks: the safe one.
-    public let isDefault: Bool
+    /// Drawn as the primary button: the safe one. No key picks a choice.
+    public let isProminent: Bool
   }
 
   public static let title = ClientPolicy.projectTrustTitle
   public static let summary = ClientPolicy.projectTrustSummary
   public static let restrictedNote = ClientPolicy.projectTrustRestrictedNote
 
-  /// The two answers, the safe default first.
+  /// The two answers, the safe one first.
   public static let choices: [Choice] = [
-    Choice(choice: .restricted, label: ClientPolicy.projectTrustRestrict, isDefault: true),
-    Choice(choice: .trusted, label: ClientPolicy.projectTrustTrust, isDefault: false),
+    Choice(choice: .restricted, label: ClientPolicy.projectTrustRestrict, isProminent: true),
+    Choice(choice: .trusted, label: ClientPolicy.projectTrustTrust, isProminent: false),
   ]
 
   /// What the sheet says about an answer that failed with `error`, for a folder that is `trust`.

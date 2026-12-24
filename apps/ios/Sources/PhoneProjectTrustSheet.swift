@@ -28,7 +28,7 @@ struct PhoneProjectTrustSheet: View, ProjectTrustLook {
     Text(ProjectTrustPresentation.summary).font(.subheadline)
       .foregroundStyle(PhonePalette.secondary)
     ForEach(ProjectTrustPresentation.choices, id: \.choice) { choice in
-      if choice.isDefault {
+      if choice.isProminent {
         Button(choice.label) { asking.answer(choice.choice) }
           .buttonStyle(.borderedProminent)
           .disabled(asking.answering)

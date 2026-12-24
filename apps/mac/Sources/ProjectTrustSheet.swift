@@ -42,21 +42,7 @@ struct ProjectTrustSheet: View, ProjectTrustLook {
     Text(ProjectTrustPresentation.summary)
       .font(MacTheme.ui(MacTheme.TypeScale.control))
       .foregroundStyle(MacTheme.secondary)
-    HStack(spacing: MacTheme.Space.x10) {
-      Spacer()
-      ForEach(ProjectTrustPresentation.choices, id: \.choice) { choice in
-        if choice.isDefault {
-          Button(choice.label) { asking.answer(choice.choice) }
-            .buttonStyle(.floatingPrimary)
-            .keyboardShortcut(.defaultAction)
-            .disabled(asking.answering)
-        } else {
-          Button(choice.label) { asking.answer(choice.choice) }
-            .buttonStyle(.floatingSecondary)
-            .disabled(asking.answering)
-        }
-      }
-    }
+    ProjectTrustAnswerButtons(asking: asking)
   }
 
   @ViewBuilder func failure(_ failed: ProjectTrustFailed) -> some View {

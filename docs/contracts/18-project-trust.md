@@ -60,9 +60,10 @@ transaction, then every language server of that folder follows the new answer (s
 - The first time a workspace whose trust is `undecided` is active, each client asks "Trust this folder?"
   (`projectTrustTitle`, `projectTrustSummary`) with two buttons, `projectTrustTrust` and
   `projectTrustRestrict`, and a dismissal that defers the question until the app starts again (it is not
-  an answer). Restrict is the default button. The Mac, the iPhone and iPad, and the Windows and Linux
-  app all do this from the same policy; a restricted workspace keeps a visible way to open the
-  question again (`projectTrustRestrictedNote`).
+  an answer). Restrict is the button drawn as primary. No button of the question takes Return and Escape
+  does not answer it, so a key typed as the sheet appears answers nothing. The Mac, the iPhone and iPad,
+  and the Windows and Linux app all do this from the same policy; a restricted workspace keeps a visible
+  way to open the question again (`projectTrustRestrictedNote`).
 - **An answer that was not recorded never keeps the person on the question** (Mac, iPhone and iPad). The
   same sheet says what happened and has one button, `ok`:
   - refused for the role (`forbidden_role`, the paragraph after the table of section 2): one sentence,

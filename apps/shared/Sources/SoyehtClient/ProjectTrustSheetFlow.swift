@@ -1,4 +1,5 @@
 import SoyehtProtocol
+import SoyehtTheme
 import SwiftUI
 
 /// The question of the "Trust this folder?" sheet, with what drawing it needs.
@@ -24,6 +25,28 @@ public struct ProjectTrustFailed {
   @ViewBuilder func question(_ asking: ProjectTrustAsking) -> Question
   @ViewBuilder func failure(_ failed: ProjectTrustFailed) -> Failure
 }
+
+#if os(macOS)
+  /// The two answers of the Mac's question. No button takes Return, so a Return typed as the
+  /// sheet appears (type-ahead into a terminal or a composer) answers nothing: the person clicks
+  /// a button, or tabs to it.
+  public struct ProjectTrustAnswerButtons: View {
+    let asking: ProjectTrustAsking
+
+    public init(asking: ProjectTrustAsking) { self.asking = asking }
+
+    public var body: some View {
+      HStack(spacing: DesignTokens.Space.x10) {
+        Spacer()
+        ForEach(ProjectTrustPresentation.choices, id: \.choice) { choice in
+          Button(choice.label) { asking.answer(choice.choice) }
+            .buttonStyle(FloatingButtonStyle(choice.isProminent ? .primary : .secondary))
+            .disabled(asking.answering)
+        }
+      }
+    }
+  }
+#endif
 
 /// The sheet without its looks: which of its two states is up for the workspace on screen, under
 /// the folder's path, and what its buttons do.

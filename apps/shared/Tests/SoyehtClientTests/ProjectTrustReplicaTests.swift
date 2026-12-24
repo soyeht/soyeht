@@ -381,9 +381,9 @@ func everyFailedAnswerFreesTheQuestionAndSaysWhy(_ failure: any Error & Sendable
       == [ClientPolicy.projectTrustRestrict, ClientPolicy.projectTrustTrust])
 }
 
-@Test func keepingTheFolderRestrictedIsTheOnlyDefault() {
-  let defaults = ProjectTrustPresentation.choices.filter(\.isDefault)
-  #expect(defaults.map(\.choice) == [.restricted])
+@Test func keepingTheFolderRestrictedIsTheOnlyProminentChoice() {
+  let prominent = ProjectTrustPresentation.choices.filter(\.isProminent)
+  #expect(prominent.map(\.choice) == [.restricted])
   #expect(ProjectTrustPresentation.choices.map(\.choice) == [.restricted, .trusted])
 }
 
