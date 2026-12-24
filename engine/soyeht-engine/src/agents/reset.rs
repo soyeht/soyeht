@@ -120,8 +120,7 @@ fn decide_open_requests(core: &mut Core, pane: &str) -> Result<()> {
     )?;
     // As when a person answers the last one: nothing is left to wait for.
     if state.active.is_some() {
-        saved.pane.state = PaneState::Working;
-        saved.pane.phrase = "Agent is working".into();
+        super::show_working(&mut saved.pane);
     }
     core.commit_agent(saved, state, changes, None, json!({}))?;
     Ok(())

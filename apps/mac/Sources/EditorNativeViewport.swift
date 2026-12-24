@@ -530,6 +530,10 @@ struct EditorNativeViewport: NSViewRepresentable {
       selectionChanged()
     }
 
+    func reach(_ boundary: EditorDocumentBoundary, extending: Bool, by own: () -> Void) -> Bool {
+      boundary.move(parent.client, from: shownViewport, shift: extending, own, selectedTextRange)
+    }
+
     func addCursor(at offset: Int) {
       var selections = textView.selectedRanges.map(\.rangeValue)
       let added = NSRange(location: offset, length: 0)
@@ -556,7 +560,9 @@ struct EditorNativeViewport: NSViewRepresentable {
         key, text: textView.string, viewportStartLine: viewportStart,
         selections: ranges, language: language)
       if let plan = result.plan { apply(plan) }
-      if let selections = result.selections {
+      if let selections = result.selections,
+        result.boundary.map({ reach($0, extending: false) {} }) != true
+      {
         EditorTextLayout.select(selections, in: textView)
         selectionChanged()
       }
@@ -687,7 +693,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       else { return }
       appliedNavigationId = target.id
       textView.setSelectedRange(range)
-      textView.scrollRangeToVisible(range)
+      textView.scrollRangeToVisible(target.revealed(in: range))
       selectionChanged()
     }
 
@@ -703,6 +709,7 @@ struct EditorNativeViewport: NSViewRepresentable {
         let position = self.position(at: self.textView.selectedRange().location)
         self.selectionFloorLine = self.floorLine(of: self.textView.selectedRanges, first: position)
         self.parent.selectedPosition = position
+        EditorSelectionNotice.follow(in: parent.client, parent.view.file.fileId, selectedTextRange)
         self.gutter?.selectedLine = position?.line
         self.gutter?.needsDisplay = true
       }

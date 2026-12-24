@@ -21,23 +21,18 @@ use std::{
 const STAGING_DIRECTORY: &str = "prompt-attachments";
 const MEBIBYTE: usize = 1024 * 1024;
 
-/// An accepted attachment. Sent bytes are written to `attachment.path` by
-/// `publish`, after the prompt is accepted, so a refused prompt stages nothing.
+/// An accepted attachment. Sent bytes are written to `attachment.path` (`staging`), before the
+/// prompt is queued.
 pub struct PreparedAttachment {
     pub(crate) attachment: PromptAttachment,
     bytes: Option<Vec<u8>>,
 }
 
 impl PreparedAttachment {
-    pub(crate) fn publish(&self) -> Result<()> {
-        let (Some(bytes), Some(path)) = (&self.bytes, &self.attachment.path) else {
-            return Ok(());
-        };
-        let target = Path::new(path);
-        if let Some(directory) = target.parent() {
-            fs::create_dir_all(directory)?;
-        }
-        immutable_file::publish(target, bytes).map_err(errors::io)
+    /// Where the bytes the client sent go, and the bytes. A file of the host has none.
+    pub(super) fn sent(&self) -> Option<(&Path, &[u8])> {
+        let (path, bytes) = (self.attachment.path.as_deref()?, self.bytes.as_deref()?);
+        Some((Path::new(path), bytes))
     }
 }
 
@@ -287,8 +282,17 @@ fn file_name(name: &str) -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    /// A file sent with a prompt, to be written at `path`.
+    pub(in crate::agents) fn sent_file(path: &Path, bytes: &[u8]) -> PreparedAttachment {
+        let described = attachment(PromptAttachmentKind::File, "text/markdown");
+        PreparedAttachment {
+            attachment: located(described, path, bytes.len() as u64).unwrap(),
+            bytes: Some(bytes.to_vec()),
+        }
+    }
 
     fn attachment(kind: PromptAttachmentKind, mime: &str) -> PromptAttachment {
         PromptAttachment {
