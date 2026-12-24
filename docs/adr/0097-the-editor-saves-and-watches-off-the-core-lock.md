@@ -86,6 +86,24 @@ own (`run_alone`) and waits for it off the lock.
   (`engine.project_delete_failed`); a client that was already told that the delete goes on sees
   the entry stay in the panel.
 
+**An agent's reads and writes are jobs too** (`agents/effects.rs`). A write is flushed twice before it
+is done, and a read is up to 1 MiB.
+
+- *The decision is made under the lock, on a copy of the inputs, before a byte is written*: that the
+  request is of the agent's own session, that the path is one it may write (ADR 0151), and that the
+  editor, if it has the file open, can record the change. The work gets that copy and nothing else.
+- *One job per agent runs at a time*, so its requests take effect in the order it made them, and a read
+  or a command asked after a write sees it. Reads that follow each other go in one job. The write of
+  a file the editor has open runs under that file's key, so it takes its turn with the save and the
+  watch, and a rename or delete of the file waits for it.
+- *The review is made from the text that reached the disk*, against the file as it is then. If the
+  person typed meanwhile, their draft does not have the agent's text and its save would erase it, so
+  the write is judged as any change of the file on the disk: a conflict that keeps both.
+- *A write that began cannot be taken back.* The file holds the old text or the new one, never a part.
+  If the pane closes or its agent stops first, the change is still recorded as that agent's and only
+  the answer is dropped. An interruption does not answer it as cancelled, and its time does not run
+  out: the agent is told what became of it.
+
 **One writer per file between comparison and rename.** The same folder can be open in two
 workspaces, which gives two editor files, two keys and two concurrent jobs on one file. The
 Core lock used to order their writes; `write_text_if_unchanged` now takes a lock per canonical

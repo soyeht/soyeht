@@ -46,6 +46,45 @@ fn install_slow_usage_source(rig: &Rig) {
     fs::set_permissions(&source, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// The agent asks for a file as `prompt` says, its `method` is held at the disk, and the others are
+/// served meanwhile. What the agent was told.
+fn answer_after_the_others(note: &str, method: &str, prompt: &str) -> String {
+    let rig = Rig::new();
+    let path = rig.path.join("agent-note.txt");
+    fs::write(&path, note).unwrap();
+    let (mut client, pane) = rig.agent();
+    let text = format!("{prompt}:{}", path.display());
+    disk_gate::others_served_during(&rig, method, || {
+        let prompt = json!({"paneId":pane,"text":text,"idempotencyKey":"file"});
+        client.call("pane.prompt", prompt)
+    });
+    client.wait_state(&pane, "idle");
+    let mut told = None;
+    wait_until("the agent says what it was told", || {
+        // The turn also leaves a thought and its usage as items of the assistant.
+        let items = support::transcript_items(&mut client, &pane);
+        let mut said = items.iter().filter(|item| item["kind"] == "message");
+        told = said.rfind(|item| item["role"] == "assistant").cloned();
+        told.is_some()
+    });
+    let told = told.unwrap()["text"].as_str().unwrap().to_owned();
+    format!("{told}\n{}", fs::read_to_string(&path).unwrap())
+}
+
+/// A write is flushed twice before it is done, which takes as long as the disk needs.
+#[test]
+fn the_write_of_an_agent_holds_back_nobody_else() {
+    let told = answer_after_the_others("before\n", "fs/write_text_file", "fs-write");
+    assert_eq!(told, "fs/write_text_file: {}\nattacker\n");
+}
+
+#[test]
+fn the_read_of_an_agent_holds_back_nobody_else() {
+    let told = answer_after_the_others("before\n", "fs/read_text_file", "fs-read");
+    let read = "fs/read_text_file: {\"content\":\"before\\n\"}\nbefore\n";
+    assert_eq!(told, read);
+}
+
 #[test]
 fn terminal_output_keeps_flowing_while_a_usage_source_blocks() {
     let rig = Rig::new();
