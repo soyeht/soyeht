@@ -18,6 +18,8 @@ use serde_json::{Value, json};
 use soyeht_client::{Event, keep_awake::text, machines::MachineId};
 use soyeht_protocol::client_policy::MACHINE_REMOVE_MOVE_OPEN;
 
+mod alone;
+
 const VECTORS: &str = include_str!("../../../../../../contracts/vectors/layout-overlap.json");
 
 /// The text a mark belongs to, for a finding to say where it is: the marks on its line that run
@@ -590,53 +592,76 @@ fn a_paused_move_does_not_keep_a_source_that_never_answers() -> Result<(), Strin
     Ok(())
 }
 
-/// The computer the moves went to is no machine of the window: the record says so and offers the
-/// release in place of "Bring it back", the banner only the cancel, and the release asks first.
-/// Return leaves the session as it is, and no other key goes through the question to a pane.
-fn a_move_with_no_computer_to_ask_is_ended_from_its_pane() -> Result<(), String> {
-    use soyeht_protocol::client_policy as words;
-    let mut window = settled_moves_window()?;
-    window.update(|wb, _, cx| {
-        wb.computers.others.clear();
-        cx.notify();
-    })?;
-    let panes = shown(&mut window)?;
-    window.update(|wb, _, cx| move_ui::release(wb, "codex", cx))?;
-    let question = shown(&mut window)?;
-    let mut asks = Vec::new();
-    window.update(|wb, window, cx| {
-        // What the question takes is not handed on to the pane under it.
-        asks.push(move_ui::answers_release(wb, "x", cx));
-        let event = gpui::KeyDownEvent {
-            keystroke: gpui::Keystroke::parse("enter").unwrap_or_default(),
-            is_held: false,
-            prefer_character_input: false,
-        };
-        wb.key_down(&event, window, cx);
-        asks.push(move_ui::answers_release(wb, "x", cx));
-        asks.push(wb.moving.is_some());
-    })?;
-    let expected = [
-        (&panes, "is not in this window", true),
-        (&panes, words::MOVE_FORCE, true),
-        (&panes, words::MOVE_BRING_BACK, false),
-        (&panes, words::MOVE_CANCEL_MOVE, true),
-        (&panes, words::MOVE_FINISH, false),
-        (&question, "it is still running there.", true),
-        (&question, words::MOVE_RELEASE_KEEP, true),
-        (&question, words::MOVE_FORCE, true),
-    ];
-    let wrong: Vec<_> = expected
-        .iter()
-        .filter(|(frame, text, there)| shows(frame, text) != *there)
-        .map(|(_, text, there)| (text, there))
-        .collect();
-    if wrong.is_empty() && asks == [true, false, false] {
-        return Ok(());
+/// The person closes the sheet of a paused move, opened from the record of a pane or from a banner. What
+/// its carrier says after that brings no sheet back, and the pane still shows the move.
+fn a_closed_pause_stays_closed_and_its_pane_shows_the_move() -> Result<(), String> {
+    use soyeht_client::r#move::{Action, Outcome, Pause, Update};
+    use soyeht_protocol::client_policy::{MOVE_BRING_BACK, MOVE_FINISH};
+    for (from_record, offered) in [(true, MOVE_BRING_BACK), (false, MOVE_FINISH)] {
+        let (mut window, mut states) = (settled_moves_window()?, Vec::new());
+        window.update(|wb, _, cx| {
+            let open = wb.state.unfinished_moves(&[], "");
+            if from_record {
+                move_ui::bring_back(wb, "codex", cx);
+            } else if let Some(open) = open
+                .iter()
+                .find(|m| wb.computers.holds_other_end(m).is_some())
+            {
+                move_ui::decide_unfinished(wb, &open.move_id, Action::Finish, cx);
+            }
+            states.push(wb.moving.is_some());
+            pause(wb);
+            move_ui::act(wb, move_ui::Act::Close, cx);
+            let (machine, outcome) = (MachineId::local(), Outcome::Paused(Pause::Nowhere));
+            move_ui::hear(wb, &machine, Update::Ended { index: 0, outcome }, cx);
+            states.push(wb.moving.is_some());
+        })?;
+        let panes = shown(&mut window)?;
+        if states != [true, false] || !shows(&panes, offered) {
+            return Err(format!(
+                "a closed pause: {states:?}, {offered:?} in {panes:?}"
+            ));
+        }
     }
-    Err(format!(
-        "no computer to ask: {wrong:?}, {asks:?}: {panes:?} {question:?}"
-    ))
+    Ok(())
+}
+
+/// Escape does what the close button of the sheet does, also when the composer under it has the
+/// keyboard: it closes a sheet that has begun nothing and a paused one, and hides a running one. A
+/// menu that is open closes first, and a hidden sheet leaves the key to the pane.
+fn escape_closes_the_move_sheet_over_a_composer() -> Result<(), String> {
+    for (begun, paused, menu, left) in [
+        (false, false, false, None),
+        (true, false, false, Some(false)),
+        (true, true, false, None),
+        (true, true, true, Some(true)),
+    ] {
+        let (mut window, mut sheet) = (settled_moves_window()?, Some(true));
+        window.update(|wb, window, cx| {
+            open_over(wb, "aria", begun, cx);
+            if paused {
+                pause(wb);
+            }
+            if menu {
+                wb.toggle_menu(Menu::Machines, cx);
+            }
+            wb.focus_input("aria", window, cx);
+        })?;
+        window.settled()?;
+        window.press("escape")?;
+        window.settled()?;
+        window.update(|wb, window, cx| {
+            sheet = wb.moving.as_ref().map(|held| held.shown);
+            window.focus(&wb.focus.clone(), cx);
+        })?;
+        let taken = window.press("escape")?;
+        if sheet != left || taken != menu {
+            return Err(format!(
+                "Escape (begun {begun}, paused {paused}, menu {menu}) left {sheet:?}, then taken {taken}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Every view at every size. One test and not one per size: the platform of a headless window is
@@ -655,7 +680,9 @@ fn no_view_collides_at_any_size() {
     report.extend(a_machine_a_move_starts_from_is_not_removed().err());
     report.extend(a_pause_over_a_computer_that_left_says_what_stays_open_and_closes().err());
     report.extend(a_paused_move_does_not_keep_a_source_that_never_answers().err());
-    report.extend(a_move_with_no_computer_to_ask_is_ended_from_its_pane().err());
+    report.extend(alone::a_move_with_no_computer_to_ask_is_ended_from_its_pane().err());
+    report.extend(a_closed_pause_stays_closed_and_its_pane_shows_the_move().err());
+    report.extend(escape_closes_the_move_sheet_over_a_composer().err());
     for size in SIZES {
         report.extend(
             audit(size)

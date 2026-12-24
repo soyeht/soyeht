@@ -49,7 +49,7 @@ pub(crate) struct Parked {
     switch: Option<SwitchDraft>,
     web_shown: HashSet<String>,
     focus_request: Option<String>,
-    trust_sheet_holds_keys: bool,
+    sheet_holds_keys: bool,
     pairing_ui: PairingUi,
     /// The move open on one of its panes, which goes on while another machine is in view, and
     /// what hears it.
@@ -76,7 +76,7 @@ impl Parked {
             switch: None,
             web_shown: HashSet::new(),
             focus_request: None,
-            trust_sheet_holds_keys: false,
+            sheet_holds_keys: false,
             pairing_ui: PairingUi::default(),
             moving: None,
             move_updates: None,
@@ -101,10 +101,7 @@ impl Parked {
         swap(&mut self.switch, &mut window.switch);
         swap(&mut self.web_shown, &mut window.web_shown);
         swap(&mut self.focus_request, &mut window.focus_request);
-        swap(
-            &mut self.trust_sheet_holds_keys,
-            &mut window.trust_sheet_holds_keys,
-        );
+        swap(&mut self.sheet_holds_keys, &mut window.sheet_holds_keys);
         swap(&mut self.pairing_ui, &mut window.pairing_ui);
         swap(&mut self.moving, &mut window.moving);
         swap(&mut self.move_updates, &mut window.move_updates);

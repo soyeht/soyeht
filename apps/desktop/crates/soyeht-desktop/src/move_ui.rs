@@ -49,6 +49,21 @@ pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>)
     }
 }
 
+/// Whether the sheet is on screen with no other sheet over it: the keys are its own then, and none
+/// reaches a pane under it.
+pub(crate) fn has_keys(window: &Workbench) -> bool {
+    window.moving.as_ref().is_some_and(|held| held.shown)
+        && !window.state.pairing.shown()
+        && window.machines.adding().is_none()
+        && !crate::avatar_settings_ui::shown(window)
+}
+
+/// Whether `key` closes the sheet: Escape, and Return while it asks before a release, which leaves the
+/// move as it is. A release cannot be undone, so it takes a press on its own button.
+pub(crate) fn closes(window: &Workbench, key: &str) -> bool {
+    key == "escape" || (key == "enter" && release_question(window).is_some())
+}
+
 /// The row "Move to..." of the pane's menu: whether it works, and why not.
 pub(crate) fn entry(window: &Workbench, pane: &Pane) -> soyeht_client::r#move::menu::Entry {
     soyeht_client::r#move::pane_entry(
@@ -116,18 +131,15 @@ pub(crate) fn release_question(window: &Workbench) -> Option<String> {
     held.release_question(&window.computers)
 }
 
-/// Whether `key` answers that question, and no pane is to have it. Return and Escape leave the move
-/// as it is: a release cannot be undone, so it takes a press on its own button.
-pub(crate) fn answers_release(
+/// What the carrier of the move of `machine` tells. A move the person closed the sheet of is not there
+/// any more, and nothing brings its sheet back: its pane shows the move from what the engines say.
+pub(crate) fn hear(
     window: &mut Workbench,
-    key: &str,
+    machine: &MachineId,
+    update: Update,
     cx: &mut Context<Workbench>,
-) -> bool {
-    let asks = release_question(window).is_some();
-    if asks && matches!(key, "enter" | "escape") {
-        act(window, Act::Close, cx);
-    }
-    asks
+) {
+    with_held(window, machine, cx, |held| held.told(update));
 }
 
 /// Holds the move `made` makes in the window, unless one is open (which is shown), and hears its
@@ -154,9 +166,7 @@ fn begin_held(
         window.move_updates = Some(cx.spawn(async move |window, cx| {
             while let Ok(update) = updates.recv().await {
                 if window
-                    .update(cx, |window, cx| {
-                        with_held(window, &machine, cx, |held| held.told(update));
-                    })
+                    .update(cx, |window, cx| hear(window, &machine, update, cx))
                     .is_err()
                 {
                     break;

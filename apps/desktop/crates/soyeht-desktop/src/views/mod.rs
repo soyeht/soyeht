@@ -110,7 +110,7 @@ impl Render for Workbench {
                 .selected_workspace()
                 .map(|workspace| workspace.workspace_id.as_str()),
         );
-        self.hold_trust_keys(window, cx);
+        self.hold_sheet_keys(window, cx);
         crate::inbox_flow::settle(self, window, cx);
         self.apply_focus_request(window, cx);
         self.settle_preedit(window, cx);

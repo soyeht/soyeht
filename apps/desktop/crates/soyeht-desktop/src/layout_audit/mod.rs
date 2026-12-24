@@ -154,6 +154,17 @@ impl Render {
             })
             .map_err(|error| error.to_string())
     }
+
+    /// Presses `keys`, which go the way the system's go: to what has the keyboard. `true` when something
+    /// took them.
+    fn press(&mut self, keys: &str) -> Result<bool, String> {
+        let keys = gpui::Keystroke::parse(keys).map_err(|error| error.to_string())?;
+        self.cx
+            .update_window(self.handle.into(), |_, window, app| {
+                window.dispatch_keystroke(keys, app)
+            })
+            .map_err(|error| error.to_string())
+    }
 }
 
 #[cfg(test)]
