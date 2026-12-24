@@ -6,6 +6,7 @@
 //! machine in view and on no other.
 
 pub(crate) mod form;
+mod press;
 
 use super::Workbench;
 use crate::{
@@ -19,11 +20,14 @@ use crate::{
     writing_ui::Places,
 };
 use gpui::{Context, Task};
+use press::show_dialling;
 use soyeht_client::{
-    Command, Effect, Engine, Error, Event, InView, State,
+    Command, Connection, Effect, Engine, Error, Event, InView, State,
     attention::Cursor,
     file_links::Dialect,
-    machines::{self, Clock, Linger, MachineId, NotAdded, Presence, Route, Set, Target},
+    machines::{
+        self, Clock, EngineInView, Linger, MachineId, NotAdded, Presence, Route, Set, Target,
+    },
     r#move::{Gone, Held},
 };
 use soyeht_protocol::client_policy::{MACHINE_NOT_SAVED, MACHINE_SAME_ENGINE};
@@ -273,6 +277,17 @@ impl Roster {
         self.presences.get(&self.current)
     }
 
+    /// What a place with nothing to draw may say, `state` being the replica of the machine in view.
+    pub(crate) fn engine_in_view(&self, state: &State) -> EngineInView {
+        let silent = Presence::default();
+        let machine = (!self.in_view_is_local()).then(|| self.presence().unwrap_or(&silent));
+        EngineInView::of(
+            machine,
+            state.connection == Connection::Connected,
+            state.readiness().complete,
+        )
+    }
+
     /// The replica of `id` when it is not the one in view.
     pub(crate) fn parked_state(&self, id: &MachineId) -> Option<&State> {
         self.parked.get(id).map(|parked| &parked.state)
@@ -315,14 +330,6 @@ pub(crate) fn moving_of<'a>(
     }
     let parked = window.machines.parked.get_mut(id)?;
     Some((&mut parked.moving, &mut parked.move_updates))
-}
-
-/// The open move of the machine `id`, to read: the same slot as [`moving_of`].
-pub(crate) fn move_of<'a>(window: &'a Workbench, id: &MachineId) -> Option<&'a Held> {
-    if id == &window.machines.current {
-        return window.moving.as_ref();
-    }
-    window.machines.parked.get(id)?.moving.as_ref()
 }
 
 /// Gives a move the machines as they are now, the one in view being where it starts. What changes
@@ -432,9 +439,7 @@ pub(crate) fn try_again(window: &mut Workbench, id: &MachineId, cx: &mut Context
     if let Some(machine) = window.machines.set.machine(id) {
         machine.engine.try_again();
     }
-    if let Some(presence) = window.machines.presences.get_mut(id) {
-        presence.trying_again();
-    }
+    show_dialling(window, id, cx);
     cx.notify();
 }
 
@@ -461,9 +466,7 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
         let replaced = window.machines.set.confirm(id, &answered);
         let replaced = replaced.as_deref().map(|engine| (engine, Gone::Replaced));
         end_moves_of(window, id, replaced);
-        if let Some(presence) = window.machines.presences.get_mut(id) {
-            presence.trying_again();
-        }
+        show_dialling(window, id, cx);
         // What was kept for the old engine is dropped with its replica, in view or parked.
         if let Some(parked) = window.machines.parked.get_mut(id) {
             *parked = Parked::new();

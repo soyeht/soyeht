@@ -6,11 +6,7 @@ use super::{
     to_the_other,
 };
 use crate::{
-    layout_audit::Render,
-    move_ui,
-    open_menu::Menu,
-    shortcuts,
-    workbench::machines::{self, testing},
+    layout_audit::Render, move_ui, open_menu::Menu, shortcuts, workbench::machines::testing,
 };
 use soyeht_client::{Event, machines::MachineId};
 use soyeht_protocol::client_policy::PaneShortcut;
@@ -48,9 +44,9 @@ pub(super) fn a_pause_over_a_computer_that_left_says_what_stays_open_and_closes(
 }
 
 /// The machine a move starts from does not answer, and says nothing of the move: the pane's chip
-/// still holds the hidden sheet, and when the move pauses the sheet
-/// says that it may be closed, closes, and the machine is removed. When another engine answers there,
-/// the list names the step that works, which ends the move and lets the machine go.
+/// still holds the hidden sheet, and when the move pauses the sheet says that it may be closed, closes,
+/// and the machine is removed. When another engine answers there, nothing can be decided about the move
+/// any more: the machine is removed with the sheet open, and the sheet goes with it.
 pub(super) fn a_paused_move_does_not_keep_a_source_that_never_answers() -> Result<(), String> {
     for is_changed in [false, true] {
         let mut window = settled_moves_window()?;
@@ -72,33 +68,19 @@ pub(super) fn a_paused_move_does_not_keep_a_source_that_never_answers() -> Resul
         window.update(|wb, _, _| pause(wb))?;
         let sheet = shown(&mut window)?;
         window.update(|wb, _, cx| {
-            if is_changed {
-                wb.toggle_menu(Menu::Machines, cx);
-                remove(wb, &studio, cx);
-            } else {
+            if !is_changed {
                 move_ui::act(wb, move_ui::Act::Close, cx);
             }
             closed = wb.moving.is_none();
-        })?;
-        let list = shown(&mut window)?;
-        window.update(|wb, _, cx| {
-            if is_changed {
-                machines::confirm(wb, &studio, cx);
-            }
             remove(wb, &studio, cx);
-            gone = !wb.machines.has_remote();
+            gone = wb.moving.is_none() && !wb.machines.has_remote();
         })?;
-        let said = if is_changed {
-            // The list breaks the sentence into lines, wherever the fonts of the system put them.
-            shows(&[list.concat()], "began with")
-        } else {
-            shows(&sheet, "Studio is not answering.")
-        };
+        let said = is_changed || shows(&sheet, "Studio is not answering.");
         let chip = shows(&hidden, soyeht_protocol::client_policy::MOVE_TITLE);
         if (chip, said, closed, gone) != (true, true, !is_changed, true) {
             return Err(format!(
                 "a source that never answers (changed {is_changed}): chip {chip}, said {said}, \
-                 closed {closed}, gone {gone}: {hidden:?} {sheet:?} {list:?}"
+                 closed {closed}, gone {gone}: {hidden:?} {sheet:?}"
             ));
         }
     }
