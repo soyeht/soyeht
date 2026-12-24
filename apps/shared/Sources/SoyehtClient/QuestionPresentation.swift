@@ -4,6 +4,7 @@ import SoyehtProtocol
 /// and at most two answers. The rules of the keyboard and of the buttons are here: Return gives
 /// `primary`, the one ink button, Escape gives `.dismiss`, an answer that loses something is
 /// never `primary`, and it has Command-Delete, the platform's key for throwing something away.
+/// A question that appears by itself takes no Return: one typed ahead must agree to nothing.
 /// With macOS keyboard navigation on, the keyboard never starts on it either, so Space cannot
 /// give it: it takes a Tab.
 public struct QuestionPresentation: Equatable, Sendable {
@@ -65,10 +66,13 @@ public struct QuestionPresentation: Equatable, Sendable {
     started || kind(of: answer) != .destructive
   }
 
+  /// The two questions the app asks at launch, over whatever the person is doing.
+  private var appearsByItself: Bool { self == .loginStart || self == .appMove }
+
   /// The keys that give `answer`.
   public func keys(of answer: Answer) -> [Key] {
     var keys: [Key] = []
-    if answer == primary { keys.append(.returnKey) }
+    if answer == primary, !appearsByItself { keys.append(.returnKey) }
     if answer == .dismiss { keys.append(.escape) }
     if kind(of: answer) == .destructive { keys.append(.commandDelete) }
     return keys

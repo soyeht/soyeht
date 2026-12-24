@@ -25,7 +25,7 @@ struct ReadinessChecklistView: View {
           .accessibilityIdentifier("readiness-headline")
         Spacer()
         Button("Check again") { client.refreshReadiness() }
-          .buttonStyle(.floatingSecondary)
+          .buttonStyle(.paneSecondary)
           .accessibilityIdentifier("readiness-refresh")
       }
       group(checklist.rows.filter { $0.kind != .harness })
@@ -34,6 +34,7 @@ struct ReadinessChecklistView: View {
       }
       if engine == .thisComputerDown, offersDiagnostics {
         DiagnosticsCopyAction(identifier: "readiness-diagnostics-copy")
+          .buttonStyle(.paneSecondary)
           .frame(maxWidth: .infinity, alignment: .leading)
           .readinessRow(identifier: "readiness-diagnostics")
       }
@@ -150,12 +151,12 @@ private struct EngineStartRow: View {
       if setup.phase == .moveFirst {
         if relocation.canMove {
           Button(ClientPolicy.appMoveAction) { Task { await relocation.move() } }
-            .buttonStyle(.floatingSecondary)
+            .buttonStyle(.panePrimary)
             .accessibilityIdentifier("engine-service-move")
         }
       } else {
         Button(buttonTitle) { Task { await setup.enable() } }
-          .buttonStyle(.floatingSecondary)
+          .buttonStyle(.panePrimary)
           .accessibilityIdentifier("engine-service-start")
       }
     }
@@ -179,7 +180,7 @@ private struct EngineStartRow: View {
 
 /// The "Copy diagnostics" button and the sentence about the last try (ADR 0118, contract 14
 /// section 4). The desktop app shows the same sentences. It works with no engine, which is when a
-/// person needs the report most.
+/// person needs the report most. The surface it stands on gives the button its style.
 struct DiagnosticsCopyAction: View {
   @Environment(DiagnosticsCopy.self) private var diagnostics
   let identifier: String
@@ -187,7 +188,6 @@ struct DiagnosticsCopyAction: View {
   var body: some View {
     HStack(spacing: MacTheme.Space.x10) {
       Button(ClientPolicy.diagnosticsAction) { Task { await diagnostics.copy() } }
-        .buttonStyle(.floatingSecondary)
         .disabled(diagnostics.phase == .working)
         .accessibilityIdentifier(identifier)
       DiagnosticsMessage(identifier: identifier)
@@ -222,6 +222,7 @@ struct DiagnosticsSection: View {
         .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(MacTheme.secondary)
       DiagnosticsCopyAction(identifier: "diagnostics-copy")
+        .buttonStyle(.floatingSecondary)
     }
   }
 }

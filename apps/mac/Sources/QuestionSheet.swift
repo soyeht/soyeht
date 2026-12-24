@@ -33,17 +33,10 @@ private struct QuestionSheet: View {
     .macSheetSurface(.question)
     .foregroundStyle(MacTheme.ink)
     // Escape, also when the answer that changes nothing is the primary button, whose one
-    // shortcut is Return.
+    // shortcut is Return. It is not a button, so Tab never stops on it.
     .background {
-      ForEach(question.answers.filter { question.keys(of: $0).contains(.escape) }, id: \.self) {
-        choice in
-        Button(question.label(of: choice)) { give(choice) }
-          .keyboardShortcut(.cancelAction)
-          .disabled(answering || !asking)
-          .frame(width: 0, height: 0)
-          .opacity(0)
-          .focusable(false)
-          .accessibilityHidden(true)
+      EscapeKey {
+        if asking, !answering { give(.dismiss) }
       }
     }
     .interactiveDismissDisabled()

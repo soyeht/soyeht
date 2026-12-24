@@ -25,7 +25,8 @@ func aQuestionHasOneInkButtonAtTheTrailingEdgeAndNeverOneThatLosesSomething(
     #expect(question.keys(of: .confirm) == [.commandDelete])
     #expect(question.keys(of: .dismiss) == [.returnKey, .escape])
   } else if question.confirmTitle != nil {
-    #expect(question.keys(of: .confirm) == [.returnKey])
+    let atLaunch = question == .loginStart || question == .appMove
+    #expect(question.keys(of: .confirm) == (atLaunch ? [] : [.returnKey]))
     #expect(question.keys(of: .dismiss) == [.escape])
   } else {
     #expect(question.keys(of: .dismiss) == [.returnKey, .escape])
@@ -49,8 +50,9 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
   #expect(question.title != QuestionPresentation.appMove.title, "so its sheet starts over")
 }
 
-@Test func theLoginStartAndMoveQuestionsAgreeOnReturn() {
+@Test func aReturnTypedAheadAnswersNeitherQuestionAskedAtLaunch() {
   for question in [QuestionPresentation.loginStart, .appMove] {
+    #expect(question.answers.allSatisfy { !question.keys(of: $0).contains(.returnKey) })
     #expect(question.primary == .confirm)
     #expect(question.answers == [.dismiss, .confirm])
     #expect(question.kind(of: .dismiss) == .secondary)
