@@ -91,6 +91,8 @@ fn closed_editor_checkpoint_does_not_block_supervisor_reconnect_when_workspace_i
     );
     let pane_id = opened["pane"]["paneId"].as_str().unwrap().to_owned();
     wait_lsp_ready(&mut client, &workspace, 1);
+    // A write on its way when the engine ends keeps the server for its grace in the next one.
+    wait_for_lsp_revision(&rig, "1");
     client.call(
         "pane.close",
         json!({"paneId":pane_id,"idempotencyKey":"close-language-pane"}),
