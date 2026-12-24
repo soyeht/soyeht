@@ -42,6 +42,16 @@ In the Mac's address field the local server's name shows only while the whole
 address fits beside it, and an address longer than the field ends in an
 ellipsis. Multiple web panes are ordinary panes; there is no tab strip inside the pane.
 
+A click or scroll is a person's input in a pane only when it reaches that pane's own page while the
+page is on screen: a page behind another tab or covered takes none. A key is the pane's whenever its
+page holds the keyboard, drawn or not, and a page that leaves the screen gives the keyboard up, so
+what is typed next does not reach it.
+
+In the Web place, which shows web panes alone, the header's split opens another web pane beside the
+one it is on, private if that one is and at its address (blank for a project's file, §5b). A split
+asks for the address again, so a page reached by a form post or a one-time link is fetched anew. It
+is a new pane for every agent rule: no agent drives it, and it has no hand-back state.
+
 ## 4. Pick element → agent (screen 13b)
 Turning "Pick element" on injects a script that highlights the element under
 the pointer; `Esc` turns it off; `Shift`-click adds to a multi-selection (up
@@ -275,9 +285,13 @@ record and routes agent calls to that client.
   again after a restart, §5b) loads the pane's `url`. When no connected client hosts the pane (the Mac app is closed)
   tools fail with `WEB_HOST_UNAVAILABLE`.
 - `servers.local.list` → `[{port, pid, command, cwd, title?}]`; event
-  `servers.local.changed`. The list leaves out the engine itself and any
-  other program whose command starts with `soyeht`: they listen on ports but
-  are not a project to open.
+  `servers.local.changed`. The list leaves out the engine itself, any
+  other program whose command starts with `soyeht`, and the process the engine
+  runs as an agent's program: that of each open agent pane whose process has not
+  ended (an ended agent filters nothing) and the candidate of a harness switch
+  in flight. Only that process: a port held by a child of an agent's program is
+  still listed, the harness's own included. None of these is a project to open,
+  and the address bar still opens any address.
 - Events `web.navigated {paneId, url, title}`, `web.console_counts {paneId,
   warnings, errors}`, `web.agent_driving {paneId, on}`.
 - Errors: `STALE_REFERENCE`, `HUMAN_TOOK_OVER`, `WEB_HOST_UNAVAILABLE`,

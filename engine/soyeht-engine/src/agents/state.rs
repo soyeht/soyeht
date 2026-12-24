@@ -4,7 +4,7 @@ use soyeht_acp::{Client, config::Options, session::Initialization};
 use soyeht_protocol::{
     AgentCommand, AgentHarnessSwitch, AgentPaneRole, AgentSession, ConfigOperation, ConfigValue,
     HarnessLaunch, PaneQueueListResult, PromptAttachment, PromptItem, PromptOrigin, PromptStatus,
-    QueuedPromptSummary, Role, TaskExecutor, limits,
+    QueuedPromptSummary, Role, TaskExecutor, ToolStatus, limits,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use uuid::Uuid;
@@ -164,6 +164,10 @@ pub struct State {
     /// not start them (it waits for sign-in). Starting one does not record it again.
     #[serde(default)]
     pub(crate) transcribed_prompts: BTreeSet<String>,
+    /// The queued prompts the package of a harness switch gave the new agent, until the turn that
+    /// answers the package ends (`agents::carried`).
+    #[serde(default)]
+    pub(crate) carried: Vec<PromptItem>,
     #[serde(default)]
     pub queue_paused: bool,
     pub active: Option<PromptItem>,
@@ -189,6 +193,10 @@ pub struct State {
     pub discard_until_newline: bool,
     pub next_message_seq: u64,
     pub open_messages: BTreeMap<String, u64>,
+    /// How the adapter said a tool call ended while its turn was being cancelled, keyed as
+    /// `open_messages`, until the turn says how it ended (`tool_outcome`).
+    #[serde(default)]
+    pub(crate) held_tool_outcomes: BTreeMap<String, ToolStatus>,
     /// Subagent sessions the harness reported, by session ID.
     #[serde(default)]
     pub(crate) subagents: BTreeMap<String, super::subagents::Tracked>,
@@ -229,9 +237,6 @@ pub struct State {
     pub(crate) internal_continuation: Option<InternalContinuation>,
     #[serde(skip)]
     pub(crate) replay_user: Option<ReplayedUserMessage>,
-    /// Replay is inside the continuation turn, which the handover marker represents.
-    #[serde(skip)]
-    pub(crate) replay_continuation_turn: bool,
     #[serde(default)]
     pub(crate) retired_processes: Vec<RetiredAgentProcess>,
     /// The session a move placed for the harness to load, until it is known whether the harness
@@ -243,6 +248,12 @@ pub struct State {
 }
 
 impl State {
+    /// Forgets the transcript items still being written, and what was held of their tool calls.
+    pub(crate) fn forget_open_messages(&mut self) {
+        self.open_messages.clear();
+        self.held_tool_outcomes.clear();
+    }
+
     /// Forgets the updates held for a session that was never named: the open ended in an error, a
     /// sign-in, a fault or a restart, or a new open begins.
     pub(crate) fn release_held_updates(&mut self) {
@@ -289,6 +300,7 @@ impl State {
             queue: VecDeque::new(),
             queue_revision: 0,
             transcribed_prompts: BTreeSet::new(),
+            carried: Vec::new(),
             queue_paused: false,
             active: None,
             active_output_observed: true,
@@ -302,6 +314,7 @@ impl State {
             discard_until_newline: false,
             next_message_seq: 0,
             open_messages: BTreeMap::new(),
+            held_tool_outcomes: BTreeMap::new(),
             subagents: BTreeMap::new(),
             folded_waits: VecDeque::new(),
             replay_role: None,
@@ -318,7 +331,6 @@ impl State {
             harness_switch: None,
             internal_continuation: None,
             replay_user: None,
-            replay_continuation_turn: false,
             retired_processes: Vec::new(),
             moved_session: None,
             _clone_probe: Default::default(),
@@ -450,7 +462,7 @@ impl State {
         }
     }
 
-    fn changed_queue(&mut self) -> Result<()> {
+    pub(super) fn changed_queue(&mut self) -> Result<()> {
         self.queue_revision = self
             .queue_revision
             .checked_add(1)
@@ -506,7 +518,7 @@ impl State {
                 "Prompt must contain 1 to 65536 UTF-8 bytes",
             ));
         }
-        if self.queue.len() >= limits::PROMPT_QUEUE_COUNT {
+        if self.queue_is_full() {
             return Err(errors::pane_busy("Prompt queue is full"));
         }
         self.changed_queue()?;
@@ -547,7 +559,7 @@ impl State {
         self.prioritize_queue();
     }
 
-    fn prioritize_queue(&mut self) {
+    pub(super) fn prioritize_queue(&mut self) {
         self.queue.make_contiguous().sort_by_key(prompt_priority);
     }
 
@@ -585,7 +597,7 @@ impl State {
     }
 
     /// The place in the queue of the prompt to take next, `held` while a draft holds the queue.
-    fn next_index(&self, held: bool) -> Option<usize> {
+    pub(super) fn next_index(&self, held: bool) -> Option<usize> {
         if self
             .queue
             .iter()

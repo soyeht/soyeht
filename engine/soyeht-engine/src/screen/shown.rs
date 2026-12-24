@@ -42,7 +42,7 @@ impl Screen {
     /// it, so that a look sees the screen after the engine starts again. A pane that records
     /// nothing keeps none. It reads the disk: call it before the engine serves.
     pub(crate) fn recall(&mut self) -> errors::Result<()> {
-        let Some(disk) = &self.disk else {
+        let Some(disk) = self.log() else {
             return Ok(());
         };
         if !self.live.is_empty() {
@@ -179,7 +179,7 @@ mod tests {
     ) -> Result<Vec<String>, GaveUp> {
         let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let mut screen = Screen::open(&directory, false).unwrap();
-        screen.append_data(0, output.to_vec()).unwrap();
+        screen.append_data_flushed(0, output.to_vec()).unwrap();
         let rows = screen.look(rows, cols).rows(within, None);
         std::fs::remove_dir_all(directory).unwrap();
         rows
@@ -271,7 +271,7 @@ mod tests {
             let prompt = harness.prompt.shown.unwrap();
             let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
             let mut screen = Screen::open(&directory, false).unwrap();
-            screen.append_data(0, output.to_vec()).unwrap();
+            screen.append_data_flushed(0, output.to_vec()).unwrap();
             let rows = screen
                 .look(40, 120)
                 .rows(second, Some(prompt.mark))
@@ -307,7 +307,7 @@ mod tests {
     fn shown_without_ghost(output: &[u8], mark: char) -> Vec<String> {
         let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let mut screen = Screen::open(&directory, false).unwrap();
-        screen.append_data(0, output.to_vec()).unwrap();
+        screen.append_data_flushed(0, output.to_vec()).unwrap();
         let rows = screen.look(6, 40).rows(Duration::from_secs(1), Some(mark));
         std::fs::remove_dir_all(directory).unwrap();
         rows.unwrap()
@@ -325,7 +325,7 @@ mod tests {
         }
         output.extend_from_slice(b"last");
         let mut screen = Screen::open(&directory, true).unwrap();
-        screen.append_data(0, output.clone()).unwrap();
+        screen.append_data_flushed(0, output.clone()).unwrap();
         let shown = rows(&screen);
         drop(screen);
         let mut screen = Screen::open(&directory, true).unwrap();
@@ -336,12 +336,14 @@ mod tests {
         // What follows a gap is all a look sees.
         let next = screen.next_offset();
         screen
-            .append_deferred(Record::Gap {
+            .append_flushed(Record::Gap {
                 from: next,
                 to: next + 10,
             })
             .unwrap();
-        screen.append_data(next + 10, b"after".to_vec()).unwrap();
+        screen
+            .append_data_flushed(next + 10, b"after".to_vec())
+            .unwrap();
         drop(screen);
         let mut screen = Screen::open(&directory, true).unwrap();
         screen.recall().unwrap();
@@ -351,7 +353,7 @@ mod tests {
         // A pane that records nothing keeps nothing.
         let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let mut screen = Screen::open(&directory, false).unwrap();
-        screen.append_data(0, b"gone".to_vec()).unwrap();
+        screen.append_data_flushed(0, b"gone".to_vec()).unwrap();
         drop(screen);
         let mut screen = Screen::open(&directory, false).unwrap();
         screen.recall().unwrap();

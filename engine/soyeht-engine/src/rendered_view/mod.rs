@@ -29,7 +29,7 @@ mod say;
 mod source;
 mod unheard;
 
-pub(crate) use prompt::{input_sent, person_typed};
+pub(crate) use prompt::{holds_question, input_sent, person_typed};
 pub(crate) use unheard::found as found_running;
 
 use crate::{

@@ -95,6 +95,8 @@ pub fn act(carrier: &Carrier<'_>, rig: &Rig, scenario: &Value, action: &str) -> 
         "finish" => carrier.finish(&control, id, &choice, Decision::Finish),
         "cancel" => carrier.finish(&control, id, &choice, Decision::Cancel),
         "force" => carrier.finish(&control, id, &choice, Decision::Force),
+        "cancelAlone" => carrier.finish(&control, id, &choice, Decision::CancelAlone),
+        "forceAlone" => carrier.finish(&control, id, &choice, Decision::ForceAlone),
         other => panic!("unknown action {other}"),
     };
     describe(&outcome)
@@ -175,7 +177,8 @@ fn strings(value: &Value) -> Vec<String> {
 fn the_carrier_does_what_the_vector_says_in_every_case() {
     let vector = vector("move");
     let scenario = &vector["carrier"]["scenario"];
-    for case in vector["carrier"]["cases"].as_array().unwrap() {
+    let cases = |section: &str| vector[section]["cases"].as_array().unwrap().iter();
+    for case in cases("carrier").chain(cases("alone")) {
         let name = case["name"].as_str().unwrap();
         let rig = Rig::new(scenario, case);
         let actions = strings(&case["actions"]);
