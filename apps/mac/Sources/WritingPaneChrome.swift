@@ -20,6 +20,9 @@ import SwiftUI
     return client.editorFiles[fileId]
   }
 
+  /// Which lines of the document the pane has, when it does not have all of them.
+  var part: String? { WritingDisplayText.part(file?.viewport) }
+
   var loadKey: String { writing?.loadIdentity ?? "missing" }
 
   var documentFileName: String {
@@ -133,6 +136,10 @@ struct WritingPaneChrome<Ready, Header: View, Surface: View>: View {
   let chrome: WritingChromeModel
   /// Whether the planned page is clipped to the card's corners as well as the scroll view.
   var clipsPage = false
+  /// The line that says which part of the document is shown, under the page.
+  var part: String?
+  /// What the placeholder says when no plan will come.
+  var pastLimits: String?
   let resolve: (CGSize) -> WritingResolvedPane<Ready>?
   /// The header; `nil` while the placeholder is showing.
   @ViewBuilder let header: (Ready?) -> Header
@@ -140,28 +147,46 @@ struct WritingPaneChrome<Ready, Header: View, Surface: View>: View {
 
   var body: some View {
     GeometryReader { proxy in
-      if let resolved = resolve(proxy.size) {
-        ScrollView(
-          Axis.Set(overflow: resolved.plan.overflowAxes),
-          showsIndicators: !resolved.plan.overflowAxes.isEmpty
-        ) {
-          page(resolved.plan, ready: resolved.ready)
-            .forceEnclosingOverlayScrollers()
+      let size = CGSize(
+        width: proxy.size.width, height: max(0, proxy.size.height - (part == nil ? 0 : partHeight)))
+      if let resolved = resolve(size) {
+        VStack(spacing: 0) {
+          ScrollView(
+            Axis.Set(overflow: resolved.plan.overflowAxes),
+            showsIndicators: !resolved.plan.overflowAxes.isEmpty
+          ) {
+            page(resolved.plan, ready: resolved.ready)
+              .forceEnclosingOverlayScrollers()
+          }
+          .scrollBounceBehavior(.basedOnSize)
+          .scrollDisabled(resolved.plan.overflowAxes.isEmpty)
+          .frame(width: size.width, height: size.height)
+          if let part { note(part).frame(width: size.width, height: partHeight) }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollDisabled(resolved.plan.overflowAxes.isEmpty)
-        .frame(width: proxy.size.width, height: proxy.size.height)
+        .background(MacTheme.face)
         .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.card))
         .paneShell()
       } else {
         VStack(spacing: PaneLayoutContentMetrics.paneStackSpacing) {
           header(nil)
-          ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+          Group {
+            if let pastLimits { note(pastLimits) } else { ProgressView() }
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(PaneLayoutContentMetrics.paneCardInset)
         .paneShell()
       }
     }
+  }
+
+  private var partHeight: CGFloat { WritingChromeMetrics.standard.headerHeight }
+
+  private func note(_ words: String) -> some View {
+    Text(words)
+      .font(MacTheme.chrome(WritingChromeMetrics.standard.headerFontPointSize))
+      .foregroundStyle(MacTheme.secondary)
+      .multilineTextAlignment(.center)
   }
 
   private func page(_ plan: WritingLayoutPlan, ready: Ready) -> some View {

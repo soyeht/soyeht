@@ -78,6 +78,15 @@ extension NSTextView {
     applyWritingPalette()
   }
 
+  /// Scrolls to where a jump put the caret, after the update that drew its page: the view tells
+  /// its delegate then, which may change what SwiftUI is drawing now.
+  @MainActor func showLanding(_ range: NSRange) {
+    Task { [weak self] in
+      guard let self, NSMaxRange(range) <= (string as NSString).length else { return }
+      placeCaret(at: range.location)
+    }
+  }
+
   /// Lays the text out as one column that follows the width of the view.
   @MainActor func configureWritingColumn(inset: NSSize) {
     textContainerInset = inset
@@ -89,6 +98,15 @@ extension NSTextView {
     autoresizingMask = [.width]
     textContainer?.widthTracksTextView = true
     textContainer?.lineFragmentPadding = 0
+  }
+}
+
+extension EngineClient {
+  /// Does a command of the text view that goes to an end of the document the page does not reach.
+  func does(_ selector: Selector, in file: EditorFileView) -> Bool {
+    WritingEndCommand(selector: NSStringFromSelector(selector)).map {
+      does($0, in: file.file.fileId)
+    } ?? false
   }
 }
 

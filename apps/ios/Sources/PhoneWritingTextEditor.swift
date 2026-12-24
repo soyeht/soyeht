@@ -37,8 +37,12 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
     }
 
     func makeTextView() -> UITextView {
-      let textView = UITextView()
+      let textView = PhoneWritingTextView()
       textView.delegate = self
+      textView.onEndCommand = { [weak self] in
+        guard let self else { return false }
+        return parent.client.does($0, in: parent.view.file.fileId)
+      }
       textView.isEditable = true
       textView.isSelectable = true
       textView.isScrollEnabled = true
@@ -59,7 +63,9 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
         textView.isEditable = parent.view.takesEdits
       }
       let theme = SoyehtThemeStore.shared.activeTheme
-      let taken = text.take(parent.view, selection: textView.selectedRange)
+      let taken = text.take(
+        parent.view, selection: textView.selectedRange,
+        target: parent.client.editorNavigationTarget)
       let needsStyle = renderedFont != parent.document.font || renderedTheme != theme
       guard taken != nil || needsStyle else { return }
       let selection = taken ?? textView.selectedRange
@@ -69,6 +75,7 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       textView.accessibilityLabel = "\(parent.accessibilityName), text document"
       renderedFont = parent.document.font
       renderedTheme = theme
+      if text.landing() { textView.showLanding() }
     }
 
     func textView(
@@ -161,6 +168,45 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
         .foregroundColor: UIColor(PhonePalette.ink),
         .paragraphStyle: paragraph,
       ]
+    }
+  }
+}
+
+/// The text view of a writing document. UIKit goes to the ends of the text it has with a
+/// keyboard's Command and arrow keys; here they are the ends of the document.
+@MainActor final class PhoneWritingTextView: UITextView {
+  /// Does the command when the page does not reach that end, and says whether it did.
+  var onEndCommand: ((WritingEndCommand) -> Bool)?
+
+  override var keyCommands: [UIKeyCommand]? {
+    let commands = [UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow].flatMap { input in
+      [UIKeyModifierFlags.command, [.command, .shift]].map { flags in
+        let command = UIKeyCommand(
+          input: input, modifierFlags: flags, action: #selector(goToEnd(_:)))
+        command.wantsPriorityOverSystemBehavior = true
+        return command
+      }
+    }
+    return (super.keyCommands ?? []) + commands
+  }
+
+  @objc private func goToEnd(_ key: UIKeyCommand) {
+    let command = WritingEndCommand(
+      key.input == UIKeyCommand.inputUpArrow ? .start : .end,
+      extendsSelection: key.modifierFlags.contains(.shift))
+    guard onEndCommand?(command) != true, let selected = selectedTextRange else { return }
+    let end = command.end == .start ? beginningOfDocument : endOfDocument
+    let kept =
+      !command.extendsSelection ? end : command.end == .start ? selected.end : selected.start
+    selectedTextRange = textRange(from: kept, to: end)
+    scrollRangeToVisible(selectedRange)
+  }
+
+  /// Scrolls to where a jump put the caret, once its page is laid out.
+  func showLanding() {
+    Task { [weak self] in
+      guard let self else { return }
+      scrollRangeToVisible(selectedRange)
     }
   }
 }

@@ -48,13 +48,16 @@ struct ScreenplayViewport: WritingScrollViewport {
       guard let viewport = parent.view.viewport else { return }
       textView.follow(parent.view)
       applyPageGeometry(scrollView)
-      let taken = text.take(parent.view, selection: textView.selectedRange())
+      let taken = text.take(
+        parent.view, selection: textView.selectedRange(),
+        target: parent.client.editorNavigationTarget)
       if taken != nil || renderedTheme != SoyehtThemeStore.shared.activeTheme {
         renderedTheme = SoyehtThemeStore.shared.activeTheme
         render(selection: taken ?? textView.selectedRange())
       } else if parent.activeLine != currentLine() || focusApplied != parent.document.focusMode {
         restyle(selection: text.clamped(textView.selectedRange()))
       }
+      if let taken, text.landing() { textView.showLanding(taken) }
       if let request = parent.editRequest, request.id != appliedRequest {
         appliedRequest = request.id
         // Consume before applying so a remounted viewport can never replay this request.
@@ -137,7 +140,7 @@ struct ScreenplayViewport: WritingScrollViewport {
         advance(tab: false)
         return true
       }
-      return false
+      return parent.client.does(commandSelector, in: parent.view)
     }
 
     private var focusApplied: Bool {

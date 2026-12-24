@@ -42,7 +42,9 @@ struct WritingTextViewport: WritingScrollViewport {
     func update(_ scrollView: NSScrollView) {
       guard parent.view.viewport != nil else { return }
       textView.follow(parent.view)
-      let taken = text.take(parent.view, selection: textView.selectedRange())
+      let taken = text.take(
+        parent.view, selection: textView.selectedRange(),
+        target: parent.client.editorNavigationTarget)
       if taken != nil || renderedFont != parent.document.font
         || renderedTheme != SoyehtThemeStore.shared.activeTheme
       {
@@ -52,6 +54,7 @@ struct WritingTextViewport: WritingScrollViewport {
       } else if parent.activeLine != currentLine() || parent.document.focusMode != focusApplied {
         render(selection: text.clamped(textView.selectedRange()))
       }
+      if let taken, text.landing() { textView.showLanding(taken) }
       publishSelectionGeometry(deferred: true)
     }
 
@@ -86,6 +89,10 @@ struct WritingTextViewport: WritingScrollViewport {
       parent.selectionGeometry = nil
       render(selection: NSRange(location: change.cursor, length: 0))
       return false
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+      parent.client.does(selector, in: parent.view)
     }
 
     private var focusApplied: Bool {

@@ -4,6 +4,9 @@ import SoyehtProtocol
 public struct WritingDocumentView: Sendable {
   public var document: WritingDocument
   public var structure: WritingStructureResult?
+  /// The document has more elements, scenes or slides than the engine reads, so no structure
+  /// comes and a pane that is drawn from it says so.
+  public internal(set) var isPastLimits = false
 
   public init(document: WritingDocument, structure: WritingStructureResult? = nil) {
     self.document = document
@@ -64,10 +67,12 @@ extension EngineClient {
     guard let view = writingDocuments.values.first(where: { $0.document.file.paneId == paneId })
     else { throw ClientFailure.invalidSnapshot }
     await settleEditorWrites(view.document.file.fileId)
-    _ = try await readEditorFile(
-      fileId: view.document.file.fileId,
-      fromLine: 0, lineCount: UInt32(ProtocolLimits.editorViewportLines))
-    _ = try await loadWritingStructure(fileId: view.document.file.fileId)
+    let fileId = view.document.file.fileId
+    // The page the pane has, where the person left it.
+    let start = editorFiles[fileId]?.viewport?.fromLine ?? 0
+    acceptEditorRead(
+      try await fullEditorPage(fileId, from: start), requested: EditorViewportPaging.pageLines)
+    _ = try await loadWritingStructure(fileId: fileId)
   }
 
   public func listWritingSection(
@@ -121,12 +126,20 @@ extension EngineClient {
 
   @discardableResult
   public func loadWritingStructure(fileId: String) async throws -> WritingStructureResult {
-    let result: WritingStructureResult = try await withWritingRevision(fileId) { revision in
-      let value = try await self.request(
-        .writingStructure, .encoded(WritingStructureParams(fileId: fileId, revision: revision))
-      ).decoded(WritingStructureResult.self)
-      guard value.document.file.revision == revision else { throw ClientFailure.invalidFrame }
-      return value
+    let result: WritingStructureResult
+    do {
+      result = try await withWritingRevision(fileId) { revision in
+        let value = try await self.request(
+          .writingStructure, .encoded(WritingStructureParams(fileId: fileId, revision: revision))
+        ).decoded(WritingStructureResult.self)
+        guard value.document.file.revision == revision else { throw ClientFailure.invalidFrame }
+        return value
+      }
+    } catch {
+      if case ClientFailure.remote(ErrorKind.writing_limit_exceeded.rawValue, _, _) = error {
+        writingDocuments[fileId]?.isPastLimits = true
+      }
+      throw error
     }
     writingDocuments[fileId] = WritingDocumentView(document: result.document, structure: result)
     return result
@@ -150,7 +163,8 @@ extension EngineClient {
     }
     acceptWritingFile(result.file)
     _ = try await readEditorFile(
-      fileId: result.file.fileId, revision: result.file.revision, fromLine: 0,
+      fileId: result.file.fileId, revision: result.file.revision,
+      fromLine: editorFiles[result.file.fileId]?.viewport?.fromLine ?? 0,
       lineCount: UInt32(ProtocolLimits.editorViewportLines))
     return result
   }
@@ -298,7 +312,8 @@ extension EngineClient {
     writingDocuments[fileId] = WritingDocumentView(document: result.document)
     upsertEditor(result.document.file)
     _ = try await readEditorFile(
-      fileId: fileId, revision: result.document.file.revision, fromLine: 0,
+      fileId: fileId, revision: result.document.file.revision,
+      fromLine: editorFiles[fileId]?.viewport?.fromLine ?? 0,
       lineCount: UInt32(ProtocolLimits.editorViewportLines))
     _ = try await loadWritingStructure(fileId: fileId)
     return result

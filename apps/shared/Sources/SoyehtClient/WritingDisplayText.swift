@@ -53,6 +53,44 @@ public enum WritingDisplayText {
     "The document is created inside the \(section.folderLabel) folder."
   }
 
+  /// Which lines of the document a pane has, when it does not have all of them.
+  public static func part(_ page: FileReadResult?) -> String? {
+    guard let page, page.isPart else { return nil }
+    return "Lines \(lines(of: page))"
+  }
+
+  /// What the person is told when an edit names the whole text and the pane has a part of it.
+  static func editOfPart(_ page: FileReadResult) -> String {
+    "Nothing was changed: only lines \(lines(of: page)) are loaded, not the whole text."
+  }
+
+  static func selectionPastPart(_ page: FileReadResult) -> String {
+    "The selection stays as it was: only lines \(lines(of: page)) are loaded."
+  }
+
+  private static func lines(of page: FileReadResult) -> String {
+    let (first, last) = (Int(page.fromLine) + 1, Int(page.toLine))
+    return "\(number(first)) to \(number(last)) of \(number(Int(page.file.lineCount)))"
+  }
+
+  /// What a pane says in place of a document whose structure is past what the engine reads.
+  public static func pastLimits(_ kind: WritingKind) -> String {
+    switch kind {
+    case .screenplay:
+      let (elements, scenes) = (ProtocolLimits.writingElements, ProtocolLimits.writingScenes)
+      return "This screenplay is too long to show. "
+        + "It can have \(number(elements)) elements and \(number(scenes)) scenes."
+    case .presentation:
+      return "This presentation is too long to show. "
+        + "It can have \(number(ProtocolLimits.writingSlides)) slides."
+    case .text: return "This document is too long to show."
+    }
+  }
+
+  private static func number(_ value: Int) -> String {
+    value.formatted(.number.locale(Locale(identifier: "en_US")))
+  }
+
   public static func fontName(_ font: WritingFont) -> String {
     switch font {
     case .reading_serif: DesignTokens.Fonts.reading

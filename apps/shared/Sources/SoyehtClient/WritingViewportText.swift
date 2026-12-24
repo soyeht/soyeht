@@ -17,6 +17,10 @@ public struct WritingViewportText: Sendable {
   private var fileId: String?
   /// How many times edits of the file had been given up when that page was taken.
   private(set) var discards = 0
+  /// The last jump (`EngineClient.editorNavigationTarget`) that landed, or that was made before
+  /// this text existed.
+  private var landed: String?
+  private var hasLanding = false
 
   public init(source: String = "", firstLine: UInt32 = 0) {
     self.source = source
@@ -26,15 +30,30 @@ public struct WritingViewportText: Sendable {
   /// Shows the page of `view` in place of the text, and returns `selection` where its lines now
   /// are. Nil when the text stays: it is that page already, or the page was read before the last
   /// key and does not have it. A new font or theme is no reason to take the page again.
-  public mutating func take(_ view: EditorFileView, selection: NSRange) -> NSRange? {
+  /// The caret lands at `target` when the page holds it (`landing`).
+  public mutating func take(
+    _ view: EditorFileView, selection: NSRange, target: EditorNavigationTarget? = nil
+  ) -> NSRange? {
     guard let page = view.viewport else { return nil }
     if fileId != view.file.fileId { (fileId, edits) = (view.file.fileId, EditorPageEdits()) }
     let identity = "\(view.pageIdentity):\(page.fromLine):\(page.toLine)"
     guard identity != shown, edits.drawing(of: view.pageRead, isOnScreen: false) == .draws else {
       return nil
     }
+    if shown == nil { landed = target?.id }
     (shown, discards) = (identity, view.textDiscards)
-    return show(page, selection: selection)
+    let carried = show(page, selection: selection)
+    guard let target, target.id != landed, target.fileId == fileId,
+      let place = EditorViewportPaging.landing(target, in: page)
+    else { return carried }
+    (landed, hasLanding, away) = (target.id, true, nil)
+    return place
+  }
+
+  /// Whether the page last taken put the caret somewhere to be scrolled to. Asked once.
+  public mutating func landing() -> Bool {
+    defer { hasLanding = false }
+    return hasLanding
   }
 
   /// The text was edited over `page`, the one the client holds (`EditorFileView.pageRead`).

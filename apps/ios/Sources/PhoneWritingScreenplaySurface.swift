@@ -36,7 +36,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
   @MainActor final class Coordinator: NSObject, UIScrollViewDelegate, UITextViewDelegate {
     var parent: PhoneWritingScreenplaySurface
     private let pageView = UIView()
-    private let textView = UITextView()
+    private let textView = PhoneWritingTextView()
     private let elementButton = UIButton(type: .system)
     private weak var outerScrollView: UIScrollView?
     private var text = WritingViewportText()
@@ -67,6 +67,10 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       pageView.layer.borderWidth = 1 / UIScreen.main.scale
 
       textView.delegate = self
+      textView.onEndCommand = { [weak self] in
+        guard let self else { return false }
+        return parent.client.does($0, in: parent.file.file.fileId)
+      }
       textView.backgroundColor = UIColor(PhonePalette.face)
       textView.isEditable = true
       textView.isSelectable = true
@@ -134,7 +138,9 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       updateAccessibilityValue(scale: desired)
 
       guard parent.file.viewport != nil else { return }
-      let taken = text.take(parent.file, selection: textView.selectedRange)
+      let taken = text.take(
+        parent.file, selection: textView.selectedRange,
+        target: parent.client.editorNavigationTarget)
       let style = [
         parent.writing.document.sidecarRevision,
         String(describing: SoyehtThemeStore.shared.activeTheme),
@@ -143,6 +149,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
         renderedStyle = style
         render(selection: taken ?? textView.selectedRange)
       }
+      if text.landing() { textView.showLanding() }
       updateElementMenu()
     }
 

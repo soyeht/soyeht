@@ -156,6 +156,18 @@ watches the disk, keeps history); the app renders and edits.
       the reason, then and again at each key that is not taken. A read that got no answer is made
       again by itself, and a key, the choice of the pane or the next connection asks again too.
       The pause and its message end when the text is read.
+14b. The pane of a writing document holds one page of at most `editorViewportLines` lines, and
+    says which lines those are when the document has more. "The end", "the start" and "all" mean
+    the document, not the page:
+    - Going to the end or the start (`Cmd+Down`, `Cmd+Up`) reads the page of that end when the
+      pane does not have it, and puts the caret there. When it cannot be read the caret stays and
+      the person is told.
+    - An edit of all the text of the page, as after Select All, changes nothing while the document
+      has more, and a selection does not extend to an end the page does not have. The person is
+      told which lines are loaded.
+    - A pane that is loaded again (chosen again, a new connection) stays on its page.
+    - A screenplay past `writingElements` or `writingScenes`, for which the engine gives no
+      structure, says so with those limits in place of the page.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently.

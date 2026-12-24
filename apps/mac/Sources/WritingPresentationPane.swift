@@ -28,7 +28,7 @@ struct WritingPresentationPane: View {
 
   var body: some View {
     WritingPaneChrome(
-      chrome: chrome, clipsPage: true,
+      chrome: chrome, clipsPage: true, part: context.part,
       resolve: { size -> WritingResolvedPane<PresentationReady>? in
         guard let document = context.writing?.document, let file = context.file,
           file.viewport != nil,
@@ -301,15 +301,22 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     func update() {
       guard let viewport = parent.view.viewport else { return }
       textView.follow(parent.view)
-      let taken = text.take(parent.view, selection: textView.selectedRange())
+      let taken = text.take(
+        parent.view, selection: textView.selectedRange(),
+        target: parent.client.editorNavigationTarget)
       if taken != nil || renderedTheme != SoyehtThemeStore.shared.activeTheme {
         renderedTheme = SoyehtThemeStore.shared.activeTheme
         render(selection: taken ?? textView.selectedRange())
       }
+      if let taken, text.landing() { textView.showLanding(taken) }
       if let line = parent.targetLine, line >= viewport.fromLine, line < viewport.toLine {
         scroll(to: line)
         parent.targetLine = nil
       }
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+      parent.client.does(selector, in: parent.view)
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {

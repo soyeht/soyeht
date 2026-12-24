@@ -51,7 +51,9 @@ struct WritingScreenplayPane: View {
         .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.card))
       } else {
         WritingPaneChrome(
-          chrome: chrome, clipsPage: true,
+          chrome: chrome, clipsPage: true, part: context.part,
+          pastLimits: context.writing?.isPastLimits == true
+            ? WritingDisplayText.pastLimits(.screenplay) : nil,
           resolve: { size -> WritingResolvedPane<ScreenplayReady>? in
             guard let writing = context.writing, let file = context.file, file.viewport != nil,
               let structure = writing.structure, let plan = layoutPlan(size: size),
