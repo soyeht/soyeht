@@ -130,7 +130,8 @@ private func path(of file: JsonValue) throws -> String {
   for example in ContractVector.cases(vector, "sentences") {
     let files = try need(example["files"].array, "files")
     for file in files { try ContractVector.expectKeys(file, ["file", "path"], "a file") }
-    let names = EngineClient.unsentEditNames(try files.map { try path(of: $0) })
+    let paths = try files.map { try path(of: $0) }
+    let names = EngineClient.unsentEditNames(paths)
     let said = names.isEmpty ? nil : EngineClient.unsentEditsSentence(names)
     #expect(said == example["sentence"].string, "\(example["name"].string ?? "")")
   }

@@ -96,7 +96,7 @@ extension EngineClient {
 
   /// What each file of `paths` is called among them, sorted: its name, behind its folder when
   /// another of them has that name.
-  static func unsentEditNames(_ paths: [String]) -> [String] {
+  nonisolated static func unsentEditNames(_ paths: [String]) -> [String] {
     let names = paths.map(WorkspaceFolderPolicy.name(of:))
     let counts = Dictionary(names.map { ($0, 1) }, uniquingKeysWith: +)
     return zip(paths, names).map { path, name in
@@ -116,7 +116,7 @@ extension EngineClient {
   }
 
   /// Names the first few files and counts the others.
-  static func unsentEditsSentence(_ names: [String]) -> String {
+  nonisolated static func unsentEditsSentence(_ names: [String]) -> String {
     var files = names.prefix(ClientPolicy.capsQuitFilesNamed).joined(separator: ", ")
     let others = names.count - ClientPolicy.capsQuitFilesNamed
     if others > 0 {
