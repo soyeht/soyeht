@@ -89,3 +89,7 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
 
 A new overlay is a case of `WindowOverlay` drawn with `windowOverlay(_:in:)`. A flag of its own would
 leave the keyboard with the panes.
+
+Two things take the keyboard later than the command that asks for them, and are outside this rule: the
+editor's find bar, which is part of its pane, when its field is drawn, and a sheet, when AppKit attaches it.
+A key typed before that still goes to the pane.

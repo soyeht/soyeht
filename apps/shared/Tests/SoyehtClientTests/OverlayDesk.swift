@@ -1,0 +1,269 @@
+#if os(macOS)
+  import AppKit
+  import SwiftTerm
+  import SwiftUI
+  import Testing
+
+  @testable import SoyehtClient
+
+  /// SwiftUI lends one text editor to the fields of every window of the process, so a test in
+  /// another window takes it from a field in this one; the application has one window. A test that
+  /// needs it across a wait holds it, and one that types into a field waits until nobody does.
+  @MainActor enum LentFieldEditor {
+    static var held = false
+
+    static func free() async throws {
+      while held { try await Task.sleep(for: .milliseconds(10)) }
+    }
+  }
+
+  /// Two panes that take keys in different ways, as SwiftUI and AppKit draw them, a button of a
+  /// pane with a key of its own, and an overlay with a text field.
+  @MainActor final class Desk {
+    let window: NSWindow
+    let menu = PaneMenuAvailability()
+    let view = UUID()
+    let model = Model()
+
+    /// The menu's command, which reaches the window as the application's does.
+    static let showPalette = Notification.Name("desk-shows-the-palette")
+
+    @Observable final class Model {
+      var composer = "draft"
+      var query = ""
+      var submitted = ""
+      var arrows = 0
+      var paneButton = 0
+      var overlayButton = 0
+      var returns = 0
+      var prompt = ""
+      /// The form left the window by itself, as when its draft goes, and the rule hears of it after.
+      var formLeft = false
+      /// The overlay's field has asked for the keyboard; SwiftUI gives it a moment later.
+      var fieldAsked = false
+      /// The actions of the pane are up, over its card.
+      var actions = false
+      var actionsLeft = false
+      var chosen = ""
+      /// The editor panes drawn, each a text named after its pane.
+      var editors = ["a", "b"]
+    }
+
+    /// The text of an editor pane, and the keys it got.
+    final class EditorText: EditorKeyCommandTextView {
+      var keys = 0
+
+      override func keyDown(with event: NSEvent) {
+        keys += 1
+        super.keyDown(with: event)
+      }
+    }
+
+    struct Editor: NSViewRepresentable {
+      let paneId: String
+
+      func makeNSView(context: Context) -> NSScrollView {
+        let text = EditorText(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+        text.string = "file \(paneId)"
+        text.paneId = paneId
+        let scroll = NSScrollView()
+        scroll.documentView = text
+        return scroll
+      }
+
+      func updateNSView(_ view: NSScrollView, context: Context) {}
+    }
+
+    struct Panes: View {
+      @Bindable var model: Model
+      let menu: PaneMenuAvailability
+      let client: EngineClient
+
+      var body: some View {
+        ScrollView {
+          VStack {
+            if menu.newPaneForm, !model.formLeft {
+              TextField("Prompt", text: $model.prompt).newPaneOverlay(in: menu)
+            }
+            MacTerminal(client: client, paneId: "pane-a").frame(height: 120)
+            ForEach(model.editors, id: \.self) { Editor(paneId: $0).frame(height: 40) }
+            TextField("Composer", text: $model.composer)
+            Button("Send") { model.paneButton += 1 }
+              .keyboardShortcut(.return, modifiers: .command)
+          }
+        }
+        .clipShape(Capsule()).shadow(radius: 4)
+        .overlay {
+          if model.actions {
+            FloatingMenuOverlay(
+              choices: ["One", "Two"].map { name in
+                FloatingMenuChoice(name) { model.chosen = name }
+              }
+            ) { model.actions = false }
+            .onDisappear { model.actionsLeft = true }
+          }
+        }
+      }
+    }
+
+    struct Overlay: View {
+      @Bindable var model: Model
+      let focuses: Bool
+      @FocusState private var focused: Bool
+
+      var body: some View {
+        // As the overlays of the window are drawn: what scrolls and what is clipped nest the views.
+        ScrollView {
+          VStack {
+            TextField("Search", text: $model.query)
+              .focused($focused)
+              .onSubmit { model.submitted = model.query }
+              .onKeyPress(.downArrow) {
+                model.arrows += 1
+                return .handled
+              }
+            Button("Go") { model.overlayButton += 1 }
+              .overlayShortcut(EditorShortcut(key: "\r")) { model.overlayButton += 1 }
+            Button("Off") {}
+              .overlayShortcut(EditorShortcut(key: "k")) { model.overlayButton += 10 }
+              .disabled(true)
+          }
+        }
+        .clipShape(Capsule()).shadow(radius: 4)
+        .overlayReturn { model.returns += 1 }
+        .task {
+          guard focuses else { return }
+          focused = true
+          model.fieldAsked = true
+        }
+      }
+    }
+
+    /// The overlays are drawn from a body, as the window's are, so that a change of `menu` is seen.
+    struct Room: View {
+      let model: Model
+      let menu: PaneMenuAvailability
+      let client: EngineClient
+
+      var body: some View {
+        Panes(model: model, menu: menu, client: client)
+          .frame(width: 800, height: 400)
+          .windowOverlay(.needsYou, in: menu) { Overlay(model: model, focuses: true) }
+          .windowOverlay(.editorPalette, in: menu) { Overlay(model: model, focuses: true) }
+          .windowOverlay(.preferences, in: menu) { Overlay(model: model, focuses: false) }
+          .overlaysTakeTheKeyboard(menu)
+          .onReceive(NotificationCenter.default.publisher(for: Desk.showPalette)) { _ in
+            menu.open(.editorPalette)
+          }
+          .onChange(of: model.formLeft) { _, left in if left { menu.close(.newPane) } }
+      }
+    }
+
+    /// Nothing after the editor is held can throw, so the `close` of the test always gives it back.
+    init() async throws {
+      try await LentFieldEditor.free()
+      LentFieldEditor.held = true
+      _ = NSApplication.shared
+      PaneInteriorRendering.registerFonts()
+      window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 800, height: 400),
+        styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      menu.report(PaneWindowFacts(destination: .agents), by: view)
+      let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
+      window.contentView = NSHostingView(
+        rootView: Room(model: model, menu: menu, client: client).environment(menu))
+      #expect(await until { keyboard?.window != nil && terminal != nil && composer != nil })
+    }
+
+    func close() {
+      window.close()
+      LentFieldEditor.held = false
+    }
+
+    func until(_ condition: () -> Bool) async -> Bool {
+      window.contentView?.layoutSubtreeIfNeeded()
+      return await settles(within: 10000, condition)
+    }
+
+    /// Opens `overlay` and waits until it is in the window.
+    func open(_ overlay: WindowOverlay) async {
+      menu.open(overlay)
+      #expect(await until { isDrawn(overlay) })
+    }
+
+    func isDrawn(_ overlay: WindowOverlay) -> Bool {
+      menu.overlayEdges.object(forKey: OverlayEdge.key(overlay, isTop: true))?.window != nil
+    }
+
+    /// Waits until `overlay` has left the window and what its leaving put off to a later turn of the
+    /// main queue is done.
+    func leaves(_ overlay: WindowOverlay) async -> Bool {
+      guard await until({ !isDrawn(overlay) }) else { return false }
+      await turn()
+      return true
+    }
+
+    /// One turn of the main queue.
+    func turn() async {
+      await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    }
+
+    func find<V: NSView>(_ type: V.Type, where matches: (V) -> Bool = { _ in true }) -> V? {
+      var left = [window.contentView].compactMap(\.self)
+      while let view = left.popLast() {
+        if let found = view as? V, matches(found) { return found }
+        left += view.subviews.reversed()
+      }
+      return nil
+    }
+
+    var keyboard: OverlayKeyboardView? { find(OverlayKeyboardView.self) }
+    var terminal: TerminalView? { find(TerminalView.self) }
+    var composer: NSTextField? { field("Composer") }
+
+    func editor(_ paneId: String) -> EditorText? {
+      find(EditorText.self) { $0.paneId == paneId }
+    }
+
+    func select(_ paneId: String) {
+      var facts = PaneWindowFacts(destination: .agents)
+      facts.selectedPaneId = paneId
+      menu.report(facts, by: view)
+    }
+
+    /// The editor palette over the pane `selected`, with the keyboard in its field.
+    func openPalette(over selected: String) async {
+      select(selected)
+      menu.open(.editorPalette)
+      #expect(await until { field("Search").map(has) == true })
+    }
+
+    /// The composer, with the keyboard.
+    func editComposer() throws -> NSTextField {
+      let composer = try #require(composer)
+      window.makeFirstResponder(composer)
+      return composer
+    }
+
+    func field(_ name: String) -> NSTextField? {
+      find(NSTextField.self) { $0.placeholderString == name }
+    }
+
+    /// Whether `view`, or the editor AppKit lends it, has the keyboard.
+    func has(_ view: NSView) -> Bool {
+      let responder = window.firstResponder
+      return responder === view || (responder as? NSTextView)?.delegate === view
+    }
+
+    /// As the application hands a key on: the monitors first, then the window.
+    func press(
+      _ characters: String, code: UInt16 = 0, _ flags: NSEvent.ModifierFlags = []
+    ) throws {
+      let event = try keyPress(characters, code: code, flags, in: window)
+      guard let left = try #require(keyboard).filter(event) else { return }
+      if flags.contains(.command), window.performKeyEquivalent(with: left) { return }
+      window.sendEvent(left)
+    }
+  }
+#endif
