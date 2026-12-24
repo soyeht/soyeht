@@ -21,10 +21,11 @@ struct ScreenplayViewport: WritingScrollViewport {
   @Binding var smartTypeSuggestions: [String]
   let onEditingActivity: () -> Void
 
-  @MainActor final class Coordinator: NSObject, NSTextViewDelegate, WritingViewportCoordinator {
+  @MainActor final class Coordinator: NSObject, WritingTextCoordinator, WritingViewportCoordinator {
     var parent: ScreenplayViewport
-    private let textView = ScreenplayTextView()
-    private var text = WritingViewportText()
+    var file: EditorFileView { parent.view }
+    let textView = ScreenplayTextView()
+    var text = WritingViewportText()
     private var renderedTheme: TerminalColorTheme?
     private var applying = false
     private var appliedRequest: UUID?
@@ -45,10 +46,8 @@ struct ScreenplayViewport: WritingScrollViewport {
     }
 
     func update(_ scrollView: NSScrollView) {
-      guard let viewport = parent.view.viewport else { return }
-      textView.follow(parent.view)
+      guard let (viewport, taken) = takePage() else { return }
       applyPageGeometry(scrollView)
-      let taken = text.take(parent.view, selection: textView.selectedRange())
       if taken != nil || renderedTheme != SoyehtThemeStore.shared.activeTheme {
         renderedTheme = SoyehtThemeStore.shared.activeTheme
         render(selection: taken ?? textView.selectedRange())
@@ -354,7 +353,7 @@ struct ScreenplayViewport: WritingScrollViewport {
   }
 }
 
-@MainActor private final class ScreenplayTextView: HostFileTextView {
+@MainActor final class ScreenplayTextView: HostFileTextView {
   var hoverHandler: ((NSPoint) -> Void)?
   private var hoverArea: NSTrackingArea?
 

@@ -13,10 +13,11 @@ struct WritingTextViewport: WritingScrollViewport {
   let onEditingActivity: () -> Void
   let onFormatShortcut: (WritingFormatKind, SoyehtProtocol.TextRange) -> Void
 
-  @MainActor final class Coordinator: NSObject, NSTextViewDelegate, WritingViewportCoordinator {
+  @MainActor final class Coordinator: NSObject, WritingTextCoordinator, WritingViewportCoordinator {
     var parent: WritingTextViewport
-    private let textView = WritingImagePasteTextView()
-    private var text = WritingViewportText()
+    var file: EditorFileView { parent.view }
+    let textView = WritingImagePasteTextView()
+    var text = WritingViewportText()
     private var renderedFont: WritingFont?
     private var renderedTheme: TerminalColorTheme?
     private var rendering = false
@@ -40,9 +41,7 @@ struct WritingTextViewport: WritingScrollViewport {
     }
 
     func update(_ scrollView: NSScrollView) {
-      guard parent.view.viewport != nil else { return }
-      textView.follow(parent.view)
-      let taken = text.take(parent.view, selection: textView.selectedRange())
+      guard let (_, taken) = takePage() else { return }
       if taken != nil || renderedFont != parent.document.font
         || renderedTheme != SoyehtThemeStore.shared.activeTheme
       {

@@ -282,10 +282,11 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     coordinator.parent.viewportRegistry?.detach(scrollView, paneId: coordinator.parent.paneId)
   }
 
-  @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
+  @MainActor final class Coordinator: NSObject, WritingTextCoordinator {
     var parent: WritingPresentationViewport
-    private let textView = WritingImagePasteTextView()
-    private var text = WritingViewportText()
+    var file: EditorFileView { parent.view }
+    let textView = WritingImagePasteTextView()
+    var text = WritingViewportText()
     private var renderedTheme: TerminalColorTheme?
     private var applying = false
 
@@ -299,9 +300,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     }
 
     func update() {
-      guard let viewport = parent.view.viewport else { return }
-      textView.follow(parent.view)
-      let taken = text.take(parent.view, selection: textView.selectedRange())
+      guard let (viewport, taken) = takePage() else { return }
       if taken != nil || renderedTheme != SoyehtThemeStore.shared.activeTheme {
         renderedTheme = SoyehtThemeStore.shared.activeTheme
         render(selection: taken ?? textView.selectedRange())

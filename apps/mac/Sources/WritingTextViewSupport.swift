@@ -1,5 +1,6 @@
 import AppKit
 import SoyehtClient
+import SoyehtProtocol
 import SwiftUI
 
 /// What a writing text viewport's coordinator does for its scroll view.
@@ -89,6 +90,25 @@ extension NSTextView {
     autoresizingMask = [.width]
     textContainer?.widthTracksTextView = true
     textContainer?.lineFragmentPadding = 0
+  }
+}
+
+/// The coordinator of a writing text view. What it does the same way whatever the text looks like
+/// is here.
+@MainActor protocol WritingTextCoordinator: NSObject, NSTextViewDelegate {
+  associatedtype TextView: HostFileTextView
+  var textView: TextView { get }
+  var text: WritingViewportText { get set }
+  var file: EditorFileView { get }
+}
+
+extension WritingTextCoordinator {
+  /// Takes the page the client holds (`WritingViewportText.take`), before it is drawn, with the
+  /// selection to draw it with, or nil when the text on screen stays. Nil without a page.
+  func takePage() -> (page: FileReadResult, selection: NSRange?)? {
+    guard let page = file.viewport else { return nil }
+    textView.follow(file)
+    return (page, text.take(file, selection: textView.selectedRange()))
   }
 }
 
