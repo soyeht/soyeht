@@ -73,6 +73,11 @@ typealias SpeechPlayerFactory =
 
 @SystemAudio final class VoiceProcessingEngine: ConversationEngine {
   private let engine = AVAudioEngine()
+  /// Shared with the main actor, as the player of `SoundFilePlayer` is. AVFoundation declares it
+  /// `Sendable`, so the compiler does not guard it, and it answers under the lock of its engine,
+  /// which a start or a stop holds while it waits for the system. So it is attached, connected,
+  /// started and stopped on `SystemAudio` only, and the main actor reads its clock (`position`)
+  /// only between a start and a stop (`SpeakerPlayback`).
   nonisolated private let node = AVAudioPlayerNode()
   private var attached = false
   private var tapped = false
@@ -186,10 +191,12 @@ typealias SpeechPlayerFactory =
 @SystemAudio private final class EngineSpeechPlayer: SpeechPlayer {
   nonisolated private let engine: VoiceProcessingEngine
   private let buffer: AVAudioPCMBuffer
+  nonisolated let duration: TimeInterval
 
   init(engine: VoiceProcessingEngine, buffer: AVAudioPCMBuffer) {
     self.engine = engine
     self.buffer = buffer
+    duration = Double(buffer.frameLength) / buffer.format.sampleRate
   }
 
   nonisolated var currentTime: TimeInterval { engine.position }

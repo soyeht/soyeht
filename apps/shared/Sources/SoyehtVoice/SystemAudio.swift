@@ -40,8 +40,11 @@ private let audioLogger = Logger(subsystem: "com.soyeht.next", category: "audio"
     let work: @MainActor () async -> Void
   }
 
-  /// Returns when a start has had its time; throws when it is cancelled.
-  fileprivate let deadline: @Sendable () async throws -> Void
+  /// How long the system may take for a start, and for telling the end of a speech after it.
+  package static let startDeadline = Duration.milliseconds(ClientPolicy.voiceStartDeadlineMs)
+
+  /// Returns when the time has passed; throws when it is cancelled.
+  private let wait: @Sendable (Duration) async throws -> Void
   private var waiting: [Call] = []
   private var busy = false
   private var calls = 0
@@ -53,14 +56,23 @@ private let audioLogger = Logger(subsystem: "com.soyeht.next", category: "audio"
   /// The system has nothing of this line, and nothing waits for it.
   package var isIdle: Bool { !busy && waiting.isEmpty }
 
-  /// A test passes a deadline of its own. Time the computer slept is not time the system took.
+  /// A test passes a clock of its own. Time the computer slept is not time the system took.
   package init(
-    deadline: @escaping @Sendable () async throws -> Void = {
-      try await Task.sleep(
-        for: .milliseconds(ClientPolicy.voiceStartDeadlineMs), clock: .suspending)
+    wait: @escaping @Sendable (Duration) async throws -> Void = {
+      try await Task.sleep(for: $0, clock: .suspending)
     }
   ) {
-    self.deadline = deadline
+    self.wait = wait
+  }
+
+  /// Runs `work` when the time has passed, unless the task is cancelled first.
+  package func after(
+    _ time: Duration, _ work: @escaping @MainActor () -> Void
+  ) -> Task<Void, Never> {
+    Task { [wait] in
+      do { try await wait(time) } catch { return }
+      work()
+    }
   }
 
   /// Runs `work` on `SystemAudio` after what waits, and returns at once.
@@ -141,11 +153,12 @@ private let audioLogger = Logger(subsystem: "com.soyeht.next", category: "audio"
       return
     }
     call = line.enqueue { await self.open() }
-    timer = Task { [weak self, wait = line.deadline] in
-      do { try await wait() } catch { return }
-      self?.expire()
-    }
+    timer = line.after(SystemAudioLine.startDeadline) { [weak self] in self?.expire() }
   }
+
+  /// The start was given to the line. One that was refused at once asked the system for nothing,
+  /// so there is nothing to give back.
+  package var wasAsked: Bool { call != nil }
 
   /// One that is dropped without `close` is stopped too, and not here: this runs on the main actor.
   isolated deinit { close() }

@@ -14,7 +14,7 @@ import Foundation
 @MainActor public final class SpeakerPlayback {
   /// How a speech ended.
   public enum End: Sendable {
-    /// It was heard to its end.
+    /// It was heard to its end, or the time it takes is over.
     case played
     /// `finish` cut it short, before or after it began.
     case stopped
@@ -52,9 +52,11 @@ import Foundation
   /// How loud it is now, 0 to 1; 0 while nothing plays.
   public var level: Float { use?.device?.level ?? 0 }
 
-  /// Plays the speech and returns when it ends or `finish` cuts it short. `started` is told when
-  /// the system has started it, and never for a speech that did not start. Throws when the system
-  /// does not start it, or not in time, so a sentence is not "played" in no time.
+  /// Plays the speech and returns when it ends or `finish` cuts it short. A speech whose end the
+  /// system does not tell is over when it has had its duration and the time a start has, so the
+  /// sentences after it are not kept waiting. `started` is told when the system has started it,
+  /// and never for a speech that did not start. Throws when the system does not start it, or not in
+  /// time, so a sentence is not "played" in no time.
   public func play(started: @MainActor () -> Void = {}) async throws -> End {
     if let end { return end }
     let ended: @Sendable (Bool) -> Void = { [weak self] whole in
@@ -79,6 +81,11 @@ import Foundation
     if let end { return end }
     started()
     if let end { return end }
+    let length = Duration.seconds(use.device?.duration ?? 0)
+    let overdue = line.after(length + SystemAudioLine.startDeadline) { [weak self] in
+      self?.finish(.played)
+    }
+    defer { overdue.cancel() }
     return await withCheckedContinuation { waiting = $0 }
   }
 

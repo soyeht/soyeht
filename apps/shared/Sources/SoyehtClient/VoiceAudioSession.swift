@@ -29,6 +29,8 @@ import SoyehtVoice
   private var conversation: Conversation?
   private let input = InputFanOut()
   private var running = false
+  /// The captures that wait for the start that is under way (`settled`).
+  private var waiters: [CheckedContinuation<Void, Never>] = []
   /// Counts the engines asked for, so the change of one that was let go of is not the next one's.
   private var opens = 0
   private var loopStarting = false
@@ -92,6 +94,8 @@ import SoyehtVoice
     if let other = Self.active, other !== self {
       throw VoiceAudioError.busy("Another conversation is using the microphone.")
     }
+    // The system would refuse this start, and the dictation that it takes the microphone from.
+    guard !line.isHeld else { throw VoiceAudioError.noInput }
     let resampler = try AudioResampler(sampleRate: Double(VoiceFrames.sampleRate))
     // From here the microphone is this session's, though the system has yet to open it: a dictation
     // that starts now joins, and one that holds the device on an engine of its own is moved. Both
@@ -113,6 +117,19 @@ import SoyehtVoice
     guard conversation === opening else { throw CancellationError() }
     running = true
     observe(Self.systemNotifications)
+    settle()
+  }
+
+  /// Returns when no start is under way: the microphone is open, or this session has let go of
+  /// everything and handed its captures back.
+  func settled() async {
+    if conversation != nil, !running { await withCheckedContinuation { waiters.append($0) } }
+  }
+
+  private func settle() {
+    let resumed = waiters
+    waiters = []
+    for waiter in resumed { waiter.resume() }
   }
 
   private typealias Conversation = SystemAudioUse<any ConversationEngine>
@@ -170,6 +187,7 @@ import SoyehtVoice
     foreign = [:]
     if Self.active === self { Self.active = nil }
     for capture in handedBack { capture.handBack() }
+    settle()
   }
 
   /// The audio stopped under the loop: tell it why, once.

@@ -11,6 +11,8 @@ import Foundation
   nonisolated var currentTime: TimeInterval { get }
   /// How loud the player is, 0 to 1, read as `currentTime` is.
   nonisolated var level: Float { get }
+  /// Seconds of the whole speech, known when the player is made.
+  nonisolated var duration: TimeInterval { get }
   @discardableResult func prepareToPlay() -> Bool
   /// Starts the speech; false when the system cannot. `ended` is told, from any thread, when the
   /// speech is over, and whether it was whole.
@@ -29,11 +31,13 @@ extension SpeechPlayer {
   /// meter, only between a start and a stop (`SpeakerPlayback`), and the player takes a lock of its
   /// own in each of those calls.
   nonisolated(unsafe) private let player: AVAudioPlayer
+  package nonisolated let duration: TimeInterval
   /// The player holds its delegate weakly.
   private var end: SoundEnd?
 
   package init(wav: Data, metered: Bool = false) throws {
     player = try AVAudioPlayer(data: wav)
+    duration = player.duration
     player.isMeteringEnabled = metered
   }
 

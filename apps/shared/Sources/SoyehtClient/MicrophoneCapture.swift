@@ -106,10 +106,20 @@ import SoyehtVoice
   }
 
   /// Waits for the start to be over: true when the microphone is heard, on an engine of its own or
-  /// through the loop's session.
+  /// through the loop's session. A capture that is moved from one to the other meanwhile waits for
+  /// the one it was moved to.
   public func opened() async -> Bool {
-    await own?.settled()
-    return joined != nil || own?.device != nil
+    while true {
+      if let session = joined?.session {
+        await session.settled()
+        if joined?.session === session { return true }
+      } else if let opening = own {
+        await opening.settled()
+        if own === opening { return opening.device != nil }
+      } else {
+        return false
+      }
+    }
   }
 
   public func stop() {
@@ -123,8 +133,9 @@ import SoyehtVoice
       return
     }
     #if os(iOS)
-      // The loop's session is its own: a dictation ending must not deactivate it.
-      let givesBack = own != nil && VoiceAudioSession.active == nil
+      // The loop's session is its own: a dictation ending must not deactivate it. A start that was
+      // refused took nothing.
+      let givesBack = own?.wasAsked == true && VoiceAudioSession.active == nil
     #endif
     closeOwnEngine()
     #if os(iOS)

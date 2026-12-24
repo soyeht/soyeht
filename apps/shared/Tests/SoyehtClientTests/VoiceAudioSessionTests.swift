@@ -93,7 +93,7 @@ private let sentence = SynthesizedSpeech(samples: [0, 0, 0, 0], sampleRate: 8_00
   ) {
     let deadline = deadline
     let players = Supply(first, second ?? first)
-    line = SystemAudioLine { try await deadline.wait() }
+    line = SystemAudioLine { try await deadline.wait($0) }
     self.players = players
     self.engines = engines
     session = VoiceAudioSession(
@@ -295,6 +295,25 @@ func aHeldStartLeavesTheMainActorFreeIsGivenUpAndPlaysNothingWhenItComesBack(_ c
   #expect(speaking.started == 0 && held.stops == 1)
 }
 
+@MainActor @Test func aStartThatIsRefusedAsksTheSystemForNothing() async throws {
+  let gate = AudioGate()
+  let bench = Bench()
+  func use(_ player: FakeSpeechPlayer) -> SystemAudioUse<FakeSpeechPlayer> {
+    SystemAudioUse(
+      on: bench.line, orThrow: VoiceAudioError.noOutput, make: { player },
+      start: { player, _ in _ = player.play { _ in } }, stop: { $0.stop() })
+  }
+  let first = use(FakeSpeechPlayer(starting: gate))
+  #expect(first.wasAsked)
+  try await bench.isHeld(at: gate)
+  bench.deadline.pass()
+  await first.settled()
+  // What an iPhone's dictation reads before it gives the audio session back.
+  #expect(first.wasAsked && !use(FakeSpeechPlayer()).wasAsked)
+  gate.letGo()
+  try await bench.idle()
+}
+
 // MARK: - The loop and the face
 
 private let threeSentences = "Good morning, how are you? The tests are done. All of them passed."
@@ -358,6 +377,59 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
   #expect(loop.failure == nil)
 }
 
+@MainActor @Test func aSentenceWhoseEndIsNeverToldDoesNotKeepTheNextOneWaiting() async throws {
+  let (silent, next) = (FakeSpeechPlayer(), FakeSpeechPlayer())
+  let bench = Bench(silent, then: next)
+  let loop = try readingLoop(bench)
+  loop.replyUpdated("Good morning, how are you? The tests are done.", final: true, id: "m1")
+  // The clock of its start, then that of its end.
+  try await waitUntil { silent.isPlaying && bench.deadline.armed == 2 }
+  #expect(
+    bench.deadline.asked == [
+      SystemAudioLine.startDeadline, .seconds(silent.duration) + SystemAudioLine.startDeadline,
+    ])
+  bench.deadline.pass()
+  try await waitUntil { next.isPlaying }
+  #expect(silent.stops == 1 && loop.failure == nil)
+  loop.stop()
+}
+
+@MainActor @Test func aSentenceTheSystemStartsWhileThePersonTalksGivesWayAndIsHeardLater()
+  async throws
+{
+  let (audio, activity, recognizer) = (FakeAudio(), ScriptedActivity(), LoopFakeRecognizer())
+  let loop = VoiceLoopController(
+    audio: audio, recognizer: { recognizer }, synthesizer: FakeVoice(), activity: activity,
+    options: .onFakeAudio)
+  func hear(_ frames: Int, level: Double) async {
+    activity.level = level
+    await loop.feed([Float](repeating: 0, count: frames * VoiceFrames.size))
+  }
+  try await loop.start()
+  audio.holdsStart = true
+  loop.replyUpdated("Good morning, how are you?", final: true, id: "m1")
+  try await waitUntil { audio.heldStart != nil }
+  await hear(8, level: 0.9)
+  #expect(loop.phase == .hearing && audio.stoppedPlayback == 0)
+
+  // The system starts it now, over the person: it is cut and never shown as spoken.
+  audio.holdsStart = false
+  audio.heldStart?.resume()
+  try await waitUntil { audio.stoppedPlayback == 1 }
+  #expect(loop.phase == .hearing && loop.state == .listening)
+  #expect(loop.currentSentence == nil && loop.currentSpeech == nil)
+
+  // It was not lost: it is heard when the person has finished.
+  recognizer.onEvent?(.partial("hello"))
+  await hear(11, level: 0.1)
+  try await waitUntil { loop.phase == .finalizing }
+  recognizer.onEvent?(.final("hello"))
+  try await waitUntil { loop.state == .speaking }
+  #expect(audio.played.count == 2 && audio.played.first == audio.played.last)
+  #expect(loop.currentSentence == "Good morning, how are you?")
+  loop.stop()
+}
+
 /// How many times what the loop says of its failures has changed.
 @MainActor private final class FailureLog {
   private let loop: VoiceLoopController
@@ -407,6 +479,15 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
     conversation = FakeAudioEngine(starting: gate)
     bench = Bench(engines: Supply(conversation))
     capture = MicrophoneCapture(line: bench.line) { own }
+  }
+}
+
+/// What a capture says of its microphone, once it does.
+@MainActor private final class Answer {
+  private(set) var isOpen: Bool?
+
+  init(_ capture: MicrophoneCapture) {
+    Task { isOpen = await capture.opened() }
   }
 }
 
@@ -488,10 +569,13 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
     try await waitUntil { gate.entered == 1 }
     let heard = Tally()
     capture.start { _ in heard.add() }
-    #expect(await capture.opened())
-    #expect(bench.session.foreignCaptureActive)
+    let answer = Answer(capture)
+    await mainActorRuns()
+    // It has joined, and nobody listens yet.
+    #expect(bench.session.foreignCaptureActive && answer.isOpen == nil)
     gate.letGo()
     try await opening.outcome()
+    try await waitUntil { answer.isOpen == true }
     try conversation.deliver()
     #expect(heard.count == 1 && own.starts == 0)
 
@@ -505,6 +589,57 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
     capture.stop()
     try await bench.idle()
     #expect(own.stops == 1 && conversation.stops == 1)
+  }
+
+  @Test func aDictationThatWasOpeningWhenTheConversationBeganWaitsForItsMicrophone() async throws {
+    let (ownGate, gate) = (AudioGate(), AudioGate())
+    let bench = Bench(engines: Supply(FakeAudioEngine(starting: gate)))
+    let own = FakeAudioEngine(starting: ownGate)
+    let capture = MicrophoneCapture(line: bench.line) { own }
+    capture.start { _ in }
+    let answer = Answer(capture)
+    try await waitUntil { ownGate.entered == 1 }
+    let opening = Opening(bench.session)
+    try await waitUntil { bench.session.foreignCaptureActive }
+    // The engine it had asked for is stopped, and the conversation's is the next one to start.
+    ownGate.letGo()
+    try await waitUntil { gate.entered == 1 }
+    await mainActorRuns()
+    #expect(own.stops == 1 && answer.isOpen == nil)
+    gate.letGo()
+    try await opening.outcome()
+    try await waitUntil { answer.isOpen == true }
+    capture.stop()
+    bench.session.stop()
+    try await bench.idle()
+  }
+
+  @Test func aConversationRefusedDuringAHoldLeavesTheDictationItsMicrophone() async throws {
+    let gate = AudioGate()
+    let bench = Bench(FakeSpeechPlayer(starting: gate))
+    let own = FakeAudioEngine()
+    let capture = MicrophoneCapture(line: bench.line) { own }
+    let heard = Tally()
+    capture.start { _ in heard.add() }
+    #expect(await capture.opened())
+    try bench.session.startPlayback()
+    let speaking = Speaking(on: bench.session)
+    try await waitUntil { gate.entered == 1 && bench.deadline.armed == 2 }
+    bench.deadline.pass()
+    await #expect(throws: VoiceAudioError.noOutput) { try await speaking.outcome() }
+
+    await #expect(throws: VoiceAudioError.noInput) {
+      try await Opening(bench.session).outcome()
+    }
+    #expect(VoiceAudioSession.active == nil && bench.engines.taken == 0)
+    #expect(await capture.opened())
+    try own.deliver()
+    #expect(heard.count == 1)
+    gate.letGo()
+    try await bench.idle()
+    #expect(own.stops == 0)
+    capture.stop()
+    try await bench.idle()
   }
 
   @Test func aDictationMovedToAConversationTheSystemHoldsEndsWithTheReason() async throws {

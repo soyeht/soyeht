@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Testing
 import os
 
 @testable import SoyehtClient
@@ -21,8 +22,8 @@ final class Tally: Sendable {
 }
 
 /// A call of the system's audio that does not return until the test lets go, as CoreAudio does
-/// when it holds a start. The wait has an end, so a run in which the main actor is what is held
-/// fails instead of hanging.
+/// when it holds a start. There is one thread for them, so one gate holds at a time. The wait has an
+/// end, which is a failure, so a run in which the main actor is what is held does not hang.
 final class AudioGate: Sendable {
   private let calls = Tally()
   private let opening = DispatchSemaphore(value: 0)
@@ -33,34 +34,37 @@ final class AudioGate: Sendable {
   func hold() {
     calls.add()
     let end = TestDeadline.loadScaled(TestDeadline.quiet)
-    _ = opening.wait(timeout: .now() + .seconds(Int(end.components.seconds)))
+    if opening.wait(timeout: .now() + .seconds(Int(end.components.seconds))) == .timedOut {
+      Issue.record("the test never let go of the system's call")
+    }
   }
 
   func letGo() { opening.signal() }
 }
 
-/// The deadline of a line's starts, which passes when the test says so: no test waits for a clock.
+/// The clock of a line, whose time passes when the test says so: no test waits for a real one.
 final class ManualDeadline: Sendable {
   private struct State {
-    var armed = 0
+    var asked: [Duration] = []
     var waiting: [AsyncStream<Void>.Continuation] = []
   }
   private let state = OSAllocatedUnfairLock(initialState: State())
 
-  /// How many starts were ever given a deadline.
-  var armed: Int { state.withLock { $0.armed } }
+  /// Every time that was ever waited for, in order.
+  var asked: [Duration] { state.withLock { $0.asked } }
+  var armed: Int { asked.count }
 
-  func wait() async throws {
+  func wait(_ time: Duration) async throws {
     let (passed, continuation) = AsyncStream<Void>.makeStream()
     state.withLock {
-      $0.armed += 1
+      $0.asked.append(time)
       $0.waiting.append(continuation)
     }
     for await _ in passed { return }
     throw CancellationError()
   }
 
-  /// The time of every start that waits now is over.
+  /// Every time that is waited for now is over.
   func pass() {
     let waiting = state.withLock { state in
       defer { state.waiting = [] }
@@ -82,6 +86,7 @@ final class ManualDeadline: Sendable {
   }
   nonisolated private let state = OSAllocatedUnfairLock(initialState: State())
   nonisolated let startable: Bool
+  nonisolated let duration: TimeInterval = 2
   nonisolated let preparing: AudioGate?
   nonisolated let starting: AudioGate?
 
