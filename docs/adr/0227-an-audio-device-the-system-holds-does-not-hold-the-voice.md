@@ -1,4 +1,4 @@
-# ADR 0224: An audio device the system holds does not hold the voice
+# ADR 0227: An audio device the system holds does not hold the voice
 
 - Status: accepted. Changes how `soyeht-voice-audio` (ADR 0174) runs its streams and what it may depend on; the
   wire and the engine do not change.

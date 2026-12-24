@@ -151,7 +151,7 @@ Each layer depends only on the layers listed above it.
    and no device of its own. `soyeht-voice-audio` implements the microphone and the speaker with
    cpal (the one crate that talks to the system's audio; besides `soyeht-voice` it may depend only on
    `soyeht-protocol`, for the deadline of a device's start from the shared policy, and on
-   `soyeht-platform`, for the log line through `soyeht_platform::log` and its panic guard, ADR 0224);
+   `soyeht-platform`, for the log line through `soyeht_platform::log` and its panic guard, ADR 0227);
    `soyeht-voice-models` implements the
    voice-activity and end-of-turn models, Whisper and Kokoro on the ONNX Runtime, which is
    `soyeht-onnx-runtime`'s (loaded at run time from a file the person installs with the models; its
