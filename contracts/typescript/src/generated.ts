@@ -1946,6 +1946,7 @@ export interface ConfigOptionUpdate {
   "seq": Decimal;
   "localId": Id;
   "options": Array<ConfigOption>;
+  "text"?: string;
 }
 
 export type PaneUpdateEvent = AgentMessageUpdate | AgentThoughtUpdate | ToolCallUpdate | ToolProgressUpdate | PlanUpdate | UsageUpdate | TerminalOutputUpdate | ConfigOptionUpdate | SubagentUpdate;
