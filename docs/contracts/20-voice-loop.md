@@ -298,6 +298,27 @@ machine's own sleeping, or a stop in a debugger, does not count).
 their own, which also keeps the last eight seconds in a ring; the main actor gets the results. The loop stops
 the microphone if its controller is dropped.
 
+**The system can hold a start.** Making, preparing, starting and stopping a player or an audio engine, opening
+the microphone and taking or giving back the audio session of an iPhone are calls the system answers when it can,
+and it has been seen to hold one for minutes. All of them, a dictation's and the watch's too, run on one thread
+of their own (`SystemAudio`), one at a time and in order (`SystemAudioLine`), and never on the main actor:
+
+- A start has `startDeadlineMs`. It is longer than a wireless device takes to wake and shorter than a dictation
+  waits for a first word. It is not `firstBufferMs`, which counts from a start that the system has answered.
+- A start that fails or meets its deadline is given up: a sentence with "There is no speaker to play the voice
+  on.", said once and not for each sentence, and the turn goes on; the loop or a dictation with "There is no
+  microphone to listen with.". A start that comes back later is stopped where it comes back and nothing of it
+  is heard.
+- `stop` and `interrupt` return at once, whatever the system is doing.
+- While the system holds a call past a deadline, every new start is refused at once: no thread, task or call is
+  added. Before that deadline only the starts that somebody still waits for are in the line. When the system lets
+  go, the next start is an ordinary one.
+- The avatar speaks (`state`, `currentSpeech`, `currentSentence`, the mouth) from the moment the system has
+  started the sentence, and never for one that did not start. A dictation shows that it listens once its
+  microphone is open.
+- On the iPhone and the iPad the speaker alone takes the audio session with each sentence and gives it back when
+  the voice stops, so a session the system held is asked for again by the next sentence.
+
 The stage reads, from `VoiceLoopController`: `state`, `phase`, `inputLevel`, `outputLevel` (the loudness of what
 plays, about every `outputTickMs`), and `currentSpeech` with `playbackPosition` (the audio of the sentence being
 heard, with the voice's own word or phoneme timings when it has them). The pane gives it each message of the
@@ -355,7 +376,7 @@ phone draw a stage (`MacAvatarStage`, `PhoneAvatarStage`) and `AvatarPaneControl
   audio leaves the button off and says why under the stage. Replies are spoken whether the words came by voice or by
   keyboard.
 - **Speak replies** (the speaker button), voice off: the replies are read aloud and nothing is heard
-  (`VoiceLoopController.startSpeaking`: the speaker alone, no microphone, no permission, no voice processing; on the Apple clients the speech plays through an `AVAudioPlayer` and never starts the audio engine, which is the microphone's too). It
+  (`VoiceLoopController.startSpeaking`: the speaker alone, no microphone, no permission, no voice processing; on the Apple clients the speech plays through an `AVAudioPlayer` and never starts the audio engine, which is the microphone's too; section 4 says what happens when the system holds it). It
   is a preference of the workspace on this device, not a wire value. A stage that is not shown (the pane's tab is
   behind another, or the screen is not showing it) is muted: nothing is read aloud for it.
 - **Neither**: the avatar only shows what the agent does (thinking while a turn runs).

@@ -123,7 +123,7 @@ public struct DictationSession {
       let access = await recognizer.authorize()
       guard current == self.session, self.state == .authorizing else { return }
       switch access {
-      case .authorized: self.listen(recognizer, dictation.options, session: current)
+      case .authorized: await self.listen(recognizer, dictation.options, session: current)
       case .denied(let reason), .unavailable(let reason): self.state = .failed(reason)
       }
     }
@@ -131,17 +131,20 @@ public struct DictationSession {
 
   private func listen(
     _ recognizer: SpeechRecognizing, _ options: SpeechSessionOptions, session current: Int
-  ) {
+  ) async {
     do {
       try recognizer.start(options) { [weak self] event in
         guard let self, current == self.session else { return }
         self.receive(event)
       }
-      state = .recording("")
-      arm(Self.noSpeechTimeout) { $0.finish() }
     } catch {
       state = .failed(error.localizedDescription)
+      return
     }
+    // The mic shows that it listens once it does. One that did not open has said why (`receive`).
+    guard await recognizer.opened(), current == session, state == .authorizing else { return }
+    state = .recording("")
+    arm(Self.noSpeechTimeout) { $0.finish() }
   }
 
   private func receive(_ event: SpeechEvent) {

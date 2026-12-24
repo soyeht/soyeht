@@ -10,6 +10,7 @@ import Testing
   var cancelled = 0
   var startError: Error?
   private(set) var startedWith: SpeechSessionOptions?
+  private(set) var startedCount = 0
   private(set) var emit: (@MainActor (SpeechEvent) -> Void)?
 
   func authorize() async -> DictationAuthorization {
@@ -22,7 +23,23 @@ import Testing
   ) throws {
     if let startError { throw startError }
     startedWith = options
+    startedCount += 1
     emit = onEvent
+  }
+
+  /// The microphone opens when the test says so.
+  var opening = false
+  private var openings: [CheckedContinuation<Bool, Never>] = []
+
+  func opened() async -> Bool {
+    guard opening else { return true }
+    return await withCheckedContinuation { openings.append($0) }
+  }
+
+  func microphone(isOpen: Bool) {
+    opening = false
+    for waiting in openings { waiting.resume(returning: isOpen) }
+    openings = []
   }
 
   func finish() { finished += 1 }
@@ -101,6 +118,27 @@ import Testing
   recognizer.emit?(.final("run the tests"))
   #expect(controller.state == .idle)
   #expect(transcripts() == ["run the tests"])
+}
+
+@MainActor @Test func theMicShowsThatItListensOnlyOnceTheMicrophoneIsOpen() async throws {
+  let (controller, recognizer, timers, _) = makeController()
+  recognizer.opening = true
+  controller.toggle()
+  try await waitUntil { recognizer.emit != nil }
+  #expect(controller.state == .authorizing)
+  #expect(timers.timers.isEmpty)
+  recognizer.microphone(isOpen: true)
+  try await waitUntil { controller.state == .recording("") }
+
+  // One the system did not open says why, and never shows that it listens.
+  controller.cancel()
+  recognizer.opening = true
+  controller.toggle()
+  try await waitUntil { recognizer.startedCount == 2 }
+  recognizer.emit?(.failed("There is no microphone to listen with."))
+  recognizer.microphone(isOpen: false)
+  await settle(controller)
+  #expect(controller.state == .failed("There is no microphone to listen with."))
 }
 
 @MainActor @Test func silenceAfterSpeechEndsTheDictation() async {

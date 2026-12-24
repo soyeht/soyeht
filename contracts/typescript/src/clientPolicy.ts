@@ -136,6 +136,7 @@ export const clientPolicy = {
     "bargeInMs": 350,
     "probeTimeoutMs": 1500,
     "halfDuplexTailMs": 300,
+    "startDeadlineMs": 5000,
     "watchdogMs": 3000,
     "firstBufferMs": 10000,
     "outputTickMs": 16,
