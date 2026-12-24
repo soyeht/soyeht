@@ -2236,6 +2236,7 @@
           "source move.cancel",
           "source move.status",
           "target move.status",
+          "target move.cancel",
           "source move.cancel"
         ],
         "states": {
@@ -2278,6 +2279,7 @@
           "source move.cancel",
           "source move.status",
           "target move.status",
+          "target move.cancel",
           "source move.cancel"
         ],
         "states": {
