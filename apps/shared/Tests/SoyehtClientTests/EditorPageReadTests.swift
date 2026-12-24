@@ -100,9 +100,9 @@
     }
 
     /// A scroll while a command reads is dropped: it ends at once and sends nothing.
-    func dropScroll(to line: UInt32) async throws {
+    func dropScroll(to line: UInt32, scrolledOn page: UInt64? = nil) async throws {
       let before = reads
-      let dropped = scroll(to: line)
+      let dropped = scroll(to: line, scrolledOn: page)
       await settle()
       // Waiting for a read it should not have sent would hang here.
       try #require(reads == before)
@@ -136,8 +136,24 @@
     }
 
     /// What the view asks for as it scrolls.
-    func scroll(to line: UInt32) -> Task<Void, any Error> {
-      Task { try await client.loadEditorViewport(fileId: "file-1", fromLine: line) }
+    func scroll(to line: UInt32, scrolledOn page: UInt64? = nil) -> Task<Void, any Error> {
+      Task {
+        try await client.loadEditorViewport(fileId: "file-1", fromLine: line, scrolledOn: page)
+      }
+    }
+
+    /// The page from line 3,000 is on screen now, and no command drew it.
+    func replacePage() {
+      client.acceptEditorRead(largeFilePage(total: 20_000, from: 3_000))
+    }
+
+    /// The command's only read fails, and no scroll is asked again after it.
+    func failWithNothingAskedAgain(_ command: Task<Void, any Error>, _ read: Call) async {
+      read.answer.resume(throwing: ClientFailure.timeout)
+      await #expect(throws: ClientFailure.self) { try await command.value }
+      await settle()
+      #expect(reads == 1)
+      #expect(shownFrom == 3_000)
     }
 
     func goTo(_ line: UInt32) -> Task<Void, any Error> {
@@ -324,6 +340,26 @@
     try await until { engine.shownFrom == 1_500 }
   }
 
+  /// The place was worked out on a page that had left the screen when the scroll asked.
+  @MainActor @Test func aScrollOfAReplacedPageIsNotRememberedWhileACommandReads() async throws {
+    let engine = HeldEngine()
+    let old = try #require(engine.client.editorFiles["file-1"]?.pageRead)
+    engine.replacePage()
+    let (goTo, read) = try await engine.goToInFlight(19_998)
+    try await engine.dropScroll(to: 1_500, scrolledOn: old)
+    await engine.failWithNothingAskedAgain(goTo, read)
+  }
+
+  /// The place was good when the scroll asked, and its page was replaced while the command read,
+  /// as by the page that shows what was typed without a connection.
+  @MainActor @Test func aDroppedScrollIsNotAskedAgainOnAPageThatCameMeanwhile() async throws {
+    let engine = HeldEngine()
+    let (goTo, read) = try await engine.goToInFlight(19_998)
+    try await engine.dropScroll(to: 1_500)
+    engine.replacePage()
+    await engine.failWithNothingAskedAgain(goTo, read)
+  }
+
   @MainActor @Test func aScrollDuringAFindJumpIsDroppedAndTheHitIsReached() async throws {
     let engine = HeldEngine()
     let (jump, read) = try await engine.findInFlight(19_998)
@@ -378,7 +414,7 @@
   @MainActor @Test func aScrollAskedAgainForAFileClosedMeanwhileSaysNothing() async throws {
     let engine = HeldEngine()
     engine.client.editorCommandReads["file-1"] = 1
-    engine.client.editorDroppedScrolls["file-1"] = 1_500
+    engine.client.editorDroppedScrolls["file-1"] = (line: 1_500, page: 0)
     engine.client.endEditorCommandRead("file-1", drew: false)
     engine.client.discardEditorPane("pane-1")
     await engine.settle()

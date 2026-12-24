@@ -18,6 +18,8 @@ public struct EditorFileView: Sendable {
   /// How many lines were asked for when the viewport was read; nil for the page `file.open`
   /// returned, which is a short one by choice.
   public var viewportRequestedLines: UInt32?
+  /// When the viewport was taken (`EditorPageOrder`), which tells it from an older one.
+  public internal(set) var pageRead: UInt64 = 0
   /// The diff against HEAD, read after the text is shown (`EngineClient.loadEditorDiff`).
   public var diff: EditorDiffState = .none
   /// Why the engine does not take what was typed, when it does not; the pane says it.
@@ -49,6 +51,7 @@ public struct EditorFileView: Sendable {
   /// stays while the revision does.
   init(file: FileDocument, keepingPageOf held: EditorFileView) {
     self.init(file: file, viewport: held.viewport)
+    pageRead = held.pageRead
     viewportRequestedLines = held.viewportRequestedLines
     refusal = held.refusal
     asksToDiscard = held.asksToDiscard
@@ -218,14 +221,21 @@ extension EngineClient {
     return result
   }
 
-  public func loadEditorViewport(fileId: String, fromLine: UInt32) async throws {
+  /// Reads the page a view that scrolls needs. `page` is the one it was worked out from
+  /// (`EditorFileView.pageRead`): when another was taken since, the place is of a text that is
+  /// about to leave the screen, and the view asks again once the new page is drawn.
+  public func loadEditorViewport(
+    fileId: String, fromLine: UInt32, scrolledOn page: UInt64? = nil
+  ) async throws {
     // Every line that was typed is on the page a paused pane holds (`EditorWriteQueue.shown(in:)`),
     // which scrolls and is copied without the engine; another page would be of another text.
     guard let view = editorFiles[fileId] else { throw ClientFailure.invalidSnapshot }
+    // Worked out on a page that was replaced since: neither read nor remembered.
+    guard page ?? view.pageRead == view.pageRead else { return }
     // A command's page is about to replace the scroll position, so this one is dropped; the view
     // asks again from where it is when that page is drawn.
     guard editorCommandReads[fileId] == nil else {
-      editorDroppedScrolls[fileId] = fromLine
+      editorDroppedScrolls[fileId] = (line: fromLine, page: view.pageRead)
       return
     }
     guard view.takesEdits else { return }
@@ -271,10 +281,7 @@ extension EngineClient {
       let generation = editorRefreshGeneration[fileId] ?? 0
       let answer: Result<FileReadResult, any Error>
       do {
-        answer = .success(
-          try await previewEditorFile(
-            fileId: fileId, source: .buffer, fromLine: start,
-            lineCount: EditorViewportPaging.pageLines))
+        answer = .success(try await fullEditorPage(fileId, from: start))
       } catch {
         answer = .failure(error)
       }
@@ -465,12 +472,13 @@ extension EngineClient {
     let left = (editorCommandReads[fileId] ?? 1) - 1
     editorCommandReads[fileId] = left > 0 ? left : nil
     if drew { editorDroppedScrolls[fileId] = nil }
-    guard left <= 0, let line = editorDroppedScrolls.removeValue(forKey: fileId) else { return }
+    guard left <= 0, let scroll = editorDroppedScrolls.removeValue(forKey: fileId) else { return }
     Task {
       // Closed since the command ended: nothing to ask for, and nothing to tell the person.
       guard editorFiles[fileId] != nil else { return }
       do {
-        try await loadEditorViewport(fileId: fileId, fromLine: line)
+        try await loadEditorViewport(
+          fileId: fileId, fromLine: scroll.line, scrolledOn: scroll.page)
       } catch {
         reportEditorFailure(error, fileId: fileId)
       }
@@ -638,38 +646,21 @@ extension EngineClient {
 
   /// Reads the loaded page again. An answer that a key, a change or another page overtook is not
   /// shown; the reload asks again.
-  private func refreshEditorFile(_ fileId: String) async throws {
+  func refreshEditorFile(_ fileId: String) async throws {
     guard editorFiles[fileId]?.viewport != nil else { return }
     let generation = editorRefreshGeneration[fileId] ?? 0
     // No turn yet means no page read on its way, so taking one overtakes nothing.
     let turn = editorPageTurns[fileId] ?? turnEditorPage(fileId)
-    // Asked while a write is queued or running, the answer may not hold it: not asked at all.
-    if !hasUnacknowledgedEdits(fileId), editorReadIsCurrent(fileId, generation) {
+    // Asked while a write is running, the answer may not hold it: not asked at all.
+    if editorReadIsCurrent(fileId, generation) {
       guard let page = try await readHeldEditorPage(fileId) else { return }
       if editorReadIsCurrent(fileId, generation), editorPageTurns[fileId] == turn {
-        acceptEditorRead(page)
+        acceptEditorRead(page, requested: EditorViewportPaging.pageLines)
         return
       }
     }
     // A cancelled reload has been replaced or dropped by whoever cancelled it.
     if !Task.isCancelled { scheduleEditorReload(fileId) }
-  }
-
-  /// Reads the page the replica holds again, as many lines from the same one; the last ones when
-  /// the file has become too short for it. Nil when it holds none.
-  func readHeldEditorPage(_ fileId: String) async throws -> FileReadResult? {
-    guard let page = editorFiles[fileId]?.viewport else { return nil }
-    let count = max(1, page.toLine - page.fromLine)
-    do {
-      return try await previewEditorFile(
-        fileId: fileId, source: .buffer, fromLine: page.fromLine, lineCount: count)
-    } catch ClientFailure.remote where page.fromLine > 0 {
-      let start = try await previewEditorFile(fileId: fileId, source: .buffer, lineCount: count)
-      let total = start.file.lineCount
-      guard total > start.toLine else { return start }
-      return try await previewEditorFile(
-        fileId: fileId, source: .buffer, fromLine: total - min(total, count), lineCount: count)
-    }
   }
 
   func scheduleEditorReload(_ fileId: String) {
@@ -711,7 +702,7 @@ extension EngineClient {
   }
 
   /// Takes a read. `requested` is how many lines it asked for; a read that does not say (the
-  /// page `file.open` returns, a reload of the loaded page) keeps what the page it replaces had.
+  /// page `file.open` returns) keeps what the page it replaces had.
   /// False when the page on screen stays, for edits that have no place in the read.
   @discardableResult
   func acceptEditorRead(_ result: FileReadResult, requested: UInt32? = nil) -> Bool {
@@ -726,6 +717,7 @@ extension EngineClient {
         $0.viewportRequestedLines = nil
       }
       $0.viewport = page
+      $0.pageRead = EditorPageOrder.next()
       $0.textRevision = nil
     }
     return page != nil

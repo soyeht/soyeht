@@ -38,6 +38,14 @@ enum HostPathText {
   @MainActor open class HostFileTextView: NSTextView {
     /// The client of the engine whose document this is.
     public weak var documentEngine: EngineClient?
+    /// Runs after every click, also one that leaves the selection as it was, of which the text
+    /// view tells nothing else.
+    public var onClick: (() -> Void)?
+
+    open override func mouseDown(with event: NSEvent) {
+      super.mouseDown(with: event)
+      onClick?()
+    }
 
     /// What every update takes from the file: whether the text is edited, or only read, selected
     /// and copied.

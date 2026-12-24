@@ -17,12 +17,12 @@ public struct ScreenplayTypingEdit: Sendable {
 
 /// Every edit of a screenplay's text, on each client: what is typed, what Return and Tab make and
 /// what the element menu writes. The text view's own `isEditable` stops only the first, so all
-/// three are nil while the file takes no edits.
+/// three are nil while the file takes no edits, or while the text does not hold the caret.
 extension EditorFileView {
   public func screenplayTyping(
     in text: WritingViewportText, range: NSRange, replacement: String
   ) -> ScreenplayTypingEdit? {
-    guard takesEdits else { return nil }
+    guard takesEdits, text.away == nil else { return nil }
     return ScreenplayInteraction.typingEdit(
       source: text.source, firstLine: text.firstLine, range: range, replacement: replacement)
   }

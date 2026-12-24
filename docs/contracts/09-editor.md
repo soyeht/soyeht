@@ -80,6 +80,14 @@ watches the disk, keeps history); the app renders and edits.
     move would keep. A selection is held by one page (`limits.editorViewportLines` lines): it is
     read with the last full page of the file (the first, going up), and when the other end lies
     farther than that, the status line says how many lines were selected.
+9e. The caret stays where the person's last edit, click or jump put it, as a line and column of
+    the file. A reload reads a full page, so it holds the lines an edit added; when the file got
+    too short for the page, its last page is read, and a caret whose line is gone is at the end
+    of the file. While the loaded page does not hold the caret's line, a key is never done at the
+    place the view draws the caret instead: in the code view it waits until the caret's page is
+    read and is done there. When that page does not come, or more than 1,000 keys wait for it,
+    the client says once that not everything typed was added. In a writing pane, which has one
+    page, nothing is typed until the person places the caret.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
@@ -116,6 +124,11 @@ watches the disk, keeps history); the app renders and edits.
     engine has it, quitting the app loses it. The page, the scroll position, the caret and the
     keyboard stay where they were; the status bar says that there is no connection, with no
     dialog, and the header says "saved" only of text the engine has and wrote to the disk.
+    - The caret can be off the page the pane has, which no connection can bring (item 9e). A key
+      then has no place: it is not typed and not kept for later, no dialog opens, and the status
+      bar says that a click in the text gives it one, for as long as both are true. The click, or
+      an arrow key, puts the caret on that page and typing goes on as above. An editor pane asks
+      for no other page while there is no connection or typing is paused.
     - When the file changed on disk under a draft meanwhile, the conflict of item 15 comes first:
       what was typed before the person saw it waits for their choice, and is part of their draft.
     - When the engine refuses the edits, the text stays on screen, the header says "not saved",

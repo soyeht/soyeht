@@ -245,6 +245,7 @@ extension EngineClient {
     updateEditor(fileId) {
       guard let page = $0.viewport?.applying(edits) else { return }
       $0.viewport = page
+      $0.pageRead = EditorPageOrder.next()
       $0.file.lineCount = page.file.lineCount
     }
     if let count = editorWriteQueues[fileId]?.batches.count {
@@ -290,7 +291,7 @@ extension EngineClient {
       $0.asksToDiscard = false
       $0.textDiscards += 1
     }
-    acceptEditorRead(page)
+    acceptEditorRead(page, requested: EditorViewportPaging.pageLines)
   }
 
   /// The button and the key ask to give up what the engine refused: the pane asks once first.
@@ -323,7 +324,7 @@ extension EngineClient {
     releaseEditorWrites(fileId)
     try await settleEditorWritesFully(fileId)
     guard let page = try await readHeldEditorPage(fileId) else { return nil }
-    acceptEditorRead(page)
+    acceptEditorRead(page, requested: EditorViewportPaging.pageLines)
     // An edit the engine had taken before the connection ended is answered from its receipt,
     // which chooses nothing: the caller chooses then.
     return page.file.conflicted ? nil : FileWriteResult(file: page.file, changedLines: [])

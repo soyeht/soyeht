@@ -174,8 +174,8 @@ public final class EngineClient {
   @ObservationIgnored var editorReadClock: UInt64 = 0
   /// How many pages a command of the person is waiting for, by file.
   @ObservationIgnored var editorCommandReads: [String: Int] = [:]
-  /// The line a scroll asked for while a command was reading, by file.
-  @ObservationIgnored var editorDroppedScrolls: [String: UInt32] = [:]
+  /// The line a scroll asked for while a command was reading, and the page it was worked out from.
+  @ObservationIgnored var editorDroppedScrolls: [String: (line: UInt32, page: UInt64)] = [:]
   @ObservationIgnored var writingRefreshTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var writingRefreshGeneration: [String: UInt64] = [:]
   @ObservationIgnored let socket: String

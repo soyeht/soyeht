@@ -295,19 +295,19 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     func makeScrollView() -> NSScrollView {
       let scroll = NSScrollView.writingScrollView(holding: textView)
       configure()
+      textView.onClick = { [weak self] in self?.text.placed() }
       return scroll
     }
 
     func update() {
       guard let viewport = parent.view.viewport else { return }
       textView.follow(parent.view)
-      let next = WritingViewportText(lines: viewport.lines, firstLine: viewport.fromLine)
       let nextRevision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       if nextRevision != revision || renderedTheme != SoyehtThemeStore.shared.activeTheme {
-        text = next
+        let selection = text.show(viewport, selection: textView.selectedRange())
         revision = nextRevision
         renderedTheme = SoyehtThemeStore.shared.activeTheme
-        render(selection: text.clamped(textView.selectedRange()))
+        render(selection: selection)
       }
       if let line = parent.targetLine, line >= viewport.fromLine, line < viewport.toLine {
         scroll(to: line)
@@ -316,8 +316,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-      guard !applying, let position = text.position(utf16Offset: textView.selectedRange().location)
-      else { return }
+      guard !applying, let position = text.selected(textView.selectedRange()) else { return }
       parent.activeLine = position.line
     }
 

@@ -19418,6 +19418,8 @@
       "editorSaveOther": "Couldn't save this file. The engine keeps trying; save again to retry now.",
       "editorSaveAgain": "Save again",
       "editorNotConnected": "Not connected. Your changes are kept here.",
+      "editorNotConnectedCaretAway": "Not connected. Your changes are kept. Click in the text to type.",
+      "editorKeysNotTyped": "Not everything you typed was added, because the text around the caret could not be loaded. Click in the text and type again.",
       "editorEditsStale": "The file changed before your last changes were saved.",
       "editorEditsPaused": "Typing is paused. Copy what you need first.",
       "editorEditsPausedRetry": "Typing is paused. Try again, or copy what you need first.",

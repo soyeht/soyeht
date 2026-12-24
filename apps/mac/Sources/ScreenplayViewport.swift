@@ -36,6 +36,7 @@ struct ScreenplayViewport: WritingScrollViewport {
     func makeScrollView() -> NSScrollView {
       let scroll = NSScrollView.writingScrollView(holding: textView)
       configure(scroll)
+      textView.onClick = { [weak self] in self?.text.placed() }
       NotificationCenter.default.addObserver(
         self, selector: #selector(viewportDidScroll(_:)),
         name: NSView.boundsDidChangeNotification, object: scroll.contentView)
@@ -48,13 +49,12 @@ struct ScreenplayViewport: WritingScrollViewport {
       guard let viewport = parent.view.viewport else { return }
       textView.follow(parent.view)
       applyPageGeometry(scrollView)
-      let next = WritingViewportText(lines: viewport.lines, firstLine: viewport.fromLine)
       let revision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       if revision != renderedRevision || renderedTheme != SoyehtThemeStore.shared.activeTheme {
-        text = next
+        let selection = text.show(viewport, selection: textView.selectedRange())
         renderedRevision = revision
         renderedTheme = SoyehtThemeStore.shared.activeTheme
-        render(selection: text.clamped(textView.selectedRange()))
+        render(selection: selection)
       } else if parent.activeLine != currentLine() || focusApplied != parent.document.focusMode {
         restyle(selection: text.clamped(textView.selectedRange()))
       }
@@ -113,8 +113,7 @@ struct ScreenplayViewport: WritingScrollViewport {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-      guard !applying, let position = text.position(utf16Offset: textView.selectedRange().location)
-      else { return }
+      guard !applying, let position = text.selected(textView.selectedRange()) else { return }
       if parent.activeLine != position.line {
         parent.activeLine = position.line
         restyle(selection: textView.selectedRange())

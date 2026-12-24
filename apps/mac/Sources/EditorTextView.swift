@@ -72,6 +72,8 @@ import SoyehtClient
     _ string: Any, selectedRange: NSRange, replacementRange: NSRange
   ) {
     if !hasMarkedText() {
+      // Drawn at a caret that is not on screen, it would be committed there.
+      if inputDelegate?.bringsCaretBack() == true { return }
       // A composition that starts over a selection first removes it in the engine.
       let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
       if !selected.isEmpty { _ = inputDelegate?.delete(selected, backward: true) }
@@ -223,7 +225,7 @@ import SoyehtClient
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
     guard vimEnabled, isEditable, !flags.contains(.command), !flags.contains(.control),
       !flags.contains(.option), let key = vimKey(event),
-      inputDelegate?.handleVim(key, ranges: selectedRanges.map(\.rangeValue)) == true
+      inputDelegate?.handleVim(key, ranges: selectedRanges.map(\.rangeValue), event: event) == true
     else {
       super.keyDown(with: event)
       return
@@ -235,8 +237,11 @@ import SoyehtClient
       inputDelegate?.goToDefinition(at: characterOffset(for: event))
       return
     }
-    guard event.modifierFlags.contains(.option) else {
+    // Shift would select from a caret that is not on screen.
+    let extends = event.modifierFlags.contains(.shift) && inputDelegate?.caret.away != nil
+    guard event.modifierFlags.contains(.option) || extends else {
       super.mouseDown(with: event)
+      inputDelegate?.caretWasPlaced()
       return
     }
     inputDelegate?.addCursor(at: characterOffset(for: event))

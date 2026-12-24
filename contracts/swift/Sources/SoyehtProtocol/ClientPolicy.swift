@@ -113,6 +113,8 @@ public enum ClientPolicy {
     public static let editorSaveOther = "Couldn't save this file. The engine keeps trying; save again to retry now."
     public static let editorSaveAgain = "Save again"
     public static let editorNotConnected = "Not connected. Your changes are kept here."
+    public static let editorNotConnectedCaretAway = "Not connected. Your changes are kept. Click in the text to type."
+    public static let editorKeysNotTyped = "Not everything you typed was added, because the text around the caret could not be loaded. Click in the text and type again."
     public static let editorEditsStale = "The file changed before your last changes were saved."
     public static let editorEditsPaused = "Typing is paused. Copy what you need first."
     public static let editorEditsPausedRetry = "Typing is paused. Try again, or copy what you need first."

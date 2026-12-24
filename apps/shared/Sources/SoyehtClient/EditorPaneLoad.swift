@@ -75,13 +75,11 @@ extension EngineClient {
       return
     }
     if let view = editorFiles.values.first(where: { $0.file.paneId == paneId }) {
-      guard view.viewport == nil || refreshing else { return }
-      await settleEditorWrites(view.file.fileId)
-      if let page = try await readHeldEditorPage(view.file.fileId) {
-        acceptEditorRead(page)
-      } else {
-        _ = try await readEditorFile(
-          fileId: view.file.fileId, fromLine: 0, lineCount: EditorViewportPaging.pageLines)
+      if view.viewport == nil {
+        try await readFirstEditorPage(view.file.fileId)
+      } else if refreshing {
+        await settleEditorWrites(view.file.fileId)
+        try await refreshEditorFile(view.file.fileId)
       }
       return
     }
@@ -91,8 +89,35 @@ extension EngineClient {
     else {
       throw ClientFailure.editorCommand(ClientPolicy.editorNoFile)
     }
-    _ = try await readEditorFile(
-      fileId: tab.fileId, fromLine: 0, lineCount: EditorViewportPaging.pageLines)
+    try await readFirstEditorPage(tab.fileId)
+  }
+
+  private func readFirstEditorPage(_ fileId: String) async throws {
+    try await readEditorFile(
+      fileId: fileId, fromLine: 0, lineCount: EditorViewportPaging.pageLines)
+  }
+
+  /// Reads the page the replica holds again; nil when it holds none.
+  func readHeldEditorPage(_ fileId: String) async throws -> FileReadResult? {
+    guard let page = editorFiles[fileId]?.viewport else { return nil }
+    return try await fullEditorPage(fileId, from: page.fromLine)
+  }
+
+  /// The text the engine holds from `start` on, as many lines as a page has: an edit may have
+  /// added lines to the page that is loaded, and the caret is on one of them. A file that got too
+  /// short for it is read from where its last page starts.
+  func fullEditorPage(_ fileId: String, from start: UInt32) async throws -> FileReadResult {
+    let count = EditorViewportPaging.pageLines
+    do {
+      return try await previewEditorFile(
+        fileId: fileId, source: .buffer, fromLine: start, lineCount: count)
+    } catch ClientFailure.remote(ErrorKind.invalid_params.rawValue, _, _) where start > 0 {
+      let first = try await previewEditorFile(fileId: fileId, source: .buffer, lineCount: count)
+      let total = first.file.lineCount
+      guard total > first.toLine else { return first }
+      return try await previewEditorFile(
+        fileId: fileId, source: .buffer, fromLine: total - min(total, count), lineCount: count)
+    }
   }
 
   /// How long a revision stays unchanged before its diff is read: typing, or a file that the
@@ -139,4 +164,56 @@ extension EngineClient {
     else { return nil }
     return held.file.revision
   }
+
+  // Where the page and the person's caret meet (`EditorCaretKeeper`).
+
+  /// Whether an editor pane asks for another page. Without a connection none comes, and while the
+  /// engine refuses what was typed the page with that text stays.
+  public func readsEditorPages(_ fileId: String) -> Bool {
+    connected && editorFiles[fileId]?.takesEdits == true
+  }
+
+  /// Reads the page that holds the caret's line. False when it could not be read, or when a later
+  /// request for another page won.
+  func bringEditorCaret(_ fileId: String, to caret: TextPosition) async -> Bool {
+    do {
+      try await goToEditorLine(fileId, line: caret.line, column: caret.column)
+    } catch {
+      ClientDiagnostics.reportOnce("editor_caret_page_failed", key: fileId, error: error)
+      return false
+    }
+    return editorPage(fileId, holds: caret)
+  }
+
+  /// Whether typed text waits here with nothing sending it.
+  func holdsEditorEdits(_ fileId: String) -> Bool {
+    hasUnacknowledgedEdits(fileId) && editorWriteTasks[fileId] == nil
+  }
+
+  /// Whether the page the client holds has the line of `caret`, or the last one of a file that got
+  /// shorter than that.
+  func editorPage(_ fileId: String, holds caret: TextPosition?) -> Bool {
+    guard let caret, let page = editorFiles[fileId]?.viewport else { return false }
+    return page.holds(min(caret.line, max(page.file.lineCount, 1) - 1))
+  }
+
+  /// Drops the jump to `place`, which the person moved the caret away from before it landed.
+  func forgetEditorTarget(_ fileId: String, at place: TextPosition) {
+    guard let target = editorNavigationTarget, target.fileId == fileId,
+      (target.position.line, target.position.column) == (place.line, place.column)
+    else { return }
+    editorNavigationTarget = nil
+  }
+
+  /// What an editor pane says of the connection while there is none: also that a key has no place,
+  /// when the caret is not on the page the pane has. A pane that takes no edits says why itself.
+  public func editorConnectionNotice(_ view: EditorFileView, caret: TextPosition?) -> String? {
+    guard !connected, view.takesEdits, let caret, view.viewport?.holds(caret.line) == false
+    else { return editorConnectionNotice }
+    return ClientPolicy.editorNotConnectedCaretAway
+  }
+}
+
+extension FileReadResult {
+  fileprivate func holds(_ line: UInt32) -> Bool { line >= fromLine && line < toLine }
 }

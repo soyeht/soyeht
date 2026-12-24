@@ -355,11 +355,13 @@ import Testing
   #expect(engine.view?.headerStatus == .saved)
 
   // Too short for the page: its last lines are read instead of keeping text that is gone.
-  engine.client.disconnect()
-  engine.changeOnDisk((0..<150).map { "short \($0)" })
-  try await engine.connect()
-  #expect(engine.shown.first == "short 50")
-  #expect(engine.shown.last == "short 149")
+  let long = FakeFileEngine(lines: (0..<5_000).map { "line \($0)" })
+  try await long.open(from: 4_000)
+  long.client.disconnect()
+  long.changeOnDisk((0..<3_000).map { "short \($0)" })
+  try await long.connect()
+  #expect(long.shown.first == "short 1000")
+  #expect(long.shown.last == "short 2999")
 }
 
 @MainActor @Test func aDiskChangeUnderADraftWaitsForThePersonsChoice() async throws {

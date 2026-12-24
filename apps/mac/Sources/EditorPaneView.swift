@@ -311,7 +311,8 @@ private struct EditorPaneBody: View {
             client: client, view: view, selectedPosition: selectedPosition)
         }
         EditorStatusBar(
-          view: view, connectionNotice: client.editorConnectionNotice,
+          view: view,
+          connectionNotice: client.editorConnectionNotice(view, caret: selectedPosition),
           selectedPosition: selectedPosition, lsp: languageStatus, diff: diff,
           vimEnabled: vimEnabled, vimMode: vimMode, vimCommandLine: vimCommandLine,
           onReviewTrust: client.projectTrust.isRestricted(view.file.workspaceId)
