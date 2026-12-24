@@ -152,9 +152,12 @@ mod tests {
         let open = directory.join("open");
         repository(&done, "done");
         repository(&open, "open");
+        // The workspace of the test is over `directory`; the folder of this move is gone.
+        repository(&directory, "gone");
         for (move_id, folder, state) in [
             ("done", &done, MoveState::Committed),
             ("open", &open, MoveState::Prepared),
+            ("gone", &directory.join("removed"), MoveState::Committed),
         ] {
             let peer = MovePeer {
                 engine_id: "other".into(),
@@ -170,6 +173,7 @@ mod tests {
         }
         expire(&mut core).unwrap();
         assert_eq!(references(&done), "");
+        assert_eq!(references(&directory), "");
         assert_eq!(references(&open), "refs/soyeht/move/open/work");
     }
 }

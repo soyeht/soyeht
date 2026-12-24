@@ -406,8 +406,7 @@ pub fn expire(
         .duration_since(UNIX_EPOCH)
         .map_err(|_| Error::ManifestInvalid)?
         .as_secs();
-    // The date of each move's newest commit, and its references.
-    let mut moves: BTreeMap<&str, (u64, Vec<(&str, &str)>)> = BTreeMap::new();
+    let mut moves: BTreeMap<&str, Dated<'_>> = BTreeMap::new();
     for line in listed.lines() {
         let mut fields = line.split(' ');
         let (Some(name), Some(object), Some(Ok(date))) = (
@@ -420,17 +419,17 @@ pub fn expire(
         let Some(move_id) = move_of(name) else {
             continue;
         };
-        let (newest, references) = moves.entry(move_id).or_default();
-        *newest = date.max(*newest);
-        references.push((name, object));
+        let found = moves.entry(move_id).or_default();
+        found.newest = date.max(found.newest);
+        found.references.push((name, object));
     }
     let mut removed = 0;
-    for (move_id, (newest, references)) in moves {
+    for (move_id, found) in moves {
         let kept = keep.iter().any(|kept| kept == move_id);
-        if kept || now.saturating_sub(newest) <= older_than.as_secs() {
+        if kept || now.saturating_sub(found.newest) <= older_than.as_secs() {
             continue;
         }
-        for (name, object) in references {
+        for (name, object) in found.references {
             // Not through a symbolic reference, which would delete the branch it names, and only
             // while the reference still names what was dated.
             git.call(["update-ref", "--no-deref", "-d", name, object])
@@ -439,6 +438,13 @@ pub fn expire(
         }
     }
     Ok(removed)
+}
+
+/// One move's references, each with the object it names, and the date of its newest commit.
+#[derive(Default)]
+struct Dated<'a> {
+    newest: u64,
+    references: Vec<(&'a str, &'a str)>,
 }
 
 /// The move a reference under one of the two namespaces belongs to.
