@@ -81,19 +81,13 @@
   /// The conversation in a window, once its scroll views have the overlay style: the host, the
   /// window that must stay alive with it, and the scroll views.
   @MainActor private func settledOverlayHost() -> (
-    NSHostingView<some View>, NSWindow, [NSScrollView]
+    NSView, NSWindow, [NSScrollView]
   ) {
-    let host = NSHostingView(
-      rootView: AgentConversationView(
+    let (host, window) = offscreenHost(
+      AgentConversationView(
         client: PaneInteriorFixture.client(), paneId: PaneInteriorFixture.paneId,
         showsConfiguration: false,
-        style: .pane(SoyehtThemeColorSet(palette: TerminalColorTheme.neoMilk.palette))
-      )
-      .frame(width: 520, height: 520))
-    host.frame = CGRect(x: 0, y: 0, width: 520, height: 520)
-    let window = NSWindow(
-      contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
-    window.contentView = host
+        style: .pane(SoyehtThemeColorSet(palette: TerminalColorTheme.neoMilk.palette))))
     settle(host) { overlaid(descendants(of: host)) }
     let scrollViews = descendants(of: host)
     #expect(!scrollViews.isEmpty)
