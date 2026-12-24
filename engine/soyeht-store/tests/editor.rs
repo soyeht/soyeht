@@ -252,9 +252,10 @@ fn break_long_texts(profile: &Profile) -> usize {
 fn a_save_and_a_page_of_the_history_read_the_text_of_no_version() {
     let profile = Profile::new();
     let mut store = profile.store();
+    let long = "x".repeat(100_000);
     seed(&mut store);
     for revision in 1..=3 {
-        save_version(&mut store, &version(revision, "x".repeat(100_000)));
+        save_version(&mut store, &version(revision, long.clone()));
     }
     drop(store);
     assert!(break_long_texts(&profile) > 60);
