@@ -45,7 +45,6 @@ ellipsis. Multiple web panes are ordinary panes; there is no tab strip inside th
 A click or scroll is a person's input in a pane only when it reaches that pane's own page while the
 page is on screen: a page behind another tab or covered takes none. A key is the pane's whenever its
 page holds the keyboard, drawn or not, and a page that leaves the screen gives the keyboard up, so
-<<<<<<< HEAD
 what is typed next does not reach it. A paste or a cut is the person's input, and so is the text an
 input method commits. On the Mac so are the trackpad's gestures and an edit chosen in the menu bar.
 
