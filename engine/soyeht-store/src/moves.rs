@@ -18,7 +18,8 @@ pub struct MoveRow {
     pub peer: MovePeer,
     pub reason: Option<String>,
     pub branch: Option<String>,
-    /// The folder of the workspace the arrival's worktree belongs to, once the target chose it.
+    /// On the target, the folder of the workspace the arrival's worktree belongs to, once it chose
+    /// one. On the source, the folder the move captured.
     pub repository: Option<String>,
     /// The worktree the target made for the arrival, once it exists.
     pub worktree: Option<String>,
@@ -126,6 +127,16 @@ pub fn open(store: &Store) -> Result<Vec<MoveRow>> {
         "WHERE state NOT IN ('released','cancelled','started') ORDER BY created_unix,move_id",
         &[],
     )
+}
+
+/// The `repository` of the moves, each once: empty when this engine holds no move.
+pub fn repositories(store: &Store) -> Result<Vec<Option<String>>> {
+    let mut statement = store
+        .connection()
+        .prepare("SELECT DISTINCT repository FROM moves")?;
+    Ok(statement
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// The moves of `branch` this engine sent to `engine_id` and that committed, which is how it

@@ -8,7 +8,7 @@ use super::{
     source::{Source, discover},
 };
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -383,14 +383,21 @@ fn forget(source: &Source, request: &CaptureRequest<'_>, kept: &[String]) -> Res
     Ok(())
 }
 
-/// Deletes the references of moves older than `older_than`, and returns how many. A reference's
-/// age is that of the commit it names, which the move made when it captured the work.
-pub fn expire(folder: &Path, rules: &Rules, older_than: Duration) -> Result<usize> {
+/// Deletes the references of each move whose newest commit is older than `older_than`, but those
+/// of the moves in `keep`, and returns how many references went. The commits of the work are made
+/// when the move captures them, so the newest commit dates the move, also where its head is old.
+/// Only what is under `refs/soyeht/move/` and `refs/soyeht/moved/` is deleted.
+pub fn expire(
+    folder: &Path,
+    rules: &Rules,
+    older_than: Duration,
+    keep: &[String],
+) -> Result<usize> {
     let (git, _) = discover(folder, rules)?;
     let listed = git
         .call([
             "for-each-ref",
-            "--format=%(refname) %(committerdate:unix)",
+            "--format=%(refname) %(objectname) %(committerdate:unix)",
             MOVE_REFERENCES,
             MOVED_REFERENCES,
         ])
@@ -399,18 +406,46 @@ pub fn expire(folder: &Path, rules: &Rules, older_than: Duration) -> Result<usiz
         .duration_since(UNIX_EPOCH)
         .map_err(|_| Error::ManifestInvalid)?
         .as_secs();
-    let mut removed = 0;
+    // The date of each move's newest commit, and its references.
+    let mut moves: BTreeMap<&str, (u64, Vec<(&str, &str)>)> = BTreeMap::new();
     for line in listed.lines() {
-        let Some((name, date)) = line.rsplit_once(' ') else {
+        let mut fields = line.split(' ');
+        let (Some(name), Some(object), Some(Ok(date))) = (
+            fields.next(),
+            fields.next(),
+            fields.next().map(str::parse::<u64>),
+        ) else {
             continue;
         };
-        let Ok(date) = date.parse::<u64>() else {
+        let Some(move_id) = move_of(name) else {
             continue;
         };
-        if now.saturating_sub(date) > older_than.as_secs() {
-            git.call(["update-ref", "-d", name]).run()?;
+        let (newest, references) = moves.entry(move_id).or_default();
+        *newest = date.max(*newest);
+        references.push((name, object));
+    }
+    let mut removed = 0;
+    for (move_id, (newest, references)) in moves {
+        let kept = keep.iter().any(|kept| kept == move_id);
+        if kept || now.saturating_sub(newest) <= older_than.as_secs() {
+            continue;
+        }
+        for (name, object) in references {
+            // Not through a symbolic reference, which would delete the branch it names, and only
+            // while the reference still names what was dated.
+            git.call(["update-ref", "--no-deref", "-d", name, object])
+                .run()?;
             removed += 1;
         }
     }
     Ok(removed)
+}
+
+/// The move a reference under one of the two namespaces belongs to.
+fn move_of(name: &str) -> Option<&str> {
+    [MOVE_REFERENCES, MOVED_REFERENCES]
+        .iter()
+        .find_map(|space| name.strip_prefix(space)?.strip_prefix('/'))?
+        .split('/')
+        .next()
 }

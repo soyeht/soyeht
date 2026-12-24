@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicU64, Ordering},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 pub const MOVE_ID: &str = "0123456789abcdef";
@@ -116,6 +116,19 @@ pub fn git(directory: &Path, arguments: &[&str]) -> String {
         "git {arguments:?} failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// A commit on the head with the head's files, made `days` days ago.
+pub fn commit_made_ago(directory: &Path, days: u64) -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let date = format!("@{} +0000", now.as_secs() - days * 86400);
+    let output = command(directory)
+        .args(["commit-tree", "-p", "HEAD", "-m", "work", "HEAD^{tree}"])
+        .env("GIT_COMMITTER_DATE", date)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git commit-tree failed");
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 

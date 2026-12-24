@@ -158,6 +158,16 @@ engine makes:
 The move never pushes. Origin is not told about it, and no credential of the source is used for
 anything but reading the source's own folder.
 
+**The end of the references.** The engine deletes the references a move made, on either side, once
+the newest commit they name is older than `moveKeepDays`: the commits of the work are made when the
+source captures them, so they date the move. It looks when it starts and every six hours, in the
+folders its moves captured or arrived in and in the folders of its open workspaces. A move that
+still reads them (`preparing`, `prepared` or `committing` on the source, `materializing` on the
+target) keeps them whatever their age. A move with nothing uncommitted made no commit of its own:
+the target's `head` reference has the date of the branch's commit and may go at the first look, and
+the branch holds that commit. Nothing outside `refs/soyeht/move/` and `refs/soyeht/moved/` is
+changed.
+
 At `move.commit` the engine reads the folder again and compares it with what it captured (the head,
 and the tree of the work). That read is git work, so it is done off the Core lock and `move.commit`
 answers at once with `committing` (section 9.2). If anything differs, the source goes back to

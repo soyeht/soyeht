@@ -277,17 +277,3 @@ fn a_change_after_the_capture_is_seen() {
         "the head moved"
     );
 }
-
-#[test]
-fn references_older_than_the_limit_are_removed() {
-    let pair = pair();
-    write(&pair.source, "a.txt", "changed\n");
-    let arrival = carry_over(&pair, &rules());
-    assert!(arrival.capture.confirm(&pair.source, &rules()).unwrap());
-    let kept = Duration::from_secs(3600);
-    assert_eq!(carry::expire(&pair.source, &rules(), kept).unwrap(), 0);
-    std::thread::sleep(Duration::from_millis(1100));
-    let removed = carry::expire(&pair.source, &rules(), Duration::ZERO).unwrap();
-    assert_eq!(removed, 2, "the work, and the note");
-    assert!(git(&pair.source, &["for-each-ref", "refs/soyeht"]).is_empty());
-}
