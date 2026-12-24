@@ -109,6 +109,7 @@ impl Layout {
             after: (component == Component::Engine && self.system == System::Linux)
                 .then(|| self.name(Component::Ptyd).to_owned()),
             user: (self.system == System::Windows).then(|| self.user_id.clone()),
+            app: (self.system == System::Macos).then(|| self.profile.macos_app_id.to_owned()),
         };
         if self.system == System::Windows {
             definition = self.through_host(definition, programs)?;
@@ -340,6 +341,32 @@ mod tests {
             Some("S-1-5-21-1-2-3-1001")
         );
         assert_eq!(engine(System::Macos).user, None);
+    }
+
+    #[test]
+    fn every_launch_agent_belongs_to_the_app_of_its_profile() {
+        let root = soyeht_platform::testing::rooted(ROOT);
+        let programs = soyeht_platform::testing::rooted("/opt/next/bin");
+        for profile in soyeht_protocol::profile::PROFILES {
+            for component in Component::START_ORDER {
+                let definition = |system| {
+                    let mut layout = test_layout(system, &root);
+                    layout.profile = profile;
+                    layout.data = root.join("data").join("next");
+                    layout.definition(component, &programs).unwrap()
+                };
+                let agent =
+                    crate::render::render(System::Macos, &definition(System::Macos)).unwrap();
+                let key = format!(
+                    "  <key>AssociatedBundleIdentifiers</key>\n  <string>{}</string>\n",
+                    profile.macos_app_id
+                );
+                assert!(agent.contains(&key), "{key}\n{agent}");
+                // The other systems have no such thing to say.
+                assert_eq!(definition(System::Linux).app, None);
+                assert_eq!(definition(System::Windows).app, None);
+            }
+        }
     }
 
     #[test]
