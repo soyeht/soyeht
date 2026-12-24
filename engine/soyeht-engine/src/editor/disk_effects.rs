@@ -196,7 +196,7 @@ impl Service {
 const JOB_PREFIX: &str = "editor.disk:";
 const CLOSE_PREFIX: &str = "editor.close:";
 
-fn job_key(file_id: &str) -> String {
+pub(super) fn job_key(file_id: &str) -> String {
     format!("{JOB_PREFIX}{file_id}")
 }
 

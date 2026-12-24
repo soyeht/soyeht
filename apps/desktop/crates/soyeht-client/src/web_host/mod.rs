@@ -7,6 +7,7 @@
 //! plain unit test with a page of its own: the access modes of the engine, the byte budgets of
 //! the contract, the errors the engine accepts from a host.
 
+mod badge;
 mod handoff;
 mod picture;
 mod read;
@@ -26,6 +27,7 @@ use std::{
 };
 use uuid::Uuid;
 
+pub use badge::Badge;
 pub use handoff::Handoff;
 pub use picture::Picture;
 

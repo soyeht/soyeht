@@ -26,7 +26,9 @@ idle, or descriptor handoff (outside v1).
 - **One SQLite database** (`soyeht.db`), with `user_version` and numbered
   migrations, WAL enabled, engine-only writes. Tables: workspaces,
   panes, ACP sessions (native ID, cwd, harness, version), ACP transcript
-  (messages), tasks, subitems, comments, attempts, loops, paired devices,
+  (messages), the messages that wait for the harness of a terminal pane
+  (`terminal_messages`: each with its state, kept for `terminalMessageTtlSec` after it ended),
+  tasks, subitems, comments, attempts, loops, paired devices,
   events (append-only log with increasing IDs for reconnection and iPhone).
 - CBOR only where an append-only signed log already exists (`owner_events`);
   everything else moves to the database. `ptyd` stores its process registry
@@ -65,4 +67,4 @@ with a protocol version on the socket).
 
 **Reconcile before returning tasks (R09).** After restarting, the engine first asks `ptyd` which processes are alive; it returns tasks only from panes whose process no longer exists. Partial dispatch (task reserved, worktree created, pane not opened) is resumed or undone using the recorded steps.
 
-**Durability (R24).** Data is acknowledged to the client only after a SQLite WAL commit with **`synchronous=FULL`** (synchronizes on commit; `NORMAL` may lose acknowledged commits on power loss), with periodic checkpoints. Declared limit: the guarantee is that of Mac storage (SSD with honest caching). Full disk: durable mutations are refused with `disk_full` and an attention-inbox notice; live processes are not killed. Separate configurable retention for: screen (segments), ACP transcript, tasks/history (unlimited), experiment dataset (contract 05). “Do not record this pane's screen” disables both segments AND that pane's dataset. Migration: automatic database backup before migrating; an engine older than the database refuses startup with a clear message (no silent downgrade).
+**Durability (R24).** Data is acknowledged to the client only after a SQLite WAL commit with **`synchronous=FULL`** (synchronizes on commit; `NORMAL` may lose acknowledged commits on power loss), with periodic checkpoints. Declared limit: the guarantee is that of Mac storage (SSD with honest caching). On a Mac `synchronous=FULL` promises less than that after a power cut: SQLite flushes with a plain `fsync` there, which hands the data to the drive but does not make the drive empty its own cache, and the engine does not turn `PRAGMA fullfsync` on. What the drive still held can then be lost; the end of the engine, or of the system without a power cut, loses nothing. Full disk: durable mutations are refused with `disk_full` and an attention-inbox notice; live processes are not killed. Separate configurable retention for: screen (segments), ACP transcript, tasks/history (unlimited), experiment dataset (contract 05). “Do not record this pane's screen” disables both segments AND that pane's dataset. Migration: automatic database backup before migrating; an engine older than the database refuses startup with a clear message (no silent downgrade).

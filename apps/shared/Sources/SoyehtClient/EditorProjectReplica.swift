@@ -40,7 +40,7 @@ extension EngineClient {
         guard directory != EditorProjectTree.root else {
           // A workspace whose folder is gone is a state of the workspace, not an action that failed.
           if !noteMissingWorkspaceFolder(error, workspaceId: workspaceId) {
-            problem = error.localizedDescription
+            tell(error)
           }
           return
         }
@@ -60,7 +60,7 @@ extension EngineClient {
     } catch is CancellationError {
       return
     } catch {
-      problem = error.localizedDescription
+      tell(error)
     }
   }
 
