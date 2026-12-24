@@ -202,6 +202,8 @@ fn the_tick_is_due_when_a_draft_runs_out() {
     let (mut core, directory) = crate::tick_due::tests::quiet_core();
     test_panes::insert_workspace(&mut core, "workspace", &directory);
     test_panes::insert_agent_pane(&mut core, &directory, PANE, "workspace");
+    // The inserts wake the polls that read the store; a run lets them rest again.
+    core.poll_output().unwrap();
     let soon = Duration::from_millis(400);
     assert!(crate::tick_due::wait(&core) > soon);
     let until = core.now_ms() + 400;
@@ -251,6 +253,8 @@ fn a_renewed_draft_holds_the_continuation_package_and_what_follows_it() {
         .commit_agent(saved, state, Default::default(), None, json!({}))
         .unwrap();
     rig.prompt("typed meanwhile", PromptOrigin::Human);
+    // Sending that ended the draft; the person is writing again.
+    rig.draft(true);
     for _ in 0..3 {
         rig.pass(BEAT_MS);
         // Past the deadline of the report before the last: only a renewal still holds.
