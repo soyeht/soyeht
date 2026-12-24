@@ -1,8 +1,9 @@
 import SoyehtClient
 import SwiftUI
 
-/// The needs-you inbox (contract 24): every agent pane of every workspace, with its state and one
-/// line. The rules are `NeedsYouPolicy`; this draws the rows and forwards the keys.
+/// The needs-you inbox (contract 24): every agent pane of every workspace, and every terminal whose
+/// harness tells its state, with that state and one line. The rules are `NeedsYouPolicy`; this draws
+/// the rows and forwards the keys.
 struct NeedsYouPicker: View {
   @Bindable var client: EngineClient
   let onOpen: (NeedsYouRow) -> Void
@@ -117,9 +118,11 @@ struct NeedsYouPicker: View {
 }
 
 /// A row of the needs-you picker (contract 24): the state dot, `workspace · pane` over what the
-/// agent said, and the state's word. The row the keyboard is on has the `hover` fill and a check at
-/// its trailing edge, never a fill of its own; every row keeps the room for the check so the
-/// states line up (ADR 0191, as `FloatingMenuRow` and the Windows and Linux app draw it).
+/// agent said, and the state's word. Choosing it opens the pane, which is all it does: a request is
+/// answered in the pane, and a terminal's in the terminal (section 1.1). The row the keyboard is on
+/// has the `hover` fill and a check at its trailing edge, never a fill of its own; every row keeps
+/// the room for the check so the states line up (ADR 0191, as `FloatingMenuRow` and the Windows and
+/// Linux app draw it).
 struct NeedsYouRowView: View {
   let row: NeedsYouRow
   let isChosen: Bool
