@@ -287,6 +287,7 @@ pub const MOVE_AGO: &str = "{duration} ago";
 pub const MOVE_UNFINISHED: &str = "A move to {machine} didn't finish.";
 pub const MOVE_FINISH: &str = "Finish";
 pub const MOVE_CANCEL_MOVE: &str = "Cancel the move";
+pub const MOVE_CLOSE: &str = "Close";
 pub const MOVE_CANCELLED: &str = "The move was cancelled.";
 pub const MOVE_NOTHING_LOST: &str = "Nothing was lost: the session is still here.";
 pub const MOVE_FORCED: &str =

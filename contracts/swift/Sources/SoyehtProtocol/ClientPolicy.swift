@@ -273,6 +273,7 @@ public enum ClientPolicy {
     public static let moveUnfinished = "A move to {machine} didn't finish."
     public static let moveFinish = "Finish"
     public static let moveCancelMove = "Cancel the move"
+    public static let moveClose = "Close"
     public static let moveCancelled = "The move was cancelled."
     public static let moveNothingLost = "Nothing was lost: the session is still here."
     public static let moveForced = "The session was released here. If {machine} had started it, it is still running there."

@@ -18,10 +18,11 @@ use soyeht_client::r#move::{
     what_goes,
 };
 use soyeht_protocol::client_policy::{
-    MOVE_BUTTON, MOVE_CANCEL_MOVE, MOVE_CHECK_FAILED, MOVE_CHECKING, MOVE_CLONE_IT, MOVE_CONTINUE,
-    MOVE_CONTINUE_AFTER, MOVE_DATA_NOTICE, MOVE_DIFFERENT_ORIGIN, MOVE_DONE, MOVE_FINISH,
-    MOVE_FORCE, MOVE_PUSH_IT, MOVE_PUSHING, MOVE_READY, MOVE_RELEASE_KEEP, MOVE_SAME_PROJECT,
-    MOVE_SHEET_MACHINE, MOVE_SHEET_PROJECT, MOVE_STOP_TURN, MOVE_TITLE, MOVE_TRY_AGAIN, MOVE_WAIT,
+    MOVE_BUTTON, MOVE_CANCEL_MOVE, MOVE_CHECK_FAILED, MOVE_CHECKING, MOVE_CLONE_IT, MOVE_CLOSE,
+    MOVE_CONTINUE, MOVE_CONTINUE_AFTER, MOVE_DATA_NOTICE, MOVE_DIFFERENT_ORIGIN, MOVE_DONE,
+    MOVE_FINISH, MOVE_FORCE, MOVE_PUSH_IT, MOVE_PUSHING, MOVE_READY, MOVE_RELEASE_KEEP,
+    MOVE_SAME_PROJECT, MOVE_SHEET_MACHINE, MOVE_SHEET_PROJECT, MOVE_STOP_TURN, MOVE_TITLE,
+    MOVE_TRY_AGAIN, MOVE_WAIT,
 };
 
 /// The sheet over the whole window while the person has it open.
@@ -600,7 +601,7 @@ fn done_button(
     let (key, text, act) = if again {
         ("move-again", MOVE_TRY_AGAIN, Act::Back)
     } else {
-        ("move-done", "Close", Act::Close)
+        ("move-done", MOVE_CLOSE, Act::Close)
     };
     button(palette, (key.into(), text), primary, act, cx)
 }

@@ -934,7 +934,8 @@ not answer), `moveTrustNotice` (the line of section 7.1 the sheet says before "M
 `moveStopTurn`, `moveButton`, `moveProgress<Phase>`, `moveDone`, `moveRecord`, `moveOpenThere`,
 `moveBringBack`, `moveArrived` (and `moveArrivedNoTime`, for an arrival whose time is not known),
 `moveAgoNow` and `moveAgo` (how long before now a record or an arrival happened, `{duration}` being
-the usage detail's span: "5m", "1h 30m"), `moveUnfinished`, `moveFinish`, `moveCancelled`, `moveSourceSilent`,
+the usage detail's span: "5m", "1h 30m"), `moveUnfinished`, `moveFinish`, `moveCancelled`, `moveClose`,
+`moveSourceSilent`,
 `moveNothingLost`, `moveForced` (the release by force, which does not say that nothing was lost),
 `moveRefusal<Reason>`, and the ones section 9.6 adds: `moveWarning<Kind>`, `moveCancelMove`,
 `moveDifferentOrigin`, `moveSameProject`, `movePushing`, `movePushBusy`, the pauses

@@ -421,6 +421,7 @@ export const clientPolicy = {
     "moveUnfinished": "A move to {machine} didn't finish.",
     "moveFinish": "Finish",
     "moveCancelMove": "Cancel the move",
+    "moveClose": "Close",
     "moveCancelled": "The move was cancelled.",
     "moveNothingLost": "Nothing was lost: the session is still here.",
     "moveForced": "The session was released here. If {machine} had started it, it is still running there.",
