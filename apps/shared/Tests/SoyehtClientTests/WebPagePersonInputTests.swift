@@ -10,10 +10,14 @@
     override var acceptsFirstResponder: Bool { true }
   }
 
+  /// Hosted as the Mac hosts a page: one that leaves the screen is asked to give up the keyboard.
   private struct Hosted: NSViewRepresentable {
     let page: Page
+    let onScreen: Bool
     func makeNSView(context: Context) -> Page { page }
-    func updateNSView(_ page: Page, context: Context) {}
+    func updateNSView(_ page: Page, context: Context) {
+      if !onScreen { WebPagePersonInput.releaseKeyboard(of: page) }
+    }
   }
 
   /// Two web panes as the Mac draws them: stacked in a tab group, or side by side.
@@ -28,14 +32,14 @@
         if let tab {
           ZStack {
             ForEach(0..<2) { index in
-              Hosted(page: pages[index])
+              Hosted(page: pages[index], onScreen: index == tab)
                 .opacity(index == tab ? 1 : 0)
                 .allowsHitTesting(index == tab)
             }
           }
         } else {
           HStack(spacing: 0) {
-            ForEach(0..<2) { Hosted(page: pages[$0]) }
+            ForEach(0..<2) { Hosted(page: pages[$0], onScreen: true) }
           }
         }
       }
@@ -49,17 +53,26 @@
   @MainActor private struct Stage {
     let pages = [Page(), Page()]
     let window: NSWindow
-    private let tab: Int?
+    private let host: NSHostingView<Arrangement>
+    private var tab: Int?
 
     init(tab: Int?, covered: Bool = false) throws {
       self.tab = tab
-      let host = NSHostingView(rootView: Arrangement(pages: pages, tab: tab, covered: covered))
+      host = NSHostingView(rootView: Arrangement(pages: pages, tab: tab, covered: covered))
       host.frame = CGRect(x: 0, y: 0, width: 800, height: 400)
       window = NSWindow(
         contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
       window.contentView = host
       host.layoutSubtreeIfNeeded()
       try #require(pages.allSatisfy { $0.window === window && !$0.bounds.isEmpty })
+    }
+
+    /// Puts another tab on screen, as a press on the tab strip does: the press is on a button, which
+    /// takes no keyboard.
+    mutating func show(tab: Int) {
+      self.tab = tab
+      host.rootView = Arrangement(pages: pages, tab: tab, covered: false)
+      host.layoutSubtreeIfNeeded()
     }
 
     private func takers(of event: NSEvent) -> [Int] {
@@ -80,6 +93,11 @@
     /// The pages that take a key while the page `holder` has the keyboard.
     func key(heldBy holder: Int) throws -> [Int] {
       try #require(window.makeFirstResponder(pages[holder]))
+      return try key()
+    }
+
+    /// The pages that take a key, whoever has the keyboard.
+    func key() throws -> [Int] {
       let event = NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
         windowNumber: window.windowNumber, context: nil, characters: "a",
@@ -97,10 +115,26 @@
     }
   }
 
-  @MainActor @Test func aHiddenPageTakesNoKeyThoughItHoldsTheKeyboard() throws {
+  @MainActor @Test func aKeyIsThePagesThatHoldsTheKeyboardDrawnOrNot() throws {
     let stage = try Stage(tab: 0)
-    #expect(try stage.key(heldBy: 1) == [])
     #expect(try stage.key(heldBy: 0) == [0])
+    #expect(try stage.key(heldBy: 1) == [1])
+  }
+
+  @MainActor @Test func aPageLeftForAnotherTabGivesUpTheKeyboard() throws {
+    var stage = try Stage(tab: 0)
+    #expect(try stage.key(heldBy: 0) == [0])
+    stage.show(tab: 1)
+    #expect(stage.window.firstResponder !== stage.pages[0])
+    #expect(try stage.key() == [])
+  }
+
+  @MainActor @Test func aPageOffScreenLeavesTheKeyboardWhereElseItIs() throws {
+    var stage = try Stage(tab: 0)
+    try #require(stage.window.makeFirstResponder(stage.pages[1]))
+    stage.show(tab: 1)
+    #expect(stage.window.firstResponder === stage.pages[1])
+    #expect(try stage.key() == [1])
   }
 
   @MainActor @Test func ofTwoPagesSideBySideOnlyTheOneUnderThePointTakesThePress() throws {
@@ -110,10 +144,10 @@
     #expect(try stage.key(heldBy: 1) == [1])
   }
 
-  @MainActor @Test func aCoveredPageTakesNothing() throws {
+  @MainActor @Test func aCoveredPageTakesNoPressAndStillTheKeysItHolds() throws {
     let stage = try Stage(tab: nil, covered: true)
     #expect(try stage.press(x: 200) == [])
-    #expect(try stage.key(heldBy: 0) == [])
+    #expect(try stage.key(heldBy: 0) == [0])
   }
 
   @MainActor @Test func touchingAnotherPaneLeavesAPaneHandedBackWithTheAgent() throws {

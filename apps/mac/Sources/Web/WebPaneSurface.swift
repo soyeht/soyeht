@@ -660,6 +660,8 @@ private struct HostedWebView: NSViewRepresentable {
 
   func updateNSView(_ webView: WKWebView, context: Context) {
     session.onScreen = isVisible
+    // What is typed after the tab changes must not reach the page left behind.
+    if !isVisible { WebPagePersonInput.releaseKeyboard(of: webView) }
     session.loadIfNeeded(url)
   }
 }
