@@ -23,7 +23,7 @@ public struct MachineStatus: Sendable, Equatable {
   public let text: String
   /// Run once in a terminal, beside the words (`ssh …`, or the command that registers the services).
   public let command: String?
-  /// Whether a machine that is out of reach is being dialled now.
+  /// Whether a machine that is out of reach is being dialled now, or the person has just asked.
   public internal(set) var isDialling = false
   public var canTryAgain: Bool { state == .needsPerson }
   /// The words of the button that asks for a dial.
@@ -44,7 +44,8 @@ extension MachineHandle {
       if let kind { text += " (\(kind))" }
       var command: String?
       if case .ssh(let target) = machine.route { command = reason.command(for: target) }
-      return MachineStatus(state: .needsPerson, text: text, command: command)
+      return MachineStatus(
+        state: .needsPerson, text: text, command: command, isDialling: retryTaken)
     case .engine(.changed)?:
       return MachineStatus(state: .changed, text: ClientPolicy.machineEngineChanged, command: nil)
     case .engine(.sameEngine)?:
@@ -61,7 +62,23 @@ extension MachineHandle {
     // What the last end of the route said: not reachable, no tailnet, or another engine answered.
     let text = client.remote.lastEnd?.text ?? ClientPolicy.machineUnreachable
     return MachineStatus(
-      state: .notReachable, text: text, command: nil, isDialling: client.remote.dialling)
+      state: .notReachable, text: text, command: nil,
+      isDialling: client.remote.dialling || retryTaken)
+  }
+
+  /// The person's "Try again". A machine that refuses ends the dial at once, so the press shows as
+  /// taken for at least as long as the app answers a press of "Copy".
+  public func tryAgain(
+    shownFor shown: Duration = .seconds(ClientPolicy.copiedFeedbackSeconds)
+  ) {
+    client.retry()
+    retryTaken = true
+    retryFeedback?.cancel()
+    retryFeedback = Task { [weak self] in
+      // A sleep throws only when a later press took over.
+      do { try await Task.sleep(for: shown) } catch { return }
+      self?.retryTaken = false
+    }
   }
 
   /// The logout warning to show (`RemoteMachineState.lingerWarning`), unless it was dismissed.

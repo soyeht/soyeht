@@ -140,6 +140,7 @@ mod tests {
             ],
             environment: Default::default(),
             log: None,
+            app: None,
             user: Some("S-1-5-21-1-2-3-1001".into()),
             ..sample("Soyeht.Next.Test.Engine")
         }

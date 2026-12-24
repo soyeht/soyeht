@@ -192,6 +192,7 @@ pub(crate) struct PreparedHarness {
     prepared: Option<(soyeht_protocol::HarnessLaunch, String)>,
     installed_without_success: bool,
     installed_with_success: bool,
+    starts_in_terminal: bool,
 }
 
 pub(crate) enum PreparedCatalog {
@@ -242,6 +243,7 @@ pub(crate) fn prepare_catalog(
         let mut resolve_ms = 0;
         let mut prepare_ms = 0;
         let mut installed_ms = 0;
+        let mut terminal_ms = 0;
         let entries = registry::listed_entries(&directory)?
             .into_iter()
             .map(|entry| {
@@ -258,12 +260,16 @@ pub(crate) fn prepare_catalog(
                 let installed_without_success = registry::locally_installed(&entry, false);
                 let installed_with_success = registry::locally_installed(&entry, true);
                 installed_ms += step.elapsed().as_millis();
+                let step = Instant::now();
+                let starts_in_terminal = crate::terminal_harness::can_start(&entry);
+                terminal_ms += step.elapsed().as_millis();
                 PreparedHarness {
                     entry,
                     resolved,
                     prepared,
                     installed_without_success,
                     installed_with_success,
+                    starts_in_terminal,
                 }
             })
             .collect::<Vec<_>>();
@@ -274,6 +280,7 @@ pub(crate) fn prepare_catalog(
             .field("resolveMs", resolve_ms)
             .field("prepareMs", prepare_ms)
             .field("installedMs", installed_ms)
+            .field("terminalMs", terminal_ms)
             .field("totalMs", started.elapsed().as_millis())
             .emit();
         return Ok(PreparedCatalog::Harness { entries, issue });
@@ -373,6 +380,7 @@ fn harness_info(core: &Core, item: PreparedHarness, issue: bool) -> Result<Value
         prepared,
         installed_without_success,
         installed_with_success,
+        starts_in_terminal,
     } = item;
     let known = prepared.as_ref().and_then(|(launch, digest)| {
         core.agents
@@ -434,6 +442,7 @@ fn harness_info(core: &Core, item: PreparedHarness, issue: bool) -> Result<Value
         last_ready_at_ms: recorded.and_then(|value| value.last_ready_ms.map(|ms| ms.to_string())),
         package_locked: package.as_ref().map(|(_, locked)| *locked),
         package: package.map(|(name, _)| name),
+        starts_in_terminal: Some(starts_in_terminal),
     }))
 }
 
