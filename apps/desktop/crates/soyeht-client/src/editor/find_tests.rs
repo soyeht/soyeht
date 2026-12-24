@@ -2,7 +2,7 @@
 
 use super::{
     EditorCommand, EditorEvent, Unsent,
-    tests::{caret, open, page_text, read, sent, snapshot, type_text, written},
+    tests::{caret, doc, open, page_text, read, sent, snapshot, type_text, written},
 };
 use crate::{
     Command, Effect, Error, Event, State,
@@ -83,6 +83,13 @@ fn bar(state: &State) -> (Option<(u32, u32)>, Option<&str>) {
         .as_ref()
         .and_then(|result| Some((result.current.as_ref()?.index, result.total)));
     (count, search.problem.as_deref())
+}
+
+/// The next connection, with the file as the engine has it.
+fn reconnect(state: &mut State) {
+    let panes = vec![pane("e1", "w", "editor")];
+    let files = vec![doc("main", "e1", 1, 1, false)];
+    state.apply(Event::Connected(snapshot(panes, files)));
 }
 
 fn taken(state: &mut State, revision: u64) -> Vec<Effect> {
@@ -202,16 +209,14 @@ fn a_search_on_its_way_when_the_connection_ends_says_so_and_goes_nowhere() {
     state.editors.connection_lost();
     let gone = Error::Disconnected.to_string();
     assert_eq!(bar(&state), (None, Some(gone.as_str())));
-    state.apply(Event::Connected(snapshot(
-        vec![pane("e1", "w", "editor")],
-        vec![super::tests::doc("main", "e1", 1, 1, false)],
-    )));
+    reconnect(&mut state);
     assert_eq!(bar(&state), (None, None));
     let again = state.apply(read("main", "e1", 1, 0, &["one two three two"], 1));
     found(&mut state, &first, 0, 4);
     found(&mut state, &again, 0, 4);
-    assert_eq!(bar(&state), (Some((0, 2)), None));
+    // Nothing moved, and it is counted.
     assert_eq!(caret(&state), at(0));
+    assert_eq!(bar(&state), (Some((0, 2)), None));
 }
 
 #[test]
@@ -255,9 +260,7 @@ fn without_a_connection_the_bar_says_so_and_counts_again_on_the_next() {
     assert_eq!(bar(&state), (None, Some(gone.as_str())));
     assert_eq!(asked(&search(&mut state, "three", true)), None);
     assert_eq!(bar(&state), (None, Some(gone.as_str())));
-    let panes = vec![pane("e1", "w", "editor")];
-    let files = vec![super::tests::doc("main", "e1", 1, 1, false)];
-    state.apply(Event::Connected(snapshot(panes, files)));
+    reconnect(&mut state);
     // Nothing is left to say of the connection that ended, before the count comes.
     assert_eq!(bar(&state), (None, None));
     let effects = taken(&mut state, 2);
