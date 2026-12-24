@@ -34,7 +34,8 @@ private struct QuestionSheet: View {
     // shortcut is Return. It is not a button, so Tab never stops on it.
     .background {
       EscapeKey {
-        if asking, !answering.isGiving { give(.dismiss) }
+        let escape = question.answers.first { question.keys(of: $0).contains(.escape) }
+        if asking, let escape { give(escape) }
       }
     }
     .interactiveDismissDisabled()
