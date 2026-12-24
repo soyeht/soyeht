@@ -96,6 +96,41 @@ fn a_slow_autosave_does_not_stall_terminal_output_or_requests() {
     wait_for_text(&folder.join("note.txt"), "one two\n");
 }
 
+/// The delete of a folder whose text is still being saved, and a file made in it right behind, on one
+/// connection. The file is refused or made after the delete: it never goes with the folder.
+#[test]
+fn a_file_made_behind_a_delete_that_waits_for_a_save_is_not_lost() {
+    let rig = rig();
+    let mut editor = rig.client();
+    let project = rig.path.join("project");
+    fs::create_dir_all(project.join("big")).unwrap();
+    fs::write(project.join("big/note.txt"), "one\n").unwrap();
+    let workspace = editor.add_workspace(&project, "delete-then-create");
+    let opened = editor.open_file(&workspace, "big/note.txt");
+
+    let disk = hold_disk(&rig);
+    type_after(&mut editor, &opened, 3, " two");
+    let delete = editor.send(
+        "project.entry.delete",
+        json!({"workspaceId":workspace,"path":"big","permanent":true,"idempotencyKey":"delete"}),
+    );
+    let create = editor.send(
+        "project.entry.create",
+        json!({"workspaceId":workspace,"path":"big/new.txt","kind":"file",
+            "idempotencyKey":"create"}),
+    );
+    // The delete starts the save of what was typed and waits for it; then the disk answers.
+    wait_until("the save", || disk.reached("save"));
+    drop(disk);
+    let (deleted, created) = (editor.wait(delete), editor.wait(create));
+
+    let refused = created["error"]["data"]["kind"] == "stale_version";
+    assert!(
+        refused || project.join("big/new.txt").exists(),
+        "the file went with the folder: {deleted} {created}"
+    );
+}
+
 /// How long a rename waits for a save in flight before it is refused, as in `editor/disk_effects.rs`.
 const SETTLE_WAIT: Duration = Duration::from_millis(1500);
 

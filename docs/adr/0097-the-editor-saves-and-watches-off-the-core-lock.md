@@ -56,6 +56,35 @@ job still runs stays due and is looked at again on the next tick.
 - A result for a file whose path changed since the job began is dropped (`Basis`), so a moved
   file is never marked saved by a write that went to its old place.
 
+**A delete is a job of its own.** Removing a folder takes as long as what is in it, and the trash as
+long as the volume, so neither runs under the lock (`editor/project_delete.rs`). Once the saves it
+waited for are done and nothing refuses it, `project.entry.delete` starts a job on a thread of its
+own (`run_alone`) and waits for it off the lock.
+
+- *The job belongs to the engine, not to the request.* A delete cannot be stopped half-way, so it
+  ends whoever still waits for it. When it ends, its result is applied under the lock: the tabs of
+  what it removed close, `pane.closed` and the others are published, and the answer is stored under
+  the request's idempotency key.
+- *The request waits at most 8 s.* With the two waits for a save before it (1.5 s each) that is
+  less than the 12 s a client waits. After it, the answer is `stale_version` and says that the entry
+  is still being deleted, and the delete goes on. The folder may be partly removed by then. The
+  same request sent again joins the delete that runs, or gets the stored answer once it ended.
+- *Nobody else changes the path meanwhile.* A create, a rename (from or to) or another delete of
+  the entry, of something in it or of a folder above it is refused at once as `stale_version`.
+  The path is compared by the workspace's folder, so a second workspace on the same folder is
+  refused too, and without letter case, because on many disks `Big` and `big` are one folder. Until
+  the delete has started, which is while it waits for a save, the requests behind it on the
+  connection wait with it; after that they go on.
+- *Everything else finds what it finds when another program deletes the folder.* A file opened
+  meanwhile has its tab closed at the end. A tab with text typed (or written by an agent) since the
+  delete began stays open with its text, says that the file is gone, and saving it creates the file
+  again. A file written into the folder is removed with it, or makes the delete fail because the folder is not
+  empty.
+- *A delete that fails half-way*, or that the engine's end cuts short, leaves what it had not removed yet. No
+  tab closes and no answer is stored, so it can be asked again. A failure is logged by its kind
+  (`engine.project_delete_failed`); a client that was already told that the delete goes on sees
+  the entry stay in the panel.
+
 **One writer per file between comparison and rename.** The same folder can be open in two
 workspaces, which gives two editor files, two keys and two concurrent jobs on one file. The
 Core lock used to order their writes; `write_text_if_unchanged` now takes a lock per canonical
@@ -94,8 +123,8 @@ terminal segment's flush (`soyeht_store::segments::slow_disk`). No production co
   file is slow to read. `tests/slow_disk.rs` fails on the old code: no terminal frame and no
   answer to `engine.status` came before the save ended.
 - An autosave reaches the disk one tick later than before, and `file.saved` follows the write.
-- Still under the lock, because a person waits for the answer: the project entry requests
-  themselves (create, rename, delete: one filesystem change each). The save of a pending draft is
+- Still under the lock, because a person waits for the answer: creating and renaming a project
+  entry (one filesystem change each). The save of a pending draft is
   not: closing a tab and deleting a file start it as one of these jobs (`start_pending_save`); the
   close does not wait for it, and the delete waits for it off the lock, as it does for a job
   already running (`project_entry_request`). A job that was running (a disk check) keeps the save
@@ -107,5 +136,6 @@ terminal segment's flush (`soyeht_store::segments::slow_disk`). No production co
   per hung file for as long as it hangs, and nothing else: the shared workers stay free. The
   job is not cancelled (a blocked system call cannot be): that file is not saved or watched
   until the disk answers, a rename or delete of it is refused as `stale_version` after 1.5 s,
-  and every other file and request keeps working. A cap on the threads is possible if open
-  files on dead mounts ever become common.
+  and every other file and request keeps working. A delete on a hung mount holds its thread the
+  same way, one per entry being deleted, since a second delete of it is refused. A cap on the
+  threads is possible if open files on dead mounts ever become common.
