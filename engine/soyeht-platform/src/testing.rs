@@ -215,6 +215,57 @@ pub fn warm_up(binary: &Path) -> Duration {
     started.elapsed()
 }
 
+/// Holds the caller for as long as the file `marker` exists, and says so first in a file beside it
+/// (see [`Held::reached`]). A program under test calls it where a slow system would keep it
+/// waiting. The test decides when the wait ends, by what it has seen happen meanwhile, so no clock
+/// says how slow is slow enough. The marker names its hold, so one hold can follow another: what
+/// waited for the first goes on, and what reached the first says nothing about the second.
+pub fn wait_while_held(marker: &Path, what: &str) {
+    let Ok(hold) = std::fs::read(marker) else {
+        return;
+    };
+    if let Err(error) = std::fs::write(marker.with_extension(what), &hold) {
+        crate::log::failure("platform.hold_not_reported", &error);
+    }
+    while std::fs::read(marker).is_ok_and(|now| now == hold) {
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// The test's side of [`wait_while_held`]: whatever gets there waits until this is dropped.
+pub struct Held {
+    marker: PathBuf,
+    /// The content of the marker, different for every hold of this process.
+    hold: String,
+}
+
+impl Held {
+    /// # Errors
+    /// The error of the system when the marker cannot be written.
+    pub fn at(marker: PathBuf) -> io::Result<Self> {
+        static HOLDS: AtomicU32 = AtomicU32::new(0);
+        let hold = format!("hold {}", HOLDS.fetch_add(1, Ordering::Relaxed));
+        // Renamed into place, so nobody reads a marker without its content.
+        let written = marker.with_extension("written");
+        std::fs::write(&written, &hold)?;
+        std::fs::rename(&written, &marker)?;
+        Ok(Self { marker, hold })
+    }
+
+    /// Whether the program is waiting at the place it calls `what`.
+    pub fn reached(&self, what: &str) -> bool {
+        std::fs::read_to_string(self.marker.with_extension(what)).is_ok_and(|at| at == self.hold)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_file(&self.marker) {
+            crate::log::failure("platform.hold_not_released", &error);
+        }
+    }
+}
+
 /// The soft limit of open files of this process.
 ///
 /// # Errors
@@ -267,6 +318,25 @@ mod tests {
         assert_eq!(scaled(quiet, 8.0, 8), quiet);
         assert_eq!(scaled(quiet, 20.0, 8), Duration::from_secs(25));
         assert_eq!(scaled(quiet, 500.0, 8), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_held_caller_says_so_and_goes_on_only_when_it_is_let_go() {
+        let directory = scratch_dir("held");
+        let marker = directory.join("hold");
+        wait_while_held(&marker, "write");
+        let held = Held::at(marker.clone()).unwrap();
+        assert!(!held.reached("write"), "nothing waited before the hold");
+        let waited = marker.clone();
+        let waiting = thread::spawn(move || wait_while_held(&waited, "write"));
+        eventually("the caller never said it waits", || held.reached("write"));
+        assert!(!waiting.is_finished() && !held.reached("read"));
+        drop(held);
+        let again = Held::at(marker).unwrap();
+        waiting.join().unwrap();
+        assert!(!again.reached("write"), "that was the hold before");
+        drop(again);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
