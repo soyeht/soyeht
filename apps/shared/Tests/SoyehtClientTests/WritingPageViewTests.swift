@@ -231,13 +231,23 @@
     }
   }
 
-  /// Counts what each drawing changes in the text.
-  @MainActor private final class Changes: NSObject, NSTextStorageDelegate {
-    var lengths: [Int] = []
+  /// What each drawing puts into the text, and what of the old text it takes the place of.
+  private final class Changes: NSObject, NSTextStorageDelegate {
+    var ranges: [(put: NSRange, taken: NSRange)] = []
     func textStorage(
       _ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions,
       range: NSRange, changeInLength delta: Int
-    ) { lengths.append(range.length) }
+    ) {
+      ranges.append((range, NSRange(location: range.location, length: range.length - delta)))
+    }
+  }
+
+  /// Whether no character of `text` lies on both sides of an end of `range`.
+  private func isWhole(_ range: NSRange, in text: String) -> Bool {
+    let text = text as NSString
+    return [range.location, NSMaxRange(range)].allSatisfy {
+      $0 == text.length || text.rangeOfComposedCharacterSequence(at: $0).location == $0
+    }
   }
 
   @MainActor @Test func aKeyChangesOnlyItsOwnPartOfThePage() throws {
@@ -258,19 +268,19 @@
     ]
     for step in steps {
       lines[step.line] = step.text
-      changes.lengths = []
+      changes.ranges = []
       let text = prose(lines, active: UInt32(step.line))
       kept.page.replaceText { kept.page.show(text) }
       whole.page.replaceText { whole.textView.textStorage?.setAttributedString(text) }
       #expect(storage.isEqual(to: text))
-      #expect(changes.lengths.allSatisfy { $0 <= step.most })
+      #expect(changes.ranges.allSatisfy { $0.put.length <= step.most })
       #expect(kept.textView.frame.height == whole.textView.frame.height)
     }
     // The same text again changes nothing.
-    changes.lengths = []
+    changes.ranges = []
     let text = prose(lines, active: 10)
     kept.page.replaceText { kept.page.show(text) }
-    #expect(changes.lengths.isEmpty)
+    #expect(changes.ranges.isEmpty)
   }
 
   /// A text of one look, and of another in `bold`.
@@ -281,7 +291,8 @@
     return look
   }
 
-  /// Whatever changed, the text view has what it would have if all of the text were put in.
+  /// Whatever changed, the text view has what it would have if all of the text were put in, and no
+  /// character was cut on the way.
   @MainActor @Test func aChangeAtTheEdgesOfATextIsDrawnInFull() throws {
     let second = NSRange(location: 1, length: 1)
     let third = NSRange(location: 2, length: 1)
@@ -295,7 +306,14 @@
     for change in changes {
       let (kept, whole) = (Sheet([]), Sheet([]))
       kept.page.replaceText { kept.page.show(change.old) }
+      let edits = Changes()
+      kept.textView.textStorage?.delegate = edits
       kept.page.replaceText { kept.page.show(change.new) }
+      #expect(edits.ranges.isEmpty == change.old.isEqual(to: change.new))
+      for edit in edits.ranges {
+        #expect(isWhole(edit.put, in: change.new.string), "\(change.new.string) \(edit)")
+        #expect(isWhole(edit.taken, in: change.old.string), "\(change.old.string) \(edit)")
+      }
       whole.page.replaceText { whole.textView.textStorage?.setAttributedString(change.new) }
       let storage = try #require(whole.textView.textStorage)
       #expect(kept.textView.string == change.new.string)
@@ -360,6 +378,11 @@
     ("a😀b", "a\u{1FA00}b", [1, 2], [1, 1]),
     ("cafe au", "cafe\u{301} au", [4, 3], [3, 3]),
     ("cafe", "cafe\u{301}", [4, 0], [3, 0]),
+    ("cafe\u{301}", "cafe", [4, 0], [3, 0]),
+    // Flags and families are characters of several signs.
+    ("a🇧🇷b", "a🇧🇪b", [4, 1], [1, 1]),
+    ("a👨‍👩‍👧b", "a👨‍👩‍👦b", [8, 1], [1, 1]),
+    ("a\r\nb", "a\nb", [1, 2], [1, 2]),
     ("aaa", "aaaa", [3, 0], [3, 0]),
   ]
 
