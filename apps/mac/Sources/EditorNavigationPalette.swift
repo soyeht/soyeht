@@ -290,8 +290,8 @@ struct EditorNavigationPalette: View {
     guard let file = client.selectedEditorFile?.file else { return }
     Task { @MainActor in
       do {
-        _ = try await client.readEditorFile(
-          fileId: file.fileId, fromLine: symbol.selectionRange.start.line, lineCount: 200)
+        let start = symbol.selectionRange.start
+        try await client.goToEditorLine(file.fileId, line: start.line, column: start.column)
         mode = nil
       } catch { status = error.localizedDescription }
     }
@@ -312,8 +312,7 @@ struct EditorNavigationPalette: View {
     }
     Task { @MainActor in
       do {
-        _ = try await client.readEditorFile(
-          fileId: file.file.fileId, fromLine: line - 1, lineCount: 200)
+        try await client.goToEditorLine(file.file.fileId, line: line - 1)
         mode = nil
       } catch { status = error.localizedDescription }
     }

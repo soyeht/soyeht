@@ -259,18 +259,9 @@ pub fn attention_changed(workspace: &str, items: &[AttentionItem]) -> (String, V
     )
 }
 
-/// `pane.queued`: `n` prompts wait in the pane; `prompt_ids` are the ones this event names.
-pub fn pane_queued(
-    pane_id: &str,
-    n: usize,
-    prompt_ids: Vec<String>,
-    draft: bool,
-) -> Result<(String, Value)> {
-    pane_queued_from(pane_id, n, prompt_ids, draft, None)
-}
-
-/// `pane.queued` for a message another pane sent: it also names the sender and the recipient's
-/// own name, so a client can show the message flowing between the two panes (ADR 0188).
+/// `pane.queued`: `n` prompts wait in the pane, `prompt_ids`. For a message another pane sent it
+/// also names the sender and the recipient's own name, so a client can show the message flowing
+/// between the two panes (ADR 0188). `agents::methods::queued` builds it from an agent's state.
 pub fn pane_queued_from(
     pane_id: &str,
     n: usize,
