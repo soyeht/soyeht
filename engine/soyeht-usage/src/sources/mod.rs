@@ -237,6 +237,19 @@ pub(crate) fn env_dir(host: &dyn Host, name: &str) -> Option<PathBuf> {
     }
 }
 
+/// A window named by its own length: "3-day", "36-hour", "90-minute".
+pub(crate) fn length_name(minutes: u64) -> String {
+    const HOUR: u64 = 60;
+    const DAY: u64 = 24 * HOUR;
+    if minutes.is_multiple_of(DAY) {
+        format!("{}-day", minutes / DAY)
+    } else if minutes.is_multiple_of(HOUR) {
+        format!("{}-hour", minutes / HOUR)
+    } else {
+        format!("{minutes}-minute")
+    }
+}
+
 /// A used percentage (0–100) as the wire fraction, clamped the way CodexBar clamps it.
 pub(crate) fn percent_window(
     percent: f64,

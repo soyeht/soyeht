@@ -5,7 +5,9 @@
 mod app_server;
 mod token;
 
-use super::{Failure, ParsedReading, Source, env_dir, epoch_value, number, percent_window};
+use super::{
+    Failure, ParsedReading, Source, env_dir, epoch_value, length_name, number, percent_window,
+};
 use crate::{Window, host::Host};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -23,14 +25,27 @@ fn codex_home(host: &dyn Host) -> Option<PathBuf> {
     env_dir(host, "CODEX_HOME").or_else(|| host.home().map(|home| home.join(".codex")))
 }
 
-const SESSION_MINUTES: u64 = 300;
-const WEEK_MINUTES: u64 = 10_080;
+const SESSION_MINUTES: u64 = 5 * 60;
+const WEEK_MINUTES: u64 = 7 * 24 * 60;
+const MONTH_MINUTES: u64 = 30 * 24 * 60;
 
-fn label(minutes: Option<u64>, fallback: &'static str) -> &'static str {
+/// Whether a window of `minutes` is the `expected` one, with the 5 % slack Codex's own client
+/// allows when it names a window (a month is 28.5 to 31.5 days).
+fn is_about(minutes: u64, expected: u64) -> bool {
+    (expected * 95..=expected * 105).contains(&minutes.saturating_mul(100))
+}
+
+/// The name of a window: the known lengths by name, any other by its own length, and the
+/// lane's fallback only when the response gave none.
+fn label(minutes: Option<u64>, fallback: &'static str) -> String {
     match minutes {
-        Some(SESSION_MINUTES) => "5-hour window",
-        Some(WEEK_MINUTES) => "Weekly",
-        _ => fallback,
+        None => fallback.to_owned(),
+        Some(minutes) if is_about(minutes, WEEK_MINUTES) => "Weekly".to_owned(),
+        Some(minutes) if is_about(minutes, MONTH_MINUTES) => "Monthly".to_owned(),
+        Some(minutes) if is_about(minutes, SESSION_MINUTES) => {
+            format!("{} window", length_name(SESSION_MINUTES))
+        }
+        Some(minutes) => format!("{} window", length_name(minutes)),
     }
 }
 
@@ -40,15 +55,16 @@ struct Lane {
     window: Window,
 }
 
-/// CodexBar places windows by length: the five-hour window is primary and the week secondary,
-/// whatever order the response used.
+/// CodexBar places windows by length: the shorter one is primary and the longer secondary (the
+/// five hours before the week), whatever order the response used.
 fn place(first: Option<Lane>, second: Option<Lane>) -> Result<ParsedReading, Failure> {
+    let longer_first = |first: &Lane, second: &Lane| match (first.minutes, second.minutes) {
+        (Some(first), Some(second)) => first > second,
+        (Some(first), None) => is_about(first, WEEK_MINUTES),
+        _ => false,
+    };
     let (first, second) = match (first, second) {
-        (Some(first), Some(second))
-            if first.minutes == Some(WEEK_MINUTES) && second.minutes != Some(WEEK_MINUTES) =>
-        {
-            (Some(second), Some(first))
-        }
+        (Some(first), Some(second)) if longer_first(&first, &second) => (Some(second), Some(first)),
         (None, second) => (second, None),
         pair => pair,
     };
@@ -103,11 +119,11 @@ fn parse_shape(document: &Value, shape: &Shape) -> Result<ParsedReading, Failure
             return Ok(None);
         };
         let percent = number(&value[shape.percent]).ok_or(Failure::InvalidResponse)?;
-        let minutes = (shape.minutes)(value);
+        let minutes = (shape.minutes)(value).filter(|minutes| *minutes > 0);
         let resets_at = epoch_value(&value[shape.reset]);
         Ok(Some(Lane {
             minutes,
-            window: percent_window(percent, resets_at, label(minutes, fallback))?,
+            window: percent_window(percent, resets_at, &label(minutes, fallback))?,
         }))
     };
     place(
@@ -141,6 +157,45 @@ mod tests {
         let weekly = reading.secondary.unwrap();
         assert_eq!(weekly.label, "Weekly");
         assert_eq!(weekly.resets_at, "2027-01-15T08:00:00Z");
+    }
+
+    #[test]
+    fn a_window_is_named_by_its_length_and_only_one_without_a_length_is_current() {
+        let named = |minutes: Value| {
+            let reading = parse_rate_limits(&json!({"rateLimits": {"primary": {
+                "usedPercent": 10, "windowDurationMins": minutes, "resetsAt": 1800000000
+            }}}))
+            .unwrap();
+            reading.primary.unwrap().label
+        };
+        for (minutes, name) in [
+            (300, "5-hour window"),
+            (299, "5-hour window"),
+            (10_080, "Weekly"),
+            (30 * 1440, "Monthly"),
+            (31 * 1440, "Monthly"),
+            (29 * 1440, "Monthly"),
+            (28 * 1440, "28-day window"),
+            (18 * 1440, "18-day window"),
+            (36 * 60, "36-hour window"),
+            (90, "90-minute window"),
+        ] {
+            assert_eq!(named(json!(minutes)), name, "{minutes}");
+        }
+        for none in [json!(null), json!(0)] {
+            assert_eq!(named(none.clone()), "Current window", "{none}");
+        }
+    }
+
+    #[test]
+    fn a_month_listed_first_is_placed_after_the_shorter_window() {
+        let reading = parse_usage(&json!({"rate_limit": {
+            "primary_window": {"used_percent": 61, "limit_window_seconds": 2592000},
+            "secondary_window": {"used_percent": 7, "limit_window_seconds": 18000}
+        }}))
+        .unwrap();
+        assert_eq!(reading.primary.unwrap().label, "5-hour window");
+        assert_eq!(reading.secondary.unwrap().label, "Monthly");
     }
 
     #[test]

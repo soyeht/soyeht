@@ -97,6 +97,51 @@
       "staleHint": null
     },
     {
+      "name": "a full monthly window alone is the one followed",
+      "reading": {
+        "provider": "codex",
+        "state": "ok",
+        "source": "codex_account_endpoint",
+        "fetchedAt": "2026-10-11T09:00:00Z",
+        "primary": {
+          "used": 1,
+          "resetsAt": "2026-10-30T00:00:00Z",
+          "label": "Monthly"
+        }
+      },
+      "window": "Monthly",
+      "percentage": "100%",
+      "band": "danger",
+      "emphasis": "current",
+      "unavailableMessage": "Usage is unavailable.",
+      "staleHint": null
+    },
+    {
+      "name": "a monthly window beside a shorter one is followed",
+      "reading": {
+        "provider": "codex",
+        "state": "ok",
+        "source": "codex_account_endpoint",
+        "fetchedAt": "2026-10-11T09:00:00Z",
+        "primary": {
+          "used": 0.9,
+          "resetsAt": "2026-10-11T12:00:00Z",
+          "label": "5-hour window"
+        },
+        "secondary": {
+          "used": 0.2,
+          "resetsAt": "2026-10-30T00:00:00Z",
+          "label": "Monthly"
+        }
+      },
+      "window": "Monthly",
+      "percentage": "20%",
+      "band": "success",
+      "emphasis": "current",
+      "unavailableMessage": "Usage is unavailable.",
+      "staleHint": null
+    },
+    {
       "name": "cursor follows its primary window",
       "reading": {
         "provider": "cursor",

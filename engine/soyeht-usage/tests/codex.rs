@@ -94,6 +94,27 @@ fn login_file_reads_the_chatgpt_usage_endpoint_with_the_account_header() {
     assert_eq!(host.rpc_runs(), 0);
 }
 
+/// A plan with one long window and no five-hour or weekly one: the window is named for what
+/// it is, not left as the unnamed "current" one.
+#[test]
+fn a_thirty_day_window_alone_is_the_monthly_one() {
+    let host = Arc::new(
+        FakeHost::new(Platform::Linux)
+            .file(".codex/auth.json", &login(NOW + 86_400))
+            .respond(
+                USAGE,
+                200,
+                include_bytes!("fixtures/codex-wham-usage-monthly.json"),
+            ),
+    );
+    let reading =
+        support::read_once(&host, UsageProvider::Codex, Trigger::Automatic, NOW, "now").reading;
+    let primary = reading.primary.unwrap();
+    assert_eq!((primary.used, primary.label.as_str()), (1.0, "Monthly"));
+    assert_eq!(primary.resets_at, "2026-10-10T06:13:20Z");
+    assert!(reading.secondary.is_none());
+}
+
 #[test]
 fn personal_access_token_asks_whoami_first() {
     let host = Arc::new(

@@ -15,7 +15,7 @@ use super::credential;
 use crate::Window;
 use crate::host::{Host, HttpRequest};
 use crate::sources::{Attempt, Failure, ParsedReading, ReadContext, Source};
-use crate::sources::{epoch_text, http_body, json, percent_window};
+use crate::sources::{epoch_text, http_body, json, length_name, percent_window};
 use serde_json::Value;
 use soyeht_protocol::UsageSource;
 use std::time::Duration;
@@ -172,8 +172,6 @@ fn label(minutes: Option<i64>) -> String {
     match minutes {
         None => "Plan".to_owned(),
         Some(10_080) => "Weekly".to_owned(),
-        Some(minutes) if minutes % 1440 == 0 => format!("{}-day", minutes / 1440),
-        Some(minutes) if minutes % 60 == 0 => format!("{}-hour", minutes / 60),
-        Some(minutes) => format!("{minutes}-minute"),
+        Some(minutes) => length_name(minutes.unsigned_abs()),
     }
 }

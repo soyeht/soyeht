@@ -84,7 +84,12 @@ source answers. The ring's detail names the source that answered.
   login in `auth.json` (`$CODEX_HOME`, else `~/.codex`), both sent to the
   ChatGPT usage endpoint; (3) a disposable `codex app-server` asked for
   `account/read` with `refreshToken` (so a login the endpoint refused is
-  renewed first) and then `account/rateLimits/read`.
+  renewed first) and then `account/rateLimits/read`. A window is named by its
+  length: 5 hours is "5-hour window", 7 days "Weekly", 30 days "Monthly" (each with
+  the 5 % slack the provider's own client allows), any other length is named by
+  itself ("18-day window", "36-hour window"), and only a window that states no
+  length is "Current window" ("Secondary window" for the second). The shorter
+  window is the primary one.
 - **Cursor**: (1) the Cursor app's own login in its `state.vscdb`; (2) the
   login of Cursor's command line (`cursor-agent`): its `auth.json` first
   (`~/.cursor` on macOS, `$XDG_CONFIG_HOME/cursor`, else `~/.config/cursor`, on
@@ -155,6 +160,8 @@ source answers. The ring's detail names the source that answered.
   an `ok` reading with 0 tokens.
 
 Rules every source keeps:
+- A figure the source does not find is never a number: a reply with no usage figure is
+  `no_data` or `invalid_response`, and the ring shows "—", not 0 % and not 100 %.
 - Read only. Soyeht never refreshes, rewrites or moves another
   application's token, and never stores one. An expired login falls through
   to the provider's own CLI or app server, which refreshes its own login.
