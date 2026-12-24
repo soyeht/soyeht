@@ -1,6 +1,7 @@
 #if os(macOS)
   import AppKit
   import SoyehtProtocol
+  import SwiftUI
   import Testing
 
   @testable import SoyehtClient
@@ -201,7 +202,11 @@
     paragraph.paragraphSpacing = 10
     let text = NSMutableAttributedString(
       string: projection.text,
-      attributes: [.font: NSFont.systemFont(ofSize: 17), .paragraphStyle: paragraph])
+      attributes: [
+        .font: NSFont.systemFont(ofSize: 17), .paragraphStyle: paragraph,
+        // Made anew at each key, as the pane does: two of them have to be equal.
+        .foregroundColor: NSColor(SoyehtThemeColors.ink),
+      ])
     for line in projection.lines {
       if case .heading = line.kind {
         text.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: 28), range: line.range)
