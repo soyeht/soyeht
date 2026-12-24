@@ -1,8 +1,20 @@
-//! A rig whose engine does not ask the machine's login shell where programs are.
+//! A rig whose engine does not ask the machine's login shell where programs are, and the
+//! stand-in harness programs a test puts on its search path.
 
 use super::*;
 
 impl Rig {
+    /// Writes `file` as a stand-in harness program that runs `body`. The engine runs a harness
+    /// with `--version` to learn it is there: that run answers and ends before `body`, so it
+    /// cannot write over what a pane's start recorded.
+    #[cfg(unix)]
+    pub fn write_stand_in(file: &Path, body: &str) {
+        write_script(
+            file,
+            &format!("#!/bin/sh\ncase \"$1\" in --version) echo stand-in; exit 0;; esac\n{body}"),
+        );
+    }
+
     /// The engine's own `PATH`, which it falls back to when its login shell does not answer in
     /// time. A rig with a shell of its own keeps the machine's folders out of it, as it does out
     /// of the shell's answer, so a busy host cannot make the engine find the machine's programs.
