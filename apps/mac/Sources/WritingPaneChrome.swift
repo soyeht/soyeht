@@ -27,10 +27,10 @@ import SwiftUI
   }
 
   /// Closes the pane after what was typed in it has reached the engine.
-  func close() {
+  func close(answered question: CloseConfirmation? = nil) {
     let client = client
     let paneId = pane.paneId
-    Task { @MainActor in await client.closePaneSavingEdits(paneId) }
+    Task { @MainActor in await client.closePaneSavingEdits(paneId, answered: question) }
   }
 
   /// Loads the document's first viewport. A pane that only needs the text once passes
@@ -97,8 +97,9 @@ private struct WritingPaneLifecycle: ViewModifier {
         await context.loadIfNeeded(onlyWithoutViewport: loadsOnlyWithoutViewport)
       }
       .questionSheet(chrome.closeQuestion.map(QuestionPresentation.closing)) { answer in
+        let asked = chrome.closeQuestion
         chrome.closeQuestion = nil
-        if answer == .confirm { context.close() }
+        if answer == .confirm { context.close(answered: asked) }
       }
   }
 }

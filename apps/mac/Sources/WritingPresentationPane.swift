@@ -300,7 +300,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
 
     func update() {
       guard let viewport = parent.view.viewport else { return }
-      textView.applyWritingPalette()
+      textView.follow(parent.view)
       let next = WritingViewportText(lines: viewport.lines, firstLine: viewport.fromLine)
       let nextRevision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       if nextRevision != revision || renderedTheme != SoyehtThemeStore.shared.activeTheme {

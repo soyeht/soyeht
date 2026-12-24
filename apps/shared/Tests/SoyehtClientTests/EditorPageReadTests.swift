@@ -391,9 +391,10 @@
     let engine = HeldEngine()
     let substituted = Task {
       try await engine.client.substituteEditorFile(
-        fileId: "file-1", baseRevision: "3", pattern: "line", replacement: "row",
-        everyMatch: false)
+        fileId: "file-1", pattern: "line", replacement: "row", everyMatch: false)
     }
+    // The page on screen is read again first, and then the text to search.
+    try await engine.answerRead(from: 0)
     try await engine.answerRead(from: 0, total: 100)
     try await engine.answerWrite()
     try await engine.answerRead(from: 0, revision: "4")
@@ -473,15 +474,65 @@
     try await until { engine.lines == 10_000 }
   }
 
-  /// A writer that stopped with edits still held must not leave a command waiting in silence.
-  @MainActor @Test func goToLineSaysWhyWhenEditsAreHeldAndNothingSendsThem() async throws {
+  /// The text the refused edits are in is only on the page on screen.
+  @MainActor @Test func goToLineSendsWhatIsHeldAndSaysWhyWhenItIsRefused() async throws {
     let engine = HeldEngine()
-    engine.client.editorWriteQueues["file-1"] = [[engine.edit]]
-    await #expect(throws: ClientFailure.self) {
-      try await engine.client.goToEditorLine("file-1", line: 19_998)
-    }
+    engine.client.connected = false
+    engine.type()
+    engine.client.connected = true
+    let goTo = engine.goTo(19_998)
+    try await engine.next(.fileWrite).answer.resume(
+      throwing: ClientFailure.remote("disk_full", "The disk is full."))
+    await #expect { try await goTo.value } throws: { saysEditsAreHeld($0) }
+    #expect(engine.client.editorNavigationTarget == nil)
+    // Asked again it does not send them again: the person has to say so.
+    await #expect { try await engine.goTo(19_998).value } throws: { saysEditsAreHeld($0) }
+    #expect(engine.shownFrom == 0)
     #expect(engine.client.editorNavigationTarget == nil)
     #expect(engine.reads == 0)
+  }
+
+  /// The page of a far line has no place for an edit that waits for a choice.
+  @MainActor @Test func goToLineTurnsNoPageAwayFromEditsThatWaitForAChoice() async throws {
+    let engine = FakeFileEngine(lines: (0..<5_000).map { "line \($0)" })
+    try await engine.open()
+    try await engine.returnToAConflict()
+    await #expect { try await engine.client.goToEditorLine("file-1", line: 4_000) } throws: {
+      saysEditsAreHeld($0)
+    }
+    #expect(engine.client.editorNavigationTarget == nil)
+    #expect(engine.shown.first == "lin!?e 0")
+    // A scroll stays where it is and says nothing; the conflict bar already does.
+    try await engine.client.loadEditorViewport(fileId: "file-1", fromLine: 1_000)
+    #expect(engine.view?.viewport?.fromLine == 0)
+    // A near line's page has the edit, and is the one the jump lands in.
+    try await engine.client.goToEditorLine("file-1", line: 300)
+    #expect(engine.client.editorNavigationTarget?.position.line == 300)
+    #expect(engine.shown.first == "lin!?e 0")
+    #expect(engine.shown.count > 300)
+
+    _ = try await engine.client.keepEditorDraft(fileId: "file-1", baseRevision: "2")
+    try await engine.client.goToEditorLine("file-1", line: 4_000)
+    #expect(engine.shown.contains("line 4000"))
+    #expect(engine.client.problem == nil)
+  }
+
+  /// The pane says that there is no connection for as long as there is none.
+  @MainActor @Test func aMoveToTheEndWithoutTheEngineStaysAndRaisesNoAlert() async throws {
+    let engine = HeldEngine()
+    engine.client.connected = false
+    engine.type()
+    let page = try #require(engine.client.editorFiles["file-1"]?.viewport)
+    #expect(EditorDocumentBoundary.end.move(engine.client, from: page, shift: false, {}, { nil }))
+    await engine.settle()
+    #expect(engine.shownFrom == 0)
+    #expect(engine.client.editorNavigationTarget == nil)
+    #expect(engine.client.problem == nil)
+  }
+
+  private func saysEditsAreHeld(_ error: any Error) -> Bool {
+    guard case ClientFailure.editorCommand(let words) = error else { return false }
+    return words == ClientPolicy.editorEditsHeld
   }
 
   @MainActor @Test func aLineWhosePageCannotBeReadLeavesNoTargetBehind() async throws {

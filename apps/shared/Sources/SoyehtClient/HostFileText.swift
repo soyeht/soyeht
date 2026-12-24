@@ -39,6 +39,26 @@ enum HostPathText {
     /// The client of the engine whose document this is.
     public weak var documentEngine: EngineClient?
 
+    /// What every update takes from the file: whether the text is edited, or only read, selected
+    /// and copied.
+    public func takeEdits(as file: EditorFileView) {
+      if isEditable != file.takesEdits { isEditable = file.takesEdits }
+    }
+
+    /// AppKit's text view gives the keyboard away at Return and Tab while it is read-only: a copy
+    /// would then reach nothing. Here they do nothing.
+    open override func keyDown(with event: NSEvent) {
+      if !isEditable, !event.modifierFlags.contains(.control),
+        let key = event.charactersIgnoringModifiers, Self.keysThatLeave.contains(key)
+      {
+        return
+      }
+      super.keyDown(with: event)
+    }
+
+    /// Return, Enter, Tab and Shift+Tab.
+    private static let keysThatLeave: Set<String> = ["\r", "\u{3}", "\t", "\u{19}"]
+
     private func refuses(_ pasteboard: NSPasteboard) -> Bool {
       documentEngine?.refuseHostFiles(pasteboard) == true
     }

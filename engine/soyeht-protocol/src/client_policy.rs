@@ -55,6 +55,7 @@ pub const CAPS_REQUESTS_QUEUED: usize = 128;
 pub const CAPS_SERVICE_REPORT_BYTES: usize = 65536;
 pub const CAPS_BRIDGE_PREAMBLE_BYTES: usize = 65536;
 pub const CAPS_BRIDGE_STDERR_BYTES: usize = 16384;
+pub const CAPS_EDITOR_UNSENT_BYTES: usize = 4194304;
 pub const PAGE_SIZE_QUEUE: u32 = 64;
 pub const PAGE_SIZE_HARNESSES: u32 = 64;
 pub const PAGE_SIZE_MODELS: u32 = 64;
@@ -94,6 +95,29 @@ pub const EDITOR_SAVE_FULL: &str =
 pub const EDITOR_SAVE_OTHER: &str =
     "Couldn't save this file. The engine keeps trying; save again to retry now.";
 pub const EDITOR_SAVE_AGAIN: &str = "Save again";
+pub const EDITOR_NOT_CONNECTED: &str = "Not connected. Your changes are kept here.";
+pub const EDITOR_EDITS_STALE: &str = "The file changed before your last changes were saved.";
+pub const EDITOR_EDITS_PAUSED: &str = "Typing is paused. Copy what you need first.";
+pub const EDITOR_EDITS_PAUSED_RETRY: &str =
+    "Typing is paused. Try again, or copy what you need first.";
+pub const EDITOR_EDITS_DISCARD: &str = "Discard mine, load current text";
+pub const EDITOR_EDITS_HELD: &str = "Your last changes are not in the file yet.";
+pub const EDITOR_EDITS_LOST_ON_CLOSE: &str = "Its last changes are not saved and will be lost.";
+pub const EDITOR_EDITS_LOST_WITH_PANE: &str =
+    "An editor tab was closed before its last changes were saved:";
+pub const EDITOR_EDITS_FULL: &str = "Too much text is waiting for the connection. Typing comes back by itself once your changes are sent.";
+pub const EDITOR_EDITS_FULL_SENDING: &str = "Too much text is waiting to be sent. Typing comes back by itself once your changes are in the file.";
+pub const EDITOR_EDITS_FULL_CONFLICT: &str = "Too much text is waiting for your choice. Typing comes back once you choose which version to keep.";
+pub const EDITOR_EDITS_CLOSE_OFFLINE: &str = "The last changes are not in the file yet, so it stays open. Close it again when Soyeht is connected and has sent them.";
+pub const EDITOR_EDITS_CLOSE_HELD: &str = "The last changes are not in the file yet, so it stays open. Close it again once they are sent, or discard them first.";
+pub const EDITOR_EDITS_CLOSE_AGAIN: &str =
+    "The last changes are not in the file yet, so it stays open. Close it again to try once more.";
+pub const EDITOR_EDITS_CLOSE_CONFLICT: &str = "The last changes are not in the file yet, so it stays open. Choose which version to keep first.";
+pub const EDITOR_DISCARD_QUESTION: &str = "Discard your last changes?";
+pub const EDITOR_DISCARD_NOTE: &str =
+    "They are not in the file and cannot be brought back. Copy what you need first.";
+pub const EDITOR_DISCARD_KEEP: &str = "Keep my changes";
+pub const EDITOR_DISCARD_FAILED: &str = "Nothing was discarded, because the current text could not be loaded. Check the connection and discard again.";
 pub const DIAGNOSTICS_TITLE: &str = "Diagnostics";
 pub const DIAGNOSTICS_SUMMARY: &str = "Copies a report of this Soyeht and its recent logs, with paths, names, addresses and tokens removed, to paste into a support message.";
 pub const DIAGNOSTICS_ACTION: &str = "Copy diagnostics";
