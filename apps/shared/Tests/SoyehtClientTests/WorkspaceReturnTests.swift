@@ -17,8 +17,18 @@ import Testing
     let mode = try need(held["mode"].string.flatMap(PaneMode.init(rawValue:)), "pane mode")
     client.acceptPane(PaneLayoutFixture.pane(id, workspace: workspace, mode: mode))
   }
+  listTabs(of: client)
   client.selectWorkspace(try need(workspaces.first, "a workspace"))
   return client
+}
+
+/// Lists the editor panes of each workspace as its tabs, in order, as the engine does.
+@MainActor private func listTabs(of client: EngineClient) {
+  for id in client.workspaces.map(\.workspaceId) {
+    client.editorWorkspace.tabs[id] = client.panes(in: id).filter { $0.mode == .editor }.map {
+      EditorTab(paneId: $0.paneId, fileId: $0.paneId, path: $0.paneId, preview: false)
+    }
+  }
 }
 
 /// `asked` is the workspace on screen when the last request for a pane was made.
@@ -42,7 +52,11 @@ import Testing
       client, panes: client.panes.filter { !ids.contains($0.paneId) },
       engineFocus: step["engineFocus"].string)
   } else if let paneId = step["focus"].string {
-    client.select(paneId)
+    if client.pane(paneId)?.mode == .editor {
+      client.activateEditorTab(paneId)
+    } else {
+      client.select(paneId)
+    }
   } else if let workspaceId = step["show"].string {
     client.selectWorkspace(workspaceId)
   } else if let paneId = step["close"].string {
@@ -173,6 +187,22 @@ private func said(_ step: JsonValue, _ key: String) -> JsonValue? {
   client.selectWorkspace("a")
 
   #expect(stack.shownPaneId(selected: client.selectedPaneId) == "a2")
+}
+
+/// Three files in tabs, the third shown: the return shows it, and the keyboard is on it.
+@MainActor @Test func comingBackToAWorkspaceShowsTheEditorTabLeft() {
+  let client = twoWorkspaces()
+  for id in ["e1", "e2", "e3"] {
+    client.acceptPane(PaneLayoutFixture.pane(id, workspace: "a", mode: .editor))
+  }
+  listTabs(of: client)
+  client.activateEditorTab("e3")
+
+  client.selectWorkspace("b")
+  client.selectWorkspace("a")
+
+  #expect(client.selectedPaneId == "e3")
+  #expect(client.layoutPanes(client.panes(in: "a")).map(\.paneId) == ["a1", "a2", "e3"])
 }
 
 /// The Mac's close of the workspace on screen moves at once; the engine's answer changes nothing.

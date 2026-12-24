@@ -32,14 +32,15 @@ extension EngineClient {
   // MARK: - Which workspace the window is on, and the pane selected there
 
   /// The pane that going to `workspaceId` selects: the one left there while that workspace still
-  /// holds it, else its first pane.
+  /// holds it, else the first pane it lays out.
   public func paneToReturnTo(in workspaceId: String) -> Pane? {
     if let paneId = workspaceReturns.entries[workspaceId]?.paneId,
       let left = panes.first(where: { $0.paneId == paneId && $0.workspaceId == workspaceId })
     {
       return left
     }
-    return panes.first { $0.workspaceId == workspaceId }
+    // The first pane the workspace lays out: an editor tab behind the one shown stays there.
+    return layoutPanes(panes.filter { $0.workspaceId == workspaceId }).first
   }
 
   /// Goes to a workspace: the window shows it, with the pane to return to selected, or none when
