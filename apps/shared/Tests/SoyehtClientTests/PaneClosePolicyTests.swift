@@ -314,6 +314,22 @@ private func textEdit() -> TextEdit {
   }
 }
 
+/// The writing pane's close button asks through the window, as every other close does.
+@MainActor @Test func aTextSavedWhileItsCloseQuestionIsUpClosesOnce() throws {
+  let client = try client(asking: .writing, dirty: true)
+  var waiting: String? = "p"
+  var closed: [String] = []
+  let question = QuestionPresentation.closing(client.pendingClose(forPane: "p"), about: waiting)
+  #expect(question?.keys(of: .confirm) == [.commandDelete], "unsaved text is not lost on Return")
+  client.pendingClose(forPane: "p").settle(&waiting) { closed.append($0) }
+  #expect(waiting == "p" && closed.isEmpty)
+
+  client.editorFiles["f"] = EditorFileView(file: file(path: "/repo/texts/essay.md"))
+  #expect(QuestionPresentation.closing(client.pendingClose(forPane: "p"), about: waiting) == nil)
+  client.pendingClose(forPane: "p").settle(&waiting) { closed.append($0) }
+  #expect(waiting == nil && closed == ["p"])
+}
+
 @MainActor @Test func aPaneThatWentAwayLeavesNothingToClose() throws {
   for mode in [PaneMode.terminal, .agent, .web, .writing, .editor] {
     let client = try client(asking: mode, dirty: true, conflicted: true)

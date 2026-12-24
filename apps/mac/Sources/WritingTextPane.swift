@@ -18,6 +18,7 @@ struct WritingTextPane: View {
   @State private var showingOptions = false
   @State private var clearPointerOpenedOptionsFocus = false
   @State private var chrome = WritingChromeModel()
+  @Environment(\.askToClosePane) private var askToClosePane
 
   private var context: WritingPaneContext { WritingPaneContext(client: client, pane: pane) }
 
@@ -33,7 +34,7 @@ struct WritingTextPane: View {
       header: { writingHeader(document: $0) },
       surface: { plan, document in plannedSurface(plan: plan, document: document) }
     )
-    .writingPaneLifecycle(context, chrome: chrome, loadsOnlyWithoutViewport: true)
+    .writingPaneLifecycle(context, loadsOnlyWithoutViewport: true)
     .onChange(of: hasSelection) { _, value in
       chrome.send(.selectionChanged(value))
       if !value { selectionGeometry = nil }
@@ -131,7 +132,7 @@ struct WritingTextPane: View {
       connected: client.connected, layoutActionsDisabled: layoutActionsDisabled,
       skipsKeyboardFocus: false,
       dismiss: { showingOptions = false }, onSplit: onSplit,
-      onClose: { chrome.requestClose(context) },
+      onClose: { askToClosePane(pane.paneId) },
       specific: { action in
         switch action {
         case .font:
