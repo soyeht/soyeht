@@ -749,13 +749,8 @@ struct EditorNativeViewport: NSViewRepresentable {
       case .substitute(let pattern, let replacement, let everyMatch):
         Task { @MainActor in
           await report {
-            try await self.parent.client.reloadEditorFile(fileId)
-            guard let revision = self.parent.client.editorFiles[fileId]?.file.revision else {
-              throw ClientFailure.invalidSnapshot
-            }
             _ = try await self.parent.client.substituteEditorFile(
-              fileId: fileId, baseRevision: revision, pattern: pattern,
-              replacement: replacement, everyMatch: everyMatch)
+              fileId: fileId, pattern: pattern, replacement: replacement, everyMatch: everyMatch)
           }
         }
       }

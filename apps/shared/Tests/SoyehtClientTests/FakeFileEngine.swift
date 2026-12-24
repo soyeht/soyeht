@@ -72,7 +72,9 @@ import SoyehtProtocol
       return try .encoded(
         page(from: params["fromLine"].int ?? 0, count: params["lineCount"].int ?? 0))
     case .fileWrite: return try write(params)
-    case .fileFormat, .fileRevert, .editorReviewReject, .writingFormat, .writingVariantSelect:
+    case .fileFormat, .fileRevert, .fileUndo, .fileRedo, .fileReplace, .fileSearch,
+      .editorReviewAccept, .editorReviewReject, .writingFormat, .writingVariantSelect,
+      .writingVariantRemove:
       commands.append((method, params["baseRevision"].string ?? "", lines))
       return .object([:])
     case .fileSave:

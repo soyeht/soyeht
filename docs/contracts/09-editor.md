@@ -104,20 +104,20 @@ watches the disk, keeps history); the app renders and edits.
       menu of a screenplay) makes no edit. A page the person scrolls to is taken only when it
       holds every edit the engine does not have, so what was refused is always on the page the
       pane shows; a command that needs another page (9c) sends the edits once more when they had
-      no answer, and says that they are held when that page cannot be shown. One line in the pane says why and offers to load the current text
-      (`Cmd+Shift+Delete` in the text), which is the only thing that discards what was typed. It
-      asks once first, and Return and Escape keep the text; the discard shows the same lines of
-      the current text. When that text cannot be loaded, as without a connection, nothing is
-      discarded and the client says so.
+      no answer, and says that they are held when that page cannot be shown. One line in the pane
+      says why and offers to load the current text (`Cmd+Shift+Delete` in the text), which is the
+      only thing that discards what was typed. It asks once first, and Return and Escape keep the
+      text; the discard shows the same lines of the current text. When that text cannot be loaded,
+      as without a connection, nothing is discarded and the client says so.
       After `stale_version` (the file changed and there was no draft) and `not_found` the text
       the edits were typed on is gone, so that is the only offer. After any other reason, such
       as `disk_full`, the line has the engine's words and offers to try again too, which sends
       the edits once for each press.
     - Only an answer of the engine is a refusal: after a connection that ends, or an answer that
       does not come in time, the edits are sent again. An answer the client cannot read is told
-      once, and the next keystroke, a save, a command that changes the text (format, revert, a
-      review), or the close of the pane sends the edits again. Such a command runs only once the
-      engine has every edit.
+      once, and the next keystroke, a save, a command that changes the text (format, revert,
+      undo, a review, a replacement in the file or the project), or the close of the pane sends
+      the edits again. Such a command runs only once the engine has every edit.
     - The client keeps up to `x-clientPolicy.caps.editorUnsentBytes` (4 MiB) of typed text and
       edits for each file. The keystroke that reaches it is kept, and typing is paused: the
       text can be selected and copied, and typing comes back by itself once the edits are sent.

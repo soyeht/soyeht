@@ -136,3 +136,29 @@ private func contract() throws -> JsonValue {
       "\(item["name"].string ?? "")")
   }
 }
+
+/// A method that names a revision of a file either changes its text, and then the edits held here
+/// go first (`aCommandThatChangesTheTextSendsWhatIsHeldFirst`), or is listed here because it does
+/// not. A new one fails until somebody says which.
+@Test func everyMethodThatNamesARevisionOfAFileIsKnownToChangeItsTextOrNot() throws {
+  let source = try contract()
+  guard case .object(let methods) = source["x-methods"] else {
+    Issue.record("x-methods is missing")
+    return
+  }
+  let naming = methods.filter { _, method in
+    guard let type = method["params"]["$ref"].string?.split(separator: "/").last else {
+      return false
+    }
+    let fields = source["$defs"][String(type)]["properties"]
+    return fields["fileId"] != .null && fields["baseRevision"] != .null
+  }
+  // The look of the document, its beats and its alternate lines are kept beside the text.
+  let leaveTheText: [RequestMethod] = [
+    .writingPreferencesSet, .writingVariantRequest, .writingVariantAdd, .writingBeatPut,
+    .writingBeatDelete,
+  ]
+  // Replace in the project names no file and no revision.
+  let change = commandsThatChangeTheText.filter { $0 != .fileSearch }
+  #expect(Set(naming.keys) == Set((leaveTheText + change).map(\.rawValue)))
+}
