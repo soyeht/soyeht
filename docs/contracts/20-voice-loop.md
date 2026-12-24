@@ -306,9 +306,9 @@ of their own (`SystemAudio`), one at a time and in order (`SystemAudioLine`), an
 - A start has `startDeadlineMs`. It is longer than a wireless device takes to wake and shorter than a dictation
   waits for a first word. It is not `firstBufferMs`, which counts from a start that the system has answered.
 - A start that fails or meets its deadline is given up: a sentence with "There is no speaker to play the voice
-  on.", said once and not for each sentence, and the turn goes on; the loop or a dictation with "There is no
-  microphone to listen with.". A start that comes back later is stopped where it comes back and nothing of it
-  is heard.
+  on.", said once and not for each sentence, and the turn goes on (a pane that only reads aloud stops there and
+  puts its button out: section 6); the loop or a dictation with "There is no microphone to listen with.". A start
+  that comes back later is stopped where it comes back and nothing of it is heard.
 - `stop` and `interrupt` return at once, whatever the system is doing. A press of the dictation's button while
   its microphone opens gives the dictation up.
 - A sentence whose end the system does not tell is over when its own length and `startDeadlineMs` have passed, so
@@ -379,10 +379,25 @@ phone draw a stage (`MacAvatarStage`, `PhoneAvatarStage`) and `AvatarPaneControl
   the person presses the button again, and the permission is asked then. A refusal, a missing device or a failed
   audio leaves the button off and says why under the stage. Replies are spoken whether the words came by voice or by
   keyboard.
+- **A conversation that could not start, or that ended by itself, costs the conversation only.** While the speaker
+  button is lit, replies are spoken: reading aloud begins again by itself, with no press of it. When the
+  microphone never opened (a refusal, no device), a reply that began while the person was being asked is read
+  too, whole; when a conversation ran and its audio stopped, reading aloud begins as any voice does, with what
+  the pane holds as history.
 - **Speak replies** (the speaker button), voice off: the replies are read aloud and nothing is heard
   (`VoiceLoopController.startSpeaking`: the speaker alone, no microphone, no permission, no voice processing; on the Apple clients the speech plays through an `AVAudioPlayer` and never starts the audio engine, which is the microphone's too; section 4 says what happens when the system holds it). It
   is a preference of the workspace on this device, not a wire value. A stage that is not shown (the pane's tab is
   behind another, or the screen is not showing it) is muted: nothing is read aloud for it.
+  When reading aloud cannot go on (it could not start, its audio stopped, or there is no speaker for a sentence),
+  the button goes out, the preference with it, and the reason is said once: the button is never lit over replies that
+  nobody hears. In a conversation a sentence with no speaker is only told, as in section 4: the person is still heard.
+- **The notice** under the stage says which permission was refused and what for: the microphone "to talk by voice"
+  in a conversation, "to dictate" in a dictation (`SpeechPermission`), in the words of the system's own settings. It is
+  whole at every width a pane can have: it wraps, and the avatar gives it the height. The reason a conversation did
+  not start stays while the replies are read aloud, because the microphone is still refused and nothing else on the
+  screen says so; it goes when the person presses the microphone again or closes the notice. What the voice that
+  runs says goes when it is no longer so. These sentences are the Apple clients' own: the Windows and Linux app
+  names other places (`guidance.rs`), so they are not shared texts.
 - **Neither**: the avatar only shows what the agent does (thinking while a turn runs).
 - **What the face shows** is `AvatarPaneRule.state`: speaking over everything; listening while the person talks (and
   while the microphone waits with no turn running); thinking while the machine waits for the reply and while the
@@ -489,9 +504,11 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
   replies keeps the agent followed (`State::follow_agent`) when it is not.
 - The face is `<data>/avatar-faces/<avatarId>` or `fixture`, as on the Apple clients, read and decoded
   off the main thread.
-- Not in this version: the turn a person spoke that the engine does not take (the problem line shows it, as
-  for any request; telling the loop that its wait is over is the loop's own business); the mouth follows the loudness of the
-  sentence, as on the Apple clients.
+- Not in this version: reading aloud that begins again by itself after a conversation that could not start, or whose
+  audio stopped (`Conversation::end_voice` turns the mode off, and the speaker button has to be pressed twice), and
+  the notice in several lines with a button that closes it; the turn a person spoke that the engine does not take (the problem line shows it,
+  as for any request; telling the loop that its wait is over is the loop's own business); the mouth follows
+  the loudness of the sentence, as on the Apple clients.
 
 ## 7. The Windows and Linux app
 
