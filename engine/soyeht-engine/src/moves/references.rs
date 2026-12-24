@@ -68,8 +68,10 @@ pub(super) fn expire(core: &mut Core) -> Result<()> {
         .filter(reads_its_references)
         .map(|row| row.move_id)
         .collect();
+    // Not a step of a move, so its key does not begin as theirs do (`working`): it keeps nothing
+    // awake.
     core.spawn_background(
-        "move-reference-expiry".into(),
+        "references-of-moves-expiry".into(),
         move || Ok(remove(&folders, &keep)),
         |core, failed: Result<Option<errors::Error>>| {
             let looks = &mut core.move_progress().references;
