@@ -676,10 +676,6 @@ with "Try again", which would begin another move of the same session:
 - One that answers its own cancel with `pane_busy`, because the commit began after it was read, leaves
   the pause that says it is still finishing the move (`movePausedCommitting`).
 
-The Mac does this for every cancel. The Windows and Linux app does it only when there is no computer to
-ask (below). With one, it still waits for the source's status until the person gives up, and a source
-that did not commit and does not take its own cancel ends the move there as a failure.
-
 The source cannot check `targetCancelled`, because it does not know the target; it records it with
 the client in the move's events. It is a rule for the carrier and a record for the review, not a
 lock. A target that answers `not_found` (its data was removed) leaves only the forced release.
@@ -707,9 +703,10 @@ without it:
   `moveReleaseIn`, with the time left in whole minutes, rounded up. The client counts it from the
   source's `at` of the commit (`Pane.move`) and `moveLeaseSec`; when there is no `at`, or its clock and
   the source's disagree so that the result is outside the lease, it says the whole lease.
-- **When the source does not answer**, the pause is `movePausedCancellingHere`, and "Cancel the move"
-  asks it again. The `move.status` before the cancel is asked again for `requestTimeoutMs`, counted
-  from the first try, and then nothing more is sent.
+- **When the source does not answer**, it is a cancel the source does not take (above), and the pause is
+  `movePausedCancellingHere`. The `move.status` before the cancel is asked for `requestTimeoutMs`; the
+  `move.cancel` itself, sent to a source that had answered, is tried `partRetries` more times, and
+  nothing is read after it.
 
 What the other computer still holds ends with its own cleanup. Nobody tells it, and the source never
 learns whether it started the session.
@@ -1236,6 +1233,7 @@ When the person cancels the wait of a client that is reading the move, the move 
 and the client shows the pause that says so: a move the source holds only `preparing` or `prepared`
 (or that the client has not yet read) waits at its copy, a `committing` or `committed` one waits at
 the target that does not answer, and a move the source has `released`, or does not know, is cancelled.
+A client that was reading the source to cancel the move says that the source did not answer (section 8.3).
 
 The sheet of a paused move always closes (section 10.2), so the pane is where the person finds the
 move again. The banner tells a move the source holds `preparing`, `prepared` or `committing`, and

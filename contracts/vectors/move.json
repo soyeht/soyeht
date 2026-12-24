@@ -1,5 +1,5 @@
 {
-  "description": "The rules of moving a live agent session that every implementation passes (contract 26): the repository key of an origin (section 2), the names that look like secrets and stay behind (section 5.4, `x-moveSecretNames`), the words of each refusal (section 7), the banner of a move that did not finish on each side (section 10.5, `unfinished`) and what the target warned of (section 9.6, `warnings`). `here` is the name of the computer that shows the words, or null when the client does not know it: `moveThisComputer`, with a capital when it opens the sentence. The row \"Move to…\" and the computer its sheet chooses (section 10.2) are `menu` and `preselected`. The steps of the carrier and its failures (sections 8.3 and 10.1) are `carrier`, which the Rust carrier passes (slice M7) and the Swift carrier will. The move whose other computer is not in the window is `alone`.",
+  "description": "The rules of moving a live agent session that every implementation passes (contract 26): the repository key of an origin (section 2), the names that look like secrets and stay behind (section 5.4, `x-moveSecretNames`), the words of each refusal (section 7), the banner of a move that did not finish on each side (section 10.5, `unfinished`) and what the target warned of (section 9.6, `warnings`). `here` is the name of the computer that shows the words, or null when the client does not know it: `moveThisComputer`, with a capital when it opens the sentence. The row \"Move to…\" and the computer its sheet chooses (section 10.2) are `menu` and `preselected`. The steps of the carrier and its failures (sections 8.3 and 10.1) are `carrier`, which the Rust and the Swift carriers pass. The move whose other computer is not in the window is `alone`.",
   "repoKeys": [
     {
       "name": "https with a .git suffix",
@@ -2592,6 +2592,223 @@
         }
       },
       {
+        "name": "cancelling a move whose source does not answer stops asking after a request's time (13 tries: requestTimeoutMs / 1000 + 1, for a retry pause of 1 s)",
+        "section": "8.3",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.status",
+            "do": "disconnect",
+            "times": 13
+          }
+        ],
+        "actions": [
+          "cancel",
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          },
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "the person cancels the wait for the source after Cancel the move: the cancel is not done here yet",
+        "section": "8.3",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.status",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "person": {
+          "cancelAfter": {
+            "call": "source move.status",
+            "count": 2
+          }
+        },
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "source move.status"
+        ],
+        "states": {
+          "source": "prepared",
+          "target": "arrived"
+        }
+      },
+      {
+        "name": "cancelling a move whose source is lost at its own cancel leaves the pause that says this computer did not answer",
+        "section": "8.3",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "disconnect",
+            "times": 4
+          }
+        ],
+        "actions": [
+          "cancel",
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          },
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "cancelling a move whose source is busy at its own cancel leaves the pause that says this computer is still committing",
+        "section": "8.3",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "busy"
+          }
+        ],
+        "actions": [
+          "cancel",
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "committing"
+          },
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel",
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "a step fails before the commit and the source does not answer its cancel: the pause says this computer did not answer",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "target move.receive",
+            "do": "refuse",
+            "reason": "no_space"
+          },
+          {
+            "on": "source move.cancel",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "prepared"
+        }
+      },
+      {
         "name": "bringing it back after the commit asks the target first and releases the source on its answer",
         "section": "8.3",
         "start": {
@@ -3454,7 +3671,7 @@
     ]
   },
   "alone": {
-    "description": "A move whose other computer is not a machine of the window (contract 26, sections 8.3 and 10.5): the client has nobody to ask at the other end. `offers` is what the banner (every state but `committed`) and the record (`committed`) offer; `reaches` says that the other end is a machine of the window, and `answers` that the machine in view, which holds the pane, does. `question` is the second press before `force` when `reaches` is false, whose Return and Escape keep the session as it is. `leftOfLease` is what the person reads when the source refuses the release because its lease runs: `sinceCommitSec` is the client's clock less the source's `at`, null when there is no `at`; a value outside the lease is a clock that disagrees, and the whole lease is said. `pauses` is what a paused sheet over such a move offers. `cases` are like those of `carrier`, with two actions more: `cancelAlone` and `forceAlone`, the cancel and the release that ask only the source. The Windows and Linux app passes this section, and the Mac will.",
+    "description": "A move whose other computer is not a machine of the window (contract 26, sections 8.3 and 10.5): the client has nobody to ask at the other end. `offers` is what the banner (every state but `committed`) and the record (`committed`) offer; `reaches` says that the other end is a machine of the window, and `answers` that the machine in view, which holds the pane, does. `question` is the second press before `force` when `reaches` is false, whose Return and Escape keep the session as it is. `leftOfLease` is what the person reads when the source refuses the release because its lease runs: `sinceCommitSec` is the client's clock less the source's `at`, null when there is no `at`; a value outside the lease is a clock that disagrees, and the whole lease is said. `pauses` is what a paused sheet over such a move offers. `cases` are like those of `carrier`, with two actions more: `cancelAlone` and `forceAlone`, the cancel and the release that ask only the source. The Mac and the Windows and Linux app pass this section.",
     "offers": [
       {
         "side": "source",
@@ -3849,6 +4066,42 @@
           "source move.status",
           "source move.status",
           "source move.status",
+          "source move.status",
+          "source move.status"
+        ],
+        "states": {
+          "source": "prepared"
+        }
+      },
+      {
+        "name": "the person cancels the wait for a source that does not answer: the cancel is not done here yet",
+        "section": "8.3",
+        "start": {
+          "source": "prepared"
+        },
+        "faults": [
+          {
+            "on": "source move.status",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "person": {
+          "cancelAfter": {
+            "call": "source move.status",
+            "count": 2
+          }
+        },
+        "actions": [
+          "cancelAlone"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          }
+        ],
+        "calls": [
           "source move.status",
           "source move.status"
         ],

@@ -955,7 +955,7 @@ export type ProbeResult = "worked" | "unsupported" | "unauthenticated" | "inconc
 
 export type ConfigType = "select" | "boolean";
 
-export type ToolStatus = "pending" | "in_progress" | "completed" | "failed" | (string & {});
+export type ToolStatus = "pending" | "in_progress" | "completed" | "failed" | "cancelled" | (string & {});
 
 export type PlanStatus = "pending" | "in_progress" | "completed";
 
