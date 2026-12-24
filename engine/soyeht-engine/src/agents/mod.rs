@@ -6,6 +6,7 @@ pub mod attachments;
 pub mod authentication;
 pub(crate) mod auto_mode;
 pub mod batch;
+mod carried;
 pub mod catalog;
 pub(crate) mod chief_panes;
 pub mod commands;
