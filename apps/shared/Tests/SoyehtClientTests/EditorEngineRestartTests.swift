@@ -8,10 +8,8 @@
   /// What is typed while the engine is away, against the real one: that the revision of a file
   /// outlives the engine's process is a rule of the engine, which a stub would only repeat.
   @MainActor @Test func whatIsTypedWhileTheEngineIsStoppedIsInTheFileWhenItIsBack() async throws {
-    guard let fixture = EngineFixture() else { return }
-    let (client, observer) = fixture.clients()
+    guard let (fixture, client, observer, file, fileId) = try await openNotes() else { return }
     defer { fixture.tearDown(client, observer) }
-    let (file, fileId) = try await openNotes(client, watchedBy: observer, in: fixture)
     let revision = client.editorFiles[fileId]?.file.revision
     // The person is told of what they asked for when the connection cuts it off, so the opening
     // of the panes is over first: what is typed afterwards is told by nobody.
@@ -46,10 +44,8 @@
   /// request says, who made it included, so this client is the same one after a reconnection.
   @MainActor @Test(arguments: [false, true])
   func anEditTheEngineTookWhoseAnswerNeverCameIsInTheFileOnce(engineRestarts: Bool) async throws {
-    guard let fixture = EngineFixture() else { return }
-    let (client, observer) = fixture.clients()
+    guard let (fixture, client, observer, file, fileId) = try await openNotes() else { return }
     defer { fixture.tearDown(client, observer) }
-    let (file, fileId) = try await openNotes(client, watchedBy: observer, in: fixture)
     let actor = try #require(client.connectionActor)
 
     client.stop()
@@ -114,10 +110,8 @@
   @MainActor @Test func whatWasTypedOnATextThatChangedMeanwhileStaysHereAndOffTheDisk()
     async throws
   {
-    guard let fixture = EngineFixture() else { return }
-    let (client, observer) = fixture.clients()
+    guard let (fixture, client, observer, file, fileId) = try await openNotes() else { return }
     defer { fixture.tearDown(client, observer) }
-    let (file, fileId) = try await openNotes(client, watchedBy: observer, in: fixture)
     let revision = observer.editorFiles[fileId]?.file.diskRevision
 
     client.stop()
@@ -183,33 +177,28 @@
     }
   }
 
-  extension EngineFixture {
-    fileprivate func clients() -> (EngineClient, EngineClient) {
-      (EngineClient(socket: socketPath), EngineClient(socket: socketPath))
+  /// The engine with a file of two lines open, as saved, in `client` and in a second client that
+  /// watches it. Nil when the engine was not built.
+  @MainActor private func openNotes() async throws -> (
+    fixture: EngineFixture, client: EngineClient, observer: EngineClient, file: URL, fileId: String
+  )? {
+    guard let fixture = EngineFixture() else { return nil }
+    let client = EngineClient(socket: fixture.socketPath)
+    let observer = EngineClient(socket: fixture.socketPath)
+    do {
+      try await fixture.startAndConnect(client)
+      let file = fixture.directory.appendingPathComponent("notes.txt")
+      try "one\ntwo\n".write(to: file, atomically: true, encoding: .utf8)
+      _ = try await client.createTerminalPane(directory: fixture.directory.path)
+      let workspaceId = try #require(client.selectedPane?.workspaceId)
+      let opened = try await client.openEditorFile(workspaceId: workspaceId, path: "notes.txt")
+      observer.start()
+      try await until { observer.editorFiles[opened.file.fileId] != nil }
+      return (fixture, client, observer, file, opened.file.fileId)
+    } catch {
+      fixture.tearDown(client, observer)
+      throw error
     }
-  }
-
-  /// Starts the engine and opens the file in `client`, with a second client that has it too.
-  @MainActor private func openNotes(
-    _ client: EngineClient, watchedBy observer: EngineClient, in fixture: EngineFixture
-  ) async throws -> (file: URL, fileId: String) {
-    try await fixture.startAndConnect(client)
-    let opened = try await openNotes(client, in: fixture.directory)
-    observer.start()
-    try await until { observer.editorFiles[opened.fileId] != nil }
-    return opened
-  }
-
-  /// Opens a file of two lines in a new workspace, as saved.
-  @MainActor private func openNotes(
-    _ client: EngineClient, in directory: URL
-  ) async throws -> (file: URL, fileId: String) {
-    let file = directory.appendingPathComponent("notes.txt")
-    try "one\ntwo\n".write(to: file, atomically: true, encoding: .utf8)
-    _ = try await client.createTerminalPane(directory: directory.path)
-    let workspaceId = try #require(client.selectedPane?.workspaceId)
-    let opened = try await client.openEditorFile(workspaceId: workspaceId, path: "notes.txt")
-    return (file, opened.file.fileId)
   }
 
   extension EngineClient {
