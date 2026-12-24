@@ -348,21 +348,22 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
+    /// What to call, and how many times it was.
+    fn counting() -> (Arc<AtomicUsize>, impl Fn() + Clone + Send + Sync + 'static) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&calls);
+        (calls, move || {
+            count.fetch_add(1, Ordering::Relaxed);
+        })
+    }
+
     #[test]
     fn a_microphone_that_was_cut_delivers_nothing_and_is_closed_once_however_late_it_registers() {
-        let (heard, closed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let count = Arc::clone(&heard);
-        let sink = MicSink::new(
-            move |_| {
-                count.fetch_add(1, Ordering::Relaxed);
-            },
-            |_| {},
-        );
+        let (heard, hear) = counting();
+        let (closed, close) = counting();
+        let sink = MicSink::new(move |_| hear(), |_| {});
         sink.samples(vec![0.0]);
-        let count = Arc::clone(&closed);
-        sink.cutoff().on_cut(move || {
-            count.fetch_add(1, Ordering::Relaxed);
-        });
+        sink.cutoff().on_cut(close.clone());
         assert_eq!(closed.load(Ordering::Relaxed), 0);
         sink.cutoff().cut();
         sink.cutoff().cut();
@@ -370,10 +371,7 @@ mod tests {
         assert_eq!(heard.load(Ordering::Relaxed), 1);
         assert_eq!(closed.load(Ordering::Relaxed), 1);
         // A microphone that opened after the cut is closed as it registers.
-        let count = Arc::clone(&closed);
-        sink.cutoff().on_cut(move || {
-            count.fetch_add(1, Ordering::Relaxed);
-        });
+        sink.cutoff().on_cut(close);
         assert_eq!(closed.load(Ordering::Relaxed), 2);
     }
 }

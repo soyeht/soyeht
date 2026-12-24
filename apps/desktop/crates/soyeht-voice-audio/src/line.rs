@@ -275,7 +275,20 @@ impl AudioLine {
         play: impl FnOnce(&S) -> Result<(), AudioError> + Send + 'static,
     ) -> Result<OpenStream, AudioError> {
         let device = Device::of(missing);
-        match self.ask(missing, wanted, make, play) {
+        // The start as its opening thread runs it, told whether its caller still waits.
+        let start = move |devices: &Arc<Devices>, waited_for: &dyn Fn() -> bool| {
+            // One that was taken back before its turn has nothing to open.
+            if !wanted() {
+                return Ok(None);
+            }
+            make().and_then(|stream| {
+                if waited_for() && wanted() {
+                    play(&stream)?;
+                }
+                keep(devices, device, stream).map(Some)
+            })
+        };
+        match self.ask(missing, start) {
             Ok(stream) => {
                 self.failures.succeed(device.name());
                 Ok(stream)
@@ -292,13 +305,11 @@ impl AudioLine {
         }
     }
 
-    /// The start itself. A failure comes with the kind that the log line carries.
-    fn ask<S: Send + 'static>(
+    /// Waits for the start. A failure comes with the kind that the log line carries.
+    fn ask(
         self: &Arc<Self>,
         missing: AudioError,
-        wanted: impl Fn() -> bool + Send + 'static,
-        make: impl FnOnce() -> Result<S, AudioError> + Send + 'static,
-        play: impl FnOnce(&S) -> Result<(), AudioError> + Send + 'static,
+        start: impl FnOnce(&Arc<Devices>, &dyn Fn() -> bool) -> Answer + Send + 'static,
     ) -> Result<OpenStream, (AudioError, &'static str)> {
         let device = Device::of(missing);
         if self.devices.of().iter().any(|state| state.held) {
@@ -316,17 +327,7 @@ impl AudioLine {
                 if !waited_for() {
                     return;
                 }
-                // A start that was taken back before its turn has nothing to open.
-                let made = if wanted() {
-                    make().and_then(|stream| {
-                        if waited_for() && wanted() {
-                            play(&stream)?;
-                        }
-                        keep(&devices, device, stream).map(Some)
-                    })
-                } else {
-                    Ok(None)
-                };
+                let made = start(&devices, &waited_for);
                 // Held while the answer goes, so the caller cannot give up between this look and it.
                 let given_up = locked(&theirs);
                 if *given_up {

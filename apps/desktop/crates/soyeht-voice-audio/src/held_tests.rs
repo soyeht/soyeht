@@ -177,13 +177,30 @@ fn look(conversation: &RefCell<Conversation>, current: bool) {
     }));
 }
 
+/// The devices of a test whose first open of one of them the system holds.
+fn holding(device: AudioError) -> (Devices, Clock, Hold) {
+    let (system, held) = hold();
+    let mut holds = Holds::default();
+    if device == AudioError::NoInput {
+        holds.open_microphone = Some(held);
+    } else {
+        holds.open_speaker = Some(held);
+    }
+    let (devices, clock) = Devices::new(holds);
+    (devices, clock, system)
+}
+
+/// A loop on these devices, started with `start` and waiting for what comes next.
+fn waiting(devices: &Devices, start: fn(&mut LoopSession) -> Result<(), String>) -> LoopSession {
+    let mut session = devices.session(&wake());
+    start(&mut session).unwrap();
+    eventually(|| session.phase() == VoiceTurnPhase::Waiting);
+    session
+}
+
 #[test]
 fn a_held_microphone_stops_at_once_and_pressing_again_does_not_pile_up() {
-    let (system, held) = hold();
-    let (devices, clock) = Devices::new(Holds {
-        open_microphone: Some(held),
-        ..Holds::default()
-    });
+    let (devices, clock, system) = holding(AudioError::NoInput);
     let made = devices.clone();
     let factory: SessionFactory = Rc::new(move |_, wake| Box::new(made.session(&wake)));
     let conversation = RefCell::new(Conversation::new(Some(factory), wake(), false));
@@ -223,14 +240,8 @@ fn a_held_microphone_stops_at_once_and_pressing_again_does_not_pile_up() {
 
 #[test]
 fn a_held_loudspeaker_is_told_and_the_turn_goes_on_without_a_word_of_speaking() {
-    let (system, held) = hold();
-    let (devices, clock) = Devices::new(Holds {
-        open_speaker: Some(held),
-        ..Holds::default()
-    });
-    let mut session = devices.session(&wake());
-    session.speak_only().unwrap();
-    eventually(|| session.phase() == VoiceTurnPhase::Waiting);
+    let (devices, clock, system) = holding(AudioError::NoOutput);
+    let mut session = waiting(&devices, VoiceSession::speak_only);
     session.reply_updated(
         "The first sentence of this reply is here. And the second sentence follows it.",
         true,
@@ -259,14 +270,8 @@ fn a_held_loudspeaker_is_told_and_the_turn_goes_on_without_a_word_of_speaking() 
 
 #[test]
 fn stop_closes_the_microphone_while_the_loop_waits_on_a_held_loudspeaker() {
-    let (system, held) = hold();
-    let (devices, clock) = Devices::new(Holds {
-        open_speaker: Some(held),
-        ..Holds::default()
-    });
-    let mut session = devices.session(&wake());
-    session.listen().unwrap();
-    eventually(|| session.phase() == VoiceTurnPhase::Waiting);
+    let (devices, clock, system) = holding(AudioError::NoOutput);
+    let mut session = waiting(&devices, VoiceSession::listen);
     clock.next();
     session.reply_updated("A reply whose loudspeaker the system holds.", true, "m1");
     system.entered();
@@ -282,9 +287,7 @@ fn stop_closes_the_microphone_while_the_loop_waits_on_a_held_loudspeaker() {
 #[test]
 fn stop_closes_the_microphone_while_another_pane_waits_on_a_held_one() {
     let (devices, clock) = Devices::new(Holds::default());
-    let mut first = devices.session(&wake());
-    first.listen().unwrap();
-    eventually(|| first.phase() == VoiceTurnPhase::Waiting);
+    let mut first = waiting(&devices, VoiceSession::listen);
     clock.next();
     let (system, held) = hold();
     devices.holds.lock().unwrap().open_microphone = Some(held);
@@ -338,11 +341,7 @@ fn after_the_cut_no_frame_reaches_the_listener_whatever_the_line_holds() {
 
 #[test]
 fn a_microphone_stopped_while_the_system_opens_it_is_never_started() {
-    let (system, held) = hold();
-    let (devices, clock) = Devices::new(Holds {
-        open_microphone: Some(held),
-        ..Holds::default()
-    });
+    let (devices, clock, system) = holding(AudioError::NoInput);
     let mut session = devices.session(&wake());
     session.listen().unwrap();
     system.entered();
