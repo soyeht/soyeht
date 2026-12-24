@@ -131,6 +131,10 @@ collaboration, extensions.
   events `file.changed_on_disk`, `file.saved {by}`, `file.save_failed {fileId, reason}`,
   `file.conflict`, `lsp.diagnostics`, `editor.agent_cursor`, `editor.review_requested`,
   `editor.tabs_updated`, `project.entry_renamed`, `project.tree_changed`.
+  `file.changed_on_disk` says that the disk text the file is based on is another one. It is also
+  sent when a person ends a conflict: by keeping the disk text, and by keeping the draft, then
+  with the same revision and no `changedLines`. A client sends the edits it still holds, reads
+  the file again and drops the conflict it showed.
   `file.open` and `pane.create` with `mode: "editor"` (`soyeht pane create --editor`) take a
   `path` relative to the workspace or an absolute path inside it; a path outside is refused.
 - 07 (persistence): unsaved drafts and per-file version history in the

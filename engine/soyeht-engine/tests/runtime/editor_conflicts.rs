@@ -117,13 +117,24 @@ fn two_clients_choose_after_an_engine_restart_and_no_text_is_lost() {
     );
     assert_eq!(history(&mut client, &file_id), []);
 
-    // The other client types on the revision it knows, right after the choice.
+    // The other client is told, and types on the revision it knew before the choice.
     client.call("file.save", choice(&shown, "draft"));
     let told = |event: &Value| event["fileId"] == file_id.as_str();
     other.wait_for_notification("file.changed_on_disk", told);
+    // On the event it reads the file again: the same draft at the same revision, no conflict.
+    let page = json!({"fileId":file_id,"fromLine":0,"lineCount":10});
+    let read = other.call("file.read", page);
+    assert_eq!(read["file"]["conflicted"], false);
+    assert_eq!(read["file"]["revision"], shown["revision"]);
+    assert_eq!(read["lines"][0]["text"], "mine base");
     type_at_start(&mut other, &file_id, "2", "z");
     wait_for_editor_file(&mut client, &file_id, |file| file["dirty"] == false);
     assert_eq!(fs::read_to_string(&path).unwrap(), "zmine base\n");
+    other.wait_for_notification("file.saved", |event| {
+        event["file"]["fileId"] == file_id.as_str()
+    });
+    let conflicts = other.notifications("file.conflict");
+    assert!(conflicts.is_empty(), "a second conflict: {conflicts:?}");
 
     let file = (file_id.as_str(), path.as_path());
     type_over_an_outside_write(&mut client, file, ("3", "more "), "lost-token-43\n");
