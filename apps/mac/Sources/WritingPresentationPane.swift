@@ -275,18 +275,20 @@ private struct WritingPresentationViewport: NSViewRepresentable {
   func updateNSView(_ scrollView: NSScrollView, context: Context) {
     context.coordinator.parent = self
     viewportRegistry?.attach(scrollView, paneId: paneId)
-    context.coordinator.update()
+    context.coordinator.redraw()
   }
 
   static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
     coordinator.parent.viewportRegistry?.detach(scrollView, paneId: coordinator.parent.paneId)
   }
 
-  @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
+  @MainActor final class Coordinator: NSObject, WritingTextCoordinator {
     var parent: WritingPresentationViewport
-    private let textView = WritingImagePasteTextView()
-    private let caret = EditorCaretKeeper()
-    private var text = WritingViewportText()
+    var client: EngineClient { parent.client }
+    var file: EditorFileView { parent.view }
+    let textView = WritingImagePasteTextView()
+    let caret = EditorCaretKeeper()
+    var text = WritingViewportText()
     private var renderedTheme: TerminalColorTheme?
     private var applying = false
 
@@ -296,43 +298,23 @@ private struct WritingPresentationViewport: NSViewRepresentable {
       let scroll = NSScrollView.writingScrollView()
       scroll.documentView = textView
       configure()
-      textView.onClick = { [weak self] in self?.placeCaret() }
-      textView.onCompose = { [weak self] in
-        guard let self else { return false }
-        return parent.client.keeps({}, for: caret)
-      }
-      textView.onComposed = { [weak self] in Task { self?.update() } }
-      textView.onCopy = { [weak self] in
-        guard let self else { return }
-        parent.client.didCopy(
-          textView.selectedRange(), of: text, in: parent.view.file.fileId)
-      }
+      listen()
       return scroll
     }
 
-    func update() {
-      // Text being composed is not in the page: the update waits for the end of the composition.
-      guard let viewport = parent.view.viewport, !textView.hasMarkedText() else { return }
-      textView.follow(parent.view)
-      let taken = text.take(
-        parent.view, selection: textView.selectedRange(),
-        target: parent.client.editorNavigationTarget, caret: caret, in: parent.client)
+    func redraw() {
+      guard let (viewport, taken, landing) = takePage() else { return }
       // This pane does not page as it is scrolled, so it shows the page of the caret.
       if taken != nil { caret.bringBack() }
       if taken != nil || renderedTheme != SoyehtThemeStore.shared.activeTheme {
         renderedTheme = SoyehtThemeStore.shared.activeTheme
         render(selection: taken ?? textView.selectedRange())
       }
-      if let taken, text.landing() { textView.showLanding(taken) }
+      if let landing { textView.showLanding(landing) }
       if let line = parent.targetLine, line >= viewport.fromLine, line < viewport.toLine {
         scroll(to: line)
         parent.targetLine = nil
       }
-    }
-
-    /// The person put the caret where the text view has it.
-    private func placeCaret() {
-      caret.placed(on: text.position(utf16Offset: textView.selectedRange().location)?.line)
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -340,8 +322,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-      guard !applying, let position = text.place(caret, at: textView.selectedRange())
-      else { return }
+      guard !applying, let position = placeCaret() else { return }
       parent.activeLine = position.line
     }
 
@@ -352,12 +333,8 @@ private struct WritingPresentationViewport: NSViewRepresentable {
       return false
     }
 
-    private func edit(_ range: NSRange, _ replacement: String) {
-      let again: EditorCaretKeeper.Key = { [weak self] in
-        if let self { edit(textView.selectedRange(), replacement) }
-      }
-      if range == textView.selectedRange(), parent.client.keeps(again, for: caret) { return }
-      let fileId = parent.view.file.fileId
+    func edit(_ range: NSRange, _ replacement: String) {
+      if waits(range, replacement) { return }
       guard
         let change = parent.client.type(
           replacement, over: range, in: &text, caret: caret, of: fileId)
@@ -385,12 +362,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     private func configure() {
       textView.configureWritingEditing(delegate: self, checksSpelling: false)
       textView.configureWritingColumn(inset: NSSize(width: 48, height: 36))
-      textView.acceptImages(for: parent.client) { [weak self] pasteboard in
-        guard let self else { return false }
-        return WritingImageInsertion.insert(
-          from: pasteboard, caret: caret, client: parent.client, fileId: parent.view.file.fileId
-        ) { [weak self] in self.flatMap { $0.text.wireRange($0.textView.selectedRange()) } }
-      }
+      acceptImages()
     }
   }
 }
