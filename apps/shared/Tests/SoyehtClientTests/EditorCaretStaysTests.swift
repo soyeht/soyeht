@@ -549,6 +549,11 @@
     text.selected(shown)
     let refused = text.replace(shown, with: "A")
     #expect(refused == nil)
+    // Nor is a screenplay's element made there: a key, Return or Tab, or the element menu.
+    let file = EditorFileView(file: page.file, viewport: page)
+    #expect(file.screenplayTyping(in: text, range: shown, replacement: "A") == nil)
+    #expect(file.screenplayAdvance(in: text, cursor: end, kind: .action, tab: false) == nil)
+    #expect(file.screenplayLine(in: text, range: shown, words: "A", as: .action) == nil)
     // The person puts the caret on a line that is there.
     text.selected(NSRange(location: 0, length: 0))
     let typed = text.replace(NSRange(location: 0, length: 0), with: "A")

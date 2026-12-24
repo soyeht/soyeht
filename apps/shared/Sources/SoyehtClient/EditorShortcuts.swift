@@ -75,20 +75,6 @@ public struct EditorShortcut: Equatable, Sendable {
       return editorKeyEquivalent(with: event)
     }
 
-    /// AppKit's text view gives the keyboard away at Return and Tab while it is read-only: copying
-    /// and the discard key would then reach nothing. Here they do nothing.
-    open override func keyDown(with event: NSEvent) {
-      if !isEditable, !event.modifierFlags.contains(.control),
-        let key = event.charactersIgnoringModifiers, Self.keysThatLeave.contains(key)
-      {
-        return
-      }
-      super.keyDown(with: event)
-    }
-
-    /// Return, Enter, Tab and Shift+Tab.
-    private static let keysThatLeave: Set<String> = ["\r", "\u{3}", "\t", "\u{19}"]
-
     open func editorKeyEquivalent(with event: NSEvent) -> Bool {
       super.performKeyEquivalent(with: event)
     }

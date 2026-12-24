@@ -220,21 +220,19 @@ extension EngineClient {
   public func loadEditorViewport(
     fileId: String, fromLine: UInt32, scrolledOn page: UInt64? = nil
   ) async throws {
+    // Every line that was typed is on the page a paused pane holds (`EditorWriteQueue.shown(in:)`),
+    // which scrolls and is copied without the engine; another page would be of another text.
     guard let view = editorFiles[fileId] else { throw ClientFailure.invalidSnapshot }
     // A command's page is about to replace the scroll position, so this one is dropped; the view
-    // asks again from where it is when that page is drawn. A pane that takes no edits keeps the
-    // page that shows the ones the engine has not.
-    guard editorCommandReads[fileId] == nil, view.takesEdits, page ?? view.pageRead == view.pageRead
+    // asks again from where it is when that page is drawn.
+    guard view.takesEdits, editorCommandReads[fileId] == nil, page ?? view.pageRead == view.pageRead
     else { return }
-    do { try await takeEditorPage(fileId, from: fromLine) } catch ClientFailure.editorCommand(
-      ClientPolicy.editorEditsHeld)
-    {
-      // The page on screen has what was typed, and this one has not: it stays.
-    }
+    try await takeEditorPage(fileId, from: fromLine, byCommand: false)
   }
 
   /// Whether a read asked at `generation` may still replace the text on screen: since then no key
-  /// was typed and no change reported, and nothing typed is on its way.
+  /// was typed and no change reported, and nothing typed is on its way. Edits that wait here are
+  /// no matter: `acceptEditorRead` makes them in the page, or keeps the one that has them.
   private func editorReadIsCurrent(_ fileId: String, _ generation: UInt64) -> Bool {
     editorRefreshGeneration[fileId] ?? 0 == generation && editorWriteTasks[fileId] == nil
   }
@@ -246,22 +244,28 @@ extension EngineClient {
     return turn
   }
 
-  /// Reads the page from `start` and takes it. Of two requests of one kind for a file, scroll or
-  /// command, the later one wins and the earlier gives up. A key typed or a change reported while
-  /// the read was on its way asks again, after the writes: an answer without that key would take
-  /// it off the screen. The read names no revision, so a file someone else has changed answers
-  /// with its new one instead of refusing. Nil when a later request won; it throws when the page
-  /// has no place for edits that are only here.
+  /// Reads the page from `start`, takes it and gives it back as it is shown. Of two requests of
+  /// one kind for a file, scroll or command, the later one wins and the earlier gives up. A key
+  /// typed or a change reported while the read was on its way asks again, after the writes: an
+  /// answer without that key would take it off the screen. The read names no revision, so a file
+  /// someone else has changed answers with its new one instead of refusing. Nil when nothing was
+  /// taken. A page that has no place for the edits held here is not: a command of the person says
+  /// so, and a scroll stays where it is.
   @discardableResult
-  private func takeEditorPage(_ fileId: String, from start: UInt32) async throws
-    -> FileReadResult?
+  private func takeEditorPage(_ fileId: String, from start: UInt32, byCommand: Bool)
+    async throws -> FileReadResult?
   {
     let turn = turnEditorPage(fileId)
+    if byCommand { sendAgainWhatWasUnanswered(fileId) }
     while editorFiles[fileId] != nil {
       await settleEditorWrites(fileId)
       guard editorPageTurns[fileId] == turn else { break }
       // A key that came meanwhile is written first.
       if editorWriteTasks[fileId] != nil { continue }
+      if hasUnacknowledgedEdits(fileId), !connected { throw ClientFailure.disconnected }
+      guard editorFiles[fileId]?.takesEdits != false else {
+        return try pageNotTurned(byCommand: byCommand)
+      }
       let generation = editorRefreshGeneration[fileId] ?? 0
       let answer: Result<FileReadResult, any Error>
       do {
@@ -271,15 +275,20 @@ extension EngineClient {
       }
       guard editorPageTurns[fileId] == turn else { break }
       guard editorReadIsCurrent(fileId, generation) else { continue }
-      let page = try answer.get()
-      guard acceptEditorRead(page, requested: EditorViewportPaging.pageLines) else {
-        throw ClientFailure.editorCommand(ClientPolicy.editorEditsHeld)
+      guard acceptEditorRead(try answer.get(), requested: EditorViewportPaging.pageLines) else {
+        return try pageNotTurned(byCommand: byCommand)
       }
       // A reload asked meanwhile holds the page this one replaced.
       turnEditorPage(fileId)
-      return page
+      return editorFiles[fileId]?.viewport
     }
     return nil
+  }
+
+  /// The page on screen stays, for the edits that are only there.
+  private func pageNotTurned(byCommand: Bool) throws -> FileReadResult? {
+    guard byCommand else { return nil }
+    throw ClientFailure.editorCommand(ClientPolicy.editorEditsHeld)
   }
 
   @discardableResult
@@ -433,10 +442,11 @@ extension EngineClient {
     defer {
       editorCommandReads[fileId] = editorCommandReads[fileId].flatMap { $0 > 1 ? $0 - 1 : nil }
     }
-    guard let page = try await takeEditorPage(fileId, from: start), let line else { return }
+    guard let page = try await takeEditorPage(fileId, from: start, byCommand: true), let line
+    else { return }
     let wanted = min(line, max(page.file.lineCount, 1) - 1)
     guard wanted < page.fromLine || wanted >= page.toLine else { return }
-    try await takeEditorPage(fileId, from: wanted)
+    try await takeEditorPage(fileId, from: wanted, byCommand: true)
   }
 
   // A command that names a line counts it in the whole file: the loaded page is only what is
@@ -505,6 +515,7 @@ extension EngineClient {
   public func revertEditorFile(
     _ fileId: String, versionId: String, baseRevision: String
   ) async throws -> FileRevertResult {
+    try await settleEditorWritesFully(fileId)
     let result = try await mutation(
       .fileRevert,
       FileRevertParams(
@@ -599,13 +610,15 @@ extension EngineClient {
   }
 
   @discardableResult
-  public func formatEditorFile(fileId: String, baseRevision: String) async throws
-    -> FileFormatResult
-  {
+  public func formatEditorFile(_ fileId: String) async throws -> FileFormatResult {
+    try await settleEditorWritesFully(fileId)
+    guard let revision = editorFiles[fileId]?.file.revision else {
+      throw ClientFailure.invalidSnapshot
+    }
     let result = try await mutation(
       .fileFormat,
       FileFormatParams(
-        fileId: fileId, baseRevision: baseRevision, idempotencyKey: UUID().uuidString)
+        fileId: fileId, baseRevision: revision, idempotencyKey: UUID().uuidString)
     ).decoded(FileFormatResult.self)
     upsertEditor(result.file)
     try await refreshEditorFile(fileId)
@@ -676,13 +689,14 @@ extension EngineClient {
 
   /// Takes a read. `requested` is how many lines it asked for; a read that does not say (the
   /// page `file.open` returns) keeps what the page it replaces had.
-  /// False when it has no place for edits that are only here, and the loaded page stays.
+  /// False when the page on screen stays, for edits that have no place in the read.
   @discardableResult
   func acceptEditorRead(_ result: FileReadResult, requested: UInt32? = nil) -> Bool {
-    let page = pageKeepingEdits(result)
+    let holdsNone = editorFiles[result.file.fileId]?.viewport == nil
+    let page = pageKeepingEdits(result) ?? (holdsNone ? result : nil)
     upsertEditor(result.file) {
       $0.saveStatus.read(result)
-      guard let page = page ?? ($0.viewport == nil ? result : nil) else { return }
+      guard let page else { return }
       if let requested {
         $0.viewportRequestedLines = requested
       } else if $0.viewport?.fromLine != result.fromLine {
@@ -725,6 +739,7 @@ extension EngineClient {
   private func resolveEditorReview(
     method: RequestMethod, fileId: String, hunkId: String, baseRevision: String
   ) async throws -> EditorReviewResult {
+    try await settleEditorWritesFully(fileId)
     let result = try await mutation(
       method,
       EditorReviewParams(

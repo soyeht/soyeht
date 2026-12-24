@@ -4,164 +4,6 @@ import Testing
 
 @testable import SoyehtClient
 
-/// One file as the engine holds it, and the connection to it: what a write, a save and a change
-/// on disk do to its revision, the receipt of each key, and requests that fail while it is down.
-@MainActor private final class FakeFileEngine {
-  var lines: [String]
-  var revision = 1
-  var diskRevision = 1
-  var dirty = false
-  var conflicted = false
-  var paneOpen = true
-  /// The next write is taken, and the connection ends before its answer.
-  var losesNextAnswer = false
-  var refusal: ClientFailure?
-  /// How many of the next writes get no answer in time, on a connection that stays up.
-  var unanswered = 0
-  /// What the next writes fail with on this side, on a connection that stays up.
-  var unreadableAnswer: (any Error)?
-  /// Runs once, after the next answer of this method is made and before it is given.
-  var beforeAnswer: (method: RequestMethod, run: () -> Void)?
-  private(set) var closes = 0
-  /// Every write asked for: its key, the revision it names and what it types.
-  private(set) var writes: [(key: String, base: String, text: String)] = []
-  private var receipts: [String: JsonValue] = [:]
-  let client = EngineClient(socket: "/tmp/editor-reconnect.sock")
-  let pane = Pane(
-    paneId: "pane-1", workspaceId: "workspace-1", name: "a.txt", cwd: "/repo", mode: .editor,
-    state: .idle, source: .protocol, confidence: 1, phrase: "editing a.txt", generation: 1,
-    cols: 80, rows: 24, record: false)
-
-  init(lines: [String]) {
-    self.lines = lines
-    client.requestStub = { [unowned self] in try self.answer($0, $1) }
-  }
-
-  var document: FileDocument {
-    FileDocument(
-      fileId: "file-1", paneId: "pane-1", workspaceId: "workspace-1", path: "src/a.txt",
-      language: .plain_text, revision: "\(revision)", diskRevision: "\(diskRevision)",
-      lineCount: UInt32(lines.count), byteCount: "9", dirty: dirty, conflicted: conflicted,
-      watching: true)
-  }
-
-  func page(from: Int, count: Int) throws -> FileReadResult {
-    guard from < lines.count else { throw ClientFailure.remote("invalid_params", "No such line") }
-    let read = lines[from..<min(lines.count, from + count)]
-    return FileReadResult(
-      file: document, source: .buffer, fromLine: UInt32(from), toLine: UInt32(from + read.count),
-      lines: zip(read.indices, read).map {
-        EditorLine(line: UInt32($0), text: $1, highlights: [])
-      })
-  }
-
-  private func answer(_ method: RequestMethod, _ params: JsonValue) throws -> JsonValue {
-    guard client.connected else { throw ClientFailure.disconnected }
-    let result = try result(method, params)
-    if let hook = beforeAnswer, hook.method == method {
-      beforeAnswer = nil
-      hook.run()
-    }
-    return result
-  }
-
-  private func result(_ method: RequestMethod, _ params: JsonValue) throws -> JsonValue {
-    switch method {
-    case .fileRead:
-      return try .encoded(
-        page(from: params["fromLine"].int ?? 0, count: params["lineCount"].int ?? 0))
-    case .fileWrite: return try write(params)
-    case .paneClose:
-      closes += 1
-      return .object([:])
-    default: return .object([:])
-    }
-  }
-
-  private func write(_ params: JsonValue) throws -> JsonValue {
-    let request = try params.decoded(FileWriteParams.self)
-    writes.append(
-      (request.idempotencyKey, request.baseRevision, request.edits.map(\.text).joined()))
-    if unanswered > 0 {
-      unanswered -= 1
-      throw ClientFailure.requestTimeout(RequestMethod.fileWrite.rawValue)
-    }
-    if let unreadableAnswer { throw unreadableAnswer }
-    if let receipt = receipts[request.idempotencyKey] { return receipt }
-    if let refusal { throw refusal }
-    guard request.baseRevision == "\(revision)" else {
-      throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "File revision changed")
-    }
-    lines = try page(from: 0, count: lines.count).applying(request.edits).lines.map(\.text)
-    revision += 1
-    (dirty, conflicted) = (true, false)
-    let result = try JsonValue.encoded(FileWriteResult(file: document, changedLines: []))
-    receipts[request.idempotencyKey] = result
-    if losesNextAnswer {
-      losesNextAnswer = false
-      client.disconnect()
-      throw ClientFailure.disconnected
-    }
-    return result
-  }
-
-  /// Another program writes the file. With a draft the engine keeps both versions; without one it
-  /// takes the new text.
-  func changeOnDisk(_ text: [String]) {
-    diskRevision += 1
-    if dirty {
-      conflicted = true
-    } else {
-      lines = text
-      revision += 1
-    }
-  }
-
-  /// The steps of a session after the greeting: the snapshot, then the connection is up.
-  func connect() async throws {
-    let files = paneOpen ? [try JsonValue.encoded(document)] : []
-    client.panes = paneOpen ? [pane] : []
-    client.connectionActor = Actor(role: .human_local, client: "test")
-    try client.applyEditorSnapshot(["files": files], panes: client.panes)
-    try await client.settleConnection(followsEveryTerminal: false)
-    await client.settleEditorWrites("file-1")
-  }
-
-  /// A connected client that holds the page from `line`.
-  func open(from line: UInt32 = 0) async throws {
-    try await connect()
-    _ = try await client.readEditorFile(fileId: "file-1", fromLine: line, lineCount: 100)
-  }
-
-  func type(_ text: String, line: UInt32, column: UInt32) {
-    let at = TextPosition(line: line, column: column)
-    client.enqueueEditorEdits(
-      fileId: "file-1", edits: [TextEdit(range: TextRange(start: at, end: at), text: text)])
-  }
-
-  /// A draft the engine has, then text typed without a connection while another program writes
-  /// the file.
-  func returnToAConflict() async throws {
-    type("!", line: 0, column: 3)
-    await client.settleEditorWrites("file-1")
-    client.disconnect()
-    type("?", line: 0, column: 4)
-    changeOnDisk(["theirs"])
-    try await connect()
-  }
-
-  /// The same without a draft: the text that was typed on is gone.
-  func returnToARefusal() async throws {
-    client.disconnect()
-    type("!", line: 0, column: 3)
-    changeOnDisk(["theirs"])
-    try await connect()
-  }
-
-  var view: EditorFileView? { client.editorFiles["file-1"] }
-  var shown: [String] { view?.viewport?.lines.map(\.text) ?? [] }
-}
-
 @MainActor @Test func whatIsTypedWithoutAConnectionReachesTheFileWhenItReturns() async throws {
   let engine = FakeFileEngine(lines: ["one", "two"])
   try await engine.open()
@@ -257,11 +99,91 @@ import Testing
   #expect(Set(engine.writes.prefix(3).map(\.key)).count == 1)
 }
 
+/// Without another keystroke, what the person asks for sends them: a save, and a close.
+@MainActor @Test func aSaveAndACloseSendWhatGotNoAnswerOnAConnectionThatIsUp() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  let client = engine.client
+  try await engine.open()
+  engine.unreadableAnswer = ClientFailure.invalidFrame
+  engine.type("!", line: 0, column: 3)
+  await client.settleEditorWrites("file-1")
+  #expect(engine.writes.count == 1)
+
+  // Once for each press. Nothing was refused, so the close offers no discard.
+  await #expect(throws: ClientFailure.self) { try await client.saveEditorFile("file-1") }
+  #expect(engine.writes.count == 2)
+  await client.closePaneSavingEdits("pane-1")
+  #expect(engine.writes.count == 3)
+  #expect(client.problem == "a.txt: \(ClientPolicy.editorEditsCloseAgain)")
+  #expect(engine.closes == 0)
+  #expect(engine.shown == ["one!"])
+
+  engine.unreadableAnswer = nil
+  try await client.saveEditorFile("file-1")
+  #expect(engine.lines == ["one!"])
+  #expect(engine.view?.headerStatus == .saved)
+
+  engine.unreadableAnswer = ClientFailure.invalidFrame
+  engine.type("?", line: 0, column: 4)
+  await client.settleEditorWrites("file-1")
+  engine.unreadableAnswer = nil
+  await client.closePaneSavingEdits("pane-1")
+  #expect(engine.lines == ["one!?"])
+  #expect(engine.closes == 1)
+}
+
+/// A full pane takes no keystroke, so nothing would send the edits again: they go by themselves.
+@MainActor @Test func aFullPaneWhoseAnswerCannotBeReadComesBackByItself() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  engine.unreadableAnswer = ClientFailure.invalidFrame
+  engine.type(engine.fullPaste, line: 0, column: 0)
+  await engine.client.settleEditorWrites("file-1")
+  #expect(engine.view?.takesEdits == false)
+  #expect(engine.pauseText == ClientPolicy.editorEditsFullSending)
+  #expect(engine.client.problem == ClientFailure.invalidFrame.localizedDescription)
+  engine.client.problem = nil
+  await #expect(throws: ClientFailure.self) {
+    try await engine.client.saveEditorFile("file-1")
+  }
+
+  engine.unreadableAnswer = nil
+  #expect(await settle { engine.view?.takesEdits == true })
+  #expect(engine.lines == [engine.fullPaste + "one"])
+  #expect(engine.pauseText == nil)
+  #expect(engine.client.problem == nil)
+}
+
+/// What a full pane says ends the pause is what ends it.
+@MainActor @Test func aFullPaneSaysWhatItWaitsFor() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.openWithADraft()
+  engine.type(engine.fullPaste, line: 0, column: 0)
+  #expect(engine.pauseText == ClientPolicy.editorEditsFullSending)
+  await engine.client.settleEditorWrites("file-1")
+  #expect(engine.pauseText == nil)
+
+  engine.client.disconnect()
+  engine.type(engine.fullPaste, line: 0, column: 0)
+  #expect(engine.pauseText == ClientPolicy.editorEditsFull)
+  engine.changeOnDisk(["theirs"])
+  try await engine.connect()
+  #expect(engine.view?.takesEdits == false)
+  #expect(engine.pauseText == ClientPolicy.editorEditsFullConflict)
+  await engine.client.closePaneSavingEdits("pane-1")
+  #expect(engine.client.problem == "a.txt: \(ClientPolicy.editorEditsCloseConflict)")
+
+  try await engine.client.keepEditorDraft(
+    fileId: "file-1", baseRevision: engine.document.revision)
+  #expect(engine.view?.takesEdits == true)
+  #expect(engine.lines == [engine.fullPaste + engine.fullPaste + "one!"])
+}
+
 @MainActor @Test func typingStopsWhenAsMuchWaitsAsTheClientKeepsAndNothingIsDropped() async throws {
   let engine = FakeFileEngine(lines: ["one"])
   try await engine.open()
   engine.client.disconnect()
-  let paste = String(repeating: "x", count: ClientPolicy.capsEditorUnsentBytes / 2)
+  let paste = String(engine.fullPaste.prefix(ClientPolicy.capsEditorUnsentBytes / 2))
   engine.type(paste, line: 0, column: 0)
   #expect(engine.view?.takesEdits == true)
   engine.type(paste, line: 0, column: 0)
@@ -288,8 +210,7 @@ import Testing
   try await engine.open()
   engine.client.panes[0].mode = .writing
   engine.client.disconnect()
-  engine.type(
-    String(repeating: "x", count: ClientPolicy.capsEditorUnsentBytes), line: 0, column: 0)
+  engine.type(engine.fullPaste, line: 0, column: 0)
   // It has no line of its own for the reason, so the person is told.
   #expect(engine.view?.takesEdits == false)
   #expect(engine.client.problem == ClientPolicy.editorEditsFull)
@@ -360,6 +281,17 @@ import Testing
   #expect(engine.view?.asksToDiscard == false)
   #expect(await !settle(within: .milliseconds(100)) { engine.shown != ["one!"] })
 
+  // Without a connection there is no text to load, so nothing is given up, and that is said.
+  engine.client.disconnect()
+  #expect(engine.client.problem == nil)
+  engine.client.askToDiscardRefusedEdits(in: "file-1")
+  engine.client.answerDiscardQuestion(in: "file-1", discards: true)
+  #expect(await settle { engine.client.problem == ClientPolicy.editorDiscardFailed })
+  #expect(engine.shown == ["one!"])
+  #expect(engine.view?.takesEdits == false)
+  engine.client.problem = nil
+  try await engine.connect()
+
   engine.client.askToDiscardRefusedEdits(in: "file-1")
   engine.client.answerDiscardQuestion(in: "file-1", discards: true)
   #expect(await settle { engine.shown == ["theirs"] })
@@ -368,9 +300,7 @@ import Testing
 
 @MainActor @Test func typingGoesOnAfterAReconnectionThatHadNothingToSend() async throws {
   let engine = FakeFileEngine(lines: ["one"])
-  try await engine.open()
-  engine.type("!", line: 0, column: 3)
-  await engine.client.settleEditorWrites("file-1")
+  try await engine.openWithADraft()
   // The engine has the edit, and the page was not read again yet.
   engine.client.disconnect()
   #expect(engine.shown == ["one!"])

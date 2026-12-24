@@ -11,7 +11,8 @@ public enum EditorHeaderStatus: String, Sendable {
 /// Why a file takes no keystrokes: the engine refused what was typed, or too much waits for it.
 /// The pane says it for as long as it lasts.
 public struct EditorEditRefusal: Equatable, Sendable {
-  public let text: String
+  /// The pane says `EngineClient.editorPauseText`, which knows what a full pane waits for.
+  let text: String
   /// False when the text the edits were typed on is gone: sent again, they are refused again.
   public let offersRetry: Bool
   /// False while the edits can still reach the file by themselves.
@@ -88,7 +89,18 @@ extension EngineClient {
   private func pauseFull(_ fileId: String, _ file: FileDocument) {
     guard editorFiles[fileId]?.refusal == nil else { return }
     updateEditor(fileId) { $0.refusal = .full }
-    if isWriting(file) { tell(ClientFailure.editorCommand(ClientPolicy.editorEditsFull)) }
+    if isWriting(file), let text = editorFiles[fileId].flatMap(editorPauseText) {
+      tell(ClientFailure.editorCommand(text))
+    }
+  }
+
+  /// Why typing is paused, and what ends it; nil while it is not. As much waiting as the client
+  /// keeps is no refusal, and what it waits for is the connection, the engine or the person.
+  public func editorPauseText(_ view: EditorFileView) -> String? {
+    guard view.refusal == .full else { return view.refusal?.text }
+    let waitsForChoice = editorWriteQueues[view.file.fileId]?.meetsUnseenConflict(view.file) == true
+    if waitsForChoice, !isWriting(view.file) { return ClientPolicy.editorEditsFullConflict }
+    return connected ? ClientPolicy.editorEditsFullSending : ClientPolicy.editorEditsFull
   }
 
   func hasUnacknowledgedEdits(_ fileId: String) -> Bool {
@@ -108,10 +120,17 @@ extension EngineClient {
 
   /// Waits until the engine has every edit, for a request that is about the text on screen.
   func settleEditorWritesFully(_ fileId: String) async throws {
+    sendAgainWhatWasUnanswered(fileId)
     await settleEditorWrites(fileId)
     guard hasUnacknowledgedEdits(fileId) else { return }
     guard connected else { throw ClientFailure.disconnected }
     throw ClientFailure.editorCommand(ClientPolicy.editorEditsHeld)
+  }
+
+  /// The person asks for something that needs the edits in the file: on a connection that is up,
+  /// what got no answer is sent once more for it.
+  func sendAgainWhatWasUnanswered(_ fileId: String) {
+    if connected, editorWriteQueues[fileId]?.halt == .unanswered { releaseEditorWrites(fileId) }
   }
 
   private func startEditorWriteTask(_ fileId: String) {
@@ -157,11 +176,18 @@ extension EngineClient {
         guard connectionRevision == connection else { continue }
         guard case ClientFailure.requestLineFull = error else {
           // No answer in time: whoever waits for the edits is not held for another one. A failure
-          // of any other kind is told once, and the next keystroke or connection tries again.
+          // of any other kind is told once, and the next keystroke or connection tries again; a
+          // pane that is full takes no keystroke until the last edit is taken, so there it goes
+          // on by itself too.
           halt(fileId, .unanswered)
-          if (error as? ClientFailure)?.canRetry == true { return retryEditorWrites(fileId) }
-          if editorWriteQueues[fileId]?.failureTold == false { tell(error) }
-          editorWriteQueues[fileId]?.failureTold = true
+          let passes = (error as? ClientFailure)?.canRetry == true
+          if !passes, editorWriteQueues[fileId]?.failureTold == false {
+            editorWriteQueues[fileId]?.failureTold = true
+            tell(error)
+          }
+          if passes || editorFiles[fileId]?.refusal == .full {
+            retryEditorWrites(fileId, afterNoAnswer: passes)
+          }
           return
         }
         do { try await Task.sleep(for: Self.editorRetryWait) } catch { return }
@@ -172,10 +198,14 @@ extension EngineClient {
 
   private static let editorRetryWait = Duration.milliseconds(ClientPolicy.editorSaveRetryMs)
 
-  private func retryEditorWrites(_ fileId: String) {
+  private func retryEditorWrites(_ fileId: String, afterNoAnswer: Bool) {
+    guard let wait = editorWriteQueues[fileId]?.takeRetry(afterNoAnswer: afterNoAnswer) else {
+      return
+    }
     Task { [weak self] in
-      do { try await Task.sleep(for: Self.editorRetryWait) } catch { return }
-      if self?.connected == true { self?.releaseEditorWrites(fileId) }
+      do { try await Task.sleep(for: wait) } catch { return }
+      self?.editorWriteQueues[fileId]?.retryWaits = false
+      self?.sendAgainWhatWasUnanswered(fileId)
     }
   }
 
@@ -245,9 +275,10 @@ extension EngineClient {
   /// The person gives up what the engine refused and takes the file as it is: the only thing that
   /// discards typed text. The page is read first, so a read that fails discards nothing.
   func discardRefusedEditorEdits(_ fileId: String) async throws {
-    guard editorWriteQueues[fileId]?.halt == .refused,
-      let page = try await readHeldEditorPage(fileId)
-    else { return }
+    guard editorWriteQueues[fileId]?.halt == .refused else { return }
+    guard let page = try await readHeldEditorPage(fileId) else {
+      throw ClientFailure.editorCommand(ClientPolicy.editorDiscardFailed)
+    }
     editorWriteQueues[fileId] = nil
     updateEditor(fileId) {
       $0.refusal = nil
@@ -264,14 +295,16 @@ extension EngineClient {
   }
 
   /// The answer to that question, the only way to a discard: anything but the button that
-  /// discards keeps the text.
+  /// discards keeps the text. A discard that could not be made is said, also without a connection:
+  /// the person asked for it, and the text they gave up is still there.
   public func answerDiscardQuestion(in fileId: String, discards: Bool) {
     guard editorFiles[fileId]?.asksToDiscard == true else { return }
     updateEditor(fileId) { $0.asksToDiscard = false }
     guard discards else { return }
     Task {
       do { try await discardRefusedEditorEdits(fileId) } catch {
-        reportEditorFailure(error, fileId: fileId)
+        let passes = (error as? ClientFailure)?.isTransient == true
+        tell(passes ? ClientFailure.editorCommand(ClientPolicy.editorDiscardFailed) : error)
       }
     }
   }
@@ -363,10 +396,20 @@ extension EngineClient {
       editorWriteQueues[fileId]?.closeConfirmed = true
       return
     }
+    sendAgainWhatWasUnanswered(fileId)
     await settleEditorWrites(fileId)
-    guard hasUnacknowledgedEdits(fileId), let file = editorFiles[fileId]?.file else { return }
-    let why = connected ? ClientPolicy.editorEditsCloseHeld : ClientPolicy.editorEditsCloseOffline
-    throw ClientFailure.editorCommand("\(WorkspaceFolderPolicy.name(of: file.path)): \(why)")
+    guard hasUnacknowledgedEdits(fileId), let view = editorFiles[fileId] else { return }
+    let why =
+      if !connected {
+        ClientPolicy.editorEditsCloseOffline
+      } else if editorWriteQueues[fileId]?.halt == .conflict {
+        ClientPolicy.editorEditsCloseConflict
+      } else if view.refusal?.offersDiscard == true {
+        ClientPolicy.editorEditsCloseHeld
+      } else {
+        ClientPolicy.editorEditsCloseAgain
+      }
+    throw ClientFailure.editorCommand("\(WorkspaceFolderPolicy.name(of: view.file.path)): \(why)")
   }
 
   /// The close the person answered for did not happen: the next one asks again.

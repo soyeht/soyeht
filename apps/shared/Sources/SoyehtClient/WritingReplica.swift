@@ -138,7 +138,8 @@ extension EngineClient {
     value: String? = nil, image: WebHostAttachment? = nil
   ) async throws -> WritingFormatResult {
     let key = UUID().uuidString
-    let result: WritingFormatResult = try await withWritingRevision(fileId) { revision in
+    let result: WritingFormatResult = try await withWritingRevision(fileId, changesText: true) {
+      revision in
       try await self.mutation(
         .writingFormat,
         WritingFormatParams(
@@ -209,7 +210,8 @@ extension EngineClient {
     fileId: String, lineId: String, variantId: String
   ) async throws -> WritingVariantResult {
     let key = UUID().uuidString
-    let result: WritingVariantResult = try await withWritingRevision(fileId) { revision in
+    let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
+      revision in
       try await self.mutation(
         .writingVariantSelect,
         WritingVariantSelectParams(
@@ -225,7 +227,8 @@ extension EngineClient {
     fileId: String, lineId: String, variantId: String
   ) async throws -> WritingVariantResult {
     let key = UUID().uuidString
-    let result: WritingVariantResult = try await withWritingRevision(fileId) { revision in
+    let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
+      revision in
       try await self.mutation(
         .writingVariantRemove,
         WritingVariantRemoveParams(
@@ -301,10 +304,16 @@ extension EngineClient {
     return result
   }
 
+  /// Runs `operation` on the text the engine has. One that `changesText` needs every edit there
+  /// first: the engine refuses an edit that comes after it as one of an older text.
   private func withWritingRevision<Value>(
-    _ fileId: String, operation: (String) async throws -> Value
+    _ fileId: String, changesText: Bool = false, operation: (String) async throws -> Value
   ) async throws -> Value {
-    await settleEditorWrites(fileId)
+    if changesText {
+      try await settleEditorWritesFully(fileId)
+    } else {
+      await settleEditorWrites(fileId)
+    }
     do { return try await operation(try writingRevision(fileId)) } catch {
       guard case ClientFailure.remote(ErrorKind.stale_version.rawValue, _, _) = error else {
         throw error

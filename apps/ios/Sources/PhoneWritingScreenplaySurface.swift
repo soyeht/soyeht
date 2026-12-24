@@ -188,17 +188,9 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       _ textView: UITextView, shouldChangeTextIn range: NSRange,
       replacementText: String
     ) -> Bool {
-      guard !applying, text.away == nil,
-        let edit = ScreenplayInteraction.typingEdit(
-          source: text.source, firstLine: text.firstLine, range: range, replacement: replacementText
-        )
-      else { return false }
-      text.source = edit.source
-      parent.client.enqueueEditorEdits(
-        fileId: parent.file.file.fileId, edits: [edit.wireEdit])
-      render(selection: NSRange(location: edit.cursor, length: 0))
-      parent.onEditingActivity()
-      updateElementMenu()
+      if !applying {
+        make(parent.file.screenplayTyping(in: text, range: range, replacement: replacementText))
+      }
       return false
     }
 
@@ -281,11 +273,11 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
     }
 
     private func applyLine(kind: ScreenplayElementKind, value: String, range: NSRange) {
-      guard text.away == nil,
-        let edit = ScreenplayInteraction.typingEdit(
-          source: text.source, firstLine: text.firstLine, range: range,
-          replacement: ScreenplayInteraction.formattedLine(value, as: kind))
-      else { return }
+      make(parent.file.screenplayLine(in: text, range: range, words: value, as: kind))
+    }
+
+    private func make(_ edit: ScreenplayTypingEdit?) {
+      guard let edit else { return }
       text.source = edit.source
       parent.client.enqueueEditorEdits(
         fileId: parent.file.file.fileId, edits: [edit.wireEdit])

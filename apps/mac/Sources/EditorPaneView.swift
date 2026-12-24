@@ -60,9 +60,9 @@ struct EditorPaneView: View {
             text: "The file changed on disk while this draft was open.",
             actionTitle: "Compare versions", action: { showConflict = true })
         }
-        if let refusal = view.refusal {
+        if let refusal = view.refusal, let text = client.editorPauseText(view) {
           EditorBanner(
-            text: refusal.text,
+            text: text,
             actionTitle: refusal.offersDiscard ? ClientPolicy.editorEditsDiscard : "",
             actionHelp: "\(ClientPolicy.editorEditsDiscard) (⇧⌘⌫)",
             retry: refusal.offersRetry

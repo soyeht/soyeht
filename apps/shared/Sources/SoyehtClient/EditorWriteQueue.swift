@@ -47,6 +47,9 @@ struct EditorWriteQueue {
   /// A failure of these edits that nothing else shows was told: the next keystroke does not tell
   /// it again.
   var failureTold = false
+  /// A try that nobody asked for is on its way (`takeRetry`).
+  var retryWaits = false
+  private var backoff = ReconnectBackoff()
   /// What the unacknowledged batches take, counted as they come and go: a keystroke does not
   /// count them again.
   private(set) var unsentBytes = 0
@@ -79,12 +82,23 @@ struct EditorWriteQueue {
     }
   }
 
+  /// The wait before a try that nobody asked for; nil while one is on its way already. After no
+  /// answer in time the request itself was the wait. An answer that cannot be read comes at once
+  /// and would come again, with everything sent each time, so those tries come further apart
+  /// until one is taken.
+  mutating func takeRetry(afterNoAnswer: Bool) -> Duration? {
+    guard !retryWaits else { return nil }
+    retryWaits = true
+    return afterNoAnswer ? .milliseconds(ClientPolicy.editorSaveRetryMs) : backoff.next()
+  }
+
   mutating func sending() { batches[acknowledged].attempted = true }
 
   mutating func acknowledge(revision: String) {
     batches[acknowledged].revision = revision
     unsentBytes -= Batch.bytes(batches[acknowledged].edits)
     failureTold = false
+    backoff.reset()
     acknowledged += 1
     base = revision
   }

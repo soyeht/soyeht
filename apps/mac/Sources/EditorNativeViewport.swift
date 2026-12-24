@@ -146,7 +146,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       textView.onToggleSoftWrap = parent.onToggleSoftWrap
       textView.onDiscardRefusedEdits = parent.onDiscardRefusedEdits
       textView.vimEnabled = parent.vimEnabled
-      if textView.isEditable != view.takesEdits { textView.isEditable = view.takesEdits }
+      textView.takeEdits(as: view)
       if wasVimEnabled, !parent.vimEnabled { vim.reset() }
       wasVimEnabled = parent.vimEnabled
       publishVimState()

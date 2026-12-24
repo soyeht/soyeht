@@ -4351,6 +4351,10 @@
         "packageLocked": {
           "type": "boolean",
           "description": "True when the engine installs that package once from a lockfile it carries, with every dependency checked by integrity; false when the runner downloads it and its dependencies on the first start, unchecked."
+        },
+        "startsInTerminal": {
+          "type": "boolean",
+          "description": "True when a terminal pane started with this harness now would tell which session it is (`pane.create` with `mode` terminal and `harness`, contract 28, section 3): the engine has a way to make it on this system and finds the harness's own program. Absent from an engine that does not say, where a client offers no harness for a terminal."
         }
       },
       "required": [
@@ -19116,11 +19120,16 @@
       "editorEditsLostOnClose": "Its last changes are not saved and will be lost.",
       "editorEditsLostWithPane": "An editor tab was closed before its last changes were saved:",
       "editorEditsFull": "Too much text is waiting for the connection. Typing comes back by itself once your changes are sent.",
+      "editorEditsFullSending": "Too much text is waiting to be sent. Typing comes back by itself once your changes are in the file.",
+      "editorEditsFullConflict": "Too much text is waiting for your choice. Typing comes back once you choose which version to keep.",
       "editorEditsCloseOffline": "The last changes are not in the file yet, so it stays open. Close it again when Soyeht is connected and has sent them.",
       "editorEditsCloseHeld": "The last changes are not in the file yet, so it stays open. Close it again once they are sent, or discard them first.",
+      "editorEditsCloseAgain": "The last changes are not in the file yet, so it stays open. Close it again to try once more.",
+      "editorEditsCloseConflict": "The last changes are not in the file yet, so it stays open. Choose which version to keep first.",
       "editorDiscardQuestion": "Discard your last changes?",
       "editorDiscardNote": "They are not in the file and cannot be brought back. Copy what you need first.",
       "editorDiscardKeep": "Keep my changes",
+      "editorDiscardFailed": "Nothing was discarded, because the current text could not be loaded. Check the connection and discard again.",
       "diagnosticsTitle": "Diagnostics",
       "diagnosticsSummary": "Copies a report of this Soyeht and its recent logs, with paths, names, addresses and tokens removed, to paste into a support message.",
       "diagnosticsAction": "Copy diagnostics",
@@ -19226,6 +19235,7 @@
       "machineSshUnusable": "SSH on this computer could not start: its configuration has an error, or the program is missing.",
       "machineVersion": "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both.",
       "machineUnreachable": "This machine cannot be reached. Soyeht keeps trying.",
+      "machineAway": "Its workspaces and panes open here once it is connected.",
       "machineNotSoyeht": "This machine answered with something that is not Soyeht.",
       "machineEngineChanged": "The Soyeht on this machine is not the one this app knew: it was set up again, or another machine answered. Nothing kept for the old one is used until you confirm.",
       "machineEngineChangedConfirm": "Use this machine",
@@ -19245,6 +19255,7 @@
       "machineListUnreadable": "The list of saved machines could not be read, so none is shown. The file was not changed.",
       "machineNotSaved": "This computer could not save the machine, so it was not added.",
       "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
+      "machineRemoveMoveOpen": "A move from this machine is not over. Finish it or cancel it first, then remove the machine.",
       "deviceKindPhone": "phone",
       "deviceKindTablet": "tablet",
       "deviceKindComputer": "computer",

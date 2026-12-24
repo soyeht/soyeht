@@ -35,13 +35,13 @@ from pathlib import Path, PurePosixPath
 from check_swallowed_errors import blank_literals_and_comments, test_item_spans
 from gate_base import BASE_BRANCH, BaseError, resolve_base
 from gate_pr_text import pull_request, statements
+from generated_outputs import is_generated
 from hardening_gate import (
     ROOT,
     SOURCE_SUFFIXES,
     CommitTree,
     Tree,
     WorkingTree,
-    is_generated,
     mask,
     test_module_files,
 )

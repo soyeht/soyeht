@@ -15,8 +15,8 @@ use crate::{
 use serde_json::json;
 use soyeht_platform::log;
 use soyeht_protocol::{
-    Comment, PaneMode, PaneTurnEndedEvent, PromptOrigin, Role, TaskBlockedEvent, TaskMovedEvent,
-    TaskState, TurnStopReason, event,
+    Comment, PaneMode, PaneTurnEndedEvent, PromptOrigin, Role, Task, TaskBlockedEvent,
+    TaskMovedEvent, TaskState, TurnStopReason, event,
 };
 use soyeht_store::database::Event;
 use std::sync::{Mutex, PoisonError};
@@ -223,31 +223,35 @@ fn stopped_turn(core: &mut Core, ended: &PaneTurnEndedEvent) -> Result<()> {
         "The agent's turn on this task ended because {why}. The task has not moved: it is {} and the pane is idle.",
         errors::wire_name(&task.state)
     );
+    comment(core, &task, &text)?;
+    if task.created_by != "you" {
+        let line = format!("Task {}: {text}", task.task_id);
+        tell_chiefs(core, &task.workspace_id, &line, |id, _| id == ended.pane_id)?;
+    }
+    Ok(())
+}
+
+/// Writes a comment of the engine's own on `task`.
+pub(super) fn comment(core: &mut Core, task: &Task, text: &str) -> Result<()> {
     let comment = Comment {
         comment_id: Uuid::new_v4().to_string(),
         task_id: task.task_id.clone(),
         author: SYSTEM.into(),
-        text: text.clone(),
+        text: text.into(),
         at: core.timestamp(),
     };
-    let workspace = task.workspace_id.clone();
     let mutation = StorePort::mutate(
         &mut core.store,
         "engine-task-notice",
         &Uuid::new_v4().to_string(),
-        "task-stopped-turn",
+        "task-comment",
         |change| {
-            change.insert_comment(&workspace, &task.task_id, &comment)?;
-            Ok((json!({}), vec![events::commented(&task, &comment)]))
+            change.insert_comment(&task.workspace_id, &task.task_id, &comment)?;
+            Ok((json!({}), vec![events::commented(task, &comment)]))
         },
     )
     .map_err(errors::storage)?;
-    core.publish(&mutation.events)?;
-    if task.created_by != "you" {
-        let line = format!("Task {}: {text}", task.task_id);
-        tell_chiefs(core, &workspace, &line, |id, _| id == ended.pane_id)?;
-    }
-    Ok(())
+    core.publish(&mutation.events)
 }
 
 /// One prompt, from the engine, in each open chief pane of the workspace that `skip` (given the

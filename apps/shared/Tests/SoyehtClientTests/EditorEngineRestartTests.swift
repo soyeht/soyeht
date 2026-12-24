@@ -11,9 +11,6 @@
     guard let (fixture, client, observer, file, fileId) = try await openNotes() else { return }
     defer { fixture.tearDown(client, observer) }
     let revision = client.editorFiles[fileId]?.file.revision
-    // The person is told of what they asked for when the connection cuts it off, so the opening
-    // of the panes is over first: what is typed afterwards is told by nobody.
-    try await openingIsOver(client)
     #expect(client.problem == nil)
 
     fixture.engine?.terminate()
@@ -165,18 +162,10 @@
     await applier.value
   }
 
-  /// Waits for what a selection starts: requests one after the other, whose first may not have
-  /// left yet, so one look that finds nothing on its way is not enough.
-  @MainActor private func openingIsOver(_ client: EngineClient) async throws {
-    var quiet = 0
-    try await until {
-      quiet = client.channel.pending.count == 0 && client.replayGate.isIdle ? quiet + 1 : 0
-      return quiet == 20
-    }
-  }
-
   /// The engine with a file of two lines open, as saved, in `client` and in a second client that
-  /// watches it. Nil when the engine was not built.
+  /// watches it. The second one opens it: opening selects the pane, which starts requests nobody
+  /// waits for, and one that a stopped engine cuts off is told. `client` has asked for nothing but
+  /// the page when it gets the pane. Nil when the engine was not built.
   @MainActor private func openNotes() async throws -> (
     fixture: EngineFixture, client: EngineClient, observer: EngineClient, file: URL, fileId: String
   )? {
@@ -187,12 +176,16 @@
       try await fixture.startAndConnect(client)
       let file = fixture.directory.appendingPathComponent("notes.txt")
       try "one\ntwo\n".write(to: file, atomically: true, encoding: .utf8)
-      _ = try await client.createTerminalPane(directory: fixture.directory.path)
-      let workspaceId = try #require(client.selectedPane?.workspaceId)
-      let opened = try await client.openEditorFile(workspaceId: workspaceId, path: "notes.txt")
       observer.start()
-      try await until { observer.editorFiles[opened.file.fileId] != nil }
-      return (fixture, client, observer, file, opened.file.fileId)
+      try await until { observer.connected }
+      _ = try await observer.createTerminalPane(directory: fixture.directory.path)
+      let workspaceId = try #require(observer.selectedPane?.workspaceId)
+      let opened = try await observer.openEditorFile(workspaceId: workspaceId, path: "notes.txt")
+      let fileId = opened.file.fileId
+      try await until { client.editorFiles[fileId] != nil }
+      try await client.readEditorFile(fileId: fileId, fromLine: 0, lineCount: 100)
+      client.selectedPaneId = opened.pane.paneId
+      return (fixture, client, observer, file, fileId)
     } catch {
       fixture.tearDown(client, observer)
       throw error
