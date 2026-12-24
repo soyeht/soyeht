@@ -434,6 +434,10 @@ class SchemaTests(unittest.TestCase):
         message = self.schema["$defs"]["FileDiagnostic"]["properties"]["message"]
         self.assertEqual(message["maxLength"], self.schema["x-limits"]["diagnosticMessageChars"])
 
+    def test_the_name_of_a_symbol_is_bounded_by_the_named_limit(self):
+        """The engine cuts a longer name to the length the contract takes."""
+        self.assert_fields_bounded_by_limits({"fileSymbolNameChars": [("FileSymbol", "name")]})
+
     def test_avatar_field_bounds_are_the_named_limits(self):
         """Each avatar string is bounded by the limit that names it, and the engine's own limits are
         the ones the schema refuses at."""
