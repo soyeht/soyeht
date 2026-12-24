@@ -112,7 +112,7 @@ impl Computers {
             peer: peer.clone(),
             name: peer.name.clone(),
             listed: peer.name.clone(),
-            machine: Arc::new(Unreachable(None)),
+            machine: Arc::new(Unreachable),
         });
         (computers, self.others.len())
     }

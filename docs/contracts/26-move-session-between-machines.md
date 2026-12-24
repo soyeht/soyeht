@@ -600,9 +600,9 @@ by itself could start the agent here while the target has the session.
 that read has a deadline, and a read that fails gives `prepared` again. An engine that stopped during
 the read puts the move back to `prepared` when it starts.
 
-Today a failure of the engine's store, or of the commit before its read began, can leave a move
-`committing` with no read running: "Cancel the move" then ends at `movePausedCommitting` every time, and
-the way out is to restart the source's engine.
+A carrier cannot end `committing`. While the source says it, "Cancel the move" ends at the pause
+`movePausedCommitting`, however often it is pressed, and changes nothing on the source. A start of the
+source's engine ends the state, also when the read never began or the store did not take its result.
 
 Target: `receiving` → `received` → `arrived` → `started`, or `cancelled`.
 

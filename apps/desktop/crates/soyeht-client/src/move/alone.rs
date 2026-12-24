@@ -53,9 +53,9 @@ pub(super) fn releases_in(at: Option<f64>, now: f64, source: &str) -> String {
     )
 }
 
-/// The other end of a move, when the window has no way to it: no request reaches it. It holds the
-/// `capabilities` the engine offered, none when it never said.
-pub(super) struct Unreachable(pub(super) Option<Vec<Value>>);
+/// The other end of a move, when the window has no way to it: no request reaches it, and it never
+/// said what it offers.
+pub(super) struct Unreachable;
 
 impl Machine for Unreachable {
     fn call(&self, _: &Request) -> Result<Value> {
@@ -68,7 +68,7 @@ impl Machine for Unreachable {
         Err(Error::Disconnected)
     }
     fn capabilities(&self) -> Option<Vec<Value>> {
-        self.0.clone()
+        None
     }
     fn next_update(&self, _: &str, _: Duration) -> Option<MoveUpdatedEvent> {
         None

@@ -16,13 +16,11 @@ use super::super::{
     tests::script::{Rig, locked},
 };
 
+/// A computer that no request reaches, and whether it offers moves: none when it has not said.
 fn computer(id: &str, offers: impl Into<Option<bool>>) -> Computer {
-    let capabilities = offers.into().map(|offers| {
-        if offers {
-            vec![json!("session-move")]
-        } else {
-            Vec::new()
-        }
+    let case = json!({
+        "capabilities": {"source": offers.into().map_or(json!("not said"), Value::from)},
+        "faults": [{"on": "source", "do": "disconnect", "times": u64::MAX}],
     });
     Computer {
         peer: MovePeer {
@@ -31,7 +29,7 @@ fn computer(id: &str, offers: impl Into<Option<bool>>) -> Computer {
         },
         name: format!("Computer {id}"),
         listed: format!("Computer {id}"),
-        machine: Arc::new(Unreachable(capabilities)),
+        machine: Arc::new(Rig::new(&Value::Null, &case).source),
     }
 }
 
