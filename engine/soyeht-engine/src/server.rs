@@ -302,8 +302,8 @@ async fn read_requests(
             state.dispatch(&connection, request)
         })
         .await;
-        let outcome = match outcome {
-            Ok(Outcome::Offload(offload)) if offload.is_concurrent() => {
+        let outcome = match resolve_offload(&core, outcome, true).await {
+            Ok(Outcome::Offload(offload)) => {
                 // Its reply goes out when the work is done. The requests behind it do not wait.
                 let Ok(permit) = Arc::clone(&concurrent).acquire_owned().await else {
                     return CloseReason::WorkerFailed;
@@ -321,7 +321,7 @@ async fn read_requests(
                 ));
                 continue;
             }
-            other => resolve_offload(&core, other).await,
+            other => other,
         };
         let outcome = match outcome {
             Ok(Outcome::Catalog { method, params }) => {
@@ -379,7 +379,7 @@ async fn answer_concurrent(
     request: Concurrent,
     _permit: OwnedSemaphorePermit,
 ) {
-    let outcome = resolve_offload(&core, Ok(Outcome::Offload(request.offload))).await;
+    let outcome = resolve_offload(&core, Ok(Outcome::Offload(request.offload)), false).await;
     request.operation.finish(&outcome);
     if let Err(reason) =
         send_outcome(&outbox, request.method, request.request_id, false, outcome).await
@@ -550,13 +550,17 @@ async fn catalog_result(
 /// applies its result under the Core lock (ADR 0079). Late or failed work is
 /// answered with the request's timeout error; its result is discarded. The apply
 /// step may itself ask to wait again (a delete that waits for the saves it started
-/// after the jobs that were running); the request decides how many times.
+/// after the jobs that were running); the request decides how many times. With `in_order` it
+/// gives back a wait that lets the requests behind this one go on (`Offload::concurrent`).
 async fn resolve_offload(
     core: &Shared,
-    outcome: crate::errors::Result<Outcome>,
+    mut outcome: crate::errors::Result<Outcome>,
+    in_order: bool,
 ) -> crate::errors::Result<Outcome> {
-    let mut outcome = outcome;
     while let Ok(Outcome::Offload(offload)) = outcome {
+        if in_order && offload.is_concurrent() {
+            return Ok(Outcome::Offload(offload));
+        }
         let (timeout, work, expire) = offload.into_parts();
         let apply = match tokio::time::timeout(timeout, tokio::task::spawn_blocking(work)).await {
             Ok(Ok(apply)) => apply,
@@ -605,10 +609,11 @@ fn send_attachment_response(
 }
 
 #[cfg(test)]
+mod catalog_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
-    use tokio::io::AsyncWriteExt;
 
     /// The close that waits for the answer to `device.revoke`, with `outcome` as the result of that
     /// request: whether the frame sent is the one that closes the connection.
@@ -680,87 +685,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_blocked_catalog_worker_does_not_hold_the_next_rpc_on_the_same_socket() {
-        let directory =
-            std::env::temp_dir().join(format!("soyeht-catalog-{}", uuid::Uuid::new_v4()));
-        let mut state = Core::open(&directory).unwrap();
-        let (outbox, mut replies) = outbox::channel();
-        let connection = state.connect(true, false, outbox.clone()).unwrap();
-        state
-            .dispatch(
-                &connection,
-                serde_json::json!({
-                    "jsonrpc":"2.0", "id":0, "method":"hello",
-                    "params":{"client":"catalog-test","clientVersion":"1","protocolVersion":1}
-                }),
-            )
-            .unwrap();
-        let core = Arc::new(std::sync::Mutex::new(state));
-        let (catalog_tx, mut catalog_rx) = mpsc::channel(CATALOG_QUEUE_CAPACITY);
-        // Keep the receiver alive without running the catalogue worker.
-        let (server, mut client) = soyeht_platform::local::asynchronous::pair().unwrap();
-        let (mut reader, _) = transport::local(server);
-        let task = tokio::spawn({
-            let core = Arc::clone(&core);
-            let connection = connection.clone();
-            async move { read_requests(core, &catalog_tx, &connection, &outbox, &mut reader).await }
-        });
-        for (id, method) in [(1, "harness.list"), (2, "engine.status")] {
-            let mut bytes = Vec::new();
-            Frame::Json(
-                serde_json::to_vec(&serde_json::json!({
-                    "jsonrpc":"2.0", "id":id, "method":method, "params":{}
-                }))
-                .unwrap(),
-            )
-            .write_to(&mut bytes)
-            .unwrap();
-            client.write_all(&bytes).await.unwrap();
-        }
-        let queued = tokio::time::timeout(Duration::from_secs(1), catalog_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(queued.method, "harness.list");
-        let response = tokio::time::timeout(Duration::from_secs(1), async {
-            loop {
-                let packet = replies.next().await.unwrap().unwrap();
-                if let Frame::Json(bytes) = packet.frame {
-                    let value: Value = serde_json::from_slice(&bytes).unwrap();
-                    if value["id"] == 2 {
-                        break value;
-                    }
-                }
-            }
-        })
-        .await
-        .unwrap();
-        assert!(response["result"]["generation"].is_number());
-        task.abort();
-        // The aborted task still owns a handle to the core until it has been dropped.
-        let _ = task.await;
-        crate::test_paths::remove_after(core, directory);
-    }
-
-    #[tokio::test]
     async fn offloaded_request_timeout_returns_an_error_instead_of_waiting_forever() {
         let directory =
             std::env::temp_dir().join(format!("soyeht-offload-timeout-{}", uuid::Uuid::new_v4()));
         let core = Arc::new(std::sync::Mutex::new(Core::open(&directory).unwrap()));
+        // The work goes on until the request has been answered.
+        let (release, gate) = std::sync::mpsc::channel::<()>();
         let offload = crate::offload::Offload::new(
             "bounded work timed out",
             Duration::from_millis(5),
-            || {
-                std::thread::sleep(Duration::from_millis(50));
+            move || {
+                gate.recv_timeout(Duration::from_secs(30)).ok();
                 Ok(())
             },
             |_, result| result.map(|()| Outcome::Queued),
         );
-        let result = resolve_offload(&core, Ok(Outcome::Offload(offload))).await;
+        let result = resolve_offload(&core, Ok(Outcome::Offload(offload)), false).await;
         assert!(matches!(
             result,
             Err(Error::Internal(message)) if message == "bounded work timed out"
         ));
+        release.send(()).unwrap();
         drop(core);
         std::fs::remove_dir_all(directory).unwrap();
     }

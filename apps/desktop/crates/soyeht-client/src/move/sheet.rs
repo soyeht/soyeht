@@ -360,6 +360,16 @@ impl Sheet {
         ))
     }
 
+    /// "Check again": the computers that did not answer are asked again, and the others keep what they
+    /// said.
+    pub fn check_again(&mut self) {
+        for candidate in &mut self.candidates {
+            if candidate.readiness == Readiness::Failed {
+                candidate.readiness = Readiness::Checking;
+            }
+        }
+    }
+
     /// "Try again" after an end that left the session where it was: the first page again, over
     /// the same computers, which are asked afresh (what they said is not what they say now). What
     /// the person chose about the turn and the work after the move stays.
@@ -490,7 +500,8 @@ impl Sheet {
 
     /// Until the person picks a computer, the choice is the first of the list that is ready, once
     /// every one before it has answered: never the one that answers first, and it does not move
-    /// from one computer to another under the person's hand.
+    /// from one computer to another under the person's hand (the `preselected` section of
+    /// `contracts/vectors/move.json`).
     fn preselect(&mut self) {
         let mut answered = self
             .candidates

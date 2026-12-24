@@ -126,7 +126,10 @@ browser. It is the same engine and claims no other browser (ADR 0109).
 Refs expire at every navigation; a stale ref returns `STALE_REFERENCE` and
 the agent must snapshot again. Every agent action is performed in the
 visible pane, so the user watches it happen; the pane shows an "agent
-driving" badge while a tool runs. Once an agent has used a pane, human input
+driving" badge while a tool runs (on Windows and Linux it stands in the control
+band beside the address, as the page there may be a window of its own over the
+pane). A client that connects while an agent drives a pane shows nothing there until
+the next command starts. Once an agent has used a pane, human input
 in it (click, typing, address bar) pauses agent driving and the next tool call
 returns `HUMAN_TOOK_OVER` until the user hands control back from the badge
 (contract 05, "your turn"). In a pane no agent has used there is nothing to
@@ -272,9 +275,13 @@ record and routes agent calls to that client.
   again after a restart, §5b) loads the pane's `url`. When no connected client hosts the pane (the Mac app is closed)
   tools fail with `WEB_HOST_UNAVAILABLE`.
 - `servers.local.list` → `[{port, pid, command, cwd, title?}]`; event
-  `servers.local.changed`. The list leaves out the engine itself and any
-  other program whose command starts with `soyeht`: they listen on ports but
-  are not a project to open.
+  `servers.local.changed`. The list leaves out the engine itself, any
+  other program whose command starts with `soyeht`, and the process the engine
+  runs as an agent's program: that of each open agent pane whose process has not
+  ended (an ended agent filters nothing) and the candidate of a harness switch
+  in flight. Only that process: a port held by a child of an agent's program is
+  still listed, the harness's own included. None of these is a project to open,
+  and the address bar still opens any address.
 - Events `web.navigated {paneId, url, title}`, `web.console_counts {paneId,
   warnings, errors}`, `web.agent_driving {paneId, on}`.
 - Errors: `STALE_REFERENCE`, `HUMAN_TOOK_OVER`, `WEB_HOST_UNAVAILABLE`,

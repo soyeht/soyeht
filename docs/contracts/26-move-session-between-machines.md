@@ -591,12 +591,29 @@ Source: `preparing` → `prepared` → `committing` → `committed`, or `release
 |---|---|---|
 | `preparing` | fenced, packing | `prepared`, or `released` on a failure (a size over the limits found while packing is one: reason `too_large`) |
 | `prepared` | the artifacts are ready and are being read; the agent is stopped | `move.commit` → `committing`; `move.cancel` → `released` |
-| `committing` | the folder is being read again, off the Core lock; `move.cancel` and a second `move.commit` wait for it | `committed`, or back to `prepared` with `changed_since_prepare` |
+| `committing` | the folder is being read again, off the Core lock; `move.cancel` is refused with `pane_busy`, and a second `move.commit` answers `committing` | `committed`, or back to `prepared` with `changed_since_prepare` or `commit_failed` (the read failed or never ran); always by the engine itself (below) |
 | `committed` | the point of no return for the source: the pane is the record, and `commitSeq` and the time of the commit are in its row. The old copy is intact | `move.cancel` after the target answered `cancelled` → `released` (Bring it back); `move.cancel` with `force` → `released` (forced) |
 | `released` | the fence is lifted; the agent resumes as after a restart (contract 04, section 6), also when it had no process at the fence. A start that fails is tried again as any start is, and one that is given up says so on the pane and in the attention list | final |
 
 A source that is `prepared` stays so until a person decides: it has no expiry, because releasing it
 by itself could start the agent here while the target has the session.
+
+A source is `committing` only while the read of its commit is running, and no carrier has to end
+it. Every git command of the read has a deadline, and a read that fails gives `prepared` again. A
+`committing` row that no read is under way for, such as one whose result the store would not take,
+is written `prepared` with `commit_failed` by the engine: by its tick (within about a second, while
+the engine has its supervisor link; a store that refuses the write is asked again with a pause that
+grows to 4 s), by `move.commit` and `move.cancel` before they judge the move, and at the start of an
+engine that stopped during the read. `move.status` and the snapshot only read, so they may say
+`committing` until that write. A `move.commit` whose read cannot start answers the error, leaves
+the move `prepared` and remembers nothing for its `idempotencyKey`, so a repeat of the request is a
+new attempt.
+
+One case still waits for a restart. A read the engine has taken on that never ends, because no
+background worker ever runs it (every one is held by work that does not return) or because the disk
+under the folder stops answering where no deadline reaches, counts as running: the row stays
+`committing`, `move.cancel` is refused with `pane_busy`, and the next start of the engine gives it
+back.
 
 Target: `receiving` → `received` → `arrived` → `started`, or `cancelled`.
 
@@ -924,8 +941,8 @@ The schema names what sections 7 and 9 describe, and where it had to choose it c
   words. `move.updated` and the `moves` section give `reason` as text: a `MoveRefusal`, or `forced`
   or `expired`, and from the source engine also `cancelled` (a `move.cancel` of a move that had not
   committed, or of a committed one after the target cancelled), `failed` (the packing failed for
-  a reason of the engine's own) and `commit_failed` (the second read of a commit failed, so the move
-  is `prepared` again). A refusal found while packing carries only its value: the sizes of a
+  a reason of the engine's own) and `commit_failed` (the second read of a commit failed or never
+  ran, so the move is `prepared` again). A refusal found while packing carries only its value: the sizes of a
   `too_large` are in the `move.check` finding.
 - **A warning** is a `MoveWarning`: a `MoveWarningKind` and the values that fill its words. The
   kinds are `folder_shared` (section 7.2), `model_not_offered` and `effort_not_offered` (6.3),
@@ -986,7 +1003,10 @@ and can finish it from the engines' states alone.
   cannot work: on a terminal ("In a terminal, the conversation belongs to the program that runs
   there"), on a record ("Already moved to {machine}"), when there is no other machine
   ("Add another computer to move a session to it", with the action of contract 22), or when none of
-  them can take it (below).
+  them can take it (below). The Windows and Linux app says the reason under the pointer, the Mac on a
+  line under the item of the Pane menu. The rule and its sentences are the `menu` section of
+  `contracts/vectors/move.json`, which both clients pass. While the machine in view is not connected the
+  item is dimmed with no reason, which the window already shows.
 - **Which computers the Windows and Linux app gives a move.** A move starts from **the machine in
   view**, whose pane it is, and that is not always the computer the window runs on: "Move to...", the
   banner of section 10.5 and "Bring it back" all take the machine in view as the source and every other
@@ -1001,7 +1021,7 @@ and can finish it from the engines' states alone.
   that dropped stays**: it is listed and cannot be chosen (section 7.1), it is asked again on "Check
   again", and a move with its other end there can still be brought back or released by force, which
   exists for a computer that does not answer. This and the next three points are of the Windows and
-  Linux app; the Mac's are below them.
+  Linux app, except the next one, which is of the Mac too; the Mac's are below them.
 - **When a computer cannot take or give a session.** In the sheet, one that does not answer says
   `moveCheckFailed`, and one whose engine does not list `session-move` says
   `moveRefusalEngineTooOld`. The row of the menu is dimmed when no other machine is known to list
@@ -1022,10 +1042,28 @@ and can finish it from the engines' states alone.
   neither the record nor the banner has a computer to ask any more: the person cancels again or
   releases by force. A move between two other machines goes on with all its choices. In both cases
   "Try again" opens the sheet afresh, over the engines as they are, or closes it when no other machine
-  is left. A move that starts on the machine ends with its old engine when that changed. **The source
-  of a move that has begun cannot be removed** until the move is finished or cancelled: its engine
-  holds the session and is the one that cancels, and nobody could ask it once the machine is
-  forgotten. "Remove this machine" then says `machineRemoveMoveOpen` and changes nothing.
+  is left. A move that starts on the machine ends with its old engine when that changed. The machine a
+  move starts from has a rule of its own, which is the next point.
+- **The machine a move starts from.** Its engine holds the session and is the one that finishes or
+  cancels, and nobody could ask it from here once the machine is forgotten. So on the Mac, and in
+  the Windows and Linux window, while a move that starts on it is open, and this window could finish
+  or cancel it:
+  - the machine **answers**: "Remove" says `machineRemoveMoveOpen` and changes nothing;
+  - the machine is **away**: "Remove" asks its question with `machineRemoveMoveAway` added, Return
+    never removes the machine, and removing it is a press of its own. A machine that never comes back
+    is not kept in the list for ever;
+  - the machine revoked this computer, or answers as another engine: the ordinary question, because
+    nothing could be decided there any more.
+
+  The Mac asks a paired machine to revoke this computer first, and reads the rule again if it did
+  not: a move may have opened meanwhile. The Windows and Linux window removes only the machines
+  reached by `ssh`, which have nothing to revoke. The cases are
+  `contracts/vectors/machine-remove.json`, which both clients pass. An open move is one the machine's
+  engine last told of; the Windows and Linux window adds the one it carries itself, which that engine
+  may not have told of yet. Its question is the second press of the same button, and it answers what
+  the first one showed: when the machine comes back or goes away in between, the press asks, or
+  refuses, afresh. The second click of a double click, by the system's own interval, never removes a
+  machine, with an open move or without.
 - **Which computers the Mac gives a move.** `MachineRegistry.moveRoute` (`apps/shared`) is the one
   source of "Move to…", of the banner of section 10.5 and its Finish, of "Bring it back" and of the
   name of the computer in view. The machine in view, whose pane it is, is the source, and every
@@ -1035,7 +1073,8 @@ and can finish it from the engines' states alone.
   views observe it, so a machine added while the window is open is offered as soon as it answers.
   - "Move to…" is enabled when the machine in view is connected and offers `session-move`, the pane
     is an agent's that is no record and has no open move, and at least one other machine has
-    offered `session-move` since the window opened. The Pane menu dims the item without the reason.
+    offered `session-move` since the window opened. When it is not, the Pane menu says why. The menu
+    acts on the selected pane of any kind: one that is neither an agent's nor a terminal has no reason.
   - **A machine that dropped stays**, with what it last offered: the sheet says that it did not
     answer (`moveCheckFailed`) and asks it again, and a move with its other end there can still be
     finished, brought back or released by force. A machine that has not answered since the window
@@ -1044,6 +1083,9 @@ and can finish it from the engines' states alone.
   - `peer` carries the name the person gave a saved machine, and for this computer the name its
     engine gives in `welcome`. When there is none it is `moveAnotherComputer`, because the other end
     shows it on its own machine; in this window the words still say `moveThisComputer`.
+  - The Mac goes by the moves the machine's engine last told it (see "The machine a move starts
+    from" above), so the rule holds after the sheet was closed, and after the app started again once
+    the machine has answered.
   - A machine that is removed, or whose changed engine the person confirms, takes its handle with
     it: a move that is open on the old one is not carried to the new engine, and its sheet says that
     the computer does not answer.
@@ -1051,8 +1093,8 @@ and can finish it from the engines' states alone.
     machine in the list of machines.
 - **The sheet.** A list of the person's other machines, each with its state (ready, or the refusal of
   section 7.1 in words with its action). The one preselected is the first of the list that is ready,
-  once those before it have answered, never the one that answers first (the Mac still takes the first
-  that answers ready, until it is given this rule). Under the chosen one the project there (the
+  once those before it have answered, never the one that answers first (the `preselected` section of
+  `contracts/vectors/move.json`, which both clients pass). Under the chosen one the project there (the
   workspace list `move.target.check` gave, the first match preselected, and the folder shown as the
   target's engine says it). Below, what goes: the branch, "{n} changed files, {m} new files, {size}";
   the conversation ("The conversation continues with its own memory" or "The last {n} messages are
