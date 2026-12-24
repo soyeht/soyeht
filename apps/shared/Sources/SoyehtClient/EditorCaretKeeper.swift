@@ -181,10 +181,10 @@ import SoyehtProtocol
     tell()
   }
 
-  /// Said after the render that may have found the keys without a page.
+  /// Said after the render that may have found the keys without a page. What could not be said is
+  /// not told: the next keys that are lost say it.
   private func tell() {
-    if !told { Task { client?.tellEditorKeysNotTyped() } }
-    told = true
+    Task { if !told, client?.tellEditorKeysNotTyped() == true { told = true } }
   }
 
   /// After the render that brought the caret, which must end before its text is edited.
@@ -249,9 +249,12 @@ extension EngineClient {
     editorNavigationTarget = nil
   }
 
-  /// Says that keys were lost. Without a connection the status bar says it instead.
-  func tellEditorKeysNotTyped() {
-    if connected { tell(ClientFailure.editorCommand(ClientPolicy.editorKeysNotTyped)) }
+  /// Says that keys were lost. False without a connection: no alert is shown then, and the status
+  /// bar says that the caret has no place.
+  func tellEditorKeysNotTyped() -> Bool {
+    guard connected else { return false }
+    tell(ClientFailure.editorCommand(ClientPolicy.editorKeysNotTyped))
+    return true
   }
 
   /// What an editor pane says of the connection while there is none: also that a key has no place,

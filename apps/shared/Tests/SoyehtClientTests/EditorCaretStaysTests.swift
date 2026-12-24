@@ -206,6 +206,17 @@
     }
   }
 
+  /// An edit on the page on screen, far from the caret, that waits for the choice of a conflict.
+  @MainActor private func holdAnEdit(in client: EngineClient) {
+    let place = TextPosition(line: 6_001, column: 0)
+    var queue = EditorWriteQueue(base: "1", seenDiskRevision: "1")
+    queue.append(
+      [TextEdit(range: TextRange(start: place, end: place), text: "held")], base: "1",
+      seenDiskRevision: "1")
+    queue.halt = .conflict
+    client.editorWriteQueues["file-1"] = queue
+  }
+
   @MainActor private func letRun() async { for _ in 0..<200 { await Task.yield() } }
 
   @MainActor @Test func aCaretPutElsewhereDropsTheKeysThatWaited() async throws {
@@ -289,13 +300,7 @@
   @MainActor @Test func heldEditsAreNotSentAgainForEveryKeyThatHasNoPage() async throws {
     let surface = try await scrolledAway()
     let client = surface.engine.client
-    let place = TextPosition(line: 6_001, column: 0)
-    var queue = EditorWriteQueue(base: "1", seenDiskRevision: "1")
-    queue.append(
-      [TextEdit(range: TextRange(start: place, end: place), text: "held")], base: "1",
-      seenDiskRevision: "1")
-    queue.halt = .conflict
-    client.editorWriteQueues["file-1"] = queue
+    holdAnEdit(in: client)
     surface.type("A")
     try await until { client.problem != nil }
     #expect(client.problem == ClientPolicy.editorKeysNotTyped)
@@ -322,6 +327,29 @@
     #expect(client.problem == nil)
     #expect(client.editorWriteQueues.isEmpty)
     #expect(surface.engine.revision == 1)
+  }
+
+  /// The first keys are lost with the connection, when nothing can be said. The next connection
+  /// finds the file changed on disk, so the edits stay held and the caret's page has no room.
+  @MainActor @Test func keysLostAfterTheConnectionIsBackAreTold() async throws {
+    let surface = try await scrolledAway()
+    let client = surface.engine.client
+    holdAnEdit(in: client)
+    surface.engine.beforeRead = { _ in client.disconnect() }
+    surface.type("A")
+    try await until { !client.connected }
+    await letRun()
+    #expect(client.problem == nil)
+
+    surface.engine.beforeRead = nil
+    surface.engine.conflicted = true
+    try await surface.engine.connect()
+    await client.settleEditorWrites("file-1")
+    #expect(client.editorWriteQueues["file-1"]?.halt == .conflict)
+    #expect(client.problem == nil)
+    surface.type("B")
+    try await until { client.problem != nil }
+    #expect(client.problem == ClientPolicy.editorKeysNotTyped)
   }
 
   /// The answer for the file the pane showed before says nothing of the keys typed in this one.
