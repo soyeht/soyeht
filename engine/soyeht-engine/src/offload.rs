@@ -504,7 +504,7 @@ fn start_pool() -> Result<mpsc::Sender<Task>> {
 }
 
 /// The subsystem of a key, without task or workspace identifiers.
-fn subsystem(key: &str) -> &str {
+pub(crate) fn subsystem(key: &str) -> &str {
     key.split(':').next().unwrap_or(key)
 }
 

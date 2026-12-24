@@ -154,15 +154,10 @@ pub(crate) fn cost_fields(line: Line, costs: &Costs) -> Line {
         .field("fileMs", millis(costs.file))
 }
 
-/// The step of a hold that applies the background job `key`: `job:` and the kind of the job, which is
-/// the words its key begins with. What follows them can be an id, a path or a name.
+/// The step of a hold that applies the background job `key`: `job:` and the first part of the key,
+/// which is always a word of ours. What follows it can be an id, a path or a name.
 pub(crate) fn job_step(key: &str) -> Cow<'static, str> {
-    let is_word = |part: &&str| {
-        part.bytes()
-            .all(|byte| byte.is_ascii_lowercase() || b"_-.".contains(&byte))
-    };
-    let kind = key.split(':').take_while(is_word).collect::<Vec<_>>();
-    format!("job:{}", kind.join(":")).into()
+    format!("job:{}", crate::offload::subsystem(key)).into()
 }
 
 #[derive(Default)]
@@ -366,8 +361,9 @@ mod tests {
             ("tick", "job:tick"),
             (
                 "read:agent:418c81e2-4a82-4d6a-b314-3bf318a50439",
-                "job:read:agent",
+                "job:read",
             ),
+            ("language:thesis", "job:language"),
             (
                 "move-clone-remove:/home/person/clone",
                 "job:move-clone-remove",

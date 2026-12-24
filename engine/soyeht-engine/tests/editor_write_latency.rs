@@ -88,6 +88,9 @@ fn file_write_round_trips_answer_every_keystroke_in_order() {
 const DOCUMENT_WORDS: usize = 2_000;
 const LONG_DOCUMENT_WORDS: usize = 200_000;
 const TYPED_KEYS: i64 = 20;
+/// The most pages a key typed in an ordinary document may add. The checkpoint is due at 250 pages and
+/// a commit does it itself at 1000: at this rate the job has the time of 15 keys to come first.
+const PAGES_A_KEY: i64 = 50;
 
 /// What a typed key adds to the write-ahead log, which decides how soon a checkpoint is due
 /// (`soyeht_store::checkpoint`).
@@ -137,4 +140,7 @@ fn a_typed_key_writes_a_bounded_number_of_pages_to_the_log() {
         written as f64 / TYPED_KEYS as f64
     );
     assert!(written >= TYPED_KEYS, "every key is committed");
+    if words == DOCUMENT_WORDS {
+        assert!(written <= TYPED_KEYS * PAGES_A_KEY, "{written} pages");
+    }
 }

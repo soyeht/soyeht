@@ -38,7 +38,8 @@ pub(crate) fn checkpoint_long_logs(connection: &Connection) {
 
 /// The pages in the log, and how many of them a checkpoint has copied. Reads no file.
 pub(crate) fn log_pages(connection: &Connection) -> Result<(i64, i64)> {
-    // NOOP checkpoints nothing; it only answers.
+    // NOOP checkpoints nothing; it only answers. An SQLite before 3.51 does not know the word and
+    // makes a PASSIVE checkpoint of it: the one built in is newer.
     let pages = connection.query_row("PRAGMA wal_checkpoint=NOOP", [], |row| {
         Ok((row.get(1)?, row.get(2)?))
     })?;
