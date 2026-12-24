@@ -16,7 +16,7 @@ struct EditorTabBar: View {
 
   var body: some View {
     HStack(spacing: MacTheme.Space.x6) {
-      ScrollView(.horizontal) {
+      TabStripScroll(shown: ShownTab(selected.paneId, in: tabs.map(\.paneId))) {
         HStack(spacing: MacTheme.Space.x4) {
           ForEach(tabs, id: \.paneId) { tab in
             EditorTabItem(
@@ -28,7 +28,6 @@ struct EditorTabBar: View {
           }
         }
       }
-      .scrollIndicators(.hidden)
       if let cursor = agentCursor {
         HStack(spacing: MacTheme.Space.x6) {
           Circle().fill(MacTheme.ink).frame(width: MacTheme.Space.x6, height: MacTheme.Space.x6)

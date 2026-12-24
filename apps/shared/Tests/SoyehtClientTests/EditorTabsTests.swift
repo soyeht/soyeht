@@ -30,6 +30,21 @@ import Testing
   #expect(EditorTabPolicy.recorded("b", in: ["a", "b", "c"]) == ["b", "a", "c"])
 }
 
+/// The strip scrolls when this changes, and only then.
+@Test func theTabThatShowsIsBroughtIntoViewWhenItOrItsPlaceChanges() {
+  let shown = ShownTab("c", in: ["a", "b", "c"])
+  #expect(shown?.id == "c")
+  // Another tab is selected, and a tab before the one that shows closes.
+  #expect(ShownTab("b", in: ["a", "b", "c"]) != shown)
+  #expect(ShownTab("c", in: ["b", "c"]) != shown)
+  // A pane shows before the strip has its tab, which then comes.
+  #expect(ShownTab("d", in: ["a", "b", "c"]) == nil)
+  #expect(ShownTab(nil, in: ["a", "b", "c"]) == nil)
+  #expect(ShownTab("d", in: ["a", "b", "c", "d"]) != nil)
+  // A tab after it comes: a strip the person scrolled stays where it is.
+  #expect(ShownTab("c", in: ["a", "b", "c", "d"]) == shown)
+}
+
 @Test func aPreviewEndsWithTheFirstEditAndOnlyAConflictAsksBeforeClosing() {
   let tab = EditorTab(
     paneId: "pane-a", fileId: "file-a", path: "a.rs", preview: true, previewRevision: "3")
