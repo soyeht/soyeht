@@ -51,6 +51,8 @@ struct Run {
 fn run_once(core: &mut Core, due_prune: bool) -> Run {
     let changes = core.store.change_counter();
     let output = core.poll_output();
+    // After the poll: a prompt it started has already said that its hold ended.
+    let drafts = step("drafts", || crate::agents::draft::expire(core));
     let streams = step("streams", || core.pump_streams());
     let kept = step("keep_awake", || crate::keep_awake::observe(core));
     let pruned = if due_prune {
@@ -60,7 +62,10 @@ fn run_once(core: &mut Core, due_prune: bool) -> Run {
     };
     let checkpointed = crate::store_checkpoint::advance(core, due_prune);
     Run {
-        result: pruned.and(output.and(streams)).and(kept).and(checkpointed),
+        result: pruned
+            .and(output.and(drafts).and(streams))
+            .and(kept)
+            .and(checkpointed),
         wait: wait_after(core, changes),
     }
 }
@@ -151,10 +156,15 @@ pub(crate) async fn run(core: Shared) -> crate::errors::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{ports::StorePort, tick_due::CEILING};
     use serde_json::json;
+
+    /// One full run of the tick, for a test that drives the engine's clock.
+    pub(crate) fn run_tick(core: &mut Core) -> crate::errors::Result<()> {
+        run_once(core, false).result
+    }
 
     #[test]
     fn every_hold_the_tick_takes_is_listed_as_its_own() {

@@ -1,5 +1,5 @@
 {
-  "description": "Who has a web pane (contract 11, section 4). Each case is a run of steps on one pane: `agent` is an agent's command arriving (`admitted` says whether it may run), `driving` is the engine saying an agent drives the pane (`web.agent_driving`) to a client that did not run the agent's command, `background` is the engine's own reload of a project page arriving, `person` is the person's input in the page, `handBack` is the badge's button. `personHasControl` after a step is also whether the pane shows the badge. Every client passes the same cases (WebControlHandoff in apps/shared, soyeht_client::web_host::Handoff).",
+  "description": "Who has a web pane (contract 11, section 4). Each case is a run of steps on one pane: `agent` is an agent's command arriving (`admitted` says whether it may run), `driving` is the engine saying an agent drives the pane (`web.agent_driving`) to a client that did not run the agent's command, `background` is the engine's own reload of a project page arriving, `person` is the person's input in the page, `handBack` is the badge's button. `personHasControl` after a step is also whether the pane shows the badge. `badges` are what the pane shows for a state: `agentActive` is the engine saying an agent drives the pane (`web.agent_driving`), `domain` is the engine's, `address` the page's, whose host is read as `soyeht_protocol::web::host_of` reads it. The client that runs the agent's command itself (the web host) may count that command as running too: it is the same thing there, since the engine sends the \"on\" right after the command frame on the same connection, for agents' commands only, and the \"off\" when the command ends. `driving` are runs of steps on a client with the web panes `web-1` and `web-2`: `on` and `off` are the engine's event for `pane`, `snapshot` a new connection's snapshot of the panes, `close` and `open` the pane leaving and entering; `shown` lists the panes that show an agent driving after the step. Every client passes the same cases (WebControlHandoff and WebControlBadge in apps/shared, soyeht_client::web_host::Handoff and Badge).",
   "cases": [
     {
       "name": "a pane no agent has used is never taken",
@@ -57,6 +57,103 @@
         { "step": "person", "personHasControl": true },
         { "step": "handBack", "personHasControl": false },
         { "step": "person", "personHasControl": true }
+      ]
+    }
+  ],
+  "badges": [
+    {
+      "name": "nobody drives",
+      "personHasControl": false,
+      "agentActive": false,
+      "address": "http://127.0.0.1:5173/",
+      "badge": "none"
+    },
+    {
+      "name": "the engine names the site an agent drives",
+      "personHasControl": false,
+      "agentActive": true,
+      "domain": "docs.example.com",
+      "address": "http://127.0.0.1:5173/",
+      "badge": "agentDriving",
+      "text": "Agent driving · docs.example.com"
+    },
+    {
+      "name": "with no domain the address names the site",
+      "personHasControl": false,
+      "agentActive": true,
+      "address": "http://127.0.0.1:5173/a?b=1",
+      "badge": "agentDriving",
+      "text": "Agent driving · 127.0.0.1"
+    },
+    {
+      "name": "an address with no host",
+      "personHasControl": false,
+      "agentActive": true,
+      "address": "about:blank",
+      "badge": "agentDriving",
+      "text": "Agent driving · web pane"
+    },
+    {
+      "name": "the address's host is shown in lower case",
+      "personHasControl": false,
+      "agentActive": true,
+      "address": "HTTP://Docs.Example.COM/a",
+      "badge": "agentDriving",
+      "text": "Agent driving · docs.example.com"
+    },
+    {
+      "name": "an IPv6 address keeps its brackets",
+      "personHasControl": false,
+      "agentActive": true,
+      "address": "http://[::1]:5173/",
+      "badge": "agentDriving",
+      "text": "Agent driving · [::1]"
+    },
+    {
+      "name": "an address with user information names no site",
+      "personHasControl": false,
+      "agentActive": true,
+      "address": "http://someone@docs.example.com/",
+      "badge": "agentDriving",
+      "text": "Agent driving · web pane"
+    },
+    {
+      "name": "the person's turn comes before an agent's command",
+      "personHasControl": true,
+      "agentActive": true,
+      "address": "http://127.0.0.1:5173/",
+      "badge": "yourTurn"
+    }
+  ],
+  "driving": [
+    {
+      "name": "driving starts and stops",
+      "steps": [
+        { "step": "on", "pane": "web-1", "shown": ["web-1"] },
+        { "step": "off", "pane": "web-1", "shown": [] }
+      ]
+    },
+    {
+      "name": "a snapshot forgets what drove, and the next on says it again",
+      "steps": [
+        { "step": "on", "pane": "web-1", "shown": ["web-1"] },
+        { "step": "snapshot", "shown": [] },
+        { "step": "on", "pane": "web-1", "shown": ["web-1"] }
+      ]
+    },
+    {
+      "name": "a closed pane takes its words with it",
+      "steps": [
+        { "step": "on", "pane": "web-1", "shown": ["web-1"] },
+        { "step": "close", "pane": "web-1", "shown": [] },
+        { "step": "open", "pane": "web-3", "shown": [] }
+      ]
+    },
+    {
+      "name": "only the pane driven shows it",
+      "steps": [
+        { "step": "on", "pane": "web-2", "shown": ["web-2"] },
+        { "step": "open", "pane": "web-3", "shown": ["web-2"] }
       ]
     }
   ]
