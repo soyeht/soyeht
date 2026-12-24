@@ -1,0 +1,142 @@
+import Foundation
+import Testing
+
+@testable import SoyehtClient
+
+/// What the person does, one thing after another.
+private enum Input {
+  case shift(Bool)
+  case command(Bool)
+  /// The second Shift key goes down, or one of the two comes up: Shift is held before and after.
+  case otherShift
+  case key
+  case wait(TimeInterval)
+
+  static func tap(_ length: TimeInterval) -> [Input] {
+    [.shift(true), .wait(length), .shift(false)]
+  }
+  static func letter(_ step: TimeInterval) -> [Input] { [.key, .wait(step), .key, .wait(step)] }
+}
+
+/// The places in `inputs` that open Search Everywhere.
+private func opens(_ inputs: [Input]) -> [Int] {
+  var (detector, time, opened) = (DoubleShiftDetector(window: 0.35), 100.0, [Int]())
+  var (shift, command) = (false, false)
+  for (place, input) in inputs.enumerated() {
+    switch input {
+    case .shift(let down): shift = down
+    case .command(let down): command = down
+    case .otherShift: break
+    case .key:
+      detector.otherInput()
+      continue
+    case .wait(let length):
+      time += length
+      continue
+    }
+    if detector.modifiersChanged(shift: shift, others: command, at: time) { opened.append(place) }
+  }
+  return opened
+}
+
+@Test(arguments: [0, 0.001, 0.01, 0.03, 0.08, 0.15, 0.3])
+func capitalsNeverOpenSearchEverywhere(step: TimeInterval) {
+  let capital: [Input] =
+    [.shift(true), .wait(step)] + Input.letter(step) + [.shift(false), .wait(step)]
+  // "A b C", each capital with a Shift press of its own, and "AC".
+  #expect(opens(capital + Input.letter(step) * 3 + capital).isEmpty)
+  #expect(opens(capital * 4).isEmpty)
+  // A fast typist lets go of Shift before the letter.
+  let rolled: [Input] = [
+    .shift(true), .wait(step), .key, .wait(step), .shift(false), .wait(step), .key, .wait(step),
+  ]
+  #expect(opens(rolled * 4).isEmpty)
+}
+
+@Test(arguments: [0.01, 0.05, 0.15])
+func aShortcutWithShiftNeverOpensIt(step: TimeInterval) {
+  let shiftFirst: [Input] = [.shift(true), .wait(step), .command(true), .wait(step)]
+  let commandFirst: [Input] = [.command(true), .wait(step), .shift(true), .wait(step)]
+  let shiftLast: [Input] = [.command(false), .wait(step), .shift(false), .wait(step)]
+  let commandLast: [Input] = [.shift(false), .wait(step), .command(false), .wait(step)]
+  for before in [shiftFirst, commandFirst] {
+    for after in [shiftLast, commandLast] {
+      #expect(opens((before + Input.letter(step) + after) * 3).isEmpty)
+      #expect(opens((before + after) * 3).isEmpty, "with no letter")
+    }
+  }
+}
+
+@Test func aHeldShiftIsNoTap() {
+  #expect(opens(Input.tap(1) + [.wait(0.05)] + Input.tap(0.05)).isEmpty)
+  #expect(opens(Input.tap(0.05) + [.wait(0.05)] + Input.tap(1)).isEmpty)
+  // One Shift key held while the other is pressed.
+  let both: [Input] = [.shift(true), .wait(0.05), .otherShift, .wait(0.05), .otherShift]
+  #expect(opens(both + [.wait(0.05), .shift(false)]).isEmpty)
+}
+
+@Test func twoTapsInsideTheWindowOpenItOnce() {
+  let pair = Input.tap(0.05) + [.wait(0.1)] + Input.tap(0.05)
+  #expect(opens(pair) == [pair.count - 1], "as the second one ends")
+  #expect(opens(pair + [.wait(0.05)] + Input.tap(0.05)) == [pair.count - 1], "a third is a first")
+  #expect(opens(pair + [.wait(0.05)] + pair).count == 2)
+  // What was typed before does not matter.
+  #expect(opens(Input.letter(0.01) + pair).count == 1)
+}
+
+@Test func twoTapsOutsideTheWindowDoNot() {
+  #expect(opens(Input.tap(0.05) + [.wait(0.31)] + Input.tap(0.05)).isEmpty)
+  // The late one is the first of another pair.
+  let late = Input.tap(0.05) + [.wait(0.5)] + Input.tap(0.05) + [.wait(0.1)] + Input.tap(0.05)
+  #expect(opens(late) == [late.count - 1])
+}
+
+@Test func somethingTypedBetweenTwoTapsEndsThePair() {
+  let tap = Input.tap(0.02)
+  #expect(opens(tap + Input.letter(0.01) + tap).isEmpty)
+  #expect(opens(tap + [.command(true), .wait(0.01), .command(false)] + tap).isEmpty)
+}
+
+private func * (inputs: [Input], times: Int) -> [Input] {
+  Array(repeating: inputs, count: times).flatMap(\.self)
+}
+
+#if os(macOS)
+  import AppKit
+
+  /// The window's events, as its monitor hands them on.
+  @MainActor @Test func theWindowsEventsAreReadAsTheyCome() throws {
+    var (detector, time) = (DoubleShiftDetector(window: 0.35), 100.0)
+    func event(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags, code: UInt16 = 56) throws
+      -> Bool
+    {
+      time += 0.04
+      #expect(DoubleShiftDetector.events.contains(.init(type: type)))
+      let event = try #require(
+        NSEvent.keyEvent(
+          with: type, location: .zero, modifierFlags: flags, timestamp: time, windowNumber: 0,
+          context: nil, characters: type == .flagsChanged ? "" : "A",
+          charactersIgnoringModifiers: type == .flagsChanged ? "" : "a", isARepeat: false,
+          keyCode: code))
+      return detector.receive(event)
+    }
+    func tap() throws -> [Bool] {
+      [try event(.flagsChanged, .shift), try event(.flagsChanged, [])]
+    }
+    #expect(try tap() == [false, false])
+    #expect(try tap() == [false, true])
+
+    for _ in 0..<2 {
+      #expect(try !event(.flagsChanged, .shift))
+      #expect(try !event(.keyDown, .shift, code: 0))
+      #expect(try !event(.keyUp, .shift, code: 0))
+      #expect(try !event(.flagsChanged, []))
+    }
+    // Command-Shift-Z twice.
+    for _ in 0..<2 {
+      for flags: NSEvent.ModifierFlags in [.shift, [.shift, .command], .shift, []] {
+        #expect(try !event(.flagsChanged, flags))
+      }
+    }
+  }
+#endif

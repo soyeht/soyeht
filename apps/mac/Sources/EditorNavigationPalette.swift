@@ -457,8 +457,9 @@ struct EditorDoubleShiftMonitor: NSViewRepresentable {
 
     func start() {
       guard monitor == nil else { return }
-      monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-        self?.receive(event)
+      monitor = NSEvent.addLocalMonitorForEvents(matching: DoubleShiftDetector.events) {
+        [weak self] event in
+        if let self, detector.receive(event) { action() }
         return event
       }
     }
@@ -466,13 +467,6 @@ struct EditorDoubleShiftMonitor: NSViewRepresentable {
     func stop() {
       if let monitor { NSEvent.removeMonitor(monitor) }
       monitor = nil
-    }
-
-    private func receive(_ event: NSEvent) {
-      guard event.keyCode == 56 || event.keyCode == 60 else { return }
-      let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-      guard flags == .shift else { return }
-      if detector.registerShiftDown(at: event.timestamp) { action() }
     }
   }
 }
