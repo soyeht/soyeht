@@ -104,7 +104,7 @@ fn two_clients_choose_after_an_engine_restart_and_no_text_is_lost() {
     drop(client);
     rig.kill_engine();
     rig.start();
-    let (mut client, mut other) = (rig.client(), rig.client());
+    let (mut client, mut other) = (rig.client(), rig.subscribed_client());
     let conflicted = |file: &Value| file["conflicted"] == true;
     let shown = wait_for_editor_file(&mut client, &file_id, conflicted);
 
@@ -112,7 +112,7 @@ fn two_clients_choose_after_an_engine_restart_and_no_text_is_lost() {
     let database = rig.database_probe();
     database.refuse_file_versions(true).unwrap();
     for keep in ["draft", "disk"] {
-        assert_ne!(refused_choice(&mut client, &shown, keep), Value::Null);
+        assert_eq!(refused_choice(&mut client, &shown, keep), "internal_error");
     }
     database.refuse_file_versions(false).unwrap();
     assert_eq!(
@@ -123,6 +123,8 @@ fn two_clients_choose_after_an_engine_restart_and_no_text_is_lost() {
 
     // The other client types on the revision it knows, right after the choice.
     client.call("file.save", choice(&shown, "draft"));
+    let told = |event: &Value| event["fileId"] == file_id.as_str();
+    other.wait_for_notification("file.changed_on_disk", told);
     type_at_start(&mut other, &file_id, "2", "z");
     wait_for_editor_file(&mut client, &file_id, |file| file["dirty"] == false);
     assert_eq!(fs::read_to_string(&path).unwrap(), "zmine base\n");

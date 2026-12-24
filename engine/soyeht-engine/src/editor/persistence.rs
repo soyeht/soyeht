@@ -180,10 +180,17 @@ impl Core {
         let Some(disk) = file.conflict_text.take() else {
             return Ok(());
         };
+        let events = vec![conflict_ended(&file, Vec::new())?];
         file.disk_text = disk;
         file.updated_ms = self.now_ms();
-        let versions = outside.as_slice();
-        self.persist_editor_system("keep-draft", file, versions, json!({}), Vec::new(), true)
+        self.persist_editor_system(
+            "keep-draft",
+            file,
+            outside.as_slice(),
+            json!({}),
+            events,
+            true,
+        )
     }
 
     /// The text found on the disk becomes the text of the file, and the draft ends. Nothing is
@@ -195,16 +202,12 @@ impl Core {
         let (Some(disk), Some(draft)) = (file.conflict_text.take(), file.draft_text.take()) else {
             return Ok(());
         };
-        let event = pending(&FileChangedOnDiskDraft {
-            file_id: file.file_id.clone(),
-            disk_revision: file.disk_revision.to_string(),
-            changed_lines: changed_lines(&draft, &disk),
-        })?;
+        let events = vec![conflict_ended(&file, changed_lines(&draft, &disk))?];
         file.revision = next_revision(file.revision)?;
         file.disk_text = disk;
         file.draft_author = None;
         file.updated_ms = self.now_ms();
-        self.persist_editor_system("keep-disk", file, &versions, json!({}), vec![event], false)
+        self.persist_editor_system("keep-disk", file, &versions, json!({}), events, false)
     }
 
     pub(super) fn apply_disk_change(
@@ -404,6 +407,16 @@ pub(crate) fn stored_version(
         },
         content,
     }
+}
+
+/// Tells every client to read the file again: a person chose between the texts of its conflict,
+/// and `changed_lines` of the draft are other ones now.
+fn conflict_ended(file: &EditorFile, changed_lines: Vec<u32>) -> Result<(String, Value)> {
+    pending(&FileChangedOnDiskDraft {
+        file_id: file.file_id.clone(),
+        disk_revision: file.disk_revision.to_string(),
+        changed_lines,
+    })
 }
 
 /// The history version of the text another program left on the disk, while `file` is in a

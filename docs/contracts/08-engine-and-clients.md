@@ -554,7 +554,8 @@ the complete shapes and limits are generated from `contracts/protocol.json`.
 `file.save` is not a mutation of the contract: it asks the engine to save now and answers with the
 document as it is (accepted, not the outcome); the outcome is `file.saved`, or `saveFailure` on the
 next `file.read` and the `file.save_failed` event. During a conflict it writes nothing unless `keep`
-says which text stays (contract 09, item 15).
+says which text stays (contract 09, item 15). With `keep` the conflict has ended when it answers:
+with `disk` the document is the outcome and its text has changed, with `draft` the save follows.
 
 **Experiment (contract 05 §4)**: `experiment.record.set {paneId, on}`,
 `experiment.export {from, to}` → `{path, bytes}`, `experiment.metrics`,
