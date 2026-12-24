@@ -66,6 +66,7 @@ private typealias Fixture = RenderedViewFixture
   let view = replica.view(of: "p")
   #expect(Fixture.ids(view) == ["t", "a"], "drawn by order, the seq the item first had")
   #expect(view.items[0].tool?.status == .completed)
+  #expect(view.latestRevision == 3, "the furthest row written, not the last row's")
 }
 
 @MainActor @Test func aVersionOlderThanTheOneHeldIsNotTakenOverIt() throws {
