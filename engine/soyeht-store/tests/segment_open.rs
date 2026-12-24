@@ -6,8 +6,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use soyeht_store::{
-    segments::{Log, Record, slow_disk},
-    test_support::take_flushed,
+    segments::{Log, Record, SharedRecord, slow_disk},
+    test_support::{append_unsynced, take_flushed},
 };
 use std::{
     fs,
@@ -26,11 +26,12 @@ fn segment_files(directory: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn record(n: u64) -> Record {
+fn record(n: u64) -> SharedRecord {
     Record::Data {
         offset: n * 65536,
         bytes: vec![67; 65536],
     }
+    .into()
 }
 
 #[test]
@@ -42,7 +43,7 @@ fn start_flushes_the_newest_file_and_owes_the_others_and_a_failed_flush_wedges_n
         log.append(record(n)).unwrap();
     }
     // The engine ends after writing a record and before its flush.
-    log.append_unsynced(record(32)).unwrap();
+    append_unsynced(&mut log, record(32)).unwrap();
     drop(log);
     let mut older = segment_files(&directory);
     let newest = older.pop().unwrap();
@@ -60,7 +61,7 @@ fn start_flushes_the_newest_file_and_owes_the_others_and_a_failed_flush_wedges_n
     assert_eq!(take_flushed(), older, "each older file, and not the newest");
 
     // A flush that fails is owed again and leaves the log able to take the next record.
-    log.append_unsynced(record(33)).unwrap();
+    append_unsynced(&mut log, record(33)).unwrap();
     let owed = log.take_unsynced().unwrap();
     slow_disk::fail(true);
     assert!(owed.flush().is_err());
