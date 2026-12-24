@@ -21,9 +21,9 @@
         client.channel.attach(wire)
       }
 
-      func stop() {
+      func stop(sourceLocation: SourceLocation = #_sourceLocation) {
         wire.close()
-        server.stop()
+        server.stop(sourceLocation: sourceLocation)
       }
 
       /// The id of the request the engine has read, and its answer taken as the reader takes it.

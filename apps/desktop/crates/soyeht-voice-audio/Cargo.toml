@@ -8,7 +8,13 @@ publish.workspace = true
 
 [dependencies]
 soyeht-voice = { path = "../soyeht-voice" }
+soyeht-protocol.workspace = true
+soyeht-platform.workspace = true
 cpal.workspace = true
+
+[dev-dependencies]
+# The load-scaled test deadline.
+soyeht-platform = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true
