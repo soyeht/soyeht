@@ -69,6 +69,42 @@ impl DatabaseProbe {
         Ok(Self { connection })
     }
 
+    /// How many pages the write-ahead log has.
+    pub fn log_pages(&self) -> Result<i64> {
+        Ok(crate::checkpoint::log_pages(&self.connection)?.0)
+    }
+
+    /// Keeps the log from starting again while this probe lives, so that it only grows.
+    pub fn keep_log(&self) -> Result<()> {
+        let read = "BEGIN; SELECT count(*) FROM events";
+        Ok(self.connection.execute_batch(read)?)
+    }
+
+    /// Makes the store refuse to write a move, or lets it again.
+    pub fn refuse_move_writes(&self, refuse: bool) -> Result<()> {
+        self.refuse_inserts("refuse_moves", "moves", "1", refuse)
+    }
+
+    /// Makes the store refuse the idempotency receipt of a client's request, or lets it again.
+    /// The receipts of the engine's own writes are still taken.
+    pub fn refuse_client_receipts(&self, refuse: bool) -> Result<()> {
+        let of_a_client = "NEW.scope NOT LIKE 'engine-%'";
+        self.refuse_inserts("refuse_receipts", "idempotency", of_a_client, refuse)
+    }
+
+    fn refuse_inserts(&self, trigger: &str, table: &str, when: &str, refuse: bool) -> Result<()> {
+        let statement = if refuse {
+            format!(
+                "CREATE TRIGGER {trigger} BEFORE INSERT ON {table} WHEN {when} \
+                 BEGIN SELECT RAISE(ABORT, 'refused by a test'); END"
+            )
+        } else {
+            format!("DROP TRIGGER {trigger}")
+        };
+        self.connection.execute_batch(&statement)?;
+        Ok(())
+    }
+
     pub fn age_agent(&self, pane_id: &str, cancel: bool) -> Result<()> {
         let raw: String = self.connection.query_row(
             "SELECT payload FROM agent_runtime WHERE pane_id=?1",
