@@ -2,9 +2,10 @@ import Foundation
 import SoyehtProtocol
 
 /// When a document is counted while it is written: once the text has been still for a moment, and
-/// once a second while it never is. While keys wait to be written the engine refuses a count
-/// that the next of them overtakes: then the one that comes is that of the text after the last. `contracts/vectors/writing.json`, `counting`, has the cases.
-/// Times are milliseconds of one clock.
+/// once a second while it never is. While keys wait to be written the engine refuses a count that
+/// the next of them overtakes: then the one that comes is that of the text after the last.
+/// `contracts/vectors/writing.json`, `counting`, has the cases. Times are milliseconds of one
+/// clock.
 struct WritingCountClock: Equatable {
   /// The first change that no count was asked for.
   private var waitingSince: Int?
