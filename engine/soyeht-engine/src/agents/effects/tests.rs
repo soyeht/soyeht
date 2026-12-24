@@ -120,6 +120,14 @@ impl Asking {
         }
     }
 
+    /// An agent whose write of "second" is out: it began and did not end.
+    async fn with_a_write_out() -> Self {
+        let mut agent = Self::new().await;
+        agent.write("second\n");
+        agent.began(1);
+        agent
+    }
+
     fn note(&self) -> std::path::PathBuf {
         self.editor.project().join("note.txt")
     }
@@ -146,6 +154,12 @@ impl Asking {
     fn write(&mut self, content: &str) {
         let path = self.note();
         self.ask(file_work::WRITE, json!({"path":path,"content":content}));
+    }
+
+    /// The text that the review of the agent's change starts from, if the change has a review.
+    fn reviewed_from(&self) -> Option<String> {
+        let review = self.editor.core.store.editor_agent_review(&self.file_id);
+        review.unwrap().map(|review| review.baseline_text)
     }
 
     fn answer(&self, asked: usize) -> Option<Value> {
@@ -230,9 +244,7 @@ async fn the_file_requests_of_an_agent_take_effect_in_the_order_it_made_them() {
 /// left to answer.
 #[tokio::test]
 async fn a_write_that_is_out_when_its_pane_closes_is_recorded_as_the_agents() {
-    let mut agent = Asking::new().await;
-    agent.write("second\n");
-    agent.began(1);
+    let mut agent = Asking::with_a_write_out().await;
     agent.editor.call(
         "pane.close",
         json!({"paneId":"agent","idempotencyKey":"close"}),
@@ -249,18 +261,14 @@ async fn a_write_that_is_out_when_its_pane_closes_is_recorded_as_the_agents() {
         .editor
         .call("file.history", json!({"fileId":file,"limit":1}));
     assert_eq!(history["items"][0]["author"]["actor"]["paneId"], "agent");
-    let review = agent.editor.core.store.editor_agent_review(&file);
-    let review = review.unwrap().expect("the change has its review");
-    assert_eq!(review.baseline_text, "first\n");
+    assert_eq!(agent.reviewed_from().as_deref(), Some("first\n"));
 }
 
 /// What the person typed does not have the agent's text, so its save would erase it: both are kept
 /// and the person chooses.
 #[tokio::test]
 async fn a_person_who_types_while_a_write_is_out_keeps_both_texts() {
-    let mut agent = Asking::new().await;
-    agent.write("second\n");
-    agent.began(1);
+    let mut agent = Asking::with_a_write_out().await;
     let file = agent.file_id.clone();
     agent.editor.type_at(&file, 0, 0, "my ");
     agent.let_go();
@@ -274,9 +282,7 @@ async fn a_person_who_types_while_a_write_is_out_keeps_both_texts() {
 /// The file is then as the agent's write found it, so the change is the agent's and is reviewed.
 #[tokio::test]
 async fn what_a_person_typed_and_undid_while_a_write_is_out_changes_nothing_about_it() {
-    let mut agent = Asking::new().await;
-    agent.write("second\n");
-    agent.began(1);
+    let mut agent = Asking::with_a_write_out().await;
     let file = agent.file_id.clone();
     let typed = agent.editor.type_at(&file, 0, 0, "my ");
     let undo = json!({"fileId":file,"baseRevision":typed["file"]["revision"],
@@ -287,17 +293,13 @@ async fn what_a_person_typed_and_undid_while_a_write_is_out_changes_nothing_abou
     let stored = agent.editor.core.editor.stored(&file).unwrap();
     assert_eq!(stored.disk_text, "second\n");
     assert_eq!(stored.draft_text, None);
-    let review = agent.editor.core.store.editor_agent_review(&file);
-    let review = review.unwrap().expect("the change has its review");
-    assert_eq!(review.baseline_text, "first\n");
+    assert_eq!(agent.reviewed_from().as_deref(), Some("first\n"));
 }
 
 /// The text is on the disk whatever the editor makes of it, and the agent is told what is there.
 #[tokio::test]
 async fn a_write_the_editor_cannot_record_is_not_told_as_a_failure() {
-    let mut agent = Asking::new().await;
-    agent.write("second\n");
-    agent.began(1);
+    let mut agent = Asking::with_a_write_out().await;
     let file = agent.file_id.clone();
     let core = &mut agent.editor.core;
     core.editor.stored_mut(&file).unwrap().revision = u64::MAX;
@@ -347,8 +349,7 @@ async fn a_disk_that_does_not_answer_does_not_keep_the_agent_waiting_for_ever() 
 
     agent.let_go();
     assert_eq!(fs::read_to_string(agent.note()).unwrap(), "second\n");
-    let review = agent.editor.core.store.editor_agent_review(&agent.file_id);
-    assert!(review.unwrap().is_some(), "the change has its review");
+    assert!(agent.reviewed_from().is_some(), "the change has no review");
 }
 
 /// A link of the project leads the editor to the file; the write follows the same rule there.
