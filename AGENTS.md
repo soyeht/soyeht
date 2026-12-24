@@ -570,7 +570,8 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   from the changed paths (the plan is the top of the log), format, lint, a build and the
   tests: `cargo test --lib --bins` of the engine crates changed and the crates that depend on
   them, the whole `cargo test` of the desktop (its `tests/` directories included),
-  `swift format lint` and `swift build` of `apps/shared`, the watchOS build (`swift:watchos-build`,
+  for each directory of Swift code what is built from it (`APPLE_AREAS`: `swift format lint`,
+  `swift build` of `apps/shared`, and so on), the watchOS build (`swift:watchos-build`, only for its inputs;
   `scripts/check_watchos.sh`) of the four targets a watch app links (avatar, voice, watch relay and
   theme) in `arm64` and `arm64_32`, and of the watch app itself (`SoyehtWatch`, unsigned) for those two
   slices and the watch simulator (this needs the watchOS simulator runtime that matches the SDK,
@@ -582,7 +583,7 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   (`e2e:*`, with the `engine:build-product` and `engine:build-test-engine` builds and the TCC
   guard around them) run when the engine selection is the whole workspace or its reverse
   closure holds `soyeht-engine`, `soyeht-cli`, `soyeht-ptyd` or `soyeht-mcp`, which every
-  engine crate does. That selection also selects `swift` for `swift:test-shared-fast`: it builds
+  engine crate does. That selection also selects `swift_client` for `swift:test-shared-fast`: it builds
   the engine programs and runs the one Swift test that drives them
   (`nativeClientReconnectsAndDrivesItsOwnShellAndEditor`, `scripts/e2e_swift_client.py`, on the
   suites' staged copy of the programs, inside the TCC guard's bracket when the e2e steps run on
@@ -597,7 +598,11 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   integration tests (`tests/` directories; a new rule test that only reads the sources goes in
   `engine:source-rules`), the rest of the Swift tests and the dictation tests,
   the Mac and iOS app builds, the editor measurement on the VM and the ignored timing tests: they
-  are `full` steps. A change to the gate scripts (`check_all.sh`,
+  are `full` steps. Of these, the hosted check runs the Swift ones before the merge, for a change of Swift
+  code: the whole `swift test` of both packages and the app builds of the areas the plan selects, on two Macs
+  (`gate mac`, `gate mac-apps`; `FULL_ON_MAC` in `hosted_gate.py`), also for a pull request into another
+  branch than main. So push, wait for them with `gh pr checks <number> --watch`, and fix what they show; a
+  build line of one's own Mac is not needed for it. A change to the gate scripts (`check_all.sh`,
   `gate_*`, `hosted_gate`, `post_merge*`, `main_watch*`, `remote_gate*`, `e2e*`, the app build scripts) runs
   the full tier instead, and the log says why; a change to their unit tests alone
   (`scripts/test_*.py`) does not. A file that another directory reads (an `include_str!`, a
@@ -605,8 +610,8 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   workflow calls the script and never lists steps of its own (`test_gate_workflows.py`).
   The hosted check runs the tier in two halves: `--pr-text skip` once per push to a pull request into main
   (one into another branch waits until its base is main), in parallel parts that
-  `hosted_gate.py plan` makes from the step list (`LINUX_PARTS`; every other area takes the one Mac, which
-  also repeats the engine's two clippy steps, `engine:build` and the unit tests for a path of `MACOS_ENGINE` in
+  `hosted_gate.py plan` makes from the step list (`LINUX_PARTS`, `MAC_PARTS`; every other area takes the part
+  `mac`, which also repeats the engine's two clippy steps, `engine:build` and the unit tests for a path of `MACOS_ENGINE` in
   `gate_plan.py`: new engine code that names a system or processor in a `cfg`, reads `env::consts` or uses
   `libc` goes there, and a test finds it) and that the job `merge-gate` sums up, and
   `--pr-text only` (the three `pr_text_steps`, the only ones that get the `--event-file`) again on every edit of

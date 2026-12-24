@@ -13,12 +13,12 @@ ratchets compare with the merge-base of `origin/main` and `HEAD`, and fail when
 it cannot be resolved; run `git fetch origin main` first. Keep the vocabulary
 outside the repository. `.github/workflows/check-all.yml` only calls
 `check_all.sh --tier fast`; add new steps to the script, never to a workflow. A change
-to the gate scripts or the workflow runs the full tier (`gate_plan.py`), which the hosted
-runner cannot finish (the editor measurement on VM1, the app builds), so it stays a local
-and post-merge run.
+to the gate scripts or the workflow runs the full tier (`gate_plan.py`). The hosted check runs what it can of
+it and never the editor measurement on VM1 or the Android app (`NEVER_HOSTED` in `scripts/hosted_gate.py`), so
+such a change still needs the local full tier.
 
 The hosted check builds and tests a pushed head in parts at the same time: `gate checks`, `gate engine` and
-`gate desktop` on Linux and `gate mac`, each only when the change selects a step of it (`hosted_gate.py plan`;
+`gate desktop` on Linux, `gate mac` and `gate mac-apps` on a Mac, each only when the change selects a step of it (`hosted_gate.py plan`;
 run `uv run python scripts/hosted_gate.py plan` to see the parts of a checkout). The first part of a pull
 request that fails stops the others. The engine's clippy (with and without the contract checks), build and
 unit tests run on Linux, and on the Mac as well when the change holds engine code that differs on macOS
@@ -36,6 +36,25 @@ into another branch than main stays there: its gate starts when its base becomes
 branch below was merged and deleted. If it conflicts with main then, the push that resolves it starts the gate. A head that
 never had a `merge-gate`, because it was pushed before the hosted check had this job (2026-12-22) or while
 it conflicted with its base, would wait for ever: push, or close and reopen the pull request.
+
+### Swift code on the hosted Macs
+
+A change of Swift code gets there what the local gate leaves to the run after the merge
+(`APPLE_AREAS` in `scripts/gate_plan.py` says what each directory selects): `gate mac` builds the engine programs and
+runs the whole `swift test` of `apps/shared`, `gate mac-apps` the format check, the dictation tests and the Mac and
+iPhone app builds, unsigned. A pull request into another branch than main gets these two and no other part,
+compared with that branch; nothing reads them as a verdict, and they run again when its base becomes main. An
+edit of the title or body never starts or stops them.
+
+```sh
+gh pr checks NUMBER --watch                                   # waits; `gate mac` and `gate mac-apps` are the two
+uv run python scripts/hosted_gate.py parts --run RUN          # one line per part: failed, stopped, or never ran
+gh run view --job JOB --log-failed | grep -E 'FAILED step|✘|error:'   # what failed
+gh run rerun RUN --failed                                     # when no runner took a part
+```
+
+RUN and JOB are the two numbers of the link that `gh pr checks` prints. A Mac part that never ran tested nothing: it
+has no runner and no step. The log of the job `plan` names every step left to the full tier, with the reason.
 
 The compiled crates come from a cache that a push to main fills once a day and after a change of a lockfile
 or of the toolchain; a pull request only restores it (ADR 0092, second amendment of 2026-12-22). A job that

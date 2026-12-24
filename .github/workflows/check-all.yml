@@ -5,13 +5,15 @@ name: check-all
 # never here (scripts/test_gate_workflows.py enforces it).
 #
 # A push to a pull request into main runs the build and the tests (`merge-gate`), which read no text of the
-# pull request. So does a change of its base to main. A pull request into another branch runs only the cheap
-# jobs: its gate starts when its base becomes main, against main. The condition is written three times,
-# because GitHub gives a workflow no place to name it: in the concurrency group, `plan` and `pr-text`
-# (scripts/test_gate_workflows.py keeps the three equal).
+# pull request. So does a change of its base to main. A pull request into another branch has no gate until its
+# base becomes main, against main; a push to it, or a change of its base, runs the cheap jobs and, when it
+# changes Swift code, the Mac parts alone (`stacked-part`), which no verdict reads. An edit of the title or the
+# body never starts or cancels a part, on any base. GitHub gives a workflow no place to name a condition, so
+# "a gate starts" is written in the concurrency group and `pr-text`, and divided between `plan` (the event is
+# about code) and `part` and `merge-gate` (the base is main): scripts/test_gate_workflows.py keeps them together.
 # `check-all` is the verdict: `merge-gate` and the steps that read the text passed, on the text
-# read after the gate ended. A run without a gate, as after an edit of the title or the body, is
-# in a concurrency group of its own, so that it never cancels a gate; it takes the state of
+# read after the gate ended. The runs with a gate, those with Mac parts alone and those of an edited text
+# are three concurrency groups, so that none cancels another. A run without a gate takes the state of
 # `merge-gate` from the checks of the head commit. The newest `check-all` of a head decides, when it
 # is newer than the newest `pr-text`: between the two, an edit is not judged yet (ADR 0092,
 # amendment of 2026-12-22, has the query).
@@ -23,7 +25,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: check-all-${{ github.ref }}${{ !(github.event_name == 'push' || github.event.pull_request.base.ref == 'main' && (github.event.action != 'edited' || github.event.changes.base)) && '-text' || '' }}
+  group: check-all-${{ github.ref }}${{ !(github.event_name == 'push' || github.event.pull_request.base.ref == 'main' && (github.event.action != 'edited' || github.event.changes.base)) && ((github.event.action != 'edited' || github.event.changes.base) && '-mac' || '-text') || '' }}
   # A push to main may be filling the build caches: it ends, and only the newest push waits for it.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
@@ -35,8 +37,10 @@ jobs:
   # differs there. The end-to-end suites run on Linux only, so the guard around them (tcc_guard.py),
   # which looks for a macOS privacy request, checks nothing here. The Mac-only run on main
   # (`post_merge.py --mac`, once a day) is what runs both on a Mac.
+  # A change of Swift code also runs the whole Swift and dictation tests and the app builds, on two Macs: steps
+  # that the local gate leaves to the run after the merge. The log of `plan` names what is left to that run.
   plan:
-    if: github.event_name == 'push' || github.event.pull_request.base.ref == 'main' && (github.event.action != 'edited' || github.event.changes.base)
+    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -55,12 +59,14 @@ jobs:
         shell: bash
         env:
           CHECKOUT: ${{ github.event.pull_request && '--merge' || '--fill-caches' }}
+          SCOPE: ${{ !(github.event_name == 'push' || github.event.pull_request.base.ref == 'main') && '--mac-only' || '' }}
           GH_TOKEN: ${{ github.token }}
-        run: uv run python scripts/hosted_gate.py plan "$CHECKOUT" | tee -a "$GITHUB_OUTPUT"
+        run: uv run python scripts/hosted_gate.py plan "$CHECKOUT" $SCOPE | tee -a "$GITHUB_OUTPUT"
   part:
     name: gate ${{ matrix.part }}
     needs: plan
-    strategy:
+    if: github.event_name == 'push' || github.event.pull_request.base.ref == 'main'
+    strategy: &part-strategy
       # A change that failed on Linux must not hold a Mac: the first part that fails stops the others.
       # Not on main, where every part has a build cache to save.
       fail-fast: ${{ github.event_name == 'pull_request' }}
@@ -68,9 +74,9 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.parts) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
-    env:
-      DEVELOPER_DIR: ${{ matrix.part == 'mac' && '/Applications/Xcode_26.6.app/Contents/Developer' || '' }}
-    steps:
+    env: &part-env
+      DEVELOPER_DIR: ${{ startsWith(matrix.runner, 'macos') && '/Applications/Xcode_26.6.app/Contents/Developer' || '' }}
+    steps: &part-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
@@ -154,15 +160,35 @@ jobs:
         with:
           path: *cached
           key: ${{ steps.cache.outputs.cache-primary-key }}
+  # The same jobs for a pull request into another branch: `plan` gives it the Mac parts of a change of Swift
+  # code, compared with that branch, or none. A job of its own, so that `merge-gate` and `check-all` do not wait
+  # for it and cannot take it for a gate: the Linux parts have not run.
+  stacked-part:
+    name: gate ${{ matrix.part }}
+    needs: plan
+    if: "!(github.event_name == 'push' || github.event.pull_request.base.ref == 'main') && needs.plan.outputs.parts != '[]'"
+    strategy: *part-strategy
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    env: *part-env
+    steps: *part-steps
   merge-gate:
     # A later run reads from the name which base this gate compared with (scripts/hosted_gate.py). A plan that
     # failed gives none: the zeros keep the name one that is read, so that the gate counts as failed.
     name: merge-gate${{ github.event.pull_request && format(' (base {0})', needs.plan.outputs.base || '0000000000000000000000000000000000000000') || '' }}
     needs: [plan, part]
-    if: always() && needs.plan.result != 'skipped'
+    if: always() && needs.plan.result != 'skipped' && (github.event_name == 'push' || github.event.pull_request.base.ref == 'main')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      # A test that failed needs a fix, and a part that no runner took needs only to run again.
+      - if: needs.plan.result == 'success' && needs.part.result != 'success'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: What became of each part
+        if: needs.plan.result == 'success' && needs.part.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pipx install uv==0.14.0 && uv run python scripts/hosted_gate.py parts | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Every part passed
         env:
           PLAN: ${{ needs.plan.result }}
@@ -210,7 +236,7 @@ jobs:
         uses: ./.github/actions/pr-text
         with:
           vocabulary: ${{ secrets.FORBIDDEN_TERMS }}
-          gate: ${{ needs.plan.result == 'skipped' && 'lookup' || needs.merge-gate.result }}
+          gate: ${{ needs.merge-gate.result == 'skipped' && 'lookup' || needs.merge-gate.result }}
           gate-base: ${{ needs.plan.outputs.base }}
       - name: Verdict
         if: always()
