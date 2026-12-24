@@ -306,7 +306,7 @@ extension EngineClient {
             .paneClose, PaneCloseParams(paneId: paneId, idempotencyKey: UUID().uuidString))
         }
       } catch {
-        problem = error.localizedDescription
+        tell(error)
       }
     }
   }
