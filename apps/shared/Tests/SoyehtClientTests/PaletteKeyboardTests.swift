@@ -106,6 +106,25 @@
       #expect(await desk.until { desk.editor("new").map(desk.has) == true }, "drawn later")
     }
 
+    /// Return and Command-P back to back: the window has not drawn in between, so the palette's field
+    /// never left and does not ask for the keyboard again.
+    @Test func aPaletteOpenedAgainBeforeTheWindowDrawsHasTheKeysInItsField() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let text = try #require(desk.editor("a"))
+      desk.window.makeFirstResponder(text)
+      await desk.openPalette(over: "a")
+      desk.menu.close(.editorPalette, choosing: "a")
+      #expect(desk.has(text))
+      desk.menu.open(.editorPalette)
+      for key in ["4", "2"] { try desk.press(key) }
+      #expect(await desk.until { desk.model.query == "42" })
+      #expect(text.keys == 0)
+      try desk.press("\u{1B}", code: escape)
+      #expect(await desk.leaves(.editorPalette))
+      #expect(desk.has(text))
+    }
+
     /// The caret is in the text when the command comes, and the next keys are there before the field is.
     /// Whatever changes a document starts with a key its text gets.
     @Test func whatIsTypedRightAfterTheCommandNeverReachesTheDocument() async throws {

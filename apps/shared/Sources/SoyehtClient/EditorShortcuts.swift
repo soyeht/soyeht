@@ -25,6 +25,10 @@ public struct EditorShortcut: Equatable, Sendable {
 
   /// Toggle Project Panel: Cmd+Shift+E, Zed's project panel key.
   public static let projectPanel = EditorShortcut(key: "e", shift: true)
+
+  /// Discards the edits the engine refused and loads the current text: Cmd+Shift+Delete, in the
+  /// focused text and only while its typing is paused.
+  public static let discardRefusedEdits = EditorShortcut(key: "\u{7F}", shift: true)
 }
 
 #if os(macOS)
@@ -53,6 +57,8 @@ public struct EditorShortcut: Equatable, Sendable {
   /// the text. Subclasses override `editorKeyEquivalent(with:)`, not `performKeyEquivalent`.
   @MainActor open class EditorKeyCommandTextView: HostFileTextView {
     public var onToggleSoftWrap: (() -> Void)?
+    /// Runs for `EditorShortcut.discardRefusedEdits`, only while the text cannot be edited.
+    public var onDiscardRefusedEdits: (() -> Void)?
     /// The pane whose text this is, for the keyboard to find it by.
     public var paneId: String? {
       didSet { if paneId != oldValue { tellKeyboard() } }
@@ -86,6 +92,12 @@ public struct EditorShortcut: Equatable, Sendable {
         let onToggleSoftWrap
       {
         onToggleSoftWrap()
+        return true
+      }
+      if window?.firstResponder === self, !isEditable,
+        EditorShortcut.discardRefusedEdits.matches(event), let onDiscardRefusedEdits
+      {
+        onDiscardRefusedEdits()
         return true
       }
       return editorKeyEquivalent(with: event)

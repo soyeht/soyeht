@@ -229,6 +229,11 @@
       // A popover of a pane has a window of its own, and the keyboard with it.
       if let key = NSApp.keyWindow, key.parent === window { window.makeKey() }
       keepFromPanes()
+      // Closed and opened again before the window drew, the overlay never left, and its field does
+      // not ask for the keyboard a second time.
+      if overlay.startsInField, let field = views(of: overlay).first(where: \.canBecomeKeyView) {
+        window.makeFirstResponder(field)
+      }
       startWatching(window)
     }
 

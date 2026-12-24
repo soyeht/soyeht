@@ -57,7 +57,8 @@ struct AgentComposer<HarnessControl: View>: View {
       harnessName: name ?? "the agent", agent: agent, state: pane?.state, usage: usage,
       hasDraft: !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       connected: connected,
-      catalogue: agent.flatMap { client.agentCatalogues[$0.harness]?.models } ?? [])
+      catalogue: agent.flatMap { client.agentCatalogues[$0.harness]?.models } ?? [],
+      switching: client.harnessSwitchStatus(paneId))
   }
 
   var body: some View {

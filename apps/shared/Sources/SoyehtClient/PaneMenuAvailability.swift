@@ -209,11 +209,14 @@ public final class PaneMenuAvailability {
 
   /// Closes `paneId`, whatever its kind. It is without the keyboard only while the close is on its way:
   /// not with the connection down, and no longer than the first try that fails, though the client
-  /// goes on trying and may close it yet.
-  public func closePane(_ paneId: String, on client: EngineClient) {
+  /// goes on trying and may close it yet. `question` is the one the person answered, if one was asked.
+  public func closePane(
+    _ paneId: String, on client: EngineClient, answered question: CloseConfirmation? = nil
+  ) {
     if client.connected { paneCloses(paneId) }
     Task {
-      let closed = await client.closePaneSavingEdits(paneId, stalled: { paneStays(paneId) })
+      let closed = await client.closePaneSavingEdits(
+        paneId, answered: question, stalled: { paneStays(paneId) })
       if !closed { paneStays(paneId) }
     }
   }

@@ -4,7 +4,8 @@ import SoyehtProtocol
 /// Editor state that belongs to a workspace rather than to one file: the
 /// engine's tab order, this client's tab activation history and the project
 /// panel tree. It lives on the client so every editor pane of a workspace, on
-/// the Mac or the iPad, shows the same tabs and the same expanded folders.
+/// the Mac or the iPad, shows the same tabs and the same expanded folders. The language
+/// requests of its files and the tab their answers open are here too.
 public struct EditorWorkspaceReplica: Sendable {
   public internal(set) var tabs: [String: [EditorTab]] = [:]
   public internal(set) var history: [String: [String]] = [:]
@@ -94,11 +95,14 @@ extension EngineClient {
   }
 
   /// Closes a tab. Queued keystrokes reach the engine first, and the engine
-  /// saves the draft before the pane closes, so closing never drops an edit.
-  public func closeEditorTab(_ paneId: String, stalled: () -> Void = {}) async throws {
+  /// saves the draft before the pane closes, so closing never drops an edit: a tab whose edits
+  /// cannot reach the engine stays, unless the person answered `question` that they are lost.
+  public func closeEditorTab(
+    _ paneId: String, answered question: CloseConfirmation? = nil, stalled: () -> Void = {}
+  ) async throws {
     guard let pane = panes.first(where: { $0.paneId == paneId }) else { return }
     if let fileId = editorFiles.values.first(where: { $0.file.paneId == paneId })?.file.fileId {
-      await settleEditorWrites(fileId)
+      try await settleEditorWritesBeforeClosing(fileId, answered: question)
     }
     let workspaceId = pane.workspaceId
     if activeEditorPaneId(in: workspaceId) == paneId {
@@ -146,5 +150,44 @@ extension EngineClient {
       Task { await self.refreshProjectDirectories(event.workspaceId, paths: event.paths) }
     default: break
     }
+  }
+
+  public func editorSymbols(fileId: String, revision: String) async throws -> FileSymbolsResult {
+    try await request(
+      .fileSymbols, .encoded(FileSymbolsParams(fileId: fileId, revision: revision))
+    ).decoded(FileSymbolsResult.self)
+  }
+
+  public func editorDefinition(
+    fileId: String, revision: String, position: TextPosition
+  ) async throws -> FileDefinitionResult {
+    try await request(
+      .fileDefinition,
+      .encoded(FilePositionParams(fileId: fileId, revision: revision, position: position))
+    ).decoded(FileDefinitionResult.self)
+  }
+
+  public func editorReferences(
+    fileId: String, revision: String, position: TextPosition
+  ) async throws -> FileReferencesResult {
+    try await request(
+      .fileReferences,
+      .encoded(FilePositionParams(fileId: fileId, revision: revision, position: position))
+    ).decoded(FileReferencesResult.self)
+  }
+
+  public func languageServerStatus(
+    workspaceId: String? = nil, language: EditorLanguage? = nil
+  ) async throws -> LspStatusResult {
+    try await request(
+      .lspStatus, .encoded(LspStatusParams(workspaceId: workspaceId, language: language))
+    ).decoded(LspStatusResult.self)
+  }
+
+  @discardableResult
+  public func openEditorLocation(_ location: FileLocation) async throws -> FileOpenResult {
+    try await openEditorFile(
+      workspaceId: location.workspaceId, path: location.path, line: location.range.start.line,
+      column: location.range.start.column)
   }
 }
