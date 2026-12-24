@@ -589,11 +589,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       // AppKit's find panel only sees the loaded page; Cmd+F opens the engine-backed bar.
       textView.usesFindPanel = false
       textView.usesFindBar = false
-      textView.isAutomaticQuoteSubstitutionEnabled = false
-      textView.isAutomaticDashSubstitutionEnabled = false
-      textView.isAutomaticTextReplacementEnabled = false
-      textView.isAutomaticSpellingCorrectionEnabled = false
-      textView.isContinuousSpellCheckingEnabled = false
+      textView.turnOffSystemTypingAids()
       textView.drawsBackground = true
       textView.backgroundColor = NSColor(MacTheme.face)
       textView.insertionPointColor = NSColor(MacTheme.accent)

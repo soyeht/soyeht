@@ -43,10 +43,9 @@ struct WorkspaceWindow: View {
     }
     .projectTrustSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
     .avatarSettingsSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
+    .modifier(CloseQuestion(asked: $paneToClose, now: pendingPaneClose, close: closePane))
     .modifier(
-      CloseAlerts(
-        pane: $paneToClose, workspace: $workspaceToClose, closePane: closePane,
-        closeWorkspace: closeWorkspace)
+      CloseQuestion(asked: $workspaceToClose, now: pendingWorkspaceClose, close: closeWorkspace)
     )
     .alert(
       "Could not complete",
@@ -78,8 +77,8 @@ struct WorkspaceWindow: View {
       // The pairing sheet shows the same approval itself while it is open.
       if let request = client.pairRequests.first, !showPairing {
         PairApprovalView(request: request) { client.decidePairing(request, approve: $0) }
-          .padding(MacTheme.Space.x20).frame(width: 420)
-          .floatingSurface(.menu).coversPanes("pairing-request")
+          .padding(MacTheme.Space.x20).frame(maxWidth: .infinity)
+          .floatingSurface(.menu).coversPanes("pairing-request").macCover(.pairRequest)
           .padding(.bottom, 40)
       }
     }
@@ -184,7 +183,8 @@ struct WorkspaceWindow: View {
         onTasks: showTasks, onToggleAppBar: { navigation.toggleAppBar() },
         leadingSpace: policy.topBarLeading(
           windowWidth: windowSize.width,
-          leadingInset: Double(DesignTokens.Layout.topBarLeadingInset)))
+          leadingInset: Double(DesignTokens.Layout.topBarLeadingInset)),
+        width: Double(rowWidth))
       ZStack(alignment: .leading) {
         workspaceContent(viewportSize: contentSize)
           .frame(width: contentSize.width, height: contentSize.height)
@@ -289,8 +289,11 @@ struct WorkspaceWindow: View {
       client.select(pane.paneId)
     }
   }
-  /// Asks before the pane the person chose to close goes (`PaneClosePolicy`, shared with the
-  /// iPhone): a process asks, a document only while it holds unsaved changes.
+  /// The close of a pane that waits for its answer. What asks is `PaneClosePolicy`, shared with
+  /// the iPhone: a process asks, a document only while it holds unsaved changes.
+  private var pendingPaneClose: PendingClose? {
+    paneToClose.map { client.pendingClose(forPane: $0.id) }
+  }
   private func askToClosePane(_ paneId: String) {
     if let question = client.closeConfirmation(forPane: paneId) {
       paneToClose = AskedClose(id: paneId, question: question)
@@ -300,6 +303,10 @@ struct WorkspaceWindow: View {
   }
   private func closePane(_ paneId: String, answered question: CloseConfirmation?) {
     Task { @MainActor in await client.closePaneSavingEdits(paneId, answered: question) }
+  }
+  /// The close of a workspace that waits for its answer.
+  private var pendingWorkspaceClose: PendingClose? {
+    workspaceToClose.map { client.pendingClose(forWorkspace: $0.id) }
   }
   /// Asks before the workspace the person chose to close goes. A workspace with no pane has
   /// nothing to lose and closes at once (`PaneClosePolicy`, shared with the iPhone).
@@ -703,35 +710,25 @@ private struct AskedClose {
   let question: CloseConfirmation
 }
 
-/// The questions a person answers before a pane or a workspace they chose to close goes.
-private struct CloseAlerts: ViewModifier {
-  @Binding var pane: AskedClose?
-  @Binding var workspace: AskedClose?
-  let closePane: (String, CloseConfirmation?) -> Void
-  let closeWorkspace: (String, CloseConfirmation?) -> Void
+/// The question a person answers before a pane or a workspace they chose to close goes. It can
+/// also go by itself, and `PendingClose` says what the close becomes then.
+private struct CloseQuestion: ViewModifier {
+  @Binding var asked: AskedClose?
+  let now: PendingClose?
+  let close: (String, CloseConfirmation?) -> Void
 
   func body(content: Content) -> some View {
-    alert(on: alert(on: content, $pane, close: closePane), $workspace, close: closeWorkspace)
-  }
-
-  private func alert(
-    on content: some View, _ asked: Binding<AskedClose?>,
-    close: @escaping (String, CloseConfirmation?) -> Void
-  ) -> some View {
-    content.alert(
-      asked.wrappedValue?.question.title ?? "",
-      isPresented: Binding(
-        get: { asked.wrappedValue != nil }, set: { if !$0 { asked.wrappedValue = nil } }),
-      presenting: asked.wrappedValue
-    ) { shown in
-      Button("Cancel", role: .cancel) { asked.wrappedValue = nil }
-      Button(shown.question.confirmTitle, role: .destructive) {
-        close(shown.id, shown.question)
-        asked.wrappedValue = nil
+    content
+      .questionSheet(asked.map { .closing($0.question) }) { answer in
+        let answered = asked
+        asked = nil
+        if answer == .confirm, let answered { close(answered.id, answered.question) }
       }
-    } message: { shown in
-      Text(shown.question.message)
-    }
+      .onChange(of: now) { _, now in
+        var id = asked?.id
+        now?.settle(&id) { close($0, nil) }
+        if id == nil { asked = nil }
+      }
   }
 }
 
