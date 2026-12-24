@@ -109,6 +109,7 @@ pub enum Error {
     InvalidAdapterAcknowledgement,
     InvalidProjectTrust,
     InvalidMove,
+    InvalidTerminalMessage,
     InvalidAvatar,
     AvatarInUse,
     StaleAvatarBinding,
@@ -218,6 +219,7 @@ impl fmt::Display for Error {
             Self::InvalidAdapterAcknowledgement => f.write_str("invalid adapter acknowledgement"),
             Self::InvalidProjectTrust => f.write_str("invalid project trust"),
             Self::InvalidMove => f.write_str("invalid move"),
+            Self::InvalidTerminalMessage => f.write_str("invalid terminal message"),
             Self::InvalidAvatar => f.write_str("invalid avatar"),
             Self::AvatarInUse => f.write_str("an open workspace has this avatar"),
             Self::StaleAvatarBinding => f.write_str("the avatar binding changed since it was read"),
@@ -747,6 +749,7 @@ impl Store {
             "DELETE FROM pair_windows WHERE expires_unix<=?1",
             [Utc::now().timestamp()],
         )?;
+        crate::terminal_messages::prune(&tx, Utc::now().timestamp_millis())?;
         tx.commit()?;
         Ok(())
     }

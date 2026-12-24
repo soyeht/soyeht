@@ -1,13 +1,13 @@
-//! The line that asks before something is lost: closing a pane or a workspace, and starting an
-//! avatar pane's conversation over. It is the Mac's alert, with the same words, Cancel and the
-//! word that answers yes.
+//! The line that asks before something is lost: closing a pane or a workspace, starting an
+//! avatar pane's conversation over and signing an agent out. It is the Mac's alert, with the same
+//! words, Cancel and the word that answers yes.
 
 use super::{
     cards::{Role, button},
     editor::strip,
     ui::{grow, id, pressable},
 };
-use crate::{theme::Palette, workbench::Workbench};
+use crate::{pane_ui::Asked, theme::Palette, workbench::Workbench};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, div};
 use soyeht_client::pane_close::Closing;
 
@@ -15,23 +15,25 @@ use soyeht_client::pane_close::Closing;
 /// answers going to what asked.
 pub(super) fn question_line(
     pane_id: &str,
-    (question, starting_over): (Closing, bool),
+    (question, asked): (Closing, Asked),
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
     let owner = pane_id.to_owned();
-    let key = match starting_over {
-        true => format!("new-conversation-{pane_id}"),
-        false => owner.clone(),
+    let key = match asked {
+        Asked::Close => owner.clone(),
+        Asked::StartOver => format!("new-conversation-{pane_id}"),
+        Asked::SignOut => format!("sign-out-{pane_id}"),
     };
     close_question_strip(
         &key,
         &question,
         palette,
         cx,
-        move |this, yes, cx| match starting_over {
-            true => this.answer_start_over(&owner, yes, cx),
-            false => this.answer_close(&owner, yes, cx),
+        move |this, yes, cx| match asked {
+            Asked::Close => this.answer_close(&owner, yes, cx),
+            Asked::StartOver => this.answer_start_over(&owner, yes, cx),
+            Asked::SignOut => this.answer_sign_out(&owner, yes, cx),
         },
     )
 }
