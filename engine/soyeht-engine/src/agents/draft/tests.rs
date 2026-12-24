@@ -16,6 +16,7 @@ use std::{
         Arc,
         atomic::{AtomicI64, Ordering},
     },
+    time::Duration,
 };
 
 const PANE: &str = "agent-pane";
@@ -190,11 +191,16 @@ fn a_draft_whose_reports_stop_is_ended_once() {
 
 #[test]
 fn the_tick_is_due_when_a_draft_runs_out() {
-    let mut rig = Rig::new();
-    rig.draft(true);
-    rig.pass(9_600);
-    assert!(crate::tick_due::wait(&rig.core) <= std::time::Duration::from_millis(400));
-    rig.end();
+    // A linked core with nothing else to wake for.
+    let (mut core, directory) = crate::tick_due::tests::quiet_core();
+    test_panes::insert_workspace(&mut core, "workspace", &directory);
+    test_panes::insert_agent_pane(&mut core, &directory, PANE, "workspace");
+    let soon = Duration::from_millis(400);
+    assert!(crate::tick_due::wait(&core) > soon);
+    let until = core.now_ms() + 400;
+    core.agents.get_mut(PANE).unwrap().state.draft_until_ms = until;
+    assert_eq!(crate::tick_due::wait(&core), soon);
+    crate::test_paths::remove_after(core, directory);
 }
 
 #[test]
@@ -240,6 +246,8 @@ fn a_renewed_draft_holds_the_continuation_package_and_what_follows_it() {
     rig.prompt("typed meanwhile", PromptOrigin::Human);
     for _ in 0..3 {
         rig.pass(BEAT_MS);
+        // Past the deadline of the report before the last: only a renewal still holds.
+        rig.tick();
         rig.draft(true);
         rig.tick();
     }
