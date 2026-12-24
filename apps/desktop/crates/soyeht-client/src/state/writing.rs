@@ -16,6 +16,7 @@ use soyeht_protocol::{
     FileDocument, FileOpenResult, PaneMode, ScreenplayElementKind, WritingChangedEvent,
     WritingDocument, WritingFormatKind, WritingKind, WritingSection, WritingSlide,
 };
+use std::time::Instant;
 
 /// What the button that opens an agent beside a document does now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,9 +180,18 @@ impl State {
         }))]
     }
 
-    /// What is due as time passes: the words of the documents whose text settled.
-    pub fn writing_tick(&mut self) -> Vec<Effect> {
-        self.writings.counts_due(&self.editors)
+    /// What is due as time passes: the count of the documents whose text changed.
+    pub fn writing_tick(&mut self, now: Instant) -> Vec<Effect> {
+        self.writings.counts_due(&self.editors, now)
+    }
+
+    /// `writes` with the counts that are due before them.
+    pub(super) fn counts_first(&mut self, writes: Vec<Effect>) -> Vec<Effect> {
+        let mut effects = self
+            .writings
+            .counts_between_writes(&self.editors, Instant::now());
+        effects.extend(writes);
+        effects
     }
 
     /// The person typed in the text field of a writing pane: `text` is what it holds and

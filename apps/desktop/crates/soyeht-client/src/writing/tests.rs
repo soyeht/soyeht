@@ -15,8 +15,10 @@ use serde_json::{Value, json};
 use soyeht_protocol::{
     EventName, FileReadResult, Pane, ScreenplayElementKind, TextEdit, WritingDocument,
     WritingFormatKind, WritingKind, WritingSection, WritingStructureResult,
+    client_policy::{WRITING_COUNT_EVERY_MS, WRITING_COUNT_STILL_MS},
     limits::EDITOR_EDIT_BYTES,
 };
+use std::time::{Duration, Instant};
 
 fn file(revision: u64, lines: u32, dirty: bool) -> Value {
     json!({
@@ -339,39 +341,93 @@ fn structure_of(revision: u64, words: u32, scenes: Value, elements: Value) -> Ev
     )))
 }
 
-#[test]
-fn the_words_are_asked_once_for_each_revision_the_text_settles_at() {
-    let mut state = open(&["one two three"]);
-    let asked = sent_writing(&state.writing_tick());
-    assert_eq!(
-        asked,
-        vec![WritingCommand::Structure {
-            file_id: "f1".into(),
-            revision: "1".into()
-        }]
-    );
-    // Asked, and not answered yet: not asked again.
-    assert!(state.writing_tick().is_empty());
-    state.apply(structure(1, 3));
-    assert_eq!(state.writings.of_pane("p1").unwrap().words(), Some(3));
-    assert!(state.writing_tick().is_empty());
-    // Typing holds the ask back until its edits are in the engine.
-    state
-        .writing_retype("p1", "one two three four", (18, 18))
-        .unwrap();
-    assert!(state.writing_tick().is_empty());
-    state.apply(written(2, 1));
-    assert_eq!(sent_writing(&state.writing_tick()).len(), 1);
+/// The counts the effects ask for, by the revision each is of.
+fn counts(effects: &[Effect]) -> Vec<String> {
+    sent_writing(effects)
+        .into_iter()
+        .filter_map(|command| match command {
+            WritingCommand::Structure { revision, .. } => Some(revision),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
-fn a_count_that_failed_is_not_asked_again_for_the_same_revision() {
+fn a_document_is_counted_when_it_opens_and_once_its_text_is_still() {
+    let mut state = open(&["one two three"]);
+    let now = Instant::now();
+    assert_eq!(counts(&state.writing_tick(now)), ["1"]);
+    // Asked, and not answered yet: not asked again.
+    assert!(state.writing_tick(now).is_empty());
+    state.apply(structure(1, 3));
+    assert_eq!(state.writings.of_pane("p1").unwrap().words(), Some(3));
+    assert!(state.writing_tick(now).is_empty());
+    assert_eq!(state.writings.until_next_count(now), None);
+
+    state
+        .writing_retype("p1", "one two three four", (18, 18))
+        .unwrap();
+    assert!(state.writing_tick(now).is_empty());
+    state.apply(written(2, 1));
+    // The next count is a second after the last one, however short the pause.
+    let every = Duration::from_millis(WRITING_COUNT_EVERY_MS);
+    assert!(state.writing_tick(now).is_empty());
+    let wait = state.writings.until_next_count(now).unwrap();
+    assert!(wait <= every, "{wait:?}");
+    assert_eq!(
+        state.writings.until_next_count(now),
+        None,
+        "the window waits for it already"
+    );
+    assert_eq!(counts(&state.writing_tick(now + every * 2)), ["2"]);
+}
+
+#[test]
+fn a_count_that_is_late_goes_before_the_next_write() {
     let mut state = open(&["one"]);
-    state.writing_tick();
+    // Counted long ago: the first change is not held back by the last count.
+    let Some(long_ago) = Instant::now().checked_sub(Duration::from_secs(60)) else {
+        return;
+    };
+    state.writing_tick(long_ago);
+    state.apply(structure(1, 1));
+    state.writing_retype("p1", "one a", (5, 5)).unwrap();
+    state.writing_retype("p1", "one ab", (6, 6)).unwrap();
+    state.writing_retype("p1", "one abc", (7, 7)).unwrap();
+    // Not late: the write goes alone.
+    let effects = state.apply(written(2, 1));
+    assert!(counts(&effects).is_empty());
+    assert_eq!(effects.len(), 1);
+    std::thread::sleep(Duration::from_millis(WRITING_COUNT_EVERY_MS));
+    let effects = state.apply(written(3, 1));
+    assert_eq!(counts(&effects), ["3"]);
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [
+                Effect::Send(Command::Writing(_)),
+                Effect::Send(Command::Editor(_))
+            ]
+        ),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn a_count_that_failed_is_asked_again_only_when_the_text_changes() {
+    let mut state = open(&["one"]);
+    let now = Instant::now();
+    state.writing_tick(now);
     state.apply(Event::Writing(WritingEvent::Failed(Failure::Structure {
         file_id: "f1".into(),
     })));
-    assert!(state.writing_tick().is_empty());
+    let later = now + Duration::from_millis(WRITING_COUNT_EVERY_MS + WRITING_COUNT_STILL_MS);
+    assert!(state.writing_tick(later).is_empty());
+    state.writing_retype("p1", "one a", (5, 5)).unwrap();
+    state.apply(written(2, 1));
+    state.writing_tick(later);
+    let still = Duration::from_millis(WRITING_COUNT_STILL_MS);
+    assert_eq!(counts(&state.writing_tick(later + still)), ["2"]);
 }
 
 #[test]

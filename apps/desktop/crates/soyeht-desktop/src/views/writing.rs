@@ -24,6 +24,7 @@ use soyeht_client::{
     writing::rules::{self, Counted, SelectionAction},
 };
 use soyeht_protocol::{Pane, WritingKind};
+use std::time::Instant;
 
 /// The icon of a button of the selection toolbar.
 fn glyph(action: SelectionAction) -> Icon {
@@ -120,11 +121,10 @@ impl Workbench {
         let (lines, conflicted) = (file.lines.max(1), file.doc.conflicted);
         let save_failure = file.save_status.text();
         // A document is edited whole: the lines the page does not hold yet are read, and the
-        // words of a text that settled are counted.
+        // words of a text that changed are counted.
         let reading = self.state.editors.show(&pane_id, 0, lines);
-        let counting = self.state.writing_tick();
         self.run_effects(reading);
-        self.run_effects(counting);
+        self.count_writings(cx);
         let unfit = self
             .state
             .editors
@@ -144,6 +144,23 @@ impl Workbench {
             .children(save_failure.map(|text| save_failure_banner(text, &pane_id, palette, cx)))
             .child(content)
             .into_any_element()
+    }
+
+    /// Asks for the counts that are due, and looks again when the next one is.
+    fn count_writings(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let due = self.state.writing_tick(now);
+        self.run_effects(due);
+        let Some(wait) = self.state.writings.until_next_count(now) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            if this.update(cx, |this, cx| this.count_writings(cx)).is_err() {
+                // The window closed meanwhile; there is nothing to count for.
+            }
+        })
+        .detach();
     }
 
     /// The text in its column (the page, for a screenplay), scrolled to the caret, with the
