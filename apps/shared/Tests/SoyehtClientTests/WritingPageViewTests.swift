@@ -136,6 +136,8 @@
     let line = sheet.page.visibleLines.from
     #expect(line > 4_000 && line < 5_400)
     sheet.show(from: line - 500)
+    // The scroll view may stop a part of a point above the line.
+    sheet.scroll(to: sheet.y + 1)
     #expect(sheet.page.visibleLines.from == line)
     #expect(try sheet.top().text.hasPrefix("line \(line)"))
   }
