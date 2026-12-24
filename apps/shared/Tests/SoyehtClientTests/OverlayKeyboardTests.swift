@@ -16,8 +16,20 @@
       let desk = try await Desk()
       defer { desk.close() }
       let terminal = try #require(desk.terminal)
-      let composer = try #require(desk.composer)
-      for (pane, holder) in [("terminal", terminal as NSView), ("field", composer)] {
+      let (composer, editor) = (try #require(desk.composer), try #require(desk.editor("a")))
+      // A terminal reads keys in a view of its own: what its shell gets is what counts.
+      var shell = ""
+      let host = TerminalHost(
+        client: EngineClient(socket: "/tmp/sn-render-only/engine.sock"), acceptsInput: true,
+        sendInput: { shell += String(decoding: $0, as: UTF8.self) })
+      terminal.terminalDelegate = host
+      desk.window.makeFirstResponder(terminal)
+      try desk.press("k")
+      #expect(shell == "k" && terminal.terminalDelegate === host, "with no overlay up")
+      let holders: [(String, NSView)] = [
+        ("terminal", terminal), ("field", composer), ("editor", editor),
+      ]
+      for (pane, holder) in holders {
         desk.window.makeFirstResponder(holder)
         desk.menu.open(.preferences)
         #expect(desk.window.firstResponder === desk.keyboard, "\(pane): at once")
@@ -28,6 +40,7 @@
         #expect(desk.model.returns == returns + 1, "\(pane): Return is the overlay's")
         desk.window.firstResponder?.tryToPerform(#selector(NSText.paste(_:)), with: nil)
         #expect(desk.model.composer == "draft", "\(pane)")
+        #expect(shell == "k" && editor.keys == 0 && editor.string == "file a", "\(pane)")
         #expect(desk.window.firstResponder === desk.keyboard, "\(pane)")
 
         try desk.press("\u{1b}", code: escape)
@@ -35,6 +48,8 @@
         #expect(await desk.leaves(.preferences))
         #expect(desk.has(holder), "\(pane): the keyboard is back")
       }
+      try desk.press("X")
+      #expect(editor.string.contains("X") && shell == "k")
     }
 
     @Test func aFieldOfTheOverlayTakesTheKeysAndThePaneGetsItsOwnBack() async throws {
