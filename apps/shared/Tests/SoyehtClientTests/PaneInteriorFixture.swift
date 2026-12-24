@@ -7,7 +7,7 @@ import SoyehtProtocol
 /// message, a reply, two tool rows, a pending permission and the composer's effort and
 /// permission menus.
 @MainActor enum PaneInteriorFixture {
-  static let paneId = "pane-codex"
+  nonisolated static let paneId = "pane-codex"
 
   /// A reply that uses every part of the Markdown subset, for the render tests and the shots.
   static let markdownReply = """
