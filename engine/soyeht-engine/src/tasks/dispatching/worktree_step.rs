@@ -42,13 +42,13 @@ pub(super) fn prepare(core: &mut Core, task: &Task) -> Result<()> {
         core.spawn_background(
             Step::Worktree.job(task),
             move || wanted.prepare(),
-            move |core, prepared| match record(core, &claimed, reserved, prepared)? {
-                Ok(Some(checkpoint)) => {
-                    let (workspace, task_id) = (&claimed.workspace_id, &claimed.task_id);
-                    core.advance_task_dispatch(workspace, task_id, checkpoint, None)
-                }
-                // The failed try is settled: the task says so, and the job has nothing to report.
-                Ok(None) | Err(_) => Ok(()),
+            move |core, prepared| {
+                // A failed try is on the task already, so the job has nothing to report.
+                let Ok(Some(checkpoint)) = record(core, &claimed, reserved, prepared)? else {
+                    return Ok(());
+                };
+                let (workspace, task_id) = (&claimed.workspace_id, &claimed.task_id);
+                core.advance_task_dispatch(workspace, task_id, checkpoint, None)
             },
         )?;
     }
