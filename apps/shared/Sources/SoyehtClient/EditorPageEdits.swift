@@ -65,10 +65,11 @@ extension EngineClient {
 
   /// False while `text` still has an edit the engine refused, until the page without it is drawn:
   /// a key would go to a place that is off by that edit. False too for an edit of all the text
-  /// while the document has more.
+  /// while the document has more, and until what an Undo or a Redo left is on screen.
   private func mayType(
     in text: WritingViewportText, over range: NSRange, of fileId: String
   ) -> Bool {
+    guard !holdsKeyForHistory(text, of: fileId) else { return false }
     guard let view = editorFiles[fileId], view.textDiscards != text.discards else {
       return !refusesPart(range, of: text, in: fileId)
     }

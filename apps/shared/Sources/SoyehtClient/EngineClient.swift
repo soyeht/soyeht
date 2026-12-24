@@ -174,6 +174,7 @@ public final class EngineClient {
   @ObservationIgnored var editorCommandReads: [String: Int] = [:]
   @ObservationIgnored var writingRefreshTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var writingRefreshGeneration: [String: UInt64] = [:]
+  @ObservationIgnored var writingHistoryHolds: [String: WritingHistoryHold] = [:]
   @ObservationIgnored let socket: String
   @ObservationIgnored let credential: DeviceCredential?
   @ObservationIgnored let webHost: (any WebHostPort)?

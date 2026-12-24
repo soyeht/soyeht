@@ -67,6 +67,10 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       pageView.layer.borderWidth = 1 / UIScreen.main.scale
 
       textView.delegate = self
+      textView.onHistory = { [weak self] in
+        guard let self else { return }
+        parent.client.replayWritingHistory(parent.file.file.fileId, $0)
+      }
       textView.onEndCommand = { [weak self] in
         guard let self else { return false }
         return parent.client.does($0, in: parent.file.file.fileId)

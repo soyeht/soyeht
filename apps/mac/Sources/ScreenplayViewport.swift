@@ -364,7 +364,7 @@ struct ScreenplayViewport: WritingScrollViewport {
   }
 }
 
-@MainActor private final class ScreenplayTextView: HostFileTextView {
+@MainActor private final class ScreenplayTextView: WritingDocumentTextView {
   var hoverHandler: ((NSPoint) -> Void)?
   private var hoverArea: NSTrackingArea?
 

@@ -71,7 +71,12 @@ extension NSTextView {
     self.delegate = delegate
     isRichText = false
     importsGraphics = false
-    allowsUndo = true
+    // Undo is the engine's history of the file (`WritingDocumentTextView`): AppKit's would bring
+    // back text the engine does not have.
+    allowsUndo = false
+    (self as? WritingDocumentTextView)?.nothingToRedo = {
+      NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)
+    }
     usesFindPanel = true
     if checksSpelling { isContinuousSpellCheckingEnabled = true }
     drawsBackground = true

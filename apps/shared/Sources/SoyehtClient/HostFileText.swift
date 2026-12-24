@@ -49,9 +49,13 @@ enum HostPathText {
       onClick?()
     }
 
-    /// What every update takes from the file: whether the text is edited, or only read, selected
-    /// and copied.
+    /// The file the text is of.
+    private(set) var documentFileId: String?
+
+    /// What every update takes from the file: which one it is, and whether the text is edited,
+    /// or only read, selected and copied.
     public func takeEdits(as file: EditorFileView) {
+      documentFileId = file.file.fileId
       if isEditable != file.takesEdits { isEditable = file.takesEdits }
     }
 

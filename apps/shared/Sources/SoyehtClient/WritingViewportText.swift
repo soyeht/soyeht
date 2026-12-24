@@ -17,6 +17,8 @@ public struct WritingViewportText: Sendable {
   private var fileId: String?
   /// How many times edits of the file had been given up when that page was taken.
   private(set) var discards = 0
+  /// The revision of that page.
+  private(set) var revision: UInt64 = 0
   /// The last jump (`EngineClient.editorNavigationTarget`) that landed, or that was made before
   /// this text existed.
   private var landed: String?
@@ -42,6 +44,7 @@ public struct WritingViewportText: Sendable {
     }
     if shown == nil { landed = target?.id }
     (shown, discards) = (identity, view.textDiscards)
+    revision = UInt64(page.file.revision) ?? 0
     let carried = show(page, selection: selection)
     guard let target, target.id != landed, target.fileId == fileId,
       let place = EditorViewportPaging.landing(target, in: page)

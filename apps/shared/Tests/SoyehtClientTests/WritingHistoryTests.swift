@@ -1,0 +1,272 @@
+#if os(macOS)
+  import AppKit
+  import SoyehtProtocol
+  import Testing
+
+  @testable import SoyehtClient
+
+  // Undo and Redo of a writing pane replay the engine's history of the file. The caret lands where
+  // the change was, and no key is taken until the pane shows what is left.
+
+  extension WritingSurface {
+    /// Command-Z or Shift-Command-Z, and the page it leaves drawn.
+    fileprivate func replay(_ direction: EditorHistoryDirection) async throws {
+      await engine.client.replayWritingHistory("file-1", direction)?.value
+      try draw()
+    }
+  }
+
+  @MainActor @Test(arguments: WritingSurfaceKind.allCases)
+  func undoTakesBackTheLastWordTypedAndRedoBringsItBack(kind: WritingSurfaceKind) async throws {
+    let pane = try WritingSurface("", kind)
+    try pane.type("one two")
+    try await pane.settle()
+    pane.engine.history.pause()
+    try pane.type(" three")
+    try await pane.settle()
+    let typed = pane.source
+
+    try await pane.replay(.undo)
+    #expect(pane.engine.text == String(typed.dropLast(6)))
+    #expect(pane.source == pane.engine.text)
+    #expect(pane.caret == [0, 7])
+
+    try await pane.replay(.redo)
+    #expect(pane.engine.text == typed)
+    #expect(pane.source == typed)
+    #expect(pane.caret == [0, 13])
+    #expect(pane.engine.replays == [.fileUndo, .fileRedo])
+    #expect(pane.engine.client.problem == nil)
+  }
+
+  @MainActor @Test func undoBringsBackADeletedParagraph() async throws {
+    let document = "first\nsecond paragraph\nlast"
+    let pane = try WritingSurface(document, .text)
+    pane.select(NSRange(location: 6, length: 17))
+    try pane.erase()
+    try await pane.settle()
+    #expect(pane.engine.text == "first\nlast")
+    pane.select(NSRange(location: 0, length: 0))
+
+    try await pane.replay(.undo)
+    #expect(pane.source == document)
+    #expect(pane.engine.text == document)
+    #expect(pane.caret == [2, 0])
+
+    try await pane.replay(.redo)
+    #expect(pane.source == "first\nlast")
+    #expect(pane.caret == [1, 0])
+  }
+
+  /// One step of a screenplay is what the engine's history makes it: here Return and the name
+  /// typed right after it.
+  @MainActor @Test func undoTakesBackAStepOfAScreenplay() async throws {
+    let pane = try WritingSurface("INT. DEPOT - NIGHT", .screenplay)
+    try pane.type("\nrain")
+    try await pane.settle()
+    let typed = pane.source
+    #expect(typed != "INT. DEPOT - NIGHT")
+
+    try await pane.replay(.undo)
+    #expect(pane.source == "INT. DEPOT - NIGHT")
+    #expect(pane.engine.text == "INT. DEPOT - NIGHT")
+    #expect(pane.caret == [0, 18])
+
+    try await pane.replay(.redo)
+    #expect(pane.source == typed)
+    #expect(pane.engine.text == typed)
+  }
+
+  @MainActor @Test(arguments: WritingSurfaceKind.allCases)
+  func undoSendsWhatIsOnItsWayFirstAndHoldsTheKeys(kind: WritingSurfaceKind) async throws {
+    let pane = try WritingSurface("", kind)
+    try pane.type("abc")
+    let undo = pane.engine.client.replayWritingHistory("file-1", .undo)
+    #expect(try !pane.takes("x"), "the Undo is on its way")
+    #expect(pane.engine.client.replayWritingHistory("file-1", .undo) == nil)
+
+    await undo?.value
+    #expect(pane.engine.text == "", "the three letters were in the file before the Undo")
+    #expect(try !pane.takes("x"), "what the Undo left is not drawn")
+
+    try pane.draw()
+    #expect(pane.source == "")
+    #expect(try pane.takes("x"))
+    try await pane.settle()
+    #expect(pane.engine.text == pane.source)
+    #expect(pane.engine.replays == [.fileUndo])
+  }
+
+  /// The engine made the change and the page that shows it did not come: a key would go to a place
+  /// of the text that is gone.
+  @MainActor @Test func noKeyIsTakenUntilThePageAnUndoLeftIsRead() async throws {
+    let pane = try WritingSurface("", .text)
+    try pane.type("abc")
+    try await pane.settle()
+    var fails = true
+    pane.engine.beforeRead = { _ in
+      if fails { throw ClientFailure.requestTimeout(RequestMethod.fileRead.rawValue) }
+    }
+
+    try await pane.replay(.undo)
+    #expect(pane.engine.text == "")
+    #expect(pane.source == "abc")
+    #expect(pane.engine.client.problem != nil)
+    #expect(try !pane.takes("x"))
+
+    try await until { pane.engine.client.editorRefreshTasks["file-1"] == nil }
+    fails = false
+    #expect(try !pane.takes("x"), "the key asks for the page again")
+    try await pane.settle()
+    #expect(pane.source == "")
+    #expect(try pane.takes("x"))
+    try await pane.settle()
+    #expect(pane.engine.text == "x")
+  }
+
+  @MainActor @Test(arguments: [EditorHistoryDirection.undo, .redo])
+  func withNoConnectionTheTextStaysAndThePersonIsTold(
+    direction: EditorHistoryDirection
+  ) async throws {
+    let pane = try WritingSurface("", .text)
+    try pane.type("abc")
+    try await pane.settle()
+    pane.engine.client.disconnect()
+    try pane.type("d")
+
+    #expect(pane.engine.client.replayWritingHistory("file-1", direction) == nil)
+    try pane.draw()
+
+    #expect(pane.source == "abcd")
+    #expect(pane.caret == [0, 4])
+    #expect(pane.engine.text == "abc")
+    #expect(pane.engine.replays.isEmpty)
+    #expect(pane.engine.client.problem == ClientFailure.disconnected.localizedDescription)
+    // Typing goes on as without the Undo.
+    try pane.type("e")
+    #expect(pane.source == "abcde")
+  }
+
+  @MainActor @Test func anUndoTheEngineRefusesLeavesTheTextAndIsTold() async throws {
+    let pane = try WritingSurface("", .text)
+    try pane.type("abc")
+    try await pane.settle()
+    pane.engine.refusal = .remote(ErrorKind.disk_full.rawValue, "The disk is full")
+
+    try await pane.replay(.undo)
+
+    #expect(pane.source == "abc")
+    #expect(pane.caret == [0, 3])
+    #expect(pane.engine.text == "abc")
+    #expect(pane.engine.client.problem == "The disk is full")
+    #expect(pane.engine.replays == [.fileUndo])
+    pane.engine.refusal = nil
+    try pane.type("d")
+    try await pane.settle()
+    #expect(pane.engine.text == "abcd")
+  }
+
+  /// The words before the refused one are still on screen: they are not what the person just
+  /// typed, and stay.
+  @MainActor @Test func anUndoAfterWhatTheEngineRefusedOnItsWayAsksNothing() async throws {
+    let pane = try WritingSurface("", .text)
+    pane.engine.client.disconnect()
+    try await pane.engine.connect()
+    pane.engine.client.panes[0].mode = .writing
+    try pane.type("abc")
+    try await pane.settle()
+    pane.engine.refusal = .remote(ErrorKind.disk_full.rawValue, "The disk is full")
+    try pane.type("d")
+
+    try await pane.replay(.undo)
+    try await pane.settle()
+
+    #expect(pane.engine.replays.isEmpty)
+    #expect(pane.source == "abc")
+    #expect(pane.engine.client.problem == "The disk is full")
+  }
+
+  @MainActor @Test func redoWithNothingToRedoChangesNothingAndSaysSo() async throws {
+    let pane = try WritingSurface("abc", .text)
+    var nothing = 0
+
+    await pane.engine.client.replayWritingHistory("file-1", .redo) { nothing += 1 }?.value
+
+    #expect(nothing == 1)
+    #expect(pane.source == "abc")
+    #expect(pane.engine.client.problem == nil)
+    #expect(try pane.takes("d"))
+  }
+
+  /// A text view in a window that is never shown, with the keyboard.
+  @MainActor private func focusedTextView(
+    _ engine: TextEngine
+  ) throws -> (WritingDocumentTextView, NSWindow) {
+    let textView = WritingDocumentTextView()
+    textView.documentEngine = engine.client
+    textView.takeEdits(as: try #require(engine.view))
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView?.addSubview(textView)
+    #expect(window.makeFirstResponder(textView))
+    return (textView, window)
+  }
+
+  @MainActor private func commandZ(shift: Bool, in window: NSWindow) throws -> NSEvent {
+    try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: shift ? [.command, .shift] : .command,
+        timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        characters: shift ? "Z" : "z", charactersIgnoringModifiers: shift ? "Z" : "z",
+        isARepeat: false, keyCode: 6))
+  }
+
+  @MainActor @Test func theKeysAndTheMenuOfTheMacAskTheEngine() async throws {
+    let engine = try TextEngine("one")
+    let (textView, window) = try focusedTextView(engine)
+    var zooms = 0
+    textView.nothingToRedo = { zooms += 1 }
+    let client = engine.client
+    let type = TextPosition(line: 0, column: 3)
+    client.enqueueEditorEdits(
+      fileId: "file-1", edits: [TextEdit(range: .init(start: type, end: type), text: "!")])
+    try await until { engine.isSettled }
+
+    #expect(window.performKeyEquivalent(with: try commandZ(shift: false, in: window)))
+    try await until { engine.text == "one" && engine.isSettled }
+    #expect(window.performKeyEquivalent(with: try commandZ(shift: true, in: window)))
+    try await until { engine.text == "one!" && engine.isSettled }
+    #expect(zooms == 0)
+    #expect(window.performKeyEquivalent(with: try commandZ(shift: true, in: window)))
+    try await until { zooms == 1 }
+
+    // The Edit menu's Undo sends `undo:`, and its Redo asks what has the keyboard (ADR 0184).
+    #expect(window.firstResponder?.tryToPerform(Selector(("undo:")), with: nil) == true)
+    try await until { engine.text == "one" && engine.isSettled }
+    _ = NSApplication.shared
+    #expect(NSApplication.redo(in: window))
+    try await until { engine.text == "one!" && engine.isSettled }
+    for action in [Selector(("undo:")), Selector(("redo:"))] {
+      let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
+      #expect(textView.validateUserInterfaceItem(item))
+    }
+  }
+
+  /// What UIKit's text view records and asks of the undo manager it is given on iPhone and iPad.
+  @MainActor @Test func theUndoManagerOfAWritingTextViewRecordsNothingAndAsksTheEngine() {
+    var asked: [EditorHistoryDirection] = []
+    let manager = WritingHistoryUndoManager { asked.append($0) }
+    final class Recorded { var undone = 0 }
+    let recorded = Recorded()
+
+    manager.registerUndo(withTarget: recorded) { $0.undone += 1 }
+    #expect(manager.canUndo && manager.canRedo)
+    manager.undo()
+    manager.redo()
+
+    #expect(asked == [.undo, .redo])
+    #expect(recorded.undone == 0)
+  }
+#endif

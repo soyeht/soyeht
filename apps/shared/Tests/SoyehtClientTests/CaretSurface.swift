@@ -14,11 +14,14 @@
     let client = EngineClient(socket: "/tmp/sn-editor-caret/engine.sock")
     private(set) var lines: [String]
     private(set) var revision = 1
-    /// What every write is answered with, when the engine does not take it.
+    /// What every write, Undo and Redo is answered with, when the engine does not take it.
     var refusal: ClientFailure?
     /// Runs before a read is answered, which waits for it and fails when it throws.
     var beforeRead: ((FileReadParams) async throws -> Void)?
     private(set) var reads = 0
+    var history = FakeEditHistory()
+    /// The Undo and Redo requests, in order.
+    private(set) var replays: [RequestMethod] = []
     /// Another program wrote the file while it had a draft.
     var conflicted = false
 
@@ -98,20 +101,20 @@
         let write = try params.decoded(FileWriteParams.self)
         if let refusal { throw refusal }
         #expect(write.baseRevision == "\(revision)")
-        for edit in write.edits.reversed() { apply(edit) }
+        history.write(write.edits, to: &lines)
         revision += 1
         return try .encoded(FileWriteResult(file: file, changedLines: []))
+      case .fileUndo, .fileRedo:
+        replays.append(method)
+        let asked = try params.decoded(FileUndoParams.self)
+        if let refusal { throw refusal }
+        #expect(asked.baseRevision == "\(revision)")
+        let cursor = history.replay(method == .fileUndo ? .undo : .redo, in: &lines)
+        if cursor != nil { revision += 1 }
+        return try .encoded(
+          FileUndoResult(file: file, applied: cursor != nil, changedLines: [], cursor: cursor))
       default: throw ClientFailure.disconnected
       }
-    }
-
-    private func apply(_ edit: TextEdit) {
-      let (start, end) = (edit.range.start, edit.range.end)
-      let head = (lines[Int(start.line)] as NSString).substring(to: Int(start.column))
-      let tail = (lines[Int(end.line)] as NSString).substring(from: Int(end.column))
-      lines.replaceSubrange(
-        Int(start.line)...Int(end.line),
-        with: (head + edit.text + tail).components(separatedBy: "\n"))
     }
   }
 
