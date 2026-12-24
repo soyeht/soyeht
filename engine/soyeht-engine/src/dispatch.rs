@@ -1,4 +1,5 @@
 use crate::{
+    agents::{self, prompt},
     auth,
     core::Core,
     editor::project_tree,
@@ -450,9 +451,8 @@ impl Core {
             method if method_family::HARNESS_CUSTOM.contains(&method) => {
                 self.agent_custom_harness(connection, method, params)?
             }
-            method if crate::agents::methods::handles(method) => {
-                self.agent_method(connection, method, params, attachments.prompt)?
-            }
+            method::PANE_PROMPT => return prompt(self, connection, params, attachments.prompt),
+            m if agents::methods::handles(m) => self.agent_method(connection, m, params)?,
             method if crate::agents::methods::handles_peer(method) => {
                 return self.agent_peer(connection, method, params);
             }
