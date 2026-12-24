@@ -122,9 +122,12 @@ extension EngineClient {
     let discardedFileIds = Set(
       editorFiles.values.lazy.filter { $0.file.paneId == paneId }.map(\.file.fileId))
     for fileId in discardedFileIds {
-      editorRefreshTasks[fileId]?.cancel()
-      editorRefreshTasks[fileId] = nil
-      editorRefreshGeneration[fileId] = nil
+      // Moved on rather than cleared: a read still on its way must find them changed, even when
+      // the same file is opened again.
+      invalidateEditorRefresh(fileId)
+      turnEditorPage(fileId)
+      editorCommandReads[fileId] = nil
+      editorDroppedScrolls[fileId] = nil
     }
     backgroundLoads[.editorPane(paneId: paneId)] = nil
     editorFiles = editorFiles.filter { $0.value.file.paneId != paneId }
@@ -179,7 +182,10 @@ extension EngineClient {
     guard editorFiles[fileId] != nil else { throw ClientFailure.invalidSnapshot }
     // A command's page is about to replace the scroll position, so this one is dropped; the view
     // asks again from where it is when that page is drawn.
-    guard editorCommandReads[fileId] == nil else { return }
+    guard editorCommandReads[fileId] == nil else {
+      editorDroppedScrolls[fileId] = fromLine
+      return
+    }
     try await takeEditorPage(fileId, from: fromLine)
   }
 
@@ -354,6 +360,8 @@ extension EngineClient {
     }
     let result = try await writeEditorFile(
       fileId: fileId, baseRevision: baseRevision, edits: edits)
+    // This read is the reload the write scheduled.
+    invalidateEditorRefresh(fileId)
     try await refreshEditorFile(fileId)
     return result
   }
@@ -401,13 +409,32 @@ extension EngineClient {
   {
     // Every caller is a command of the person, which no scroll's read may overtake.
     editorCommandReads[fileId, default: 0] += 1
-    defer {
-      editorCommandReads[fileId] = editorCommandReads[fileId].flatMap { $0 > 1 ? $0 - 1 : nil }
-    }
-    guard let page = try await takeEditorPage(fileId, from: start), let line else { return }
+    var drew = false
+    defer { endEditorCommandRead(fileId, drew: drew) }
+    guard let page = try await takeEditorPage(fileId, from: start) else { return }
+    drew = true
+    guard let line else { return }
     let wanted = min(line, max(page.file.lineCount, 1) - 1)
     guard wanted < page.fromLine || wanted >= page.toLine else { return }
     try await takeEditorPage(fileId, from: wanted)
+  }
+
+  /// A command's read has ended. A scroll dropped while it ran is forgotten when a page was
+  /// drawn, since the view asks again from where it then is, and asked now when none was.
+  private func endEditorCommandRead(_ fileId: String, drew: Bool) {
+    let left = (editorCommandReads[fileId] ?? 1) - 1
+    editorCommandReads[fileId] = left > 0 ? left : nil
+    if drew { editorDroppedScrolls[fileId] = nil }
+    guard left <= 0, let line = editorDroppedScrolls.removeValue(forKey: fileId),
+      editorFiles[fileId] != nil
+    else { return }
+    Task {
+      do {
+        try await loadEditorViewport(fileId: fileId, fromLine: line)
+      } catch {
+        problem = error.localizedDescription
+      }
+    }
   }
 
   // A command that names a line counts it in the whole file: the loaded page is only what is
@@ -456,6 +483,7 @@ extension EngineClient {
       // The jump needs no page, and a page still on its way for another place must not replace
       // the one it lands in.
       turnEditorPage(fileId)
+      editorDroppedScrolls[fileId] = nil
       return
     }
     let landing = EditorViewportPaging.landingStart(
