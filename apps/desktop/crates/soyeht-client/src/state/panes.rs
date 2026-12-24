@@ -70,10 +70,11 @@ impl State {
 
     pub(super) fn change_pane_state(&mut self, event: PaneStateChangedEvent) {
         if let Some(pane) = self.panes.iter_mut().find(|p| p.pane_id == event.pane_id) {
-            pane.state = event.state;
+            let before = std::mem::replace(&mut pane.state, event.state);
             pane.source = event.source;
             pane.confidence = event.confidence;
             pane.phrase = event.phrase;
+            self.note_state_change(&event.pane_id, Some(&before));
         }
     }
 
@@ -125,7 +126,10 @@ impl State {
             .iter_mut()
             .find(|known| known.pane_id == pane.pane_id)
         {
-            Some(known) => *known = pane,
+            Some(known) => {
+                let before = std::mem::replace(known, pane).state;
+                self.note_state_change(&pane_id, Some(&before));
+            }
             None => self.panes.push(pane),
         }
         self.repair_selection();
@@ -146,6 +150,7 @@ impl State {
         self.panes.retain(|pane| pane.pane_id != pane_id);
         self.screens.remove(pane_id);
         self.agents.remove(pane_id);
+        self.unseen.remove(pane_id);
         self.message_flows.forget(pane_id);
         self.web_permissions.remove(pane_id);
         self.agent_driven.remove(pane_id);
