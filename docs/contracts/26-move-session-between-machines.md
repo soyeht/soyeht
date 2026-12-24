@@ -589,12 +589,29 @@ Source: `preparing` → `prepared` → `committing` → `committed`, or `release
 |---|---|---|
 | `preparing` | fenced, packing | `prepared`, or `released` on a failure (a size over the limits found while packing is one: reason `too_large`) |
 | `prepared` | the artifacts are ready and are being read; the agent is stopped | `move.commit` → `committing`; `move.cancel` → `released` |
-| `committing` | the folder is being read again, off the Core lock; `move.cancel` and a second `move.commit` wait for it | `committed`, or back to `prepared` with `changed_since_prepare` |
+| `committing` | the folder is being read again, off the Core lock; `move.cancel` is refused with `pane_busy`, and a second `move.commit` answers `committing` | `committed`, or back to `prepared` with `changed_since_prepare` or `commit_failed` (the read failed or never ran); always by the engine itself (below) |
 | `committed` | the point of no return for the source: the pane is the record, and `commitSeq` and the time of the commit are in its row. The old copy is intact | `move.cancel` after the target answered `cancelled` → `released` (Bring it back); `move.cancel` with `force` → `released` (forced) |
 | `released` | the fence is lifted; the agent resumes as after a restart (contract 04, section 6), also when it had no process at the fence. A start that fails is tried again as any start is, and one that is given up says so on the pane and in the attention list | final |
 
 A source that is `prepared` stays so until a person decides: it has no expiry, because releasing it
 by itself could start the agent here while the target has the session.
+
+A source is `committing` only while the read of its commit is running, and no carrier has to end
+it. Every git command of the read has a deadline, and a read that fails gives `prepared` again. A
+`committing` row that no read is under way for, such as one whose result the store would not take,
+is written `prepared` with `commit_failed` by the engine: by its tick (within about a second, while
+the engine has its supervisor link; a store that refuses the write is asked again with a pause that
+grows to 4 s), by `move.commit` and `move.cancel` before they judge the move, and at the start of an
+engine that stopped during the read. `move.status` and the snapshot only read, so they may say
+`committing` until that write. A `move.commit` whose read cannot start answers the error, leaves
+the move `prepared` and remembers nothing for its `idempotencyKey`, so a repeat of the request is a
+new attempt.
+
+One case still waits for a restart. A read the engine has taken on that never ends, because no
+background worker ever runs it (every one is held by work that does not return) or because the disk
+under the folder stops answering where no deadline reaches, counts as running: the row stays
+`committing`, `move.cancel` is refused with `pane_busy`, and the next start of the engine gives it
+back.
 
 Target: `receiving` → `received` → `arrived` → `started`, or `cancelled`.
 
@@ -922,8 +939,8 @@ The schema names what sections 7 and 9 describe, and where it had to choose it c
   words. `move.updated` and the `moves` section give `reason` as text: a `MoveRefusal`, or `forced`
   or `expired`, and from the source engine also `cancelled` (a `move.cancel` of a move that had not
   committed, or of a committed one after the target cancelled), `failed` (the packing failed for
-  a reason of the engine's own) and `commit_failed` (the second read of a commit failed, so the move
-  is `prepared` again). A refusal found while packing carries only its value: the sizes of a
+  a reason of the engine's own) and `commit_failed` (the second read of a commit failed or never
+  ran, so the move is `prepared` again). A refusal found while packing carries only its value: the sizes of a
   `too_large` are in the `move.check` finding.
 - **A warning** is a `MoveWarning`: a `MoveWarningKind` and the values that fill its words. The
   kinds are `folder_shared` (section 7.2), `model_not_offered` and `effort_not_offered` (6.3),

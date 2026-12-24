@@ -1,0 +1,248 @@
+//! `pane.prompt`: a message for the queue of an agent, and the files sent with it.
+//!
+//! The bytes are written and flushed off the Core lock (ADR 0079) before the message joins the
+//! queue, so the agent is never given a path whose file could be lost. That work belongs to the engine
+//! and not to the connection: a phone that goes away meanwhile has sent its message.
+
+use super::{
+    Changes, attachments::PreparedAttachment, methods::queued, staging::Claim, state::State,
+};
+use crate::{
+    caller::Caller,
+    core::Core,
+    dispatch::Outcome,
+    errors::{self, Error, Result},
+    model::StoredPane,
+    offload::Offload,
+};
+use serde_json::{Value, json};
+use soyeht_protocol::{PromptAttachment, PromptOrigin, RpcError, method};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
+use uuid::Uuid;
+
+/// How long the files of a message may take. A client gives a request up after 12 s, and then the
+/// message is refused and not sent behind its back.
+const FILES_WAIT: Duration = Duration::from_secs(10);
+const WAIT_SLACK: Duration = Duration::from_secs(1);
+
+/// What the request is answered with. The first answer stands: a message that was refused for the
+/// time it took is not queued when its files are there at last.
+type Answer = Arc<OnceLock<std::result::Result<Value, RpcError>>>;
+
+pub(crate) fn prompt(
+    core: &mut Core,
+    connection: &str,
+    params: &Value,
+    files: Vec<PreparedAttachment>,
+) -> Result<Outcome> {
+    let method = method::PANE_PROMPT;
+    let caller = Caller::of(core, connection, method, params)?;
+    if files.iter().all(|file| file.sent().is_none()) {
+        return queue(core, caller, params, &files).map(Outcome::Reply);
+    }
+    if let Some(result) = core.repeated_mutation(connection, method, params)? {
+        return Ok(Outcome::Reply(result));
+    }
+    // What refuses the message now does so before a byte is written.
+    prepare(core, params, &files)?;
+    let job = format!("agent.prompt_files:{connection}");
+    if !core.background.accepts(&job) {
+        return Err(errors::pane_busy(
+            "The files of your last message are still being written",
+        ));
+    }
+    let claim = core.agents.staging().claim(&files);
+    let answer = Answer::default();
+    let end = Arc::clone(&answer);
+    let (hooks, params) = (Arc::clone(&core.hooks), params.clone());
+    core.background.run_alone(&job);
+    core.spawn_prompt_background(
+        job.clone(),
+        move || {
+            hooks.before_disk_work(method::PANE_PROMPT);
+            if let Err(error) = claim.write(&files) {
+                claim.discard();
+                return Err(error);
+            }
+            Ok((claim, files))
+        },
+        move |core, written| {
+            let result = written
+                .and_then(|(claim, files)| settle(core, caller, &params, &files, claim, &end));
+            end.get_or_init(|| result.map_err(errors::wire));
+            Ok(())
+        },
+        |_| true,
+    )?;
+    let Some(done) = core.background.done_of(&job) else {
+        return answered(&answer);
+    };
+    // The requests behind it on the connection wait: a second message comes after the first.
+    Ok(Outcome::Offload(Offload::new(
+        "The files of the message took too long",
+        FILES_WAIT + WAIT_SLACK,
+        move || Ok(done.wait(FILES_WAIT)),
+        move |core, _| {
+            core.apply_background();
+            answered(&answer)
+        },
+    )))
+}
+
+fn answered(answer: &Answer) -> Result<Outcome> {
+    let late = || {
+        errors::wire(errors::internal(
+            "The files of the message could not be written in time; it was not sent",
+        ))
+    };
+    match answer.get_or_init(|| Err(late())) {
+        Ok(result) => Ok(Outcome::Reply(result.clone())),
+        Err(error) => Err(Error::RecordedRpc(error.clone())),
+    }
+}
+
+/// The files are on the disk: queues the message, unless it was refused meanwhile or is now.
+fn settle(
+    core: &mut Core,
+    caller: Caller,
+    params: &Value,
+    files: &[PreparedAttachment],
+    claim: Claim,
+    answer: &Answer,
+) -> Result<Value> {
+    let result = match answer.get() {
+        None => queue(core, caller, params, files),
+        Some(Ok(result)) => Ok(result.clone()),
+        Some(Err(error)) => Err(Error::RecordedRpc(error.clone())),
+    };
+    if result.is_ok() {
+        claim.keep();
+        return result;
+    }
+    let job = format!("agent.prompt_files.discard:{}", Uuid::new_v4());
+    core.background.run_alone(&job);
+    let started = core.spawn_background(
+        job,
+        move || {
+            claim.discard();
+            Ok(())
+        },
+        |_, discarded| discarded,
+    );
+    if let Err(error) = started {
+        soyeht_platform::log::failure("engine.attachment_discard_failed", &error);
+    }
+    result
+}
+
+fn queue(
+    core: &mut Core,
+    caller: Caller,
+    params: &Value,
+    files: &[PreparedAttachment],
+) -> Result<Value> {
+    let (saved, state, changes, result) = prepare(core, params, files)?;
+    let mutation = core.commit_agent_as(saved, state, changes, Some(caller), result)?;
+    Ok(mutation.result)
+}
+
+/// The pane with the message in its queue, or why it takes none.
+fn prepare(
+    core: &Core,
+    params: &Value,
+    files: &[PreparedAttachment],
+) -> Result<(StoredPane, State, Changes, Value)> {
+    let pane = errors::param_str(params, "paneId")?;
+    let mut state = core.agent_state(pane)?;
+    let saved = core.pane(pane)?.stored.clone();
+    crate::moves::refuse_busy_for(method::PANE_PROMPT, &saved.pane)?;
+    if state.harness_switch.is_some() {
+        return Err(errors::pane_busy("Harness switch is still pending"));
+    }
+    let mut changes = Changes {
+        clear_attention: true,
+        ..Changes::default()
+    };
+    let origin = origin_of(params)?;
+    if origin == PromptOrigin::Human {
+        // Sending the composer's text ends its draft in the same
+        // commit, so held agent messages follow it, never precede it.
+        state.draft_until_ms = 0;
+    }
+    let attachments: Vec<PromptAttachment> =
+        files.iter().map(|file| file.attachment.clone()).collect();
+    let prompt = state.enqueue_with_attachments(
+        errors::param_str(params, "text")?.into(),
+        origin,
+        core.timestamp(),
+        (!attachments.is_empty()).then_some(attachments),
+    )?;
+    // Clients learn of it, and a pane that waits for sign-in reacts to a prompt of the person.
+    let event = queued(pane, &state, core.now_ms(), None)?;
+    changes.events.push(event);
+    super::sign_in::prompt_arrived(&mut state, &saved, &mut changes, &prompt.origin)?;
+    let result = json!({"promptId":prompt.prompt_id,"queued":true});
+    Ok((saved, state, changes, result))
+}
+
+fn origin_of(params: &Value) -> Result<PromptOrigin> {
+    params
+        .get("origin")
+        .map(|value| {
+            serde_json::from_value(value.clone())
+                .map_err(|_| errors::invalid("Prompt origin is invalid"))
+        })
+        .transpose()
+        .map(|origin| origin.unwrap_or(PromptOrigin::Human))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{agents::attachments::tests::sent_file, test_panes};
+
+    const PANE: &str = "agent-pane";
+
+    /// The files of a message are on the disk, and its request was told `answer` meanwhile. What the
+    /// job then makes of it, whether the file is still there, and how many messages are queued.
+    fn settled_after(answer: &Answer) -> (Result<Value>, bool, usize) {
+        let (mut core, directory) = test_panes::core_with_workspace("workspace");
+        test_panes::insert_agent_pane(&mut core, &directory, PANE, "workspace");
+        let (connection, _receiver) = test_panes::handshaken_connection(&mut core);
+        core.background = crate::offload::Background::inline();
+        let path = directory.join("prompt-attachments/digest/notes.md");
+        let files = [sent_file(&path, b"notes")];
+        let params = json!({"paneId":PANE,"text":"read this","idempotencyKey":"notes"});
+        let caller = Caller::of(&core, &connection, method::PANE_PROMPT, &params).unwrap();
+        let claim = core.agents.staging().claim(&files);
+        claim.write(&files).unwrap();
+
+        let result = settle(&mut core, caller, &params, &files, claim, answer);
+
+        let queued = core.agent_state(PANE).unwrap().queue.len();
+        let there = path.exists();
+        crate::test_paths::remove_after(core, directory);
+        (result, there, queued)
+    }
+
+    #[test]
+    fn a_message_whose_files_come_in_time_is_queued_with_them() {
+        let (result, there, queued) = settled_after(&Answer::default());
+        assert_eq!(result.unwrap()["queued"], true);
+        assert!(there);
+        assert_eq!(queued, 1);
+    }
+
+    #[test]
+    fn a_message_refused_for_the_time_it_took_is_not_sent_when_its_files_come() {
+        let answer = Answer::default();
+        assert!(answered(&answer).is_err(), "the wait ran out");
+        let (result, there, queued) = settled_after(&answer);
+        assert!(result.is_err());
+        assert!(!there, "nothing of it stays on the disk");
+        assert_eq!(queued, 0);
+    }
+}
