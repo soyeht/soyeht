@@ -60,11 +60,11 @@ pub enum Pause {
     TooSoon,
     /// An engine did not answer the cancel: the move is not undone there yet.
     Cancelling,
-    /// This computer, the source, did not answer the cancel that releases it after the target was
-    /// cancelled: the session is not released here yet, and "Cancel the move" asks again.
+    /// This computer, the source, did not answer the person's cancel: the session is not released here
+    /// yet, and "Cancel the move" asks again.
     CancellingHere,
-    /// The cancel of a source that was still committing waited as long as `commitWaitMs` and the
-    /// commit did not end. The target is cancelled; "Cancel the move" asks the source again.
+    /// The source was still committing when it was asked to cancel, and the commit did not end while
+    /// the carrier waited. "Cancel the move" asks the source again.
     Committing,
 }
 

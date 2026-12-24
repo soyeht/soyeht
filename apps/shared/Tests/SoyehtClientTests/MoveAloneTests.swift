@@ -77,7 +77,7 @@ struct MoveAloneVectorTests {
   func everyCase() async throws {
     let scenario = try ContractVector.load("move")["carrier"]["scenario"]
     let cases = ContractVector.cases(try alone(), "cases")
-    #expect(cases.count >= 9)
+    #expect(cases.count >= 10)
     for testCase in cases { await expectCase(testCase, over: scenario) }
   }
 
