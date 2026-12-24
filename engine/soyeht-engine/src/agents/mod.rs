@@ -453,6 +453,7 @@ impl Core {
         pane.stored = saved;
         if pane.stored.closed {
             pane.screen.release();
+            self.remove_damaged_history(id);
         }
         let model_before = self
             .agents

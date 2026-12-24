@@ -706,6 +706,7 @@ impl Core {
         if let Some(unwritten) = unwritten {
             crate::terminal_writes::finish_closed(self, id, unwritten);
         }
+        self.remove_damaged_history(id);
         if matches!(
             saved.pane.mode,
             PaneMode::Editor | PaneMode::Web | PaneMode::Writing
