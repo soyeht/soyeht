@@ -139,6 +139,25 @@ import Testing
       fileId: "file-1", edits: [TextEdit(range: TextRange(start: at, end: at), text: text)])
   }
 
+  /// A draft the engine has, then text typed without a connection while another program writes
+  /// the file.
+  func returnToAConflict() async throws {
+    type("!", line: 0, column: 3)
+    await client.settleEditorWrites("file-1")
+    client.disconnect()
+    type("?", line: 0, column: 4)
+    changeOnDisk(["theirs"])
+    try await connect()
+  }
+
+  /// The same without a draft: the text that was typed on is gone.
+  func returnToARefusal() async throws {
+    client.disconnect()
+    type("!", line: 0, column: 3)
+    changeOnDisk(["theirs"])
+    try await connect()
+  }
+
   var view: EditorFileView? { client.editorFiles["file-1"] }
   var shown: [String] { view?.viewport?.lines.map(\.text) ?? [] }
 }
@@ -330,10 +349,7 @@ import Testing
   try await engine.open()
   engine.client.askToDiscardRefusedEdits(in: "file-1")
   #expect(engine.view?.asksToDiscard == false)
-  engine.client.disconnect()
-  engine.type("!", line: 0, column: 3)
-  engine.changeOnDisk(["theirs"])
-  try await engine.connect()
+  try await engine.returnToARefusal()
 
   // An answer to a question nobody asked discards nothing.
   engine.client.answerDiscardQuestion(in: "file-1", discards: true)
@@ -419,12 +435,7 @@ import Testing
 @MainActor @Test func aDiskChangeUnderADraftWaitsForThePersonsChoice() async throws {
   let engine = FakeFileEngine(lines: ["one"])
   try await engine.open()
-  engine.type("!", line: 0, column: 3)
-  await engine.client.settleEditorWrites("file-1")
-  engine.client.disconnect()
-  engine.type("?", line: 0, column: 4)
-  engine.changeOnDisk(["theirs"])
-  try await engine.connect()
+  try await engine.returnToAConflict()
 
   // Sent now, the edit would answer the conflict before the person saw it.
   #expect(engine.writes.map(\.text) == ["!"])
@@ -450,12 +461,7 @@ import Testing
 @MainActor @Test func aConflictAnotherClientSettledNoLongerHoldsTheEdits() async throws {
   let engine = FakeFileEngine(lines: ["one"])
   try await engine.open()
-  engine.type("!", line: 0, column: 3)
-  await engine.client.settleEditorWrites("file-1")
-  engine.client.disconnect()
-  engine.type("?", line: 0, column: 4)
-  engine.changeOnDisk(["theirs"])
-  try await engine.connect()
+  try await engine.returnToAConflict()
   #expect(engine.view?.headerStatus == .conflict)
 
   (engine.conflicted, engine.dirty) = (false, false)
@@ -468,10 +474,7 @@ import Testing
 @MainActor @Test func anEditTheEngineRefusesStaysUntilThePersonDiscardsIt() async throws {
   let engine = FakeFileEngine(lines: ["one"])
   try await engine.open()
-  engine.client.disconnect()
-  engine.type("!", line: 0, column: 3)
-  engine.changeOnDisk(["theirs"])
-  try await engine.connect()
+  try await engine.returnToARefusal()
 
   let refused = { @MainActor in
     #expect(engine.shown == ["one!"])

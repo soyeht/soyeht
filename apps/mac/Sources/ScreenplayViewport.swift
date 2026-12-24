@@ -46,10 +46,7 @@ struct ScreenplayViewport: WritingScrollViewport {
 
     func update(_ scrollView: NSScrollView) {
       guard let viewport = parent.view.viewport else { return }
-      textView.applyWritingPalette()
-      if textView.isEditable != parent.view.takesEdits {
-        textView.isEditable = parent.view.takesEdits
-      }
+      textView.follow(parent.view)
       applyPageGeometry(scrollView)
       let next = WritingViewportText(lines: viewport.lines, firstLine: viewport.fromLine)
       let revision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"

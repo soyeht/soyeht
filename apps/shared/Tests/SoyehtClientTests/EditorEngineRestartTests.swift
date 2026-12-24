@@ -9,10 +9,9 @@
   /// outlives the engine's process is a rule of the engine, which a stub would only repeat.
   @MainActor @Test func whatIsTypedWhileTheEngineIsStoppedIsInTheFileWhenItIsBack() async throws {
     guard let fixture = EngineFixture() else { return }
-    let client = EngineClient(socket: fixture.socketPath)
-    defer { fixture.tearDown(client) }
-    try await fixture.startAndConnect(client)
-    let (file, fileId) = try await openNotes(client, in: fixture.directory)
+    let (client, observer) = fixture.clients()
+    defer { fixture.tearDown(client, observer) }
+    let (file, fileId) = try await openNotes(client, watchedBy: observer, in: fixture)
     let revision = client.editorFiles[fileId]?.file.revision
     // The person is told of what they asked for when the connection cuts it off, so the opening
     // of the panes is over first: what is typed afterwards is told by nobody.
@@ -48,13 +47,9 @@
   @MainActor @Test(arguments: [false, true])
   func anEditTheEngineTookWhoseAnswerNeverCameIsInTheFileOnce(engineRestarts: Bool) async throws {
     guard let fixture = EngineFixture() else { return }
-    let client = EngineClient(socket: fixture.socketPath)
-    let observer = EngineClient(socket: fixture.socketPath)
+    let (client, observer) = fixture.clients()
     defer { fixture.tearDown(client, observer) }
-    try await fixture.startAndConnect(client)
-    let (file, fileId) = try await openNotes(client, in: fixture.directory)
-    observer.start()
-    try await until { observer.editorFiles[fileId] != nil }
+    let (file, fileId) = try await openNotes(client, watchedBy: observer, in: fixture)
     let actor = try #require(client.connectionActor)
 
     client.stop()
@@ -89,7 +84,8 @@
       client.editorFiles[fileId]?.headerStatus == .saved && !client.hasUnacknowledgedEdits(fileId)
     }
     #expect(try String(contentsOf: file, encoding: .utf8) == "one!?\ntwo\n")
-    #expect(client.shownText(fileId) == ["one!?", "two", ""])
+    // On a connection that is up the page is read again shortly after the typing stops.
+    try await until { client.shownText(fileId) == ["one!?", "two", ""] }
     #expect(client.problem == nil)
   }
 
@@ -119,13 +115,9 @@
     async throws
   {
     guard let fixture = EngineFixture() else { return }
-    let client = EngineClient(socket: fixture.socketPath)
-    let observer = EngineClient(socket: fixture.socketPath)
+    let (client, observer) = fixture.clients()
     defer { fixture.tearDown(client, observer) }
-    try await fixture.startAndConnect(client)
-    let (file, fileId) = try await openNotes(client, in: fixture.directory)
-    observer.start()
-    try await until { observer.editorFiles[fileId] != nil }
+    let (file, fileId) = try await openNotes(client, watchedBy: observer, in: fixture)
     let revision = observer.editorFiles[fileId]?.file.diskRevision
 
     client.stop()
@@ -189,6 +181,23 @@
       quiet = client.channel.pending.count == 0 && client.replayGate.isIdle ? quiet + 1 : 0
       return quiet == 20
     }
+  }
+
+  extension EngineFixture {
+    fileprivate func clients() -> (EngineClient, EngineClient) {
+      (EngineClient(socket: socketPath), EngineClient(socket: socketPath))
+    }
+  }
+
+  /// Starts the engine and opens the file in `client`, with a second client that has it too.
+  @MainActor private func openNotes(
+    _ client: EngineClient, watchedBy observer: EngineClient, in fixture: EngineFixture
+  ) async throws -> (file: URL, fileId: String) {
+    try await fixture.startAndConnect(client)
+    let opened = try await openNotes(client, in: fixture.directory)
+    observer.start()
+    try await until { observer.editorFiles[opened.fileId] != nil }
+    return opened
   }
 
   /// Opens a file of two lines in a new workspace, as saved.
