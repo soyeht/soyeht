@@ -2,12 +2,12 @@
 
 use super::{
     conflict_history_tests::{DRAFT, OUTSIDE, mine, outside},
-    save_failure_tests::{Rig, TICK_MS, scripted_rig},
+    save_failure_tests::{Rig, TICK_MS},
 };
 use crate::errors::{Error, Result};
 use serde_json::{Value, json};
 use soyeht_protocol::Role;
-use std::{fs, io};
+use std::fs;
 
 impl Rig {
     /// The two texts of the conflict as a client shows them now.
@@ -23,6 +23,29 @@ impl Rig {
         params["fileId"] = json!(self.file_id);
         params["keep"] = json!(keep);
         self.fixture.try_call("file.save", params)
+    }
+
+    /// The changed lines of each `file.changed_on_disk` sent since the last call.
+    async fn told_to_read_again(&mut self) -> Vec<Value> {
+        let frames = self.fixture.notifications().await;
+        frames
+            .iter()
+            .filter(|frame| frame["method"] == "file.changed_on_disk")
+            .map(|frame| frame["params"]["changedLines"].clone())
+            .collect()
+    }
+
+    /// The tab closes, another program writes `text`, and the file is opened again.
+    fn reopen_over(&mut self, text: &str) {
+        let stored = self.fixture.core.editor.stored(&self.file_id).unwrap();
+        let pane = stored.pane_id.clone();
+        self.fixture.call(
+            "pane.close",
+            json!({"paneId":pane,"idempotencyKey":"close"}),
+        );
+        fs::write(self.path(), text).unwrap();
+        let opened = self.fixture.open("main.rs", false);
+        assert_eq!(opened["file"]["fileId"], self.file_id.as_str());
     }
 
     fn assert_refused_as_stale(&mut self, shown: &Value) {
@@ -45,8 +68,10 @@ impl Rig {
 async fn keeping_the_draft_saves_it_with_the_outside_text_in_history_and_undo_still_works() {
     let mut rig = Rig::in_conflict().await;
     let shown = rig.shown();
+    rig.fixture.notifications().await;
     let answer = rig.keep("draft", &shown).unwrap();
     assert_eq!(answer["file"]["conflicted"], false);
+    assert_eq!(rig.told_to_read_again().await, [json!([])]);
     assert_eq!(rig.history(), [outside(OUTSIDE)]);
     assert_eq!(rig.on_disk(), OUTSIDE, "the history comes before the save");
     rig.tick_for(TICK_MS);
@@ -90,12 +115,7 @@ async fn keeping_the_disk_text_puts_the_draft_in_history_and_writes_nothing() {
     assert_eq!(answer["file"]["dirty"], false);
     assert_eq!(rig.text(), OUTSIDE);
     assert_eq!(rig.history(), [mine(DRAFT), outside(OUTSIDE)]);
-    let told = rig.fixture.notifications().await;
-    assert!(
-        told.iter()
-            .any(|frame| frame["method"] == "file.changed_on_disk"),
-        "the other clients read the file again: {told:?}"
-    );
+    assert_eq!(rig.told_to_read_again().await.len(), 1);
 
     // Neither the request repeated nor the opposite one touches what was typed since.
     rig.type_text("z");
@@ -143,6 +163,35 @@ async fn a_second_outside_change_puts_the_first_one_in_history() {
         rig.history(),
         [mine(DRAFT), outside("another\n"), outside(OUTSIDE)]
     );
+}
+
+#[tokio::test]
+async fn the_draft_written_to_the_disk_from_outside_ends_the_conflict_and_loses_nothing() {
+    let mut rig = Rig::in_conflict().await;
+    fs::write(rig.path(), DRAFT).unwrap();
+    rig.tick_for(2_000);
+    assert!(!rig.conflicted());
+    assert_eq!(rig.on_disk(), DRAFT);
+    assert_eq!(rig.history(), [mine(DRAFT), outside(OUTSIDE)]);
+}
+
+#[tokio::test]
+async fn an_outside_change_while_a_file_in_a_conflict_is_closed_loses_nothing() {
+    let mut rig = Rig::in_conflict().await;
+    rig.reopen_over("another\n");
+    assert!(rig.conflicted());
+    assert_eq!(rig.text(), DRAFT);
+    assert_eq!(rig.history(), [outside(OUTSIDE)]);
+
+    let mut rig = Rig::in_conflict().await;
+    rig.reopen_over(DRAFT);
+    assert!(!rig.conflicted());
+    assert_eq!(rig.history(), [mine(DRAFT), outside(OUTSIDE)]);
+
+    let mut rig = Rig::in_conflict().await;
+    rig.reopen_over(OUTSIDE);
+    assert!(rig.conflicted());
+    assert_eq!(rig.history(), []);
 }
 
 /// The dispatcher refuses every file request of an agent before this rule is asked, so the test
@@ -212,15 +261,7 @@ async fn a_choice_about_a_file_that_is_gone_keeps_the_text_chosen() {
 #[tokio::test]
 async fn a_choice_about_a_file_that_cannot_be_written_tells_only_a_failure_that_is_left() {
     for (keep, failure) in [("draft", json!("denied")), ("disk", Value::Null)] {
-        let (mut rig, disk) = scripted_rig().await;
-        disk.fail_with(Some(io::ErrorKind::PermissionDenied));
-        rig.type_text("// ");
-        rig.tick_for(2_000);
-        assert_eq!(rig.save_failure(), "denied");
-        fs::write(rig.path(), OUTSIDE).unwrap();
-        rig.tick_for(61_000);
-        assert!(rig.conflicted());
-
+        let (mut rig, _disk) = Rig::in_conflict_after_a_refused_save().await;
         let shown = rig.shown();
         rig.keep(keep, &shown).unwrap();
         rig.tick_for(2_000);
