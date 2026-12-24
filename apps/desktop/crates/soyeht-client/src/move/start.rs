@@ -5,7 +5,7 @@ use super::{
     carrier::{Call, Choice, End},
     outcome::{Arrival, Cause, Outcome, Pause, Report},
     seen::Seen,
-    steps::{Cancel, Next, Run, Step, Undo, cancel_request, cancelled, is_busy, started_arrival},
+    steps::{Cancel, Next, Run, Step, Undo, cancel_request, cancelled, started_arrival},
     wait::{Halt, Persist, is_lost},
 };
 use soyeht_protocol::{
@@ -213,15 +213,9 @@ impl Call<'_, '_> {
 
     /// "Cancel the move" when the window has no computer to ask at the other end: only the source is
     /// asked. It is released while it has not committed; one that has can only be released by force,
-    /// which the person chooses. A source that does not answer is asked for a request's time, and
-    /// then the cancel is not done here yet.
+    /// which the person chooses.
     fn cancel_source(&self, move_id: &str, choice: &Choice) -> Result<Outcome, Outcome> {
-        let source = match self.status(End::Source, move_id, Persist::Bounded) {
-            Err(Halt::Failed(error)) if is_lost(&error) => {
-                return Err(Outcome::Paused(Pause::CancellingHere));
-            }
-            status => self.heard(End::Source, status, None)?,
-        };
+        let source = self.read_source(move_id, Reach::Cancelling)?;
         match state_of(&source) {
             Some(MoveState::Committed) => return Err(Outcome::Paused(Pause::Nowhere)),
             Some(MoveState::Committing) => return Err(Outcome::Paused(Pause::Committing)),
@@ -232,11 +226,7 @@ impl Call<'_, '_> {
         let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
         self.cancel(End::Source, &run, tries)
             .map(|()| cancelled())
-            .map_err(|halt| match halt {
-                Halt::Failed(error) if is_lost(&error) => Outcome::Paused(Pause::CancellingHere),
-                Halt::Failed(error) if is_busy(&error) => Outcome::Paused(Pause::Committing),
-                halt => self.ended_by(End::Source, halt, Cause::Cancelled),
-            })
+            .map_err(|halt| self.unreleased(halt))
     }
 
     fn finish_release(&self, run: &Run, undo: Undo, outcome: Outcome) -> Outcome {
@@ -334,7 +324,8 @@ impl Call<'_, '_> {
     /// The move as the two engines say it: what the carrier holds of it, and each end's status.
     ///
     /// Reading changes nothing, so when the person cancels the call that waits for an answer, the
-    /// move is where it was and still waits for them: the pause is the answer (section 10.5).
+    /// move is where it was and still waits for them: the pause is the answer (section 10.5). So it
+    /// is when the source does not answer a cancel.
     ///
     /// A person who cancels a move the source still holds only prepared does not need the target:
     /// when it does not answer, it is taken for a target that holds nothing, and the source is
@@ -345,8 +336,7 @@ impl Call<'_, '_> {
         choice: &Choice,
         reach: Reach,
     ) -> Result<(Run, Option<MoveInfo>, Option<MoveInfo>), Outcome> {
-        let source = self.read(End::Source, move_id, Persist::Patient, None)?;
-        let held = Some(source.as_ref());
+        let source = self.read_source(move_id, reach)?;
         let before_commit = matches!(
             state_of(&source),
             Some(MoveState::Preparing | MoveState::Prepared)
@@ -361,54 +351,49 @@ impl Call<'_, '_> {
                     Err(halt) => return Err(self.ended_by(End::Target, halt, Cause::Cancelled)),
                 }
             }
-            _ => self.read(End::Target, move_id, Persist::Patient, held)?,
+            _ => match self.status(End::Target, move_id, Persist::Patient) {
+                Ok(info) => info,
+                Err(Halt::Person) => return Err(pause_while_reading(source.as_ref())),
+                Err(halt) => return Err(self.ended_by(End::Target, halt, Cause::Cancelled)),
+            },
         };
         let run = Run::new(move_id.to_owned(), self.time.new_id(), choice);
         Ok((run, source, target))
     }
 
-    fn read(
-        &self,
-        end: End,
-        move_id: &str,
-        persist: Persist,
-        held: Option<Option<&MoveInfo>>,
-    ) -> Result<Option<MoveInfo>, Outcome> {
-        self.heard(end, self.status(end, move_id, persist), held)
-    }
-
-    /// What a status answer is: the move, or the pause or the end the failure makes.
-    fn heard(
-        &self,
-        end: End,
-        answer: Result<Option<MoveInfo>, Halt>,
-        held: Option<Option<&MoveInfo>>,
-    ) -> Result<Option<MoveInfo>, Outcome> {
-        answer.map_err(|halt| match halt {
-            Halt::Person => pause_while_reading(held),
-            halt => self.ended_by(end, halt, Cause::Cancelled),
-        })
+    /// Where the source holds the move. A call that finishes the move waits for the answer until the
+    /// person gives up, and the move waits at its copy; one that cancels it asks for a request's time
+    /// at most, and says that the source did not answer.
+    fn read_source(&self, move_id: &str, reach: Reach) -> Result<Option<MoveInfo>, Outcome> {
+        let persist = match reach {
+            Reach::Wait => Persist::Patient,
+            Reach::Cancelling => Persist::Bounded,
+        };
+        self.status(End::Source, move_id, persist)
+            .map_err(|halt| match (reach, halt) {
+                (Reach::Wait, Halt::Person) => Outcome::Paused(Pause::Copying),
+                (Reach::Wait, halt) => self.ended_by(End::Source, halt, Cause::Cancelled),
+                (Reach::Cancelling, Halt::Person) => Outcome::Paused(Pause::CancellingHere),
+                (Reach::Cancelling, halt) => self.unreleased(halt),
+            })
     }
 }
 
-/// How an open move is read: the target is waited for, or (when the person cancels a move that has
-/// not committed) given up on after the carrier's tries.
+/// How an open move is read: both ends are waited for, or (when the person cancels) the source for as
+/// long as any request may take, and the target of a move that has not committed for the carrier's
+/// tries.
 #[derive(Debug, Clone, Copy)]
 enum Reach {
     Wait,
     Cancelling,
 }
 
-/// What the person's cancel of the reading of a move leaves, by what the source said: nothing was
-/// read (the cancel came during the source's read) or a move held only prepared waits at its copy;
-/// one the source committed waits at the target that does not answer; a source that holds nothing
-/// more (released, or it knows no such move) has nothing left to wait for, and the move is
-/// cancelled, as the engines say.
-fn pause_while_reading(source: Option<Option<&MoveInfo>>) -> Outcome {
-    let Some(read) = source else {
-        return Outcome::Paused(Pause::Copying);
-    };
-    match read.map(|info| &info.state) {
+/// What the person's cancel of the reading of the target leaves, by what the source said: a move
+/// held only prepared waits at its copy; one the source committed waits at the target that does not
+/// answer; a source that holds nothing more (released, or it knows no such move) has nothing left to
+/// wait for, and the move is cancelled, as the engines say.
+fn pause_while_reading(source: Option<&MoveInfo>) -> Outcome {
+    match source.map(|info| &info.state) {
         Some(MoveState::Preparing | MoveState::Prepared) => Outcome::Paused(Pause::Copying),
         Some(MoveState::Committing | MoveState::Committed) => Outcome::Paused(Pause::Nowhere),
         _ => cancelled(),
