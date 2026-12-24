@@ -62,11 +62,12 @@ struct EditorPaneView: View {
         }
         if let refusal = view.refusal {
           EditorBanner(
-            text: refusal.text, actionTitle: ClientPolicy.editorEditsDiscard,
+            text: refusal.text,
+            actionTitle: refusal.offersDiscard ? ClientPolicy.editorEditsDiscard : "",
             actionHelp: "\(ClientPolicy.editorEditsDiscard) (⇧⌘⌫)",
             retry: refusal.offersRetry
               ? { client.retryRefusedEditorEdits(view.file.fileId) } : nil,
-            action: { client.discardRefusedEdits(in: view.file.fileId) })
+            action: { client.askToDiscardRefusedEdits(in: view.file.fileId) })
         }
         if let text = view.saveStatus.text {
           EditorBanner(
@@ -90,6 +91,7 @@ struct EditorPaneView: View {
     .paneShell()
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .accessibilityIdentifier("editor-pane")
+    .editorDiscardSheet(client: client, view: view)
     .sheet(isPresented: $showHistory) {
       if let file = view?.file { EditorHistorySheet(client: client, file: file) }
     }
@@ -352,7 +354,7 @@ private struct EditorCodeViewport: View {
           onDefinition: definition, onReferences: findReferences, find: find,
           softWrap: inputPreferences.softWrap,
           onToggleSoftWrap: { inputPreferences.setSoftWrap(!inputPreferences.softWrap) },
-          onDiscardRefusedEdits: { client.discardRefusedEdits(in: view.file.fileId) }
+          onDiscardRefusedEdits: { client.askToDiscardRefusedEdits(in: view.file.fileId) }
         )
         .background(MacTheme.face)
         if view.file.language == .markdown, let viewport = view.viewport,

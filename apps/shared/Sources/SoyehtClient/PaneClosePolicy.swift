@@ -6,11 +6,18 @@ public struct CloseConfirmation: Equatable, Sendable {
   public let title: String
   public let message: String
   public let confirmTitle: String
+  /// The files the question says lose what was typed in them. An answer covers no other file: one
+  /// whose edits are refused while the person reads the question is not in it.
+  let losingEditsIn: Set<String>
 
-  public init(title: String, message: String, confirmTitle: String = "Close") {
+  init(
+    title: String, message: String, confirmTitle: String = "Close",
+    losingEditsIn: Set<String> = []
+  ) {
     self.title = title
     self.message = message
     self.confirmTitle = confirmTitle
+    self.losingEditsIn = losingEditsIn
   }
 
   /// The question for a pane that runs a process: a terminal, an agent or a web page.
@@ -73,7 +80,7 @@ extension EngineClient {
     if let file, closingLosesEdits(file.fileId) {
       return CloseConfirmation(
         title: "Close \(WorkspaceFolderPolicy.name(of: file.path))?",
-        message: ClientPolicy.editorEditsLostOnClose)
+        message: ClientPolicy.editorEditsLostOnClose, losingEditsIn: [file.fileId])
     }
     return PaneClosePolicy.confirmation(for: pane, file: file)
   }
@@ -85,48 +92,63 @@ extension EngineClient {
     }
     let question = PaneClosePolicy.confirmation(
       for: workspace, paneCount: panes.filter { $0.workspaceId == workspaceId }.count)
-    let losing = editorFiles.values.first {
-      $0.file.workspaceId == workspaceId && closingLosesEdits($0.file.fileId)
+    let losing = editorFiles.values.map(\.file).filter {
+      $0.workspaceId == workspaceId && closingLosesEdits($0.fileId)
     }
-    guard let question, let losing else { return question }
-    let name = WorkspaceFolderPolicy.name(of: losing.file.path)
+    guard let question, !losing.isEmpty else { return question }
+    let names = losing.map { WorkspaceFolderPolicy.name(of: $0.path) }.sorted()
+      .joined(separator: ", ")
     return CloseConfirmation(
       title: question.title,
-      message: "\(name): \(ClientPolicy.editorEditsLostOnClose) \(question.message)",
-      confirmTitle: question.confirmTitle)
+      message: "\(names): \(ClientPolicy.editorEditsLostOnClose) \(question.message)",
+      confirmTitle: question.confirmTitle, losingEditsIn: Set(losing.map(\.fileId)))
   }
 
   /// Closes a workspace and its panes, after what was typed in its documents has reached the
   /// engine, as `closePaneSavingEdits` does for one pane. When the engine refuses, or typed text
-  /// is still only here, the workspace stays and the person is told so. Returns whether it closed.
+  /// is still only here, the workspace stays and the person is told so. `question` is the one the
+  /// person answered, if one was asked. Returns whether it closed.
   @discardableResult
-  public func closeWorkspaceReportingFailure(_ workspaceId: String) async -> Bool {
+  public func closeWorkspaceReportingFailure(
+    _ workspaceId: String, answered question: CloseConfirmation? = nil
+  ) async -> Bool {
     do {
       for file in filesWithUnsentEdits where file.workspaceId == workspaceId {
-        try await settleEditorWritesBeforeClosing(file.fileId)
+        try await settleEditorWritesBeforeClosing(file.fileId, answered: question)
       }
       try await closeWorkspace(workspaceId)
       return true
     } catch {
-      problem = "Couldn't close the workspace. It is still available."
+      forgetCloseAnswer(question)
+      if case ClientFailure.editorCommand = error {
+        tell(error)
+      } else {
+        problem = "Couldn't close the workspace. It is still available."
+      }
       return false
     }
   }
 
   /// Closes a pane the way its kind needs: an editor tab hands its place to the next tab, and a
   /// document saves what the person typed first. A pane whose edits are still only here stays, and
-  /// the person is told: without a connection until there is one, and in an editor pane whose
-  /// edits the engine refuses until they are asked (`closeConfirmation`). A writing pane closes
+  /// the person is told why: without a connection until there is one, and in an editor pane whose
+  /// edits the engine refuses until they answer `question` (`closeConfirmation`), the one that was
+  /// on screen and says so. A writing pane closes
   /// when the engine refuses an edit: the replica has dropped it, reported `problem` and read the
   /// file again, so a second close would lose it just as well.
-  public func closePaneSavingEdits(_ paneId: String) async {
+  public func closePaneSavingEdits(
+    _ paneId: String, answered question: CloseConfirmation? = nil
+  ) async {
     guard let pane = panes.first(where: { $0.paneId == paneId }) else { return }
     switch pane.mode {
     case .editor:
-      do { try await closeEditorTab(paneId) } catch { tell(error) }
+      do { try await closeEditorTab(paneId, answered: question) } catch {
+        forgetCloseAnswer(question)
+        tell(error)
+      }
     case .writing:
       if let fileId = editorFiles.values.first(where: { $0.file.paneId == paneId })?.file.fileId {
-        do { try await settleEditorWritesBeforeClosing(fileId) } catch {
+        do { try await settleEditorWritesBeforeClosing(fileId, answered: question) } catch {
           tell(error)
           return
         }

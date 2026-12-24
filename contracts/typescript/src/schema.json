@@ -19138,7 +19138,8 @@
       "requestsQueued": 128,
       "serviceReportBytes": 65536,
       "bridgePreambleBytes": 65536,
-      "bridgeStderrBytes": 16384
+      "bridgeStderrBytes": 16384,
+      "editorUnsentBytes": 4194304
     },
     "pageSize": {
       "queue": "maximum",
@@ -19334,6 +19335,12 @@
       "editorEditsHeld": "Your last changes are not in the file yet.",
       "editorEditsLostOnClose": "Its last changes are not saved and will be lost.",
       "editorEditsLostWithPane": "An editor tab was closed before its last changes were saved:",
+      "editorEditsFull": "Too much text is waiting for the connection. Typing is paused until it is sent.",
+      "editorEditsCloseOffline": "The last changes are not in the file yet, so it stays open. Close it again when Soyeht is connected and has sent them.",
+      "editorEditsCloseHeld": "The last changes are not in the file yet, so it stays open. Close it again once they are sent, or discard them first.",
+      "editorDiscardQuestion": "Discard your last changes?",
+      "editorDiscardNote": "They are not in the file and cannot be brought back. Copy what you need first.",
+      "editorDiscardKeep": "Keep my changes",
       "diagnosticsTitle": "Diagnostics",
       "diagnosticsSummary": "Copies a report of this Soyeht and its recent logs, with paths, names, addresses and tokens removed, to paste into a support message.",
       "diagnosticsAction": "Copy diagnostics",

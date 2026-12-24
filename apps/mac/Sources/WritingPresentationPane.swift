@@ -301,6 +301,9 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     func update() {
       guard let viewport = parent.view.viewport else { return }
       textView.applyWritingPalette()
+      if textView.isEditable != parent.view.takesEdits {
+        textView.isEditable = parent.view.takesEdits
+      }
       let next = WritingViewportText(lines: viewport.lines, firstLine: viewport.fromLine)
       let nextRevision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       if nextRevision != revision || renderedTheme != SoyehtThemeStore.shared.activeTheme {

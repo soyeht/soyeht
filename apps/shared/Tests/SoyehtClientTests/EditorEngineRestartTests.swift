@@ -41,32 +41,76 @@
     #expect(client.problem == nil)
   }
 
-  /// The person is typing when the engine goes: whether it took the last key or not, nothing is
-  /// lost, nothing is made twice, and no alert says what the status bar says.
-  @MainActor @Test func anEditCutOffByTheEndOfTheEngineRaisesNoAlertAndIsInTheFile() async throws {
+  /// The engine takes a write and its answer never reaches the client: the connection ends
+  /// unread. The same edit on the next connection is answered from its receipt, before and after
+  /// the engine starts over, and is in the file once. The receipt is matched by everything the
+  /// request says, who made it included, so this client is the same one after a reconnection.
+  @MainActor @Test(arguments: [false, true])
+  func anEditTheEngineTookWhoseAnswerNeverCameIsInTheFileOnce(engineRestarts: Bool) async throws {
     guard let fixture = EngineFixture() else { return }
     let client = EngineClient(socket: fixture.socketPath)
-    defer { fixture.tearDown(client) }
+    let observer = EngineClient(socket: fixture.socketPath)
+    defer { fixture.tearDown(client, observer) }
     try await fixture.startAndConnect(client)
     let (file, fileId) = try await openNotes(client, in: fixture.directory)
-    try await until { client.channel.pending.count == 0 }
+    observer.start()
+    try await until { observer.editorFiles[fileId] != nil }
+    let actor = try #require(client.connectionActor)
 
+    client.stop()
     client.type("!", after: 3, in: fileId)
-    while client.channel.pending.count == 0, client.hasUnacknowledgedEdits(fileId) {
-      await Task.yield()
-    }
-    if let engine = fixture.engine { kill(engine.processIdentifier, SIGKILL) }
-    client.type("?", after: 4, in: fileId)
-    fixture.engine?.waitUntilExit()
-    try await until { !client.connected }
-    #expect(client.shownText(fileId) == ["one!?", "two", ""])
-    #expect(client.editorConnectionNotice == ClientPolicy.editorNotConnected)
-    #expect(client.problem == nil)
+    let queue = try #require(client.editorWriteQueues[fileId])
+    let edit = try #require(queue.next)
+    let write = FileWriteParams(
+      fileId: fileId, baseRevision: queue.base, edits: edit.edits,
+      author: FileAuthor(actor: actor, name: "you"), idempotencyKey: edit.key)
+    try await sendAndLeave(write, as: client)
+    let base = try #require(UInt64(queue.base))
+    let taken = "\(base + 1)"
+    try await until { observer.editorFiles[fileId]?.file.revision == taken }
 
-    fixture.engine = try fixture.launch(fixture.engineProgram)
-    try await until { client.editorFiles[fileId]?.headerStatus == .saved && client.connected }
+    if engineRestarts {
+      fixture.engine?.terminate()
+      fixture.engine?.waitUntilExit()
+      try await until { !observer.connected }
+      fixture.engine = try fixture.launch(fixture.engineProgram)
+      try await until { observer.connected }
+    }
+    client.start()
+    try await until { client.connected && !client.hasUnacknowledgedEdits(fileId) }
+    #expect(client.connectionActor?.client == actor.client)
+    #expect(client.connectionActor?.role == actor.role)
+    #expect(client.connectionActor?.deviceId == actor.deviceId)
+    #expect(client.editorFiles[fileId]?.refusal == nil)
+    #expect(client.editorFiles[fileId]?.file.revision == taken)
+
+    client.type("?", after: 4, in: fileId)
+    try await until {
+      client.editorFiles[fileId]?.headerStatus == .saved && !client.hasUnacknowledgedEdits(fileId)
+    }
     #expect(try String(contentsOf: file, encoding: .utf8) == "one!?\ntwo\n")
+    #expect(client.shownText(fileId) == ["one!?", "two", ""])
     #expect(client.problem == nil)
+  }
+
+  /// Sends one write on a connection of its own and ends it without reading the answer.
+  @MainActor private func sendAndLeave(
+    _ write: FileWriteParams, as client: EngineClient
+  ) async throws {
+    let wire = client.makeWire()
+    defer { wire.close() }
+    func call(_ id: String, _ method: RequestMethod, _ params: JsonValue) -> JsonValue {
+      .object([
+        "jsonrpc": .string("2.0"), "id": .string(id), "method": .string(method.rawValue),
+        "params": params,
+      ])
+    }
+    try await wire.open()
+    _ = try await wire.next()
+    try await wire.send(call("1", .hello, .encoded(client.helloParams)))
+    let welcome = try JSONDecoder().decode(JsonValue.self, from: await wire.next().payload)
+    _ = try welcome["result"].decoded(Welcome.self)
+    try await wire.send(call("2", .fileWrite, .encoded(write)))
   }
 
   /// The file changed while this client was away, and another client saw the engine take the change

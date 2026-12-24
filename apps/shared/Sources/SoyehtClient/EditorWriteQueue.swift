@@ -14,12 +14,18 @@ struct EditorWriteQueue {
     var attempted = false
     /// The revision the engine gave the file with this batch in it.
     var revision: String?
+
+    /// What the edits take here. One that only deletes has no text, and is kept all the same.
+    static func bytes(_ edits: [TextEdit]) -> Int {
+      edits.reduce(0) { $0 + $1.text.utf8.count + MemoryLayout<TextEdit>.stride }
+    }
   }
 
   /// Why the queue waits instead of sending.
   enum Halt: Equatable {
-    /// The connection ended, or gave no answer; the next one, or the next try, sends the rest.
-    case disconnected
+    /// No answer that can be used: the connection ended, or it is up and none came, or it cannot
+    /// be read. The next connection, the next try or the next keystroke sends the rest.
+    case unanswered
     /// The disk changed under the draft and the person has not chosen: a write would choose.
     case conflict
     /// The engine will not take them. The person discards them, after copying what they need.
@@ -38,6 +44,12 @@ struct EditorWriteQueue {
   var halt: Halt?
   /// The person was asked, and closes the pane without these edits.
   var closeConfirmed = false
+  /// A failure of these edits that nothing else shows was told: the next keystroke does not tell
+  /// it again.
+  var failureTold = false
+  /// What the unacknowledged batches take, counted as they come and go: a keystroke does not
+  /// count them again.
+  private(set) var unsentBytes = 0
 
   init(base: String, seenDiskRevision: String) {
     self.base = base
@@ -46,6 +58,8 @@ struct EditorWriteQueue {
 
   var next: Batch? { acknowledged < batches.count ? batches[acknowledged] : nil }
   var hasUnacknowledged: Bool { acknowledged < batches.count }
+  /// Whether no more may wait: the pane stops taking keystrokes, and what it has stays.
+  var isFull: Bool { unsentBytes >= ClientPolicy.capsEditorUnsentBytes }
   var unacknowledgedEdits: [[TextEdit]] { batches[acknowledged...].map(\.edits) }
 
   /// Takes a keystroke. While nothing is being sent, characters typed one after the other are
@@ -57,8 +71,10 @@ struct EditorWriteQueue {
     if halt != nil, hasUnacknowledged, let last = batches.last, !last.attempted,
       let joined = Self.joined(last.edits, edits)
     {
+      unsentBytes += Batch.bytes(joined) - Batch.bytes(last.edits)
       batches[batches.count - 1].edits = joined
     } else {
+      unsentBytes += Batch.bytes(edits)
       batches.append(Batch(edits: edits))
     }
   }
@@ -67,6 +83,8 @@ struct EditorWriteQueue {
 
   mutating func acknowledge(revision: String) {
     batches[acknowledged].revision = revision
+    unsentBytes -= Batch.bytes(batches[acknowledged].edits)
+    failureTold = false
     acknowledged += 1
     base = revision
   }
@@ -90,6 +108,20 @@ struct EditorWriteQueue {
       return !hasUnacknowledged
     }
     return page <= base
+  }
+
+  /// `read` with every batch in it; nil when one has no place there. What the engine does not have
+  /// yet has to be on the page the pane holds: if it is refused, that page is where the person
+  /// finds it again.
+  func shown(in read: FileReadResult) -> FileReadResult? {
+    var page = read
+    for (index, batch) in batches.enumerated() {
+      guard let made = page.applying(batch.edits, allInside: index >= acknowledged) else {
+        return nil
+      }
+      page = made
+    }
+    return page
   }
 
   /// Forgets the batches a page of `revision` has.
@@ -126,16 +158,35 @@ extension FileReadResult {
   /// This page with `edits` made: what the text view shows once a keystroke is typed. The edits
   /// of one keystroke name places in the same text, so they are made from the last to the first.
   /// The work grows with the page (`ProtocolLimits.editorViewportLines` at most), never the file.
+  /// An edit outside the page only moves its lines.
   func applying(_ edits: [TextEdit]) -> FileReadResult {
     var page = self
-    let ordered = edits.sorted {
-      ($0.range.start.line, $0.range.start.column) > ($1.range.start.line, $1.range.start.column)
-    }
-    for edit in ordered { page.apply(edit) }
+    for edit in Self.lastFirst(edits) { _ = page.apply(edit) }
     return page
   }
 
-  private mutating func apply(_ edit: TextEdit) {
+  /// The same, or nil when an edit is only partly on this page or, with `allInside`, not on it.
+  func applying(_ edits: [TextEdit], allInside: Bool) -> FileReadResult? {
+    var page = self
+    for edit in Self.lastFirst(edits) {
+      switch page.apply(edit) {
+      case .inside: break
+      case .outside: if allInside { return nil }
+      case .across: return nil
+      }
+    }
+    return page
+  }
+
+  private enum Place { case inside, outside, across }
+
+  private static func lastFirst(_ edits: [TextEdit]) -> [TextEdit] {
+    edits.sorted {
+      ($0.range.start.line, $0.range.start.column) > ($1.range.start.line, $1.range.start.column)
+    }
+  }
+
+  private mutating func apply(_ edit: TextEdit) -> Place {
     let (start, end) = (edit.range.start, edit.range.end)
     let typed = edit.text.components(separatedBy: "\n")
     let added = typed.count - 1 - Int(end.line - start.line)
@@ -144,9 +195,10 @@ extension FileReadResult {
       // The edit is above the page: the same lines have other numbers.
       fromLine = UInt32(clamping: Int(fromLine) + added)
       renumber(from: 0)
-      return
+      return .outside
     }
-    guard start.line >= fromLine, Int(end.line - fromLine) < lines.count else { return }
+    if start.line >= fromLine, Int(start.line - fromLine) >= lines.count { return .outside }
+    guard start.line >= fromLine, Int(end.line - fromLine) < lines.count else { return .across }
     let (first, last) = (Int(start.line - fromLine), Int(end.line - fromLine))
     let head = lines[first].text as NSString
     let tail = lines[last].text as NSString
@@ -160,6 +212,7 @@ extension FileReadResult {
         EditorLine(line: start.line + UInt32($0.offset), text: $0.element, highlights: highlights)
       })
     if added != 0 { renumber(from: first + made.count) } else { toLine = fromLine + count }
+    return .inside
   }
 
   private var count: UInt32 { UInt32(clamping: lines.count) }

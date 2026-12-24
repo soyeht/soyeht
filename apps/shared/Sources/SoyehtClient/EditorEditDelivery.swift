@@ -8,11 +8,25 @@ public enum EditorHeaderStatus: String, Sendable {
   case notSaved = "not saved"
 }
 
-/// Why the engine does not take what was typed in a file. The pane says it for as long as it lasts.
+/// Why a file takes no keystrokes: the engine refused what was typed, or too much waits for it.
+/// The pane says it for as long as it lasts.
 public struct EditorEditRefusal: Equatable, Sendable {
   public let text: String
   /// False when the text the edits were typed on is gone: sent again, they are refused again.
   public let offersRetry: Bool
+  /// False while the edits can still reach the file by themselves.
+  public let offersDiscard: Bool
+
+  /// As much waits for the engine as the client keeps (`ClientPolicy.capsEditorUnsentBytes`). The
+  /// edits are sent as always, and the pane takes keystrokes again once they are.
+  static let full = EditorEditRefusal(
+    text: ClientPolicy.editorEditsFull, offersRetry: false, offersDiscard: false)
+
+  private init(text: String, offersRetry: Bool, offersDiscard: Bool) {
+    self.text = text
+    self.offersRetry = offersRetry
+    self.offersDiscard = offersDiscard
+  }
 
   /// Nil when `error` is not an answer of the engine: a connection that ends and an answer that
   /// does not come refuse nothing.
@@ -20,6 +34,7 @@ public struct EditorEditRefusal: Equatable, Sendable {
     guard case ClientFailure.remote(let name, let words, _) = error else { return nil }
     let kind = ErrorKind(rawValue: name)
     offersRetry = kind != .stale_version && kind != .not_found
+    offersDiscard = true
     let reason = kind == .stale_version ? ClientPolicy.editorEditsStale : words
     let advice = offersRetry ? ClientPolicy.editorEditsPausedRetry : ClientPolicy.editorEditsPaused
     text = "\(reason) \(advice)"
@@ -33,8 +48,9 @@ extension EditorFileView {
     return file.dirty ? .unsaved : .saved
   }
 
-  /// Whether a keystroke is taken. While the engine refuses what was typed, another one would
-  /// have nowhere to go: the text stays, to be selected and copied, until the person discards it.
+  /// Whether a keystroke is taken. While the engine refuses what was typed, or as much waits for
+  /// it as the client keeps, another one would have nowhere to go: the text stays, to be selected
+  /// and copied.
   public var takesEdits: Bool { refusal == nil }
 }
 
@@ -53,16 +69,26 @@ extension EngineClient {
     editorWriteQueues[fileId, default: EditorWriteQueue(base: base, seenDiskRevision: disk)]
       .append(edits, base: base, seenDiskRevision: disk)
     if !view.file.dirty { updateEditor(fileId) { $0.file.dirty = true } }
-    // Typing over a conflict on screen is the person's choice of their draft.
-    if editorWriteQueues[fileId]?.halt == .conflict { editorWriteQueues[fileId]?.halt = nil }
-    if !connected, editorWriteQueues[fileId]?.halt == nil {
-      editorWriteQueues[fileId]?.halt = .disconnected
+    // Typing over a conflict on screen is the person's choice of their draft, and a keystroke on a
+    // connection that is up tries again what got no answer on it.
+    if editorWriteQueues[fileId]?.halt != .refused {
+      editorWriteQueues[fileId]?.halt = connected ? nil : .unanswered
     }
+    if editorWriteQueues[fileId]?.isFull == true { pauseFull(fileId, view.file) }
     if editorWriteQueues[fileId]?.halt == nil {
       startEditorWriteTask(fileId)
     } else {
       showInPage(edits, of: fileId)
     }
+  }
+
+  /// As much waits as the client keeps: the keystroke that reached it is kept, and no more are
+  /// taken until the edits are sent (`upsertEditor` ends the pause). A writing pane has no line
+  /// for it, so there the person is told.
+  private func pauseFull(_ fileId: String, _ file: FileDocument) {
+    guard editorFiles[fileId]?.refusal == nil else { return }
+    updateEditor(fileId) { $0.refusal = .full }
+    if isWriting(file) { tell(ClientFailure.editorCommand(ClientPolicy.editorEditsFull)) }
   }
 
   func hasUnacknowledgedEdits(_ fileId: String) -> Bool {
@@ -84,7 +110,7 @@ extension EngineClient {
   func settleEditorWritesFully(_ fileId: String) async throws {
     await settleEditorWrites(fileId)
     guard hasUnacknowledgedEdits(fileId) else { return }
-    if editorWriteQueues[fileId]?.halt == .disconnected { throw ClientFailure.disconnected }
+    guard connected else { throw ClientFailure.disconnected }
     throw ClientFailure.editorCommand(ClientPolicy.editorEditsHeld)
   }
 
@@ -126,15 +152,16 @@ extension EngineClient {
         guard editorWriteQueues[fileId]?.next?.key == batch.key else { return }
         // Only an answer of the engine refuses an edit; anything else leaves it to be sent again.
         if let refusal = EditorEditRefusal(error) { return refuse(fileId, refusal, error) }
-        guard connected else { return halt(fileId, .disconnected) }
+        guard connected else { return halt(fileId, .unanswered) }
         // A connection that came back since the request was made takes it at once.
         guard connectionRevision == connection else { continue }
         guard case ClientFailure.requestLineFull = error else {
           // No answer in time: whoever waits for the edits is not held for another one. A failure
-          // of any other kind is told, and the next connection tries again.
-          halt(fileId, .disconnected)
+          // of any other kind is told once, and the next keystroke or connection tries again.
+          halt(fileId, .unanswered)
           if (error as? ClientFailure)?.canRetry == true { return retryEditorWrites(fileId) }
-          tell(error)
+          if editorWriteQueues[fileId]?.failureTold == false { tell(error) }
+          editorWriteQueues[fileId]?.failureTold = true
           return
         }
         do { try await Task.sleep(for: Self.editorRetryWait) } catch { return }
@@ -209,7 +236,7 @@ extension EngineClient {
     guard editorWriteQueues[fileId]?.halt == .refused,
       editorFiles[fileId]?.refusal?.offersRetry == true
     else { return }
-    editorWriteQueues[fileId]?.halt = connected ? nil : .disconnected
+    editorWriteQueues[fileId]?.halt = connected ? nil : .unanswered
     updateEditor(fileId) { $0.refusal = nil }
     if connected { startEditorWriteTask(fileId) }
   }
@@ -223,13 +250,24 @@ extension EngineClient {
     editorWriteQueues[fileId] = nil
     updateEditor(fileId) {
       $0.refusal = nil
+      $0.asksToDiscard = false
       $0.textDiscards += 1
     }
     acceptEditorRead(page)
   }
 
-  /// The discard as the button and the key ask for it: nothing waits, and a failure is said.
-  public func discardRefusedEdits(in fileId: String) {
+  /// The button and the key ask to give up what the engine refused: the pane asks once first.
+  public func askToDiscardRefusedEdits(in fileId: String) {
+    guard editorFiles[fileId]?.refusal?.offersDiscard == true else { return }
+    updateEditor(fileId) { $0.asksToDiscard = true }
+  }
+
+  /// The answer to that question, the only way to a discard: anything but the button that
+  /// discards keeps the text.
+  public func answerDiscardQuestion(in fileId: String, discards: Bool) {
+    guard editorFiles[fileId]?.asksToDiscard == true else { return }
+    updateEditor(fileId) { $0.asksToDiscard = false }
+    guard discards else { return }
     Task {
       do { try await discardRefusedEditorEdits(fileId) } catch {
         reportEditorFailure(error, fileId: fileId)
@@ -260,7 +298,8 @@ extension EngineClient {
   }
 
   /// The page a read leaves in the replica: the engine's text with the edits it does not have
-  /// yet. Nil when those edits were typed on another text, whose page then stays.
+  /// yet. Nil when those edits were typed on another text, or on lines the read has not, whose
+  /// page then stays.
   func pageKeepingEdits(_ read: FileReadResult) -> FileReadResult? {
     let fileId = read.file.fileId
     guard editorWriteQueues[fileId] != nil else { return read }
@@ -269,15 +308,17 @@ extension EngineClient {
       editorWriteQueues[fileId] = nil
       return read
     }
-    guard queue.continues(from: read.file.revision) else { return nil }
+    guard queue.continues(from: read.file.revision), let page = queue.shown(in: read) else {
+      return nil
+    }
     editorWriteQueues[fileId]?.shown = queue.batches.count
-    return queue.batches.reduce(read) { $0.applying($1.edits) }
+    return page
   }
 
   /// The connection ended: what was typed waits for the next one.
   func holdEditorWrites() {
     for (fileId, queue) in editorWriteQueues {
-      halt(fileId, queue.halt ?? .disconnected)
+      halt(fileId, queue.halt ?? .unanswered)
     }
   }
 
@@ -311,14 +352,27 @@ extension EngineClient {
   }
 
   /// Sends what was typed before its pane closes. Without the engine the pane stays, because the
-  /// edits are only here; what the engine refuses, or a conflict holds, goes only with a pane the
-  /// person was asked about (`closeConfirmation`).
-  func settleEditorWritesBeforeClosing(_ fileId: String) async throws {
-    if editorWriteQueues[fileId]?.needsWordToClose == true {
+  /// edits are only here; what the engine refuses, or a conflict holds, goes only when `question`,
+  /// the one the person answered, said that this file loses them. The error says why it stays and
+  /// what ends that.
+  func settleEditorWritesBeforeClosing(
+    _ fileId: String, answered question: CloseConfirmation?
+  ) async throws {
+    if closingLosesEdits(fileId), question?.losingEditsIn.contains(fileId) == true {
       editorWriteQueues[fileId]?.closeConfirmed = true
       return
     }
-    try await settleEditorWritesFully(fileId)
+    await settleEditorWrites(fileId)
+    guard hasUnacknowledgedEdits(fileId), let file = editorFiles[fileId]?.file else { return }
+    let why = connected ? ClientPolicy.editorEditsCloseHeld : ClientPolicy.editorEditsCloseOffline
+    throw ClientFailure.editorCommand("\(WorkspaceFolderPolicy.name(of: file.path)): \(why)")
+  }
+
+  /// The close the person answered for did not happen: the next one asks again.
+  func forgetCloseAnswer(_ question: CloseConfirmation?) {
+    for fileId in question?.losingEditsIn ?? [] {
+      editorWriteQueues[fileId]?.closeConfirmed = false
+    }
   }
 
   /// Whether closing the file's pane loses what was typed, so the person is asked.

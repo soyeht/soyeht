@@ -20,6 +20,8 @@ public struct EditorFileView: Sendable {
   public var diff: EditorDiffState = .none
   /// Why the engine does not take what was typed, when it does not; the pane says it.
   public internal(set) var refusal: EditorEditRefusal?
+  /// Whether the pane asks if the refused edits are to be given up.
+  public internal(set) var asksToDiscard = false
   /// The revision of the text on screen while the engine has another: after a snapshot, until
   /// the page is read again. An edit typed in between is an edit of this one.
   var textRevision: String?
@@ -47,6 +49,7 @@ public struct EditorFileView: Sendable {
     self.init(file: file, viewport: held.viewport)
     viewportRequestedLines = held.viewportRequestedLines
     refusal = held.refusal
+    asksToDiscard = held.asksToDiscard
     textDiscards = held.textDiscards
     let shown = held.textRevision ?? held.file.revision
     if shown == file.revision {
@@ -228,7 +231,8 @@ extension EngineClient {
   public func loadEditorViewport(fileId: String, fromLine: UInt32) async throws {
     await settleEditorWrites(fileId)
     guard let view = editorFiles[fileId] else { throw ClientFailure.invalidSnapshot }
-    // The text on screen is not the engine's any more, so no other page of it can be read.
+    // Every line that was typed is on the page the pane holds (`EditorWriteQueue.shown(in:)`),
+    // which scrolls and is copied without the engine; another page would be of another text.
     guard view.takesEdits else { return }
     let revision = view.file.revision
     _ = try await readEditorFile(
@@ -609,6 +613,7 @@ extension EngineClient {
     view.file = file
     view.file.dirty = file.dirty || hasUnacknowledgedEdits(file.fileId)
     update(&view)
+    if view.refusal == .full, !hasUnacknowledgedEdits(file.fileId) { view.refusal = nil }
     editorFiles[file.fileId] = view
     synchronizeWritingFile(file)
     // Another client made the choice that edits typed here waited for.

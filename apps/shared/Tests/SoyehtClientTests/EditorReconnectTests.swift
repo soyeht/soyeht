@@ -18,6 +18,11 @@ import Testing
   var refusal: ClientFailure?
   /// How many of the next writes get no answer in time, on a connection that stays up.
   var unanswered = 0
+  /// What the next writes fail with on this side, on a connection that stays up.
+  var unreadableAnswer: (any Error)?
+  /// Runs once, after the next answer of this method is made and before it is given.
+  var beforeAnswer: (method: RequestMethod, run: () -> Void)?
+  private(set) var closes = 0
   /// Every write asked for: its key, the revision it names and what it types.
   private(set) var writes: [(key: String, base: String, text: String)] = []
   private var receipts: [String: JsonValue] = [:]
@@ -52,11 +57,23 @@ import Testing
 
   private func answer(_ method: RequestMethod, _ params: JsonValue) throws -> JsonValue {
     guard client.connected else { throw ClientFailure.disconnected }
+    let result = try result(method, params)
+    if let hook = beforeAnswer, hook.method == method {
+      beforeAnswer = nil
+      hook.run()
+    }
+    return result
+  }
+
+  private func result(_ method: RequestMethod, _ params: JsonValue) throws -> JsonValue {
     switch method {
     case .fileRead:
       return try .encoded(
         page(from: params["fromLine"].int ?? 0, count: params["lineCount"].int ?? 0))
     case .fileWrite: return try write(params)
+    case .paneClose:
+      closes += 1
+      return .object([:])
     default: return .object([:])
     }
   }
@@ -69,6 +86,7 @@ import Testing
       unanswered -= 1
       throw ClientFailure.requestTimeout(RequestMethod.fileWrite.rawValue)
     }
+    if let unreadableAnswer { throw unreadableAnswer }
     if let receipt = receipts[request.idempotencyKey] { return receipt }
     if let refusal { throw refusal }
     guard request.baseRevision == "\(revision)" else {
@@ -190,6 +208,146 @@ import Testing
   #expect(engine.writes.map(\.text) == ["!", "!"])
   #expect(engine.writes.first?.key == engine.writes.dropFirst().first?.key)
   #expect(engine.client.problem == nil)
+}
+
+@MainActor @Test func aFailureOnThisSideHoldsTheEditsOnlyUntilTheNextKeystroke() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  engine.unreadableAnswer = ClientFailure.invalidFrame
+  engine.type("!", line: 0, column: 3)
+  await engine.client.settleEditorWrites("file-1")
+  #expect(engine.client.problem == ClientFailure.invalidFrame.localizedDescription)
+  #expect(engine.view?.headerStatus == .unsaved)
+  #expect(engine.view?.takesEdits == true)
+  // The connection is up: what cannot be done now is not blamed on it.
+  await #expect {
+    try await engine.client.saveEditorFile("file-1")
+  } throws: {
+    $0.localizedDescription == ClientPolicy.editorEditsHeld
+  }
+  // The same failure is told once, not for each key.
+  engine.client.problem = nil
+  engine.type("?", line: 0, column: 4)
+  await engine.client.settleEditorWrites("file-1")
+  #expect(engine.client.problem == nil)
+
+  engine.unreadableAnswer = nil
+  engine.type(".", line: 0, column: 5)
+  await engine.client.settleEditorWrites("file-1")
+  #expect(engine.lines == ["one!?."])
+  #expect(Set(engine.writes.prefix(3).map(\.key)).count == 1)
+}
+
+@MainActor @Test func typingStopsWhenAsMuchWaitsAsTheClientKeepsAndNothingIsDropped() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  engine.client.disconnect()
+  let paste = String(repeating: "x", count: ClientPolicy.capsEditorUnsentBytes / 2)
+  engine.type(paste, line: 0, column: 0)
+  #expect(engine.view?.takesEdits == true)
+  engine.type(paste, line: 0, column: 0)
+  #expect(engine.view?.takesEdits == false)
+  #expect(engine.view?.headerStatus == .notSaved)
+  #expect(engine.view?.refusal == .full)
+  #expect(engine.shown == [paste + paste + "one"])
+  // Nothing was refused, so there is nothing to discard or to try again: the connection ends it.
+  engine.client.askToDiscardRefusedEdits(in: "file-1")
+  #expect(engine.view?.asksToDiscard == false)
+  #expect(engine.client.problem == nil)
+
+  try await engine.connect()
+  #expect(engine.lines == [paste + paste + "one"])
+  #expect(engine.view?.takesEdits == true)
+  #expect(engine.view?.refusal == nil)
+  engine.type("!", line: 0, column: 0)
+  await engine.client.settleEditorWrites("file-1")
+  #expect(engine.lines.first?.hasPrefix("!x") == true)
+}
+
+@MainActor @Test func aWritingPaneAlsoStopsAtWhatTheClientKeeps() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  engine.client.panes[0].mode = .writing
+  engine.client.disconnect()
+  engine.type(
+    String(repeating: "x", count: ClientPolicy.capsEditorUnsentBytes), line: 0, column: 0)
+  // It has no line of its own for the reason, so the person is told.
+  #expect(engine.view?.takesEdits == false)
+  #expect(engine.client.problem == ClientPolicy.editorEditsFull)
+  try await engine.connect()
+  #expect(engine.view?.takesEdits == true)
+  #expect(engine.lines.first?.hasSuffix("xone") == true)
+}
+
+/// The person scrolls on while they type: the page they typed in stays until the engine has the
+/// edit, because if it is refused that page is where they find it.
+@MainActor @Test func whatIsTypedAtTheEdgeOfAPageStaysInReachWhenItIsRefused() async throws {
+  let engine = FakeFileEngine(lines: (0..<500).map { "line \($0)" })
+  try await engine.open()
+  engine.beforeAnswer = (
+    .fileRead,
+    {
+      engine.type("mine\nalso mine\n", line: 99, column: 0)
+      engine.changeOnDisk((0..<500).map { "new \($0)" })
+    }
+  )
+  try await engine.client.loadEditorViewport(fileId: "file-1", fromLine: 100)
+  await engine.client.settleEditorWrites("file-1")
+
+  #expect(engine.view?.takesEdits == false)
+  // Scrolling asks for the next page, which would be of another text.
+  try await engine.client.loadEditorViewport(fileId: "file-1", fromLine: 100)
+  #expect(engine.view?.viewport?.fromLine == 0)
+  #expect(engine.shown.suffix(3) == ["mine", "also mine", "line 99"])
+}
+
+/// A read that has the edit already comes before the answer to it: made in that page again, the
+/// edit would be there twice.
+@MainActor @Test func aReadNewerThanTheEditOnItsWayDoesNotMakeItTwice() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  engine.beforeAnswer = (
+    .fileWrite,
+    {
+      #expect(engine.revision == 2)
+      do { engine.client.acceptEditorRead(try engine.page(from: 0, count: 1)) } catch {
+        Issue.record(error)
+      }
+      #expect(engine.shown == ["one"])
+    }
+  )
+  engine.type("!", line: 0, column: 3)
+  await engine.client.settleEditorWrites("file-1")
+  #expect(await settle { engine.shown == ["one!"] })
+  engine.type("?", line: 0, column: 4)
+  await engine.client.settleEditorWrites("file-1")
+  #expect(engine.lines == ["one!?"])
+  #expect(engine.view?.refusal == nil)
+}
+
+@MainActor @Test func theDiscardAsksOnceAndOnlyItsButtonDiscards() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  engine.client.askToDiscardRefusedEdits(in: "file-1")
+  #expect(engine.view?.asksToDiscard == false)
+  engine.client.disconnect()
+  engine.type("!", line: 0, column: 3)
+  engine.changeOnDisk(["theirs"])
+  try await engine.connect()
+
+  // An answer to a question nobody asked discards nothing.
+  engine.client.answerDiscardQuestion(in: "file-1", discards: true)
+  engine.client.askToDiscardRefusedEdits(in: "file-1")
+  #expect(engine.view?.asksToDiscard == true)
+  #expect(engine.shown == ["one!"])
+  engine.client.answerDiscardQuestion(in: "file-1", discards: false)
+  #expect(engine.view?.asksToDiscard == false)
+  #expect(await !settle(within: .milliseconds(100)) { engine.shown != ["one!"] })
+
+  engine.client.askToDiscardRefusedEdits(in: "file-1")
+  engine.client.answerDiscardQuestion(in: "file-1", discards: true)
+  #expect(await settle { engine.shown == ["theirs"] })
+  #expect(engine.view?.takesEdits == true)
 }
 
 @MainActor @Test func typingGoesOnAfterAReconnectionThatHadNothingToSend() async throws {
@@ -417,15 +575,27 @@ import Testing
 
   // Without the engine nothing closes, and the edit stays for the next connection.
   await client.closePaneSavingEdits("pane-1")
-  #expect(client.problem == ClientFailure.disconnected.localizedDescription)
+  #expect(client.problem == "a.txt: \(ClientPolicy.editorEditsCloseOffline)")
   client.problem = nil
   #expect(client.hasUnacknowledgedEdits("file-1"))
 
+  // The person chose to close while nothing was refused, so nobody asked them.
+  let unasked = client.closeConfirmation(forPane: "pane-1")
   engine.changeOnDisk(["theirs"])
   try await engine.connect()
+  for answered in [unasked, .runningPane] {
+    await client.closePaneSavingEdits("pane-1", answered: answered)
+    #expect(client.problem == "a.txt: \(ClientPolicy.editorEditsCloseHeld)")
+    #expect(engine.closes == 0)
+    #expect(engine.shown == ["one!"])
+  }
+  client.problem = nil
+  let question = try #require(client.closeConfirmation(forPane: "pane-1"))
   #expect(
-    client.closeConfirmation(forPane: "pane-1")
-      == CloseConfirmation(title: "Close a.txt?", message: ClientPolicy.editorEditsLostOnClose))
+    question
+      == CloseConfirmation(
+        title: "Close a.txt?", message: ClientPolicy.editorEditsLostOnClose,
+        losingEditsIn: ["file-1"]))
   client.upsertWorkspace(
     Workspace(
       workspaceId: "workspace-1", name: "repo", path: "/repo",
@@ -434,7 +604,12 @@ import Testing
     client.closeConfirmation(forWorkspace: "workspace-1")?.message
       .hasPrefix("a.txt: \(ClientPolicy.editorEditsLostOnClose)") == true)
 
-  await client.closePaneSavingEdits("pane-1")
+  #expect(await !client.closeWorkspaceReportingFailure("workspace-1"))
+  #expect(client.problem == "a.txt: \(ClientPolicy.editorEditsCloseHeld)")
+  client.problem = nil
+
+  await client.closePaneSavingEdits("pane-1", answered: question)
+  #expect(engine.closes == 1)
   client.discardEditorPane("pane-1")
   #expect(client.problem == nil)
   #expect(!client.hasUnacknowledgedEdits("file-1"))
@@ -502,4 +677,18 @@ private func edit(
   // Above the page the same lines get other numbers; below it only the file grows.
   #expect(made(edit((0, 1), (0, 1), "\n")) == (["bcd", "efg\r"], 2, 5))
   #expect(made(edit((3, 0), (3, 0), "\n")) == (["bcd", "efg\r"], 1, 5))
+}
+
+@MainActor @Test func aPageThatHasNotEveryLineOfAnEditIsNotTaken() async throws {
+  let page = try FakeFileEngine(lines: ["a", "bcd", "efg", "h"]).page(from: 1, count: 2)
+  let (above, below) = (edit((0, 0), (0, 0), "1"), edit((3, 0), (3, 0), "2"))
+  for outside in [above, below] {
+    #expect(page.applying([outside], allInside: true) == nil)
+    #expect(page.applying([outside], allInside: false)?.lines.map(\.text) == ["bcd", "efg"])
+  }
+  for across in [edit((0, 1), (1, 1), ""), edit((2, 1), (3, 0), "")] {
+    #expect(page.applying([across], allInside: false) == nil)
+  }
+  #expect(
+    page.applying([edit((1, 3), (2, 0), "")], allInside: true)?.lines.map(\.text) == ["bcdefg"])
 }

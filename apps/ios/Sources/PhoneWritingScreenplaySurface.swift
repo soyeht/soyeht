@@ -111,6 +111,9 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
     }
 
     func update(_ scrollView: UIScrollView) {
+      if textView.isEditable != parent.view.takesEdits {
+        textView.isEditable = parent.view.takesEdits
+      }
       let page = CGSize(width: parent.pageSize.width, height: parent.pageSize.height)
       if pageView.bounds.size != page {
         pageView.frame = CGRect(origin: .zero, size: page)

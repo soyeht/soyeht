@@ -80,6 +80,7 @@ public enum ClientPolicy {
     public static let capsServiceReportBytes = 65536
     public static let capsBridgePreambleBytes = 65536
     public static let capsBridgeStderrBytes = 16384
+    public static let capsEditorUnsentBytes = 4194304
     public static let pageSizeQueue: UInt32 = 64
     public static let pageSizeHarnesses: UInt32 = 64
     public static let pageSizeModels: UInt32 = 64
@@ -111,6 +112,12 @@ public enum ClientPolicy {
     public static let editorEditsHeld = "Your last changes are not in the file yet."
     public static let editorEditsLostOnClose = "Its last changes are not saved and will be lost."
     public static let editorEditsLostWithPane = "An editor tab was closed before its last changes were saved:"
+    public static let editorEditsFull = "Too much text is waiting for the connection. Typing is paused until it is sent."
+    public static let editorEditsCloseOffline = "The last changes are not in the file yet, so it stays open. Close it again when Soyeht is connected and has sent them."
+    public static let editorEditsCloseHeld = "The last changes are not in the file yet, so it stays open. Close it again once they are sent, or discard them first."
+    public static let editorDiscardQuestion = "Discard your last changes?"
+    public static let editorDiscardNote = "They are not in the file and cannot be brought back. Copy what you need first."
+    public static let editorDiscardKeep = "Keep my changes"
     public static let diagnosticsTitle = "Diagnostics"
     public static let diagnosticsSummary = "Copies a report of this Soyeht and its recent logs, with paths, names, addresses and tokens removed, to paste into a support message."
     public static let diagnosticsAction = "Copy diagnostics"
