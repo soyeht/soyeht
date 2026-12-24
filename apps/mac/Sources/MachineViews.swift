@@ -15,12 +15,20 @@ private let thisMac = "This Mac"
   }
 }
 
+extension MachineRegistry {
+  /// The name of the machine the window shows.
+  var shownName: String { machineInView?.displayName ?? thisMac }
+}
+
 /// The machine this window shows, and the list to change it: this computer's own engine, then
 /// each saved machine with its state (contract 22). Choosing one swaps the whole window to that
 /// engine's workspaces; a machine that cannot be reached stays in the list as last known.
 struct MachineSwitcher: View {
   @Bindable var machines: MachineRegistry
   let onAdd: () -> Void
+  /// The width the name is cut to with an ellipsis in a narrow window (`TopBarLayoutPolicy`);
+  /// nil shows the whole name.
+  var nameWidth: Double?
   @State private var presented = false
 
   var body: some View {
@@ -30,21 +38,23 @@ struct MachineSwitcher: View {
       HStack(spacing: MacTheme.Space.x6) {
         Circle().fill(activeDot).frame(width: MacTheme.Space.x7, height: MacTheme.Space.x7)
         Text(activeName).lineLimit(1)
+          .frame(width: nameWidth.map { CGFloat($0) }, alignment: .leading)
         Image(systemName: "chevron.down").accessibilityHidden(true)
       }
       .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
       .foregroundStyle(MacTheme.ink)
       .padding(.horizontal, MacTheme.Space.x12)
+      .fixedSize(horizontal: true, vertical: false)
       .frame(height: MacPaneLayoutMetrics.topBarControlHeight)
       .neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
     }
-    .help("Machines")
+    .help(nameWidth == nil ? "Machines" : activeName)
     .accessibilityLabel("Machine: \(activeName)")
     .accessibilityIdentifier("machine-switcher")
     .popover(isPresented: $presented, arrowEdge: .bottom) { list }
   }
 
-  private var activeName: String { machines.machineInView?.displayName ?? thisMac }
+  private var activeName: String { machines.shownName }
   private var activeDot: Color {
     machines.machineInView.map { dot($0.status.state) }
       ?? (machines.local.connected && !machines.loadFailed ? MacTheme.success : MacTheme.warning)
@@ -142,6 +152,8 @@ struct MachineStrip: View {
   @Bindable var machines: MachineRegistry
   let handle: MachineHandle
   @State private var confirmsRemoval = false
+  /// What the question of the removal said about a move of the machine.
+  @State private var removal = MachineRemoval.asks
 
   var body: some View {
     let status = handle.status
@@ -178,11 +190,12 @@ struct MachineStrip: View {
       "Remove \(handle.displayName)?", isPresented: $confirmsRemoval
     ) {
       Button("Remove", role: .destructive) { remove() }
-      Button("Cancel", role: .cancel) {}
+      // Return keeps the machine.
+      Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
     } message: {
       Text(
         (["Its workspaces keep running on that machine. This window forgets it."]
-          + handle.removalNotes).joined(separator: " "))
+          + [removal.note].compactMap { $0 } + handle.removalNotes).joined(separator: " "))
     }
   }
 
@@ -201,7 +214,7 @@ struct MachineStrip: View {
           .disabled(status.isDialling)
           .accessibilityIdentifier("machine-try-again")
       }
-      Button("Remove") { confirmsRemoval = true }.buttonStyle(.paneSecondary)
+      Button("Remove") { askRemoval() }.buttonStyle(.paneSecondary)
         .accessibilityIdentifier("machine-remove")
     }
   }
@@ -225,11 +238,21 @@ struct MachineStrip: View {
     }
   }
 
+  /// The question is not asked about a machine that would not be removed.
+  private func askRemoval() {
+    removal = machines.removal(of: handle.id)
+    if removal == .refuses {
+      machines.active.problem = MachineError.moveOpen.localizedDescription
+    } else {
+      confirmsRemoval = true
+    }
+  }
+
   private func remove() {
-    let id = handle.id
+    let (id, leavingMoveOpen) = (handle.id, removal == .asksAboutTheMove)
     Task { @MainActor in
       do {
-        let removal = try await machines.remove(id)
+        let removal = try await machines.remove(id, leavingMoveOpen: leavingMoveOpen)
         // The window shows the engine in view: this machine's, if it could not be removed.
         if let text = removal.text { machines.active.problem = text }
       } catch { machines.active.problem = error.localizedDescription }

@@ -1,6 +1,7 @@
 //! Idle agents cost nothing. An agent that is ready, has no turn, no queued
 //! work, no operation and no open request needs nothing from the engine until
-//! its state is committed or an open request expires. The tick still reads
+//! its state is committed or an open request expires, and one whose queued work
+//! all waits for a draft, until that hold ends. The tick still reads
 //! the agent's output, at the idle pace of `read_ahead` (ADR 0119), but it
 //! skips the whole advance pass: no SQL, no state clones and no deadline checks.
 //!
@@ -34,16 +35,18 @@ pub struct Idle {
     closed: BTreeSet<String>,
     /// The pace of the closes of the processes this agent retired, while the supervisor refuses
     /// them.
-    retired_close: RetiredClose,
+    retired_close: Retry,
+    /// The pace of the end of a draft hold, while it fails.
+    pub(super) draft_end: Retry,
 }
 
-/// The failures of the close of an agent's retired processes, and when it is tried again.
-struct RetiredClose {
+/// A step of one agent that failed: its failures, and when it is tried again.
+pub(super) struct Retry {
     streak: Streak,
     due_ms: i64,
 }
 
-impl Default for RetiredClose {
+impl Default for Retry {
     fn default() -> Self {
         Self {
             streak: Streak::retrying(250, 4_000),
@@ -52,11 +55,38 @@ impl Default for RetiredClose {
     }
 }
 
+impl Retry {
+    /// The step is not tried before this.
+    pub(super) fn due_ms(&self) -> i64 {
+        self.due_ms
+    }
+
+    /// Counts a failure and delays the next try. Returns whether to log it: the first, and each
+    /// change of kind.
+    pub(super) fn failed(&mut self, now_ms: i64, kind: &str) -> bool {
+        let log = self.streak.fail(kind);
+        self.due_ms = now_ms.saturating_add(self.streak.next_delay_ms());
+        log
+    }
+
+    pub(super) fn succeeded(&mut self) {
+        self.streak.succeed();
+        self.due_ms = 0;
+    }
+}
+
 impl Idle {
     /// The agent's state changed: it must be advanced again.
     pub(crate) fn touch(&mut self) {
         self.revision += 1;
         self.quiet_until_ms = None;
+    }
+
+    /// Moves a rest that was to end with a draft hold to the hold's new end.
+    pub(super) fn move_rest(&mut self, from_ms: i64, to_ms: i64) {
+        if self.quiet_until_ms == Some(from_ms) {
+            self.quiet_until_ms = Some(to_ms);
+        }
     }
 
     /// True once per distinct position of one process. Acknowledging again
@@ -76,27 +106,23 @@ impl Idle {
 
     /// When the retired processes may be closed: not within the delay a refusal left.
     pub(crate) fn retired_close_due_ms(&self) -> i64 {
-        self.retired_close.due_ms
+        self.retired_close.due_ms()
     }
 
     /// Whether the retired processes may be closed now.
     pub(crate) fn retired_close_due(&self, now_ms: i64) -> bool {
-        now_ms >= self.retired_close.due_ms
+        now_ms >= self.retired_close.due_ms()
     }
 
     /// Counts a refused close and delays the next. Returns whether to log it: the first, and each
     /// change of kind.
     pub(crate) fn retired_close_refused(&mut self, now_ms: i64, kind: &str) -> bool {
-        let log = self.retired_close.streak.fail(kind);
-        self.retired_close.due_ms =
-            now_ms.saturating_add(self.retired_close.streak.next_delay_ms());
-        log
+        self.retired_close.failed(now_ms, kind)
     }
 
     /// Ends the streak of refused closes.
     pub(crate) fn retired_close_done(&mut self) {
-        self.retired_close.streak.succeed();
-        self.retired_close.due_ms = 0;
+        self.retired_close.succeeded();
     }
 
     pub(crate) fn already_closed(&self, instance_id: &str) -> bool {
@@ -192,7 +218,8 @@ impl Core {
             .store
             .agent_open_requests(pane)
             .map_err(errors::storage)?;
-        if (agent.state.queued_work() && open.is_empty())
+        let held_until = agent.state.held_until(self.now_ms());
+        if (agent.state.queued_work() && open.is_empty() && held_until.is_none())
             || open
                 .iter()
                 .any(|r| r.method.starts_with("fs/") || r.method.starts_with("terminal/"))
@@ -204,14 +231,15 @@ impl Core {
         {
             return Ok(());
         }
-        // An open question waits for a person; only its deadline needs a tick.
-        let wake = open.iter().map(|r| r.expires_ms).min().unwrap_or(i64::MAX);
+        // An open question waits for a person and held work for the end of a draft; only their
+        // deadlines need a tick.
+        let wake = open.iter().map(|r| r.expires_ms).chain(held_until).min();
         errors::invariant(
             self.agents.get_mut(pane),
             "Agent runtime disappeared while settling",
         )?
         .idle
-        .quiet_until_ms = Some(wake);
+        .quiet_until_ms = Some(wake.unwrap_or(i64::MAX));
         Ok(())
     }
 }
@@ -621,8 +649,9 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn an_agent_with_queued_work_is_never_settled() {
+    fn an_agent_whose_queued_work_a_draft_holds_rests_until_the_hold_ends() {
         let (mut core, _, root) = idle_core(1);
+        let until = core.now_ms() + 10_000;
         let mut state = core.agent_state("agent-0").unwrap();
         state
             .enqueue(
@@ -631,12 +660,17 @@ pub(super) mod tests {
                 "fixed".into(),
             )
             .unwrap();
-        state.draft_until_ms = i64::MAX;
+        state.draft_until_ms = until;
         core.replace_agent_state("agent-0", state).unwrap();
         for _ in 0..3 {
             core.poll_output().unwrap();
         }
-        assert!(!core.agents.agent("agent-0").is_settled(core.now_ms()));
+        let agent = core.agents.agent("agent-0");
+        assert!(agent.is_settled(core.now_ms()));
+        assert!(
+            !agent.is_settled(until),
+            "it must be advanced when the hold ends"
+        );
         crate::test_paths::remove_after(core, root);
     }
 
