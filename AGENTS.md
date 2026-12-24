@@ -242,7 +242,8 @@ ADR when you change a boundary.
   (`remote`, contract 22; `contracts/vectors/ssh-route.json` holds its cases), the Mac client's apply
   slice, the web read's settle poll
   and deadline share, the terminal input chunk, the `caps` (waiting messages read, links found in one
-  text, pages of a model catalogue, tool calls the ticker lists, the bytes the client's backlog of
+  text, pages of a model catalogue, tool calls the ticker lists, characters of a subject the pane
+  header shows, the bytes the client's backlog of
   unapplied frames may hold, the requests it lets wait for the engine at once and the deadline windows
   a request waits while the engine answers others), the usage and context band thresholds and ring opacities,
   the weekly-window rule, provider names, which configuration selector is the model, effort or
@@ -313,8 +314,11 @@ ADR when you change a boundary.
   (`parse`, `try_from`, `from_utf8`, `parse_from_rfc3339`, ... the `CONVERSIONS` of the script;
   the call does no IO, and `None` says all it can fail with), and a site that carries a
   `// ignored: <reason>` comment at the end of its line or alone on the line(s) directly above
-  it, saying why dropping the error is correct. `uv run python scripts/check_swallowed_errors.py`
-  lists every counted site, and `--exempt` the others with the form that exempts them.
+  it, saying why dropping the error is correct. Test code is not counted: crate
+  `tests/`, inline `#[cfg(test)]` items, modules declared `#[cfg(test)] mod x;` with their
+  submodules, the file names of `IGNORED_FILES`, and Swift `Tests` directories.
+  `uv run python scripts/check_swallowed_errors.py` lists every counted site, and `--exempt` the
+  others with the form that exempts them.
 - The four counts of `central_objects` may not grow: the engine files that hold an inherent
   `impl Core`, including a path-qualified one such as `impl crate::core::Core`, the `pub`,
   `pub(crate)` and `pub(super)` fields of `struct Core`, the shared-client files with an
@@ -393,7 +397,8 @@ non-blank lines of Rust files under a `tests` or `benches` directory, of Rust mo
 `androidTest` source set; of TypeScript `*.test.ts` and `test` directories. Generated files
 never count, and neither do the shared vectors of `contracts/vectors/` (JSON), `scripts/e2e*.py`
 or a test-support module that no `#[cfg(test)] mod x;` declares. (`check_quality.py` and
-`check_swallowed_errors.py` tell test code from production code by their own path lists;
+`check_swallowed_errors.py` find those modules with the same function,
+`hardening_gate.test_module_files`, but keep their own lists of directories and file names;
 sharing one is a follow-up.) More than 400 needs a line in the PR body that says why:
 `Test growth allowance: <N> lines because <reason>`, with N from the net to the net plus
 10% (at least 50) and a reason of at least three words. The pre-merge gate reads it from the
