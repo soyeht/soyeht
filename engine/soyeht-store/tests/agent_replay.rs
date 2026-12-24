@@ -3,7 +3,7 @@
 mod support;
 
 use serde_json::{Value, json};
-use soyeht_protocol::{TranscriptMessage, limits};
+use soyeht_protocol::{ToolCall, ToolStatus, TranscriptMessage, limits};
 use soyeht_store::agents;
 use support::{Profile, commit};
 
@@ -67,17 +67,76 @@ fn a_replay_keeps_a_cancelled_call_cancelled_by_its_id() {
     assert_eq!(items[0].local_id, "e", "the replay's own message is kept");
 }
 
-#[test]
-fn a_full_message_gives_up_its_output_to_stay_cancelled() {
+/// A replayed call that failed, its message filled to the limit through the field `fill` writes.
+fn full_call(fill: impl Fn(&mut ToolCall, String)) -> TranscriptMessage {
     let mut full = call(2, "b", "stopped", "failed");
-    full.tool.as_mut().unwrap().raw_output = Some(Value::String(String::new()));
+    let tool = full.tool.as_mut().unwrap();
+    tool.content = Some(json!([]));
+    fill(tool, String::new());
     let room = limits::TRANSCRIPT_MESSAGE_BYTES - serde_json::to_string(&full).unwrap().len();
-    full.tool.as_mut().unwrap().raw_output = Some(Value::String("x".repeat(room)));
+    fill(full.tool.as_mut().unwrap(), "x".repeat(room));
     assert_eq!(
         serde_json::to_string(&full).unwrap().len(),
         limits::TRANSCRIPT_MESSAGE_BYTES
     );
+    full
+}
+
+/// The tool call of the transcript after `full` was replayed over the same call, cancelled.
+fn replayed_full(full: TranscriptMessage) -> ToolCall {
     let items = replayed_over(&[call(1, "a", "stopped", "cancelled")], &[full]);
-    assert_eq!(statuses(&items), ["cancelled"]);
-    assert!(items[0].tool.as_ref().unwrap().raw_output.is_none());
+    items.into_iter().next().unwrap().tool.unwrap()
+}
+
+#[test]
+fn a_full_message_gives_up_its_output_to_stay_cancelled_and_keeps_its_content() {
+    let tool = replayed_full(full_call(|tool, text| {
+        tool.raw_output = Some(Value::String(text));
+    }));
+    assert_eq!(tool.status, ToolStatus::Cancelled);
+    assert!(tool.raw_output.is_none());
+    assert_eq!(tool.content, Some(json!([])));
+}
+
+#[test]
+fn a_full_message_gives_up_its_content_when_the_output_is_not_enough() {
+    let tool = replayed_full(full_call(|tool, text| {
+        tool.content = Some(Value::String(text));
+    }));
+    assert_eq!(tool.status, ToolStatus::Cancelled);
+    assert!(tool.content.is_none());
+}
+
+#[test]
+fn a_message_with_nothing_to_give_up_stays_as_replayed_and_the_replay_is_published() {
+    let tool = replayed_full(full_call(|tool, text| tool.title = text));
+    assert_eq!(tool.status, ToolStatus::Failed);
+}
+
+#[test]
+fn no_row_is_parsed_when_nothing_was_cancelled() {
+    let profile = Profile::new();
+    let mut store = profile.store();
+    support::seed_agent_panes(&mut store, &["p"]);
+    commit(&mut store, "load", |tx| {
+        agents::save_runtime(tx, "p", 1, &json!({"phase":"Loading"}))
+    });
+    // Valid JSON that is no transcript message: parsing either row would fail the publication.
+    let connection = profile.connection();
+    for (table, id) in [("agent_transcript", "a"), ("agent_replay_transcript", "b")] {
+        connection
+            .execute(
+                &format!(
+                    "INSERT INTO {table}(pane_id,seq,local_id,generation,payload,bytes)
+                     VALUES ('p',x'0000000000000001',?1,1,
+                             '{{\"toolCallId\":\"c\",\"status\":\"completed\"}}',40)"
+                ),
+                [id],
+            )
+            .unwrap();
+    }
+    drop(connection);
+    commit(&mut store, "replay", |tx| {
+        agents::publish_replay(tx, "p", 1)
+    });
 }
