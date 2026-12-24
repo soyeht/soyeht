@@ -95,7 +95,7 @@ extension EngineClient {
 
   /// Closes a tab. Queued keystrokes reach the engine first, and the engine
   /// saves the draft before the pane closes, so closing never drops an edit.
-  public func closeEditorTab(_ paneId: String) async throws {
+  public func closeEditorTab(_ paneId: String, stalled: () -> Void = {}) async throws {
     guard let pane = panes.first(where: { $0.paneId == paneId }) else { return }
     if let fileId = editorFiles.values.first(where: { $0.file.paneId == paneId })?.file.fileId {
       await settleEditorWrites(fileId)
@@ -110,7 +110,7 @@ extension EngineClient {
       }
     }
     editorWorkspace.history[workspaceId]?.removeAll { $0 == paneId }
-    try await closePane(paneId)
+    try await closePane(paneId, stalled: stalled)
   }
 
   public func moveEditorTab(workspaceId: String, paneId: String, to index: Int) async throws {

@@ -207,16 +207,18 @@ public final class PaneMenuAvailability {
     if paneId == window.facts?.selectedPaneId { keyboard?.paneCloses() }
   }
 
-  /// Closes `paneId`, whatever its kind. When the close ends with the pane still there, it has the
-  /// keyboard back.
+  /// Closes `paneId`, whatever its kind. It is without the keyboard only while the close is on its way:
+  /// not with the connection down, and no longer than the first try that fails, though the client
+  /// goes on trying and may close it yet.
   public func closePane(_ paneId: String, on client: EngineClient) {
-    paneCloses(paneId)
+    if client.connected { paneCloses(paneId) }
     Task {
-      if await !client.closePaneSavingEdits(paneId) { paneStays(paneId) }
+      let closed = await client.closePaneSavingEdits(paneId, stalled: { paneStays(paneId) })
+      if !closed { paneStays(paneId) }
     }
   }
 
-  /// The close was refused. The tab beside it may already be the one that is shown.
+  /// The close did not go through. The tab beside it may already be the one that is shown.
   func paneStays(_ paneId: String) {
     keyboard?.paneStays(selected: paneId == window.facts?.selectedPaneId)
   }

@@ -196,6 +196,7 @@
     }
 
     func close() {
+      client.requestStub = nil
       window.close()
       LentFieldEditor.held = false
     }

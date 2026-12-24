@@ -1,5 +1,6 @@
 #if os(macOS)
   import AppKit
+  import SwiftTerm
   import Testing
 
   @testable import SoyehtClient
@@ -111,34 +112,91 @@
       #expect(other.string.contains("X"))
     }
 
+    /// The terminal of the desk with the keyboard, and what its shell got. The engine answers a close
+    /// with `answer`.
+    private func terminalPane(
+      on desk: Desk, answer: @escaping @MainActor (Shell) async throws -> Void
+    ) throws -> (TerminalView, Shell) {
+      let terminal = try #require(desk.terminal)
+      let shell = Shell(client: desk.client)
+      terminal.terminalDelegate = shell.host
+      desk.client.upsertPane(PaneLayoutFixture.pane("pane-a", workspace: "w", mode: .terminal))
+      desk.client.connected = true
+      desk.client.requestStub = { method, _ in
+        guard method == .paneClose else { throw ClientFailure.remote("internal_error", "Not here") }
+        shell.closes += 1
+        try await answer(shell)
+        return .object([:])
+      }
+      desk.select("pane-a")
+      desk.window.makeFirstResponder(terminal)
+      return (terminal, shell)
+    }
+
+    @MainActor private final class Shell {
+      var typed = ""
+      var closes = 0
+      /// The engine may answer.
+      var answers = false
+      private(set) var host: TerminalHost?
+
+      init(client: EngineClient) {
+        host = TerminalHost(
+          client: client, acceptsInput: true,
+          sendInput: { [unowned self] in self.typed += String(decoding: $0, as: UTF8.self) })
+      }
+
+      func untilAnswers() async throws {
+        while !answers { try await Task.sleep(for: .milliseconds(5)) }
+      }
+    }
+
     /// Of any kind: a terminal has no tab beside it and nothing to save.
     @Test func aPaneTheEngineRefusesToCloseHasTheKeyboardBack() async throws {
       let desk = try await Desk()
       defer { desk.close() }
-      let terminal = try #require(desk.terminal)
-      var typed = ""
-      let shell = TerminalHost(
-        client: desk.client, acceptsInput: true,
-        sendInput: { typed += String(decoding: $0, as: UTF8.self) })
-      terminal.terminalDelegate = shell
-      desk.client.upsertPane(PaneLayoutFixture.pane("pane-a", workspace: "w", mode: .terminal))
-      var (asked, answers) = (false, false)
-      desk.client.requestStub = { method, _ in
-        asked = asked || method == .paneClose
-        while !answers { try await Task.sleep(for: .milliseconds(5)) }
+      let (terminal, shell) = try terminalPane(on: desk) { shell in
+        try await shell.untilAnswers()
         throw ClientFailure.remote("internal_error", "Engine failed")
       }
-      desk.select("pane-a")
-      desk.window.makeFirstResponder(terminal)
       desk.menu.closePane("pane-a", on: desk.client)
       #expect(desk.window.firstResponder === desk.keyboard, "in the same turn")
-      #expect(await desk.until { asked })
+      #expect(await desk.until { shell.closes == 1 })
       try desk.press("x")
-      #expect(typed.isEmpty, "the engine has not answered")
-      answers = true
+      #expect(shell.typed.isEmpty, "the engine has not answered")
+      shell.answers = true
       #expect(await desk.until { desk.has(terminal) })
       try desk.press("y")
-      #expect(typed == "y" && terminal.terminalDelegate === shell)
+      #expect(shell.typed == "y")
+    }
+
+    @Test func aPaneHasTheKeyboardBackAtTheFirstTryThatFails() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let (terminal, shell) = try terminalPane(on: desk) { shell in
+        if shell.closes == 1 { throw ClientFailure.requestTimeout("close") }
+        try await shell.untilAnswers()
+      }
+      desk.menu.closePane("pane-a", on: desk.client)
+      #expect(desk.window.firstResponder === desk.keyboard)
+      #expect(await desk.until { shell.closes == 2 })
+      #expect(desk.has(terminal), "the second try is on its way")
+      try desk.press("y")
+      #expect(shell.typed == "y")
+      shell.answers = true
+    }
+
+    @Test func aPaneKeepsTheKeyboardWhileTheConnectionIsDown() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let (terminal, shell) = try terminalPane(on: desk) { _ in
+        throw ClientFailure.remote("internal_error", "Engine failed")
+      }
+      desk.client.connected = false
+      desk.menu.closePane("pane-a", on: desk.client)
+      #expect(desk.has(terminal))
+      try desk.press("y")
+      #expect(shell.typed == "y")
     }
   }
 #endif

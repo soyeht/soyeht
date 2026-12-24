@@ -159,21 +159,24 @@ extension EngineClient {
   /// file again, so a pane kept open would show text the engine never took (the Mac's text view
   /// can still hold the typed characters, but they no longer match the file), and a second
   /// close would lose them just as well. Returns once the engine has answered: false when the pane
-  /// is still there, refused or out of reach, and `problem` says why.
+  /// is still there, refused or out of reach, and `problem` says why. `stalled` hears before that of
+  /// a try that did not get through.
   @discardableResult
-  public func closePaneSavingEdits(_ paneId: String) async -> Bool {
+  public func closePaneSavingEdits(_ paneId: String, stalled: () -> Void = {}) async
+    -> Bool
+  {
     guard let pane = panes.first(where: { $0.paneId == paneId }) else { return true }
     do {
       switch pane.mode {
       case .editor:
-        try await closeEditorTab(paneId)
+        try await closeEditorTab(paneId, stalled: stalled)
       case .writing:
         if let fileId = editorFiles.values.first(where: { $0.file.paneId == paneId })?.file.fileId {
           await flushEditorEdits(fileId: fileId)
         }
-        try await closePane(paneId)
+        try await closePane(paneId, stalled: stalled)
       case .terminal, .agent, .web:
-        try await closePane(paneId)
+        try await closePane(paneId, stalled: stalled)
       }
       return true
     } catch {

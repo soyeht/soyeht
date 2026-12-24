@@ -108,7 +108,8 @@ were in a file of 40 lines in 3 of 3 with no pause, in 1 of 3 after 0.1 s and in
   before one of those is attached still goes to the pane.
 - **A pane that closes** is there until what was typed is saved and the engine has answered. The close takes
   the keyboard from it in the same call (`closePane(_:on:)`), and keys are for nobody until the pane is
-  gone. When the close ends with the pane still there, refused or with the engine out of reach, it has the
-  keyboard back, whatever its kind. Two cases do not: an editor tab whose neighbour is already shown, and a
-  workspace, whose panes left the window with the selection. A writing pane closed by its own button does
-  not use this rule yet.
+  gone. It is without the keyboard only while the close is on its way: with the connection down it keeps it,
+  and it has it back, whatever its kind, at the first try that fails or is refused. The client goes on
+  trying, and keys typed meanwhile go where the person sees them go. Two refused closes do not give it
+  back: an editor tab whose neighbour is already shown, and a workspace, whose panes left the window with
+  the selection. A writing pane closed by its own button does not use this rule yet.

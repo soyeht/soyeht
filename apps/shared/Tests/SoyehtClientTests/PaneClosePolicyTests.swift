@@ -350,8 +350,16 @@ func aRefusedCloseSaysThatThePaneIsStillThere(mode: PaneMode) async throws {
   #expect(await !client.closePaneSavingEdits("p"))
   #expect(client.problem != nil && client.panes.map(\.paneId) == ["p"])
 
-  client.requestStub = { _, _ in .object([:]) }
-  #expect(await client.closePaneSavingEdits("p"))
+  // The first try is lost and the second gets through.
+  client.connected = true
+  var (closes, stalls) = (0, 0)
+  client.requestStub = { method, _ in
+    if method == .paneClose { closes += 1 }
+    if closes == 1 { throw ClientFailure.requestTimeout("close") }
+    return .object([:])
+  }
+  #expect(await client.closePaneSavingEdits("p", stalled: { stalls += 1 }))
+  #expect(closes == 2 && stalls == 1)
 }
 
 @MainActor @Test func aWorkspaceClosedElsewhereIsNeverClosedAgain() throws {
