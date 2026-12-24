@@ -681,6 +681,8 @@ fn the_end_of_the_engine_does_not_wait_for_a_system_that_is_slow_to_let_go() {
     rig.system.lock().unwrap().slow_release = Some(end);
     let shared: Shared = Arc::new(Mutex::new(rig.core));
     let runtime = runtime();
+    // The system lets go only after this returned. No time is measured: a loaded machine can stall
+    // any part of a test for longer than a limit that would still tell the two apart.
     runtime.block_on(release_within(
         &shared,
         std::time::Duration::from_millis(50),

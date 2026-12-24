@@ -365,20 +365,6 @@ impl Rig {
             .unwrap();
         self.wait_for_ptyd();
     }
-
-    /// Waits until the supervisor takes connections. The engine answers before that, so its
-    /// socket says nothing about the supervisor, which a test may talk to itself.
-    fn wait_for_ptyd(&mut self) {
-        let deadline = Instant::now() + assertion_timeout();
-        while connect(&self.path.join("ptyd.sock")).is_err() {
-            assert!(
-                Instant::now() < deadline,
-                "ptyd ready timeout: ptyd {:?}",
-                self.ptyd.try_wait()
-            );
-            thread::sleep(Duration::from_millis(10));
-        }
-    }
     pub fn client(&self) -> Client {
         Client::new(self.path.join("engine.sock"))
     }
