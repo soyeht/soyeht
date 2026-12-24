@@ -391,13 +391,16 @@ fn assert_continuation_reply(messages: &[Value]) {
         .iter()
         .find(|message| message["role"] == "assistant" && message["kind"] == "message")
         .expect("the new agent said nothing after the marker");
-    assert_eq!(reply["text"], "Continuing where the conversation stopped.");
+    assert_eq!(reply["text"], "Echo: going on");
 }
 
-fn switch_with_context_and_restart(harness: &str, name: &str) {
+fn switch_with_context_and_restart(harness: &str, name: &str, state: &str) {
     let mut rig = Rig::new();
     let (mut client, pane) = rig.agent();
     rig.install_switch_harnesses();
+    // An agent answers the package; it does not repeat it, as the fake would.
+    fs::create_dir_all(rig.path.join(state)).unwrap();
+    fs::write(rig.path.join(state).join("first-turn"), "going on").unwrap();
     client.call(
         "pane.prompt",
         json!({"paneId":pane,"text":"before-switch","idempotencyKey":"handover-before"}),
@@ -424,12 +427,12 @@ fn switch_with_context_and_restart(harness: &str, name: &str) {
 
 #[test]
 fn harness_switch_replay_shows_a_marker_instead_of_the_internal_prompt() {
-    switch_with_context_and_restart("next-agent", "Next agent");
+    switch_with_context_and_restart("next-agent", "Next agent", "next-native");
 }
 
 #[test]
 fn harness_switch_replay_hides_a_continuation_prompt_replayed_in_chunks() {
-    switch_with_context_and_restart("chunked-agent", "Chunked Agent");
+    switch_with_context_and_restart("chunked-agent", "Chunked Agent", "chunked-native");
 }
 
 #[test]

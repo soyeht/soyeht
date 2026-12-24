@@ -315,7 +315,7 @@ mod tests {
                 .contains("exited during startup")
         );
         let refusal =
-            json!({"jsonrpc":"2.0","id":PACKAGE,"error":{"code":-32000,"message":"No quota"}});
+            json!({"jsonrpc":"2.0","id":PACKAGE,"error":{"code":-32603,"message":"No quota"}});
         let mut refused = step(&[uses(1), refusal], false, false);
         assert!(failure(&mut refused).unwrap().contains("No quota"));
         for core in [&gone, &refused] {

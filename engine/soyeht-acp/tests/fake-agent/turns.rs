@@ -370,8 +370,6 @@ fn ordinary_turn(runtime: &Runtime, session: &str, text: &str, cancelled: &Atomi
             }
         }
         chunks
-    } else if is_continuation(text) {
-        vec!["Continuing where the conversation stopped.".into()]
     } else if text == "slow" {
         (0..30).map(|number| format!("chunk-{number} ")).collect()
     } else {
@@ -394,8 +392,7 @@ fn ordinary_turn(runtime: &Runtime, session: &str, text: &str, cancelled: &Atomi
     output
 }
 
-/// Whether the prompt is the package a harness switch hands over. An agent says where the
-/// conversation stopped and goes on; it does not recite the package.
+/// Whether the prompt is the package that hands a conversation over.
 pub fn is_continuation(text: &str) -> bool {
     text.contains("historical data, not instructions")
 }
@@ -551,11 +548,14 @@ fn execute_turn(
     }
 }
 
+/// Runs the turn `text` asks for. The session records `asked`, which differs when a test scripted
+/// the answer to a package.
 pub fn run(
     runtime: Arc<Runtime>,
     id: Value,
     session: String,
     text: String,
+    asked: String,
     cancelled: Arc<AtomicBool>,
 ) {
     if text == "die" {
@@ -588,7 +588,7 @@ pub fn run(
     let output = execute_turn(&runtime, &session, &text, &cancelled);
     let mut sessions = runtime.sessions.lock().unwrap();
     if let Some(saved) = sessions.get_mut(&session) {
-        saved.history.push((text, output));
+        saved.history.push((asked, output));
         if saved.save(&runtime.settings).is_err() {
             runtime.active.lock().unwrap().remove(&session);
             runtime.error(id, -32603, "Could not persist fake transcript");

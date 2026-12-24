@@ -398,11 +398,12 @@ impl Runtime {
             let turn = saved.history.len();
             saved.attached.insert(turn, attached);
         }
+        let mut package = None;
         if turns::is_continuation(&text)
             && let Ok(script) = std::fs::read_to_string(self.settings.directory.join("first-turn"))
         {
             // A test says what the turn that answers a harness switch's package does.
-            text = script.trim().to_owned();
+            package = Some(std::mem::replace(&mut text, script.trim().to_owned()));
         }
         if text == "report-blocks" {
             // Every block after the text, as the agent received it.
@@ -453,7 +454,8 @@ impl Runtime {
         let cancelled = Arc::new(AtomicBool::new(false));
         active.insert(session.clone(), cancelled.clone());
         let runtime = self.clone();
-        std::thread::spawn(move || turns::run(runtime, id, session, text, cancelled));
+        let asked = package.unwrap_or_else(|| text.clone());
+        std::thread::spawn(move || turns::run(runtime, id, session, text, asked, cancelled));
     }
 
     fn request(self: &Arc<Self>, id: Value, method: String, params: Value) {
