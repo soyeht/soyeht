@@ -9,16 +9,21 @@ public enum TaskToolbarItem: Equatable, Sendable {
 /// 2. the same controls as icons, the view toggle too;
 /// 3. the view toggle and "New task" alone: the filter, priority and group chips are only
 ///    sorting shortcuts and the dispatch menu is also reachable from a task.
+///
+/// The surface draws one "New task" at a time: the toolbar's while there are tasks, and the empty
+/// state's while there are none.
 public enum TaskToolbarDensity: CaseIterable, Sendable {
   case full, icons, minimal
 
-  /// The controls this density draws; `group` shows only in the list view.
-  public func items(listMode: Bool) -> [TaskToolbarItem] {
+  /// The controls this density draws; `group` shows only in the list view, and `newTask` only
+  /// while the workspace has tasks.
+  public func items(listMode: Bool, hasTasks: Bool) -> [TaskToolbarItem] {
+    let newTask: [TaskToolbarItem] = hasTasks ? [.newTask] : []
     switch self {
     case .full, .icons:
-      [.viewToggle, .filter, .priority] + (listMode ? [.group] : []) + [.dispatch, .newTask]
+      return [.viewToggle, .filter, .priority] + (listMode ? [.group] : []) + [.dispatch] + newTask
     case .minimal:
-      [.viewToggle, .newTask]
+      return [.viewToggle] + newTask
     }
   }
 
