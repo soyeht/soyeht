@@ -22,7 +22,7 @@ use soyeht_platform::{
     fs::{WriteMode, ensure_private_dir, write_atomic},
     log::{self, Failure as _},
 };
-use soyeht_protocol::handshake::PANE_BINDING_ENV;
+use soyeht_protocol::handshake::{HOOK_TIMEOUT_SECONDS, PANE_BINDING_ENV};
 use soyeht_ptyd::wire::GEMINI_SYSTEM_DEFAULTS_ENV;
 use std::{
     collections::BTreeMap,
@@ -46,7 +46,7 @@ pub(super) const LOG_FILES: &str = "harness-logs";
 /// only: on Windows these panes start with no hook and are `unbound` until it is.
 const LINE_HOOKS: bool = !cfg!(windows);
 /// The most a hook of these harnesses may take, which is a `soyeht` call that answers at once.
-const HOOK_TIMEOUT_MS: u64 = 5_000;
+const HOOK_TIMEOUT_MS: u64 = HOOK_TIMEOUT_SECONDS * 1_000;
 /// The package Gemini CLI is installed as; its manifest says the release.
 const GEMINI_PACKAGE: &str = "@google/gemini-cli";
 /// The first Gemini CLI release that reads a system-defaults file only when the file and every
@@ -382,7 +382,7 @@ fn installed_release(program: &Path, package: &str) -> Option<Version> {
 }
 
 /// The JSON of the plain file at `path`, if there is one. Anything else there (a pipe would hold
-/// the Core lock this runs under) is not read.
+/// this thread for ever) is not read.
 fn manifest(path: &Path) -> Option<Value> {
     if !path.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return None;

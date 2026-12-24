@@ -116,3 +116,18 @@ import SoyehtProtocol
       tool: ToolCall(toolCallId: id, title: title, kind: kind, status: status, locations: []))
   }
 }
+
+#if os(macOS)
+  import AppKit
+  import SwiftUI
+
+  /// `view` in a square window that is never put on screen. The window must stay alive with it.
+  @MainActor func offscreenHost(_ view: some View, side: CGFloat = 520) -> (NSView, NSWindow) {
+    let host = NSHostingView(rootView: view.frame(width: side, height: side))
+    host.frame = CGRect(x: 0, y: 0, width: side, height: side)
+    let window = NSWindow(
+      contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.contentView = host
+    return (host, window)
+  }
+#endif

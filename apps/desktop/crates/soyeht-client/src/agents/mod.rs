@@ -52,13 +52,22 @@ impl State {
         crate::attention::count(&self.panes, |pane_id| self.agents.get(pane_id), workspace)
     }
 
-    /// How many agent panes need the person, as the badge of the needs-you inbox counts them (a
-    /// request or a reply nobody has read). Nothing needs them while the engine is out of reach.
+    /// What the needs-you inbox reads of the panes.
+    fn held_for_inbox(&self) -> crate::needs_you::Held<'_> {
+        crate::needs_you::Held {
+            agents: &self.agents,
+            unseen: &self.unseen,
+        }
+    }
+
+    /// How many panes need the person, as the badge of the needs-you inbox counts them (a request,
+    /// a harness that waits in a terminal or a reply nobody has read). Nothing needs them while the
+    /// engine is out of reach.
     pub fn needs_you_count(&self) -> usize {
         if self.connection != Connection::Connected {
             return 0;
         }
-        crate::needs_you::count(&self.panes, |pane_id| self.agents.get(pane_id))
+        crate::needs_you::count(&self.panes, self.held_for_inbox())
     }
 
     /// The rows of the needs-you inbox, in the order of the workspaces and their panes.
@@ -66,9 +75,7 @@ impl State {
         if self.connection != Connection::Connected {
             return Vec::new();
         }
-        crate::needs_you::rows(&self.workspaces, &self.panes, |pane_id| {
-            self.agents.get(pane_id)
-        })
+        crate::needs_you::rows(&self.workspaces, &self.panes, self.held_for_inbox())
     }
 
     /// Whether an agent of `workspace`, or of any, is working: the dot beside the badges.
@@ -519,12 +526,8 @@ impl State {
                     .get("stopReason")
                     .and_then(|reason| serde_json::from_value(reason.clone()).ok())
                     .unwrap_or(soyeht_protocol::TurnStopReason::EndTurn);
-                if let Some(view) = params
-                    .get("paneId")
-                    .and_then(Value::as_str)
-                    .and_then(|id| self.agents.get_mut(id))
-                {
-                    view.note_turn_ended(&reason);
+                if let Some(pane_id) = params.get("paneId").and_then(Value::as_str) {
+                    self.note_turn_ended(pane_id, &reason);
                 }
                 self.reload_shown_transcript(&params)
             }
@@ -773,9 +776,6 @@ pub(crate) fn observe_turn(view: &mut AgentView, pane: &Pane) {
         .as_ref()
         .and_then(|agent| agent.active_prompt_id.as_deref());
     view.turn.observe(prompt, std::time::Instant::now());
-    if pane.state.is_turn_running() {
-        view.note_turn_running();
-    }
 }
 
 #[cfg(test)]
