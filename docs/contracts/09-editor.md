@@ -62,6 +62,11 @@ watches the disk, keeps history); the app renders and edits.
     Replace All) is never overtaken by one that only follows the scroll position, which is
     dropped until the jump has landed; between two of a kind the later wins, and a key or a
     change that overtook one asks it again, as for the reload after a save, a change or a write.
+    The caret lands at the line's start; a number past the end names the last line; an entry
+    that is not a line number, or a page that cannot be read, leaves the caret where it was.
+    Before Return the palette says which line it will be (the last one, for a number past the
+    end of a file whose length is known), or that the entry is no line number; an empty entry
+    says nothing.
 9d. Start and end of the file. `Cmd+Up` and `Cmd+Down`, their `Shift` forms and, in normal
     mode, Vim's `gg` and `G` mean the whole file, not the part loaded: the page that holds that
     end is read, and only that page. Vim's visual `G` and the operator forms (`dG`, `yG`, `cG`)
