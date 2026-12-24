@@ -186,6 +186,18 @@ pub(crate) fn new_pane(
     }
 }
 
+/// A pane as it is stored when it is made: open, with a key of its own and no process yet.
+pub(crate) fn stored_pane(pane: Pane) -> StoredPane {
+    StoredPane {
+        pane,
+        closed: false,
+        instance_key: uuid::Uuid::new_v4().to_string(),
+        instance_id: None,
+        supervisor_id: None,
+        sequence_base: 0,
+    }
+}
+
 /// What several kinds of pane are set up with after `new_pane`.
 pub(crate) trait PaneSetup: Sized {
     /// The pane id, when the caller already holds it.
