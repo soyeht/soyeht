@@ -4,7 +4,7 @@
 use super::tests::*;
 use crate::{
     Command, Effect, Event, State,
-    editor::Unsent,
+    editor::{Because, Unsent},
     layout,
     testing::{answer, fail_write, pane, pane_json, stored_layout},
 };
@@ -109,9 +109,15 @@ fn a_refused_write_does_not_keep_the_pane_because_the_text_is_read_again() {
     });
     assert!(!state.close_pane_effects("e1").contains(&close));
 
-    let refused = fail_write(&mut state, "a", Unsent::Refused);
-    assert!(refused.contains(&close), "{refused:?}");
-    state.apply(read("a", "e1", 1, 0, &["a"], 1));
+    // What the engine refuses stays in the pane, which does not close: not then, and not when
+    // the person gives the text up later.
+    let refused = fail_write(&mut state, "a", Unsent::Refused(Because::Other));
+    assert!(!refused.contains(&close), "{refused:?}");
+    let file = state.editors.file_of_pane_mut("e1").unwrap();
+    file.ask_discard();
+    file.answer_discard(true);
+    let discarded = state.apply(read("a", "e1", 1, 0, &["a"], 1));
+    assert!(!discarded.contains(&close), "{discarded:?}");
     assert_eq!(page(&state), "a");
 }
 

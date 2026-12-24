@@ -33,7 +33,7 @@ impl EditorFile {
     }
 
     fn send_after(&mut self, after: Duration) -> Vec<Effect> {
-        if self.offline || self.waits_for_choice() {
+        if self.offline || self.refusal.is_some() || self.waits_for_choice() {
             return Vec::new();
         }
         let Some(out) = self.queue.send() else {
@@ -45,6 +45,7 @@ impl EditorFile {
             edits: out.edits,
             key: out.key,
             send: out.send,
+            writing: self.writing,
             after,
         })]
     }
@@ -59,7 +60,7 @@ impl EditorFile {
     /// Whether the engine is not taking the queue: there is no connection, edits wait with no
     /// write on its way, or the write on its way is one that already failed.
     pub(super) fn is_stalled(&self) -> bool {
-        self.offline || self.is_held_up()
+        self.offline || self.refusal.is_some() || self.is_held_up()
     }
 
     fn is_held_up(&self) -> bool {
@@ -85,7 +86,10 @@ impl EditorFile {
 
     /// What the pane says of edits the engine does not have, while there is something to say.
     pub fn notice(&self) -> Option<&'static str> {
-        if self.is_full() {
+        if self.refusal.is_some() {
+            // The pane's line says what was refused.
+            self.offline.then_some(EDITOR_NOT_CONNECTED)
+        } else if self.is_full() {
             Some(self.full_words())
         } else if self.offline {
             Some(EDITOR_NOT_CONNECTED)
@@ -119,13 +123,18 @@ impl EditorFile {
         effects
     }
 
-    /// The write numbered `send` did not come through, for `why`.
-    pub fn write_failed(&mut self, send: u64, why: Unsent) -> Vec<Effect> {
+    /// The write numbered `send` did not come through, for `why`; `reason` is the engine's words
+    /// when it refused it.
+    pub fn write_failed(&mut self, send: u64, why: &Unsent, reason: &str) -> Vec<Effect> {
         if !self.queue.stopped(send) {
             return Vec::new();
         }
-        if why == Unsent::Refused {
-            return self.refused();
+        if let Unsent::Refused(because) = why {
+            if self.writing {
+                return self.drop_refused();
+            }
+            self.pause(*because, reason);
+            return Vec::new();
         }
         self.give_up_commands();
         match why {
@@ -136,13 +145,13 @@ impl EditorFile {
                 let wait = self.backoff.next();
                 self.send_after(wait)
             }
-            Unsent::Disconnected | Unsent::Refused => Vec::new(),
+            Unsent::Disconnected | Unsent::Refused(_) => Vec::new(),
         }
     }
 
-    /// The engine will not take the edits: what the replica made is not the file, so the page is
+    /// A writing document has no line for what was refused: the edits are dropped, and the page is
     /// read again.
-    fn refused(&mut self) -> Vec<Effect> {
+    fn drop_refused(&mut self) -> Vec<Effect> {
         self.queue.discard();
         self.pending = None;
         self.replaying = false;
@@ -175,6 +184,7 @@ impl EditorFile {
         self.offline = true;
         self.queue.stop();
         self.give_up_commands();
+        self.discard_not_loaded();
     }
 
     /// What was asked to be done after the edits, and would be done later than the person thinks,

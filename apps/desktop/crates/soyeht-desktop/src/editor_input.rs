@@ -17,7 +17,7 @@ use gpui::{
 use soyeht_client::{
     Effect,
     editor::{
-        gutter,
+        EditorFile, gutter,
         keys::{Action, Chord, action, types_text},
         selection::Motion,
         text::{cells_before, column_at_cell, line_cells},
@@ -193,6 +193,12 @@ impl Workbench {
     }
 
     pub(crate) fn editor_action(&mut self, pane_id: &str, act: Action, cx: &mut Context<Self>) {
+        // Return and Escape answer the question before a discard by keeping the text.
+        if (act == Action::Escape || matches!(&act, Action::Type(text) if text == "\n"))
+            && self.asks_to_discard(pane_id)
+        {
+            return self.keep_refused_text(pane_id, cx);
+        }
         let editors = &mut self.state.editors;
         let effects = match act {
             Action::Type(text) => editors.insert(pane_id, &text),
@@ -232,6 +238,13 @@ impl Workbench {
             },
             Action::Undo => editors.replay(pane_id, false),
             Action::Redo => editors.replay(pane_id, true),
+            Action::DiscardRefused => match editors.file_of_pane_mut(pane_id) {
+                Some(file) if file.paused().is_some() => {
+                    file.ask_discard();
+                    Vec::new()
+                }
+                _ => editors.delete_word(pane_id, true),
+            },
             Action::Save => editors.save(pane_id),
             Action::Find => {
                 self.open_find(pane_id);
@@ -262,6 +275,47 @@ impl Workbench {
         }
         self.run_effects(effects);
         cx.notify();
+    }
+
+    fn asks_to_discard(&self, pane_id: &str) -> bool {
+        self.state
+            .editors
+            .file_of_pane(pane_id)
+            .and_then(EditorFile::paused)
+            .is_some_and(|paused| paused.asks)
+    }
+
+    /// Does `act` to the file of the pane, whose engine refused what was typed.
+    fn with_refused(
+        &mut self,
+        pane_id: &str,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut EditorFile) -> Vec<Effect>,
+    ) {
+        if let Some(file) = self.state.editors.file_of_pane_mut(pane_id) {
+            let effects = act(file);
+            self.run_effects(effects);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn try_refused_again(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        self.with_refused(pane_id, cx, EditorFile::try_again);
+    }
+
+    pub(crate) fn ask_to_discard_refused(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        self.with_refused(pane_id, cx, |file| {
+            file.ask_discard();
+            Vec::new()
+        });
+    }
+
+    pub(crate) fn keep_refused_text(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        self.with_refused(pane_id, cx, |file| file.answer_discard(false));
+    }
+
+    pub(crate) fn discard_refused_text(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        self.with_refused(pane_id, cx, |file| file.answer_discard(true));
     }
 
     /// Pasted text goes where the keys go: the find bar when it has them, else the text.

@@ -1,7 +1,7 @@
 //! Typed text while the engine cannot be reached, or does not answer (contract 09, item 14a).
 
 use super::{
-    EditorCommand, Unsent,
+    Because, EditorCommand, Unsent,
     selection::Motion,
     tests::{doc, open, page_text, read, sent, snapshot, type_text, written},
 };
@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use soyeht_protocol::{
     EventName,
     client_policy::{
-        CAPS_EDITOR_UNSENT_BYTES, EDITOR_EDITS_FULL, EDITOR_EDITS_HELD, EDITOR_NOT_CONNECTED,
-        EDITOR_SAVE_RETRY_MS,
+        CAPS_EDITOR_UNSENT_BYTES, EDITOR_EDITS_FULL, EDITOR_EDITS_HELD, EDITOR_EDITS_PAUSED,
+        EDITOR_EDITS_PAUSED_RETRY, EDITOR_EDITS_STALE, EDITOR_NOT_CONNECTED, EDITOR_SAVE_RETRY_MS,
     },
     limits::EDITOR_EDIT_BYTES,
 };
@@ -149,7 +149,8 @@ fn a_write_with_no_answer_is_sent_again_shortly_and_its_late_failure_is_not_the_
         super::Failure::Write {
             file_id: "main".into(),
             send: 1,
-            why: Unsent::Refused,
+            why: Unsent::Refused(Because::Other),
+            reason: String::new(),
         },
     )));
     assert!(stale.is_empty(), "{stale:?}");
@@ -170,15 +171,141 @@ fn an_answer_that_would_come_again_is_tried_after_a_growing_wait() {
     assert_eq!(notice(&state), None);
 }
 
-#[test]
-fn a_write_the_engine_refuses_is_dropped_and_the_page_read_again() {
+/// The write on its way is refused for `kind`.
+fn refuse(state: &mut State, because: Because) -> Vec<Effect> {
+    fail_write(state, "main", Unsent::Refused(because))
+}
+
+/// `x` typed into `ab` and refused because the disk is full.
+fn refused_x() -> State {
     let mut state = ab();
     type_text(&mut state, "x");
+    let effects = refuse(&mut state, Because::Other);
+    assert!(
+        writes(&effects).is_empty() && reads(&effects) == 0,
+        "{effects:?}"
+    );
+    state
+}
+
+fn paused(state: &State) -> Option<(String, bool, bool)> {
+    let file = state.editors.file("main").unwrap();
+    file.paused()
+        .map(|paused| (paused.text, paused.retry, paused.load_failed))
+}
+
+fn file_mut(state: &mut State) -> &mut super::EditorFile {
+    state.editors.file_of_pane_mut("e1").unwrap()
+}
+
+#[test]
+fn what_the_engine_refuses_stays_on_screen_and_typing_pauses() {
+    let mut state = refused_x();
+    let why = format!("The engine said no. {EDITOR_EDITS_PAUSED_RETRY}");
+    assert_eq!(paused(&state), Some((why, true, false)));
+    assert!(unsent(&state));
+    assert!(type_text(&mut state, "y").is_empty());
+    assert!(state.editors.replay("e1", false).is_empty());
+    assert_eq!(page_text(&state), ["xab"]);
+    state.editors.motion("e1", Motion::LineEnd, false);
+    assert_eq!(state.editors.copy("e1"), None);
+
+    // It outlives the connection, and the next one does not send it by itself.
     disconnect(&mut state);
+    assert_eq!(notice(&state), Some(EDITOR_NOT_CONNECTED));
+    assert!(writes(&connect(&mut state)).is_empty());
+    assert!(paused(&state).is_some() && unsent(&state));
+    assert_eq!(notice(&state), None);
+}
+
+#[test]
+fn trying_again_sends_what_was_refused_once_more_as_it_was() {
+    let mut state = ab();
+    let first = writes(&type_text(&mut state, "x"));
+    refuse(&mut state, Because::Other);
+    assert_eq!(writes(&file_mut(&mut state).try_again()), first);
+    assert_eq!(paused(&state), None);
+    refuse(&mut state, Because::Other);
+    assert!(paused(&state).is_some());
+}
+
+#[test]
+fn what_is_asked_before_or_while_typing_is_paused_is_not_done_later() {
+    let mut state = ab();
+    type_text(&mut state, "x");
+    // Asked while the write was on its way.
+    assert!(file_mut(&mut state).close().is_empty());
+    assert!(state.close_workspace_effects("w").is_empty());
+    refuse(&mut state, Because::Other);
+    // Asked while typing is paused.
+    assert!(file_mut(&mut state).close().is_empty());
+    assert!(file_mut(&mut state).save().is_empty());
+    assert!(state.close_workspace_effects("w").is_empty());
+    file_mut(&mut state).try_again();
+    let effects = answer(&mut state, written("main", "e1", 2, 1));
+    let asked = effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Send(_)));
+    assert!(!asked, "{effects:?}");
+}
+
+#[test]
+fn text_typed_on_a_file_that_is_gone_is_not_offered_again() {
+    let mut state = ab();
+    type_text(&mut state, "x");
+    refuse(&mut state, Because::FileChanged);
+    let why = format!("{EDITOR_EDITS_STALE} {EDITOR_EDITS_PAUSED}");
+    assert_eq!(paused(&state), Some((why, false, false)));
+    assert!(file_mut(&mut state).try_again().is_empty());
+    assert!(paused(&state).is_some());
+}
+
+#[test]
+fn only_an_answered_question_discards_and_only_once_the_current_text_is_here() {
+    let mut state = refused_x();
+    // No question, no discard.
+    assert!(file_mut(&mut state).answer_discard(true).is_empty());
+    file_mut(&mut state).ask_discard();
+    assert!(file_mut(&mut state).paused().unwrap().asks);
+    assert!(file_mut(&mut state).answer_discard(false).is_empty());
+    assert!(!file_mut(&mut state).paused().unwrap().asks);
+    assert_eq!(page_text(&state), ["xab"]);
+
+    // The text cannot be loaded without a connection, or when the read fails.
+    disconnect(&mut state);
+    file_mut(&mut state).ask_discard();
+    assert!(file_mut(&mut state).answer_discard(true).is_empty());
+    assert!(paused(&state).unwrap().2);
     connect(&mut state);
-    let refused = fail_write(&mut state, "main", Unsent::Refused);
-    assert!(writes(&refused).is_empty());
-    assert_eq!(reads(&refused), 1);
+    file_mut(&mut state).ask_discard();
+    assert_eq!(reads(&file_mut(&mut state).answer_discard(true)), 1);
+    file_mut(&mut state).read_failed(0);
+    assert!(paused(&state).unwrap().2);
+    assert!(unsent(&state));
+    // Nor when the connection ends before the text is here.
+    file_mut(&mut state).ask_discard();
+    file_mut(&mut state).answer_discard(true);
+    disconnect(&mut state);
+    assert!(paused(&state).unwrap().2);
+    connect(&mut state);
+    assert!(unsent(&state));
+
+    file_mut(&mut state).ask_discard();
+    file_mut(&mut state).answer_discard(true);
+    state.apply(read("main", "e1", 1, 0, &["ab"], 1));
+    assert_eq!(paused(&state), None);
+    assert!(!unsent(&state));
+    assert_eq!(page_text(&state), ["ab"]);
+    assert_eq!(writes(&type_text(&mut state, "z")).len(), 1);
+}
+
+#[test]
+fn a_writing_document_has_no_line_for_a_refusal_and_drops_it() {
+    let mut state = ab();
+    file_mut(&mut state).retype("xab", (1, 1)).unwrap();
+    let effects = refuse(&mut state, Because::Other);
+    assert_eq!(reads(&effects), 1);
+    assert_eq!(paused(&state), None);
     assert!(!unsent(&state));
 }
 

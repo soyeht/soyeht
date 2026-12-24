@@ -8,7 +8,10 @@
 
 mod delivery;
 mod held;
+mod refusal;
 mod retype;
+
+pub use refusal::Paused;
 
 use super::at_least;
 use super::{
@@ -73,6 +76,8 @@ pub struct EditorFile {
     pub save_status: SaveStatus,
     pub search: Search,
     queue: WriteQueue,
+    /// What the engine refused, while the person has not sent it again or given it up.
+    refusal: Option<refusal::Refusal>,
     /// The connection is gone: nothing is sent until the next one.
     offline: bool,
     /// The text is shown in a field (`retype.rs`), where a conflict does not hold the edits.
@@ -122,6 +127,7 @@ impl EditorFile {
             save_status: SaveStatus::default(),
             search: Search::default(),
             queue: WriteQueue::default(),
+            refusal: None,
             offline: false,
             writing: false,
             backoff: Backoff::default(),
@@ -248,6 +254,7 @@ impl EditorFile {
         if self.reading == Some(result.from_line) {
             self.reading = None;
         }
+        self.discard_on_arrival();
         // A page read before the latest edit describes an older file.
         if self.has_unsent() || !at_least(&result.file.revision, &self.doc.revision) {
             return self.reload();
@@ -416,6 +423,13 @@ impl EditorFile {
         if ours {
             self.reading = None;
         }
+        if ours && self.is_loading_to_discard() {
+            // A file that got shorter than the page's first line refuses it: its start is read.
+            if failed > 0 {
+                return self.read(0);
+            }
+            self.discard_not_loaded();
+        }
         // The caret never lands when the page it waits for fails, or when no read is left that
         // could bring it: what waited for it has no place to go.
         let stranded = self
@@ -459,6 +473,10 @@ impl EditorFile {
     }
 
     fn defer(&mut self, step: Deferred) {
+        // While typing is paused, nothing asked is kept to be done when the person has moved on.
+        if self.refusal.is_some() && step != Deferred::Reload {
+            return;
+        }
         if !self.deferred.contains(&step) {
             self.deferred.push(step);
         }

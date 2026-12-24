@@ -3,7 +3,7 @@
 use super::{commands::PageRequest, selection::Motion};
 use crate::{
     Command, Effect, Event, Snapshot, State,
-    editor::Unsent,
+    editor::{Because, Unsent},
     testing::{answer, event, fail_write, pane, workspace},
 };
 use serde_json::{Value, json};
@@ -236,20 +236,13 @@ fn a_page_read_before_the_last_edit_is_not_taken() {
 }
 
 #[test]
-fn a_refused_write_reads_the_page_again() {
+fn a_refused_write_sends_nothing_more_and_reads_nothing() {
     let mut state = open(&["one"], 1);
     state.editors.insert("e1", "x");
     state.editors.insert("e1", "y");
-    let failed = fail_write(&mut state, "main", Unsent::Refused);
-    assert!(writes(&failed).is_empty());
-    assert!(
-        sent(&failed)
-            .iter()
-            .any(|command| matches!(command, super::EditorCommand::Read(_)))
-    );
-    // What the engine has replaces what was typed.
-    state.apply(read("main", "e1", 5, 0, &["engine"], 1));
-    assert_eq!(page_text(&state), ["engine"]);
+    let failed = fail_write(&mut state, "main", Unsent::Refused(Because::Other));
+    assert!(sent(&failed).is_empty(), "{failed:?}");
+    assert_eq!(page_text(&state), ["xyone"]);
 }
 
 #[test]
