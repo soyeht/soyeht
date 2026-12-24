@@ -41,7 +41,13 @@ struct EditorNativeViewport: NSViewRepresentable {
   var onToggleSoftWrap: (() -> Void)? = nil
   var onDiscardRefusedEdits: (() -> Void)? = nil
 
-  func makeCoordinator() -> Coordinator { Coordinator(self) }
+  func makeCoordinator() -> Coordinator {
+    client.editorViews.view(for: view.file.paneId) { Coordinator(self) }
+  }
+
+  static func dismantleNSView(_ hostView: EditorViewportHostView, coordinator: Coordinator) {
+    coordinator.parent.client.editorViews.left(coordinator.parent.view.file.paneId)
+  }
 
   func makeNSView(context: Context) -> EditorViewportHostView {
     context.coordinator.makeHostView()
@@ -60,6 +66,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     /// of the page before the first draw, and the editor measurements run on TextKit 1.
     let textView = EditorTextView(usingTextLayoutManager: false)
     let caret = EditorCaretKeeper()
+    private var hostView: EditorViewportHostView?
     private weak var scrollView: NSScrollView?
     private var gutter: EditorLineGutter?
     private var renderedIdentity: String?
@@ -104,6 +111,12 @@ struct EditorNativeViewport: NSViewRepresentable {
     #endif
 
     func makeHostView() -> EditorViewportHostView {
+      if let hostView {
+        // The pane is drawn at another place: its new status bar and find bar know nothing yet.
+        editorFocusRequest = 0
+        selectionChanged()
+        return hostView
+      }
       let scroll = NSScrollView()
       scroll.drawsBackground = true
       scroll.backgroundColor = NSColor(MacTheme.face)
@@ -126,6 +139,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       self.gutter = gutter
       scrollView = scroll
       let host = EditorViewportHostView(scrollView: scroll, gutter: gutter)
+      hostView = host
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         self.renderedIdentity = nil

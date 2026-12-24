@@ -124,6 +124,17 @@ func undoAndRedoAreNeverDoneLaterWhenTheEngineDoesNotAnswer(frozen: Bool) async 
   #expect(pane.engine.lines == ["one!xy"])
 }
 
+@MainActor @Test func aKeyTypedBehindARedoWithNothingToRedoIsTyped() async throws {
+  let pane = try await HistoryPane()
+  pane.press(.redo)
+  pane.type("x")
+  #expect(await pane.rests())
+  pane.type("y")
+  #expect(await pane.rests())
+  #expect(pane.engine.lines == ["one!?xy"])
+  #expect(pane.nothingToDo == 1)
+}
+
 @MainActor @Test func aKeyTypedBehindAnUndoThatIsNotDoneIsKept() async throws {
   let pane = try await HistoryPane()
   let engine = pane.engine

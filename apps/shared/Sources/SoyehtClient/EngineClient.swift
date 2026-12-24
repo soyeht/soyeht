@@ -119,6 +119,7 @@ public final class EngineClient {
   @ObservationIgnored let terminalSinks = TerminalOutputSinks()
   #if os(macOS)
     @ObservationIgnored let terminalViewRegistry = MacTerminalViewRegistry()
+    @ObservationIgnored public let editorViews = PaneViewKeeper()
   #endif
   public internal(set) var terminalOutput: ((Data, Bool) -> Void)? {
     get { terminalSinks.selected }

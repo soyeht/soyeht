@@ -51,7 +51,9 @@ watches the disk, keeps history); the app renders and edits.
     and input-method composition reach the engine like typing (ADR 0071). Presses are done in
     their order, one at a time, and what is typed behind one waits and goes where it leaves the
     caret; a key held down does not add presses to one that is not done. Without an answer of the
-    engine neither is taken (item 14a).
+    engine neither is taken (item 14a). Redo with nothing to redo changes no text: it zooms the
+    pane or ends its zoom (ADR 0184), and the text keeps its caret, its scroll position and the
+    keyboard.
 9b. In-file find and replace (`Cmd+F`, `Cmd+Option+F`, `Cmd+G`,
     `Cmd+Shift+G`, Escape) over the whole file with case, whole-word and
     regex toggles, a match count, and Replace All as one undo step (ADR 0073).

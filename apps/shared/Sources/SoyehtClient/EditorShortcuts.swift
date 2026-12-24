@@ -58,6 +58,35 @@ public struct EditorShortcut: Equatable, Sendable {
     public var onToggleSoftWrap: (() -> Void)?
     /// Runs for `EditorShortcut.discardRefusedEdits`, only while the text cannot be edited.
     public var onDiscardRefusedEdits: (() -> Void)?
+    /// The view left its window with the keyboard, which nobody gave to something else.
+    private var keepsKeyboard = false
+    private var justLostKeyboard = false
+
+    open override func resignFirstResponder() -> Bool {
+      let resigned = super.resignFirstResponder()
+      if resigned {
+        // AppKit can take the keyboard before it says that the view leaves.
+        justLostKeyboard = true
+        Task { [weak self] in self?.justLostKeyboard = false }
+      }
+      return resigned
+    }
+
+    open override func viewWillMove(toWindow newWindow: NSWindow?) {
+      if let window, window !== newWindow {
+        keepsKeyboard = justLostKeyboard || window.firstResponder === self
+      }
+      super.viewWillMove(toWindow: newWindow)
+    }
+
+    /// A pane that is drawn at another place of the window gets back the keyboard it had there,
+    /// unless something else has it by now.
+    open override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      guard let window, keepsKeyboard else { return }
+      keepsKeyboard = false
+      if window.firstResponder === window { window.makeFirstResponder(self) }
+    }
 
     public final override func performKeyEquivalent(with event: NSEvent) -> Bool {
       if window?.firstResponder === self, EditorShortcut.softWrap.matches(event),

@@ -91,7 +91,7 @@
           agentReviewLines: [], agentCursors: [], vimEnabled: false,
           vimMode: .constant(.normal), vimCommandLine: .constant(nil),
           onDefinition: { _ in }, onReferences: { _ in })
-        let coordinator = editor.makeCoordinator()
+        let coordinator = EditorNativeViewport.Coordinator(editor)
         let host = coordinator.makeHostView()
         host.frame = NSRect(origin: .zero, size: viewportSize)
         let textView = coordinator.performanceTextView
