@@ -19,6 +19,7 @@ struct PhoneWritingLeaf: View {
   @State private var showingScenes = false
   @State private var presentingSlides = false
   @State private var selectedPresentationSlide: UInt32 = 0
+  @State private var footnoteHeight = WritingChromeMetrics.standard.headerHeight
 
   private var writing: WritingDocumentView? {
     guard let fileId = leaf.identity.fileId else { return nil }
@@ -284,8 +285,7 @@ struct PhoneWritingLeaf: View {
           Text(footnote)
             .font(.caption)
             .foregroundStyle(PhonePalette.secondary)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity, minHeight: footnoteHeight, maxHeight: footnoteHeight)
+            .writingFootnote(height: $footnoteHeight)
         }
       }
     }
@@ -295,8 +295,6 @@ struct PhoneWritingLeaf: View {
   private var footnote: String? {
     leaf.availability == .ready ? WritingDisplayText.footnote(file?.viewport, of: writing) : nil
   }
-
-  private var footnoteHeight: Double { WritingChromeMetrics.standard.headerHeight }
 
   /// The room for the document, above the line under it.
   private var documentSize: PaneLayoutSize? {
