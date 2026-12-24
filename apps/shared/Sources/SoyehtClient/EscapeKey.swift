@@ -28,7 +28,7 @@
       setAccessibilityElement(false)
     }
 
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("made in code only") }
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
     override var acceptsFirstResponder: Bool { false }
     override var canBecomeKeyView: Bool { false }
