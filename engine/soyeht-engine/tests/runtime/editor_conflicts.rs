@@ -1,18 +1,14 @@
 use super::*;
 
-/// The lines of one text of the file: its draft, its disk text or a version of its history.
-fn lines(client: &mut Client, file_id: &str, source: Value) -> Vec<String> {
-    let mut params = json!({"fileId":file_id,"fromLine":0,"lineCount":10});
+/// The first line of one text of the file: its draft, its disk text or a version of its history.
+fn first_line(client: &mut Client, file_id: &str, source: Value) -> String {
+    let mut params = json!({"fileId":file_id,"fromLine":0,"lineCount":1});
     params
         .as_object_mut()
         .unwrap()
         .extend(source.as_object().unwrap().clone());
-    client.call("file.read", params)["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|line| line["text"].as_str().unwrap().to_owned())
-        .collect()
+    let line = &client.call("file.read", params)["lines"][0];
+    line["text"].as_str().unwrap().to_owned()
 }
 
 /// Whose text and which first line each version of the file holds, newest first.
@@ -24,9 +20,9 @@ fn history(client: &mut Client, file_id: &str) -> Vec<(String, String)> {
         .iter()
         .map(|version| {
             let source = json!({"source":"history","versionId":version["versionId"]});
-            let text = lines(client, file_id, source);
+            let text = first_line(client, file_id, source);
             let author = version["author"]["name"].as_str().unwrap().to_owned();
-            (author, text[0].clone())
+            (author, text)
         })
         .collect()
 }
@@ -68,7 +64,7 @@ fn conflicted_note(rig: &Rig) -> (Client, String, PathBuf) {
     let path = repository.join("Writing/Texts/note.md");
     fs::write(&path, "base\n").unwrap();
     let mut client = rig.client();
-    let workspace = create_workspace(&mut client, "Conflict", &repository, "conflict-workspace");
+    let workspace = client.add_workspace(&repository, "conflict");
     let opened = client.call(
         "writing.document.open",
         json!({"workspaceId":workspace,"path":"Writing/Texts/note.md","kind":"text",
@@ -160,10 +156,10 @@ fn a_conflict_survives_an_engine_restart_and_ending_it_keeps_the_outside_text_in
     rig.start();
     let mut client = rig.client();
     wait_for_editor_file(&mut client, &file_id, |file| file["conflicted"] == true);
-    let draft = lines(&mut client, &file_id, json!({"source":"draft"}));
-    let disk = lines(&mut client, &file_id, json!({"source":"disk"}));
+    let draft = first_line(&mut client, &file_id, json!({"source":"draft"}));
+    let disk = first_line(&mut client, &file_id, json!({"source":"disk"}));
     assert_eq!(
-        (draft[0].as_str(), disk[0].as_str()),
+        (draft.as_str(), disk.as_str()),
         ("mine base", "lost-token-42")
     );
     assert_eq!(history(&mut client, &file_id), []);
