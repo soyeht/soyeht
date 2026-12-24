@@ -301,18 +301,13 @@ fn sequence(message: &TranscriptMessage) -> Result<u64> {
         .map_err(|_| Error::Invalid("a transcript message has a sequence that is not a decimal"))
 }
 
-/// Whether a tool call is over, whichever way: a failed call is a finished one.
-pub(super) fn finished(status: &ToolStatus) -> bool {
-    matches!(status, ToolStatus::Completed | ToolStatus::Failed)
-}
-
 /// How far a tool call has got.
 fn progress(status: &ToolStatus) -> u8 {
     match status {
         ToolStatus::Pending => 0,
         // A status this build does not know is shown as under way.
         ToolStatus::InProgress | ToolStatus::Unknown => 1,
-        ToolStatus::Completed | ToolStatus::Failed => 2,
+        ToolStatus::Completed | ToolStatus::Failed | ToolStatus::Cancelled => 2,
     }
 }
 
@@ -491,7 +486,7 @@ fn tool_entry(
         seq,
         (ASSISTANT, TranscriptKind::Tool),
         String::new(),
-        finished(&tool.status),
+        tool.status.is_finished(),
     );
     built.tool = Some(tool);
     built.subagent_id = subagent_id;

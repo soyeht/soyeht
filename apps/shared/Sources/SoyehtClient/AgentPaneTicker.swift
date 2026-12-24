@@ -146,7 +146,8 @@ public struct AgentACPTickerSource: AgentTickerSource {
   }
 
   /// A call of a kind with words is told with them ("✓ Edited calc.py", "Editing calc.py",
-  /// "✕ Editing calc.py failed", "Waiting: Editing calc.py"); any other with its status.
+  /// "✕ Editing calc.py failed", "Waiting: Editing calc.py", "Cancelled: Editing calc.py"); any
+  /// other with its status.
   static func describe(_ tool: ToolCall) -> String {
     let subject = subject(tool)
     if let words = words(tool.kind) {
@@ -155,6 +156,7 @@ public struct AgentACPTickerSource: AgentTickerSource {
       case .failed: return "\u{2715} \(words.now) \(subject) failed"
       case .pending: return "Waiting: \(words.now) \(subject)"
       case .in_progress: return "\(words.now) \(subject)"
+      case .cancelled: return "Cancelled: \(words.now) \(subject)"
       case .unknown: return subject
       }
     }
@@ -163,6 +165,7 @@ public struct AgentACPTickerSource: AgentTickerSource {
     case .in_progress: return "Running \(subject)"
     case .completed: return "Done: \(subject)"
     case .failed: return "Failed: \(subject)"
+    case .cancelled: return "Cancelled: \(subject)"
     case .unknown: return subject
     }
   }

@@ -5,8 +5,22 @@
 //! separator off) and so does the first location. A row that prints both draws the whole path of
 //! the machine two times for one edit.
 
-use soyeht_protocol::ToolCall;
+use soyeht_protocol::{ToolCall, ToolStatus};
 use std::path::Path;
+
+/// The word at the end of a tool call's row. A call that was running when its turn was cancelled
+/// reads cancelled, never done; a status this build does not know shows no word, so the row never
+/// claims that work is running or done.
+pub fn status_word(status: &ToolStatus) -> &'static str {
+    match status {
+        ToolStatus::Pending => "pending",
+        ToolStatus::InProgress => "\u{25cf} running",
+        ToolStatus::Completed => "\u{2713} done",
+        ToolStatus::Failed => "\u{2715} failed",
+        ToolStatus::Cancelled => "\u{25a0} cancelled",
+        ToolStatus::Unknown => "",
+    }
+}
 
 /// The text of a tool row: the title and the locations that add something to it.
 #[derive(Debug, PartialEq, Eq)]
@@ -139,7 +153,7 @@ fn strip_folder(text: &str, folder: &str) -> String {
 mod tests {
     use super::*;
     use crate::testing::{cases, text};
-    use soyeht_protocol::{ToolLocation, ToolStatus};
+    use soyeht_protocol::ToolLocation;
 
     fn tool(title: &str, locations: &[(&str, Option<u32>)]) -> ToolCall {
         ToolCall {
@@ -158,6 +172,22 @@ mod tests {
             raw_input: None,
             raw_output: None,
         }
+    }
+
+    /// The `statuses` of `contracts/vectors/tool-rows.json`, which the Mac client passes as well.
+    #[test]
+    fn every_status_ends_its_row_with_the_shared_word() {
+        let statuses = cases("tool-rows", "statuses");
+        assert_eq!(
+            statuses.len(),
+            5,
+            "a status of the wire has no word in the vector"
+        );
+        for case in statuses {
+            let status: ToolStatus = serde_json::from_value(case["status"].clone()).unwrap();
+            assert_eq!(status_word(&status), text(&case["word"]));
+        }
+        assert_eq!(status_word(&ToolStatus::Unknown), "");
     }
 
     /// Every case of `contracts/vectors/tool-rows.json`, which the Mac client passes as well.
