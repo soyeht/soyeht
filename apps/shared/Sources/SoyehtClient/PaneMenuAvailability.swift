@@ -88,7 +88,8 @@ public final class PaneMenuAvailability {
     /// The views under and over the content of each overlay that is up.
     @ObservationIgnored let overlayEdges = NSMapTable<NSString, NSView>.strongToWeakObjects()
   #endif
-  private var moves: [UUID: MoveMenuEntry] = [:]
+  /// What each view says of "Move to…", in the order they began: the last is the window's.
+  private var moves: [(owner: UUID, entry: MoveMenuEntry?)] = []
   // Read when a click falls, drawn by no view.
   @ObservationIgnored private var workingSince: [UUID: TimeInterval] = [:]
   @ObservationIgnored private var covers: [UUID: (name: String, frame: CGRect)] = [:]
@@ -201,15 +202,12 @@ public final class PaneMenuAvailability {
 
   /// "Move to…" acts where the pane commands do, while the engine in view answers, and only on a
   /// pane that can move (contract 26).
-  public var offersMove: Bool { isEnabled && engineAnswers && moves.values.contains(.enabled) }
+  public var offersMove: Bool { isEnabled && engineAnswers && moves.last?.entry == .enabled }
 
   /// Why "Move to…" is dimmed where the pane commands act; none when it is not, or nothing says why.
   public var moveReason: String? {
-    guard isEnabled, !offersMove else { return nil }
-    return moves.values.lazy.compactMap {
-      if case .disabled(let reason) = $0 { reason } else { nil }
-    }
-    .first
+    guard isEnabled, case .disabled(let reason) = moves.last?.entry else { return nil }
+    return reason
   }
 
   /// A click inside a pane selects it, so that a command acts on the pane the person is working
@@ -244,7 +242,17 @@ public final class PaneMenuAvailability {
   private func closeAll() { for overlay in WindowOverlay.allCases { close(overlay) } }
 
   /// The item "Move to…" for the selected pane (`MoveSheetEntry.menu`); none when no pane is.
-  public func reportMove(_ entry: MoveMenuEntry?, by owner: UUID) { moves[owner] = entry }
+  /// A view being replaced may still have something to say, and it is not the window's any more.
+  public func reportMove(_ entry: MoveMenuEntry?, by owner: UUID) {
+    if let index = moves.firstIndex(where: { $0.owner == owner }) {
+      moves[index].entry = entry
+    } else {
+      moves.append((owner, entry))
+    }
+  }
+
+  /// The view of `owner`, which reported the item "Move to…", is gone.
+  public func moveReportEnded(by owner: UUID) { moves.removeAll { $0.owner == owner } }
 
   /// Any sheet, alert or dialog attached to the window, whoever asked for it.
   public func reportSheet(attached: Bool, by owner: UUID) {

@@ -109,8 +109,15 @@ private func facts(_ change: (inout PaneWindowFacts) -> Void) -> PaneWindowFacts
   #expect(!shown.offersMove, "the engine that would move it is away")
   shown.report(facts { $0.engineAnswers = true }, by: view)
   // The window is rebuilt for another machine: the view that goes takes back only its own.
-  shown.reportMove(.enabled, by: UUID())
-  shown.reportMove(nil, by: view)
+  let next = UUID()
+  shown.reportMove(.disabled("Of the view that goes."), by: view)
+  shown.reportMove(nil, by: next)
+  #expect(shown.moveReason == nil, "the new view shows no pane yet")
+  shown.reportMove(.disabled("Of the new one."), by: next)
+  shown.reportMove(.enabled, by: view)
+  #expect(!shown.offersMove && shown.moveReason == "Of the new one.")
+  shown.reportMove(.enabled, by: next)
+  shown.moveReportEnded(by: view)
   #expect(shown.offersMove)
 }
 
