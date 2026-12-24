@@ -6,6 +6,8 @@
 //! machine in view and on no other.
 
 pub(crate) mod form;
+#[cfg(test)]
+mod listing;
 mod press;
 
 use super::Workbench;
@@ -579,6 +581,8 @@ pub(crate) mod testing {
     use soyeht_protocol::{EngineCapability, EventName};
     use std::path::PathBuf;
 
+    pub(crate) use super::listing::{empty_listing_snapshot, last_ticket, listing_window};
+
     /// This computer alone, with nothing to reach.
     pub(super) fn replayed() -> Set {
         let (engine, unreached) = Engine::start(PathBuf::from("no-engine.sock"));
@@ -597,7 +601,7 @@ pub(crate) mod testing {
         }
     }
 
-    fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
+    pub(super) fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
         serde_json::from_value(value).unwrap()
     }
 
@@ -690,43 +694,6 @@ pub(crate) mod testing {
         let (_, window) = cx.add_window_view(|_, _| Root(workbench));
         window.run_until_parked();
         window
-    }
-
-    /// The number of the last request the window made.
-    pub(crate) fn last_ticket(window: &Workbench) -> u64 {
-        window.next_ticket
-    }
-
-    /// An engine as `snapshot` that also lists its folders (`folder.list`) and has a second
-    /// workspace, `two`, at `/not-here/two`.
-    pub(crate) fn listing_snapshot() -> Snapshot {
-        let mut listing = snapshot("terminal");
-        listing.capabilities = vec![json!("folder-list")];
-        listing.workspaces.push(typed(json!({
-            "workspaceId": "two", "name": "two", "path": "/not-here/two", "layout": {}
-        })));
-        listing
-    }
-
-    /// An engine as `listing_snapshot` with no workspace yet.
-    pub(crate) fn empty_listing_snapshot() -> Snapshot {
-        Snapshot {
-            capabilities: listing_snapshot().capabilities,
-            ..Snapshot::default()
-        }
-    }
-
-    /// `window`, with a remote machine in view whose engine lists its folders.
-    pub(crate) fn listing_window(cx: &mut gpui::TestAppContext) -> gpui::Entity<Workbench> {
-        let workbench = window(cx, true);
-        workbench.update(cx, |this, cx| {
-            tell(
-                this,
-                vec![Event::Connected(listing_snapshot()), runs("linux")],
-                cx,
-            );
-        });
-        workbench
     }
 
     /// A window that has this computer and a machine reached by `ssh`, which runs Linux, with the
