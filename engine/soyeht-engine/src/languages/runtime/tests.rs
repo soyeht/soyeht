@@ -282,6 +282,40 @@ fn diagnostic_publication_is_bounded_after_wire_expansion() {
 }
 
 #[test]
+fn one_long_message_neither_stops_the_server_nor_hides_the_other_errors_of_its_file() {
+    let (mut core, _directory, key) = core_with_a_pending_write();
+    // The request keeps the server, and is answered after the publication.
+    with_a_request_for_symbols(&mut core, &key);
+    let uri = "file:///workspace/open.rs";
+    let document = crate::languages::state::OpenDocument {
+        file_id: "open".into(),
+        revision: 1,
+        generation: 1,
+    };
+    let server = language_mut(&mut core.languages, &key).unwrap();
+    server.documents.insert(uri.into(), document);
+    let limit = soyeht_protocol::limits::DIAGNOSTIC_MESSAGE_CHARS;
+    let place = json!({"line":0,"character":0});
+    let items: Vec<_> = ["short", &"x".repeat(limit + 1), "last"]
+        .map(|message| json!({"range":{"start":place,"end":place},"message":message}))
+        .into();
+    let published = json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
+        "params":{"uri":uri,"diagnostics":items}});
+    link_counting_spawns(&mut core, soyeht_lsp::encode(&published).unwrap(), false);
+
+    core.advance_language_servers();
+    core.advance_language_servers();
+
+    let server = language(&core.languages, &key).unwrap();
+    assert_eq!(server.state, soyeht_protocol::LspState::Ready);
+    let lengths: Vec<_> = server.diagnostics["open"]
+        .iter()
+        .map(|item| item.message.chars().count())
+        .collect();
+    assert_eq!(lengths, ["short".len(), limit, "last".len()]);
+}
+
+#[test]
 fn a_server_an_earlier_engine_started_is_closed_and_started_again_once() {
     // The checkpoint of an engine that did not know project trust says nothing about it.
     let (mut core, _directory, key, closed) = core_recording_closes();
