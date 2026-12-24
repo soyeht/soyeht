@@ -8,15 +8,19 @@ import SwiftUI
   private var rule: QuitRule?
   private var reopen: (@MainActor () -> Void)?
 
-  func wire(
-    clients: @escaping @MainActor () -> [EngineClient], reopen: @escaping @MainActor () -> Void
-  ) {
+  func wire(rule: QuitRule, reopen: @escaping @MainActor () -> Void) {
+    self.rule = rule
     self.reopen = reopen
-    guard rule == nil else { return }
-    rule = QuitRule(clients: clients, ask: Self.ask)
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    // What an input method is still composing is typed text too: committed, it is sent or asked
+    // about with the rest.
+    for window in sender.windows {
+      if let input = window.firstResponder as? any NSTextInputClient, input.hasMarkedText() {
+        input.unmarkText()
+      }
+    }
     let reply = rule?.quitRequested { sender.reply(toApplicationShouldTerminate: $0) }
     return reply == .later ? .terminateLater : .terminateNow
   }
@@ -31,7 +35,7 @@ import SwiftUI
   }
 
   /// The question over the app's window, whatever that window shows already.
-  private static func ask(_ question: QuestionPresentation) async -> QuestionPresentation.Answer {
+  static func ask(_ question: QuestionPresentation) async -> QuestionPresentation.Answer {
     NSApp.unhide(nil)
     NSApp.activate()
     let window =
@@ -63,18 +67,15 @@ import SwiftUI
   }
 }
 
-/// Gives the delegate what it needs from the views: the machines of the window, and the way to
-/// bring the window back.
+/// Gives the delegate the app's rule and the way, known to the views, to bring the window back.
 struct QuitWiring: ViewModifier {
   let delegate: QuitDelegate
-  let machines: MachineRegistry
+  let rule: QuitRule
   @Environment(\.openWindow) private var openWindow
 
   func body(content: Content) -> some View {
     content.onAppear {
-      delegate.wire(
-        clients: { [machines] in machines.clients },
-        reopen: { [openWindow] in openWindow(id: "main") })
+      delegate.wire(rule: rule, reopen: { [openWindow] in openWindow(id: "main") })
     }
   }
 }

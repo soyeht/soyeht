@@ -13,6 +13,8 @@ public enum EditorHeaderStatus: String, Sendable {
 public struct EditorEditRefusal: Equatable, Sendable {
   /// The pane says `EngineClient.editorPauseText`, which knows what a full pane waits for.
   let text: String
+  /// Why the engine refused, without what the person can do about it in the pane.
+  let reason: String
   /// False when the text the edits were typed on is gone: sent again, they are refused again.
   public let offersRetry: Bool
   /// False while the edits can still reach the file by themselves.
@@ -25,6 +27,7 @@ public struct EditorEditRefusal: Equatable, Sendable {
 
   private init(text: String, offersRetry: Bool, offersDiscard: Bool) {
     self.text = text
+    reason = text
     self.offersRetry = offersRetry
     self.offersDiscard = offersDiscard
   }
@@ -36,7 +39,7 @@ public struct EditorEditRefusal: Equatable, Sendable {
     let kind = ErrorKind(rawValue: name)
     offersRetry = kind != .stale_version && kind != .not_found
     offersDiscard = true
-    let reason = kind == .stale_version ? ClientPolicy.editorEditsStale : words
+    reason = kind == .stale_version ? ClientPolicy.editorEditsStale : words
     let advice = offersRetry ? ClientPolicy.editorEditsPausedRetry : ClientPolicy.editorEditsPaused
     text = "\(reason) \(advice)"
   }
@@ -255,9 +258,13 @@ extension EngineClient {
 
   /// The engine will not take the edits. In an editor pane they stay, and so does the text, until
   /// the person discards them. A writing pane has nowhere to say it: it tells the person and
-  /// reads the engine's text.
+  /// reads the engine's text. While a quit is decided it keeps them too: the quit's question says
+  /// why, and no alert that goes with the app would.
   private func refuse(_ fileId: String, _ refusal: EditorEditRefusal, _ error: any Error) {
+    editorWriteQueues[fileId]?.refusalReason = refusal.reason
     guard let file = editorFiles[fileId]?.file, !isWriting(file) else {
+      // The next keystroke or connection sends them again, and the pane then does as always.
+      if keepsRefusedEdits, editorFiles[fileId] != nil { return halt(fileId, .unanswered) }
       editorWriteQueues[fileId] = nil
       tell(error)
       scheduleEditorReload(fileId)
@@ -274,6 +281,7 @@ extension EngineClient {
       editorFiles[fileId]?.refusal?.offersRetry == true
     else { return }
     editorWriteQueues[fileId]?.halt = connected ? nil : .unanswered
+    editorWriteQueues[fileId]?.refusalReason = nil
     updateEditor(fileId) { $0.refusal = nil }
     if connected { startEditorWriteTask(fileId) }
   }

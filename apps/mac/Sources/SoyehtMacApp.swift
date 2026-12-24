@@ -17,7 +17,8 @@ struct SoyehtMacApp: App {
   @State private var editorInputPreferences = EditorInputPreferences()
   @State private var webLinkPreferences = WebLinkPreferences()
   @State private var engineService = EngineServiceSetup()
-  @State private var appRelocation = AppRelocation()
+  private static let quitRule = QuitRule(ask: QuitDelegate.ask)
+  @State private var appRelocation = AppRelocation(quitting: SoyehtMacApp.quitRule)
   @State private var updateChecker = UpdateChecker()
   @State private var diagnosticsCopy = DiagnosticsCopy()
   @State private var crashNotice = CrashNotice()
@@ -32,7 +33,9 @@ struct SoyehtMacApp: App {
     webHost = host
     _client = State(initialValue: client)
     // The machines of this window are created once, here, with the one place the app starts `ssh`.
-    _machines = State(initialValue: Self.makeMachines(local: client))
+    let machines = Self.makeMachines(local: client)
+    _machines = State(initialValue: machines)
+    Self.quitRule.clients = { machines.clients }
     MacTheme.registerFonts()
     DictationEngineStore.shared.install(DictationCatalogue.registry)
     AvatarVoiceKit.installCatalogues()
@@ -165,7 +168,7 @@ struct SoyehtMacApp: App {
       .modifier(
         AppQuestions(relocation: appRelocation, engineService: engineService, client: client)
       )
-      .modifier(QuitWiring(delegate: quitDelegate, machines: machines))
+      .modifier(QuitWiring(delegate: quitDelegate, rule: Self.quitRule))
       .questionsNeverHoldQuit()
   }
 

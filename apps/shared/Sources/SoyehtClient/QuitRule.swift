@@ -12,13 +12,15 @@ import SoyehtProtocol
     case later
   }
 
-  private let clients: @MainActor () -> [EngineClient]
+  /// The client of every engine the app reaches.
+  public var clients: @MainActor () -> [EngineClient]
   private let ask: @MainActor (QuestionPresentation) async -> QuestionPresentation.Answer
   private let bound: Duration
   private var deciding = false
+  private var successor: (@MainActor () async -> Bool)?
 
   public init(
-    clients: @escaping @MainActor () -> [EngineClient],
+    clients: @escaping @MainActor () -> [EngineClient] = { [] },
     bound: Duration = .milliseconds(ClientPolicy.machineProbeMs),
     ask: @escaping @MainActor (QuestionPresentation) async -> QuestionPresentation.Answer
   ) {
@@ -30,8 +32,13 @@ import SoyehtProtocol
   /// Whether quitting now would lose something typed.
   public var holdsEdits: Bool { clients().contains { !$0.filesWithUnsentEdits.isEmpty } }
 
+  /// `start` opens the copy that takes over from this one (ADR 0120). It runs once, when a quit
+  /// is certain and not before, so that two copies never use one data directory: until then this
+  /// one stays the only one. A quit stops when it answers false.
+  public func startAtQuit(_ start: @escaping @MainActor () async -> Bool) { successor = start }
+
   public func quitRequested(reply: @escaping @MainActor (Bool) -> Void) -> Reply {
-    guard holdsEdits else { return .now }
+    guard holdsEdits || successor != nil else { return .now }
     // A request that comes while one is decided is answered by that decision.
     if !deciding {
       deciding = true
@@ -45,10 +52,22 @@ import SoyehtProtocol
   }
 
   private func decide() async -> Bool {
-    await EngineClient.sendUnsentEdits(of: clients(), within: bound)
-    let names = clients().flatMap(\.unsentEditNames).sorted()
+    guard await mayLeaveEdits() else { return false }
+    guard let start = successor else { return true }
+    successor = nil
+    return await start()
+  }
+
+  /// Whether the app may go as far as typed text is concerned.
+  private func mayLeaveEdits() async -> Bool {
+    let holding = clients()
+    for client in holding { client.keepsRefusedEdits = true }
+    defer { for client in holding { client.keepsRefusedEdits = false } }
+    await EngineClient.sendUnsentEdits(of: holding, within: bound)
+    let names = holding.flatMap(\.unsentEditNames).sorted()
     guard !names.isEmpty else { return true }
-    return await ask(.quitLosingEdits(in: names)) == .confirm
+    let refusals = Set(holding.flatMap(\.unsentEditRefusals)).sorted()
+    return await ask(.quitLosingEdits(in: names, refusals: refusals)) == .confirm
   }
 }
 
@@ -60,11 +79,12 @@ extension QuestionPresentation {
       isDestructive: true)
   }
 
-  /// Asked at a quit that would lose what was typed. Keeping the app open is the primary answer.
-  static func quitLosingEdits(in names: [String]) -> Self {
-    Self(
-      title: ClientPolicy.quitUnsentQuestion,
-      message: "\(EngineClient.unsentEditsSentence(names)) \(ClientPolicy.quitUnsentLoss)",
+  /// Asked at a quit that would lose what was typed, with the engine's words when it refused it.
+  /// Keeping the app open is the primary answer.
+  static func quitLosingEdits(in names: [String], refusals: [String] = []) -> Self {
+    let said = [EngineClient.unsentEditsSentence(names)] + refusals + [ClientPolicy.quitUnsentLoss]
+    return Self(
+      title: ClientPolicy.quitUnsentQuestion, message: said.joined(separator: " "),
       confirmTitle: ClientPolicy.quitUnsentConfirm, dismissTitle: ClientPolicy.quitUnsentKeep,
       isDestructive: true)
   }
@@ -74,6 +94,10 @@ extension EngineClient {
   /// The files whose last changes only this app has, by name.
   var unsentEditNames: [String] {
     filesWithUnsentEdits.map { WorkspaceFolderPolicy.name(of: $0.path) }.sorted()
+  }
+
+  var unsentEditRefusals: [String] {
+    filesWithUnsentEdits.compactMap { editorWriteQueues[$0.fileId]?.refusalReason }
   }
 
   /// What a person about to let this client go is told when files hold changes that only this app

@@ -93,6 +93,58 @@ import Testing
   engine.client.editorWriteTasks["file-1"]?.cancel()
 }
 
+@MainActor @Test func anEditRefusedAtTheQuitIsNeitherSentNorDroppedAndSaysWhy() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  // A writing document, whose pane otherwise drops a refused edit and tells of it in an alert.
+  var writing = engine.pane
+  writing.mode = .writing
+  engine.client.panes = [writing]
+  // An answer that cannot be read leaves the edit here with no try of its own.
+  engine.unreadableAnswer = ClientFailure.invalidFrame
+  engine.type("!", line: 0, column: 3)
+  await engine.client.settleEditorWrites("file-1")
+  (engine.unreadableAnswer, engine.client.problem) = (nil, nil)
+  engine.refusal = .remote(ErrorKind.disk_full.rawValue, "The disk is full.")
+  let quit = Quit([engine.client])
+
+  #expect(quit.request() == .later)
+  try await waitUntil { quit.replies == [false] }
+
+  #expect(
+    quit.asked == [.quitLosingEdits(in: ["a.txt"], refusals: ["The disk is full."])])
+  #expect(quit.asked.first?.message.contains("The disk is full.") == true)
+  #expect(engine.client.hasUnacknowledgedEdits("file-1"))
+  #expect(engine.client.problem == nil)
+}
+
+@MainActor @Test func theCopyThatTakesOverStartsOnlyWhenTheQuitIsCertain() async throws {
+  let engine = try await heldEdits()
+  let quit = Quit([engine.client])
+  var order: [String] = []
+  quit.rule.startAtQuit {
+    order.append("start after \(quit.asked.count) questions")
+    return true
+  }
+
+  #expect(quit.request() == .later)
+  try await waitUntil { quit.replies == [false] }
+  // The app stays open, the only copy running.
+  #expect(order.isEmpty)
+
+  quit.answer = .confirm
+  #expect(quit.request() == .later)
+  try await waitUntil { quit.replies == [false, true] }
+  #expect(order == ["start after 2 questions"])
+
+  // Started once: with nothing held the next request is answered at once.
+  let next = Quit([])
+  next.rule.startAtQuit { false }
+  #expect(next.request() == .later)
+  try await waitUntil { next.replies == [false] }
+  #expect(next.request() == .now)
+}
+
 @MainActor @Test func theQuitQuestionKeepsTheAppByDefaultAndNamesAFewFiles() {
   let question = QuestionPresentation.quitLosingEdits(in: ["a", "b", "c", "d", "e"])
 

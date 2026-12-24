@@ -42,6 +42,8 @@ struct EditorWriteQueue {
   /// The disk revision the person had on screen at the last keystroke.
   private(set) var seenDiskRevision: String
   var halt: Halt?
+  /// The engine's reason, while its last answer to these edits was a refusal.
+  var refusalReason: String?
   /// The person was asked, and closes the pane without these edits.
   var closeConfirmed = false
   /// A failure of these edits that nothing else shows was told: the next keystroke does not tell
@@ -98,6 +100,7 @@ struct EditorWriteQueue {
     batches[acknowledged].revision = revision
     unsentBytes -= Batch.bytes(batches[acknowledged].edits)
     failureTold = false
+    refusalReason = nil
     backoff.reset()
     acknowledged += 1
     base = revision

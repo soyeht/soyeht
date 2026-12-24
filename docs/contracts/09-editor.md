@@ -164,12 +164,16 @@ watches the disk, keeps history); the app renders and edits.
 14b. The Mac app does not quit with text of 14a that no engine has without asking: from the
     menu or `Cmd+Q`, the Dock, a logout or a restart of the Mac, or by closing its window. It
     sends the text first, for at most `x-clientPolicy.timeouts.machineProbeMs`, and quits when
-    all of it arrived, or when there was none. Otherwise one question, over whatever sheet is
-    up, names the files (`x-clientPolicy.caps.quitFilesNamed` of them, then how many more).
+    all of it arrived, or when there was none. An edit the engine refuses in that time has not
+    arrived, and is not dropped, in a writing document either. Text an input method is still
+    composing is committed first. Otherwise one question, over whatever sheet is up, gives the
+    engine's words for what it refused and names the files (`x-clientPolicy.caps.quitFilesNamed` of them, then how many more).
     Keeping the app open is the primary answer, given by Return and Escape; only the button that
     says so quits and loses the text. A logout or restart waits for that answer. Removing a
     saved machine, and going on with a changed engine of one, say in their questions which files
-    of that machine lose their changes; a removal sends them first, in the same time.
+    of that machine lose their changes; a removal sends them first, in the same time. A copy
+    that takes over from this one (the move to Applications, ADR 0120) starts only once this one
+    is quitting.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently.
