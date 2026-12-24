@@ -260,3 +260,37 @@ fn a_prompt_cancelled_while_the_agent_starts_leaves_the_pane_starting() {
     );
     office.end();
 }
+
+/// What an earlier turn left open is answered as the end of a turn answers it: a write that began
+/// cannot be taken back, and keeps its own answer.
+#[test]
+fn a_cancel_before_the_turn_answers_what_is_open_but_not_a_write_that_began() {
+    let mut office = Office::new(&["first"]);
+    let write = |sequence: u64| {
+        let params = json!({"sessionId":"native","path":"/note","content":"text"});
+        let (id, method) = (json!(sequence), "fs/write_text_file".to_owned());
+        crate::agents::effects::receive(PANE, 1, sequence, id, method, params, 0)
+    };
+    let (mut began, waits) = (write(1), write(2));
+    began.public["started"] = json!(true);
+    let asked = [began.request_id.clone(), waits.request_id.clone()];
+    let saved = office.core.pane(PANE).unwrap().stored.clone();
+    let state = office.core.agent_state(PANE).unwrap();
+    let changes = Changes {
+        received: vec![began, waits],
+        ..Changes::default()
+    };
+    office
+        .core
+        .commit_agent(saved, state, changes, None, json!({}))
+        .unwrap();
+
+    assert_eq!(office.cancel()["cancelling"], true);
+
+    let answered = asked.map(|id| {
+        let request = office.core.store.agent_request(&id).unwrap().unwrap();
+        request.result.is_some()
+    });
+    assert_eq!(answered, [false, true]);
+    office.end();
+}

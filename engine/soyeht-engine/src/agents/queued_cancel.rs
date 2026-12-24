@@ -64,7 +64,7 @@ pub(super) fn pane_cancel(
         state.queue_paused = true;
         changes.events.push(carried::queue_held(&pane));
     }
-    questions::decide_open_as_system(store, &pane, state, changes, timestamp)?;
+    questions::decide_open_of_ended_turn(store, &pane, state, changes, timestamp)?;
     changes.messages.push(transcript::new_message(
         state,
         generation,
