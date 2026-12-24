@@ -1069,7 +1069,9 @@ and can finish it from the engines' states alone.
   which ends the move there.
 - **The sheet of a paused move can always be closed**, whichever computer does not answer or has left
   the window, with its close button or with Escape. Escape does what the button does on every page of
-  the sheet: a running move goes on behind its chip. No other key reaches a pane under the sheet.
+  the sheet: on the Windows and Linux app a running move goes on behind its chip, and on the Mac, where
+  that button is dimmed while a move runs, it does nothing then. No other key reaches a pane under the
+  sheet. On the Mac Return closes a paused sheet too: it is the key of its Close button.
   Closing a paused one cancels nothing on either end: the source's engine keeps the move (section
   8.2), and what the target holds waits for the person's answer or ends with the target's own cleanup
   (section 8.3). The banner or the record of section 10.5 shows the move after that and offers to end
@@ -1078,8 +1080,6 @@ and can finish it from the engines' states alone.
     (section 10.5);
   - the other computer is not a machine of the window, because it was removed or its engine was replaced:
     `movePausedComputerGone`.
-
-  Return and Escape close it: the answer they give never changes the move.
 - **Which computers the Mac gives a move.** `MachineRegistry.moveRoute` (`apps/shared`) is the one
   source of "Move to…", of the banner of section 10.5 and its Finish, of "Bring it back" and of the
   name of the computer in view. The machine in view, whose pane it is, is the source, and every
