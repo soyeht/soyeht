@@ -150,6 +150,17 @@ fn source_row(core: &Core, move_id: &str, pane: &str, peer: MovePeer) -> Result<
     })
 }
 
+/// [`source_row`] for the tests of the other steps of a move.
+#[cfg(test)]
+pub(super) fn row_of_a_test(
+    core: &Core,
+    move_id: &str,
+    pane: &str,
+    peer: MovePeer,
+) -> Result<MoveRow> {
+    source_row(core, move_id, pane, peer)
+}
+
 fn reply(move_id: &str, state: MoveState) -> Result<Outcome> {
     Ok(Outcome::Reply(model::to_value(&MovePrepareResult {
         move_id: move_id.to_owned(),
@@ -206,15 +217,7 @@ fn stop_the_turn(
 /// packing, which also starts again after a restart (contract 26, section 8.2).
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
     // The pane carries its move, so a tick with no move preparing asks the store nothing.
-    let preparing = core.panes.values().any(|running| {
-        running
-            .stored
-            .pane
-            .r#move
-            .as_ref()
-            .is_some_and(|held| held.state == MoveState::Preparing)
-    });
-    if !preparing {
+    if !super::any_pane_is(core, MoveState::Preparing) {
         return Ok(());
     }
     let rows = moves::open(&core.store).map_err(errors::storage)?;
