@@ -35,7 +35,7 @@ import Foundation
     let request = SFSpeechAudioBufferRecognitionRequest()
     request.shouldReportPartialResults = true
     if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
-    try capture.start(Self.feed(request))
+    capture.start(Self.feed(request))
     let events = session.begin(onEvent)
     capture.onEnded = { [weak self] error in
       // The reason is the last word: the system's own cancellation that follows is not heard.
@@ -73,6 +73,8 @@ import Foundation
       }
     }
   }
+
+  public func opened() async -> Bool { await capture.opened() }
 
   public func finish() {
     capture.stop()

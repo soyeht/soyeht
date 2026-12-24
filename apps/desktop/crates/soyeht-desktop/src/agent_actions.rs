@@ -269,11 +269,9 @@ impl Workbench {
         value: &str,
         cx: &mut Context<Self>,
     ) {
-        self.send(Command::SetConfig {
-            pane_id: pane_id.to_owned(),
-            config_id: config_id.to_owned(),
-            value: value.to_owned(),
-        });
+        if let Some(change) = self.state.config_change(pane_id, config_id, value) {
+            self.send(change);
+        }
         self.menus.close();
         cx.notify();
     }
