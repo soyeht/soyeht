@@ -167,7 +167,17 @@ struct PhoneNewPaneSheet: View {
 
   private var terminalSection: some View {
     Section {
-      Text("Opens a shell on the computer in this folder.").foregroundStyle(PhonePalette.secondary)
+      Picker(TerminalHarnessModel.controlLabel, selection: $form.terminalHarness) {
+        ForEach(
+          TerminalHarnessModel.choices(client.harnesses, chosen: form.terminalHarness)
+        ) { Text($0.title).tag($0.id) }
+      }
+      .accessibilityIdentifier("new-pane-terminal-harness")
+    } footer: {
+      // While the chosen harness blocks, the section below already says why.
+      if blocker != .terminalHarnessUnavailable {
+        Text(form.terminalNote(harnesses: client.harnesses))
+      }
     }
     .listRowBackground(PhonePalette.face)
   }
