@@ -23,47 +23,10 @@ public enum AgentComposerMetrics {
   public static let contextSpacing: CGFloat = DesignTokens.Composer.contextSpacing
   public static let contextHorizontalPadding: CGFloat = DesignTokens.Composer
     .contextHorizontalPadding
-  /// The narrowest the chips may be scrolled in: the harness chip, whole.
-  public static let chipsMinimumWidth = Double(DesignTokens.Composer.chipsMinimumWidth)
+  /// The narrowest the model and harness chips are cut to.
+  public static let chipMinimumWidth = Double(DesignTokens.Composer.chipMinimumWidth)
   /// The context gauge's percentage ("100%") beside its ring.
   public static let contextPercentageWidth = Double(DesignTokens.Composer.contextPercentageWidth)
-}
-
-/// What the control row keeps when its width runs out. The chips (harness, model, effort,
-/// permission) scroll sideways, but never below `chipsMinimumWidth`; "+" and send always stay.
-/// The rest gives way in a fixed order: the gauge's percentage, then the gauge, then the mic.
-public struct AgentComposerRowPlan: Equatable, Sendable {
-  public var showsContext: Bool
-  public var showsContextPercentage: Bool
-  public var showsDictation: Bool
-
-  public static func plan(rowWidth: Double, hasContext: Bool) -> AgentComposerRowPlan {
-    let spacing = Double(AgentComposerMetrics.controlSpacing)
-    let button = Double(AgentComposerMetrics.controlHeight)
-    let ring =
-      Double(AgentComposerMetrics.ringDiameter + 2 * AgentComposerMetrics.contextHorizontalPadding)
-    let percentage =
-      Double(AgentComposerMetrics.contextSpacing) + AgentComposerMetrics.contextPercentageWidth
-    let base =
-      button + Double(AgentComposerMetrics.sendWidth) + AgentComposerMetrics.chipsMinimumWidth
-      + 2 * spacing
-    let steps: [(context: Double?, percentage: Bool, dictation: Bool)] = [
-      (ring + percentage, true, true), (ring, false, true), (nil, false, true),
-      (nil, false, false),
-    ]
-    for step in steps where hasContext || step.context == nil {
-      let width =
-        base + (step.dictation ? button + spacing : 0)
-        + (step.context.map { $0 + spacing } ?? 0)
-      if rowWidth >= width {
-        return AgentComposerRowPlan(
-          showsContext: step.context != nil, showsContextPercentage: step.percentage,
-          showsDictation: step.dictation)
-      }
-    }
-    return AgentComposerRowPlan(
-      showsContext: false, showsContextPercentage: false, showsDictation: false)
-  }
 }
 
 /// A borderless chip of the control row: optional leading mark, the label and a chevron.
@@ -101,6 +64,8 @@ public struct AgentHarnessChipLabel: View {
   let control: HarnessSwitchControl
   let harnessId: String
   let style: AgentConversationStyle
+  @Environment(\.composerHarnessWidth) private var width
+  @Environment(\.composerHarnessNaturalWidth) private var naturalWidth
 
   public init(control: HarnessSwitchControl, harnessId: String, style: AgentConversationStyle) {
     self.control = control
@@ -109,6 +74,21 @@ public struct AgentHarnessChipLabel: View {
   }
 
   public var body: some View {
+    chip
+      .frame(width: width.map { CGFloat($0) })
+      .background(alignment: .leading) {
+        if let naturalWidth {
+          chip.fixedSize().hidden().accessibilityHidden(true)
+            .onGeometryChange(for: Double.self) {
+              Double($0.size.width)
+            } action: {
+              naturalWidth.wrappedValue = $0
+            }
+        }
+      }
+  }
+
+  private var chip: some View {
     AgentComposerChip(title: control.title, emphasized: true, style: style) {
       if control.busy {
         ProgressView().controlSize(.mini)
@@ -122,6 +102,29 @@ public struct AgentHarnessChipLabel: View {
   }
 }
 
+extension EnvironmentValues {
+  /// The width the control row cuts the harness chip to, which its host draws inside its own
+  /// button or menu; nil draws it whole.
+  @Entry var composerHarnessWidth: Double?
+  /// Where the harness chip the host draws writes its natural width, as the host builds it. A
+  /// host that draws none writes nothing.
+  @Entry var composerHarnessNaturalWidth: Binding<Double>?
+}
+
+/// The shield of the permission chip, and the mark of a mode that approves everything wherever its
+/// chip is not drawn.
+struct AgentComposerShield: View {
+  let fullAccess: Bool
+  let style: AgentConversationStyle
+
+  var body: some View {
+    Image(systemName: fullAccess ? "exclamationmark.shield" : "shield")
+      .font(.system(size: AgentComposerMetrics.shieldSize - 2, weight: .medium))
+      .foregroundStyle(fullAccess ? style.warning : style.secondary)
+      .frame(width: AgentComposerMetrics.shieldSize, height: AgentComposerMetrics.shieldSize)
+  }
+}
+
 /// A model or effort menu, listing the harness's own choices.
 struct AgentConfigMenuChip: View {
   let menu: AgentConfigMenu
@@ -131,6 +134,8 @@ struct AgentConfigMenuChip: View {
   /// The model chip leaves out the provider a harness puts before a model's name; the effort
   /// chip shows its label whole.
   var dropsProvider = false
+  /// The width the row cuts the chip to, its name truncating; nil draws it whole.
+  var width: Double?
   let select: (String) -> Void
 
   var body: some View {
@@ -141,6 +146,14 @@ struct AgentConfigMenuChip: View {
   }
 
   private var label: some View {
+    Self.label(menu, dropsProvider: dropsProvider, style: style)
+      .frame(width: width.map { CGFloat($0) })
+  }
+
+  /// The chip as drawn, which the row also measures.
+  static func label(
+    _ menu: AgentConfigMenu, dropsProvider: Bool, style: AgentConversationStyle
+  ) -> some View {
     AgentComposerChip(
       title: dropsProvider ? menu.chipLabel : menu.label, emphasized: false, style: style
     ) {
@@ -155,13 +168,23 @@ struct AgentConfigMenuChip: View {
       FloatingMenuPopover {
         label
       } choices: { dismiss in
-        menu.choices.map { choice in
-          FloatingMenuChoice(
-            choice.name, detail: choice.detail, selected: choice.id == menu.current
-          ) {
-            if choice.id != menu.current { select(choice.id) }
-            dismiss()
-          }
+        Self.choices(menu, select: select, dismiss: dismiss)
+      }
+    }
+
+    /// The rows of the menu, headed by `heading` where "more" lists the rows of several
+    /// selectors.
+    static func choices(
+      _ menu: AgentConfigMenu, heading: String? = nil, select: @escaping (String) -> Void,
+      dismiss: @escaping () -> Void
+    ) -> [FloatingMenuChoice] {
+      menu.choices.enumerated().map { index, choice in
+        FloatingMenuChoice(
+          choice.name, detail: choice.detail, selected: choice.id == menu.current,
+          enabled: menu.pending == nil, heading: index == 0 ? heading : nil
+        ) {
+          if choice.id != menu.current { select(choice.id) }
+          dismiss()
         }
       }
     }
@@ -299,16 +322,29 @@ struct AgentComposerIconButton: View {
 
   var body: some View {
     Button(action: action) {
-      Image(systemName: systemImage)
-        .font(.system(size: AgentComposerMetrics.iconSize - 2, weight: .medium))
-        .foregroundStyle(active ? style.face : style.secondary)
-        .frame(
-          width: AgentComposerMetrics.controlHeight, height: AgentComposerMetrics.controlHeight
-        )
-        .background(active ? style.accent : .clear, in: Circle())
-        .contentShape(Circle())
+      AgentComposerIcon(
+        systemImage: systemImage, tint: active ? style.face : style.secondary,
+        fill: active ? style.accent : .clear)
     }
     .buttonStyle(.plain)
+  }
+}
+
+/// The glyph of a round control of the row, on its circle.
+struct AgentComposerIcon: View {
+  let systemImage: String
+  let tint: Color
+  var fill = Color.clear
+
+  var body: some View {
+    Image(systemName: systemImage)
+      .font(.system(size: AgentComposerMetrics.iconSize - 2, weight: .medium))
+      .foregroundStyle(tint)
+      .frame(
+        width: AgentComposerMetrics.controlHeight, height: AgentComposerMetrics.controlHeight
+      )
+      .background(fill, in: Circle())
+      .contentShape(Circle())
   }
 }
 
@@ -345,8 +381,10 @@ struct AgentDictationButton: View {
       systemImage: dictation.isBusy ? "mic.fill" : "mic", style: style,
       active: dictation.isRecording, action: dictation.toggle
     )
-    .disabled(dictation.state == .authorizing)
-    .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate")
+    .disabled(dictation.state == .authorizing && !dictation.isOpeningMicrophone)
+    .accessibilityLabel(
+      dictation.isRecording || dictation.isOpeningMicrophone ? "Stop dictation" : "Dictate"
+    )
     .accessibilityValue(dictation.isRecording ? "Recording" : "")
     .accessibilityHint(dictation.note ?? "")
     .accessibilityIdentifier("agent-dictation")
