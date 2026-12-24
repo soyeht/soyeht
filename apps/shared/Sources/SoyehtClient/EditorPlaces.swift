@@ -29,7 +29,7 @@ public struct EditorPlace: Sendable {
     }
   }
 
-  fileprivate(set) var selections: [TextRange] = []
+  fileprivate(set) var selections: [SoyehtProtocol.TextRange] = []
   public fileprivate(set) var top: Top?
   /// The last jump that landed.
   fileprivate var landed: String?
