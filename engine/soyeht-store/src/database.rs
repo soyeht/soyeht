@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 mod migrations;
 
-pub const SCHEMA_VERSION: u32 = 42;
+pub const SCHEMA_VERSION: u32 = 43;
 /// What the operation key of a message of `pane.view.say` starts with. The engine's orphan sweep
 /// leaves its intent for [`Store::prune`]: a message is never typed a second time while its key is
 /// remembered.
@@ -109,6 +109,7 @@ pub enum Error {
     InvalidAdapterAcknowledgement,
     InvalidProjectTrust,
     InvalidMove,
+    InvalidTerminalMessage,
     InvalidAvatar,
     AvatarInUse,
     StaleAvatarBinding,
@@ -218,6 +219,7 @@ impl fmt::Display for Error {
             Self::InvalidAdapterAcknowledgement => f.write_str("invalid adapter acknowledgement"),
             Self::InvalidProjectTrust => f.write_str("invalid project trust"),
             Self::InvalidMove => f.write_str("invalid move"),
+            Self::InvalidTerminalMessage => f.write_str("invalid terminal message"),
             Self::InvalidAvatar => f.write_str("invalid avatar"),
             Self::AvatarInUse => f.write_str("an open workspace has this avatar"),
             Self::StaleAvatarBinding => f.write_str("the avatar binding changed since it was read"),
@@ -747,6 +749,7 @@ impl Store {
             "DELETE FROM pair_windows WHERE expires_unix<=?1",
             [Utc::now().timestamp()],
         )?;
+        crate::terminal_messages::prune(&tx, Utc::now().timestamp_millis())?;
         tx.commit()?;
         Ok(())
     }

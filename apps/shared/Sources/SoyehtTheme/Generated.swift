@@ -309,6 +309,7 @@ public enum DesignTokens {
     public static let switchPopoverWidth: CGFloat = 380
     public static let harnessPickerWidth: CGFloat = 420
     public static let harnessListHeight: CGFloat = 260
+    public static let switchConfigurationHeight: CGFloat = 132
     public static let searchFieldHeight: CGFloat = 32
     public static let modelFieldHeight: CGFloat = 30
     public static let newTaskSheetTopInset: CGFloat = 47

@@ -381,8 +381,10 @@ struct AgentDictationButton: View {
       systemImage: dictation.isBusy ? "mic.fill" : "mic", style: style,
       active: dictation.isRecording, action: dictation.toggle
     )
-    .disabled(dictation.state == .authorizing)
-    .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate")
+    .disabled(dictation.state == .authorizing && !dictation.isOpeningMicrophone)
+    .accessibilityLabel(
+      dictation.isRecording || dictation.isOpeningMicrophone ? "Stop dictation" : "Dictate"
+    )
     .accessibilityValue(dictation.isRecording ? "Recording" : "")
     .accessibilityHint(dictation.note ?? "")
     .accessibilityIdentifier("agent-dictation")

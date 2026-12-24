@@ -1,6 +1,6 @@
 //! An agent pane as the view shows it: the messages, and the question the agent is waiting on.
 
-use soyeht_client::State;
+use soyeht_client::{State, switch::StatusKind};
 use soyeht_protocol::{
     PermissionOptionKind, ToolStatus, TranscriptKind, TranscriptMessage, TranscriptRole,
 };
@@ -142,6 +142,17 @@ fn item(message: &TranscriptMessage, revision: u64) -> ConversationItem {
     }
 }
 
+/// A switch of agent that failed is the pane's notice, with the engine's reason.
+fn failed_switch(state: &State, pane_id: &str) -> Option<String> {
+    let status = state
+        .switch_status(pane_id)
+        .filter(|status| status.kind == StatusKind::Failed)?;
+    Some(match status.detail {
+        Some(reason) => format!("{} {reason}", status.title),
+        None => status.title,
+    })
+}
+
 pub(crate) fn conversation(state: &State, pane_id: &str) -> Option<Conversation> {
     let view = state.agent(pane_id)?;
     Some(Conversation {
@@ -164,7 +175,10 @@ pub(crate) fn conversation(state: &State, pane_id: &str) -> Option<Conversation>
                 })
                 .collect(),
         }),
-        notice: view.notice.clone(),
+        notice: view
+            .notice
+            .clone()
+            .or_else(|| failed_switch(state, pane_id)),
         working: view.turn.elapsed(std::time::Instant::now()).is_some(),
     })
 }
