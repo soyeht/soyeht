@@ -177,11 +177,7 @@ pub async fn run(config: Config) -> crate::errors::Result<Stop> {
             Ok(())
         })
         .await?;
-        // Each has a deadline of its own, and they wait for different things.
-        tokio::join!(
-            crate::last_follow_ups::send(&core),
-            crate::terminal_writes::finish_before_exit(&core),
-        );
+        crate::last_follow_ups::finish(&core).await;
         fs::remove_file(socket)?;
         Ok::<(), Error>(())
     }

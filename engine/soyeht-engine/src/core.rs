@@ -727,35 +727,6 @@ impl Core {
         self.background.report(subsystem, &result);
     }
 
-    /// Moves new terminal and agent output from the supervisor into each
-    /// pane's screen. This is the terminal path.
-    pub(crate) fn drain_panes(&mut self) -> Result<()> {
-        self.sweep_watch();
-        let ids: Vec<_> = self
-            .panes
-            .iter()
-            .filter(|(_, p)| !p.stored.closed && p.stored.instance_id.is_some())
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in ids {
-            // Its output waits in the supervisor until the capture it belongs to is restored.
-            if self.capture_restore_pending(&id) {
-                continue;
-            }
-            // A tick woken by a read polls the agents and the panes a notice marked.
-            if self.polling_woken() && !self.agents.has(&id) && !self.pane_marked(&id) {
-                continue;
-            }
-            if self.agents.has(&id) {
-                let polled = self.poll_agent(&id);
-                self.settle_agent_poll(&id, polled)?;
-                continue;
-            }
-            self.drain_terminal(&id)?;
-        }
-        Ok(())
-    }
-
     /// The pane `id` runs, for a caller that needs it to exist: an internal error when it does
     /// not, so a request for a pane that went away stops and never the engine.
     pub(crate) fn pane(&self, id: &str) -> Result<&RunningPane> {

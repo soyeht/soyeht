@@ -132,6 +132,35 @@ fn exit_code_of(supervisor: &Supervisor, instance_id: &str) -> Result<Option<i64
 }
 
 impl Core {
+    /// Moves new terminal and agent output from the supervisor into each
+    /// pane's screen. This is the terminal path.
+    pub(crate) fn drain_panes(&mut self) -> Result<()> {
+        self.sweep_watch();
+        let ids: Vec<_> = self
+            .panes
+            .iter()
+            .filter(|(_, p)| !p.stored.closed && p.stored.instance_id.is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            // Its output waits in the supervisor until the capture it belongs to is restored.
+            if self.capture_restore_pending(&id) {
+                continue;
+            }
+            // A tick woken by a read polls the agents and the panes a notice marked.
+            if self.polling_woken() && !self.agents.has(&id) && !self.pane_marked(&id) {
+                continue;
+            }
+            if self.agents.has(&id) {
+                let polled = self.poll_agent(&id);
+                self.settle_agent_poll(&id, polled)?;
+                continue;
+            }
+            self.drain_terminal(&id)?;
+        }
+        Ok(())
+    }
+
     /// Starts reading what the supervisor holds for the shell pane `id`, unless the last read
     /// of the pane has not been applied yet. The read is applied by
     /// [`Core::finish_terminal_drain`].
