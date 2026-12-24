@@ -15,7 +15,7 @@ use soyeht_voice::{
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 /// A recognizer that is there and hears nothing. It lives as long as its loop's ports do.
 struct Deaf {
@@ -60,6 +60,7 @@ impl SpeechSynthesizing for Tone {
 #[derive(Default)]
 struct Holds {
     open_microphone: Option<Held>,
+    play_microphone: Option<Held>,
     open_speaker: Option<Held>,
 }
 
@@ -74,6 +75,8 @@ struct Devices {
     /// How many loops have ports that are alive.
     loops: Arc<AtomicUsize>,
     synthesized: Arc<AtomicUsize>,
+    /// The starts of the loudspeaker that were answered with an error.
+    refused: Arc<AtomicUsize>,
 }
 
 impl Devices {
@@ -86,6 +89,7 @@ impl Devices {
             sinks: Arc::default(),
             loops: Arc::default(),
             synthesized: Arc::default(),
+            refused: Arc::default(),
         };
         (devices, clock)
     }
@@ -96,6 +100,7 @@ impl Devices {
 
     fn microphone(&self, sink: MicSink, cutoff: Cutoff) -> Result<OpenStream, AudioError> {
         let held = self.holds.lock().unwrap().open_microphone.take();
+        let held_play = self.holds.lock().unwrap().play_microphone.take();
         self.sinks.lock().unwrap().push(sink);
         let (made, played) = (self.calls.clone(), self.calls.clone());
         self.line.open(
@@ -110,6 +115,9 @@ impl Devices {
             },
             move |_| {
                 played.note("play mic");
+                if let Some(held) = held_play {
+                    held.wait();
+                }
                 Ok(())
             },
         )
@@ -118,7 +126,7 @@ impl Devices {
     fn speaker(&self, player: Arc<crate::playback::Player>) -> Result<OpenStream, AudioError> {
         let open = self.holds.lock().unwrap().open_speaker.take();
         let calls = self.calls.clone();
-        self.line.open(
+        let opened = self.line.open(
             AudioError::NoOutput,
             || true,
             move || {
@@ -130,18 +138,25 @@ impl Devices {
                 Ok(FakeStream::new("speaker", &calls))
             },
             |_| Ok(()),
-        )
+        );
+        opened.inspect_err(|_| {
+            self.refused.fetch_add(1, Ordering::Relaxed);
+        })
+    }
+
+    /// The microphone of the app over these devices.
+    fn cpal_microphone(&self) -> CpalMicrophone {
+        let own = self.clone();
+        CpalMicrophone::on(Box::new(move |sink, cutoff| own.microphone(sink, cutoff)))
     }
 
     fn session(&self, wake: &Wake) -> LoopSession {
         let devices = self.clone();
         let ports = move || {
-            let (microphone, speaker) = (devices.clone(), devices.clone());
+            let speaker = devices.clone();
             devices.loops.fetch_add(1, Ordering::Relaxed);
             Ok(VoicePorts {
-                microphone: Box::new(CpalMicrophone::on(Box::new(move |sink, cutoff| {
-                    microphone.microphone(sink, cutoff)
-                }))),
+                microphone: Box::new(devices.cpal_microphone()),
                 speaker: Box::new(CpalSpeaker::on(Box::new(move |player| {
                     speaker.speaker(player)
                 }))),
@@ -196,6 +211,44 @@ fn waiting(devices: &Devices, start: fn(&mut LoopSession) -> Result<(), String>)
     start(&mut session).unwrap();
     eventually(|| session.phase() == VoiceTurnPhase::Waiting);
     session
+}
+
+/// A sink, and how many frames have reached its listener.
+fn counting_sink() -> (MicSink, Arc<AtomicUsize>) {
+    let heard = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&heard);
+    let sink = MicSink::new(
+        move |_| {
+            count.fetch_add(1, Ordering::Relaxed);
+        },
+        |_| {},
+    );
+    (sink, heard)
+}
+
+#[test]
+fn a_microphone_refused_while_the_system_starts_it_delivers_nothing_more() {
+    let (system, held) = hold();
+    let (devices, clock) = Devices::new(Holds {
+        play_microphone: Some(held),
+        ..Holds::default()
+    });
+    let (sink, heard) = counting_sink();
+    let mut microphone = devices.cpal_microphone();
+    let (answer, answered) = mpsc::channel();
+    let theirs = sink.clone();
+    std::thread::spawn(move || answer.send(microphone.start(theirs)));
+    system.entered();
+    // The stream records from inside the call that starts it.
+    sink.samples(vec![0.0]);
+    assert_eq!(heard.load(Ordering::Relaxed), 1);
+    clock.next().expire();
+    let started = answered.recv_timeout(patience()).expect("an answer");
+    assert_eq!(started, Err(AudioError::NoInput));
+    sink.samples(vec![0.0]);
+    assert_eq!(heard.load(Ordering::Relaxed), 1);
+    system.release();
+    eventually(|| devices.calls.count("close mic") == 1);
 }
 
 #[test]
@@ -253,7 +306,8 @@ fn a_held_loudspeaker_is_told_and_the_turn_goes_on_without_a_word_of_speaking() 
     assert_eq!(session.phase(), VoiceTurnPhase::Waiting);
     assert!(session.heard().is_none());
     start.expire();
-    eventually(|| devices.synthesized.load(Ordering::Relaxed) == 2);
+    // Both sentences were asked of the loudspeaker: the first past its deadline, the second refused.
+    eventually(|| devices.refused.load(Ordering::Relaxed) == 2);
     eventually(|| session.failure() == Some(AudioError::NoOutput.to_string()));
     assert_eq!(session.phase(), VoiceTurnPhase::Waiting);
     // The second sentence was refused at once: one call of the system for both.
@@ -306,17 +360,8 @@ fn stop_closes_the_microphone_while_another_pane_waits_on_a_held_one() {
 fn after_the_cut_no_frame_reaches_the_listener_whatever_the_line_holds() {
     for held_device in [AudioError::NoOutput, AudioError::NoInput] {
         let (devices, clock) = Devices::new(Holds::default());
-        let heard = Arc::new(AtomicUsize::new(0));
-        let count = Arc::clone(&heard);
-        let sink = MicSink::new(
-            move |_| {
-                count.fetch_add(1, Ordering::Relaxed);
-            },
-            |_| {},
-        );
-        let own = devices.clone();
-        let mut microphone =
-            CpalMicrophone::on(Box::new(move |sink, cutoff| own.microphone(sink, cutoff)));
+        let (sink, heard) = counting_sink();
+        let mut microphone = devices.cpal_microphone();
         microphone.start(sink.clone()).unwrap();
         clock.next();
         let delivering = devices.sinks.lock().unwrap()[0].clone();

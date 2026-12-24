@@ -60,6 +60,14 @@ impl Device {
             Self::Speaker => "speaker",
         }
     }
+
+    /// The streak of the calls that panic, apart from the one of the starts that fail.
+    fn calls(self) -> &'static str {
+        match self {
+            Self::Microphone => "microphone calls",
+            Self::Speaker => "speaker calls",
+        }
+    }
 }
 
 #[derive(Default)]
@@ -80,6 +88,7 @@ struct Devices {
     states: Mutex<[State; 2]>,
     /// Told of every stream that has closed.
     closed: Condvar,
+    failures: KeyedStreaks,
 }
 
 impl Devices {
@@ -152,25 +161,27 @@ pub(crate) struct AudioLine {
     jobs: [Sender<Job>; 2],
     devices: Arc<Devices>,
     wait: Wait,
-    failures: KeyedStreaks,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Runs one call of the system: a panic of it ends that call alone.
-fn call(job: impl FnOnce()) {
+/// Runs one call of the system: a panic of it ends that call alone, and is logged once until a
+/// start of its device works.
+fn call(devices: &Devices, device: Device, job: impl FnOnce()) {
     if let Err(panic) = soyeht_platform::crash::caught(job) {
         drop(panic);
-        soyeht_platform::log::event("voice.audio_call_panicked", &[]);
+        if devices.failures.fail(device.calls(), "panic") {
+            soyeht_platform::log::event("voice.audio_call_panicked", &[("device", device.name())]);
+        }
     }
 }
 
 fn serve(jobs: &Receiver<Job>, devices: &Devices, device: Device) {
     for job in jobs {
         devices.of()[device as usize].busy = true;
-        call(job);
+        call(devices, device, job);
         // Logged with the state unlocked: a thread that lets a stream go takes that lock.
         let released = {
             let mut states = devices.of();
@@ -224,11 +235,13 @@ fn keep<S: Send + 'static>(
     let kept = thread(format!("soyeht-{}-stream", device.name()), move || {
         // Nothing is sent: the queue ends when the stream is let go.
         while released.recv().is_ok() {}
-        call(move || drop(stream));
-        let mut states = theirs.of();
-        states[device as usize].closing -= 1;
-        states[device as usize].streams -= 1;
-        drop(states);
+        call(&theirs, device, move || drop(stream));
+        {
+            let mut states = theirs.of();
+            let state = &mut states[device as usize];
+            state.closing = state.closing.saturating_sub(1);
+            state.streams = state.streams.saturating_sub(1);
+        }
         theirs.closed.notify_all();
     });
     // With no thread the stream was dropped here, on the opening one.
@@ -254,7 +267,6 @@ impl AudioLine {
             ],
             devices,
             wait,
-            failures: KeyedStreaks::new(),
         })
     }
 
@@ -290,11 +302,15 @@ impl AudioLine {
         };
         match self.ask(missing, start) {
             Ok(stream) => {
-                self.failures.succeed(device.name());
+                // A start that was taken back opened nothing: it ends no streak.
+                if stream.0.is_some() {
+                    self.devices.failures.succeed(device.name());
+                    self.devices.failures.succeed(device.calls());
+                }
                 Ok(stream)
             }
             Err((error, kind)) => {
-                if self.failures.fail(device.name(), kind) {
+                if self.devices.failures.fail(device.name(), kind) {
                     soyeht_platform::log::event(
                         "voice.audio_start_failed",
                         &[("device", device.name()), ("kind", kind)],

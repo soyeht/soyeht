@@ -20,7 +20,9 @@ with one audio thread and a deadline (contract 20, section 4).
   Threads alive are the two openers and one for each stream that is open or closing, never one for each attempt.
   Not the single thread of the Apple clients: there a held open would keep every close behind it, and here a
   microphone must close at once whatever the system holds, the loudspeaker or another pane's microphone.
-- **Who owns a stream, and who may close it.** Its owner thread holds it and is the only one that drops it.
+- **Who owns a stream, and who may close it.** Its owner thread holds it and drops it. Two paths drop a stream
+  on the opening thread instead, before it has an owner: a `play` that fails, and an owner thread that cannot be
+  started. A close the system holds there holds that opening thread, which the deadline of that start covers.
   Whoever has its handle may let it go, by dropping the handle or by cutting the microphone; neither waits.
   A device's next stream is made after its closing ones are closed. No thread of the audio is joined: at quit,
   the process ends with whatever the system still holds, and the system takes the device back.

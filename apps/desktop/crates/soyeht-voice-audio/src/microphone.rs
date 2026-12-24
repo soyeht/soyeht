@@ -42,7 +42,8 @@ impl Microphone for CpalMicrophone {
     fn start(&mut self, sink: MicSink) -> Result<(), AudioError> {
         self.stop();
         let cutoff = sink.cutoff().clone();
-        let stream = (self.open)(sink, cutoff.clone())?;
+        // A start the system holds as it plays may already record: what it hears goes nowhere.
+        let stream = (self.open)(sink, cutoff.clone()).inspect_err(|_| cutoff.cut())?;
         cutoff.on_cut(stream.closer());
         self.running = Some(stream);
         Ok(())

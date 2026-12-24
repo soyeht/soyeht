@@ -284,26 +284,33 @@ fn an_answer_that_comes_as_the_deadline_passes_is_taken() {
 
 #[test]
 fn a_stream_is_closed_before_the_next_one_of_its_device_is_made() {
-    let (line, _clock) = line();
+    let (line, clock) = line();
     let calls = Calls::default();
     let made = calls.clone();
+    let (closing, held) = hold();
     let first = line
         .open(
             AudioError::NoInput,
             || true,
             move || {
                 made.note("make a");
-                let slow = made.clone();
-                Ok(FakeStream::new("a", &made).on_close(move || {
-                    std::thread::sleep(Duration::from_millis(50));
-                    slow.note("closed a");
-                }))
+                let closed = made.clone();
+                Ok(FakeStream::new("a", &made)
+                    .holding_its_close(Some(held))
+                    .on_close(move || closed.note("closed a")))
             },
             |_| Ok(()),
         )
         .unwrap();
+    clock.next();
     drop(first);
-    let second = open_fake(&line, AudioError::NoInput, "b", &calls, None).unwrap();
+    closing.entered();
+    let second = open_elsewhere(&line, AudioError::NoInput, "b", &calls, None);
+    // It waits its turn behind the close: the test lets no deadline pass.
+    let _waiting = clock.next();
+    assert_eq!(calls.count("make b"), 0);
+    closing.release();
+    let second = second.recv_timeout(patience()).expect("an answer");
     assert_eq!(
         calls.all(),
         ["make a", "close a", "closed a", "make b", "play b"]
