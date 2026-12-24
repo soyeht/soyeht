@@ -27,7 +27,8 @@ project files could reach code that runs outside every permission it was given.
   give. It is not `-32002`, the code of `unauthorized`, which an adapter reads as "session not found".
   `filesystem::write_with_key` refuses the same paths too, for any caller, and the effect gives that
   refusal the same code. The log gets one line, `engine.agent_write_refused` with `reason=git_folder`, so an agent
-  that probes for the folder is visible. Reads are unchanged.
+  that probes for a control folder inside the pane's folder is visible (one elsewhere is refused as any path
+  outside, with no line). Reads are unchanged.
 - **A write is also refused by its real path.** An agent may name a file by any spelling whose real path is
   inside the pane's folder: a project is often opened through a link (a synced folder on a Mac, for one),
   and the agent may know it by that name. So the path is resolved first, off the Core lock (ADR 0097), and what
