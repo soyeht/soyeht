@@ -1,5 +1,6 @@
 //! The row "Move to..." of a pane's menu (contract 26, section 10.2): whether it works, and when it
-//! does not, the sentence that says why. It is a value the views only draw.
+//! does not, the sentence that says why. It is a value the views only draw. The rule is the `menu`
+//! section of `contracts/vectors/move.json`, which the Mac passes too.
 
 use super::words::fill;
 use soyeht_protocol::client_policy::{
