@@ -1,5 +1,5 @@
 {
-  "description": "The rules of moving a live agent session that every implementation passes (contract 26): the repository key of an origin (section 2), the names that look like secrets and stay behind (section 5.4, `x-moveSecretNames`), the words of each refusal (section 7), the banner of a move that did not finish on each side (section 10.5, `unfinished`) and what the target warned of (section 9.6, `warnings`). `here` is the name of the computer that shows the words, or null when the client does not know it: `moveThisComputer`, with a capital when it opens the sentence. The row \"Move to…\" and the computer its sheet chooses (section 10.2) are `menu` and `preselected`. The steps of the carrier and its failures (sections 8.3 and 10.1) are `carrier`, which the Rust carrier passes (slice M7) and the Swift carrier will. The move whose other computer is not in the window is `alone`.",
+  "description": "The rules of moving a live agent session that every implementation passes (contract 26): the repository key of an origin (section 2), the names that look like secrets and stay behind (section 5.4, `x-moveSecretNames`), the words of each refusal (section 7), the banner of a move that did not finish on each side (section 10.5, `unfinished`) and what the target warned of (section 9.6, `warnings`), and the sentences that name the source (`sourceNamed`). `here` is the name of the computer that shows the words, or null when the client does not know it: `moveThisComputer`, with a capital when it opens the sentence. The row \"Move to…\" and the computer its sheet chooses (section 10.2) are `menu` and `preselected`. The steps of the carrier and its failures (sections 8.3 and 10.1) are `carrier`, which the Rust carrier passes (slice M7) and the Swift carrier will. The move whose other computer is not in the window is `alone`.",
   "repoKeys": [
     {
       "name": "https with a .git suffix",
@@ -249,9 +249,10 @@
       "reason": "base_missing",
       "key": "moveRefusalBaseMissing",
       "fills": {
-        "machine": "Linux box"
+        "machine": "Linux box",
+        "source": "Mac Studio"
       },
-      "text": "Linux box can't get the commits this branch is built on. Push the branch from this computer, then move."
+      "text": "Linux box can't get the commits this branch is built on. Push the branch from Mac Studio, then move."
     },
     {
       "reason": "harness_not_installed",
@@ -430,8 +431,10 @@
     {
       "reason": "push_failed",
       "key": "moveRefusalPushFailed",
-      "fills": {},
-      "text": "The branch could not be pushed. Check that this computer can reach the origin with its own access, and that origin has not moved the branch elsewhere, then try again."
+      "fills": {
+        "source": "Mac Studio"
+      },
+      "text": "The branch could not be pushed. Check that Mac Studio can reach the origin with its own access, and that origin has not moved the branch elsewhere, then try again."
     }
   ],
   "unfinished": [
@@ -482,8 +485,88 @@
       "kind": "worktree_untrusted",
       "here": null,
       "text": "This folder isn't trusted on this computer yet, so its language features stay off until you trust it there."
+    },
+    {
+      "kind": "mode_not_carried",
+      "here": "Mac Studio",
+      "subject": "Ask first",
+      "text": "Permissions are back to Ask first on Mac Studio. Change them here if you want more."
     }
   ],
+  "sourceNamed": {
+    "description": "What the sheet says with the name this window gives the source (section 9.5), `source`, or null when the client does not know it: `moveThisComputer`. The other computer is `machine`. `silent` is the notice of a running move whose `end` does not answer (section 8.3), after the last `phase` the carrier told, or null when it told none: that the session has not moved is said only after a phase before the start, because with no phase told the client may be reading a move that already left. `waiting` is the notice while the source finishes a commit, and `pauses` the line of each pause that names the source.",
+    "machine": "Linux box",
+    "silent": [
+      {
+        "end": "source",
+        "phase": "packing",
+        "source": "Mac Studio",
+        "text": "Mac Studio isn't answering. The session hasn't moved."
+      },
+      {
+        "end": "source",
+        "phase": "unpacking",
+        "source": null,
+        "text": "This computer isn't answering. The session hasn't moved."
+      },
+      {
+        "end": "source",
+        "phase": "starting",
+        "source": "Mac Studio",
+        "text": "Mac Studio is not answering. Soyeht keeps trying."
+      },
+      {
+        "end": "source",
+        "phase": null,
+        "source": "Mac Studio",
+        "text": "Mac Studio is not answering. Soyeht keeps trying."
+      },
+      {
+        "end": "target",
+        "phase": "packing",
+        "source": "Mac Studio",
+        "text": "Linux box is not answering. Soyeht keeps trying."
+      },
+      {
+        "end": "target",
+        "phase": "starting",
+        "source": "Mac Studio",
+        "text": "Linux box is not answering. Soyeht keeps trying."
+      }
+    ],
+    "waiting": [
+      {
+        "source": "Mac Studio",
+        "text": "Waiting for Mac Studio to finish the move."
+      },
+      {
+        "source": null,
+        "text": "Waiting for this computer to finish the move."
+      }
+    ],
+    "pauses": [
+      {
+        "at": "nowhere",
+        "source": "Mac Studio",
+        "text": "The session left Mac Studio, but Linux box did not start it."
+      },
+      {
+        "at": "cancelling_here",
+        "source": "Mac Studio",
+        "text": "Mac Studio did not answer the cancel, so the move is not undone yet."
+      },
+      {
+        "at": "cancelling_here",
+        "source": null,
+        "text": "This computer did not answer the cancel, so the move is not undone yet."
+      },
+      {
+        "at": "committing",
+        "source": "Mac Studio",
+        "text": "Mac Studio is still finishing the move to Linux box. Cancel the move again in a moment."
+      }
+    ]
+  },
   "menu": {
     "description": "The row \"Move to…\" of a pane's menu (section 10.2): whether it can be chosen, and the sentence that says why not. `source` is the machine in view, whose pane it is, and `others` the other machines of the window in the order of its list. `offers` is whether the engine listed `session-move` when it last answered, null for one that has not answered since the window opened. `movedTo` is the computer of a pane that is a record, and `moving` a move of the pane that is open. The first thing in the way is the one said. A null `reason` is a dimmed row that says nothing: the window already shows that its machine is not connected.",
     "cases": [

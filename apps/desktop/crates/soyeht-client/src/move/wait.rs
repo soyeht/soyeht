@@ -17,7 +17,7 @@ use std::time::Duration;
 /// How long to wait for an event before reading the engine's status.
 const UPDATE_WAIT: Duration = Duration::from_secs(1);
 /// How long to wait before asking an engine again that did not answer.
-const RETRY_PAUSE: Duration = Duration::from_secs(1);
+pub(super) const RETRY_PAUSE: Duration = Duration::from_millis(client_policy::MOVE_RETRY_PAUSE_MS);
 
 /// Why a step stopped.
 #[derive(Debug)]

@@ -64,7 +64,10 @@ fn peer(id: &str) -> Value {
 
 fn held() -> Held {
     let names = [("e1".to_owned(), "Computer e1".to_owned())];
-    Held::shown(Sheet::new("p", "Claude Code", &names), "Agent")
+    Held::shown(
+        Sheet::new("p", "Mac Studio", "Claude Code", &names),
+        "Agent",
+    )
 }
 
 fn checked() -> Checked {
@@ -572,7 +575,7 @@ fn a_sheet_over_an_engine_that_was_replaced_is_over_with_unless_its_move_has_beg
 fn a_computer_that_is_no_end_of_the_move_changes_its_engine_and_the_move_keeps_its_choices() {
     let began = || {
         let mut held = Held::shown(
-            Sheet::new("p", "Claude Code", &computers().names()),
+            Sheet::new("p", "Mac Studio", "Claude Code", &computers().names()),
             "Agent",
         );
         ready(&mut held);

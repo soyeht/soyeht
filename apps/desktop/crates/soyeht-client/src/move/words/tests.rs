@@ -35,6 +35,7 @@ fn every_refusal_of_the_vector_reads_as_its_sentence() {
                 &finding(case["reason"].as_str().unwrap(), fills),
                 Names {
                     machine: named("machine"),
+                    source: named("source"),
                     harness: named("harness"),
                 },
             )
@@ -49,10 +50,13 @@ fn every_warning_of_the_vector_reads_as_its_sentence() {
     let cases = vector["warnings"].as_array().expect("warnings");
     assert!(cases.len() >= 5);
     for case in cases {
-        let warned = serde_json::from_value(serde_json::json!({"kind": case["kind"]})).unwrap();
+        let warned = serde_json::from_value(serde_json::json!({
+            "kind": case["kind"], "subject": case["subject"],
+        }))
+        .unwrap();
         let names = Names {
             machine: case["here"].as_str().unwrap_or(MOVE_THIS_COMPUTER),
-            harness: "",
+            ..Names::default()
         };
         assert_eq!(warning(&warned, names), case["text"], "{case}");
     }

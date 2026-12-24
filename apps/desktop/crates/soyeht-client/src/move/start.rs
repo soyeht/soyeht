@@ -97,7 +97,7 @@ impl Call<'_, '_> {
                     if self.is_forcing(&run.move_id) {
                         return Started::Forced;
                     }
-                    self.time.pause(std::time::Duration::from_secs(1));
+                    self.time.pause(super::wait::RETRY_PAUSE);
                 }
                 // ignored: whichever way the target refused or failed the start, nothing runs
                 // until the person chooses, and what they are shown does not depend on which.

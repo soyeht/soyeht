@@ -23,7 +23,7 @@ enum MovePersist: Sendable {
 /// How long to wait for an event before reading the engine's status.
 private let updateWait = Duration.seconds(1)
 /// How long to wait before asking an engine again that did not answer.
-let moveRetryPause = Duration.seconds(1)
+let moveRetryPause = Duration.milliseconds(ClientPolicy.moveRetryPauseMs)
 
 /// One call of the carrier: the carrier, and the person's hand on this call.
 struct MoveCall: Sendable {

@@ -484,7 +484,7 @@ fn ended_page(
                         found,
                         Names {
                             machine,
-                            harness: "",
+                            ..Names::default()
                         },
                     )
                 }))

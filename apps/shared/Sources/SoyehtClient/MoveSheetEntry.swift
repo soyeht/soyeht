@@ -47,7 +47,8 @@ public enum MoveSheetEntry {
     else { return nil }
     let harness = pane.agent.flatMap { client.harness(id: $0.harness)?.name } ?? ""
     return MoveSheetModel(
-      paneId: paneId, harness: harness, source: route.source, computers: route.targets,
+      paneId: paneId, here: route.here, harness: harness, source: route.source,
+      computers: route.targets,
       findsAgain: finder(in: client, paneId: paneId))
   }
 
@@ -140,7 +141,8 @@ public enum MoveSheetEntry {
     else { return nil }
     let harness = pane.agent.flatMap { client.harness(id: $0.harness)?.name } ?? ""
     let model = MoveSheetModel(
-      paneId: paneId, harness: harness, source: route.source, computers: route.targets,
+      paneId: paneId, here: route.here, harness: harness, source: route.source,
+      computers: route.targets,
       open: (index, moveId), findsAgain: finder(in: client, paneId: paneId))
     model.decide(action)
     return model

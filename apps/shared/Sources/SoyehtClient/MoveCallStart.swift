@@ -114,7 +114,7 @@ extension MoveCall {
         }
         if control.isCancelled { return .person }
         if carrier.isForcing(run.moveId) { return .forced }
-        await time.pause(.seconds(1))
+        await time.pause(moveRetryPause)
       }
     }
     return await waitStarted(run, lost: lost)

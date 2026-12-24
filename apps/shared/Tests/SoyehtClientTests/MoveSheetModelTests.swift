@@ -14,7 +14,7 @@ private func model(
   findsAgain: @escaping @MainActor (String) -> Bool = { _ in false }
 ) -> MoveSheetModel {
   MoveSheetModel(
-    paneId: "pane-1", harness: "Claude Code",
+    paneId: "pane-1", here: "laptop", harness: "Claude Code",
     source: MoveParty(
       machine: rig.source, peer: MovePeer(engineId: "engine-laptop", name: "laptop")),
     computers: [

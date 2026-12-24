@@ -92,6 +92,8 @@ public enum MoveSheetUpdate: Sendable {
 /// forwards the person's choices, so every rule here runs in a test without a window.
 public struct MoveSheet: Sendable {
   public let paneId: String
+  /// What the words of the move call the source, whose pane this is.
+  let source: String
   /// The agent's harness as the person knows it, for the refusals that name it.
   public let harness: String
   public private(set) var candidates: [MoveCandidate]
@@ -108,9 +110,14 @@ public struct MoveSheet: Sendable {
   public private(set) var moveId: String?
   public private(set) var stage = MoveStage.choosing
 
-  /// A sheet over the computers `(engine id, name)` the person could move `paneId` to.
-  public init(paneId: String, harness: String, computers: [(engineId: String, name: String)]) {
+  /// A sheet over the computers `(engine id, name)` the person could move `paneId` to, from the one
+  /// called `source`.
+  public init(
+    paneId: String, source: String, harness: String,
+    computers: [(engineId: String, name: String)]
+  ) {
     self.paneId = paneId
+    self.source = source
     self.harness = harness
     candidates = computers.map { MoveCandidate(engineId: $0.engineId, name: $0.name) }
   }
@@ -118,10 +125,10 @@ public struct MoveSheet: Sendable {
   /// The sheet over a move that is open (the banner of section 10.5 finishes it): it is already on
   /// the computer that holds the other end, and shows the progress of the call that follows.
   public init(
-    paneId: String, harness: String, computers: [(engineId: String, name: String)],
-    chosen: Int, moveId: String
+    paneId: String, source: String, harness: String,
+    computers: [(engineId: String, name: String)], chosen: Int, moveId: String
   ) {
-    self.init(paneId: paneId, harness: harness, computers: computers)
+    self.init(paneId: paneId, source: source, harness: harness, computers: computers)
     self.chosen = candidates.indices.contains(chosen) ? chosen : nil
     self.moveId = moveId
     begin()
@@ -296,7 +303,8 @@ public struct MoveSheet: Sendable {
   public mutating func begin() { stage = .moving(phase: nil, sent: nil, notice: nil) }
 
   private func names(_ index: Int) -> MoveWords.Names {
-    MoveWords.Names(machine: candidates[safe: index]?.name ?? "", harness: harness)
+    MoveWords.Names(
+      machine: candidates[safe: index]?.name ?? "", source: source, harness: harness)
   }
 
   private func lines(_ index: Int, _ findings: [MoveFinding]) -> [String] {
@@ -334,7 +342,8 @@ public struct MoveSheet: Sendable {
       // a failure, and asking again soon is the way on.
       case .stopped(.failed(let kind), _) where kind == ErrorKind.pane_busy.rawValue:
         lines = [ClientPolicy.movePushBusy]
-      default: lines = [ClientPolicy.moveRefusalPushFailed]
+      default:
+        lines = [MoveWords.fill(ClientPolicy.moveRefusalPushFailed, [("source", source)])]
       }
       stage = .ended(.stopped(lines: lines, tryAgain: true))
     }
@@ -403,16 +412,16 @@ public struct MoveSheet: Sendable {
 
   /// The words that say which computer does not answer, while one does not.
   public var silent: String? {
-    guard case .moving(_, _, .silent?) = stage else { return nil }
-    return MoveWords.fill(ClientPolicy.moveUnreachable, [("machine", chosenName)])
+    guard case .moving(let phase, _, .silent(let end)?) = stage, let chosen else { return nil }
+    return MoveWords.silent(end, after: phase, names(chosen))
   }
 
-  /// The words that say what the carrier waits for while an engine finishes: this computer, which
-  /// is the source, or the computer the session goes to.
+  /// The words that say what the carrier waits for while an engine finishes: the source, or the
+  /// computer the session goes to.
   public var waiting: String? {
     guard case .moving(_, _, .waiting(let end)?) = stage else { return nil }
     return end == .source
-      ? ClientPolicy.moveWaitingSource
+      ? MoveWords.fill(ClientPolicy.moveWaitingSource, [("source", source)])
       : MoveWords.fill(ClientPolicy.moveWaitingTarget, [("machine", chosenName)])
   }
 
@@ -471,7 +480,8 @@ public struct MoveSheet: Sendable {
     case .committing: (text, actions) = (ClientPolicy.movePausedCommitting, [.cancelMove])
     }
     return .paused(
-      moveId: moveId, lines: [MoveWords.fill(text, [("machine", names.machine)])],
+      moveId: moveId,
+      lines: [MoveWords.fill(text, [("machine", names.machine), ("source", names.source)])],
       actions: actions)
   }
 }
