@@ -37,6 +37,19 @@ class PaneInteriorGateTests(unittest.TestCase):
         )
         self.assertEqual([line for line, _ in violations(source)], [1, 2, 3, 4, 5, 6])
 
+    def test_accepts_a_palette_role_converted_for_appkit(self) -> None:
+        source = "\n".join(
+            [
+                "let a = NSColor(MacTheme.ink)",
+                "textView.backgroundColor = NSColor( MacTheme.face )",
+                "let b = NSColor(MacTheme.well).withAlphaComponent(0.5)",
+                "let c = NSColor(red: 1, green: 1, blue: 1, alpha: 1)",
+                "let d = NSColor(chosen)",
+                "let e = UIColor.label",
+            ]
+        )
+        self.assertEqual([line for line, _ in violations(source)], [4, 5, 6])
+
     def test_rejects_the_window_chrome_font(self) -> None:
         source = "\n".join(
             [

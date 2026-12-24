@@ -16,19 +16,13 @@ import SoyehtProtocol
     DesignTokens.Layout.workspaceOverflowPopoverWidth)
   static let workspaceOverflowPopoverMaximumHeight = Double(
     DesignTokens.Layout.workspaceOverflowPopoverMaximumHeight)
-  static let workspaceTabFadeWidth = Double(MacTheme.Space.x18)
+  static let workspaceTabFadeWidth = TopBarLayoutMetrics.stripFadeWidth
   static let railWidth = Double(DesignTokens.Layout.railWidth)
   static let railButtonSize = Double(DesignTokens.Layout.railButtonSize)
 
   /// Pane cards fill their footprints; their shadows share the gap (`PaneLayoutSpacing`).
   static let paneHalo = PaneLayoutSpacing.paneHalo
-  static let workspaceTabShadowClearance: Double = {
-    let elevation = MacTheme.Elevation.pill
-    return Double(
-      max(
-        elevation.lightOffset + elevation.lightBlur,
-        elevation.darkOffset + elevation.darkBlur))
-  }()
+  static let workspaceTabShadowClearance = TopBarLayoutMetrics.tabShadowReach
   static let workspaceTabViewportHeight =
     workspaceTabHeight + 2 * workspaceTabShadowClearance
 
@@ -90,10 +84,28 @@ import SoyehtProtocol
     topInset: Double(MacTheme.Space.x8), topBarHeight: topBarHeight,
     paneVerticalInset: PaneLayoutSpacing.outerMargin, railWidth: railWidth,
     railMinimumHeight: AppRailScrollMetrics.minimumHeight(
-      ringCount: UsageProvider.allCases.count))
+      ringCount: UsageProvider.allCases.count),
+    topBarMinimumWidth: ceil(
+      topBar.minimumBarWidth(leadingSpace: Double(DesignTokens.Layout.topBarLeadingInset))))
+
+  /// What the top bar gives up, and in what order, in a narrow window (`TopBarLayoutPolicy`).
+  static let topBar = TopBarLayoutPolicy(
+    metrics: .designed(
+      titleDigitWidth: textWidth(
+        "0", named: MacTheme.chromeFamily, size: MacTheme.TypeScale.caption),
+      badgeDigitWidth: textWidth(
+        "0", named: MacTheme.chromeFamily, size: MacTheme.TypeScale.micro)))
+
+  /// The width of `text` in the bold face of `name`, a little wider than the semibold the top bar
+  /// draws in, so a part is never given less than it needs.
+  static func textWidth(_ text: String, named name: String, size: CGFloat) -> Double {
+    let face = NSFontManager.shared.convert(
+      font(named: name, size: size), toHaveTrait: .boldFontMask)
+    return ceil(Double((text as NSString).size(withAttributes: [.font: face]).width))
+  }
 
   /// The smallest window the chrome fits: the open rail beside the widest folded pane, and the
-  /// top bar over the shortest one. `minimumExercisedViewport` is the floor report's own.
+  /// top bar whole over the shortest one. `minimumExercisedViewport` is the floor report's own.
   static let minimumWindow = PaneLayoutSize(
     width: max(minimumExercisedViewport.width, ceil(window.minimumWindowWidth)),
     height: max(minimumExercisedViewport.height, ceil(window.minimumWindowHeight)))
