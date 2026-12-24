@@ -1,5 +1,5 @@
 #if os(macOS)
-  import Foundation
+  import AppKit
   import SoyehtProtocol
   import Testing
 
@@ -8,6 +8,152 @@
   private func selection(line: UInt32) -> SoyehtProtocol.TextRange {
     let caret = TextPosition(line: line, column: 0)
     return SoyehtProtocol.TextRange(start: caret, end: caret)
+  }
+
+  /// A real text view holding the lines of `held`, as the Mac editor's does.
+  @MainActor private struct HeldText {
+    let view = NSTextView(usingTextLayoutManager: false)
+    let held: FileReadResult
+
+    init(_ held: FileReadResult) {
+      self.held = held
+      view.string = held.lines.map(\.text).joined(separator: "\n")
+    }
+
+    func offset(of line: UInt32) throws -> Int {
+      try #require(
+        EditorViewportPaging.localOffset(TextPosition(line: line, column: 0), in: held))
+    }
+
+    /// The selection in the lines and columns of the file.
+    func selection() -> SoyehtProtocol.TextRange? {
+      let range = view.selectedRange()
+      let position = { (offset: Int) in
+        EditorEditing.textPosition(
+          text: view.string, viewportStartLine: held.fromLine, utf16Offset: offset)
+      }
+      guard let start = position(range.location), let end = position(NSMaxRange(range)) else {
+        return nil
+      }
+      return SoyehtProtocol.TextRange(start: start, end: end)
+    }
+
+    /// A caret on `line`, then three lines selected up or down from it: AppKit keeps the line
+    /// it started on.
+    func select(from line: UInt32, upward: Bool) throws {
+      view.setSelectedRange(NSRange(location: try offset(of: line), length: 0))
+      for _ in 0..<3 {
+        if upward {
+          view.moveUpAndModifySelection(nil)
+        } else {
+          view.moveDownAndModifySelection(nil)
+        }
+      }
+    }
+
+    /// The keys, as the Mac's text view passes them on.
+    func shift(to boundary: EditorDocumentBoundary, in client: EngineClient) -> Bool {
+      boundary.move(
+        client, from: held, shift: true,
+        {
+          if boundary == .end {
+            view.moveToEndOfDocumentAndModifySelection(nil)
+          } else {
+            view.moveToBeginningOfDocumentAndModifySelection(nil)
+          }
+        }, selection)
+    }
+  }
+
+  /// On a short file the text view holds everything, and AppKit's own move is the whole move.
+  @MainActor @Test func aShiftMoveKeepsTheLineTheSelectionStartedOnOnAShortFile() async throws {
+    let file = try await LargeEditorFile(total: 30)
+    defer { file.stop() }
+    let text = HeldText(file.page)
+    try text.select(from: 10, upward: true)
+    #expect(!text.shift(to: .end, in: file.client))
+    #expect(text.view.selectedRange().location == (try text.offset(of: 10)))
+    #expect(NSMaxRange(text.view.selectedRange()) == text.view.string.utf16.count)
+
+    try text.select(from: 10, upward: false)
+    #expect(!text.shift(to: .start, in: file.client))
+    #expect(text.view.selectedRange() == NSRange(location: 0, length: try text.offset(of: 10)))
+  }
+
+  /// Past the text held the client goes on, from the same end AppKit would have kept.
+  @MainActor @Test func aShiftMovePastTheTextHeldKeepsTheSameEnd() async throws {
+    let file = try await LargeEditorFile(total: 2_400)
+    defer { file.stop() }
+    let text = HeldText(largeFilePage(total: 2_400, from: 990, count: 30))
+    try text.select(from: 1_000, upward: true)
+    #expect(text.shift(to: .end, in: file.client))
+    try await until { file.client.editorNavigationTarget?.selectionEnd != nil }
+    var landed = try file.landing()
+    var selected = landed.text.substring(with: landed.range)
+    #expect(selected.hasPrefix("line 1000\n") && selected.hasSuffix("line 2399"))
+
+    file.client.acceptEditorRead(largeFilePage(total: 2_400, from: 0))
+    file.client.editorNavigationTarget = nil
+    try text.select(from: 1_000, upward: false)
+    #expect(text.shift(to: .start, in: file.client))
+    try await until { file.client.editorNavigationTarget?.selectionEnd != nil }
+    landed = try file.landing()
+    selected = landed.text.substring(with: landed.range)
+    #expect(selected.hasPrefix("line 0\n") && selected.hasSuffix("line 999\n"))
+    #expect(file.client.editorFiles["file-1"]?.selectionNotice == nil)
+  }
+
+  /// Whatever the page on screen holds, a selection to an end reads that end's full page, and
+  /// the status line says when that is less than the keys asked for.
+  @MainActor @Test func aSelectionCutToOnePageSaysHowManyLinesItHolds() async throws {
+    let file = try await LargeEditorFile(total: 20_000)
+    defer { file.stop() }
+    let client = file.client
+    var notice: String? { client.editorFiles["file-1"]?.selectionNotice?.text }
+    func lines() throws -> Int {
+      let landed = try file.landing()
+      return landed.text.substring(with: landed.range).split(separator: "\n").count
+    }
+    let sentence = { (which: String) in
+      "Selected the \(which) \(2_000.formatted()) lines. A selection holds one page of the file."
+    }
+
+    // A short page that holds the last line, as a plain Cmd+Down leaves it.
+    client.acceptEditorRead(largeFilePage(total: 20_000, from: 19_499))
+    try await EditorDocumentBoundary.end.reach(
+      "file-1", in: client, extending: selection(line: 10))
+    #expect(file.readsFrom == [18_000])
+    #expect(try lines() == 2_000)
+    #expect(notice == sentence("last"))
+
+    try await EditorDocumentBoundary.end.reach(
+      "file-1", in: client, extending: selection(line: 19_500))
+    #expect(try lines() == 500)
+    #expect(notice == nil)
+
+    try await EditorDocumentBoundary.start.reach(
+      "file-1", in: client, extending: selection(line: 15_000))
+    #expect(try lines() == 2_000)
+    #expect(notice == sentence("first"))
+  }
+
+  @MainActor @Test func theSentenceStaysWhileItsSelectionDoes() async throws {
+    let file = try await LargeEditorFile(total: 20_000)
+    defer { file.stop() }
+    let client = file.client
+    try await EditorDocumentBoundary.end.reach(
+      "file-1", in: client, extending: selection(line: 10))
+    let whole = SoyehtProtocol.TextRange(
+      start: TextPosition(line: 18_000, column: 0), end: TextPosition(line: 19_999, column: 10))
+    let follow = { (now: SoyehtProtocol.TextRange) in
+      EditorSelectionNotice.follow(in: client, "file-1") { now }
+      return client.editorFiles["file-1"]?.selectionNotice != nil
+    }
+    // What the view reports before it has applied the selection does not end it.
+    #expect(follow(selection(line: 19_999)))
+    #expect(follow(whole))
+    #expect(follow(whole))
+    #expect(!follow(selection(line: 18_000)))
   }
 
   @Test func theTextHeldReachesAnEndOfTheFileOnlyWhenItHoldsThatLine() {
@@ -23,14 +169,14 @@
   @MainActor @Test func theEndAndThenTheStartOfAFileAreReadAndReached() async throws {
     let file = try await LargeEditorFile(total: 20_000)
     defer { file.stop() }
-    try await file.client.goToEditorBoundary("file-1", .end, extending: nil)
+    try await EditorDocumentBoundary.end.reach("file-1", in: file.client, extending: nil)
     // One page, the one that holds the last line.
     #expect(file.readsFrom == [19_499])
     var landed = try file.landing()
     #expect(landed.range == NSRange(location: landed.text.length, length: 0))
     #expect(file.client.editorNavigationTarget?.position.line == 19_999)
 
-    try await file.client.goToEditorBoundary("file-1", .start, extending: nil)
+    try await EditorDocumentBoundary.start.reach("file-1", in: file.client, extending: nil)
     #expect(file.readsFrom == [19_499, 0])
     landed = try file.landing()
     #expect(landed.range == NSRange(location: 0, length: 0))
@@ -40,7 +186,8 @@
   @MainActor @Test func aSelectionToTheEndKeepsItsStartWhenOnePageHoldsBoth() async throws {
     let file = try await LargeEditorFile(total: 2_400)
     defer { file.stop() }
-    try await file.client.goToEditorBoundary("file-1", .end, extending: selection(line: 1_000))
+    try await EditorDocumentBoundary.end.reach(
+      "file-1", in: file.client, extending: selection(line: 1_000))
     #expect(file.readsFrom == [400])
     let landed = try file.landing()
     let selected = landed.text.substring(with: landed.range)
@@ -53,16 +200,19 @@
   @MainActor @Test func aSelectionLongerThanAPageStartsAtThePagesEdge() async throws {
     let file = try await LargeEditorFile(total: 20_000)
     defer { file.stop() }
-    try await file.client.goToEditorBoundary("file-1", .end, extending: selection(line: 5))
+    try await EditorDocumentBoundary.end.reach(
+      "file-1", in: file.client, extending: selection(line: 5))
     let landed = try file.landing()
     #expect(landed.range == NSRange(location: 0, length: landed.text.length))
+    #expect(file.readsFrom == [18_000])
   }
 
   @MainActor @Test func aSelectionToTheStartEndsWhereItStood() async throws {
     let file = try await LargeEditorFile(total: 20_000)
     defer { file.stop() }
     // The page holds the first line, the window of it in the view does not: no read.
-    try await file.client.goToEditorBoundary("file-1", .start, extending: selection(line: 900))
+    try await EditorDocumentBoundary.start.reach(
+      "file-1", in: file.client, extending: selection(line: 900))
     #expect(file.readsFrom.isEmpty)
     let landed = try file.landing()
     #expect(landed.range.location == 0)
@@ -73,8 +223,13 @@
   @MainActor @Test func theTextViewKeepsTheKeyWhenItHoldsTheEnd() async throws {
     let file = try await LargeEditorFile(total: 30)
     defer { file.stop() }
-    #expect(!file.client.reachEditorBoundary(.end, held: file.page, extending: nil))
-    #expect(!file.client.reachEditorBoundary(.start, held: file.page, extending: nil))
+    var moves = 0
+    for boundary in [EditorDocumentBoundary.end, .start] {
+      let further = boundary.move(
+        file.client, from: file.page, shift: false, { moves += 1 }, { nil })
+      #expect(!further)
+    }
+    #expect(moves == 2)
     #expect(file.client.editorNavigationTarget == nil && file.server.requests.isEmpty)
   }
 
@@ -98,7 +253,10 @@
         .character(key), text: "one\ntwo", viewportStartLine: 0,
         selections: [NSRange(location: 1, length: 0)], language: .plain_text)
     }
-    #expect(press("G").boundary == .end)
+    let last = press("G")
+    #expect(last.boundary == .end)
+    // The end of the last line, where the jump past the text held lands too.
+    #expect(last.selections == [NSRange(location: 7, length: 0)])
     #expect(press("g").boundary == nil)
     #expect(press("g").boundary == .start)
     #expect(press("j").boundary == nil)

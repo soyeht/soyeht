@@ -112,7 +112,9 @@ public struct EditorVimMachine {
     }
     switch key {
     case "h", "j", "k", "l", "w", "b", "0", "$", "G":
-      return move(to: motion(key, from: cursor, in: text), boundary: key == "G" ? .end : nil)
+      // A plain `G` ends the last line, where the jump past the text held ends too.
+      let target = key == "G" ? text.utf16.count : motion(key, from: cursor, in: text)
+      return move(to: target, boundary: key == "G" ? .end : nil)
     case "g":
       waitingForSecondG = true
       return EditorVimResult()
