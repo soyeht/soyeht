@@ -5,8 +5,10 @@
 
 mod support;
 
-use soyeht_store::segments::{
-    KEPT_SET_ASIDE, Log, Record, SharedRecord, full_disk, remove_set_aside,
+use soyeht_protocol::limits;
+use soyeht_store::{
+    Error,
+    segments::{KEPT_SET_ASIDE, Log, Record, SharedRecord, busy_disk, full_disk, remove_set_aside},
 };
 use std::{
     fs,
@@ -24,6 +26,11 @@ const RECORD: usize = 13 + CHUNK + 4;
 
 fn segment(directory: &Profile, number: u64) -> PathBuf {
     directory.0.join(format!("{number:016x}.pty"))
+}
+
+/// The clean copy of a file, until it takes its place.
+fn copy_of(path: &Path) -> PathBuf {
+    path.with_extension("pty.clean")
 }
 
 /// Where the record `n` of a file starts.
@@ -218,6 +225,10 @@ fn a_file_the_engine_may_not_open_costs_that_file_and_one_it_may_only_read_costs
     let allow = |path: &Path, mode| {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     };
+    if soyeht_platform::user::id().unwrap() == "0" {
+        eprintln!("skipped: no mode keeps this user from a file");
+        return;
+    }
     let (directory, log) = log_of(20);
     drop(log);
     allow(&segment(&directory, 1), 0o000);
@@ -268,8 +279,8 @@ fn a_pane_keeps_the_last_few_files_set_aside_until_they_are_removed() {
     assert_holds(&log, 1);
 }
 
-/// With no room for the clean copy nothing is changed and nothing is written: the log is read as it
-/// is, and the next open puts it right.
+/// With no room for the clean copy the damaged file is not changed and nothing is written: the log is
+/// read as it is, and the next open puts it right.
 #[test]
 fn damage_that_cannot_be_set_aside_is_not_written_to() {
     let (directory, log) = log_of(20);
@@ -277,16 +288,90 @@ fn damage_that_cannot_be_set_aside_is_not_written_to() {
     let path = segment(&directory, 1);
     change(&path, |bytes| bytes.truncate(at(2) + 100));
     let damaged = fs::read(&path).unwrap();
-    full_disk::leave(Some(100));
-    let log = Log::open(&directory.0).unwrap();
-    full_disk::leave(None);
+    let full = || {
+        full_disk::leave(Some(100));
+        let log = Log::open(&directory.0).unwrap();
+        full_disk::leave(None);
+        log
+    };
+    let mut log = full();
+    let damage = log.damage.as_ref().unwrap();
+    assert_eq!(damage.refusal.as_deref(), Some("StorageFull"));
+    assert_eq!(damage.kind, "UnexpectedEof");
     assert!(!log.is_writable());
     assert_lost(&log, IN_A_FILE + 2..2 * IN_A_FILE, 20);
+    let refused = log.append(chunk(20));
+    assert!(matches!(refused, Err(Error::SegmentsNotWritable)));
     assert!(fs::read(&path).unwrap() == damaged);
     assert!(set_aside(&directory).is_empty());
 
+    // The part of a copy goes with the pane, or at the next open.
+    assert!(copy_of(&path).exists() && log.keeps_set_aside());
+    remove_set_aside(&directory.0).unwrap();
+    assert!(!copy_of(&path).exists() && path.exists());
+    full();
     let log = Log::open(&directory.0).unwrap();
-    assert!(log.is_writable());
+    assert!(log.is_writable() && !copy_of(&path).exists());
     assert_lost(&log, IN_A_FILE + 2..2 * IN_A_FILE, 20);
     assert_eq!(set_aside(&directory).len(), 1);
+}
+
+/// Where a file takes no second name, an engine that ends between the two moves leaves the place
+/// empty.
+#[test]
+fn a_clean_copy_whose_place_is_empty_takes_it() {
+    let (directory, log) = log_of(20);
+    drop(log);
+    let path = segment(&directory, 1);
+    fs::rename(&path, copy_of(&path)).unwrap();
+    let log = Log::open(&directory.0).unwrap();
+    assert!(log.damage.is_none() && log.is_writable());
+    assert_holds(&log, 20);
+    assert!(path.exists() && !copy_of(&path).exists());
+}
+
+#[test]
+fn a_file_the_disk_does_not_read_for_now_is_left_for_the_next_start() {
+    let (directory, log) = log_of(20);
+    drop(log);
+    busy_disk::refuse(Some(1));
+    let log = Log::open(&directory.0).unwrap();
+    busy_disk::refuse(None);
+    let damage = log.damage.as_ref().unwrap();
+    assert_eq!(damage.refusal.as_deref(), Some("ResourceBusy"));
+    assert!(!log.is_writable());
+    assert_lost(&log, IN_A_FILE..2 * IN_A_FILE, 20);
+    assert!(set_aside(&directory).is_empty());
+
+    let log = Log::open(&directory.0).unwrap();
+    assert!(log.damage.is_none() && log.is_writable());
+    assert_holds(&log, 20);
+}
+
+/// The first file is as large as one gets, so there is room for one gap past its records.
+#[test]
+fn a_full_file_that_loses_the_next_one_again_ends_in_one_longer_gap() {
+    let directory = Profile::new();
+    let mut log = Log::open(&directory.0).unwrap();
+    let rest = limits::SEGMENT_BYTES - at(IN_A_FILE as usize) - (RECORD - CHUNK);
+    let sizes = [CHUNK; IN_A_FILE as usize].into_iter().chain([rest]);
+    for size in sizes.chain([CHUNK; 3 * IN_A_FILE as usize]) {
+        let (offset, bytes) = (log.next_offset(), vec![7; size].into());
+        log.append(Record::Data { offset, bytes }).unwrap();
+    }
+    let end = log.next_offset();
+    drop(log);
+    let full = fs::metadata(segment(&directory, 0)).unwrap().len();
+    assert_eq!(full, limits::SEGMENT_BYTES as u64);
+    for lost in 1..3 {
+        fs::remove_file(segment(&directory, lost)).unwrap();
+        assert_eq!(kind(&Log::open(&directory.0).unwrap()), "SegmentHole");
+        let log = Log::open(&directory.0).unwrap();
+        assert!(log.damage.is_none(), "it was put right by the first open");
+        let from = (IN_A_FILE as usize * CHUNK + rest) as u64;
+        let to = from + lost * IN_A_FILE * CHUNK as u64;
+        let gaps = log.read(from, end, usize::MAX).unwrap();
+        assert_eq!(gaps[0], Record::Gap { from, to });
+        assert_eq!((gaps[1].from(), log.next_offset()), (to, end));
+    }
 }

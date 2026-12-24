@@ -65,6 +65,7 @@ pub enum Error {
     InvalidTerminalRecord,
     SegmentIndexMissing,
     SegmentWriteUnderLock,
+    SegmentsNotWritable,
     CursorOutOfRange,
     TerminalRecordTooLarge,
     MalformedRecordOffset,
@@ -171,6 +172,7 @@ impl fmt::Display for Error {
             Self::SegmentWriteUnderLock => {
                 f.write_str("terminal segment written while a lock is held")
             }
+            Self::SegmentsNotWritable => f.write_str("the terminal segments take no write"),
             Self::CursorOutOfRange => f.write_str("terminal cursor outside retained range"),
             Self::TerminalRecordTooLarge => f.write_str("terminal record too large"),
             Self::MalformedRecordOffset => f.write_str("terminal record offset is malformed"),

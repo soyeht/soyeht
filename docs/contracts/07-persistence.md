@@ -65,7 +65,7 @@ pane, and not the same pane's newer files.
 - A damaged file gives its whole records up to the damage. What comes after the damage in that file is not used.
 - **The files after it are kept.** What is missing between the last record before the damage and the first record of
   the next file is a declared gap, shown as any other missing section (contract 08 section 6). The offsets in
-  every record say exactly how much is missing, so no order is guessed. The same holds for a file that is
+  every record say exactly how much is missing, so no order is guessed. A file that already ended in a gap gets one longer gap. The same holds for a file that is
   shorter than it was but ends at a record, or that is not there.
 - A file is unusable for its order in one case: it starts before the end of what the files before it hold. It would
   tell the same output twice, so it is set aside whole.
@@ -83,13 +83,23 @@ the pane closes (its history files are not: they stay in the data folder, as bef
 
 **Whatever else is wrong with a file** (it may not be opened, it is of zero length, its header is damaged, a folder or a link is in its place)
 is treated the same way. A file that may be read and not written is copied whole. A file in the place of the pane's folder
-is set aside inside the new folder. If the clean copy cannot be made (a full or read-only disk), or the folder cannot be used at all,
-nothing on the disk is changed: the pane shows what can be read, its new output is kept in memory only, as for a
-pane that is not recorded, and the next start tries again.
+is set aside inside the new folder.
+
+**When the files cannot be put right.** The clean copy cannot be made (a full or read-only disk), the disk fails to read a
+file for a reason that says nothing of the file (it is busy, it gives a passing error), or the folder cannot be used at
+all. The pane then shows what can be read, its new output is kept in memory only, as for a pane that is not recorded, and
+the next start tries again.
+- A file is replaced only once its clean copy is whole and flushed, and each on its own: with several damaged files, those before
+  the copy that failed are put right already, and the others are as they were.
+- After a failed read no file is changed at all, so a healthy file is never set aside for a passing error.
+- A copy that was not finished (`<its name>.clean`) goes at the next start, or when the pane closes. One whose file is not
+  there was whole (the engine ended between the two moves, on a file system with no hard links) and takes the place at the
+  next start.
 
 **What is logged.** One line for each pane with damage at each start that finds it: `engine.pane_history_damaged` with the kind
-of the first damage, the number of damaged files and whether the pane's output is recorded, or
-`engine.pane_history_unavailable` when the folder cannot be used. Never a message text or a path. A start after the repair finds nothing and logs nothing.
+of the first damage, the number of files that could not be read in full, whether the pane's output is recorded and, when the
+files could not be put right, the kind of what refused it; or `engine.pane_history_unavailable` when the folder cannot be
+used. Never a message text or a path. A start after the repair finds nothing and logs nothing.
 
 ## Review applied (2026-09-10, findings R04, R09, R24)
 

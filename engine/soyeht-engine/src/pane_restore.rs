@@ -34,15 +34,20 @@ fn restored_screen(directory: &Path, stored: &StoredPane) -> Screen {
     };
     if let Some(damage) = screen.damage() {
         let recorded = screen.records().to_string();
-        log::event(
-            "engine.pane_history_damaged",
-            &[
-                ("paneId", pane),
-                ("kind", &damage.kind),
-                ("files", &damage.files.to_string()),
-                ("recorded", &recorded),
-            ],
+        let files = damage.files.to_string();
+        let mut fields = vec![
+            ("paneId", pane.as_str()),
+            ("kind", &damage.kind),
+            ("files", &files),
+            ("recorded", &recorded),
+        ];
+        fields.extend(
+            damage
+                .refusal
+                .as_deref()
+                .map(|refusal| ("refusal", refusal)),
         );
+        log::event("engine.pane_history_damaged", &fields);
     }
     screen
 }

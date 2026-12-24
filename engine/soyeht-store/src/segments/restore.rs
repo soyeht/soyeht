@@ -24,16 +24,21 @@ use std::{
 /// What the name of a file set aside has after the name it had, with its turn after it.
 const SET_ASIDE: &str = ".damaged-";
 
+/// What the name of the clean copy of a file has after the name of the file, until it takes its place.
+const CLEAN: &str = ".clean";
+
 /// The files set aside that a pane keeps: one more replaces the oldest.
 pub const KEPT_SET_ASIDE: usize = 4;
 
-/// What opening a log found damaged.
+/// What opening a log found wrong. Kinds only, never a message or a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Damage {
-    /// The kind of the first damage, never a message or a path.
+    /// The first thing that was wrong.
     pub kind: String,
-    /// The damaged files.
+    /// The files that could not be read in full.
     pub files: usize,
+    /// Why the files were not put right and take no write (see [`Log::is_writable`]).
+    pub refusal: Option<String>,
 }
 
 /// One segment file as it was read.
@@ -73,10 +78,7 @@ impl Found {
         let writable = options.clone().write(true).open_no_follow(path);
         let (mut file, writable) = match writable {
             Ok(file) => (file, Ok(())),
-            Err(error) if error.kind() == ErrorKind::PermissionDenied => {
-                (options.open_no_follow(path)?, Err(error.into()))
-            }
-            Err(error) => return Err(error.into()),
+            Err(error) => (options.open_no_follow(path)?, Err(error.into())),
         };
         let length = file.metadata()?.len();
         let mut magic = [0; MAGIC.len()];
@@ -85,6 +87,8 @@ impl Found {
             return Err(Error::InvalidSegmentHeader);
         }
         self.size = MAGIC.len() as u64;
+        #[cfg(feature = "test-support")]
+        super::busy_disk::read(self.number)?;
         while self.size < length {
             let record = read_record(&mut file)?;
             let end = file.stream_position()?;
@@ -132,9 +136,15 @@ impl Found {
     }
 
     /// Declares the output from `from` to `to` lost: this file ended there, and the next one goes on
-    /// from `to`.
+    /// from `to`. A gap it already ended with becomes part of this one, so a clean copy never holds
+    /// more than one past what was written to its file.
     fn declare_gap(&mut self, from: u64, to: u64) {
         self.size = self.size.max(MAGIC.len() as u64);
+        let before = self.entries.pop_if(|last| last.gap);
+        let from = before.map_or(from, |gap| {
+            self.size = gap.position;
+            gap.from
+        });
         self.entries.push(Entry {
             file: self.number,
             position: self.size,
@@ -166,7 +176,7 @@ impl Found {
         if let Some((from, to)) = self.gap {
             encode(&SharedRecord::Gap { from, to }, &mut bytes);
         }
-        let copy = directory.join(format!("{name}.clean"));
+        let copy = directory.join(format!("{name}{CLEAN}"));
         let mut options = OpenOptions::new();
         options.write(true).create(true).truncate(true).owner_only();
         let mut file = options.open_no_follow(&copy)?;
@@ -174,9 +184,13 @@ impl Found {
         flush_to_disk(&file, &copy)?;
         drop(file);
         // With a second name for the damaged file its place is never empty, whenever the engine
-        // ends. What takes no second name (a folder, some file systems) is moved.
+        // ends. What takes no second name (a folder, some file systems) is moved, and an engine that
+        // ends before the copy is in the place leaves that to the next one (`settle_copies`).
         let aside = make_room_aside(directory, &name)?;
-        fs::hard_link(&path, &aside).or_else(|_| fs::rename(&path, &aside))?;
+        fs::hard_link(&path, &aside).or_else(|_| {
+            flush_directory(directory)?;
+            fs::rename(&path, &aside)
+        })?;
         fs::rename(&copy, &path)?;
         Ok(())
     }
@@ -198,7 +212,11 @@ impl Log {
     /// see [`Log::damage`]. It fails when the folder can neither be used nor made.
     pub fn open(directory: &Path) -> Result<Self> {
         let mut log = Self::unwritable(directory);
-        let (numbers, moved) = segment_numbers(directory)?;
+        let (mut numbers, moved) = segment_numbers(directory)?;
+        let copies = settle_copies(directory);
+        if matches!(copies, Ok(true)) {
+            numbers = list_segments(directory)?;
+        }
         let mut found: Vec<Found> = numbers
             .into_iter()
             .map(|number| Found::read(directory, number))
@@ -207,6 +225,12 @@ impl Log {
             newest.allow_torn_tail();
             log.recovered_truncated_tail = newest.torn;
         }
+        // Not a damage: the file may be read whole at the next start, so none is touched now.
+        let refusal = found
+            .iter()
+            .filter_map(|file| file.damage.as_ref())
+            .find(|error| !is_damage(error))
+            .map(kind);
         let mut end = None;
         for index in 0..found.len() {
             if let Some((from, end)) = found[index].from().zip(end) {
@@ -228,6 +252,7 @@ impl Log {
             log.damage = Some(Damage {
                 kind: kind(first),
                 files: 1 + kinds.count(),
+                refusal: None,
             });
         }
         for file in &found {
@@ -243,19 +268,29 @@ impl Log {
                 });
             }
         }
-        match log.settle_files(&found) {
+        let settled = match refusal {
+            Some(refusal) => Err(refusal),
+            None => copies
+                .map_err(Error::from)
+                .and_then(|changed| log.settle_files(&found, changed))
+                .map_err(|error| kind(&error)),
+        };
+        match settled {
             Ok(()) => log.writable = true,
             // It is read as it is, and the next start tries again.
-            Err(error) => {
+            Err(refusal) => {
                 log.unsynced.clear();
-                log.damage.get_or_insert(Damage {
-                    kind: kind(&error),
+                let damage = log.damage.get_or_insert_with(|| Damage {
+                    kind: refusal.clone(),
                     files: 0,
+                    refusal: None,
                 });
+                damage.refusal = Some(refusal);
             }
         }
         log.index = found.into_iter().flat_map(|file| file.entries).collect();
-        log.keeps_set_aside = !set_aside(directory)?.is_empty();
+        log.keeps_set_aside =
+            !set_aside(directory)?.is_empty() || !clean_copies(directory)?.is_empty();
         Ok(log)
     }
 
@@ -278,7 +313,8 @@ impl Log {
     }
 
     /// Whether the files take what is written. They do not when what is damaged in them could not
-    /// be set aside: a write would then go on from it.
+    /// be set aside, or when one of them could not be read for now: a write would then go on from
+    /// the wrong place.
     pub fn is_writable(&self) -> bool {
         self.writable
     }
@@ -297,8 +333,7 @@ impl Log {
     /// not one per retained file. The older files stay owed: a log written off the lock (the
     /// terminal, by `prepare` and `commit`) can hold one in any of them, and `take_unsynced`
     /// flushes them before the pane's output is acknowledged.
-    fn settle_files(&mut self, found: &[Found]) -> Result<()> {
-        let mut changed = false;
+    fn settle_files(&mut self, found: &[Found], mut changed: bool) -> Result<()> {
         for file in found {
             if file.damage.is_some() {
                 file.replace(&self.directory)?;
@@ -323,6 +358,18 @@ impl Log {
             .flush()?;
         }
         Ok(())
+    }
+}
+
+/// Whether `error` says what a file holds or is. Any other failure of the disk may pass, and a file is
+/// not set aside for good because of it.
+fn is_damage(error: &Error) -> bool {
+    match error {
+        Error::Io(error) => matches!(
+            error.kind(),
+            ErrorKind::UnexpectedEof | ErrorKind::PermissionDenied
+        ),
+        _ => true,
     }
 }
 
@@ -360,14 +407,49 @@ fn list_segments(directory: &Path) -> io::Result<Vec<u64>> {
     fs::create_dir_all(directory)?;
     let mut numbers = Vec::new();
     for entry in fs::read_dir(directory)? {
-        let name = entry?.file_name().to_string_lossy().into_owned();
-        let number = name
-            .strip_suffix(".pty")
-            .and_then(|stem| u64::from_str_radix(stem, 16).ok());
-        numbers.extend(number.filter(|number| filename(*number) == name));
+        numbers.extend(segment_number(&entry?.file_name().to_string_lossy()));
     }
     numbers.sort_unstable();
     Ok(numbers)
+}
+
+/// The number of the segment file `name`, when it is the name of one.
+fn segment_number(name: &str) -> Option<u64> {
+    let number = u64::from_str_radix(name.strip_suffix(".pty")?, 16).ok()?;
+    (filename(number) == name).then_some(number)
+}
+
+/// The names of the segment files that have a clean copy which did not take their place.
+fn clean_copies(directory: &Path) -> io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        let of = name.strip_suffix(CLEAN);
+        names.extend(
+            of.filter(|of| segment_number(of).is_some())
+                .map(str::to_owned),
+        );
+    }
+    Ok(names)
+}
+
+/// Ends what an engine left half done: a copy whose file is gone was whole and flushed before the file
+/// moved, and takes its place; a copy whose file is there may be a part of one, and goes. Says
+/// whether it changed the folder.
+fn settle_copies(directory: &Path) -> io::Result<bool> {
+    let copies = clean_copies(directory)?;
+    for name in &copies {
+        let (place, copy) = (
+            directory.join(name),
+            directory.join(format!("{name}{CLEAN}")),
+        );
+        match fs::symlink_metadata(&place) {
+            Ok(_) => remove(&copy)?,
+            Err(error) if error.kind() == ErrorKind::NotFound => fs::rename(&copy, &place)?,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(!copies.is_empty())
 }
 
 /// The files set aside in `directory`, the oldest first, each with its turn.
@@ -395,8 +477,10 @@ fn make_room_aside(directory: &Path, name: &str) -> io::Result<PathBuf> {
     Ok(directory.join(format!("{name}{SET_ASIDE}{turn}")))
 }
 
-/// Removes all that was set aside in the folder of a pane, which is gone. The caller holds no lock.
+/// Removes all that was set aside in the folder of a pane, which is gone, and the copies that were not
+/// finished. The caller holds no lock.
 pub fn remove_set_aside(directory: &Path) -> io::Result<()> {
+    settle_copies(directory)?;
     for (_, path) in set_aside(directory)? {
         remove(&path)?;
     }

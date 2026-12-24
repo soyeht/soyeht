@@ -43,7 +43,11 @@ impl Log {
     /// Gives `records`, which go on from the end of the log, their place in the segment files.
     /// Retention is applied here: what it lets go of is not read any more, and the write removes
     /// its files. The records are the log's once [`Log::commit`] has the write that succeeded.
+    /// A log whose files take no write refuses them (see [`Log::is_writable`]).
     pub fn prepare(&mut self, records: Vec<SharedRecord>) -> Result<Append> {
+        if !self.is_writable() {
+            return Err(Error::SegmentsNotWritable);
+        }
         let mut parts: Vec<Part> = Vec::new();
         let mut open = self.segments.back().map(|last| (last.number, last.size));
         let mut next = self.next;

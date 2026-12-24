@@ -39,6 +39,29 @@ pub mod full_disk {
     }
 }
 
+/// Makes the reads of one segment file of this thread's logs fail as on a disk that is busy, which
+/// says nothing of the file. Compiled only with `test-support`.
+#[cfg(feature = "test-support")]
+pub mod busy_disk {
+    use std::{cell::Cell, io};
+
+    thread_local! {
+        static REFUSED: Cell<Option<u64>> = const { Cell::new(None) };
+    }
+
+    /// The number of the file the disk does not read, or `None` for a disk that reads them all.
+    pub fn refuse(number: Option<u64>) {
+        REFUSED.set(number);
+    }
+
+    pub(super) fn read(number: u64) -> io::Result<()> {
+        if REFUSED.get() == Some(number) {
+            return Err(io::ErrorKind::ResourceBusy.into());
+        }
+        Ok(())
+    }
+}
+
 /// Makes the disk flush of a segment wait or fail, as on a busy machine or a broken disk, so a
 /// test can show what waits for it. Compiled only with `test-support`.
 #[cfg(feature = "test-support")]
