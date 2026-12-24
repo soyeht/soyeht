@@ -28,6 +28,8 @@ import argparse
 import re
 from pathlib import Path
 
+from generated_outputs import GENERATED_NAMES
+
 ROOT = Path(__file__).resolve().parents[1]
 SWIFT_AREAS = {
     "shared": "apps/shared/Sources",
@@ -36,10 +38,9 @@ SWIFT_AREAS = {
 }
 RUST_ROOTS = ("engine", "apps/desktop", "apps/android")
 IGNORED_PARTS = {"target", ".build", ".cache", "node_modules", "tests", "Tests"}
-# Test-only helper modules compiled under `#[cfg(test)]` or a test-support feature.
+# The generated names, and test-only helper modules compiled under `#[cfg(test)]` or a test-support feature.
 IGNORED_FILES = {
-    "generated.rs",
-    "Generated.swift",
+    *GENERATED_NAMES,
     "tests.rs",
     "test_support.rs",
     "test_fixture.rs",
