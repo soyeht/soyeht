@@ -133,6 +133,9 @@ fn a_repeated_dispatch_is_answered_with_the_failure_its_pane_waits_after() {
     })
     .unwrap();
     try_again(&mut core);
+    // Nothing is written by this one, so the rows rest and the repeat does not look at them.
+    core.advance_task_dispatches().unwrap();
+    crate::tasks::assert_poll_rests_for_retry(&core);
 
     let refused = core.task_dispatch(&person, &raw).map(drop).unwrap_err();
     assert_eq!(errors::kind(&refused), ErrorKind::HarnessUnavailable);
