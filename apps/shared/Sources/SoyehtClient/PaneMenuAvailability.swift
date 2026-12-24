@@ -54,7 +54,7 @@ public struct PaneClick: Sendable {
   }
 }
 
-/// What is over the panes of the Mac's window (ADR 0224), and what follows from it: who has the
+/// What is over the panes of the Mac's window (ADR 0225), and what follows from it: who has the
 /// keyboard, which commands act (ADR 0183), and whether a click selects the pane under it. The
 /// overlays are opened and closed here, and the window draws the ones that are up; the rest are
 /// facts the window reports. None goes through SwiftUI's focus system, so what has the keyboard

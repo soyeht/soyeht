@@ -130,7 +130,7 @@
     }
   }
 
-  /// Holds the window's keyboard while an overlay is up (ADR 0224). Whatever a pane is made of (a
+  /// Holds the window's keyboard while an overlay is up (ADR 0225). Whatever a pane is made of (a
   /// terminal, a text view, a web view, a SwiftUI field), its keys, its paste and the system's
   /// dictation go to the window's first responder, so that is what is kept out of the panes: it is
   /// in the overlay, or it is this view, which takes keys and does nothing with them. An overlay

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What the Mac's window draws inside itself for the person to answer or close (ADR 0224). A
+/// What the Mac's window draws inside itself for the person to answer or close (ADR 0225). A
 /// sheet, an alert or a dialog is a window of the system's and comes on top of these.
 public enum WindowOverlay: String, CaseIterable, Sendable {
   case editorPalette

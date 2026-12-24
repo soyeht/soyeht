@@ -1,4 +1,4 @@
-# ADR 0224: An overlay takes the keyboard from the panes
+# ADR 0225: An overlay takes the keyboard from the panes
 
 - Status: accepted
 - Date: 2026-12-23
