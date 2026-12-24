@@ -9,8 +9,9 @@
   // window, and no input method runs.
 
   /// A writing pane of the Mac, without its look: the coordinator every one of them has, on a real
-  /// text view.
+  /// text view. The text and the slide write a change in the same way, the screenplay in its own.
   @MainActor private final class ComposedPane: WritingTextDelegate, WritingTextCoordinator {
+    let kind: WritingSurfaceKind
     let engine: TextEngine
     let textView = HostFileTextView(usingTextLayoutManager: false)
     let caret = EditorCaretKeeper()
@@ -25,7 +26,11 @@
 
     var client: EngineClient { engine.client }
 
-    init(_ text: String, opened: UInt32 = 200, caretAt location: Int = 0) throws {
+    init(
+      _ text: String, _ kind: WritingSurfaceKind = .text, opened: UInt32 = 200,
+      caretAt location: Int = 0
+    ) throws {
+      self.kind = kind
       engine = try TextEngine(text, opened: opened)
       file = try #require(engine.view)
       super.init()
@@ -58,8 +63,16 @@
     }
 
     override func edit(_ range: NSRange, _ replacement: String) {
-      guard let change = type(replacement, over: range) else { return }
-      draw(NSRange(location: change.cursor, length: 0))
+      let cursor: Int?
+      if kind == .screenplay {
+        if waits(range, replacement) { return }
+        let edit = file.screenplayTyping(in: text, range: range, replacement: replacement)
+        let made = edit.map { client.type($0, in: &text, caret: caret, of: fileId) } ?? false
+        cursor = made ? edit?.cursor : nil
+      } else {
+        cursor = type(replacement, over: range)?.cursor
+      }
+      if let cursor { draw(NSRange(location: cursor, length: 0)) }
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
@@ -88,9 +101,12 @@
     }
   }
 
-  @MainActor @Test(arguments: [("´", "é"), ("˜", "ã"), ("ˆ", "ô")])
-  func anAccentTypedWithADeadKeyIsOneLetterAndOneEdit(mark: String, letter: String) async throws {
-    let pane = try ComposedPane("abc", caretAt: 1)
+  @MainActor @Test(arguments: [("´", "é"), ("˜", "ã"), ("ˆ", "ô")], WritingSurfaceKind.allCases)
+  func anAccentTypedWithADeadKeyIsOneLetterAndOneEdit(
+    key: (String, String), kind: WritingSurfaceKind
+  ) async throws {
+    let (mark, letter) = key
+    let pane = try ComposedPane("abc", kind, caretAt: 1)
 
     pane.textView.compose(mark)
     #expect(pane.textView.hasMarkedText())
@@ -107,9 +123,11 @@
   }
 
   /// An input method goes through many texts, and ends by inserting the last one or by keeping it.
-  @MainActor @Test(arguments: [true, false])
-  func anInputMethodWritesWhatItComposedOnce(inserts: Bool) async throws {
-    let pane = try ComposedPane("abc", caretAt: 1)
+  @MainActor @Test(arguments: [true, false], WritingSurfaceKind.allCases)
+  func anInputMethodWritesWhatItComposedOnce(
+    inserts: Bool, kind: WritingSurfaceKind
+  ) async throws {
+    let pane = try ComposedPane("abc", kind, caretAt: 1)
 
     for marked in ["n", "に", "にh", "にほ", "にほん", "日本"] { pane.textView.compose(marked) }
     #expect(pane.textView.string == "a日本bc")
