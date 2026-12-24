@@ -635,6 +635,26 @@ fn record_move(moved_to: &str) -> MoveRecord {
     record_of(moved_to).move_record("p").unwrap()
 }
 
+/// The source ends a move alone, so one whose other computer is not in the window is lost with the
+/// machine too.
+#[test]
+fn an_open_move_counts_before_its_machine_goes_whether_or_not_the_other_end_is_here() {
+    for (side, other, counts) in [
+        ("source", "e1", true),
+        ("source", "e9", true),
+        ("target", "e1", false),
+    ] {
+        let open = json!([{"moveId": "m", "side": side, "state": "prepared", "paneId": "p",
+            "peer": peer(other)}]);
+        let state = state_with("agent", Value::Null, open);
+        assert_eq!(
+            computers().hold_an_open_move(&state),
+            counts,
+            "{side} {other}"
+        );
+    }
+}
+
 #[test]
 fn with_nobody_to_ask_the_carrier_asks_the_source_alone() {
     let mut scenario = crate::testing::vector("move")["carrier"]["scenario"].clone();

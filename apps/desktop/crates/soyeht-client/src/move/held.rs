@@ -130,10 +130,13 @@ impl Computers {
     }
 
     /// Whether a move that starts on the source, as its engine last told `state`, waits and could
-    /// be finished or cancelled from this window.
+    /// be finished or cancelled from this window while the source answers.
     pub fn hold_an_open_move(&self, state: &State) -> bool {
         let open = state.unfinished_moves(&[], self.source_name());
-        open.iter().any(|open| self.holds_other_end(open).is_some())
+        open.iter().any(|open| {
+            let reaches = self.holds_other_end(open).is_some();
+            !offers(&open.side, &open.state, reaches, true).is_empty()
+        })
     }
 }
 
