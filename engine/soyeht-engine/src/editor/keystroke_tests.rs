@@ -5,6 +5,7 @@
 use super::test_fixture::EditorFixture;
 use crate::dispatch::Outcome;
 use serde_json::json;
+use soyeht_store::test_support::commits_made_here;
 
 #[tokio::test]
 async fn keystrokes_answer_directly_under_the_lock_without_offloading() {
@@ -47,4 +48,28 @@ async fn keystrokes_answer_directly_under_the_lock_without_offloading() {
         !fixture.core.background.has_work(),
         "typing must not start background jobs"
     );
+}
+
+#[tokio::test]
+async fn a_key_in_a_file_no_language_server_runs_for_makes_one_commit() {
+    // Nobody has trusted this folder, so its Rust server never starts.
+    let mut fixture = EditorFixture::new(&[("src/lib.rs", "fn main() {}\n")]).await;
+    let file_id = fixture.open("src/lib.rs", false)["file"]["fileId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let status = fixture.call("lsp.status", json!({}));
+    assert_eq!(status["servers"][0]["state"], "restricted");
+
+    for column in 0..5 {
+        let before = commits_made_here();
+        fixture.type_at(&file_id, 0, column, "x");
+        assert_eq!(commits_made_here() - before, 1, "key {column}");
+    }
+
+    let before = commits_made_here();
+    for _ in 0..5 {
+        assert_eq!(fixture.call("lsp.status", json!({})), status);
+    }
+    assert_eq!(commits_made_here(), before, "asking stores nothing");
 }

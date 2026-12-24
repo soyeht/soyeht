@@ -4,6 +4,7 @@
 use super::*;
 use crate::languages::state::PENDING_WRITE_BYTES;
 use soyeht_protocol::LspState;
+use soyeht_store::test_support::commits_made_here;
 
 /// A running server, ready, whose supervisor link is gone.
 fn core_with_a_ready_server_and_no_link() -> (Core, std::path::PathBuf, String) {
@@ -150,4 +151,55 @@ fn writes_past_the_limit_with_no_link_are_dropped_and_the_next_link_starts_the_s
     let spawns = link_counting_spawns(&mut core, Vec::new(), false);
     core.reconcile_language_servers(&[]).unwrap();
     assert_eq!(spawns.load(Ordering::SeqCst), 1);
+}
+
+/// The servers as the store has them, which is what an engine that starts again reads.
+fn stored(core: &Core) -> crate::languages::Service {
+    crate::languages::Service::restore(core.store.language_server_checkpoints().unwrap()).unwrap()
+}
+
+#[test]
+fn a_server_that_is_not_ready_is_stored_once_and_told_the_last_text_when_it_is() {
+    let (mut core, directory) = core_with_agent(&[]);
+    trust(&mut core, &directory);
+    core.lose_supervisor_link();
+    let mut file = open_rust_file(&mut core, "open");
+    let key = crate::languages::Service::key(&file.workspace_id, &file.language).unwrap();
+    core.track_language_file(&file);
+
+    let before = commits_made_here();
+    for number in 0..20 {
+        edit(&mut core, &key, &mut file, &format!("text {number}"));
+        core.lsp_status(&json!({})).unwrap();
+    }
+    assert_eq!(commits_made_here(), before);
+
+    // An engine that starts again still knows the file is open, and opens it with its last text.
+    core.languages = stored(&core);
+    let server = language_mut(&mut core.languages, &key).unwrap();
+    assert_eq!(server.documents.len(), 1);
+    server.state = LspState::Ready;
+    core.sync_language_document(&key, &file).unwrap();
+    assert_eq!(
+        waiting(&core, &key),
+        [written("didOpen", "open.rs", "text 19")]
+    );
+}
+
+#[test]
+fn what_an_edit_makes_a_stopped_server_forget_is_stored_and_once() {
+    let (mut core, _directory, key) = core_with_a_ready_server_and_no_link();
+    let mut file = open_rust_file(&mut core, "open");
+    core.sync_language_document(&key, &file).unwrap();
+    let server = language_mut(&mut core.languages, &key).unwrap();
+    server.restart("stopped").unwrap();
+    server.diagnostics.insert("open".into(), Vec::new());
+    core.persist_language_server(&key, Vec::new()).unwrap();
+
+    let before = commits_made_here();
+    for text in ["once", "twice", "again"] {
+        edit(&mut core, &key, &mut file, text);
+    }
+    assert_eq!(commits_made_here() - before, 1);
+    assert!(stored(&core).get(&key).unwrap().diagnostics.is_empty());
 }

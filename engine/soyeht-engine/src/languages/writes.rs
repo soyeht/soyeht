@@ -3,10 +3,12 @@
 //! text, and no query is taken meanwhile that would need an earlier one. It gets a new operation
 //! key, because the supervisor may hold a receipt for the old one with other bytes, and so it
 //! goes out after the `didOpen` of its document; the writes of other documents keep their order
-//! among themselves, and no document's text depends on another's.
+//! among themselves, and no document's text depends on another's. A server that is not ready is
+//! written nothing: it only keeps which files are open.
 
-use super::state::Server;
+use super::state::{OpenDocument, Server};
 use serde_json::Value;
+use soyeht_store::editor::EditorFile;
 use uuid::Uuid;
 
 impl Server {
@@ -43,6 +45,23 @@ impl Server {
         }
         self.pending_writes.insert(operation_key.clone(), encoded);
         operation_key
+    }
+
+    /// Notes that `file` is open, for a server that is not ready, and says whether that is new and so
+    /// to be stored. The server is told the text the file has when it becomes ready: the revisions
+    /// until then, one for each key, are nothing to note.
+    pub(super) fn keep_for_ready(&mut self, uri: String, file: &EditorFile) -> bool {
+        let known = self.documents.get(&uri);
+        if known.is_some_and(|document| document.file_id == file.file_id) {
+            return false;
+        }
+        let document = OpenDocument {
+            file_id: file.file_id.clone(),
+            revision: file.revision,
+            generation: known.map_or(0, |document| document.generation),
+        };
+        self.documents.insert(uri, document);
+        true
     }
 
     /// The bytes of the pending writes, as they are held and stored.
