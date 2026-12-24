@@ -135,12 +135,7 @@ fn events_are_kept_to_the_contracts_count_and_age() {
              INSERT INTO events(id,method,params,created_unix) \
              SELECT i,'engine.restarted','{}', \
              CASE i WHEN 3 THEN ?3 WHEN 4 THEN ?4 ELSE ?2 END FROM n",
-            rusqlite::params![
-                written,
-                now,
-                now - age + 3600,
-                now - age - 3600
-            ],
+            rusqlite::params![written, now, now - age + 3600, now - age - 3600],
         )
         .unwrap();
     store.prune().unwrap();
