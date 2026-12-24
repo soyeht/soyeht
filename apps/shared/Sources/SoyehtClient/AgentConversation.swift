@@ -220,7 +220,11 @@ extension AgentConversationView where HarnessControl == EmptyView {
   }
 
   public var body: some View {
-    AgentConversationLayout {
+    let keepsMessage = !asksForAnswer && !view.messages.isEmpty
+    return AgentConversationLayout(
+      transcriptKeeps: keepsMessage ? AgentConversationLayout.messageRoom : 0,
+      waitingGivesWay: keepsMessage && !hasWaitingItems
+    ) {
       transcript
       attention
       composer
@@ -278,10 +282,17 @@ extension AgentConversationView where HarnessControl == EmptyView {
 
   /// Whether a row waits between the transcript and the composer.
   private var hasAttention: Bool {
-    pane?.agent?.silentSince != nil || signIn != .hidden || view.permission != nil
-      || view.elicitation != nil
-      || AgentQueuePresentation.isShown(items: view.queue)
-      || client.agentWebDrafts[paneId] != nil
+    pane?.agent?.silentSince != nil || asksForAnswer || hasWaitingItems
+  }
+
+  /// Whether a row there asks the person for an answer, which comes before what is only read.
+  private var asksForAnswer: Bool {
+    signIn != .hidden || view.permission != nil || view.elicitation != nil
+  }
+
+  /// Whether something of the person's waits there to be sent.
+  private var hasWaitingItems: Bool {
+    AgentQueuePresentation.isShown(items: view.queue) || client.agentWebDrafts[paneId] != nil
   }
 
   /// What waits for the person or tells of the agent, between the transcript and the composer.

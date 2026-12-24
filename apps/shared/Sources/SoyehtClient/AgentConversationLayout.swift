@@ -8,7 +8,13 @@ import SwiftUI
 /// The rows that wait (a request for permission, a question, a sign-in) take the room the composer
 /// leaves, up to what they need, and scroll inside it when the pane is shorter than that, never
 /// below `waitingMinimum`: the room that keeps the request's buttons in view (the rows stay
-/// scrolled to their end). The transcript gets what is left. Asked for a height, the layout
+/// scrolled to their end). The transcript gets what is left.
+///
+/// That order is for rows that ask for an answer. Rows that are only read (the notice that no
+/// output has arrived, the messages that wait) leave the transcript the room of its newest message
+/// (`transcriptKeeps`), because the message the person sent stays in sight while the agent works
+/// (contract 04, R17). The notice alone is given up whole where only a cut piece of it would fit
+/// (`waitingGivesWay`). Asked for a height, the layout
 /// reports at least what the composer, its rows and the waiting minimum need, which is what the
 /// pane's column keeps for the conversation before it gives any other row up (`AgentPaneFit`).
 ///
@@ -21,6 +27,35 @@ struct AgentConversationLayout: Layout {
   static let waitingMinimum =
     PaneInteriorMetrics.touchTarget + PaneInteriorMetrics.cardPadding
     + PaneInteriorMetrics.rowSpacing
+
+  /// What shows the end of a message at the end of a transcript: its sender, a line of its text,
+  /// the padding of its card and the room under it.
+  static let messageRoom =
+    lineHeight * (PaneInteriorMetrics.captionPointSize + PaneInteriorMetrics.bodyPointSize)
+    + PaneInteriorMetrics.compactSpacing + 2 * PaneInteriorMetrics.cardVerticalPadding
+    + PaneInteriorMetrics.stackSpacing
+  /// The height of a line of text over its point size, rounded up.
+  private static let lineHeight: CGFloat = 1.25
+
+  /// The room the transcript keeps from the waiting rows; none when they ask for an answer.
+  var transcriptKeeps: CGFloat = 0
+  /// Whether the waiting rows are given up whole when their minimum does not fit beside it.
+  var waitingGivesWay = false
+
+  struct Heights: Equatable {
+    var transcript: CGFloat
+    var waiting: CGFloat
+  }
+
+  /// Divides the room above the composer between the transcript and the waiting rows, which want
+  /// to be `waiting` tall.
+  func split(room: CGFloat, waiting: CGFloat) -> Heights {
+    let floor = min(waiting, Self.waitingMinimum)
+    let left = room - transcriptKeeps
+    if waitingGivesWay && left < floor { return Heights(transcript: max(0, room), waiting: 0) }
+    let given = min(waiting, max(left, floor))
+    return Heights(transcript: max(0, room - given), waiting: given)
+  }
 
   private func ideal(_ view: LayoutSubview, width: CGFloat) -> CGFloat {
     view.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
@@ -55,13 +90,12 @@ struct AgentConversationLayout: Layout {
     let width = bounds.width
     let fixed = fixedHeight(subviews, width: width)
     let room = max(0, bounds.height - fixed)
-    let waiting = min(
-      ideal(subviews[1], width: width), max(room, waitingFloor(subviews, width: width)))
-    let transcript = max(0, room - waiting)
+    let heights = split(room: room, waiting: ideal(subviews[1], width: width))
     var y = bounds.minY
     for (index, view) in subviews.enumerated() {
       let height: CGFloat =
-        index == 0 ? transcript : index == 1 ? waiting : ideal(view, width: width)
+        index == 0
+        ? heights.transcript : index == 1 ? heights.waiting : ideal(view, width: width)
       view.place(
         at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading,
         proposal: ProposedViewSize(width: width, height: height))
