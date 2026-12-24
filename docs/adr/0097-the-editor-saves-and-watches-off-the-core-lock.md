@@ -114,14 +114,14 @@ A failing job backs off exactly as before (`schedule.rs`, `Streak`); its log lin
 collected by the editor service and returned by the next tick.
 
 **The test seam is the existing one.** `Hooks::editor_disk` lets the test engine give the editor
-a disk whose writes take `SOYEHT_TEST_SLOW_DISK_MS`, the pause that already delays a terminal
-segment's flush (`soyeht_store::segments::slow_disk`). No production code reads it.
+a disk that does not answer while the marker `test-hold-disk` exists, the hold that also delays a
+terminal segment's flush (`soyeht_store::segments::slow_disk`). No production code reads it.
 
 ## Consequences
 
 - Requests and terminal output keep flowing while an autosave waits on the disk or a watched
-  file is slow to read. `tests/slow_disk.rs` fails on the old code: the longest stretch without
-  a terminal frame and the slowest `engine.status` were as long as the save.
+  file is slow to read. `tests/slow_disk.rs` fails on the old code: no terminal frame and no
+  answer to `engine.status` came before the save ended.
 - An autosave reaches the disk one tick later than before, and `file.saved` follows the write.
 - Still under the lock, because a person waits for the answer: creating and renaming a project
   entry (one filesystem change each). The save of a pending draft is
