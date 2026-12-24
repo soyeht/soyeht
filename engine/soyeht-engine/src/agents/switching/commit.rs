@@ -236,7 +236,7 @@ impl Core {
                 .get_mut(pane)
                 .ok_or_else(|| errors::internal("Candidate pane disappeared after commit"))?
                 .screen
-                .append_data(
+                .append_data_flushed(
                     candidate.saved.sequence_base,
                     std::mem::take(&mut candidate.raw_output),
                 )?;

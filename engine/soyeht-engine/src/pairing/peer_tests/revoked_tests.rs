@@ -28,7 +28,7 @@ async fn follow(rig: &mut Rig, connection: &str, pane: &str) {
 fn output(rig: &mut Rig, pane: &str, text: &[u8]) {
     let screen = &mut rig.core.panes.get_mut(pane).unwrap().screen;
     screen
-        .append_data(screen.next_offset(), text.to_vec())
+        .append_data_flushed(screen.next_offset(), text.to_vec())
         .unwrap();
     rig.core.pump_streams().unwrap();
 }

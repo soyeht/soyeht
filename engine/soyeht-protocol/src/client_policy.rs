@@ -42,6 +42,7 @@ pub const CAPS_FILE_LINKS: usize = 128;
 pub const CAPS_WEB_LINKS: usize = 128;
 pub const CAPS_MODEL_PAGES: usize = 32;
 pub const CAPS_TICKER_HISTORY: usize = 3;
+pub const CAPS_TICKER_SUBJECT_CHARS: usize = 60;
 pub const CAPS_INBOX_SUMMARY_CHARS: usize = 120;
 pub const CAPS_HELD_MESSAGES: usize = 300;
 pub const CAPS_HELD_MOVE_NOTES: usize = 32;
@@ -68,6 +69,15 @@ pub const TERMINAL_NOT_TAKING_INPUT: &str =
     "The terminal is not taking input. What was typed or pasted after that point was not sent.";
 pub const HARNESS_SWITCH_TITLE: &str = "Switch agent";
 pub const HARNESS_SWITCH_HANDOVER: &str = "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.";
+pub const HARNESS_SWITCH_STARTING: &str = "Starting {agent}…";
+pub const HARNESS_SWITCH_STARTING_DETAIL: &str =
+    "The conversation is being handed over. You can send a message once it has started.";
+pub const HARNESS_SWITCH_FAILED: &str = "The switch failed.";
+pub const HARNESS_SWITCH_FAILED_RESTORED: &str =
+    "The switch failed. The original agent is still running.";
+pub const SIGN_OUT_QUESTION: &str = "Sign out of the agent?";
+pub const SIGN_OUT_DETAIL: &str =
+    "The agent restarts and asks for a sign-in again. The conversation is kept.";
 pub const HARNESSES_LOADING: &str = "Loading agents…";
 pub const HARNESSES_NONE: &str = "No other agents";
 pub const HARNESSES_RESCAN: &str = "Check agents again";
@@ -339,6 +349,13 @@ pub const MOVE_PAUSED_CANCELLING_HERE: &str =
     "This computer did not answer the cancel, so the move is not undone here yet.";
 pub const MOVE_PAUSED_COMMITTING: &str =
     "This computer is still finishing the move to {machine}. Cancel the move again in a moment.";
+pub const MOVE_PAUSED_SOURCE_AWAY: &str = "{source} is not answering. You can close this: the move stays as it is, and it is shown here again when {source} answers.";
+pub const MOVE_PAUSED_COMPUTER_GONE: &str = "This window no longer reaches the Soyeht this move went to, on {machine}. You can close this: the move stays open on {source}, and this pane still offers to end it.";
+pub const MOVE_NOT_IN_WINDOW: &str = "The Soyeht this session moved to, on {machine}, is not in this window. You can release the session here.";
+pub const MOVE_RELEASE_QUESTION: &str = "If {machine} started the session, it is still running there. Releasing it here starts it again on {source}.";
+pub const MOVE_RELEASE_KEEP: &str = "Keep it as it is";
+pub const MOVE_RELEASE_IN: &str =
+    "It is too soon to release this session on {source}. You can do it in {duration}.";
 pub const MOVE_BRING_BACK_NEEDS_COMPUTER: &str =
     "Bring it back needs {machine}, which this window does not reach.";
 pub const MOVE_OPEN_THERE_NOT_YET: &str = "A session on {machine} can't be opened from here yet.";
@@ -461,6 +478,7 @@ pub const VOICE_BUFFERED_FINALIZE_MS_PER_AUDIO_SECOND: u64 = 500;
 pub const VOICE_BARGE_IN_MS: u64 = 350;
 pub const VOICE_PROBE_TIMEOUT_MS: u64 = 1500;
 pub const VOICE_HALF_DUPLEX_TAIL_MS: u64 = 300;
+pub const VOICE_START_DEADLINE_MS: u64 = 5000;
 pub const VOICE_WATCHDOG_MS: u64 = 3000;
 pub const VOICE_FIRST_BUFFER_MS: u64 = 10000;
 pub const VOICE_OUTPUT_TICK_MS: u64 = 16;

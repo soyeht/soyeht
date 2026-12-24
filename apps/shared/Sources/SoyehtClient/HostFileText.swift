@@ -85,7 +85,8 @@ enum HostPathText {
       compose {
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replaced)
       }
-      if composed, !hasMarkedText() { onComposed?() }
+      // AppKit comes here too while a composition is taken out, whose end is told there.
+      if composed, !isComposing, !hasMarkedText() { onComposed?() }
     }
 
     open override func unmarkText() {
