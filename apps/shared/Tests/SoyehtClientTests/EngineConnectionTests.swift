@@ -236,13 +236,47 @@
     let disk = try await client.previewEditorFile(fileId: opened.file.fileId, source: .disk)
     #expect(draft.lines.first?.text == "let value = 6")
     #expect(disk.lines.first?.text == "let value = 7")
-    _ = try await client.keepEditorDraft(
-      fileId: opened.file.fileId,
-      baseRevision: try #require(client.editorFiles[opened.file.fileId]?.file.revision))
+    try await client.keepEditorDraft(of: disk.file)
+    #expect(client.editorFiles[opened.file.fileId]?.file.conflicted == false)
     try await until { client.editorFiles[opened.file.fileId]?.file.dirty == false }
     #expect(try String(contentsOf: source, encoding: .utf8) == "let value = 6\n")
+    try await exerciseDiskChoice(client, fileId: opened.file.fileId, source: source)
     client.closePane(opened.pane.paneId)
     try await until { !client.panes.contains { $0.paneId == opened.pane.paneId } }
+  }
+
+  /// A choice made on a disk text that changed again is refused with both texts kept; the
+  /// next one, made on the newest, leaves the disk as it is and reads it into the pane.
+  @MainActor private func exerciseDiskChoice(_ client: EngineClient, fileId: String, source: URL)
+    async throws
+  {
+    _ = try await client.writeEditorFile(
+      fileId: fileId,
+      baseRevision: try #require(client.editorFiles[fileId]?.file.revision),
+      edits: [
+        TextEdit(
+          range: TextRange(
+            start: TextPosition(line: 0, column: 12),
+            end: TextPosition(line: 0, column: 13)),
+          text: "8")
+      ])
+    try "let value = 9\n".write(to: source, atomically: true, encoding: .utf8)
+    try await until { client.editorFiles[fileId]?.file.conflicted == true }
+    let shown = try await client.previewEditorFile(fileId: fileId, source: .disk)
+    try "let value = 0\n".write(to: source, atomically: true, encoding: .utf8)
+    try await until {
+      client.editorFiles[fileId]?.file.diskRevision != shown.file.diskRevision
+    }
+    await #expect(throws: ClientFailure.self) {
+      try await client.resolveEditorConflict(keeping: .disk, of: shown.file)
+    }
+    #expect(client.editorFiles[fileId]?.file.conflicted == true)
+    let newest = try await client.previewEditorFile(fileId: fileId, source: .disk)
+    #expect(newest.lines.first?.text == "let value = 0")
+    try await client.resolveEditorConflict(keeping: .disk, of: newest.file)
+    #expect(client.editorFiles[fileId]?.file.conflicted == false)
+    #expect(client.editorFiles[fileId]?.viewport?.lines.first?.text == "let value = 0")
+    #expect(try String(contentsOf: source, encoding: .utf8) == "let value = 0\n")
   }
 
   /// Find runs in the engine over the whole file and selects the match;

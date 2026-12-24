@@ -126,14 +126,14 @@ struct WritingFileNotices: View {
 
   var body: some View {
     if let file = context.file {
-      let notices = file.notices(canCompare: false)
+      let notices = file.notices(
+        offering: FileNoticeAction.writingPane, canChoose: context.client.offersConflictChoice)
       if !notices.isEmpty {
         VStack(spacing: PaneLayoutContentMetrics.paneStackSpacing) {
           FileNoticeBanners(notices, paneId: context.pane.paneId, style: .mac) { action in
             switch action {
-            // Not offered here: a writing pane has no view of both versions.
-            case .compareVersions: break
-            case .saveAgain: context.client.saveEditorFileAgain(file.file.fileId)
+            case .compareVersions, .keepDraft, .useDisk, .saveAgain:
+              context.client.performFileNotice(action, of: file.file)
             }
           }
         }

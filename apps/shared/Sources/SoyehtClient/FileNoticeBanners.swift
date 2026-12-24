@@ -47,27 +47,56 @@ public struct FileNoticeBanners: View {
 
   public var body: some View {
     ForEach(notices) { notice in
+      banner(notice)
+        .padding(.horizontal, DesignTokens.Space.x10).frame(minHeight: 34)
+        .paneInteriorFill(style.well, radius: style.radius)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("file-notice-\(notice.kind.rawValue)-\(paneId)")
+    }
+  }
+
+  /// One line where the whole sentence and its buttons fit. Else the sentence wraps over the
+  /// whole width with the buttons under it, in a line or one above the other, so that a narrow
+  /// pane or a phone never squeezes the sentence into a column.
+  private func banner(_ notice: FileNotice) -> some View {
+    ViewThatFits(in: .horizontal) {
       HStack(spacing: DesignTokens.Space.x8) {
-        Image(systemName: "exclamationmark.triangle.fill")
-          .font(style.iconFont).foregroundStyle(style.danger)
-        Text(notice.text)
-          .font(style.textFont).foregroundStyle(style.ink)
-          .fixedSize(horizontal: false, vertical: true)
-        Spacer(minLength: 0)
-        ForEach(notice.actions, id: \.rawValue) { action in
-          Button {
-            perform(action)
-          } label: {
-            Text(action.title).frame(minHeight: style.actionHeight)
+        sentence(notice, inOneLine: true)
+        buttons(notice)
+      }
+      VStack(alignment: .trailing, spacing: DesignTokens.Space.x8) {
+        sentence(notice, inOneLine: false)
+        if !notice.actions.isEmpty {
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: DesignTokens.Space.x8) { buttons(notice) }
+            VStack(alignment: .trailing, spacing: DesignTokens.Space.x8) { buttons(notice) }
           }
-          .buttonStyle(style.button)
-          .accessibilityIdentifier("file-notice-\(action.rawValue)-\(paneId)")
         }
       }
-      .padding(.horizontal, DesignTokens.Space.x10).frame(minHeight: 34)
-      .paneInteriorFill(style.well, radius: style.radius)
-      .accessibilityElement(children: .contain)
-      .accessibilityIdentifier("file-notice-\(notice.kind.rawValue)-\(paneId)")
+      .padding(.vertical, DesignTokens.Space.x8)
+    }
+  }
+
+  private func sentence(_ notice: FileNotice, inOneLine: Bool) -> some View {
+    HStack(spacing: DesignTokens.Space.x8) {
+      Image(systemName: "exclamationmark.triangle.fill")
+        .font(style.iconFont).foregroundStyle(style.danger)
+      Text(notice.text)
+        .font(style.textFont).foregroundStyle(style.ink)
+        .fixedSize(horizontal: inOneLine, vertical: true)
+      Spacer(minLength: 0)
+    }
+  }
+
+  private func buttons(_ notice: FileNotice) -> some View {
+    ForEach(notice.actions, id: \.rawValue) { action in
+      Button {
+        perform(action)
+      } label: {
+        Text(action.title).frame(minHeight: style.actionHeight)
+      }
+      .buttonStyle(style.button.with(action.role))
+      .accessibilityIdentifier("file-notice-\(action.rawValue)-\(paneId)")
     }
   }
 }

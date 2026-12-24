@@ -97,8 +97,9 @@ watches the disk, keeps history); the app renders and edits.
     `stale_version` reads the file again and says `editorConflictChanged`. An
     engine that takes `keep` lists `conflict-choice` in its `capabilities`. For
     one that does not, by its latest greeting, a client sends no `keep` and
-    shows `editorConflictNotTaken` in place of the choices (ADR 0047).
-    A writing pane says that the file changed; comparing the two versions is the editor's.
+    shows `editorConflictNotTaken` in place of the choices (ADR 0047). Until the person
+    chooses, the pane says that the draft is not saved. The editor offers the
+    choice where the two versions are compared; a writing pane, in its banner.
 16. Local history for every file, even without git: every write becomes a
     version in the engine, with who wrote it (you or which agent); "restore
     this version".

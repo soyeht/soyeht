@@ -364,14 +364,8 @@ extension EngineClient {
     }
   }
 
-  @discardableResult
-  public func keepEditorDraft(fileId: String, baseRevision: String) async throws
-    -> FileWriteResult
-  {
-    let origin = TextPosition(line: 0, column: 0)
-    return try await writeEditorFile(
-      fileId: fileId, baseRevision: baseRevision,
-      edits: [TextEdit(range: TextRange(start: origin, end: origin), text: "")])
+  public func keepEditorDraft(of shown: FileDocument) async throws {
+    try await resolveEditorConflict(keeping: .draft, of: shown)
   }
 
   @discardableResult
@@ -591,18 +585,23 @@ extension EngineClient {
   }
 
   func upsertEditor(
-    _ file: FileDocument, update: (inout EditorFileView) -> Void = { _ in }
+    _ answered: FileDocument, update: (inout EditorFileView) -> Void = { _ in }
   ) {
-    var view = editorFiles[file.fileId] ?? EditorFileView(file: file)
+    var view = editorFiles[answered.fileId] ?? EditorFileView(file: answered)
+    // An answer older than what is held takes nothing back: the page is read again.
+    let outdated = answered.predates(view.file)
+    let file = outdated ? view.file : answered
     if view.diagnosticRevision != file.revision {
       view.diagnostics = []
       view.diagnosticRevision = nil
     }
     if view.review?.revision != file.revision { view.review = nil }
     view.file = file
+    if !file.conflicted { view.conflict = nil }
     update(&view)
     editorFiles[file.fileId] = view
     synchronizeWritingFile(file)
+    if outdated { scheduleEditorReload(file.fileId) }
   }
 
   func updateEditor(_ fileId: String, update: (inout EditorFileView) -> Void) {

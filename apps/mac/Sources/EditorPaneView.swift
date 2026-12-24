@@ -46,10 +46,14 @@ struct EditorPaneView: View {
         diffReady: currentDiff != nil, diffProblem: view?.diffProblem,
         state: FileState(view), headerDrag: headerDrag)
       if let view {
-        FileNoticeBanners(view.notices(canCompare: true), paneId: pane.paneId, style: .mac) {
-          switch $0 {
+        FileNoticeBanners(
+          view.notices(
+            offering: FileNoticeAction.editorPane, canChoose: client.offersConflictChoice),
+          paneId: pane.paneId, style: .mac
+        ) { action in
+          switch action {
           case .compareVersions: showConflict = true
-          case .saveAgain: client.saveEditorFileAgain(view.file.fileId)
+          case .keepDraft, .useDisk, .saveAgain: client.performFileNotice(action, of: view.file)
           }
         }
         EditorPaneBody(
@@ -76,6 +80,10 @@ struct EditorPaneView: View {
       if let file = view?.file, file.conflicted {
         EditorConflictSheet(client: client, file: file)
       }
+    }
+    // A choice made on another device ends the question this sheet asks.
+    .onChange(of: view?.file.conflicted) { _, conflicted in
+      if conflicted != true { showConflict = false }
     }
     .sheet(isPresented: $showReferences) {
       EditorReferencesSheet(client: client, items: references, isPresented: $showReferences)
@@ -218,7 +226,8 @@ private struct EditorPaneHeader: View {
         Button(action: showConflict) {
           Text(state.word).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
         }
-        .buttonStyle(.plain).foregroundStyle(state.tone.color).help("Compare conflicting versions")
+        .buttonStyle(.plain).foregroundStyle(state.tone.color)
+        .help(ClientPolicy.editorConflictCompare)
       } else {
         Text(state.word).font(MacTheme.ui(MacTheme.TypeScale.small))
           .foregroundStyle(state.tone.color)
