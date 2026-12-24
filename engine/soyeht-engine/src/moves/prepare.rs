@@ -128,7 +128,7 @@ pub(super) fn prepare(core: &mut Core, connection: &str, params: &Value) -> Resu
 }
 
 /// The row of a move of the pane `pane` to `peer` that begins now.
-pub(super) fn source_row(core: &Core, move_id: &str, pane: &str, peer: MovePeer) -> Result<MoveRow> {
+fn source_row(core: &Core, move_id: &str, pane: &str, peer: MovePeer) -> Result<MoveRow> {
     let now = core.now_unix();
     Ok(MoveRow {
         move_id: move_id.to_owned(),
@@ -148,6 +148,17 @@ pub(super) fn source_row(core: &Core, move_id: &str, pane: &str, peer: MovePeer)
         created_unix: now,
         updated_unix: now,
     })
+}
+
+/// [`source_row`] for the tests of the other steps of a move.
+#[cfg(test)]
+pub(super) fn row_of_a_test(
+    core: &Core,
+    move_id: &str,
+    pane: &str,
+    peer: MovePeer,
+) -> Result<MoveRow> {
+    source_row(core, move_id, pane, peer)
 }
 
 fn reply(move_id: &str, state: MoveState) -> Result<Outcome> {

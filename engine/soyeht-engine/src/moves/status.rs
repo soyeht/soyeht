@@ -1,7 +1,6 @@
 //! What the engine says of its moves: `move.status`, the `moves` section of the snapshot, the
 //! `move.updated` event and the `move.progress` report (contract 26, sections 8.2 and 9.3).
 
-use super::commit;
 use crate::{
     core::Core,
     dispatch::Outcome,
@@ -120,9 +119,8 @@ fn info(row: &MoveRow, with_manifest: bool) -> MoveInfo {
 }
 
 /// `move.status`: the move named, whatever state it is in, or every move that is not final.
-pub(super) fn status(core: &mut Core, params: &Value) -> Result<Outcome> {
+pub(super) fn status(core: &Core, params: &Value) -> Result<Outcome> {
     let request: MoveStatusParams = model::typed_params(params)?;
-    give_back_unread(core);
     let rows = match request.move_id {
         Some(id) => vec![
             moves::get(&core.store, &id)
@@ -139,17 +137,10 @@ pub(super) fn status(core: &mut Core, params: &Value) -> Result<Outcome> {
 
 /// The `moves` section of the snapshot: the moves that are not final, so a client that connects
 /// after a crash finds them.
-pub(crate) fn snapshot(core: &mut Core) -> Result<Value> {
-    give_back_unread(core);
+pub(crate) fn snapshot(core: &Core) -> Result<Value> {
     let rows = moves::open(&core.store).map_err(errors::storage)?;
     let items: Vec<MoveInfo> = rows.iter().map(|row| info(row, false)).collect();
     model::to_value(&items)
-}
-
-/// Gives back the commits no read is under way for before a client reads them. A store that does
-/// not take the write leaves the read as it was, and the next look tries again.
-fn give_back_unread(core: &mut Core) {
-    errors::log_if_failed("engine.move_commit_write_failed", commit::settle_all(core));
 }
 
 /// Tells the clients how far a phase of the move has come, at most once in

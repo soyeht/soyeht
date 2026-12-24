@@ -2,8 +2,14 @@
 //! engine could not apply leaves them, and the commits whose read cannot start.
 
 use super::*;
-use crate::test_panes::{core_with_agent, handshaken_connection};
-use soyeht_protocol::MovePeer;
+use crate::{
+    offload::Background,
+    ports::testing::FixedClock,
+    test_panes::{core_with_agent, handshaken_connection},
+};
+use soyeht_protocol::{MovePeer, frame::Frame};
+use soyeht_store::test_support::DatabaseProbe;
+use std::sync::Arc;
 
 const MOVE: &str = "move";
 
@@ -18,7 +24,7 @@ fn moving(state: MoveState) -> (Core, PathBuf, MoveRow) {
         state,
         branch: Some("main".into()),
         head: Some("0".repeat(40)),
-        ..prepare::source_row(&core, MOVE, "agent", peer).unwrap()
+        ..prepare::row_of_a_test(&core, MOVE, "agent", peer).unwrap()
     };
     write(&mut core, &row);
     (core, directory, row)
@@ -64,10 +70,56 @@ fn prepared_again() -> (MoveState, Option<String>) {
     (MoveState::Prepared, Some("commit_failed".into()))
 }
 
+/// The `move.state` of the pane and the `state` of the move, as one snapshot says both.
+fn snapshot_of(core: &mut Core, connection: &str) -> [Value; 2] {
+    let request = json!({"jsonrpc":"2.0","id":"ask","method":method::STATE_SNAPSHOT,"params":{}});
+    let Outcome::Snapshot { parts, .. } = core.dispatch(connection, request).unwrap() else {
+        panic!("state.snapshot gave no parts")
+    };
+    let items: Vec<(Value, Value)> = parts
+        .iter()
+        .flat_map(|part| {
+            let Frame::Json(bytes) = part else {
+                panic!("a part of the snapshot is not JSON")
+            };
+            let params = serde_json::from_slice::<Value>(bytes).unwrap()["params"].take();
+            let section = params["section"].clone();
+            let data = params["data"].as_array().unwrap().clone();
+            data.into_iter().map(move |item| (section.clone(), item))
+        })
+        .collect();
+    let first = |section: &str| &items.iter().find(|(name, _)| name == section).unwrap().1;
+    [
+        first("panes")["move"]["state"].clone(),
+        first("moves")["state"].clone(),
+    ]
+}
+
+fn cursor(core: &mut Core) -> u64 {
+    core.store.snapshot().unwrap().cursor
+}
+
 #[test]
-fn a_row_with_no_read_is_prepared_again_by_the_status_read_and_can_be_cancelled() {
+fn a_read_of_a_row_with_no_read_says_what_is_stored_and_publishes_nothing() {
     let (mut core, directory, _) = moving(MoveState::Committing);
     let (connection, _receiver) = handshaken_connection(&mut core);
+    let before = cursor(&mut core);
+    assert_eq!(
+        snapshot_of(&mut core, &connection),
+        [json!("committing"), json!("committing")]
+    );
+    assert_eq!(status_of(&mut core, &connection)["state"], "committing");
+    assert_eq!(cursor(&mut core), before, "a read published an event");
+    assert_eq!(said(&core), (MoveState::Committing, None));
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn the_tick_gives_a_row_with_no_read_back_and_it_can_be_cancelled() {
+    let (mut core, directory, _) = moving(MoveState::Committing);
+    let (connection, _receiver) = handshaken_connection(&mut core);
+    crate::moves::advance(&mut core).unwrap();
+    assert_eq!(said(&core), prepared_again());
     let listed = status_of(&mut core, &connection);
     assert_eq!(listed["state"], "prepared", "{listed}");
     assert_eq!(listed["reason"], "commit_failed", "{listed}");
@@ -99,18 +151,43 @@ fn a_commit_of_a_row_with_no_read_starts_one() {
 }
 
 #[test]
-fn the_tick_and_the_snapshot_give_a_row_with_no_read_back() {
-    for by_tick in [true, false] {
-        let (mut core, directory, _) = moving(MoveState::Committing);
-        if by_tick {
-            crate::moves::advance(&mut core).unwrap();
-        } else {
-            let listed = crate::moves::snapshot(&mut core).unwrap();
-            assert_eq!(listed[0]["state"], "prepared", "{listed}");
-        }
-        assert_eq!(said(&core), prepared_again(), "by the tick: {by_tick}");
-        crate::test_paths::remove_after(core, directory);
+fn a_give_back_the_store_refuses_is_tried_again_later_and_less_often() {
+    let (mut core, directory, _) = moving(MoveState::Committing);
+    let store = DatabaseProbe::open(&directory).unwrap();
+    store.refuse_move_writes(true).unwrap();
+    let start = core.now_ms();
+    let mut look = |core: &mut Core, after_ms: i64| {
+        core.clock = Arc::new(FixedClock(start + after_ms));
+        crate::moves::advance(core).unwrap();
+        core.move_progress().give_back.attempts()
+    };
+    // The waits between attempts are 500 ms, 1 s and 2 s.
+    for (after_ms, attempts) in [(0, 1), (1, 1), (499, 1), (500, 2), (1_499, 2), (1_500, 3)] {
+        assert_eq!(look(&mut core, after_ms), attempts, "after {after_ms} ms");
+        assert_eq!(said(&core), (MoveState::Committing, None));
     }
+    store.refuse_move_writes(false).unwrap();
+    assert_eq!(look(&mut core, 3_499), 3, "the wait has not ended");
+    assert_eq!(look(&mut core, 3_500), 0);
+    assert_eq!(said(&core), prepared_again());
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn a_commit_whose_receipt_is_not_written_is_repeated_as_the_row_says() {
+    let (mut core, directory, _) = moving(MoveState::Prepared);
+    // The read's result waits for a tick, so the read stays under way.
+    core.background = Background::default();
+    let (connection, _receiver) = handshaken_connection(&mut core);
+    let store = DatabaseProbe::open(&directory).unwrap();
+    store.refuse_client_receipts(true).unwrap();
+    assert!(commit_of(&mut core, &connection).is_err());
+    assert!(core.background.is_active(&commit_key(MOVE)));
+    store.refuse_client_receipts(false).unwrap();
+    let repeated = commit_of(&mut core, &connection).unwrap();
+    assert_eq!(repeated["state"], "committing");
+    assert_eq!(said(&core), (MoveState::Committing, None));
+    crate::test_paths::remove_after(core, directory);
 }
 
 #[test]

@@ -6,20 +6,63 @@
 //! source that has committed is judged here, by this engine's own clock.
 //!
 //! A source row is `committing` only while its read runs. One with no read under way, because the
-//! read did not start or its result could not be applied, is `prepared` again with
-//! `commit_failed` wherever the engine looks at it next ([`settle`]), with no restart.
+//! read did not start or its result could not be applied, is written `prepared` again with
+//! `commit_failed` by the tick and by the requests that change a move ([`settle`]), with no
+//! restart. A read of the engine's state writes nothing.
 
 use super::{artifacts, check, prepare, refused, rules, status};
 use crate::agents::state::Phase;
 use crate::errors::{self, Result};
-use crate::{core::Core, dispatch::Outcome, model};
+use crate::{core::Core, dispatch::Outcome, model, streak::Streak};
 use serde_json::{Value, json};
+use soyeht_platform::log::Failure as _;
 use soyeht_protocol::{
     MoveCancelParams, MoveCommitParams, MoveRefusal, MoveSide, MoveState, MoveStateResult, method,
 };
 use soyeht_store::moves::{self, MoveRow};
 use soyeht_vcs::carry::Capture;
 use std::path::PathBuf;
+
+/// The `reason` of a move whose commit read nothing: it failed, never ran or could not be saved.
+const COMMIT_FAILED: &str = "commit_failed";
+/// The base and cap of the `Streak` that paces a give-back the store would not take.
+const GIVE_BACK_BASE_MS: i64 = 250;
+const GIVE_BACK_CAP_MS: i64 = 4_000;
+
+/// The tick's give-back when the store refuses it: tried again with a growing pause, and logged
+/// as a `Streak` says.
+pub(super) struct Retry {
+    streak: Streak,
+    due_ms: i64,
+}
+
+impl Default for Retry {
+    fn default() -> Self {
+        Self {
+            streak: Streak::retrying(GIVE_BACK_BASE_MS, GIVE_BACK_CAP_MS),
+            due_ms: 0,
+        }
+    }
+}
+
+impl Retry {
+    fn worked(&mut self) {
+        self.streak.succeed();
+        self.due_ms = 0;
+    }
+
+    /// Counts a refused write and delays the next look. Returns whether to log it.
+    fn failed(&mut self, now_ms: i64, kind: &str) -> bool {
+        let log = self.streak.fail(kind);
+        self.due_ms = now_ms.saturating_add(self.streak.next_delay_ms());
+        log
+    }
+
+    #[cfg(test)]
+    fn attempts(&self) -> u32 {
+        self.streak.attempts()
+    }
+}
 
 fn commit_key(move_id: &str) -> String {
     format!("move-commit:{move_id}")
@@ -54,25 +97,41 @@ fn settle(core: &mut Core, row: &mut MoveRow) -> Result<()> {
 }
 
 /// [`settle`] for every open move.
-pub(super) fn settle_all(core: &mut Core) -> Result<()> {
+fn settle_all(core: &mut Core) -> Result<()> {
     for mut row in moves::open(&core.store).map_err(errors::storage)? {
         settle(core, &mut row)?;
     }
     Ok(())
 }
 
-/// The tick's look: only a pane that says `committing` makes it ask the store.
-pub(super) fn advance(core: &mut Core) -> Result<()> {
+/// The tick's look, the one that needs no request: only a pane that says `committing` makes it
+/// ask the store. Its failure is kept in its own streak, not the tick's, so that the looks it
+/// skips while it waits do not count as a recovery.
+pub(super) fn advance(core: &mut Core) {
     if !super::any_pane_is(core, MoveState::Committing) {
-        return Ok(());
+        core.move_progress().give_back.worked();
+        return;
     }
-    settle_all(core)
+    let now = core.now_ms();
+    if now < core.move_progress().give_back.due_ms {
+        return;
+    }
+    let looked = settle_all(core);
+    let retry = &mut core.move_progress().give_back;
+    match looked {
+        Ok(()) => retry.worked(),
+        Err(error) => {
+            if retry.failed(now, &error.failure_kind()) {
+                soyeht_platform::log::failure("engine.move_commit_write_failed", &error);
+            }
+        }
+    }
 }
 
 /// Writes `prepared` with `commit_failed`: nothing was decided, and the carrier may ask again.
 fn give_back(core: &mut Core, row: &mut MoveRow) -> Result<()> {
     row.state = MoveState::Prepared;
-    row.reason = Some("commit_failed".into());
+    row.reason = Some(COMMIT_FAILED.into());
     row.commit_seq = None;
     row.committed_unix = None;
     row.updated_unix = core.now_unix();
@@ -108,7 +167,9 @@ pub(super) fn commit(core: &mut Core, connection: &str, params: &Value) -> Resul
         return Err(error);
     }
     // Remembered only once the read is under way: a repeat of a commit that never started is a
-    // new attempt, never a stored `committing`.
+    // new attempt, never a stored `committing`. The row is written first because it is the
+    // authority: if this receipt is not written, the request answers an error while the read
+    // goes on, and a repeat is judged by the row, which says `committing` or `committed`.
     core.mutate(connection, method::MOVE_COMMIT, params, |_| {
         Ok((result.clone(), Vec::new()))
     })?;
@@ -187,7 +248,7 @@ fn finish_read(core: &mut Core, move_id: &str, unchanged: Result<bool>) -> Resul
                     &errors::storage(error),
                 );
                 row.state = MoveState::Prepared;
-                row.reason = Some("commit_failed".into());
+                row.reason = Some(COMMIT_FAILED.into());
             }
         },
         Ok(false) => {
@@ -199,7 +260,7 @@ fn finish_read(core: &mut Core, move_id: &str, unchanged: Result<bool>) -> Resul
             // is as prepared as it was and the carrier may ask again.
             soyeht_platform::log::failure("engine.move_commit_failed", &error);
             row.state = MoveState::Prepared;
-            row.reason = Some("commit_failed".into());
+            row.reason = Some(COMMIT_FAILED.into());
         }
     }
     let committed = row.state == MoveState::Committed;

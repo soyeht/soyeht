@@ -79,6 +79,8 @@ pub(crate) struct Progress {
     expiry_ms: i64,
     /// When `clone::sweep` last looked for a clone no move owns; none since the engine started.
     sweep_ms: Option<i64>,
+    /// The pace of a commit's give-back the store would not take.
+    give_back: commit::Retry,
 }
 
 impl Progress {
@@ -159,11 +161,12 @@ fn any_pane_is(core: &Core, state: MoveState) -> bool {
 /// The work of the tick: the packing and the fences of the moves that begin here, the commits no
 /// read is under way for, and the end of the moves nobody carries on.
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
+    // First, so that no other step's failure keeps a row `committing`.
+    commit::advance(core);
     prepare::advance(core)?;
     native::settle::settle(core)?;
     stage::expire(core)?;
-    clone::sweep(core)?;
-    commit::advance(core)
+    clone::sweep(core)
 }
 
 /// Routes a request of the `move` family, but `move.part.put`, which comes with the bytes of its
