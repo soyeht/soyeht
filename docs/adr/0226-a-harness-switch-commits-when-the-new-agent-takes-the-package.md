@@ -1,4 +1,4 @@
-# ADR 0223: A harness switch commits when the new agent takes the package
+# ADR 0226: A harness switch commits when the new agent takes the package
 
 - Status: accepted
 - Date: 2026-12-24
