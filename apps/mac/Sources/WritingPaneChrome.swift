@@ -209,7 +209,7 @@ struct WritingChromeHeader<Trailing: View>: View {
       HStack(spacing: MacTheme.Space.x6) {
         Text(title)
           .font(
-            MacTheme.chrome(
+            MacTheme.ui(
               WritingChromeMetrics.standard.headerFontPointSize, weight: .semibold)
           )
           .foregroundStyle(MacTheme.secondary)
@@ -228,7 +228,7 @@ struct WritingChromeHeader<Trailing: View>: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       if let metadata {
         Text(metadata)
-          .font(MacTheme.chrome(WritingChromeMetrics.standard.headerFontPointSize))
+          .font(MacTheme.ui(WritingChromeMetrics.standard.headerFontPointSize))
           .foregroundStyle(MacTheme.muted)
           .lineLimit(1)
       }
@@ -279,7 +279,7 @@ struct WritingOptionLabel: View {
 
   var body: some View {
     Label(title, systemImage: icon)
-      .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .semibold))
+      .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
       .foregroundStyle(active ? MacTheme.accent : MacTheme.ink)
       .frame(
         maxWidth: .infinity,
@@ -406,7 +406,7 @@ struct WritingRail<Content: View>: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
       HStack {
         Text(title)
-          .font(MacTheme.chrome(titleSize, weight: .bold))
+          .font(MacTheme.ui(titleSize, weight: .bold))
           .tracking(titleTracking).foregroundStyle(MacTheme.secondary)
         Spacer()
         Text("\(count)")

@@ -197,6 +197,9 @@ pub const PAIRING_CODE_TITLE: &str = "Type this code on your computer";
 pub const PAIRING_CODE_INSTRUCTION: &str = "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:";
 pub const PAIRING_CODE_MISMATCH: &str = "If it shows another one, or none, tap Cancel.";
 pub const PAIRING_CODE_REFUSED: &str = "The code was not accepted. Start again on the computer.";
+pub const DEVICE_REVOKED: &str = "The computer no longer accepts this device.";
+pub const DEVICE_CONNECTION_LIMIT: &str =
+    "This device has too many connections open to the computer. Soyeht keeps trying.";
 pub const MACHINE_NEEDS_LOGIN: &str = "SSH could not sign in to this machine without asking you something. Sign in once in a terminal with the command below, then try again.";
 pub const MACHINE_HOST_KEY: &str = "SSH does not know this machine's key, or the key has changed. Connect once in a terminal with the command below and check it, then try again.";
 pub const MACHINE_NOT_INSTALLED: &str = "Soyeht is not installed on this machine.";
@@ -210,6 +213,7 @@ pub const MACHINE_SSH_UNUSABLE: &str = "SSH on this computer could not start: it
 pub const MACHINE_VERSION: &str =
     "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both.";
 pub const MACHINE_UNREACHABLE: &str = "This machine cannot be reached. Soyeht keeps trying.";
+pub const MACHINE_AWAY: &str = "Its workspaces and panes open here once it is connected.";
 pub const MACHINE_NOT_SOYEHT: &str = "This machine answered with something that is not Soyeht.";
 pub const MACHINE_ENGINE_CHANGED: &str = "The Soyeht on this machine is not the one this app knew: it was set up again, or another machine answered. Nothing kept for the old one is used until you confirm.";
 pub const MACHINE_ENGINE_CHANGED_CONFIRM: &str = "Use this machine";
@@ -237,6 +241,8 @@ pub const MACHINE_NOT_SAVED: &str =
     "This computer could not save the machine, so it was not added.";
 pub const MACHINE_REMOVE_WAITS_A_DAY: &str =
     "After you remove it, this computer cannot pair with that machine again for 24 hours.";
+pub const MACHINE_REMOVE_MOVE_OPEN: &str =
+    "A move from this machine is not over. Finish it or cancel it first, then remove the machine.";
 pub const DEVICE_KIND_PHONE: &str = "phone";
 pub const DEVICE_KIND_TABLET: &str = "tablet";
 pub const DEVICE_KIND_COMPUTER: &str = "computer";
