@@ -81,20 +81,6 @@ pub fn has_exited(pid: u32) -> std::io::Result<bool> {
     Ok(unsafe { info.si_pid() } != 0)
 }
 
-/// The process group of `pid`, which is the id of the process that leads it.
-///
-/// # Errors
-/// [`std::io::ErrorKind::InvalidInput`] for 0, which the system call reads as this process, and
-/// the system's error when there is no such process to read.
-pub fn group_of(pid: u32) -> std::io::Result<u32> {
-    let Ok(pid @ 1..) = libc::pid_t::try_from(pid) else {
-        return Err(std::io::ErrorKind::InvalidInput.into());
-    };
-    // SAFETY: `getpgid` only reads the process table.
-    let group = unsafe { libc::getpgid(pid) };
-    u32::try_from(group).map_err(|_| std::io::Error::last_os_error())
-}
-
 /// Makes the child of `command` the leader of a session of its own, and so of a process group
 /// of its own, with no controlling terminal. Do not also give the command a process group: a
 /// group leader cannot start a session.
@@ -268,34 +254,6 @@ mod tests {
         thread,
         time::{Duration, Instant},
     };
-
-    #[test]
-    fn a_process_is_in_the_group_its_leader_names() {
-        let _serial = crate::testing::serialize_processes();
-        let mut leader = Command::new("sleep")
-            .arg("30")
-            .process_group(0)
-            .spawn()
-            .unwrap();
-        let group = i32::try_from(leader.id()).unwrap();
-        let mut member = Command::new("sleep")
-            .arg("30")
-            .process_group(group)
-            .spawn()
-            .unwrap();
-        let groups = [leader.id(), member.id()].map(|pid| group_of(pid).unwrap());
-        member.kill().unwrap();
-        member.wait().unwrap();
-        leader.kill().unwrap();
-        leader.wait().unwrap();
-        assert_eq!(groups, [leader.id(); 2]);
-        // A process that ended has no group, and 0 is not this process.
-        assert!(group_of(member.id()).is_err());
-        assert_eq!(
-            group_of(0).unwrap_err().kind(),
-            std::io::ErrorKind::InvalidInput
-        );
-    }
 
     fn alive(pid: u32) -> bool {
         // SAFETY: signal 0 only checks that the process exists.

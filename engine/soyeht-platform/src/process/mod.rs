@@ -22,19 +22,7 @@ use std::{io, path::PathBuf};
 pub use dump::non_dumpable;
 pub use end::end_child;
 #[cfg(unix)]
-pub use unix::{
-    GroupSignal, group_of, has_exited, kill_tree, kill_trees, lead_new_session, signal_group,
-};
-
-/// The process group of `pid`, which on macOS and Linux is the id of the process that leads it.
-/// Windows has no process groups.
-///
-/// # Errors
-/// [`io::ErrorKind::Unsupported`] on Windows.
-#[cfg(windows)]
-pub fn group_of(_pid: u32) -> io::Result<u32> {
-    Err(io::ErrorKind::Unsupported.into())
-}
+pub use unix::{GroupSignal, has_exited, kill_tree, kill_trees, lead_new_session, signal_group};
 
 /// Keeps a window from opening for `command` on Windows, where a program started by one with no
 /// console of its own would show one. Nothing on any other system.
