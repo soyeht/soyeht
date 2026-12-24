@@ -91,6 +91,8 @@ pub struct Running {
     pub state: State,
     pub decoder: Decoder,
     pub(crate) idle: idle::Idle,
+    /// The disk work of its file requests runs, off the lock (see `effects`).
+    files_under_way: bool,
     prompt_files: Option<prompt_files::Read>,
 }
 impl Running {
@@ -99,6 +101,7 @@ impl Running {
             decoder: Decoder::new(state.acknowledged_offset),
             state,
             idle: Default::default(),
+            files_under_way: false,
             prompt_files: None,
         }
     }
