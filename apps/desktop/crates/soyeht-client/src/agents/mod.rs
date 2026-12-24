@@ -198,7 +198,7 @@ impl State {
             pane_id: None,
             arrivals: Vec::new(),
             start: None,
-            asked_from: self.selected_workspace.clone(),
+            asked_from: self.selected_workspace_id(),
         });
     }
 
