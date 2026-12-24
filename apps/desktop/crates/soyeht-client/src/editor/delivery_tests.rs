@@ -206,7 +206,12 @@ fn what_the_engine_refuses_stays_on_screen_and_typing_pauses() {
     assert!(unsent(&state));
     assert!(type_text(&mut state, "y").is_empty());
     assert!(state.editors.replay("e1", false).is_empty());
+    // The undo that was not taken does not leave the keys after it waiting.
+    assert!(!state.editors.file("main").unwrap().is_landing());
+    // Nor does a page nobody asked a discard for take the text away.
+    state.apply(read("main", "e1", 1, 0, &["ab"], 1));
     assert_eq!(page_text(&state), ["xab"]);
+    assert!(paused(&state).is_some());
     state.editors.motion("e1", Motion::LineEnd, false);
     assert_eq!(state.editors.copy("e1"), None);
 
