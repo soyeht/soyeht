@@ -78,9 +78,12 @@ public struct WritingViewportText: Sendable {
   /// The person clicked: wherever the caret is drawn now, they put it there.
   public mutating func placed() { away = nil }
 
-  /// The text view has its selection at `range`. Off the end, the person put it there.
-  public mutating func selected(_ range: NSRange) {
+  /// The text view has its selection at `range`. Off the end, the person put it there. Returns
+  /// where the selection starts in the file.
+  @discardableResult
+  public mutating func selected(_ range: NSRange) -> TextPosition? {
     if away != nil, range.location != source.utf16.count { away = nil }
+    return position(utf16Offset: range.location)
   }
 
   /// Replaces `range` of `source` with `replacement`. Returns the edit to send to the engine and

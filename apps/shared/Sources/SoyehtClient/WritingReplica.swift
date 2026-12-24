@@ -224,8 +224,7 @@ extension EngineClient {
     fileId: String, lineId: String, variantId: String
   ) async throws -> WritingVariantResult {
     let key = UUID().uuidString
-    let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
-      revision in
+    let result = try await withWritingRevision(fileId, changesText: true) { revision in
       try await self.mutation(
         .writingVariantSelect,
         WritingVariantSelectParams(
@@ -241,8 +240,7 @@ extension EngineClient {
     fileId: String, lineId: String, variantId: String
   ) async throws -> WritingVariantResult {
     let key = UUID().uuidString
-    let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
-      revision in
+    let result = try await withWritingRevision(fileId, changesText: true) { revision in
       try await self.mutation(
         .writingVariantRemove,
         WritingVariantRemoveParams(
