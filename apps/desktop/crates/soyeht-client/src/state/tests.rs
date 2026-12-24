@@ -456,10 +456,7 @@ fn the_panes_shown_as_driven_follow_the_vector() {
         for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
             let id = step["pane"].as_str().unwrap_or_default();
             let driving = |on: bool| {
-                notification(
-                    EventName::WebAgentDriving,
-                    json!({"paneId": id, "on": on}),
-                )
+                notification(EventName::WebAgentDriving, json!({"paneId": id, "on": on}))
             };
             match step["step"].as_str().unwrap() {
                 "on" => drop(state.apply(driving(true))),
