@@ -38,7 +38,7 @@ impl Core {
                         self.advance_candidate_response(params, candidate, call, response)?;
                 }
                 Message::Notification { method, params } => {
-                    if method == acceptance::SESSION_UPDATE {
+                    if method == session::UPDATE {
                         candidate.take_update(params)?;
                     }
                 }
