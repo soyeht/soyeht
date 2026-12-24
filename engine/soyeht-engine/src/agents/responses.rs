@@ -82,7 +82,6 @@ pub(crate) fn open(
         state.replay_role = None;
         state.replay_user = None;
         state.persona_replay = None;
-        state.replay_continuation_turn = false;
         state.open_messages.clear();
         // A switched session starts at the switch, so its marker leads the
         // replay. The replayed continuation prompt itself is suppressed.
@@ -648,7 +647,7 @@ pub(crate) fn prompt_response(
     context: &str,
     changes: &mut Changes,
     result: NativeResult,
-    timestamp: &str,
+    (now_ms, timestamp): (i64, &str),
 ) -> Result<()> {
     if state
         .active
@@ -685,7 +684,8 @@ pub(crate) fn prompt_response(
             TurnStopReason::Error
         }
     };
-    super::questions::decide_open_as_system(store, &saved.pane.pane_id, state, changes, timestamp)?;
+    let pane = &saved.pane.pane_id;
+    super::questions::decide_open_of_ended_turn(store, pane, state, changes, timestamp)?;
     transcript::complete(store, &saved.pane.pane_id, state, changes)?;
     let for_ceiling = std::mem::take(&mut state.cancelled_for_ceiling);
     if cancel_requested && reason == TurnStopReason::Cancelled {
@@ -713,9 +713,12 @@ pub(crate) fn prompt_response(
     }
     saved.pane.state = PaneState::Idle;
     saved.pane.phrase = "Agent turn ended".into();
-    changes
-        .events
-        .push(turn_ended(&saved.pane.pane_id, context.into(), reason)?);
+    changes.events.push(turn_ended(
+        &saved.pane.pane_id,
+        context.into(),
+        reason.clone(),
+    )?);
+    super::carried::settle(&saved.pane.pane_id, state, &reason, now_ms, changes)?;
     if authentication_required {
         needs_login(state, saved, changes)?;
     }
@@ -776,7 +779,7 @@ pub fn response(
             &request.context,
             changes,
             result,
-            runtime.timestamp,
+            (runtime.now_ms, runtime.timestamp),
         );
     }
     if let Some(operation) = state
