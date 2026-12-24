@@ -463,15 +463,13 @@ extension EngineClient {
   /// (`WritingViewportText.take`). A selection cannot go past the page, so the person is told.
   /// False when the text view does the command itself.
   public func does(_ command: WritingEndCommand, in fileId: String) -> Bool {
-    guard let page = editorFiles[fileId]?.viewport, !page.reaches(command.end) else {
+    guard let page = editorFiles[fileId]?.viewport, !command.end.isHeld(by: page) else {
       return false
     }
     if command.extendsSelection {
       tell(ClientFailure.editorCommand(WritingDisplayText.selectionPastPart(page)))
     } else {
-      let line = command.end == .start ? 0 : page.file.lineCount
-      let column = command.end == .start ? 0 : UInt32.max
-      perform { try await self.goToEditorLine(fileId, line: line, column: column) }
+      perform { try await command.end.reach(fileId, in: self, extending: nil) }
     }
     return true
   }

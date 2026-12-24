@@ -6,12 +6,11 @@ import SoyehtProtocol
 
 /// A command of a text view that goes to one end of the document.
 public struct WritingEndCommand: Equatable, Sendable {
-  public enum End: Sendable { case start, end }
-  public let end: End
+  public let end: EditorDocumentBoundary
   /// Whether it takes the text on the way there into the selection.
   public let extendsSelection: Bool
 
-  public init(_ end: End, extendsSelection: Bool) {
+  public init(_ end: EditorDocumentBoundary, extendsSelection: Bool) {
     (self.end, self.extendsSelection) = (end, extendsSelection)
   }
 
@@ -29,9 +28,7 @@ public struct WritingEndCommand: Equatable, Sendable {
 
 extension FileReadResult {
   /// Whether the document has lines this page does not.
-  var isPart: Bool { !reaches(.start) || !reaches(.end) }
-
-  func reaches(_ end: WritingEndCommand.End) -> Bool {
-    end == .start ? fromLine == 0 : toLine >= file.lineCount
+  var isPart: Bool {
+    !EditorDocumentBoundary.start.isHeld(by: self) || !EditorDocumentBoundary.end.isHeld(by: self)
   }
 }
