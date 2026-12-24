@@ -145,12 +145,13 @@ struct WritingPaneChrome<Ready, Header: View, Surface: View>: View {
   /// The header; `nil` while the placeholder is showing.
   @ViewBuilder let header: (Ready?) -> Header
   @ViewBuilder let surface: (WritingLayoutPlan, Ready) -> Surface
+  @State private var footnoteHeight = WritingChromeMetrics.standard.headerHeight
 
   var body: some View {
     GeometryReader { proxy in
       let size = CGSize(
         width: proxy.size.width,
-        height: max(0, proxy.size.height - (footnote == nil ? 0 : footnoteHeight)))
+        height: max(0, proxy.size.height - (footnote == nil ? 0 : CGFloat(footnoteHeight))))
       if let resolved = resolve(size) {
         VStack(spacing: 0) {
           ScrollView(
@@ -164,7 +165,7 @@ struct WritingPaneChrome<Ready, Header: View, Surface: View>: View {
           .scrollDisabled(resolved.plan.overflowAxes.isEmpty)
           .frame(width: size.width, height: size.height)
           if let footnote {
-            note(footnote).frame(width: size.width, height: footnoteHeight)
+            note(footnote).writingFootnote(height: $footnoteHeight)
           }
         }
         .background(MacTheme.face)
@@ -183,8 +184,6 @@ struct WritingPaneChrome<Ready, Header: View, Surface: View>: View {
       }
     }
   }
-
-  private var footnoteHeight: CGFloat { WritingChromeMetrics.standard.headerHeight }
 
   private func note(_ words: String) -> some View {
     Text(words)
