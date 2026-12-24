@@ -643,7 +643,8 @@ impl Core {
             crate::terminal_status::SHELL_ACTIVE
         }
         .into();
-        self.note_start_size(id, &saved, &instance.spawn);
+        self.terminal_sizes()
+            .note_start(id, &saved, &instance.spawn);
         // The size is durable: nobody waits for the supervisor to take it.
         self.send_size(id, &saved);
         self.save_runtime(id, saved)
