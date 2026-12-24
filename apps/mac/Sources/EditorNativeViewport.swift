@@ -57,7 +57,8 @@ struct EditorNativeViewport: NSViewRepresentable {
     var parent: EditorNativeViewport
     /// TextKit 1 on purpose: a plain text view starts on TextKit 2, which lays out every line
     /// of the page before the first draw, and the editor measurements run on TextKit 1.
-    private let textView = EditorTextView(usingTextLayoutManager: false)
+    let textView = EditorTextView(usingTextLayoutManager: false)
+    let caret = EditorCaretKeeper()
     private weak var scrollView: NSScrollView?
     private var gutter: EditorLineGutter?
     private var renderedIdentity: String?
@@ -82,7 +83,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     private var requestedViewportStart: UInt32?
     /// True from an undo or redo request until its text is on screen; edits
     /// wait so they are never computed against text the engine replaced.
-    private var replayingHistory = false
+    private(set) var replayingHistory = false
     private var replayRendersAfterRevision: String?
     private var documentHeight: CGFloat = 0
     /// Rows of the loaded page; one per line unless soft wrap is on.
@@ -149,6 +150,11 @@ struct EditorNativeViewport: NSViewRepresentable {
       defer { updating = false }
       let content =
         "\(page.file.fileId):\(page.file.revision):\(diagnosticIdentity(view.diagnostics)):\(SoyehtThemeStore.shared.activeTheme.rawValue)"
+      caret.follow(page.file.fileId)
+      // A page read before the last key would take it off the screen: the reload draws.
+      let edited = caret.isNewer(than: view.pageRead)
+      if edited, renderedContent != content || renderedTo != page.toLine { return }
+      if !edited, caret.tookPage() { (renderedContent, renderedIdentity) = (nil, nil) }
       let viewport = placeWindow(page, content: content, diagnostics: view.diagnostics)
       viewportStart = viewport.fromLine
       if requestedViewportStart == page.fromLine { requestedViewportStart = nil }
@@ -160,27 +166,23 @@ struct EditorNativeViewport: NSViewRepresentable {
       updateVirtualGeometry(viewport)
       let identity = "\(content):\(viewport.fromLine):\(viewport.toLine)"
       if renderedIdentity != identity {
-        let selection = textView.selectedRanges
-        let carried = EditorDisplayWindow.carried(
-          selection.map(\.rangeValue), text: textView.string, from: previousViewportStart,
-          into: viewport)
         guard let storage = textView.textStorage else { return }
+        let selections = caret.selections(
+          in: viewport, previous: selectedRanges, text: textView.string,
+          from: previousViewportStart, published: parent.selectedPosition)
         storage.setAttributedString(attributed(viewport, diagnostics: view.diagnostics))
         renderedIdentity = identity
         renderedContent = content
         renderedTo = viewport.toLine
         measureWrap()
         updateVirtualGeometry(viewport)
-        textView.selectedRanges =
-          carried.map { $0.map(NSValue.init(range:)) }
-          ?? selections(
-            afterLoading: viewport, previousStart: previousViewportStart, previous: selection)
+        textView.selectedRanges = selections.map(NSValue.init(range:))
         textView.needsDisplay = true
         gutter?.needsDisplay = true
         // The text under the caret changed, so the status bar must re-read it.
         selectionChanged()
       }
-      applyNavigation(viewport)
+      if !edited { applyNavigation(viewport) }
       applyFind(viewport)
       if let before = replayRendersAfterRevision, viewport.file.revision != before {
         replayRendersAfterRevision = nil
@@ -250,6 +252,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     private func selectedTextRange() -> SoyehtProtocol.TextRange? {
+      if let away = caret.away { return SoyehtProtocol.TextRange(start: away, end: away) }
       let range = textView.selectedRange()
       guard let start = position(at: range.location),
         let end = position(at: NSMaxRange(range))
@@ -389,7 +392,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     /// Selections and a navigation target on the page stay in the window.
     private func windowTop(_ page: FileReadResult) -> UInt32 {
       guard wrapLayout.columns == nil else { return page.fromLine }
-      var required = wholePageRequested ? page.fromLine : selectionFloorLine
+      var required = wholePageRequested ? page.fromLine : caret.away?.line ?? selectionFloorLine
       if let target = parent.navigationTarget, target.fileId == page.file.fileId,
         target.id != appliedNavigationId
       {
@@ -454,7 +457,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func insert(_ inserted: String, ranges: [NSRange]) -> Bool {
-      if replayingHistory { return true }
+      if replayingHistory || waits(ranges, { _ = $0.insert(inserted, ranges: $1) }) { return true }
       guard
         let plan = EditorEditing.insertionPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
@@ -465,7 +468,9 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func delete(_ ranges: [NSRange], backward: Bool) -> Bool {
-      if replayingHistory { return true }
+      if replayingHistory || waits(ranges, { _ = $0.delete($1, backward: backward) }) {
+        return true
+      }
       guard
         let plan = EditorEditing.deletionPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
@@ -476,6 +481,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func replaceVerbatim(_ ranges: [NSRange], with strings: [String]) -> Bool {
+      if waits(ranges, { _ = $0.replaceVerbatim($1, with: strings) }) { return true }
       guard !replayingHistory,
         let plan = EditorEditing.verbatimPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
@@ -508,7 +514,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func toggleComment(_ ranges: [NSRange]) {
-      if replayingHistory { return }
+      if replayingHistory || waits(ranges, { $0.toggleComment($1) }) { return }
       guard
         let plan = EditorEditing.toggleCommentPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
@@ -518,6 +524,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func selectNextOccurrence(_ ranges: [NSRange]) {
+      if waits(ranges, { $0.selectNextOccurrence($1) }) { return }
       var selections = ranges
       if selections.first?.length == 0, let offset = selections.first?.location,
         let word = EditorEditing.wordRange(text: textView.string, at: offset)
@@ -531,7 +538,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func addCursor(at offset: Int) {
-      var selections = textView.selectedRanges.map(\.rangeValue)
+      var selections = caret.away == nil ? selectedRanges : []
       let added = NSRange(location: offset, length: 0)
       guard !selections.contains(added) else { return }
       selections.append(added)
@@ -552,6 +559,7 @@ struct EditorNativeViewport: NSViewRepresentable {
 
     func handleVim(_ key: EditorVimKey, ranges: [NSRange]) -> Bool {
       guard parent.vimEnabled else { return false }
+      if waits(ranges, { _ = $0.handleVim(key, ranges: $1) }) { return true }
       let result = vim.handle(
         key, text: textView.string, viewportStartLine: viewportStart,
         selections: ranges, language: language)
@@ -566,6 +574,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
+      if !updating { caretWasPlaced() }
       selectionChanged()
     }
 
@@ -597,7 +606,9 @@ struct EditorNativeViewport: NSViewRepresentable {
     private func apply(_ plan: EditorInputPlan) {
       // Queued first: following the caret may ask for a page, and that read waits for the edits.
       if !plan.edits.isEmpty {
-        parent.client.enqueueEditorEdits(fileId: parent.view.file.fileId, edits: plan.edits)
+        let fileId = parent.view.file.fileId
+        caret.edited(over: parent.client.editorFiles[fileId]?.pageRead ?? parent.view.pageRead)
+        parent.client.enqueueEditorEdits(fileId: fileId, edits: plan.edits)
       }
       EditorTextLayout.apply(plan, to: textView)
       selectionChanged()
@@ -664,23 +675,6 @@ struct EditorNativeViewport: NSViewRepresentable {
       }
     }
 
-    private func validSelections(_ values: [NSValue], length: Int) -> [NSValue] {
-      let valid = values.filter { NSMaxRange($0.rangeValue) <= length }
-      return valid.isEmpty ? [NSValue(range: NSRange(location: 0, length: 0))] : valid
-    }
-
-    private func selections(
-      afterLoading viewport: FileReadResult, previousStart: UInt32, previous: [NSValue]
-    ) -> [NSValue] {
-      guard previousStart != viewport.fromLine else {
-        return validSelections(previous, length: textView.string.utf16.count)
-      }
-      guard let position = parent.selectedPosition,
-        let offset = EditorViewportPaging.localOffset(position, in: viewport)
-      else { return [NSValue(range: NSRange(location: 0, length: 0))] }
-      return [NSValue(range: NSRange(location: offset, length: 0))]
-    }
-
     /// Lands an undo, redo, go-to or find target: the caret (or the match
     /// selection) clamped to the loaded text, scrolled into view.
     private func applyNavigation(_ viewport: FileReadResult) {
@@ -691,6 +685,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       else { return }
       appliedNavigationId = target.id
       textView.setSelectedRange(range)
+      caretWasPlaced()
       textView.scrollRangeToVisible(range)
       selectionChanged()
     }
@@ -704,7 +699,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         self.selectionPublishScheduled = false
-        let position = self.position(at: self.textView.selectedRange().location)
+        let position = self.caret.away ?? self.caretPosition()
         self.selectionFloorLine = self.floorLine(of: self.textView.selectedRanges, first: position)
         self.parent.selectedPosition = position
         self.gutter?.selectedLine = position?.line
@@ -754,7 +749,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       do { try await operation() } catch { parent.client.problem = error.localizedDescription }
     }
 
-    private func position(at offset: Int) -> TextPosition? {
+    func position(at offset: Int) -> TextPosition? {
       EditorEditing.textPosition(
         text: textView.string, viewportStartLine: viewportStart, utf16Offset: offset)
     }

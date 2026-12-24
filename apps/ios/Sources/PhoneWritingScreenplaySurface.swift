@@ -131,7 +131,6 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       updateAccessibilityValue(scale: desired)
 
       guard let viewport = parent.file.viewport else { return }
-      text.firstLine = viewport.fromLine
       let identity = [
         viewport.file.revision,
         String(viewport.fromLine),
@@ -140,9 +139,9 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
         String(describing: SoyehtThemeStore.shared.activeTheme),
       ].joined(separator: ":")
       if identity != renderedIdentity {
-        text.source = EditorEditing.viewportText(viewport.lines)
+        let selection = text.show(viewport, selection: textView.selectedRange)
         renderedIdentity = identity
-        render(selection: text.clamped(textView.selectedRange))
+        render(selection: selection)
       }
       updateElementMenu()
     }
@@ -177,6 +176,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
 
     func textViewDidChangeSelection(_ textView: UITextView) {
       guard !applying else { return }
+      text.selected(textView.selectedRange)
       parent.onSelectionActivity(textView.selectedRange.length > 0)
       updateElementMenu()
     }
@@ -185,7 +185,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       _ textView: UITextView, shouldChangeTextIn range: NSRange,
       replacementText: String
     ) -> Bool {
-      guard !applying,
+      guard !applying, text.away == nil,
         let edit = ScreenplayInteraction.typingEdit(
           source: text.source, firstLine: text.firstLine, range: range, replacement: replacementText
         )
@@ -278,7 +278,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
     }
 
     private func applyLine(kind: ScreenplayElementKind, value: String, range: NSRange) {
-      guard
+      guard text.away == nil,
         let edit = ScreenplayInteraction.typingEdit(
           source: text.source, firstLine: text.firstLine, range: range,
           replacement: ScreenplayInteraction.formattedLine(value, as: kind))

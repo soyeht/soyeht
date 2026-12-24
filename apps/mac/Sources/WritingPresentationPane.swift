@@ -301,13 +301,12 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     func update() {
       guard let viewport = parent.view.viewport else { return }
       textView.applyWritingPalette()
-      let next = WritingViewportText(lines: viewport.lines, firstLine: viewport.fromLine)
       let nextRevision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       if nextRevision != revision || renderedTheme != SoyehtThemeStore.shared.activeTheme {
-        text = next
+        let selection = text.show(viewport, selection: textView.selectedRange())
         revision = nextRevision
         renderedTheme = SoyehtThemeStore.shared.activeTheme
-        render(selection: text.clamped(textView.selectedRange()))
+        render(selection: selection)
       }
       if let line = parent.targetLine, line >= viewport.fromLine, line < viewport.toLine {
         scroll(to: line)
@@ -316,6 +315,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
+      if !applying { text.selected(textView.selectedRange()) }
       guard !applying, let position = text.position(utf16Offset: textView.selectedRange().location)
       else { return }
       parent.activeLine = position.line

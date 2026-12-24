@@ -48,13 +48,12 @@ struct ScreenplayViewport: WritingScrollViewport {
       guard let viewport = parent.view.viewport else { return }
       textView.applyWritingPalette()
       applyPageGeometry(scrollView)
-      let next = WritingViewportText(lines: viewport.lines, firstLine: viewport.fromLine)
       let revision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       if revision != renderedRevision || renderedTheme != SoyehtThemeStore.shared.activeTheme {
-        text = next
+        let selection = text.show(viewport, selection: textView.selectedRange())
         renderedRevision = revision
         renderedTheme = SoyehtThemeStore.shared.activeTheme
-        render(selection: text.clamped(textView.selectedRange()))
+        render(selection: selection)
       } else if parent.activeLine != currentLine() || focusApplied != parent.document.focusMode {
         restyle(selection: text.clamped(textView.selectedRange()))
       }
@@ -113,6 +112,7 @@ struct ScreenplayViewport: WritingScrollViewport {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
+      if !applying { text.selected(textView.selectedRange()) }
       guard !applying, let position = text.position(utf16Offset: textView.selectedRange().location)
       else { return }
       if parent.activeLine != position.line {
@@ -172,7 +172,7 @@ struct ScreenplayViewport: WritingScrollViewport {
     }
 
     private func replace(_ range: NSRange, with replacement: String) {
-      guard
+      guard text.away == nil,
         let edit = ScreenplayInteraction.typingEdit(
           source: text.source, firstLine: text.firstLine, range: range, replacement: replacement)
       else { return }

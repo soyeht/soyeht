@@ -40,11 +40,12 @@ extension EngineClient {
       return
     }
     if let view = editorFiles.values.first(where: { $0.file.paneId == paneId }) {
-      guard view.viewport == nil || refreshing else { return }
-      let held = view.viewport.map { $0.toLine - $0.fromLine }
-      _ = try await readEditorFile(
-        fileId: view.file.fileId, fromLine: view.viewport?.fromLine ?? 0,
-        lineCount: held ?? EditorViewportPaging.pageLines)
+      if view.viewport == nil {
+        try await readFirstEditorPage(view.file.fileId)
+      } else if refreshing {
+        // As any reload, it never takes a key typed meanwhile off the screen.
+        try await refreshEditorFile(view.file.fileId)
+      }
       return
     }
     try await loadEditorTabs(workspaceId: pane.workspaceId)
@@ -53,7 +54,25 @@ extension EngineClient {
     else {
       throw ClientFailure.editorCommand(ClientPolicy.editorNoFile)
     }
-    _ = try await readEditorFile(
-      fileId: tab.fileId, fromLine: 0, lineCount: EditorViewportPaging.pageLines)
+    try await readFirstEditorPage(tab.fileId)
+  }
+
+  private func readFirstEditorPage(_ fileId: String) async throws {
+    try await readEditorFile(
+      fileId: fileId, fromLine: 0, lineCount: EditorViewportPaging.pageLines)
+  }
+
+  /// The text the engine holds from `start` on, as many lines as a page has: an edit may have
+  /// added lines to the page that is loaded, and the caret is on one of them. A file that got
+  /// shorter has no line at `start` any more, and its first page is read.
+  func fullEditorPage(_ fileId: String, from start: UInt32) async throws -> FileReadResult {
+    do {
+      return try await previewEditorFile(
+        fileId: fileId, source: .buffer, fromLine: start,
+        lineCount: EditorViewportPaging.pageLines)
+    } catch ClientFailure.remote(ErrorKind.invalid_params.rawValue, _, _) where start > 0 {
+      return try await previewEditorFile(
+        fileId: fileId, source: .buffer, lineCount: EditorViewportPaging.pageLines)
+    }
   }
 }

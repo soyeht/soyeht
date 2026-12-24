@@ -62,6 +62,13 @@ watches the disk, keeps history); the app renders and edits.
     Replace All) is never overtaken by one that only follows the scroll position, which is
     dropped until the jump has landed; between two of a kind the later wins, and a key or a
     change that overtook one asks it again, as for the reload after a save, a change or a write.
+9d. The caret stays where the person's last edit, click or jump put it, as a line and column of
+    the file. A reload reads a full page, so it holds the lines an edit added; a page that starts
+    past the end of a file that got shorter is replaced by the file's first. While the loaded
+    page does not hold the caret's line, a key is never done at the place the view draws the
+    caret instead: in the code view it waits until the caret's page is read and is done there,
+    and in a writing pane, which has one page, nothing is typed until the person places the
+    caret.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.

@@ -4,27 +4,48 @@ import SoyehtProtocol
 /// The text of the lines a writing viewport holds, and the offsets that name its lines. Every
 /// writing surface edits one of these, so the Mac and iOS panes resolve a position, clamp a
 /// selection and find a line the same way.
-public struct WritingViewportText: Equatable, Sendable {
+public struct WritingViewportText: Sendable {
   public var source: String
   public var firstLine: UInt32
+  /// The caret's place in the document while `source` does not hold its line: the page is full,
+  /// and an edit pushed the line past it. Nothing is typed until the person puts the caret
+  /// somewhere, since the end of the text, where it is drawn, is not where they left it.
+  public private(set) var away: TextPosition?
 
   public init(source: String = "", firstLine: UInt32 = 0) {
     self.source = source
     self.firstLine = firstLine
   }
 
-  public init(lines: [EditorLine], firstLine: UInt32) {
-    self.init(source: EditorEditing.viewportText(lines), firstLine: firstLine)
+  /// Shows `viewport` in place of the text, and returns `selection` where its lines now are, or
+  /// the end of the text when the viewport does not hold them (`away`).
+  public mutating func show(_ viewport: FileReadResult, selection: NSRange) -> NSRange {
+    let caret = away ?? position(utf16Offset: selection.location)
+    let carried =
+      away == nil
+      ? EditorDisplayWindow.carried([selection], text: source, from: firstLine, into: viewport)
+      : nil
+    source = EditorEditing.viewportText(viewport.lines)
+    firstLine = viewport.fromLine
+    if let range = carried?.first { return range }
+    let offset = caret.flatMap { EditorViewportPaging.localOffset($0, in: viewport) }
+    away = offset == nil ? caret ?? TextPosition(line: .max, column: 0) : nil
+    return NSRange(location: offset ?? source.utf16.count, length: 0)
+  }
+
+  /// The text view has its selection at `range`. Off the end, the person put it there.
+  public mutating func selected(_ range: NSRange) {
+    if away != nil, range.location != source.utf16.count { away = nil }
   }
 
   /// Replaces `range` of `source` with `replacement`. Returns the edit to send to the engine and
   /// the offset just after the replacement, or nil, leaving the text as it was, when `range`
-  /// does not lie in it.
+  /// does not lie in it or the caret is `away`.
   public mutating func replace(
     _ range: NSRange, with replacement: String
   ) -> (edit: TextEdit, cursor: Int)? {
     let raw = source as NSString
-    guard NSMaxRange(range) <= raw.length,
+    guard away == nil, NSMaxRange(range) <= raw.length,
       let start = position(utf16Offset: range.location),
       let end = position(utf16Offset: NSMaxRange(range))
     else { return nil }
@@ -45,13 +66,12 @@ public struct WritingViewportText: Equatable, Sendable {
     position(utf16Offset: utf16Offset)?.line ?? firstLine
   }
 
-  /// `range` kept inside `source`; a range that starts outside it becomes the start.
+  /// `range` kept inside `source`; one that starts past it becomes its end, the nearest place.
   public func clamped(_ range: NSRange) -> NSRange {
     let length = source.utf16.count
-    guard range.location != NSNotFound, range.location <= length else {
-      return NSRange(location: 0, length: 0)
-    }
-    return NSRange(location: range.location, length: min(range.length, length - range.location))
+    guard range.location != NSNotFound else { return NSRange(location: length, length: 0) }
+    let start = min(range.location, length)
+    return NSRange(location: start, length: min(range.length, length - start))
   }
 
   /// The UTF-16 offset where a document line starts, if the viewport holds it.

@@ -56,14 +56,14 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
 
     func update(_ textView: UITextView) {
       guard let viewport = parent.view.viewport else { return }
-      text.firstLine = viewport.fromLine
       let identity = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       let theme = SoyehtThemeStore.shared.activeTheme
       let needsContent = identity != renderedIdentity
       let needsStyle = renderedFont != parent.document.font || renderedTheme != theme
       guard needsContent || needsStyle else { return }
-      if needsContent { text.source = EditorEditing.viewportText(viewport.lines) }
-      let selection = textView.selectedRange
+      let selection =
+        needsContent
+        ? text.show(viewport, selection: textView.selectedRange) : textView.selectedRange
       textView.attributedText = NSAttributedString(string: text.source, attributes: attributes())
       textView.selectedRange = text.clamped(selection)
       textView.typingAttributes = attributes()
@@ -79,7 +79,7 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
     ) -> Bool {
       let replacement = EditorLocalReplacement(range: range, text: replacementText)
       let cursor = NSRange(location: range.location + replacementText.utf16.count, length: 0)
-      guard
+      guard text.away == nil,
         let plan = EditorEditing.replacementPlan(
           text: text.source, viewportStartLine: text.firstLine,
           replacements: [replacement], selections: [cursor])
@@ -91,6 +91,7 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
+      text.selected(textView.selectedRange)
       parent.onSelectionActivity(textView.selectedRange.length > 0)
     }
 

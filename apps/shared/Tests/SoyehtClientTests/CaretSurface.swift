@@ -1,0 +1,244 @@
+#if os(macOS)
+  import Foundation
+  import SoyehtProtocol
+  import Testing
+
+  @testable import SoyehtClient
+
+  /// A place in the file as its line and column, which can be compared.
+  func place(_ position: TextPosition?) -> [UInt32]? { position.map { [$0.line, $0.column] } }
+
+  /// The engine's side of one file: it applies writes, and answers reads from the text it then
+  /// has, as `file.read` does.
+  @MainActor final class TextEngine {
+    let client = EngineClient(socket: "/tmp/sn-editor-caret/engine.sock")
+    private(set) var lines: [String]
+    private(set) var revision = 1
+    var refusesWrites = false
+
+    init(_ text: String, opened: UInt32 = 200) throws {
+      lines = text.components(separatedBy: "\n")
+      client.connected = true
+      client.connectionActor = Actor(role: .human_local, client: "test")
+      client.requestStub = { [weak self] method, params in
+        guard let self else { throw ClientFailure.disconnected }
+        return try self.answer(method, params)
+      }
+      client.acceptEditorRead(try page(from: 0, count: opened))
+    }
+
+    var text: String { lines.joined(separator: "\n") }
+    var view: EditorFileView? { client.editorFiles["file-1"] }
+
+    /// Nothing typed is on its way, and the page the client holds has all of it.
+    var isSettled: Bool {
+      client.editorWriteTasks["file-1"] == nil && client.editorRefreshTasks["file-1"] == nil
+        && view?.viewport?.file.revision == "\(revision)"
+    }
+
+    /// Another program leaves only the first `count` lines, and the engine says the file changed.
+    func truncate(to count: Int) throws {
+      lines = Array(lines.prefix(count))
+      revision += 1
+      try client.applyEditorEvent(
+        .fileChangedOnDisk,
+        try .encoded(
+          FileChangedOnDiskEvent(
+            eventId: "1", at: "", fileId: "file-1", diskRevision: "\(revision)", changedLines: [])))
+    }
+
+    private var file: FileDocument {
+      FileDocument(
+        fileId: "file-1", paneId: "pane-1", workspaceId: "workspace-1", path: "wide.md",
+        language: .markdown, revision: "\(revision)", diskRevision: "1",
+        lineCount: UInt32(lines.count), byteCount: "\(text.utf8.count)", dirty: revision > 1,
+        conflicted: false, watching: true)
+    }
+
+    private func page(from: UInt32, count: UInt32) throws -> FileReadResult {
+      guard from < lines.count else {
+        throw ClientFailure.remote(ErrorKind.invalid_params.rawValue, "outside the document")
+      }
+      let end = min(from + count, UInt32(lines.count))
+      return FileReadResult(
+        file: file, source: .buffer, fromLine: from, toLine: end,
+        lines: (from..<end).map { EditorLine(line: $0, text: lines[Int($0)], highlights: []) })
+    }
+
+    private func answer(_ method: RequestMethod, _ params: JsonValue) throws -> JsonValue {
+      switch method {
+      case .fileRead:
+        let asked = try params.decoded(FileReadParams.self)
+        return try .encoded(try page(from: asked.fromLine, count: asked.lineCount))
+      case .fileWrite:
+        let write = try params.decoded(FileWriteParams.self)
+        if refusesWrites { throw ClientFailure.disconnected }
+        #expect(write.baseRevision == "\(revision)")
+        for edit in write.edits.reversed() { apply(edit) }
+        revision += 1
+        return try .encoded(FileWriteResult(file: file, changedLines: []))
+      default: throw ClientFailure.disconnected
+      }
+    }
+
+    private func apply(_ edit: TextEdit) {
+      let (start, end) = (edit.range.start, edit.range.end)
+      let head = (lines[Int(start.line)] as NSString).substring(to: Int(start.column))
+      let tail = (lines[Int(end.line)] as NSString).substring(from: Int(end.column))
+      lines.replaceSubrange(
+        Int(start.line)...Int(end.line),
+        with: (head + edit.text + tail).components(separatedBy: "\n"))
+    }
+  }
+
+  /// What the Mac's code view does with a page, a key and a scroll (`EditorNativeViewport`), on a
+  /// plain string in place of the text view.
+  @MainActor final class CaretSurface {
+    let engine: TextEngine
+    let caret = EditorCaretKeeper()
+    private let wraps: Bool
+    private(set) var text = ""
+    private(set) var ranges = [NSRange(location: 0, length: 0)]
+    private var start: UInt32 = 0
+    private var top: UInt32?
+    private var visibleFrom: UInt32 = 0
+    private var drawn = ""
+    private var landed: String?
+    private var loading = false
+
+    init(_ text: String, wraps: Bool = false) async throws {
+      engine = try TextEngine(text)
+      self.wraps = wraps
+      try await settle()
+    }
+
+    private var client: EngineClient { engine.client }
+
+    /// The caret's place in the file, as the status bar shows it.
+    var position: [UInt32]? { place(currentPosition) }
+
+    private var currentPosition: TextPosition? { caret.away ?? position(ranges[0].location) }
+
+    private func position(_ offset: Int) -> TextPosition? {
+      EditorEditing.textPosition(text: text, viewportStartLine: start, utf16Offset: offset)
+    }
+
+    func draw() {
+      guard let view = engine.view, let page = view.viewport else { return }
+      caret.follow("file-1")
+      if caret.isNewer(than: view.pageRead) { return }
+      if caret.tookPage() { drawn = "" }
+      let target = client.editorNavigationTarget.flatMap { $0.id == landed ? nil : $0 }
+      top =
+        wraps
+        ? page.fromLine
+        : EditorDisplayWindow.top(
+          pageFrom: page.fromLine, pageTo: page.toLine, current: top, visibleFrom: visibleFrom,
+          required: [target?.position.line, currentPosition?.line].compactMap { $0 }.min())
+      let shown = EditorDisplayWindow.viewport(page, top: top ?? 0)
+      let identity = "\(page.file.revision):\(shown.fromLine):\(shown.toLine)"
+      if identity != drawn {
+        ranges = caret.selections(
+          in: shown, previous: ranges, text: text, from: start, published: nil)
+        (text, start, drawn) = (EditorEditing.viewportText(shown.lines), shown.fromLine, identity)
+      }
+      if let target, let range = EditorViewportPaging.landing(target, in: shown) {
+        landed = target.id
+        select(range)
+        visibleFrom = target.position.line > 10 ? target.position.line - 10 : 0
+      }
+      readAhead(view, page)
+    }
+
+    private func readAhead(_ view: EditorFileView, _ page: FileReadResult) {
+      visibleFrom = min(visibleFrom, page.file.lineCount - 1)
+      guard !loading,
+        let from = EditorViewportPaging.requestedStart(
+          visibleFrom: visibleFrom, visibleLines: 20, loadedFrom: page.fromLine,
+          loadedTo: page.toLine, totalLines: page.file.lineCount,
+          askedLines: view.viewportRequestedLines)
+      else { return }
+      loading = true
+      Task {
+        defer { loading = false }
+        try await client.loadEditorViewport(fileId: "file-1", fromLine: from)
+      }
+    }
+
+    private func select(_ range: NSRange) {
+      ranges = [range]
+      caret.placed(on: position(range.location)?.line)
+    }
+
+    func scroll(to line: UInt32) {
+      visibleFrom = line
+      draw()
+    }
+
+    /// Puts the caret there, as a click, an arrow key or Command-Down does; the end without
+    /// `column`.
+    func click(line: Int, column: Int = .max) throws {
+      let page = try #require(engine.view?.viewport)
+      let place = TextPosition(line: UInt32(line), column: UInt32(clamping: column))
+      let held = EditorDisplayWindow.viewport(page, top: start)
+      select(
+        NSRange(
+          location: try #require(EditorViewportPaging.localOffset(place, in: held)), length: 0))
+    }
+
+    /// Keys, one after the other.
+    func type(_ keys: String) {
+      for key in keys { press { $0.insertion(String(key)) } }
+    }
+
+    func paste(_ string: String) {
+      press {
+        EditorEditing.verbatimPlan(
+          text: $0.text, viewportStartLine: $0.start, ranges: $0.ranges, strings: [string])
+      }
+    }
+
+    func backspace() {
+      press {
+        EditorEditing.deletionPlan(
+          text: $0.text, viewportStartLine: $0.start, ranges: $0.ranges, backward: true,
+          language: .markdown)
+      }
+    }
+
+    private func insertion(_ key: String) -> EditorInputPlan? {
+      EditorEditing.insertionPlan(
+        text: text, viewportStartLine: start, ranges: ranges, inserted: key, language: .markdown)
+    }
+
+    private func press(_ key: @escaping @MainActor (CaretSurface) -> EditorInputPlan?) {
+      let waits = caret.holds {
+        [weak self] in
+        self?.press(key)
+      } bring: { [client] place in
+        do {
+          try await client.goToEditorLine("file-1", line: place.line, column: place.column)
+          return true
+        } catch { return false }
+      }
+      guard !waits, let plan = key(self) else { return }
+      caret.edited(over: engine.view?.pageRead ?? 0)
+      client.enqueueEditorEdits(fileId: "file-1", edits: plan.edits)
+      text = EditorEditing.applying(plan.replacements, to: text)
+      ranges = plan.selections
+    }
+
+    /// Draws until every key is written, the reload it is owed is drawn and the view has its page.
+    func settle(revision: Int? = nil) async throws {
+      try await until {
+        draw()
+        return engine.isSettled && !loading && engine.revision >= revision ?? 1
+      }
+      draw()
+    }
+  }
+
+  func numberedLines(_ count: Int) -> String {
+    (1...count).map { "line \($0)" }.joined(separator: "\n")
+  }
+#endif

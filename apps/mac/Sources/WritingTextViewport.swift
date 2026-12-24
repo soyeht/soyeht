@@ -42,16 +42,15 @@ struct WritingTextViewport: WritingScrollViewport {
     func update(_ scrollView: NSScrollView) {
       guard let viewport = parent.view.viewport else { return }
       textView.applyWritingPalette()
-      let next = WritingViewportText(lines: viewport.lines, firstLine: viewport.fromLine)
       let revision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       if revision != renderedRevision || renderedFont != parent.document.font
         || renderedTheme != SoyehtThemeStore.shared.activeTheme
       {
-        text = next
+        let selection = text.show(viewport, selection: textView.selectedRange())
         renderedRevision = revision
         renderedFont = parent.document.font
         renderedTheme = SoyehtThemeStore.shared.activeTheme
-        render(selection: text.clamped(textView.selectedRange()))
+        render(selection: selection)
       } else if parent.activeLine != currentLine() || parent.document.focusMode != focusApplied {
         render(selection: text.clamped(textView.selectedRange()))
       }
@@ -61,6 +60,7 @@ struct WritingTextViewport: WritingScrollViewport {
     func textViewDidChangeSelection(_ notification: Notification) {
       guard !rendering else { return }
       let range = textView.selectedRange()
+      text.selected(range)
       guard let start = text.position(utf16Offset: range.location),
         let end = text.position(utf16Offset: NSMaxRange(range))
       else { return }

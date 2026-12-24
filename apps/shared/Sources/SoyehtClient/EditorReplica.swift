@@ -16,6 +16,8 @@ public struct EditorFileView: Sendable {
   /// How many lines were asked for when the viewport was read; nil for the page `file.open`
   /// returned, which is a short one by choice.
   public var viewportRequestedLines: UInt32?
+  /// When the viewport was taken (`EditorPageOrder`), which tells it from an older one.
+  public var pageRead: UInt64 = 0
   /// The diff against HEAD, read after the text is shown (`EngineClient.loadEditorDiff`).
   public var diff: EditorDiffState = .none
 
@@ -217,10 +219,7 @@ extension EngineClient {
       let generation = editorRefreshGeneration[fileId] ?? 0
       let answer: Result<FileReadResult, any Error>
       do {
-        answer = .success(
-          try await previewEditorFile(
-            fileId: fileId, source: .buffer, fromLine: start,
-            lineCount: EditorViewportPaging.pageLines))
+        answer = .success(try await fullEditorPage(fileId, from: start))
       } catch {
         answer = .failure(error)
       }
@@ -587,19 +586,18 @@ extension EngineClient {
       column: location.range.start.column)
   }
 
-  /// Reads the loaded page again. An answer that a key, a change or another page overtook is not
-  /// shown; the reload asks again.
-  private func refreshEditorFile(_ fileId: String) async throws {
+  /// Reads the loaded page again, a full one: an edit may have added lines to it, and the caret
+  /// is on one of them. An answer that a key, a change or another page overtook is not shown; the
+  /// reload asks again.
+  func refreshEditorFile(_ fileId: String) async throws {
     guard let viewport = editorFiles[fileId]?.viewport else { return }
     let generation = editorRefreshGeneration[fileId] ?? 0
     let turn = editorPageTurns[fileId]
     // Asked while a write is queued or running, the answer may not hold it: not asked at all.
     if editorReadIsCurrent(fileId, generation) {
-      let result = try await previewEditorFile(
-        fileId: fileId, source: .buffer, fromLine: viewport.fromLine,
-        lineCount: max(1, viewport.toLine - viewport.fromLine))
+      let result = try await fullEditorPage(fileId, from: viewport.fromLine)
       if editorReadIsCurrent(fileId, generation), editorPageTurns[fileId] == turn {
-        acceptEditorRead(result)
+        acceptEditorRead(result, requested: EditorViewportPaging.pageLines)
         return
       }
     }
@@ -667,7 +665,7 @@ extension EngineClient {
   }
 
   /// Takes a read. `requested` is how many lines it asked for; a read that does not say (the
-  /// page `file.open` returns, a reload of the loaded page) keeps what the page it replaces had.
+  /// page `file.open` returns) keeps what the page it replaces had.
   func acceptEditorRead(_ result: FileReadResult, requested: UInt32? = nil) {
     upsertEditor(result.file) {
       if let requested {
@@ -677,6 +675,7 @@ extension EngineClient {
       }
       $0.saveStatus.read(result)
       $0.viewport = result
+      $0.pageRead = EditorPageOrder.next()
     }
   }
 
