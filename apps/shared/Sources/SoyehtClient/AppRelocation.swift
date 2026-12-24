@@ -120,8 +120,6 @@
       }
     }
 
-    public var hasReport: Bool { report != nil }
-
     public var reportTitle: String {
       if case .relaunchFailed = phase {
         ClientPolicy.appMoveRelaunchFailedTitle
@@ -149,6 +147,31 @@
       case .notNeeded, .moving, .moved: nil
       case .relaunchFailed: ClientPolicy.appMoveRelaunchFailed
       default: ClientPolicy.appMoveExplanation
+      }
+    }
+
+    /// The question on screen: the offer, the replacement or the report of a move.
+    public var question: QuestionPresentation? {
+      if asksToMove { return .appMove }
+      if asksToReplace { return .appMoveReplace }
+      guard let report else { return nil }
+      return .appMoveReport(title: reportTitle, report: report, offersRetry: offersRetry)
+    }
+
+    /// The person answered `asked`. An answer to a question that is no longer the one on screen
+    /// does nothing, so a key pressed twice cannot agree to the next question.
+    public func answer(
+      _ answer: QuestionPresentation.Answer, to asked: QuestionPresentation
+    ) async {
+      guard asked == question else { return }
+      switch phase {
+      case .offered:
+        if answer == .confirm { await move() } else { decline() }
+      case .confirmingReplace:
+        if answer == .confirm { await confirmReplace() } else { cancelReplace() }
+      default:
+        acknowledge()
+        if answer == .confirm { await move() }
       }
     }
 

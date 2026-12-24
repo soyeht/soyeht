@@ -20,7 +20,6 @@ struct PhoneHome: View {
   @Bindable var model: PhoneModel
   @State private var scanning = false
   @State private var uri = ""
-  @State private var forgetFromStatus = false
   @State private var forgetFromMenu = false
   @State private var showingSettings = false
   var body: some View {
@@ -68,26 +67,12 @@ struct PhoneHome: View {
         Text(incoming.message)
       }
   }
-  /// The question before the credential goes. It hangs on the control that asks it: on an iPad a
-  /// confirmation is a popover, and one attached to the whole screen never showed.
-  private func confirmsForget(_ control: some View, isPresented: Binding<Bool>) -> some View {
-    control.confirmationDialog(
-      "Forget this computer?", isPresented: isPresented, titleVisibility: .visible
-    ) {
-      Button("Forget", role: .destructive) { model.forgetMac() }
-      Button("Cancel", role: .cancel) {}
-    } message: {
-      Text(
-        "The credential will be removed from this device. To revoke access at the engine, use the computer."
-      )
-    }
-  }
   /// Once a Mac is paired, its workspaces own the screen; before that, onboarding or the
   /// pending pairing does.
   @ViewBuilder private var root: some View {
     if model.pairing == nil, let client = model.client {
       PhoneWorkspaceSplit(client: client, requestedPaneId: $model.requestedPaneId) {
-        connectionStatus(client)
+        PhoneComputerStatus(status: $0, forget: model.forgetMac)
       } options: {
         macOptions
       }
@@ -101,25 +86,8 @@ struct PhoneHome: View {
       }
     }
   }
-  private func connectionStatus(_ client: EngineClient) -> some View {
-    VStack(spacing: 20) {
-      if client.credentialRejected {
-        Image(systemName: "lock").font(.largeTitle)
-        Text("Pair again on the computer").font(.headline)
-      } else {
-        ProgressView()
-        Text("Fetching the computer's state…").font(.headline)
-      }
-      Text(client.connectionText).font(.subheadline).multilineTextAlignment(.center)
-        .foregroundStyle(PhonePalette.secondary)
-      Text("Keep Tailscale connected on both devices.")
-        .font(.footnote).multilineTextAlignment(.center)
-      confirmsForget(
-        Button("Forget this computer") { forgetFromStatus = true }, isPresented: $forgetFromStatus)
-    }.padding(28)
-  }
   private var macOptions: some View {
-    confirmsForget(macOptionsMenu, isPresented: $forgetFromMenu)
+    macOptionsMenu.confirmsForget(isPresented: $forgetFromMenu, forget: model.forgetMac)
   }
   private var macOptionsMenu: some View {
     Menu {
@@ -200,7 +168,56 @@ struct PhoneHome: View {
   }
 }
 
+/// What stands in place of the panes while the computer is not connected: the wait for its state,
+/// or the way out once it refused this device. The home and the pane beside it show the same one.
+private struct PhoneComputerStatus: View {
+  let status: PairedDeviceStatus
+  let forget: () -> Void
+  @State private var asking = false
+
+  var body: some View {
+    VStack(spacing: 20) {
+      switch status {
+      case .waiting(let text):
+        ProgressView()
+        Text("Fetching the computer's state…").font(.headline)
+        explanation(text)
+        Text("Keep Tailscale connected on both devices.")
+          .font(.footnote).multilineTextAlignment(.center)
+      case .pairAgain(let reason):
+        Image(systemName: "lock").font(.largeTitle).accessibilityHidden(true)
+        Text("Pair again on the computer").font(.headline)
+        explanation(reason)
+      }
+      Button("Forget this computer") { asking = true }
+        .confirmsForget(isPresented: $asking, forget: forget)
+    }.padding(28)
+  }
+
+  private func explanation(_ text: String) -> some View {
+    Text(text).font(.subheadline).multilineTextAlignment(.center)
+      .foregroundStyle(PhonePalette.secondary)
+  }
+}
+
 extension View {
+  /// The question before the credential goes. It hangs on the control that asks it: on an iPad a
+  /// confirmation is a popover, and one attached to the whole screen never showed.
+  fileprivate func confirmsForget(
+    isPresented: Binding<Bool>, forget: @escaping () -> Void
+  ) -> some View {
+    confirmationDialog(
+      "Forget this computer?", isPresented: isPresented, titleVisibility: .visible
+    ) {
+      Button("Forget", role: .destructive, action: forget)
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text(
+        "The credential will be removed from this device. To revoke access at the engine, use the computer."
+      )
+    }
+  }
+
   /// The home column's frame, canvas and title, shared by onboarding and the pane sidebar.
   func phoneHomeColumn() -> some View {
     frame(maxWidth: .infinity, maxHeight: .infinity)
