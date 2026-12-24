@@ -160,6 +160,9 @@ private struct WebNavigationBar: View {
   @State private var inspectorPresented = false
   @State private var findText = ""
   @State private var findMatched: Bool?
+  @State private var addressRowWidth: CGFloat = 0
+  @State private var addressWidth: CGFloat = 0
+  @State private var serverLabelWidth: CGFloat = 0
 
   var body: some View {
     HStack(spacing: MacTheme.Space.x8) {
@@ -350,22 +353,42 @@ private struct WebNavigationBar: View {
     HStack(spacing: MacTheme.Space.x6) {
       Image(systemName: secure ? "lock.fill" : "exclamationmark.triangle.fill")
         .foregroundStyle(secure ? MacTheme.muted : MacTheme.warning)
-      TextField("Address", text: $address)
-        .textFieldStyle(.plain)
-        .font(MacTheme.mono(MacTheme.TypeScale.small))
-        .simultaneousGesture(TapGesture().onEnded { session.noteHumanInput() })
-        .onSubmit { navigate(address, nil) }
-        .keepsHostPathsOut(of: $address, for: client)
-      if let label = serverLabel {
-        Text(label)
-          .font(MacTheme.ui(MacTheme.TypeScale.micro))
-          .foregroundStyle(MacTheme.muted)
-          .lineLimit(1)
+      HStack(spacing: MacTheme.Space.x6) {
+        TextField("Address", text: $address)
+          .textFieldStyle(.plain)
+          .font(MacTheme.mono(MacTheme.TypeScale.small))
+          .lineLimit(1).truncationMode(.tail)
+          .simultaneousGesture(TapGesture().onEnded { session.noteHumanInput() })
+          .onSubmit { navigate(address, nil) }
+          .keepsHostPathsOut(of: $address, for: client)
+        if let label = serverLabel, showsServerLabel {
+          serverLabelText(label).foregroundStyle(MacTheme.muted)
+        }
+      }
+      .onGeometryChange(for: CGFloat.self, of: \.size.width) { addressRowWidth = $0 }
+      .background {
+        // Both texts at their whole widths, for `WebAddressFieldPlan`.
+        ZStack {
+          Text(address).font(MacTheme.mono(MacTheme.TypeScale.small)).fixedSize()
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { addressWidth = $0 }
+          serverLabelText(serverLabel ?? "")
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { serverLabelWidth = $0 }
+        }.hidden()
       }
     }
     .padding(.horizontal, MacTheme.Space.x10)
     .frame(height: 20)
     .paneWell(radius: MacTheme.Radius.pill)
+  }
+
+  private var showsServerLabel: Bool {
+    WebAddressFieldPlan.showsServerLabel(
+      fieldWidth: addressRowWidth, addressWidth: addressWidth, labelWidth: serverLabelWidth,
+      spacing: MacTheme.Space.x6)
+  }
+
+  private func serverLabelText(_ label: String) -> some View {
+    Text(label).font(MacTheme.ui(MacTheme.TypeScale.micro)).lineLimit(1).fixedSize()
   }
 
   private var secure: Bool { URL(string: pane.url ?? "")?.scheme == "https" }

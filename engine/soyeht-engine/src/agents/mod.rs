@@ -40,6 +40,7 @@ pub mod peer;
 pub mod pending;
 pub(crate) mod persona;
 mod pinned_adapter;
+pub(crate) mod preparation;
 mod problem;
 mod prompt_errors;
 pub mod purpose;
@@ -453,6 +454,7 @@ impl Core {
         pane.stored = saved;
         if pane.stored.closed {
             pane.screen.release();
+            self.supervisor_retry.dispatch_retries.forget_lost_tasks(id);
         }
         let model_before = self
             .agents
