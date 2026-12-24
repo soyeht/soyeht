@@ -122,7 +122,8 @@ rows is used again and not given back. A disk without that room refuses the migr
 start at all.
 
 **So nothing is copied.** The migration adds the table, the triggers and the columns with the names, which start
-empty, and takes the same time for every database: half a millisecond for a column, in all three above. A row made before it keeps its text where it is:
+empty, and takes the same time for every database: half a millisecond for a column, in all three above. A row made
+before it keeps its text where it is:
 
 - the reading function takes the text by name, and the old column when there is no name;
 - a file's row gets names, and its old columns are emptied, the next time it is written;
