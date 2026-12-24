@@ -485,6 +485,7 @@ impl State {
         self.adopt_loops(&snapshot.loops);
         self.adopt_moves(snapshot.moves);
         self.adopt_tasks(&snapshot.tasks, &snapshot.attention);
+        self.editors.note_capabilities(&snapshot.capabilities);
         effects.extend(self.editors.adopt(snapshot.files, &self.panes));
         self.writings.adopt(snapshot.writing);
         self.trust.adopt(snapshot.trust);

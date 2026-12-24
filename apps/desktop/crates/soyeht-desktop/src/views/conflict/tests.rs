@@ -12,9 +12,9 @@ use gpui::{
 use serde_json::{Value, json};
 use soyeht_client::{
     Event,
-    editor::{ConflictView, EditorEvent},
+    editor::{ConflictView, EditorEvent, Failure},
 };
-use soyeht_protocol::{EventName, FileConflictChoice, WritingKind};
+use soyeht_protocol::{EngineCapability, EventName, FileConflictChoice, WritingKind};
 
 const PANES: [&str; 2] = ["editor", "writing"];
 
@@ -57,12 +57,23 @@ fn in_conflict<'a>(
     cx: &'a mut TestAppContext,
     mode: &str,
 ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
+    let takes_choices = serde_json::to_value(EngineCapability::ConflictChoice).unwrap();
+    in_conflict_with(cx, mode, vec![takes_choices])
+}
+
+/// As [`in_conflict`], with an engine that lists `capabilities`.
+fn in_conflict_with<'a>(
+    cx: &'a mut TestAppContext,
+    mode: &str,
+    capabilities: Vec<Value>,
+) -> (Entity<Workbench>, &'a mut VisualTestContext) {
     let workbench = testing::window(cx, false);
     let mut snapshot = testing::snapshot(mode);
     if mode == "writing" {
         snapshot.panes[0].writing_kind = Some(WritingKind::Text);
     }
     snapshot.files = vec![typed(doc(1, true))];
+    snapshot.capabilities = capabilities;
     let events = vec![Event::Connected(snapshot), page(doc(1, true), "mine")];
     workbench.update(cx, |this, cx| testing::tell(this, events, cx));
     let window = testing::draw(cx, &workbench);
@@ -247,4 +258,32 @@ fn undo_after_the_disk_version_brings_no_draft_back_into_a_document(cx: &mut Tes
     tell(&workbench, cx, vec![kept, page(doc(2, false), "theirs")]);
     press(cx, if ON_MAC { "cmd-z" } else { "ctrl-z" });
     assert_eq!(text(&workbench, cx), "theirs");
+}
+
+#[gpui::test]
+fn a_choice_that_got_no_answer_leaves_the_banner_to_be_pressed_again(cx: &mut TestAppContext) {
+    for mode in PANES {
+        let (workbench, cx) = in_conflict(cx, mode);
+        click(cx, "conflict-keep-draft", 1);
+        let failed = Event::Editor(EditorEvent::Failed(Failure::Choice {
+            file_id: "f".into(),
+            stale: false,
+        }));
+        tell(&workbench, cx, vec![failed]);
+        click(cx, "conflict-use-disk", 1);
+        assert_eq!(view(&workbench, cx).unwrap().asked.as_deref(), Some("2"));
+    }
+}
+
+#[gpui::test]
+fn an_engine_that_takes_no_choice_gets_a_banner_with_no_buttons(cx: &mut TestAppContext) {
+    for mode in PANES {
+        let (workbench, cx) = in_conflict_with(cx, mode, Vec::new());
+        assert!(cx.debug_bounds("conflict-banner").is_some(), "{mode}");
+        for part in ["conflict-keep-draft", "conflict-use-disk"] {
+            assert!(cx.debug_bounds(part).is_none(), "{mode}: {part}");
+        }
+        press(cx, "f6");
+        assert!(text_has_keyboard(&workbench, cx), "{mode}");
+    }
 }

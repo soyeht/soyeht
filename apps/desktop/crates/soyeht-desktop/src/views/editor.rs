@@ -441,7 +441,7 @@ mod tests {
             "byteCount": "1", "dirty": dirty, "conflicted": false, "watching": true
         }))
         .unwrap();
-        EditorFile::new(doc)
+        EditorFile::new(doc, false)
     }
 
     #[test]

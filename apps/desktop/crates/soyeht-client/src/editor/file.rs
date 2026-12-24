@@ -29,7 +29,7 @@ use soyeht_protocol::{
 };
 use std::collections::VecDeque;
 
-pub use conflict::{CHOICE_STALE, CHOICE_UNCONFIRMED, ConflictView};
+pub use conflict::{CHOICE_STALE, ConflictView, Shown};
 pub use held::Action;
 
 /// What waits for the edits on their way to the engine.
@@ -44,7 +44,7 @@ enum Deferred {
     /// The person's choice between the two texts of a conflict (`file/conflict.rs`).
     Keep {
         keep: FileConflictChoice,
-        shown: String,
+        disk_revision: String,
     },
     /// A format of the selected text of a writing pane (`writing::Command::Format`).
     Format {
@@ -77,6 +77,8 @@ pub struct EditorFile {
     pub save_status: SaveStatus,
     /// Where the person is in the choice of a conflict (`file/conflict.rs`).
     choice: conflict::Choice,
+    /// The engine of the file takes such a choice.
+    choice_offered: bool,
     pub search: Search,
     queue: VecDeque<Vec<TextEdit>>,
     in_flight: bool,
@@ -111,7 +113,7 @@ fn added_lines(text: &str, removed: u32) -> i64 {
 }
 
 impl EditorFile {
-    pub fn new(doc: FileDocument) -> Self {
+    pub fn new(doc: FileDocument, choice_offered: bool) -> Self {
         Self {
             lines: doc.line_count,
             doc,
@@ -121,6 +123,7 @@ impl EditorFile {
             saved_by: None,
             save_status: SaveStatus::default(),
             choice: conflict::Choice::default(),
+            choice_offered,
             search: Search::default(),
             queue: VecDeque::new(),
             in_flight: false,
@@ -528,7 +531,19 @@ impl EditorFile {
                 Deferred::Save => self.save(),
                 Deferred::Replay { redo } => self.replay(redo),
                 Deferred::Close => vec![self.close_effect()],
-                Deferred::Keep { keep, shown } => self.send_choice(keep, shown),
+                // The draft on screen holds the edits that have just arrived: its revision
+                // is the one they made.
+                Deferred::Keep {
+                    keep,
+                    disk_revision,
+                } => {
+                    let revision = self.doc.revision.clone();
+                    let shown = Shown {
+                        disk_revision,
+                        revision,
+                    };
+                    self.send_choice(keep, shown)
+                }
                 Deferred::Format { range, kind } => self.format(range, kind),
             });
         }

@@ -12,12 +12,15 @@ use super::{
 };
 use crate::theme::{Palette, control, glyph, space};
 use gpui::{FocusHandle, KeyDownEvent, Window, transparent_black};
-use soyeht_client::{editor::ConflictView, pane_close::Closing};
+use soyeht_client::{
+    editor::{ConflictView, Shown},
+    pane_close::Closing,
+};
 use soyeht_protocol::{
     FileConflictChoice,
     client_policy::{
-        EDITOR_CONFLICT, EDITOR_CONFLICT_KEEP_DRAFT, EDITOR_CONFLICT_USE_DISK,
-        EDITOR_CONFLICT_WAITING,
+        EDITOR_CONFLICT, EDITOR_CONFLICT_KEEP_DRAFT, EDITOR_CONFLICT_NOT_TAKEN,
+        EDITOR_CONFLICT_USE_DISK, EDITOR_CONFLICT_WAITING,
     },
 };
 
@@ -92,7 +95,7 @@ impl Workbench {
             .get_or_insert_with(|| ConflictKeys::new(cx))
             .clone();
         let content = match &view.asked {
-            Some(shown) => use_disk_question(pane_id, shown.clone(), &keys, palette, cx),
+            Some(_) => use_disk_question(pane_id, view.shown.clone(), &keys, palette, cx),
             None => choices(pane_id, &view, &keys, palette, cx),
         };
         let owner = pane_id.to_owned();
@@ -108,13 +111,13 @@ impl Workbench {
         )
     }
 
-    /// Makes the choice on the version `shown` of the disk, and gives the keyboard back to the
+    /// Makes the choice on the texts `shown`, and gives the keyboard back to the
     /// text: what is typed while the choice is on its way waits for it.
     fn choose_text(
         &mut self,
         pane_id: &str,
         keep: FileConflictChoice,
-        shown: String,
+        shown: Shown,
         cx: &mut Context<Self>,
     ) {
         let effects = self
@@ -221,7 +224,7 @@ impl Workbench {
             .state
             .editors
             .file_of_pane(&pane_id)
-            .is_some_and(|file| file.conflict().is_some());
+            .is_some_and(|file| file.conflict().is_some_and(|view| view.offered));
         let asking = self.question_is_open(&pane_id);
         let Some(keys) = self
             .panes
@@ -266,8 +269,31 @@ impl Workbench {
     }
 }
 
+/// The sign, what happened, and what the person is told of it, one line under the other.
+fn words(palette: &Palette, lines: Vec<AnyElement>) -> Div {
+    row()
+        .items_start()
+        .gap(px(space::X8))
+        .child(icon(Icon::Alert, glyph::CHEVRON, palette.danger()))
+        .child(
+            column()
+                .flex_1()
+                .min_w_0()
+                .child(EDITOR_CONFLICT)
+                .children(lines),
+        )
+}
+
+fn banner(palette: &Palette) -> Div {
+    strip(palette)
+        .flex_col()
+        .items_stretch()
+        .gap(px(space::X6))
+        .debug_selector(|| "conflict-banner".to_owned())
+}
+
 /// What happened, that nothing is saved until the person chooses, why the last choice was not
-/// made, and the two choices.
+/// made, and the two choices. An engine that takes no choice is said so in place of them.
 fn choices(
     pane_id: &str,
     view: &ConflictView,
@@ -275,8 +301,17 @@ fn choices(
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
+    let line = |text: &'static str, color: u32| {
+        div().text_color(rgb(color)).child(text).into_any_element()
+    };
+    if !view.offered {
+        let not_taken = line(EDITOR_CONFLICT_NOT_TAKEN, palette.warning());
+        return banner(palette)
+            .child(words(palette, vec![not_taken]))
+            .into_any_element();
+    }
     let enabled = !view.sending;
-    let (owner, shown) = (pane_id.to_owned(), view.disk_revision.clone());
+    let (owner, shown) = (pane_id.to_owned(), view.shown.clone());
     let keep = keyboard_button(
         button(
             id("conflict-keep", pane_id),
@@ -291,7 +326,7 @@ fn choices(
     let keep = pressable(keep, enabled, cx, move |this, cx| {
         this.choose_text(&owner, FileConflictChoice::Draft, shown.clone(), cx);
     });
-    let (owner, shown) = (pane_id.to_owned(), view.disk_revision.clone());
+    let (owner, shown) = (pane_id.to_owned(), view.shown.disk_revision.clone());
     let disk = keyboard_button(
         button(
             id("conflict-disk", pane_id),
@@ -306,33 +341,16 @@ fn choices(
     let disk = pressable(disk, enabled, cx, move |this, cx| {
         this.ask_for_disk(&owner, &shown, cx);
     });
-    let words = column()
-        .flex_1()
-        .min_w_0()
-        .child(EDITOR_CONFLICT)
-        .child(
-            div()
-                .text_color(rgb(palette.secondary))
-                .child(EDITOR_CONFLICT_WAITING),
-        )
-        .children(view.trouble.map(|trouble| {
-            div()
-                .debug_selector(|| "conflict-trouble".to_owned())
-                .text_color(rgb(palette.warning()))
-                .child(trouble)
-        }));
-    strip(palette)
-        .flex_col()
-        .items_stretch()
-        .gap(px(space::X6))
-        .debug_selector(|| "conflict-banner".to_owned())
-        .child(
-            row()
-                .items_start()
-                .gap(px(space::X8))
-                .child(icon(Icon::Alert, glyph::CHEVRON, palette.danger()))
-                .child(words),
-        )
+    // While a choice is on its way the person has chosen, so nothing says they have not.
+    let waiting = enabled.then(|| line(EDITOR_CONFLICT_WAITING, palette.secondary));
+    let trouble = view.trouble.map(|trouble| {
+        div()
+            .debug_selector(|| "conflict-trouble".to_owned())
+            .child(line(trouble, palette.warning()))
+            .into_any_element()
+    });
+    banner(palette)
+        .child(words(palette, waiting.into_iter().chain(trouble).collect()))
         .child(
             row()
                 .justify_end()
@@ -348,7 +366,7 @@ fn choices(
 /// which the keyboard starts on, leaves the conflict as it is.
 fn use_disk_question(
     pane_id: &str,
-    shown: String,
+    shown: Shown,
     keys: &ConflictKeys,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,

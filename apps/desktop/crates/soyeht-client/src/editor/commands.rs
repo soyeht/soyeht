@@ -52,11 +52,12 @@ pub enum EditorCommand {
     /// Read the page until the engine has saved the file.
     Save(PageRequest),
     /// The person's choice between the two texts of a conflict, made on the version
-    /// `disk_revision` of the disk that was on screen.
+    /// `disk_revision` of the disk and the draft of `base_revision` that were on screen.
     Keep {
         file_id: String,
         keep: FileConflictChoice,
         disk_revision: String,
+        base_revision: String,
     },
     Tabs {
         workspace_id: String,
@@ -228,9 +229,11 @@ fn request(command: &EditorCommand, author: &FileAuthor) -> Option<Request> {
             file_id,
             keep,
             disk_revision,
+            base_revision,
         } => Request::FileSave(FileSaveParams {
             file_id: file_id.clone(),
             keep: Some(keep.clone()),
+            base_revision: Some(base_revision.clone()),
             disk_revision: Some(disk_revision.clone()),
         }),
         EditorCommand::Tabs { workspace_id, .. } => Request::EditorTabsList(EditorTabsListParams {
@@ -486,12 +489,14 @@ mod tests {
             file_id: "f".into(),
             keep: FileConflictChoice::Disk,
             disk_revision: "7".into(),
+            base_revision: "3".into(),
         };
         let Some(Request::FileSave(params)) = request(&command, &author()) else {
             panic!("no save");
         };
         assert_eq!(params.keep, Some(FileConflictChoice::Disk));
         assert_eq!(params.disk_revision.as_deref(), Some("7"));
+        assert_eq!(params.base_revision.as_deref(), Some("3"));
         assert!(
             !command.is_background(),
             "it goes after the writes before it"
@@ -504,6 +509,7 @@ mod tests {
             file_id: "f".into(),
             keep: FileConflictChoice::Draft,
             disk_revision: "7".into(),
+            base_revision: "3".into(),
         };
         let remote = |kind: ErrorKind| {
             Error::Remote(
