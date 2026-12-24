@@ -740,6 +740,8 @@ mod conflict_tests;
 #[cfg(test)]
 mod jump_tests;
 #[cfg(test)]
+mod late_keys_tests;
+#[cfg(test)]
 mod load_tests;
 #[cfg(test)]
 mod open_at_tests;

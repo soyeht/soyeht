@@ -340,6 +340,7 @@ impl EditorFile {
             self.pending = Some((line, target));
             effects.extend(self.read(line));
         }
+        effects.extend(self.drop_if_taken(&result.file));
         effects.extend(self.release());
         effects.extend(self.search_again());
         effects

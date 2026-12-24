@@ -46,7 +46,7 @@ fn kept(keep: FileConflictChoice) -> Event {
     })
 }
 
-fn failed(stale: bool) -> Event {
+pub(super) fn failed(stale: bool) -> Event {
     Event::Editor(EditorEvent::Failed(Failure::Choice {
         file_id: "main".into(),
         stale,
@@ -60,7 +60,7 @@ fn capabilities() -> Vec<Value> {
 
 /// The file read from the engine: the draft of `revision`, or the disk text once it is the
 /// file's, on version `disk` of the disk.
-fn read_at(revision: u64, disk: u64, conflicted: bool, text: &str) -> Event {
+pub(super) fn read_at(revision: u64, disk: u64, conflicted: bool, text: &str) -> Event {
     let mut answer = read("main", "e1", revision, 0, &[text], 1);
     if let Event::Editor(EditorEvent::Page(result)) = &mut answer {
         result.file.conflicted = conflicted;

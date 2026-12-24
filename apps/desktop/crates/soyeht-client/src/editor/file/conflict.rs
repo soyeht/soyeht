@@ -27,6 +27,8 @@ pub(super) struct Choice {
     /// The last choice was refused as stale and the file is being read again: whether there is
     /// something to say of it depends on what that read finds.
     refused: bool,
+    /// The revision the choice was sent on: the text that what waits for it was typed into.
+    sent_on: Option<String>,
 }
 
 /// The two texts the person is looking at, which a choice names: the engine refuses a choice
@@ -171,7 +173,8 @@ impl EditorFile {
         self.send_choice(keep, shown)
     }
 
-    pub(super) fn send_choice(&self, keep: FileConflictChoice, shown: Shown) -> Vec<Effect> {
+    pub(super) fn send_choice(&mut self, keep: FileConflictChoice, shown: Shown) -> Vec<Effect> {
+        self.choice.sent_on = Some(shown.revision.clone());
         vec![send(EditorCommand::Keep {
             file_id: self.doc.file_id.clone(),
             keep,
@@ -250,15 +253,35 @@ impl EditorFile {
     /// The choice got no yes. When what it was made on is not what the engine has (`stale`), the
     /// file is read again: what it says is drawn, and a conflict that is still open says the
     /// texts changed. Any other failure is told on the window's failure line, as every request's
-    /// is, and the conflict stays as it was.
+    /// is, and the conflict stays as it was, unless the engine has told of its end meanwhile:
+    /// the file is read then too, for the disk version may have been taken.
     pub(crate) fn choice_failed(&mut self, stale: bool) -> Vec<Effect> {
+        let reads = stale || !self.doc.conflicted;
         self.choice = Choice {
             refused: stale,
+            sent_on: self.choice.sent_on.take().filter(|_| reads),
             ..Choice::default()
         };
         // What was typed meanwhile waits for the text the engine has now: typed into the old
         // one, it would be refused.
-        if stale { self.reread() } else { self.release() }
+        if reads { self.reread() } else { self.release() }
+    }
+
+    /// Drops what waited for a choice that got no yes when `read` finds the conflict over with
+    /// another text in the draft's place: it was typed into the draft, at a caret that means
+    /// something else there. While the choice is on its way there is nothing to judge yet.
+    pub(super) fn drop_if_taken(&mut self, read: &FileDocument) -> Vec<Effect> {
+        if self.choice.sending {
+            return Vec::new();
+        }
+        let sent_on = self.choice.sent_on.take();
+        let taken = !read.conflicted && sent_on.is_some_and(|sent| sent != read.revision);
+        if !taken || self.held.is_empty() {
+            return Vec::new();
+        }
+        self.abandon();
+        // A close that waited for these keys goes on.
+        self.settled()
     }
 
     /// Takes down a page whose text is no longer the file's, when the page that was to replace
