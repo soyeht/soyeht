@@ -47,6 +47,9 @@ enum HostPathText {
     /// Runs before text is composed (a dead key, an input method). True: it is not, because the
     /// caret is not on screen and its page is on its way.
     public var onCompose: (() -> Bool)?
+    /// Runs when a composition ends with text, which is out of the text view and not yet in the
+    /// document. The selection of the text view is where it goes: a page that waited is drawn now.
+    public var onCommit: (() -> Void)?
     /// Runs when the composition is over, however it ended.
     public var onComposed: (() -> Void)?
     /// Runs after the selection was copied, on its way to a cut too.
@@ -85,7 +88,10 @@ enum HostPathText {
     open override func unmarkText() {
       // AppKit comes back here while a commit already takes the marked text.
       guard !isComposing, let composed = takeMarkedText() else { return super.unmarkText() }
-      if !composed.isEmpty { type(composed, at: Self.atSelection) }
+      if !composed.isEmpty {
+        onCommit?()
+        type(composed, at: Self.atSelection)
+      }
       onComposed?()
     }
 
@@ -93,6 +99,7 @@ enum HostPathText {
       // AppKit ends a composition by inserting its text, which stays here too.
       if isComposing { return super.insertText(string, replacementRange: replacementRange) }
       let composed = takeMarkedText() != nil
+      if composed { onCommit?() }
       type(string, at: composed ? Self.atSelection : replacementRange)
       if composed { onComposed?() }
     }

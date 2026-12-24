@@ -2,8 +2,8 @@
   import AppKit
   import SoyehtProtocol
 
-  /// Takes every change of a writing text view for the document, which draws it: the text view makes
-  /// none itself.
+  /// Takes every change of a writing text view for the document, which draws it: the text view
+  /// makes none itself.
   @MainActor open class WritingTextDelegate: NSObject, NSTextViewDelegate {
     public override init() { super.init() }
 
@@ -13,7 +13,9 @@
     public func textView(
       _ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?
     ) -> Bool {
-      edit(range, replacementString ?? "")
+      // A drop or a corrected word has its place in a text that holds the marked one too, which the
+      // document does not have.
+      if !textView.hasMarkedText() { edit(range, replacementString ?? "") }
       return false
     }
   }
@@ -48,6 +50,7 @@
         guard let self else { return false }
         return client.keeps({}, for: caret)
       }
+      textView.onCommit = { [weak self] in self?.redraw() }
       textView.onComposed = { [weak self] in Task { self?.redraw() } }
       textView.onCopy = { [weak self] in
         guard let self else { return }
@@ -55,8 +58,8 @@
       }
     }
 
-    /// The person put the caret where the text view has it. Returns its place in the file. Nil while
-    /// text is composed, which the document does not have: the caret keeps the place it had.
+    /// The person put the caret where the text view has it. Returns its place in the file. Nil
+    /// while text is composed, which the document does not have: the caret keeps the place it had.
     @discardableResult
     public func placeCaret() -> SoyehtProtocol.TextPosition? {
       guard !textView.isComposing, !textView.hasMarkedText() else { return nil }
@@ -85,8 +88,8 @@
         { [weak self] in if let self { edit(textView.selectedRange(), replacement) } }, for: caret)
     }
 
-    /// Makes an edit in the text on screen, and sends it (`EngineClient.type`). Nil when it waits, or
-    /// is not made.
+    /// Makes an edit in the text on screen, and sends it (`EngineClient.type`). Nil when it waits,
+    /// or is not made.
     public func type(_ replacement: String, over range: NSRange) -> (edit: TextEdit, cursor: Int)? {
       guard !waits(range, replacement) else { return nil }
       return client.type(replacement, over: range, in: &text, caret: caret, of: fileId)
