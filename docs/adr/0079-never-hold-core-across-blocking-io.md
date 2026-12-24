@@ -181,7 +181,7 @@ went (ADR 0147 says what each cost means), and once a minute the busiest purpose
 `engine.core_lock_usage`, slow or not. A hold that repeats is one condition: per
 purpose the guard logs the first slow hold, a hold at least twice as long as the longest one
 logged since, and once a minute `engine.core_lock_slow_summary` with the `count` of the holds
-left out and their `worstMs` (`slow_holds.rs`, the rule of `Streak`, AGENTS.md "Logging"). The
+left out, their `worstMs` and where the time of that longest one went, with its method when it is a request and its longest step when it is a tick (`slow_holds.rs`, the rule of `Streak`, AGENTS.md "Logging"). The
 line is written after the lock is released.
 
 **One failing subsystem cannot stop the tick.** `poll_output` runs each
@@ -240,7 +240,18 @@ under the lock, and each is bounded:
 - The terminal path itself: appending a pane's output to its screen (and its segment file) and
   pumping it to the clients. The requests to the supervisor were moved off the lock by ADRs 0117,
   0119 and 0126. ADR 0147 plans the rest, with the measurement of where the lock time goes.
-- SQLite reads and writes, and the minute prune.
+- SQLite reads and writes. Among them are the deletes of the minute prune and their commit. The
+  checkpoint does not run under the lock: it copies the write-ahead log into the database file and
+  flushes both, so it is a job with a connection of its own (`store_checkpoint.rs`). It runs with the
+  prune, and sooner when the log has 250 pages. A commit is flushed to the log before it returns, so
+  this loses nothing. A checkpoint that takes more than a second is logged once
+  (`engine.store_checkpoint_slow`), and a failed one by its kind.
+  - *SQLite can still checkpoint inside a commit*, under the lock: in a commit that leaves
+    the log at 1000 pages or more (`AUTOCHECKPOINT_PAGES`). That is what bounds the log when the job
+    fails or comes too late. On a slow disk such a commit also waits for the database file, and the
+    lines above show that time as `checkpointMs`.
+  - *While a checkpoint runs*, the one inside a commit does nothing, so the log grows for as long as the
+    disk takes. The first checkpoint after it lets the log start again.
 - Single-file reads and writes of bounded size: editor open, the save of a pending
   draft before a delete (the autosave, the disk watch and the save of a closed tab run off the
   lock, ADR 0097), the listing of a watched project folder and of one skill folder after a file

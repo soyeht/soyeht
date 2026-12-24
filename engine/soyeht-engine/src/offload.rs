@@ -15,9 +15,13 @@ use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
+    slow_holds::job_step,
     streak::Streak,
 };
-use soyeht_platform::log::{self, Failure as _};
+use soyeht_platform::{
+    hold_cost::step_named,
+    log::{self, Failure as _},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Condvar, Mutex, PoisonError, mpsc},
@@ -500,7 +504,7 @@ fn start_pool() -> Result<mpsc::Sender<Task>> {
 }
 
 /// The subsystem of a key, without task or workspace identifiers.
-fn subsystem(key: &str) -> &str {
+pub(crate) fn subsystem(key: &str) -> &str {
     key.split(':').next().unwrap_or(key)
 }
 
@@ -605,7 +609,7 @@ impl Core {
                 .unwrap_or_else(PoisonError::into_inner),
         );
         for (key, apply) in finished {
-            let result = apply(self);
+            let result = step_named(|| job_step(&key), || apply(self));
             self.background.settle(&key, &result, Instant::now());
         }
     }

@@ -413,6 +413,32 @@ fn the_supervisor_rule_recognises_a_waiting_call() {
     );
 }
 
+/// The checkpoint of the database flushes its file. Only the job of `store_checkpoint.rs` runs it.
+#[test]
+fn the_database_is_checkpointed_only_by_its_job() {
+    let root = engine_root();
+    let mut files = Vec::new();
+    for name in ENGINE_CRATES {
+        rust_files(&root.join(name).join("src"), &mut files);
+    }
+    let places = |call: &str| {
+        let mut found = Vec::new();
+        for file in &files {
+            let source = fs::read_to_string(file).unwrap();
+            if calls_to(shipped(&source), call) > 0 {
+                let relative = file.strip_prefix(&root).unwrap().to_string_lossy();
+                found.push(relative.replace('\\', "/"));
+            }
+        }
+        found
+    };
+    assert_eq!(places("wal_checkpoint"), ["soyeht-store/src/checkpoint.rs"]);
+    assert_eq!(
+        places("store.checkpoint"),
+        ["soyeht-engine/src/store_checkpoint.rs"]
+    );
+}
+
 #[test]
 fn the_supervisor_wait_rule_counts_every_way_to_wait() {
     assert_eq!(
