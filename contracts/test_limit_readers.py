@@ -36,7 +36,8 @@ DECLARED = re.compile(r"^pub const (\w+):", re.M)
 THROUGH_THE_MODULE = re.compile(r"\blimits::(\{[^}]*\}|\w+)")
 CONSTANT = re.compile(r"\b[A-Z][A-Z0-9_]*\b")
 
-# Enforced by the Swift client at the file named.
+# Enforced by the Swift client at the file named. The engine does not read this one: its own cap on
+# pending web commands, `WEB_WAITER_LIMIT` in `web/host.rs`, is a typed 128.
 ENFORCED_BY_SWIFT = {
     "WEB_COMMAND_WAITERS": "apps/shared/Sources/SoyehtClient/EngineClient.swift",
 }
