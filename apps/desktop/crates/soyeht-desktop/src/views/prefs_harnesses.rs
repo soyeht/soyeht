@@ -5,8 +5,10 @@
 
 use super::{
     form_fields::row_label,
+    harness_menu::load_failed,
     menus,
     preferences::{flat_row, hairline_button, page},
+    switch_popover::warning_row,
     ui::{
         OwnPress, Typeface, UiSemibold, chip_chevron, chip_label, column, field_row, icon, id, row,
         ui_text,
@@ -23,6 +25,7 @@ use gpui::{
     rgb,
 };
 use soyeht_client::{
+    HarnessList,
     catalogue::{self, Catalogue},
     harness_picker::{self, Group},
 };
@@ -65,18 +68,29 @@ impl Workbench {
                 )
             })
             .collect();
-        let content = if rows.is_empty() {
-            column().child(menus::note(
-                palette,
-                if self.state.harnesses_loaded() {
-                    "No agents available. Rescan after installing or configuring an agent."
-                } else {
-                    soyeht_protocol::client_policy::HARNESSES_LOADING
-                },
-            ))
+        let list = if rows.is_empty() {
+            column().child(match self.state.harness_list(None) {
+                HarnessList::Failed => load_failed(palette, "retry-harnesses", cx),
+                HarnessList::Arrived => menus::note(
+                    palette,
+                    "No agents available. Rescan after installing or configuring an agent.",
+                ),
+                HarnessList::Loading => {
+                    menus::note(palette, soyeht_protocol::client_policy::HARNESSES_LOADING)
+                }
+            })
         } else {
             column().gap(px(space::X10)).children(rows)
         };
+        let issue = self.state.harness_environment_issue().map(|issue| {
+            warning_row(palette).child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(harness_picker::environment_issue_text(issue)),
+            )
+        });
+        let content = column().gap(px(space::X10)).children(issue).child(list);
         page(palette, "Agents", Some(SUMMARY), Some(actions), content)
     }
 

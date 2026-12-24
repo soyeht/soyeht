@@ -235,11 +235,14 @@ mod tests {
             panes: vec![serde_json::from_value(pane(&session)).unwrap()],
             ..Snapshot::default()
         }));
-        state.apply(Event::Harnesses(vec![
-            harness("registry.claude-acp", "Claude Agent", true, Some("ready")),
-            harness("registry.codex-acp", "Codex", true, Some("ready")),
-            harness("registry.gemini", "Gemini", false, None),
-        ]));
+        state.apply(Event::Harnesses(
+            vec![
+                harness("registry.claude-acp", "Claude Agent", true, Some("ready")),
+                harness("registry.codex-acp", "Codex", true, Some("ready")),
+                harness("registry.gemini", "Gemini", false, None),
+            ],
+            None,
+        ));
         state
     }
 

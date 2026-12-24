@@ -10,14 +10,79 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    EventName, PaneConfigFailedEvent, PaneHarnessSwitchFailedEvent, PaneHarnessSwitchStartedEvent,
-    PowerStatus, SettingsChangedEvent, SkillsListResult,
+    EventName, HarnessEnvironmentIssue, HarnessInfo, PaneConfigFailedEvent,
+    PaneHarnessSwitchFailedEvent, PaneHarnessSwitchStartedEvent, PowerStatus, SettingsChangedEvent,
+    SkillsListResult,
 };
+
+/// The last read of the harness list.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum HarnessRead {
+    /// None runs, and none failed since the last that arrived.
+    #[default]
+    Settled,
+    Running,
+    Failed,
+}
+
+/// What a picker that has no harness to list says of the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HarnessList {
+    /// It has not arrived, or it is being read again.
+    Loading,
+    /// The last read failed: it can be asked for again.
+    Failed,
+    /// The engine listed it.
+    Arrived,
+}
 
 impl State {
     /// Whether the list of harnesses has arrived, so that an empty one means there are none.
     pub fn harnesses_loaded(&self) -> bool {
         self.harnesses_loaded
+    }
+
+    /// What a picker that offers every harness but `excluding` says when it has none to list
+    /// (the Mac's `HarnessPickerModel.contentState`). A failed read is told only while there is
+    /// a connection to read over.
+    pub fn harness_list(&self, excluding: Option<&str>) -> HarnessList {
+        let none = self
+            .harnesses
+            .iter()
+            .all(|harness| Some(harness.id.as_str()) == excluding);
+        let connected = matches!(self.connection, Connection::Connected);
+        match self.harness_read {
+            HarnessRead::Failed if none && connected => HarnessList::Failed,
+            HarnessRead::Running if none => HarnessList::Loading,
+            _ if self.harnesses_loaded => HarnessList::Arrived,
+            _ => HarnessList::Loading,
+        }
+    }
+
+    /// What kept the engine from reading the machine's environment, when it listed the
+    /// harnesses last.
+    pub fn harness_environment_issue(&self) -> Option<&HarnessEnvironmentIssue> {
+        self.harness_environment_issue.as_ref()
+    }
+
+    /// The harnesses have been asked for.
+    pub fn harness_read_started(&mut self) {
+        self.harness_read = HarnessRead::Running;
+    }
+
+    pub(crate) fn harness_read_failed(&mut self) {
+        self.harness_read = HarnessRead::Failed;
+    }
+
+    pub(crate) fn harnesses_read(
+        &mut self,
+        harnesses: Vec<HarnessInfo>,
+        environment_issue: Option<HarnessEnvironmentIssue>,
+    ) {
+        self.harnesses = harnesses;
+        self.harnesses_loaded = true;
+        self.harness_read = HarnessRead::Settled;
+        self.harness_environment_issue = environment_issue;
     }
 
     /// The models and options of a harness, once the engine has listed them.
@@ -231,7 +296,7 @@ mod tests {
         );
 
         assert!(!state.harnesses_loaded());
-        state.apply(Event::Harnesses(Vec::new()));
+        state.apply(Event::Harnesses(Vec::new(), None));
         assert!(state.harnesses_loaded());
 
         assert!(state.catalogue("codex").is_none());
@@ -267,5 +332,46 @@ mod tests {
             notify(&mut state, EventName::SkillsChanged, changed()),
             [Effect::LoadSkills(None)]
         );
+    }
+
+    #[test]
+    fn a_harness_list_that_could_not_be_read_says_so_until_it_is_asked_for_again() {
+        let mut state = crate::testing::connected(&[]);
+        assert_eq!(state.harness_list(None), HarnessList::Loading);
+        state.harness_read_started();
+        state.apply(Event::HarnessesFailed);
+        assert_eq!(state.harness_list(None), HarnessList::Failed);
+        state.harness_read_started();
+        assert_eq!(state.harness_list(None), HarnessList::Loading);
+        state.apply(Event::Harnesses(Vec::new(), None));
+        assert_eq!(state.harness_list(None), HarnessList::Arrived);
+        // The engine listed none: a later read that fails is told over the empty list.
+        state.apply(Event::HarnessesFailed);
+        assert_eq!(state.harness_list(None), HarnessList::Failed);
+        // With no connection there is nothing to read over, and nothing to blame.
+        let mut unconnected = State::default();
+        unconnected.apply(Event::HarnessesFailed);
+        assert_eq!(unconnected.harness_list(None), HarnessList::Loading);
+    }
+
+    #[test]
+    fn a_failed_read_keeps_the_harnesses_already_listed() {
+        let mut state = crate::testing::connected(&[]);
+        let harness = serde_json::from_value(json!({"id": "h1", "name": "h1", "available": true,
+            "capabilities": [], "options": [], "authMethods": []}));
+        let issue = HarnessEnvironmentIssue::ProbeTimedOut;
+        state.apply(Event::Harnesses(
+            vec![harness.unwrap()],
+            Some(issue.clone()),
+        ));
+        state.apply(Event::HarnessesFailed);
+        assert_eq!(state.harnesses().len(), 1);
+        assert_eq!(state.harness_list(None), HarnessList::Arrived);
+        // A picker that may not offer the one harness held has nothing else to show.
+        assert_eq!(state.harness_list(Some("h1")), HarnessList::Failed);
+        assert_eq!(state.harness_environment_issue(), Some(&issue));
+        // A read that found no trouble takes the trouble back.
+        state.apply(Event::Harnesses(Vec::new(), None));
+        assert_eq!(state.harness_environment_issue(), None);
     }
 }

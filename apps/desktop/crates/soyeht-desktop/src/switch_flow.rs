@@ -94,6 +94,12 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Asks for the harnesses again after they could not be read.
+    pub(crate) fn retry_harnesses(&mut self, cx: &mut Context<Self>) {
+        self.send(Command::LoadHarnesses { rescan: false });
+        cx.notify();
+    }
+
     /// Scans the machine for installed agents again.
     pub(crate) fn rescan_harnesses(&mut self, cx: &mut Context<Self>) {
         self.send(Command::LoadHarnesses { rescan: true });
@@ -140,5 +146,22 @@ impl Workbench {
         self.send(action.command(pane_id));
         self.menus.close();
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use soyeht_client::{Event, HarnessList};
+
+    #[gpui::test]
+    fn a_harness_list_asked_for_again_says_that_it_loads(cx: &mut gpui::TestAppContext) {
+        let workbench = crate::workbench::machines::testing::window(cx, false);
+        workbench.update(cx, |this, cx| {
+            let none = Event::Harnesses(Vec::new(), None);
+            this.apply(vec![none, Event::HarnessesFailed], cx);
+            assert_eq!(this.state.harness_list(None), HarnessList::Failed);
+            this.retry_harnesses(cx);
+            assert_eq!(this.state.harness_list(None), HarnessList::Loading);
+        });
     }
 }

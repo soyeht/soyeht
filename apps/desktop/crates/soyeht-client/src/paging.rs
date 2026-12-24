@@ -1,22 +1,28 @@
 //! Lists the engine hands over in pages, read to the end.
 
 use crate::tasks::TaskUpdate;
-use crate::{Event, Result, commands, rpc::Rpc};
+use crate::{Error, Event, Result, commands, rpc::Rpc};
 use soyeht_protocol::{
-    HarnessListParams, PaneQueueListParams, PaneQueueListResult, Request, TaskListParams,
-    TaskListResult, client_policy,
+    ErrorKind, HarnessListParams, PaneQueueListParams, PaneQueueListResult, Request,
+    TaskListParams, TaskListResult, client_policy,
 };
 
 /// Reads a list from its first page on: `page` reads the one at a cursor and says where the next
 /// one starts. The read ends at the last page, or once `enough` items are held. A page that fails
-/// ends it with the error alone, so a list is never taken half-read for a whole one.
+/// ends it with the error alone, so a list is never taken half-read for a whole one. So does a
+/// page that names itself as the next one, which would be read for ever.
 fn every_page<T>(
     enough: usize,
     mut page: impl FnMut(Option<String>) -> Result<(Vec<T>, Option<String>)>,
 ) -> Result<Vec<T>> {
     let (mut items, mut cursor) = (Vec::new(), None);
     loop {
-        let (more, next) = page(cursor.take())?;
+        let (more, next) = page(cursor.clone())?;
+        if next.is_some() && next == cursor {
+            return Err(Error::Invalid(
+                "a list names the page just read as the next one",
+            ));
+        }
         items.extend(more);
         cursor = next;
         if cursor.is_none() || items.len() >= enough {
@@ -66,12 +72,45 @@ pub(crate) fn tasks(rpc: &Rpc, workspace_id: &str) -> Result<Event> {
 /// Every harness the engine lists. `rescan` has the engine read the machine's environment again,
 /// which is asked with the first page only, as the Mac client does.
 pub(crate) fn harnesses(rpc: &Rpc, rescan: bool) -> Result<Event> {
+    match harness_list(rpc, rescan) {
+        // The engine refuses a later page of a list that changed since the first one. It is read
+        // once more from the first page; the environment it just read is not read again.
+        Err(Error::Remote(refusal)) if refusal.data.kind == ErrorKind::ResyncRequired => {
+            harness_list(rpc, false)
+        }
+        read => read,
+    }
+}
+
+fn harness_list(rpc: &Rpc, rescan: bool) -> Result<Event> {
+    let mut environment_issue = None;
     let harnesses = every_page(usize::MAX, |cursor| {
-        commands::harness_page(rpc.call(&Request::HarnessList(HarnessListParams {
-            rescan: (rescan && cursor.is_none()).then_some(true),
-            cursor,
-            limit: Some(client_policy::PAGE_SIZE_HARNESSES),
-        }))?)
+        let (items, next, issue) =
+            commands::harness_page(rpc.call(&Request::HarnessList(HarnessListParams {
+                rescan: (rescan && cursor.is_none()).then_some(true),
+                cursor,
+                limit: Some(client_policy::PAGE_SIZE_HARNESSES),
+            }))?)?;
+        environment_issue = environment_issue.take().or(issue);
+        Ok((items, next))
     })?;
-    Ok(Event::Harnesses(harnesses))
+    Ok(Event::Harnesses(harnesses, environment_issue))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_that_names_itself_as_the_next_one_ends_the_read() {
+        let mut reads = 0;
+        // An engine that names "c2" for ever; the fifth read ends it, so a reader that goes on
+        // past the repeat fails this test instead of never ending.
+        let read = every_page(usize::MAX, |_| {
+            reads += 1;
+            Ok((vec![reads], (reads < 5).then(|| "c2".to_owned())))
+        });
+        assert!(matches!(read, Err(Error::Invalid(_))), "got {read:?}");
+        assert_eq!(reads, 2);
+    }
 }

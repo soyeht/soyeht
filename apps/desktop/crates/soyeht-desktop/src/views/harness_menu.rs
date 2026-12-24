@@ -4,14 +4,23 @@
 //! every other one under a collapsed "More agents" entry. A harness that cannot start is
 //! listed there, dimmed, and does nothing when pressed.
 
-use super::{menus, ui::icon};
+use super::{
+    cards::Role,
+    menus,
+    sheet::role_button,
+    switch_popover::warning_row,
+    ui::{OwnPress, icon},
+};
 use crate::{
     assets::Icon,
-    theme::{Palette, desktop},
+    theme::{Palette, desktop, space},
     workbench::Workbench,
 };
-use gpui::{AnyElement, Context, IntoElement};
-use soyeht_client::harness_picker::{self, Group, MORE_TITLE};
+use gpui::{AnyElement, ClickEvent, Context, Div, IntoElement, div, prelude::*, px};
+use soyeht_client::{
+    HarnessList,
+    harness_picker::{self, Group, LOAD_FAILED, MORE_TITLE},
+};
 use soyeht_protocol::{HarnessInfo, client_policy};
 use std::rc::Rc;
 
@@ -42,7 +51,13 @@ impl Workbench {
         let all = self.state.harnesses();
         let layout = harness_picker::layout(all, picker.query, picker.excluding);
         if layout.sections.is_empty() && layout.more.is_empty() {
-            return vec![empty_note(&self.state, picker, palette)];
+            return vec![match self.state.harness_list(picker.excluding) {
+                HarnessList::Failed => load_failed(palette, "retry-picker-harnesses", cx)
+                    .px(px(space::X10))
+                    .py(px(space::X6))
+                    .into_any_element(),
+                list => empty_note(&self.state, list, picker, palette),
+            }];
         }
         let mut rows = Vec::new();
         for (group, items) in &layout.sections {
@@ -83,14 +98,31 @@ impl Workbench {
     }
 }
 
+/// The list could not be read: the Mac's words and its retry.
+pub(super) fn load_failed(
+    palette: &'static Palette,
+    key: &'static str,
+    cx: &mut Context<Workbench>,
+) -> Div {
+    warning_row(palette)
+        .child(div().flex_1().min_w_0().child(LOAD_FAILED))
+        .child(
+            role_button(palette, key.into(), Role::Secondary)
+                .child("Retry")
+                .own_press()
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.retry_harnesses(cx))),
+        )
+}
+
 /// Why a picker shows no harness: they have not arrived, there are none, the search matches
 /// nothing, or the only match is the harness the pane already runs.
 fn empty_note(
     state: &soyeht_client::State,
+    list: HarnessList,
     picker: Picker,
     palette: &'static Palette,
 ) -> AnyElement {
-    let text = if !state.harnesses_loaded() {
+    let text = if list == HarnessList::Loading {
         client_policy::HARNESSES_LOADING.to_owned()
     } else if state
         .harnesses()

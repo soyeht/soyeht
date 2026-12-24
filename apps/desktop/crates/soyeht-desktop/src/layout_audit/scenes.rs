@@ -5,7 +5,7 @@ use crate::{fixture, open_menu::Menu, theme::ThemeName, workbench::Workbench};
 use gpui::Context;
 use serde_json::{Value, json};
 use soyeht_client::{Event, keep_awake::Event as KeepAwakeEvent, login_start::Registration};
-use soyeht_protocol::EventName;
+use soyeht_protocol::{EventName, HarnessEnvironmentIssue};
 use std::path::{Path, PathBuf};
 
 /// The sizes of a window people use, and the smallest the window can be.
@@ -349,7 +349,7 @@ fn new_terminal_scenes() -> Vec<Scene> {
                     harness.starts_in_terminal = Some(false);
                 }
             }
-            wb.state.apply(Event::Harnesses(harnesses));
+            wb.state.apply(Event::Harnesses(harnesses, None));
         })
         .showing(&[
             "Codex (unavailable)",
@@ -367,7 +367,7 @@ fn new_terminal_scenes() -> Vec<Scene> {
                         harness.name = LONG_HARNESS_NAME.into();
                     }
                 }
-                wb.state.apply(Event::Harnesses(harnesses));
+                wb.state.apply(Event::Harnesses(harnesses, None));
                 // The same name in the header of the terminal that runs it.
                 if let Some(mut pane) = wb.state.pane("t1").cloned()
                     && let Some(running) = &mut pane.terminal_harness
@@ -383,6 +383,49 @@ fn new_terminal_scenes() -> Vec<Scene> {
             .showing(&["A harness whose"]),
     );
     scenes
+}
+
+/// A list of harnesses that could not be read, as the window holds it.
+fn fail_the_harness_list(wb: &mut Workbench) {
+    wb.state.apply(Event::Harnesses(Vec::new(), None));
+    wb.state.apply(Event::HarnessesFailed);
+}
+
+/// What the lists of harnesses say when they could not be read, and when the engine had trouble
+/// with the machine's environment.
+fn harness_list_scenes() -> Vec<Scene> {
+    vec![
+        Scene::new(
+            "the agents that could not be read, in Preferences",
+            false,
+            "ws-ci",
+        )
+        .opened("settings:agents")
+        .prepared(|wb, _, _| fail_the_harness_list(wb))
+        .showing(&["Could not load", "Retry"]),
+        Scene::new(
+            "the agents that could not be read, in the + menu",
+            false,
+            "ws-ci",
+        )
+        .prepared(|wb, _, cx| {
+            wb.toggle_menu(Menu::NewPane, cx);
+            fail_the_harness_list(wb);
+        })
+        .showing(&["Could not load", "Retry"]),
+        Scene::new(
+            "trouble with the login shell, in Preferences",
+            false,
+            "ws-ci",
+        )
+        .opened("settings:agents")
+        .prepared(|wb, _, _| {
+            let harnesses = wb.state.harnesses().to_vec();
+            let issue = HarnessEnvironmentIssue::ProbeTimedOut;
+            wb.state.apply(Event::Harnesses(harnesses, Some(issue)));
+        })
+        .showing(&["Reading the login-shell environment timed out."]),
+    ]
 }
 
 /// Questions, notices and sheets the window puts up by itself or on request.
@@ -434,6 +477,7 @@ pub(super) fn all() -> Vec<Scene> {
     scenes.extend(move_scenes());
     scenes.push(avatar_scene());
     scenes.extend(new_terminal_scenes());
+    scenes.extend(harness_list_scenes());
     scenes.extend(power_scenes());
     scenes.extend(window_scenes());
     scenes

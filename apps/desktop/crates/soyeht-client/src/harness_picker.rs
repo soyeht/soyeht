@@ -3,10 +3,42 @@
 //! they are, and everything else sits under one collapsed "More agents" entry, so that a
 //! catalogue of dozens of registry adapters does not bury the few that can run.
 
-use soyeht_protocol::{HarnessInfo, HarnessSetupReason, HarnessSetupState, ModelInfo, ProbeResult};
+use soyeht_protocol::{
+    HarnessEnvironmentIssue, HarnessInfo, HarnessSetupReason, HarnessSetupState, ModelInfo,
+    ProbeResult,
+};
 
 /// The title of the collapsed entry.
 pub const MORE_TITLE: &str = "More agents";
+
+/// What a list that could not be read says, as the Mac types it
+/// (`BackgroundLoad.harnesses.failureText`).
+pub const LOAD_FAILED: &str = "Could not load the agent list. The engine may be busy.";
+
+/// What the engine's trouble with the machine's environment says, as the Mac types it
+/// (`PreferencesHarnesses.environmentIssueText`).
+pub fn environment_issue_text(issue: &HarnessEnvironmentIssue) -> &'static str {
+    match issue {
+        HarnessEnvironmentIssue::MissingShell => {
+            "No login shell is configured; using the app environment."
+        }
+        HarnessEnvironmentIssue::UnsupportedShell => "The configured login shell is not supported.",
+        HarnessEnvironmentIssue::UnavailableShell => {
+            "The configured login shell could not be started."
+        }
+        HarnessEnvironmentIssue::ProbeFailed => "The login-shell environment could not be read.",
+        HarnessEnvironmentIssue::ProbeTimedOut => "Reading the login-shell environment timed out.",
+        HarnessEnvironmentIssue::OutputTooLarge => {
+            "The login shell produced too much startup output."
+        }
+        HarnessEnvironmentIssue::InvalidOutput => {
+            "The login shell returned an invalid environment."
+        }
+        HarnessEnvironmentIssue::Unknown => {
+            "The login-shell environment has a problem this version does not know."
+        }
+    }
+}
 
 /// How ready an installed harness is; the order here is the order of the groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
