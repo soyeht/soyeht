@@ -600,7 +600,8 @@ closed source `not_probed | native_session`),
 `push.register|unregister`, `settings.get`/`settings.set {key, value}`
 (schema-typed keys), `skills.list {workspaceId?}` → `{items, userDirectory,
 workspaceDirectory?}` and `skills.read|create|update|delete` over the user's and
-a workspace's skill folders (ADR 0075), `engine.status` → `{version, generation,
+a workspace's skill folders (ADR 0075; while a delete removes the folder, a change of that skill is
+refused with `stale_version`), `engine.status` → `{version, generation,
 ptyd: {connected, version, generation}, db: {id, schemaVersion},
 reachability?: {remote, reason?}, keepsRunningAfterLogout?}` (the last one: contract 22,
 section 6). `engine.reachability_changed` (transient)
@@ -640,7 +641,10 @@ sends against them (ADR 0090).
   that carries the whole message so far (message, thought, tool, plan, usage, subagent) is
   coalesced per commit: a client must not rely on seeing the intermediate states of a message,
   only on each update holding it up to that point and the last one holding all of it.
-- `pane.turn_ended {promptId, stopReason}`, `pane.queued {n, promptIds, agentMessage?, paneName?}` (`agentMessage` and `paneName` name the sender and the recipient when the prompt is a message from another pane, ADR 0188)
+- `pane.turn_ended {promptId, stopReason}`, `pane.queued {n, promptIds, draft, agentMessage?, paneName?}` (`agentMessage` and `paneName` name the sender and the recipient when the prompt is a message from another pane, ADR 0188).
+  `promptIds` is the whole queue of the pane, in order (`n` of them), and `draft` is true while a
+  person's unsent text holds that queue, so that no automatic prompt starts (`pane.draft`,
+  contract 03 R21).
 - `pane.queue.paused {paneId, paused, reason}`,
   `pane.queue.resumed {paneId, paused}`. A steering event is introduced
   only with the proven steering method described by contract 04.
