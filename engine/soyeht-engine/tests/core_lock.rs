@@ -160,6 +160,39 @@ fn worst_status_latency_while_the_supervisor_is_stopped(
     worst
 }
 
+fn prompt_with_a_file(pane: &str) -> Value {
+    json!({"paneId":pane,"text":"report-blocks","idempotencyKey":"with-a-file","attachments":[
+        {"kind":"text","name":"notes.md","mimeType":"text/markdown","bytes":"9",
+            "data":"IyBOb3RlcwoK"}]})
+}
+
+/// A message carries up to 20 MiB of files, each flushed before the message is queued.
+#[test]
+fn writing_the_files_of_a_message_holds_back_nobody_else() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let params = prompt_with_a_file(&pane);
+    let reply = disk_gate::reply_after_the_others(&rig, &mut client, "pane.prompt", params);
+    assert_eq!(reply["result"]["queued"], true, "{reply}");
+}
+
+/// The agent gets the bytes of a small file, which are read again when its message is next.
+#[test]
+fn reading_the_files_of_the_next_message_holds_back_nobody_else() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let queued = disk_gate::others_served_during(&rig, "session/prompt", || {
+        client.call("pane.prompt", prompt_with_a_file(&pane))
+    });
+    assert_eq!(queued["queued"], true);
+    client.wait_state(&pane, "idle");
+    wait_until("the message reached the agent", || {
+        support::transcript_items(&mut client, &pane)
+            .iter()
+            .any(|item| item["role"] == "user" && item["text"] == "report-blocks")
+    });
+}
+
 #[test]
 fn a_supervisor_that_stops_answering_does_not_stall_requests_that_do_not_need_it() {
     let rig = Rig::new();
