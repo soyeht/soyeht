@@ -6,13 +6,13 @@
 //! the lines into a [`RotatingFile`] at the same path: at most `keep + 1`
 //! files of about `max_bytes` each, rotated only between lines so every record
 //! stays a whole JSON line. A slow disk holds back nobody who logs ([`backlog`]).
-//! The file and its bound are `soyeht_platform::log::rotating`, which
+//! The file and its bound are [`super::rotating`], which
 //! the desktop client's own log file uses too.
 
 mod backlog;
 
+use crate::log::{self, rotating::RotatingFile};
 use backlog::{Backlog, FLUSH_MARKER};
-use soyeht_platform::log::{self, rotating::RotatingFile};
 use std::{
     fs::File,
     io::{self, PipeWriter, Write},
@@ -27,10 +27,10 @@ use std::{
 const FLUSH_DEADLINE: Duration = Duration::from_secs(10);
 
 #[cfg(unix)]
-#[path = "log_rotation/unix.rs"]
+#[path = "stderr_rotation/unix.rs"]
 mod system;
 #[cfg(windows)]
-#[path = "log_rotation/windows.rs"]
+#[path = "stderr_rotation/windows.rs"]
 mod system;
 
 /// Keeps stderr on the pipe while alive. Dropping it puts the original file
@@ -119,14 +119,13 @@ fn flush(writer: &PipeWriter, flushed: &mpsc::Receiver<()>, deadline: Duration) 
 #[cfg(test)]
 mod tests {
     use super::{backlog::BACKLOG_BYTES, *};
+    use crate::{log::rotating::LINE_MAX_BYTES, testing::scratch_dir};
     use serde_json::{Value, json};
-    use soyeht_platform::log::rotating::LINE_MAX_BYTES;
     use std::{
         fs,
         io::{Cursor, Read},
-        path::{Path, PathBuf},
+        path::Path,
     };
-    use uuid::Uuid;
 
     /// The two threads of the log, until `source` ends.
     fn copy(
@@ -144,12 +143,6 @@ mod tests {
 
     fn pump(source: impl Read + Send, log: &mut RotatingFile) -> io::Result<()> {
         copy(source, log, || ())
-    }
-
-    fn directory() -> PathBuf {
-        let directory = std::env::temp_dir().join(format!("soyeht-log-{}", Uuid::new_v4()));
-        fs::create_dir_all(&directory).unwrap();
-        directory
     }
 
     fn records(count: usize) -> Vec<u8> {
@@ -180,7 +173,7 @@ mod tests {
 
     #[test]
     fn an_endless_line_is_cut_instead_of_filling_the_disk() {
-        let directory = directory();
+        let directory = scratch_dir("stderr");
         let path = directory.join("engine.log");
         let mut log = RotatingFile::open(&path, 1_000_000, 1).unwrap();
         let mut input = vec![b'a'; LINE_MAX_BYTES * 3 + 7];
@@ -208,7 +201,7 @@ mod tests {
 
     #[test]
     fn a_flush_marker_is_not_logged_and_acknowledges_the_lines_before_it() {
-        let directory = directory();
+        let directory = scratch_dir("stderr");
         let path = directory.join("engine.log");
         let mut input = b"{\"event\":\"before\"}\n".to_vec();
         input.extend_from_slice(FLUSH_MARKER);
@@ -225,7 +218,7 @@ mod tests {
 
     #[test]
     fn a_partial_line_glued_to_the_flush_marker_is_kept_and_acknowledged() {
-        let directory = directory();
+        let directory = scratch_dir("stderr");
         let path = directory.join("engine.log");
         let mut input = b"{\"event\":\"whole\"}\n{\"event\":\"cut-off".to_vec();
         input.extend_from_slice(FLUSH_MARKER);
@@ -250,7 +243,7 @@ mod tests {
     /// are in the file, and not before.
     #[test]
     fn a_flush_waits_for_a_late_copy_thread_and_does_not_need_the_pipe_to_end() {
-        let directory = directory();
+        let directory = scratch_dir("stderr");
         let path = directory.join("engine.log");
         let mut log = RotatingFile::open(&path, 1_000_000, 1).unwrap();
         let (reader, writer) = io::pipe().unwrap();
@@ -316,7 +309,7 @@ mod tests {
 
     #[test]
     fn lines_the_disk_is_too_slow_for_are_counted_and_the_flush_is_still_answered() {
-        let directory = directory();
+        let directory = scratch_dir("stderr");
         let path = directory.join("engine.log");
         let mut log = RotatingFile::open(&path, u64::MAX, 1).unwrap();
         let backlog = Backlog::default();
@@ -340,7 +333,7 @@ mod tests {
     #[test]
     fn a_disk_that_does_not_answer_holds_back_nobody_who_logs() {
         use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
-        let directory = directory();
+        let directory = scratch_dir("stderr");
         let path = directory.join("engine.log");
         let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
         // SAFETY: `name` is a NUL-terminated path that lives through the call.
@@ -393,12 +386,12 @@ mod tests {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn stderr_flood_is_bounded_end_to_end() {
-        let directory = directory();
+        let directory = scratch_dir("stderr");
         let path = directory.join("engine.log");
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "log_rotation::tests::stderr_flood_child",
+                "log::stderr_rotation::tests::stderr_flood_child",
                 "--test-threads=1",
                 "--nocapture",
             ])

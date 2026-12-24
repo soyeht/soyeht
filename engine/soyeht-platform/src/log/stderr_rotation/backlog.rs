@@ -6,7 +6,7 @@
 //! not a panic, not a program the engine started. When the disk is slower than the log, lines are
 //! lost and counted.
 
-use soyeht_platform::log::{
+use crate::log::{
     self,
     rotating::{LINE_MAX_BYTES, RotatingFile},
 };
