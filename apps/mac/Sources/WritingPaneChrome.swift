@@ -26,13 +26,6 @@ import SwiftUI
     WritingDisplayText.fileName(path: writing?.document.file.path, fallback: pane.name)
   }
 
-  /// Closes the pane after what was typed in it has reached the engine.
-  func close() {
-    let client = client
-    let paneId = pane.paneId
-    Task { @MainActor in await client.closePaneSavingEdits(paneId) }
-  }
-
   /// Loads the document's first viewport. A pane that only needs the text once passes
   /// `onlyWithoutViewport`.
   func loadIfNeeded(onlyWithoutViewport: Bool = false) async {
@@ -59,13 +52,9 @@ import SwiftUI
   }
 }
 
-/// What the chrome of one writing pane shows right now: how far it has faded and whether a
-/// close waits for the person's answer.
+/// What the chrome of one writing pane shows right now: how far it has faded.
 @MainActor @Observable final class WritingChromeModel {
   private(set) var activity = WritingChromeActivityState()
-  /// The question before the pane closes, while it waits for its answer.
-  var closeQuestion: CloseConfirmation?
-
   var opacity: Double { WritingChromeMetrics.standard.opacity(for: activity.visibility) }
 
   func send(_ event: WritingChromeActivityEvent) {
@@ -74,21 +63,10 @@ import SwiftUI
     let duration = WritingChromeMetrics.standard.fadeDuration(into: next.visibility)
     withAnimation(.easeOut(duration: duration)) { activity = next }
   }
-
-  /// Closes the pane at once, or asks first when its file has unsaved changes
-  /// (`PaneClosePolicy`, shared with the iPhone).
-  func requestClose(_ context: WritingPaneContext) {
-    if let question = context.client.closeConfirmation(forPane: context.pane.paneId) {
-      closeQuestion = question
-    } else {
-      context.close()
-    }
-  }
 }
 
 private struct WritingPaneLifecycle: ViewModifier {
   let context: WritingPaneContext
-  @Bindable var chrome: WritingChromeModel
   let loadsOnlyWithoutViewport: Bool
 
   func body(content: Content) -> some View {
@@ -96,22 +74,16 @@ private struct WritingPaneLifecycle: ViewModifier {
       .task(id: context.loadKey) {
         await context.loadIfNeeded(onlyWithoutViewport: loadsOnlyWithoutViewport)
       }
-      .questionSheet(chrome.closeQuestion.map(QuestionPresentation.closing)) { answer in
-        chrome.closeQuestion = nil
-        if answer == .confirm { context.close() }
-      }
   }
 }
 
 extension View {
-  /// Loads the pane's document when it appears or changes, and shows its close question.
+  /// Loads the pane's document when it appears or changes.
   func writingPaneLifecycle(
-    _ context: WritingPaneContext, chrome: WritingChromeModel,
-    loadsOnlyWithoutViewport: Bool = false
+    _ context: WritingPaneContext, loadsOnlyWithoutViewport: Bool = false
   ) -> some View {
     modifier(
-      WritingPaneLifecycle(
-        context: context, chrome: chrome, loadsOnlyWithoutViewport: loadsOnlyWithoutViewport))
+      WritingPaneLifecycle(context: context, loadsOnlyWithoutViewport: loadsOnlyWithoutViewport))
   }
 }
 

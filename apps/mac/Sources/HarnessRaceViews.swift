@@ -27,13 +27,15 @@ extension View {
   func raceKeepConfirmation(
     isPresented: Binding<Bool>, plan: HarnessRace.KeepPlan?, keep: @escaping () -> Void
   ) -> some View {
-    confirmationDialog(
-      plan?.confirmTitle ?? "", isPresented: isPresented, titleVisibility: .visible
-    ) {
-      Button("Keep this one", action: keep)
-      Button("Cancel", role: .cancel) {}
-    } message: {
-      Text(plan?.confirmDetail ?? "")
+    questionSheet(
+      isPresented.wrappedValue ? plan.map(QuestionPresentation.keepingRace) : nil
+    ) { answer in
+      isPresented.wrappedValue = false
+      if answer == .confirm { keep() }
+    }
+    // A race that ends from elsewhere takes its question with it, for good.
+    .onChange(of: plan == nil) { _, gone in
+      if gone { isPresented.wrappedValue = false }
     }
   }
 }

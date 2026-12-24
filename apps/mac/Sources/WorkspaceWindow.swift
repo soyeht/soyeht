@@ -49,14 +49,8 @@ struct WorkspaceWindow: View {
         paneClose: pendingPaneClose, workspaceClose: pendingWorkspaceClose,
         closePane: closePane, closeWorkspace: closeWorkspace)
     )
-    .alert(
-      "Could not complete",
-      isPresented: Binding(
-        get: { client.problem != nil }, set: { if !$0 { client.problem = nil } })
-    ) {
-      Button("OK") { client.problem = nil }
-    } message: {
-      Text(client.problem ?? "")
+    .questionSheet(client.problem.map(QuestionPresentation.problem)) { _ in
+      client.problem = nil
     }
     // What an overlay draws over the pane cards says so with `coversPanes`, or is a fact of
     // `PaneWindowFacts`: otherwise a click on it selects the pane beneath (ADR 0183).
@@ -715,11 +709,11 @@ private struct CloseQuestions: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .questionSheet(paneClose?.question.map(QuestionPresentation.closing)) { answer in
+      .questionSheet(.closing(paneClose, about: paneToClose)) { answer in
         if answer == .confirm, let id = paneToClose { closePane(id) }
         paneToClose = nil
       }
-      .questionSheet(workspaceClose?.question.map(QuestionPresentation.closing)) { answer in
+      .questionSheet(.closing(workspaceClose, about: workspaceToClose)) { answer in
         if answer == .confirm, let id = workspaceToClose { closeWorkspace(id) }
         workspaceToClose = nil
       }

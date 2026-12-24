@@ -7,8 +7,16 @@ private let questions: [QuestionPresentation] = [
   .loginStart, .appMove, .appMoveReplace,
   .appMoveReport(title: "Failed", report: "No.", offersRetry: true),
   .appMoveReport(title: "Moved", report: "Open it.", offersRetry: false),
-  .closing(.runningPane),
-  .closing(CloseConfirmation(title: "Close a.rs?", message: "Stays.", isDestructive: false)),
+  .closing(.runningPane, about: "p"),
+  .closing(
+    CloseConfirmation(title: "Close a.rs?", message: "Stays.", isDestructive: false), about: "p"),
+  .startingOver(about: "p"),
+  .removingHarness(name: "Mine", about: "mine"),
+  .deletingSkill(name: "notes", about: "/skills/notes"),
+  .deletingEntry(name: "a.rs", about: "/repo/a.rs"),
+  .problem("The engine refused."),
+  .recordingConsent(for: .agent, about: "p"),
+  .capturedData(exportsPath: "/exports", about: "p"),
 ]
 
 @Test(arguments: questions)
@@ -46,7 +54,7 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
   #expect(question.answers == [.confirm, .dismiss])
   #expect(question.kind(of: .confirm) == .destructive)
   #expect(question.answers.first { question.takesKeyboard($0, started: false) } == .dismiss)
-  #expect(question.title != QuestionPresentation.appMove.title, "so its sheet starts over")
+  #expect(question.id != QuestionPresentation.appMove.id, "so it is a sheet of its own")
 }
 
 @Test func theLoginStartAndMoveQuestionsAgreeOnReturn() {
@@ -69,7 +77,8 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
   #expect(replace.label(of: .dismiss) == ClientPolicy.cancel)
 
   let close = QuestionPresentation.closing(
-    CloseConfirmation(title: "Close second?", message: "Gone.", confirmTitle: "Close workspace"))
+    CloseConfirmation(title: "Close second?", message: "Gone.", confirmTitle: "Close workspace"),
+    about: "w")
   #expect(close.title == "Close second?" && close.message == "Gone.")
   #expect(close.answers == [.confirm, .dismiss])
   #expect(close.label(of: .confirm) == "Close workspace")
@@ -97,8 +106,62 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
     watching: true)
   let asked = try #require(PaneClosePolicy.confirmation(for: editor, file: conflicted))
   #expect(!asked.isDestructive, "the draft stays on the computer")
-  let question = QuestionPresentation.closing(asked)
+  let question = QuestionPresentation.closing(asked, about: "p")
   #expect(question.primary == .confirm)
   #expect(question.answers == [.dismiss, .confirm])
   #expect(CloseConfirmation.runningPane.isDestructive)
+}
+
+@Test func aQuestionShownInPlaceOfAnotherTakesTheKeyboardOnItsOwnAnswer() {
+  var keyboard = QuestionKeyboard()
+  keyboard.gave(.appMove)
+
+  let replace = QuestionPresentation.appMoveReplace
+  #expect(replace.answers.first { keyboard.takes($0, of: replace) } == .dismiss)
+  #expect(!keyboard.takes(.confirm, of: replace), "what the last one took counts for nothing")
+
+  keyboard.gave(replace)
+  #expect(replace.answers.allSatisfy { keyboard.takes($0, of: replace) }, "a Tab reaches both")
+}
+
+@Test func twoQuestionsWithOneTitleAreTwoQuestions() {
+  let first = QuestionPresentation.closing(.runningPane, about: "first")
+  let second = QuestionPresentation.closing(.runningPane, about: "second")
+  #expect(first.title == second.title && first.id != second.id)
+
+  var keyboard = QuestionKeyboard()
+  keyboard.gave(first)
+  #expect(!keyboard.takes(.confirm, of: second))
+}
+
+/// The words of a question can change while it stands: it stays the same sheet.
+@Test func aQuestionKeepsItsIdentityWhenItsWordsChange() {
+  func workspace(_ panes: String) -> QuestionPresentation {
+    .closing(CloseConfirmation(title: "Close repo?", message: panes), about: "w")
+  }
+  #expect(workspace("its 2 panes").id == workspace("its pane").id)
+}
+
+@Test func whatIsDeletedOrEndedIsNeverOnReturn() {
+  let plan = HarnessRace.KeepPlan(
+    raceId: "r", workspaceId: "w", keptTaskId: "t",
+    others: [HarnessRace.KeepPlan.Other(taskId: "u", paneId: "p")])
+  let losing: [QuestionPresentation] = [
+    .keepingRace(plan), .startingOver(about: "p"),
+    .removingHarness(name: "Mine", about: "mine"), .deletingSkill(name: "notes", about: "/s"),
+    .deletingEntry(name: "a.rs", about: "/a.rs"), .capturedData(exportsPath: "/e", about: "p"),
+  ]
+  for question in losing {
+    #expect(question.primary == .dismiss, "\(question.id)")
+    #expect(question.keys(of: .confirm) == [.commandDelete], "\(question.id)")
+  }
+}
+
+@Test func whatCouldNotBeDoneIsOneButtonThatReturnAndEscapeGive() {
+  let report = QuestionPresentation.problem("The engine refused.")
+  #expect(report.title == "Could not complete" && report.message == "The engine refused.")
+  #expect(report.answers == [.dismiss])
+  #expect(report.label(of: .dismiss) == ClientPolicy.ok)
+  #expect(report.keys(of: .dismiss) == [.returnKey, .escape])
+  #expect(report.id == QuestionPresentation.problem("Another report.").id, "one sheet")
 }
