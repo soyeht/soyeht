@@ -140,7 +140,8 @@ impl Core {
     /// answers with `result`. A failure of this task's own row (its worktree, pane, session
     /// or prompt) reaches the caller; the other rows are advanced too, and one that cannot
     /// advance is logged and does not fail this call. No link to the supervisor is not a failure:
-    /// the reservation is durable and the pane starts when the link is back.
+    /// the reservation is durable and the pane starts when the link is back. While the pane waits to
+    /// be tried again, the caller gets the failure of its last try (`retry`).
     fn continue_dispatch(
         &mut self,
         workspace: &str,
@@ -149,6 +150,7 @@ impl Core {
     ) -> Result<Outcome> {
         let Some(request) = self.worktree_request(workspace, task_id)? else {
             self.advance_dispatches_for(workspace, task_id)?;
+            retry::failure(self, workspace, task_id)?;
             return Ok(Outcome::Reply(result));
         };
         let (workspace, task_id) = (workspace.to_owned(), task_id.to_owned());
@@ -344,6 +346,9 @@ impl Core {
             if !self.ensure_task_pane(&task, &pane_id, &checkpoint, harness)? {
                 return Ok(());
             }
+            self.supervisor_retry
+                .dispatch_retries
+                .forget_lost_tasks(&pane_id);
             checkpoint.stage = "pane_opened".into();
             self.store
                 .record_dispatch_checkpoint(workspace, task_id, &checkpoint)
@@ -784,7 +789,10 @@ fn claimed_events(task: &Task, movement: &TaskMove, pane: &str) -> Vec<(String, 
 }
 
 mod pane;
+mod retry;
 mod unowned;
+
+pub(crate) use retry::DispatchRetries;
 
 #[cfg(test)]
 mod tests;

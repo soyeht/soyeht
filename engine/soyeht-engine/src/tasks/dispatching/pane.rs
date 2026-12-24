@@ -1,6 +1,6 @@
 //! What the pane of a dispatch needs before it starts.
 
-use super::required_harness;
+use super::{required_harness, retry};
 use crate::{
     agents::{
         mode_ceiling::ModeCeiling,
@@ -8,7 +8,7 @@ use crate::{
         state::State,
     },
     core::Core,
-    errors::{self, Result},
+    errors::Result,
     model::{self, PaneSetup as _, StoredPane},
     screen::Screen,
 };
@@ -16,30 +16,37 @@ use soyeht_protocol::{PaneMode, Task, TaskExecutor, method};
 use std::sync::Arc;
 
 /// Reads the program of the harness `id`, which the pane of a dispatch needs, off the Core lock,
-/// and takes the dispatch from where it is then.
+/// and takes the dispatch from where it is then. A dispatch whose last try failed is answered with
+/// that failure, whether or not it tries again now (`retry`).
 pub(super) fn read_harness(core: &mut Core, task: &Task, id: &str) -> Result<()> {
-    let (workspace, task_id) = (task.workspace_id.clone(), task.task_id.clone());
-    let (directory, id) = (core.directory.clone(), id.to_owned());
-    let hooks = Arc::clone(&core.hooks);
-    core.spawn_background(
-        format!("task_harness:{workspace}:{task_id}"),
-        move || {
-            hooks.before_disk_work(method::TASK_NEXT);
-            registry::prepare(&directory, &id)
-        },
-        move |core, prepared| {
-            let checkpoint = core
-                .store
-                .dispatch_checkpoint(&workspace, &task_id)
-                .map_err(errors::storage)?;
-            match checkpoint.filter(|checkpoint| checkpoint.stage == "worktree_created") {
-                Some(checkpoint) => {
-                    core.advance_task_dispatch(&workspace, &task_id, checkpoint, Some(prepared?))
-                }
-                None => Ok(()),
-            }
-        },
-    )
+    let job = retry::job(task);
+    let (due, last) = core
+        .supervisor_retry
+        .dispatch_retries
+        .last(&job, core.now_ms());
+    if due {
+        let claimed = task.clone();
+        let (directory, id) = (core.directory.clone(), id.to_owned());
+        let hooks = Arc::clone(&core.hooks);
+        core.spawn_background(
+            job,
+            move || {
+                hooks.before_disk_work(method::TASK_NEXT);
+                registry::prepare(&directory, &id)
+            },
+            move |core, prepared| {
+                let (workspace, task_id) = (&claimed.workspace_id, &claimed.task_id);
+                let advanced = match retry::waiting(core, workspace, task_id)? {
+                    Some(checkpoint) => prepared.and_then(|harness| {
+                        core.advance_task_dispatch(workspace, task_id, checkpoint, Some(harness))
+                    }),
+                    None => Ok(()),
+                };
+                retry::settle(core, &claimed, advanced)
+            },
+        )?;
+    }
+    last
 }
 
 /// The pane that `task` opens, with an agent of `preset` whose harness was read.
