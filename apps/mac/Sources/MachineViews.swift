@@ -194,12 +194,17 @@ struct MachineStrip: View {
       // Return keeps the machine.
       Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
     } message: {
-      Text(
-        (["Its workspaces keep running on that machine. This window forgets it."]
-          + [
-            removal.note, handle.client.unsentEditsNote(ClientPolicy.machineRemoveUnsentLoss),
-          ].compactMap { $0 } + handle.removalNotes).joined(separator: " "))
+      Text(removalMessage)
     }
+  }
+
+  /// What stays behind on the machine, and what is lost of what was typed here.
+  private var removalMessage: String {
+    let notes: [String?] = [
+      removal.note, handle.client.unsentEditsNote(ClientPolicy.machineRemoveUnsentLoss),
+    ]
+    let forgets = "Its workspaces keep running on that machine. This window forgets it."
+    return ([forgets] + notes.compactMap { $0 } + handle.removalNotes).joined(separator: " ")
   }
 
   @ViewBuilder private func actions(_ status: MachineStatus) -> some View {
