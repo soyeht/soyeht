@@ -159,7 +159,7 @@ pub(crate) fn cancel(
         state.session_id.as_deref(),
         "Active prompt has no native session",
     )?));
-    super::questions::decide_open_as_system(store, pane, state, changes, timestamp)?;
+    super::questions::decide_open_of_ended_turn(store, pane, state, changes, timestamp)?;
     Ok(result)
 }
 
