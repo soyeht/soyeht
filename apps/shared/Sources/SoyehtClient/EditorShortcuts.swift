@@ -52,6 +52,20 @@ public struct EditorShortcut: Equatable, Sendable {
   /// the text. Subclasses override `editorKeyEquivalent(with:)`, not `performKeyEquivalent`.
   @MainActor open class EditorKeyCommandTextView: HostFileTextView {
     public var onToggleSoftWrap: (() -> Void)?
+    /// The pane whose text this is, for the keyboard to find it by.
+    public var paneId: String? {
+      didSet { if paneId != oldValue { tellKeyboard() } }
+    }
+
+    open override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      tellKeyboard()
+    }
+
+    private func tellKeyboard() {
+      guard let window, paneId != nil else { return }
+      OverlayKeyboardView.rules.object(forKey: window)?.keyboard?.paneTextShown()
+    }
 
     public final override func performKeyEquivalent(with event: NSEvent) -> Bool {
       guard mayAnswerCommandKeys else { return false }

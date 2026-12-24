@@ -171,6 +171,9 @@
     private var holders: [WindowOverlay: Holder] = [:]
     /// What got the keyboard back from an overlay whose content is still in the window.
     private var givenBack: (from: WindowOverlay, to: Holder)?
+    /// The pane chosen in an overlay, until its text has the keyboard: a file just opened is drawn a
+    /// moment after the overlay closed.
+    private var chosen: (from: WindowOverlay, pane: String)?
     private var watch: NSKeyValueObservation?
     private var monitor: Any?
 
@@ -206,13 +209,14 @@
       // The form of a new pane can come up under an overlay, which keeps the keyboard.
       guard let window, rule.keyboardOverlay == overlay else { return }
       holders[overlay] = Self.holder(of: window)
+      (givenBack, chosen) = (nil, nil)
       // A popover of a pane has a window of its own, and the keyboard with it.
       if let key = NSApp.keyWindow, key.parent === window { window.makeKey() }
       keepFromPanes()
       startWatching(window)
     }
 
-    func overlayClosed(_ overlay: WindowOverlay, returning: Bool) {
+    func overlayClosed(_ overlay: WindowOverlay, returning: Bool, choosing paneId: String?) {
       let last = holders.removeValue(forKey: overlay)
       if rule.overlay == nil, !rule.newPaneForm { stopWatching() }
       // The form went from under an overlay, which has the keyboard.
@@ -223,13 +227,28 @@
         rule.keyboardOverlay != nil || window.firstResponder === window
           || isHeld(window, by: overlay)
       else { return }
-      givenBack = nil
+      (givenBack, chosen) = (nil, nil)
       if returning, let last, give(last, in: window) {
         givenBack = (overlay, last)
       } else {
         window.makeFirstResponder(nil)
+        chosen = paneId.map { (from: overlay, pane: $0) }
+        paneTextShown()
       }
       keyboardMoved(byClick: false)
+    }
+
+    /// Only while nothing has the keyboard: the person may have clicked somewhere since.
+    func paneTextShown() {
+      guard let chosen, let window, rule.keyboardOverlay == nil, window.firstResponder === window,
+        let text = Self.views(in: window).first(where: {
+          ($0 as? EditorKeyCommandTextView)?.paneId == chosen.pane
+        })
+      else { return }
+      let holder = Holder(responder: text, selection: nil)
+      guard give(holder, in: window) else { return }
+      givenBack = (chosen.from, holder)
+      self.chosen = nil
     }
 
     func paneMenuClosed() { keyboardMoved(byClick: false) }
@@ -318,17 +337,19 @@
       func edge(isTop: Bool) -> NSView? {
         rule.overlayEdges.object(forKey: OverlayEdge.key(overlay, isTop: isTop))
       }
-      guard let bottom = edge(isTop: false), let top = edge(isTop: true), top.window === window
+      guard let window, let bottom = edge(isTop: false), let top = edge(isTop: true),
+        top.window === window
       else { return [] }
-      var left = [window?.contentView].compactMap(\.self)
-      var found: [NSView] = []
-      var inside = false
-      while let view = left.popLast(), view !== top {
-        if inside { found.append(view) }
-        if view === bottom { inside = true }
-        left += view.subviews.reversed()
+      return Self.views(in: window).drop { $0 !== bottom }.dropFirst().prefix { $0 !== top }
+    }
+
+    /// Every view of `window`, in the order they are drawn.
+    private static func views(in window: NSWindow) -> some Sequence<NSView> {
+      sequence(state: [window.contentView].compactMap(\.self)) { left in
+        let view = left.popLast()
+        left += view?.subviews.reversed() ?? []
+        return view
       }
-      return found
     }
 
     /// Whether the first responder is this view or in `overlay`.

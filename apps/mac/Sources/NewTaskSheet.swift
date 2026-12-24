@@ -98,7 +98,8 @@ struct NewTaskSheet: View {
       client: client, title: "Must not change · required", text: $mustNotChange,
       showsAccessories: true)
     runnerOptions
-    taskOptions
+    // A Mac set to show its scroll bars always would cut a gutter into the form.
+    taskOptions.forceEnclosingOverlayScrollers()
   }
 
   private var runnerOptions: some View {

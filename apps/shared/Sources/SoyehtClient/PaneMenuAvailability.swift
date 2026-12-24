@@ -176,13 +176,14 @@ public final class PaneMenuAvailability {
   }
 
   /// Closes `closing` if it is up. The keyboard goes back to what had it, unless the person chose
-  /// another pane in the overlay (`choosing`) or the selection moved under it.
+  /// another pane in the overlay (`choosing`) or the selection moved under it. A chosen editor has it
+  /// in its text, also when nothing had it before.
   public func close(_ closing: WindowOverlay, choosing paneId: String? = nil) {
     guard isUp(closing) else { return }
     if closing.coversWindow { overlay = nil } else { newPaneForm = false }
     let selected = paneId ?? window.facts?.selectedPaneId
     keyboard?.overlayClosed(
-      closing, returning: selected == paneUnder.removeValue(forKey: closing))
+      closing, returning: selected == paneUnder.removeValue(forKey: closing), choosing: paneId)
   }
 
   /// The person clicked in a pane beside the form of a new one, or went back into the form.

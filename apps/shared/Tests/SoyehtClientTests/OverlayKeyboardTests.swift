@@ -40,6 +40,23 @@
       var actions = false
       var actionsLeft = false
       var chosen = ""
+      /// The editor panes drawn, each a text named after its pane.
+      var editors = ["a", "b"]
+    }
+
+    struct Editor: NSViewRepresentable {
+      let paneId: String
+
+      func makeNSView(context: Context) -> NSScrollView {
+        let text = EditorKeyCommandTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+        text.string = "file \(paneId)"
+        text.paneId = paneId
+        let scroll = NSScrollView()
+        scroll.documentView = text
+        return scroll
+      }
+
+      func updateNSView(_ view: NSScrollView, context: Context) {}
     }
 
     struct Panes: View {
@@ -54,6 +71,7 @@
               TextField("Prompt", text: $model.prompt).newPaneOverlay(in: menu)
             }
             MacTerminal(client: client, paneId: "pane-a").frame(height: 120)
+            ForEach(model.editors, id: \.self) { Editor(paneId: $0).frame(height: 40) }
             TextField("Composer", text: $model.composer)
             Button("Send") { model.paneButton += 1 }
               .keyboardShortcut(.return, modifiers: .command)
@@ -115,6 +133,7 @@
         Panes(model: model, menu: menu, client: client)
           .frame(width: 800, height: 400)
           .windowOverlay(.needsYou, in: menu) { Overlay(model: model, focuses: true) }
+          .windowOverlay(.editorPalette, in: menu) { Overlay(model: model, focuses: true) }
           .windowOverlay(.preferences, in: menu) { Overlay(model: model, focuses: false) }
           .overlaysTakeTheKeyboard(menu)
           .onChange(of: model.formLeft) { _, left in if left { menu.close(.newPane) } }
@@ -183,6 +202,19 @@
     var keyboard: OverlayKeyboardView? { find(OverlayKeyboardView.self) }
     var terminal: TerminalView? { find(TerminalView.self) }
     var composer: NSTextField? { field("Composer") }
+
+    func editor(_ paneId: String) -> EditorKeyCommandTextView? {
+      find(EditorKeyCommandTextView.self) { $0.paneId == paneId }
+    }
+
+    /// The editor palette over the pane `selected`, with the keyboard in its field.
+    func openPalette(over selected: String) async {
+      var facts = PaneWindowFacts(destination: .agents)
+      facts.selectedPaneId = selected
+      menu.report(facts, by: view)
+      menu.open(.editorPalette)
+      #expect(await until { field("Search").map(has) == true })
+    }
 
     /// The composer, with the keyboard.
     func editComposer() throws -> NSTextField {
@@ -327,6 +359,85 @@
         #expect(desk.has(composer))
       }
       #expect(between)
+    }
+
+    /// A line and a symbol are places in the file that is open, and move its caret under the palette.
+    @Test(arguments: [("a line", 0), ("a symbol", 5)])
+    func aPlaceChosenInThePaletteHasTheKeyboardAtItsCaret(what: String, place: Int) async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let text = try #require(desk.editor("a"))
+      desk.window.makeFirstResponder(text)
+      await desk.openPalette(over: "a")
+      text.setSelectedRange(NSRange(location: place, length: 0))
+      desk.menu.close(.editorPalette, choosing: "a")
+      #expect(await desk.leaves(.editorPalette))
+      try desk.press("X")
+      var expected = "file a"
+      expected.insert("X", at: expected.index(expected.startIndex, offsetBy: place))
+      #expect(text.string == expected, "\(what)")
+    }
+
+    @Test func escapeInThePaletteGivesTheEditorItsKeyboardBack() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let text = try #require(desk.editor("a"))
+      desk.window.makeFirstResponder(text)
+      text.setSelectedRange(NSRange(location: 4, length: 0))
+      await desk.openPalette(over: "a")
+      try desk.press("\u{1B}", code: escape)
+      #expect(desk.menu.overlay == nil)
+      #expect(await desk.leaves(.editorPalette))
+      try desk.press("X")
+      #expect(text.string == "fileX a")
+    }
+
+    /// The file is a tab that is drawn already, or comes after the palette is gone.
+    @Test(arguments: ["b", "new"])
+    func aFileOpenedFromThePaletteHasTheKeyboard(paneId: String) async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      desk.window.makeFirstResponder(desk.terminal)
+      await desk.openPalette(over: "pane-a")
+      desk.menu.close(.editorPalette, choosing: paneId)
+      #expect(await desk.leaves(.editorPalette))
+      if paneId == "new" {
+        #expect(desk.window.firstResponder === desk.window)
+        desk.model.editors.append(paneId)
+      }
+      #expect(await desk.until { desk.editor(paneId).map(desk.has) == true })
+      try desk.press("X")
+      #expect(desk.editor(paneId)?.string.contains("X") == true)
+    }
+
+    /// The person clicked in a pane before the file was drawn.
+    @Test func aFileDrawnLateTakesTheKeyboardFromNobody() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      await desk.openPalette(over: "a")
+      desk.menu.close(.editorPalette, choosing: "new")
+      #expect(await desk.leaves(.editorPalette))
+      let composer = try desk.editComposer()
+      desk.model.editors.append("new")
+      #expect(await desk.until { desk.editor("new")?.window != nil })
+      await desk.turn()
+      #expect(desk.has(composer))
+    }
+
+    /// An editor pane can be the selected one with the keyboard nowhere, as after a click in the
+    /// project panel. A place chosen goes to its text; Escape changes nothing.
+    @Test func aChosenPlaceHasTheKeyboardAlsoWhenNothingHadIt() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      desk.window.makeFirstResponder(nil)
+      await desk.openPalette(over: "a")
+      try desk.press("\u{1B}", code: escape)
+      #expect(await desk.leaves(.editorPalette))
+      #expect(desk.window.firstResponder === desk.window)
+      await desk.openPalette(over: "a")
+      desk.menu.close(.editorPalette, choosing: "a")
+      #expect(await desk.leaves(.editorPalette))
+      #expect(desk.editor("a").map(desk.has) == true)
     }
 
     @Test func aPaneThatTakesTheKeyboardUnderAnOverlayLosesItWithoutAKey() async throws {

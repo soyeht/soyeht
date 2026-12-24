@@ -34,8 +34,11 @@ public enum WindowCommand: Equatable, Sendable {
 @MainActor public protocol OverlayKeyboard: AnyObject {
   /// `overlay` is up: no pane keeps the keyboard, from this call on.
   func overlayOpened(_ overlay: WindowOverlay)
-  /// It is gone. `returning` gives the keyboard back to what had it.
-  func overlayClosed(_ overlay: WindowOverlay, returning: Bool)
+  /// It is gone. `returning` gives the keyboard back to what had it. Where that cannot be, the text
+  /// of the pane chosen in the overlay has it, if it is an editor.
+  func overlayClosed(_ overlay: WindowOverlay, returning: Bool, choosing paneId: String?)
+  /// The text of an editor pane came into the window, or shows another pane.
+  func paneTextShown()
   /// What drew it is out of the window, a moment later.
   func overlayLeft(_ overlay: WindowOverlay)
   /// The menu of a pane is gone. The form of a new one has the keys again, unless a pane has them.

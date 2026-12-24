@@ -12,7 +12,8 @@ private let view = UUID()
   func overlayOpened(_ overlay: WindowOverlay) { said.append("take \(overlay)") }
   func overlayLeft(_ overlay: WindowOverlay) {}
   func paneMenuClosed() {}
-  func overlayClosed(_ overlay: WindowOverlay, returning: Bool) {
+  func paneTextShown() {}
+  func overlayClosed(_ overlay: WindowOverlay, returning: Bool, choosing paneId: String?) {
     said.append("\(returning ? "return" : "release") \(overlay)")
   }
 }

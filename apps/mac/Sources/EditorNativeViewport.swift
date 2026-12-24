@@ -139,6 +139,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       let previousViewportStart = viewportStart
       language = view.file.language
       textView.inputDelegate = self
+      textView.paneId = view.file.paneId
       textView.onToggleSoftWrap = parent.onToggleSoftWrap
       textView.vimEnabled = parent.vimEnabled
       if wasVimEnabled, !parent.vimEnabled { vim.reset() }
