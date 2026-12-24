@@ -23,7 +23,10 @@ impl Service {
             .commands
             .lock()
             .map_err(|_| Error::CommandUnavailable)?;
-        let root = match commands.repository_root(workspace) {
+        // Once: every command of this inspection runs the same git on the same search path, also
+        // when the answer changes meanwhile.
+        let git = commands.probe();
+        let root = match commands.repository_root(&git, workspace) {
             Ok(root) => root,
             // A folder that is not a repository has no baseline to compare with: no hunks.
             Err(Error::InvalidRepository) => {
@@ -35,10 +38,10 @@ impl Service {
             Err(error) => return Err(error),
         };
         let path = repository_path(&root, workspace, path)?;
-        let Some(baseline) = commands.head_file(&root, &path)? else {
+        let Some(baseline) = commands.head_file(&git, &root, &path)? else {
             return diff::build(current, "", vec![]);
         };
-        let blame = parse_blame(&commands.blame(&root, &path)?)?;
+        let blame = parse_blame(&commands.blame(&git, &root, &path)?)?;
         diff::build(current, &baseline, blame)
     }
 
@@ -161,7 +164,13 @@ impl BlameRecord {
 mod tests {
     use super::*;
     use crate::{LineKind, SystemGit};
-    use std::{collections::VecDeque, fs, process::Command};
+    use soyeht_platform::git::Probe;
+    use std::{
+        collections::VecDeque,
+        fs,
+        process::Command,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
 
     struct FakeCommands {
         root: PathBuf,
@@ -171,18 +180,22 @@ mod tests {
     }
 
     impl CommandPort for FakeCommands {
-        fn repository_root(&mut self, _: &Path) -> Result<PathBuf> {
+        fn probe(&mut self) -> Probe {
+            Probe::system()
+        }
+
+        fn repository_root(&mut self, _: &Probe, _: &Path) -> Result<PathBuf> {
             self.calls.push_back("root");
             Ok(self.root.clone())
         }
 
-        fn head_file(&mut self, _: &Path, path: &Path) -> Result<Option<String>> {
+        fn head_file(&mut self, _: &Probe, _: &Path, path: &Path) -> Result<Option<String>> {
             assert_eq!(path, Path::new("nested/src/lib.rs"));
             self.calls.push_back("head");
             Ok(self.baseline.clone())
         }
 
-        fn blame(&mut self, _: &Path, path: &Path) -> Result<String> {
+        fn blame(&mut self, _: &Probe, _: &Path, path: &Path) -> Result<String> {
             assert_eq!(path, Path::new("nested/src/lib.rs"));
             self.calls.push_back("blame");
             Ok(self.blame.clone())
@@ -211,26 +224,31 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// A rescan of the login shell can land between two commands of one inspection.
+    #[test]
+    fn an_inspection_asks_for_its_git_once() {
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        fn counted() -> Probe {
+            ASKED.fetch_add(1, Ordering::SeqCst);
+            Probe::system()
+        }
+        let root = temporary("once");
+        fs::write(root.join("a.txt"), "one\n").unwrap();
+        commit_baseline(&root);
+        let service = Service::new(Box::new(SystemGit(counted)));
+        let result = service.inspect(&root, Path::new("a.txt"), "two\n").unwrap();
+        assert_eq!(result.blame.len(), 1);
+        assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn real_repository_returns_buffer_diff_and_head_blame() {
         let root = temporary("real");
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/lib.rs"), "one\ntwo\nthree\n").unwrap();
-        command(&root, &["init", "-q"]);
-        command(&root, &["add", "."]);
-        command(
-            &root,
-            &[
-                "-c",
-                "user.name=Writer",
-                "-c",
-                "user.email=writer@example.invalid",
-                "commit",
-                "-qm",
-                "baseline",
-            ],
-        );
-        let service = Service::new(Box::new(SystemGit(soyeht_platform::git::Probe::system)));
+        commit_baseline(&root);
+        let service = Service::new(Box::new(SystemGit(Probe::system)));
         let result = service
             .inspect(
                 &root,
@@ -256,7 +274,7 @@ mod tests {
         let root = temporary("untracked");
         fs::create_dir_all(&root).unwrap();
         command(&root, &["init", "-q"]);
-        let service = Service::new(Box::new(SystemGit(soyeht_platform::git::Probe::system)));
+        let service = Service::new(Box::new(SystemGit(Probe::system)));
         let result = service
             .inspect(&root, Path::new("new.rs"), "new\n")
             .unwrap();
@@ -269,7 +287,7 @@ mod tests {
     fn a_folder_that_is_not_a_repository_has_no_hunks_and_no_blame() {
         let root = temporary("no-repository");
         fs::create_dir_all(&root).unwrap();
-        let service = Service::new(Box::new(SystemGit(soyeht_platform::git::Probe::system)));
+        let service = Service::new(Box::new(SystemGit(Probe::system)));
         let result = service
             .inspect(&root, Path::new("note.txt"), "one\ntwo\n")
             .unwrap();
@@ -288,6 +306,24 @@ mod tests {
 
     fn temporary(label: &str) -> PathBuf {
         std::env::temp_dir().join(format!("soyeht-vcs-{label}-{}", std::process::id()))
+    }
+
+    /// Makes `root` a repository whose one commit holds what is in it, by `Writer`.
+    fn commit_baseline(root: &Path) {
+        command(root, &["init", "-q"]);
+        command(root, &["add", "."]);
+        command(
+            root,
+            &[
+                "-c",
+                "user.name=Writer",
+                "-c",
+                "user.email=writer@example.invalid",
+                "commit",
+                "-qm",
+                "baseline",
+            ],
+        );
     }
 
     fn command(root: &Path, args: &[&str]) {

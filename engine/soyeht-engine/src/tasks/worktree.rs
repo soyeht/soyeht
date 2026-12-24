@@ -109,7 +109,7 @@ impl CommandWorktree {
         let git = harden(&probe, repository, limits).map_err(errors::worktree_process)?;
         let mut command = Command::new(&self.executable);
         command
-            .env("PATH", path)
+            .env("PATH", &probe.path)
             .arg("-C")
             .arg(repository)
             .args(args);

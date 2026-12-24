@@ -19,16 +19,9 @@ fn install_login_only(rig: &Rig, name: &str, script: &str) {
 #[test]
 fn a_move_starts_a_filter_program_that_only_the_login_path_has() {
     let mut rig = Rig::with_login_folders(&["login-only"]);
-    let config = rig.path.join("person-gitconfig");
-    fs::write(
-        &config,
+    rig.give_the_person_git_configuration(
         "[filter \"stand-in\"]\n\tclean = soyeht-stand-in-filter\n\trequired = true\n",
-    )
-    .unwrap();
-    rig.kill_engine();
-    rig.environment
-        .push(("GIT_CONFIG_GLOBAL".to_owned(), config.display().to_string()));
-    rig.start();
+    );
     let started = rig.path.join("filter-started");
     install_login_only(
         &rig,
@@ -59,11 +52,13 @@ fn a_move_starts_a_filter_program_that_only_the_login_path_has() {
 fn the_move_and_the_editor_run_the_git_of_the_login_path() {
     let rig = Rig::with_login_folders(&["login-only"]);
     let ran = rig.path.join("login-git");
+    // The git of the machine, which the test's own `PATH` finds; the shim is not on it.
+    let search = std::env::var("PATH").unwrap();
     install_login_only(
         &rig,
         "git",
         &format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec /usr/bin/git \"$@\"\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nPATH='{search}'\nexec git \"$@\"\n",
             ran.display()
         ),
     );

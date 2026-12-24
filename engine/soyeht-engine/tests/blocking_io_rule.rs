@@ -244,6 +244,46 @@ fn the_rule_recognises_a_direct_process_run() {
     );
 }
 
+/// The files that may name `Probe::system`, the probe of the engine process's own `PATH`, which
+/// for an engine started at login is not the person's: `soyeht-platform` defines it, and
+/// `git_probe` of the engine builds the one probe every git of the engine takes from it (ADR 0135).
+const PROCESS_PROBE_FILES: &[&str] = &[
+    "soyeht-engine/src/agents/environment.rs",
+    "soyeht-platform/src/git.rs",
+];
+
+#[test]
+fn the_search_path_of_the_engines_git_is_decided_in_one_place() {
+    let root = engine_root();
+    let mut named = Vec::new();
+    for krate in fs::read_dir(&root).unwrap() {
+        let sources = krate.unwrap().path().join("src");
+        if !sources.is_dir() {
+            continue;
+        }
+        let mut files = Vec::new();
+        rust_files(&sources, &mut files);
+        let test_modules = test_modules(&files);
+        for file in files {
+            let relative = file
+                .strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if !is_test_module(&file, &test_modules)
+                && !PROCESS_PROBE_FILES.contains(&relative.as_str())
+                && shipped(&fs::read_to_string(&file).unwrap()).contains("Probe::system")
+            {
+                named.push(relative);
+            }
+        }
+    }
+    assert!(
+        named.is_empty(),
+        "take the engine's probe (`agents::environment::git_probe`), not the process's: {named:?}"
+    );
+}
+
 /// Where the engine waits for the supervisor (`Supervisor::call`, `call_each`, `send_input`), by
 /// file, and what runs it. Every one is the work of a job (`Core::spawn_background`,
 /// `spawn_prompt_background`, `start_process`, `start_input`) or of an `Outcome::Offload`, never
