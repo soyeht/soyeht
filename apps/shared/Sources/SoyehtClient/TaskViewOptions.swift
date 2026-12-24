@@ -95,7 +95,10 @@ public struct TaskViewOptions: Equatable, Sendable {
     priority.map { "Priority: \(TaskPresentation.title($0))" } ?? "Priority"
   }
 
-  public var groupChipTitle: String { "Group: \(grouping.rawValue)" }
+  public var groupChipTitle: String { "Group: \(Self.word(grouping))" }
+
+  /// The way to drop the filters, beside the line that says what they hide.
+  public static let clearFiltersTitle = "Clear filters"
 
   public static func title(_ state: TaskState?) -> String {
     state.map(TaskPresentation.title) ?? "All states"
@@ -105,11 +108,14 @@ public struct TaskViewOptions: Equatable, Sendable {
     priority.map(TaskPresentation.title) ?? "All priorities"
   }
 
-  public static func title(_ grouping: TaskGrouping) -> String {
+  public static func title(_ grouping: TaskGrouping) -> String { "By \(word(grouping))" }
+
+  /// A grouping in the words of the chip and of its menu.
+  private static func word(_ grouping: TaskGrouping) -> String {
     switch grouping {
-    case .state: "By state"
-    case .priority: "By priority"
-    case .owner: "By owner"
+    case .state: "state"
+    case .priority: "priority"
+    case .owner: "owner"
     }
   }
 }

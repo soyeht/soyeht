@@ -79,3 +79,12 @@ private func rows(_ groups: [TaskSection]) -> [String: [String]] {
   #expect(options.filterNotice(tasks) == "Showing 0 of 10 tasks")
   #expect(options.filterNotice([]) == nil)
 }
+
+@Test func theGroupChipAndItsMenuSayAGroupingInWords() {
+  #expect(
+    TaskGrouping.allCases.map { TaskViewOptions(grouping: $0).groupChipTitle }
+      == ["Group: state", "Group: priority", "Group: owner"])
+  #expect(
+    TaskGrouping.allCases.map { TaskViewOptions.title($0) }
+      == ["By state", "By priority", "By owner"])
+}

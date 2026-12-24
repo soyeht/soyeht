@@ -181,7 +181,8 @@ struct TaskWorkspaceView: View {
     HStack(spacing: MacTheme.Space.x8) {
       Text(text).font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
         .foregroundStyle(MacTheme.secondary)
-      Button("Clear filters") { options.clearFilters() }.buttonStyle(.paneSecondary)
+      Button(TaskViewOptions.clearFiltersTitle) { options.clearFilters() }
+        .buttonStyle(.paneSecondary)
     }
   }
 
