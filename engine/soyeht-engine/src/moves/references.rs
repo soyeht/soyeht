@@ -1,6 +1,7 @@
 //! The end of a move's references (contract 26, section 5.1): `moveKeepDays` after the move's row
 //! was last written, the engine deletes the references it holds a row for. It looks when it starts
-//! and then every few hours, and runs git off the Core lock.
+//! and then every few hours, and runs git off the Core lock. A move whose references it deleted is
+//! recorded, and is looked for again only if its row is written again.
 
 use super::{first_and_every, rules};
 use crate::{
@@ -13,16 +14,17 @@ use soyeht_platform::log::{self, Failure as _};
 use soyeht_protocol::{MoveSide, MoveState, limits};
 use soyeht_store::moves::{self, Written};
 use soyeht_vcs::carry;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, path::Path};
 
 /// How often the references are looked over, in seconds, after the look at the start.
 const EXPIRE_EVERY: i64 = 6 * 3600;
 
-/// The folders a look visits, each with the moves whose references there are old enough.
-type Due = BTreeMap<String, BTreeSet<String>>;
+/// The key of the job a look runs.
+const JOB: &str = "references-of-moves-expiry";
+
+/// The folders a look visits, each with the moves whose references there are old enough and when
+/// each move's row was written.
+type Due = BTreeMap<String, BTreeMap<String, i64>>;
 
 /// When the references were last looked over, and the failures of those looks.
 pub(super) struct Looks {
@@ -59,7 +61,7 @@ fn due(core: &Core) -> Result<Due> {
         .now_unix()
         .saturating_sub(i64::try_from(kept).unwrap_or(i64::MAX));
     let mut due = Due::new();
-    for row in moves::last_written_before(&core.store, before).map_err(errors::storage)? {
+    for row in moves::references_due(&core.store, before).map_err(errors::storage)? {
         if reads_its_references(&row) {
             continue;
         }
@@ -74,7 +76,8 @@ fn due(core: &Core) -> Result<Due> {
             _ => None,
         };
         if let Some(folder) = folder {
-            due.entry(folder).or_default().insert(row.move_id);
+            let moves = due.entry(folder).or_default();
+            moves.insert(row.move_id, row.updated_unix);
         }
     }
     Ok(due)
@@ -94,14 +97,18 @@ pub(super) fn expire(core: &mut Core) -> Result<()> {
     if due.is_empty() {
         return Ok(());
     }
-    // Not a step of a move, so its key does not begin as theirs do (`working`): it keeps nothing
+    // A folder may be on a disk that hangs, so the look holds none of the shared workers. It is
+    // not a step of a move, so its key does not begin as theirs do (`working`): it keeps nothing
     // awake.
+    core.background.run_alone(JOB);
     core.spawn_background(
-        "references-of-moves-expiry".into(),
+        JOB.into(),
         move || Ok(remove(&due)),
-        |core, failed: Result<Option<errors::Error>>| {
+        |core, ended: Result<(Removed, Option<errors::Error>)>| {
+            let (removed, failed) = ended?;
+            moves::references_removed(&core.store, &removed).map_err(errors::storage)?;
             let looks = &mut core.move_progress().references;
-            match failed? {
+            match failed {
                 Some(error) => {
                     if looks.failures.fail(&error.failure_kind()) {
                         log::failure("engine.move_references_kept", &error);
@@ -116,30 +123,27 @@ pub(super) fn expire(core: &mut Core) -> Result<()> {
     )
 }
 
-/// Deletes what is due, once per repository, and gives the first failure: a repository that fails
-/// does not stop the others. A folder that is gone or holds no repository has nothing to delete.
-fn remove(due: &Due) -> Option<errors::Error> {
+/// The moves whose references are gone, each with when its row was written.
+type Removed = Vec<(String, i64)>;
+
+/// Deletes what is due, folder by folder, and gives the moves it deleted for with the first
+/// failure: a folder that fails does not stop the others. A folder that is gone or holds no
+/// repository has nothing to delete now, and is looked at again (its disk may come back).
+fn remove(due: &Due) -> (Removed, Option<errors::Error>) {
     let rules = rules();
+    let mut removed = Removed::new();
     let mut failure = None;
-    let mut repositories: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
     for (folder, moves) in due {
-        match carry::identify(Path::new(folder), &rules) {
-            Ok(Some(found)) => repositories
-                .entry(found.root)
-                .or_default()
-                .extend(moves.iter().cloned()),
-            Ok(None) => {}
+        let ids = moves.keys().cloned().collect();
+        match carry::delete_references(Path::new(folder), &rules, &ids) {
+            Ok(_) => removed.extend(moves.iter().map(|(id, written)| (id.clone(), *written))),
+            Err(carry::Error::Refused(carry::Refusal::NoRepository)) => {}
             Err(error) => {
                 failure.get_or_insert_with(|| super::check::failure(error));
             }
         }
     }
-    for (root, moves) in repositories {
-        if let Err(error) = carry::delete_references(&root, &rules, &moves) {
-            failure.get_or_insert_with(|| super::check::failure(error));
-        }
-    }
-    failure
+    (removed, failure)
 }
 
 #[cfg(all(test, unix))]
@@ -154,7 +158,7 @@ mod tests {
     use serde_json::json;
     use soyeht_protocol::{MovePeer, method};
     use soyeht_store::moves::MoveRow;
-    use std::{process::Command, sync::Arc};
+    use std::{process::Command, sync::Arc, time::Duration};
 
     const DAY: i64 = 86400;
 
@@ -254,6 +258,48 @@ mod tests {
     }
 
     #[test]
+    fn a_look_after_a_clean_one_starts_no_job_until_the_row_is_written_again() {
+        let (mut core, directory) = core_with_agent(&[]);
+        core.background = Background::inline();
+        let done = directory.join("done");
+        repository(&done, &["old"]);
+        held(&mut core, "old", 32, at(&done));
+        expire(&mut core).unwrap();
+        assert!(references(&done).is_empty());
+        // Not inline: a job that started would still be running, or waiting to be applied.
+        core.background = Background::default();
+        core.move_progress().references.last_ms = None;
+        expire(&mut core).unwrap();
+        assert!(core.background.done_of(JOB).is_none());
+        assert!(!core.background.any_under(JOB));
+        held(&mut core, "old", 31, at(&done));
+        assert_eq!(due(&core).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_look_runs_on_a_thread_of_its_own() {
+        let (mut core, directory) = core_with_agent(&[]);
+        core.background = Background::default();
+        let done = directory.join("done");
+        repository(&done, &["old"]);
+        held(&mut core, "old", 31, at(&done));
+        expire(&mut core).unwrap();
+        // Only a job that runs alone has a signal of its own.
+        let job = core.background.done_of(JOB).unwrap();
+        assert!(job.wait(Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn a_folder_with_no_repository_is_looked_at_again() {
+        let (mut core, directory) = core_with_agent(&[]);
+        core.background = Background::inline();
+        let gone = directory.join("gone");
+        held(&mut core, "gone", 31, at(&gone));
+        expire(&mut core).unwrap();
+        assert_eq!(due(&core).unwrap().len(), 1);
+    }
+
+    #[test]
     fn a_repository_that_fails_does_not_stop_the_others() {
         let (mut core, directory) = core_with_agent(&[]);
         core.background = Background::inline();
@@ -268,11 +314,16 @@ mod tests {
         expire(&mut core).unwrap();
         assert_eq!(references(&stuck), ["refs/soyeht/move/stuck/work"]);
         assert!(references(&done).is_empty());
+        // The one that was done is not looked for again; the one that failed is.
+        let left: Vec<String> = due(&core).unwrap().into_keys().collect();
+        assert_eq!(left, [stuck.to_string_lossy().into_owned()]);
     }
 
     #[test]
     fn an_engine_with_no_old_move_starts_no_look_and_so_runs_no_git() {
         let (mut core, directory) = core_with_agent(&[]);
+        // Not inline, so a job that started would still be there to be seen.
+        core.background = Background::default();
         repository(&directory, &["no-row"]);
         for days in [None, Some(29)] {
             if let Some(days) = days {
@@ -281,7 +332,7 @@ mod tests {
             assert!(due(&core).unwrap().is_empty(), "{days:?}");
             core.move_progress().references.last_ms = None;
             expire(&mut core).unwrap();
-            assert!(!core.background.any_under("references-of-moves"));
+            assert!(!core.background.any_under(JOB));
         }
     }
 

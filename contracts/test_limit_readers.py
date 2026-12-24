@@ -56,8 +56,6 @@ ENFORCED_BY_THE_SCHEMA = {
 NO_READER_YET = {
     "PROBE_TIMEOUT_SEC": "no reader yet: engine/soyeht-engine/src/agents/driver.rs types the "
     "same 10 seconds as PROBE_DEADLINE_MS",
-    "MOVE_KEEP_DAYS": "no reader yet: no production code calls soyeht_vcs::carry::expire, so the "
-    "references of a move are never removed",
 }
 LISTED = {**ENFORCED_BY_SWIFT, **ENFORCED_BY_THE_SCHEMA, **NO_READER_YET}
 

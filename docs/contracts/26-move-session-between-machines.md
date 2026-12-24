@@ -167,7 +167,9 @@ moves recorded: the folder a source captured (for a row from before that was rec
 its workspace) and the project a target chose. A move that still reads its references (`preparing`,
 `prepared` or `committing` on the source, `materializing` on the target) keeps them whatever its
 age. References under an id the engine holds no row for are left alone, and nothing outside
-`refs/soyeht/move/` and `refs/soyeht/moved/` is changed.
+`refs/soyeht/move/` and `refs/soyeht/moved/` is changed. Once the engine has deleted a move's
+references it does not look for them again, unless the move's row is written again. A folder that
+is gone or holds no repository is looked at again at the next look.
 
 At `move.commit` the engine reads the folder again and compares it with what it captured (the head,
 and the tree of the work). That read is git work, so it is done off the Core lock and `move.commit`
