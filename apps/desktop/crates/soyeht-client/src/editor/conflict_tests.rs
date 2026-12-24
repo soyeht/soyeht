@@ -90,6 +90,27 @@ fn read_refused(from_line: u32) -> Event {
     }))
 }
 
+/// A key typed while the disk text is awaited goes nowhere.
+fn types_to_no_effect(state: &mut State) {
+    assert!(sent(&state.editors.insert("e1", "!")).is_empty());
+}
+
+/// A key typed while the draft is still on screen is refused and counted.
+fn refuses_a_key(state: &mut State) {
+    types_to_no_effect(state);
+    assert_eq!(page_text(state), ["mine"]);
+    assert_eq!(file(state).dropped_keys, 1);
+}
+
+/// The disk text arrives: it is shown with nothing typed written into it, and the next key is
+/// taken, on its revision.
+fn arrives_untouched(state: &mut State) {
+    let effects = state.apply(read_at(2, 2, false, "theirs"));
+    assert_eq!(page_text(state), ["theirs"]);
+    assert!(writes(&effects).is_empty(), "{effects:?}");
+    assert_eq!(writes(&state.editors.insert("e1", "x"))[0].0, "2");
+}
+
 /// The line each read among `effects` starts at.
 fn read_from(effects: &[Effect]) -> Vec<u32> {
     sent(effects)
@@ -186,17 +207,8 @@ fn using_the_disk_version_clears_the_conflict_and_reads_the_page_again() {
     assert_eq!(reads(&effects), 1);
     // What is typed before the disk text arrives was typed looking at the draft: it is
     // refused, and said to be.
-    assert!(sent(&state.editors.insert("e1", "!")).is_empty());
-    assert_eq!(page_text(&state), ["mine"]);
-    assert_eq!(file(&mut state).dropped_keys, 1);
-    let effects = state.apply(read_at(2, 2, false, "theirs"));
-    assert_eq!(page_text(&state), ["theirs"]);
-    assert!(writes(&effects).is_empty());
-    assert_eq!(
-        writes(&state.editors.insert("e1", "x"))[0].0,
-        "2",
-        "the next one is taken"
-    );
+    refuses_a_key(&mut state);
+    arrives_untouched(&mut state);
 }
 
 #[test]
@@ -205,9 +217,7 @@ fn what_waited_for_the_answer_is_not_typed_into_the_disk_text() {
     choose(&mut state, FileConflictChoice::Disk);
     state.editors.insert("e1", "!");
     state.apply(kept(FileConflictChoice::Disk));
-    let effects = state.apply(read_at(2, 2, false, "theirs"));
-    assert_eq!(page_text(&state), ["theirs"]);
-    assert!(writes(&effects).is_empty());
+    arrives_untouched(&mut state);
     assert_eq!(file(&mut state).dropped_keys, 1);
 }
 
@@ -226,9 +236,7 @@ fn a_notification_that_overtakes_the_answer_still_holds_the_typing_for_the_disk_
         "still waiting for the answer"
     );
     state.apply(kept(FileConflictChoice::Disk));
-    let effects = state.apply(read_at(2, 2, false, "theirs"));
-    assert_eq!(page_text(&state), ["theirs"]);
-    assert!(writes(&effects).is_empty());
+    arrives_untouched(&mut state);
 }
 
 #[test]
@@ -268,10 +276,7 @@ fn a_choice_that_got_no_answer_leaves_the_banner_to_be_chosen_again() {
 /// A new connection to an engine that takes a choice and lists `file`.
 pub(super) fn connect_again(state: &mut State, mut file: Value) -> Vec<Effect> {
     file["diskRevision"] = json!("2");
-    let pane = crate::testing::pane("e1", "w", "editor");
-    let mut snapshot = super::tests::snapshot(vec![pane], vec![file]);
-    snapshot.capabilities = capabilities();
-    state.apply(Event::Connected(snapshot))
+    connect_with(state, file)
 }
 
 #[test]
@@ -637,11 +642,8 @@ fn a_read_that_fails_after_the_disk_version_takes_the_draft_down_and_reads_again
     assert!(!state.editors.is_choosing(), "the choice is over");
     assert!(page_text(&state).is_empty(), "the draft is not typed into");
     // The disk text is still not on screen: a key is refused now as it was before.
-    assert!(sent(&state.editors.insert("e1", "!")).is_empty());
-    let effects = state.apply(read_at(2, 2, false, "theirs"));
-    assert_eq!(page_text(&state), ["theirs"]);
-    assert!(writes(&effects).is_empty());
-    assert_eq!(writes(&state.editors.insert("e1", "x"))[0].0, "2");
+    types_to_no_effect(&mut state);
+    arrives_untouched(&mut state);
 }
 
 #[test]
@@ -699,14 +701,8 @@ fn a_lost_connection_with_the_disk_version_unanswered_lets_no_key_into_the_disk_
     let mut state = in_conflict();
     choose(&mut state, FileConflictChoice::Disk);
     connect_again(&mut state, doc("main", "e1", 2, 1, false));
-    let effects = state.editors.insert("e1", "!");
-    assert!(sent(&effects).is_empty(), "{effects:?}");
-    assert_eq!(page_text(&state), ["mine"]);
-    assert_eq!(file(&mut state).dropped_keys, 1);
-    let effects = state.apply(read_at(2, 2, false, "theirs"));
-    assert_eq!(page_text(&state), ["theirs"]);
-    assert!(writes(&effects).is_empty());
-    assert_eq!(writes(&state.editors.insert("e1", "x"))[0].0, "2");
+    refuses_a_key(&mut state);
+    arrives_untouched(&mut state);
 }
 
 #[test]
