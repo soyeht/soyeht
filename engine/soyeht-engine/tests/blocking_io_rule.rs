@@ -660,6 +660,11 @@ const FOLDER_WALKS: &[(&str, usize, &str)] = &[
         "Store::list and Store::delete: see CALLS_THAT_WALK",
     ),
     (
+        "soyeht-store/src/backups.rs",
+        1,
+        "Backups::remove_old, one level: see CALLS_THAT_WALK",
+    ),
+    (
         "soyeht-store/src/segments.rs",
         1,
         "one level of a pane's own output folder: empty for a pane being made under the lock, and read \
@@ -667,9 +672,15 @@ const FOLDER_WALKS: &[(&str, usize, &str)] = &[
     ),
 ];
 
-/// The calls of the engine to the functions of `soyeht-skills` that walk, by file: the crate below
+/// The calls of the engine to the functions of the crates below that walk, by file: the crate below
 /// cannot say whether its caller holds the lock.
 const CALLS_THAT_WALK: &[(&str, &str, usize, &str)] = &[
+    (
+        ".remove_old",
+        "soyeht-engine/src/store_backups.rs",
+        1,
+        "job: the removal of the old backups of the database",
+    ),
     (
         ".store.delete",
         "soyeht-engine/src/skills/deletion.rs",
