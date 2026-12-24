@@ -232,7 +232,7 @@
   }
 
   /// What each drawing puts into the text, and what of the old text it takes the place of.
-  private final class Changes: NSObject, NSTextStorageDelegate {
+  private final class DrawnRanges: NSObject, NSTextStorageDelegate {
     var ranges: [(put: NSRange, taken: NSRange)] = []
     func textStorage(
       _ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions,
@@ -256,7 +256,7 @@
     var lines = proseLines(400)
     let start = prose(lines, active: 200)
     kept.page.replaceText { kept.page.show(start) }
-    let changes = Changes()
+    let changes = DrawnRanges()
     storage.delegate = changes
     let steps: [(line: Int, text: String, most: Int)] = [
       (200, "# Part of a **night**", 400), (200, "# Part of a **night", 400),
@@ -306,7 +306,7 @@
     for change in changes {
       let (kept, whole) = (Sheet([]), Sheet([]))
       kept.page.replaceText { kept.page.show(change.old) }
-      let edits = Changes()
+      let edits = DrawnRanges()
       kept.textView.textStorage?.delegate = edits
       kept.page.replaceText { kept.page.show(change.new) }
       #expect(edits.ranges.isEmpty == change.old.isEqual(to: change.new))
