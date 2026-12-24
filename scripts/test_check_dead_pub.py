@@ -93,8 +93,14 @@ class DeadPubTests(unittest.TestCase):
             "#[cfg(test)]\nmod tests {\n    #[cfg(feature = \"test-hooks\")]\n    fn t() {}\n}\n"
             "pub fn dead() {}\n"
             "// #[cfg(feature = \"test-hooks\")]\npub fn dead_too() {}\n"
+            "#[cfg(test)]\n#[cfg(feature = \"test-hooks\")]\nfn both() {}\n"
+            "pub fn dead_after_both() {}\n"
+            "#[cfg(not(feature = \"test-hooks\"))]\npub fn dead_in_the_product() {}\n"
         )
-        self.assertEqual([name for _, _, name in candidates(root)], ["dead", "dead_too"])
+        self.assertEqual(
+            [name for _, _, name in candidates(root)],
+            ["dead", "dead_too", "dead_after_both", "dead_in_the_product"],
+        )
 
     def test_lists_only_pub_fns_no_production_code_references(self):
         names = [name for _, _, name in candidates(self.fixture())]

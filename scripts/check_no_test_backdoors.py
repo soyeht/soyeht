@@ -16,11 +16,15 @@ The script reports, outside `ALLOWED`:
   each with its reason.
 
 A cargo feature name (`feature = "test-support"`) is not a marker. Test code is exempt:
-`#[cfg(test)]` items and the files compiled only for tests. It also fails when a crate makes
-`test-hooks` or `test-support` a default feature or a normal or build dependency enables one of them,
-which is what lets `check_dead_pub.py` treat the code behind them as test code, when an allowlist
-entry no longer matches anything, and when an allowlisted module is not declared under
+`#[cfg(test)]` items and the files compiled only for tests. It also fails when an allowlist entry
+no longer matches anything, and when an allowlisted module is not declared under
 `#[cfg(feature = "test-hooks")]` in its parent module.
+
+The manifests are read in every Rust workspace (`engine/`, `apps/desktop` and `apps/android`), not
+only the engine's. A manifest may not turn on `test-hooks` or `test-support` from a feature other
+than these two, `default` included, from a normal or build dependency, or from
+`[workspace.dependencies]`; a development dependency may. That is what lets `check_dead_pub.py` treat the code behind them as
+test code.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ import re
 import tomllib
 from pathlib import Path
 
+from check_swallowed_errors import RUST_ROOTS
 from hardening_gate import (
     is_rust_production_source,
     mask,
@@ -154,22 +159,40 @@ def engine_sources(root: Path) -> dict[str, str]:
 
 
 def manifest_problems(path: str, manifest: dict) -> list[str]:
-    """The ways a crate could ship a test feature: as a default feature or a normal dependency's."""
-    problems = []
-    for feature in TEST_FEATURES:
-        if feature in manifest.get("features", {}).get("default", []):
-            problems.append(f"{path}: `{feature}` is a default feature")
-    tables = [manifest] + list(manifest.get("target", {}).values())
-    for table in tables:
-        for key, kind in DEPENDENCY_TABLES.items():
-            for name, spec in table.get(key, {}).items():
-                enabled = spec.get("features", []) if isinstance(spec, dict) else []
-                problems.extend(
-                    f"{path}: {kind} `{name}` enables `{feature}`"
-                    for feature in TEST_FEATURES
-                    if feature in enabled
-                )
+    """The ways a product build could get a test feature: from another feature or a dependency."""
+    # An entry is `feature`, `crate/feature` or `crate?/feature`.
+    problems = [
+        f"{path}: feature `{name}` turns on `{entry}`"
+        for name, entries in manifest.get("features", {}).items()
+        if name not in TEST_FEATURES
+        for entry in entries
+        if entry.rpartition("/")[2] in TEST_FEATURES
+    ]
+    tables = [
+        (kind, table.get(key, {}))
+        for table in [manifest, *manifest.get("target", {}).values()]
+        for key, kind in DEPENDENCY_TABLES.items()
+    ]
+    tables.append(("workspace dependency", manifest.get("workspace", {}).get("dependencies", {})))
+    for kind, table in tables:
+        for name, spec in table.items():
+            enabled = spec.get("features", []) if isinstance(spec, dict) else []
+            problems.extend(
+                f"{path}: {kind} `{name}` enables `{feature}`"
+                for feature in TEST_FEATURES
+                if feature in enabled
+            )
     return problems
+
+
+def manifests(root: Path) -> dict[str, dict]:
+    """Every `Cargo.toml` of the Rust workspaces, the workspace roots' own included."""
+    return {
+        path.relative_to(root).as_posix(): tomllib.loads(path.read_text(encoding="utf-8"))
+        for base in RUST_ROOTS
+        for path in sorted((root / base).rglob("Cargo.toml"))
+        if "target" not in path.relative_to(root).parts
+    }
 
 
 def parent_module(root: Path, relative: str) -> Path | None:
@@ -217,9 +240,8 @@ def problems(root: Path) -> list[str]:
         if key not in used
     )
     found.extend(allowlist_problems(root))
-    for manifest_path in sorted((root / ENGINE).glob("*/Cargo.toml")):
-        manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
-        found.extend(manifest_problems(manifest_path.relative_to(root).as_posix(), manifest))
+    for path, manifest in manifests(root).items():
+        found.extend(manifest_problems(path, manifest))
     return found
 
 

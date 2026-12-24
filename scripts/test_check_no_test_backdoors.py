@@ -143,13 +143,20 @@ class ManifestTests(unittest.TestCase):
             manifest_problems(
                 "engine/x/Cargo.toml",
                 {
-                    "features": {"default": ["test-support"]},
+                    "features": {
+                        "default": ["test-support"],
+                        "bench": ["soyeht-store/test-support"],
+                        "tools": ["tokio", "soyeht-platform?/test-hooks"],
+                        "test-hooks": ["soyeht-store/test-support"],
+                    },
                     "dependencies": {"soyeht-store": {"features": ["test-support"]}},
                     "dev-dependencies": {"soyeht-platform": {"features": ["test-support"]}},
                 },
             ),
             [
-                "engine/x/Cargo.toml: `test-support` is a default feature",
+                "engine/x/Cargo.toml: feature `default` turns on `test-support`",
+                "engine/x/Cargo.toml: feature `bench` turns on `soyeht-store/test-support`",
+                "engine/x/Cargo.toml: feature `tools` turns on `soyeht-platform?/test-hooks`",
                 "engine/x/Cargo.toml: dependency `soyeht-store` enables `test-support`",
             ],
         )
@@ -190,6 +197,35 @@ class RepositoryTests(unittest.TestCase):
     def test_the_repository_has_no_back_doors(self):
         self.assertEqual(problems(Path(__file__).resolve().parents[1]), [])
 
+    def test_the_manifests_of_every_rust_workspace_and_of_their_roots_are_read(self):
+        platform = '{ path = "../x", features = ["test-support"] }'
+        manifests = {
+            "engine/Cargo.toml": f"[workspace.dependencies]\nsoyeht-platform = {platform}\n",
+            "apps/desktop/Cargo.toml": f"[workspace.dependencies]\nsoyeht-platform = {platform}\n",
+            "apps/desktop/crates/x/Cargo.toml": f"[dependencies]\nsoyeht-platform = {platform}\n",
+            "apps/android/core/Cargo.toml": f"[dependencies]\nsoyeht-platform = {platform}\n",
+            "apps/android/x/Cargo.toml": f"[dev-dependencies]\nsoyeht-platform = {platform}\n",
+            "apps/desktop/target/x/Cargo.toml": f"[dependencies]\nsoyeht-platform = {platform}\n",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for relative, text in manifests.items():
+                (root / relative).parent.mkdir(parents=True, exist_ok=True)
+                (root / relative).write_text(text)
+            found = [line for line in problems(root) if "Cargo.toml" in line]
+        self.assertEqual(
+            found,
+            [
+                f"{path}: {kind} `soyeht-platform` enables `test-support`"
+                for path, kind in (
+                    ("engine/Cargo.toml", "workspace dependency"),
+                    ("apps/desktop/Cargo.toml", "workspace dependency"),
+                    ("apps/desktop/crates/x/Cargo.toml", "dependency"),
+                    ("apps/android/core/Cargo.toml", "dependency"),
+                )
+            ],
+        )
+
     def test_a_crate_with_a_marker_is_reported(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -201,7 +237,7 @@ class RepositoryTests(unittest.TestCase):
             )
             found = problems(root)
         self.assertIn('engine/soyeht-demo/src/lib.rs:1: test marker "test-skip"', found)
-        self.assertTrue(any("default feature" in line for line in found))
+        self.assertTrue(any("feature `default` turns on" in line for line in found))
         # Nothing of the real allowlists exists in this tree, so every entry is stale.
         self.assertEqual(sum("no longer exists" in line for line in found), len(ENV_NAMES_FROM_LISTS))
         self.assertEqual(sum("allowlisted but missing" in line for line in found), len(ALLOWED))

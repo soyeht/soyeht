@@ -315,8 +315,9 @@ ADR when you change a boundary.
   `// ignored: <reason>` comment at the end of its line or alone on the line(s) directly above
   it, saying why dropping the error is correct. Test code is not counted: any
   directory named `tests`, `benches` or `Tests`, inline `#[cfg(test)]` items, modules declared
-  `#[cfg(test)] mod x;` with their submodules, and test-support files by name. Generated files are
-  not counted either (`IGNORED_FILES` of the script holds both kinds of names).
+  `#[cfg(test)] mod x;` or `#[cfg(all(test, ...))] mod x;` with their submodules, and test-support
+  files by name. Generated files are not counted either (`IGNORED_FILES` of the script holds both
+  kinds of names).
   `uv run python scripts/check_swallowed_errors.py` lists every counted site, and `--exempt` the
   others with the form that exempts them.
 - The four counts of `central_objects` may not grow: the engine files that hold an inherent
@@ -347,7 +348,9 @@ ADR when you change a boundary.
   unused-code lint). A method the Android core exports is referenced by the Kotlin app, which calls it
   in lower camel case; that excuse covers only functions defined under `apps/android/core`. Test code
   counts neither way, and the code behind the `test-hooks` and `test-support` features is test code:
-  `check_no_test_backdoors.py` fails when a product build could have one of them. Delete
+  `check_no_test_backdoors.py` fails when a manifest of `engine`, `apps/desktop` or `apps/android`
+  turns one of them on from a feature other than these two, a normal or build dependency or
+  `[workspace.dependencies]`; a development dependency may. Delete
   it and the tests that only exercise it. An entry of `scripts/dead_pub_allowlist.json`
   needs a reason, and fails once it is no longer needed.
   `scripts/check_dead_public_swift.py` does the same for a `public` declaration of `apps/shared`
