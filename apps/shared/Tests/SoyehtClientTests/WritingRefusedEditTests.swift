@@ -1,0 +1,110 @@
+#if os(macOS)
+  import SoyehtProtocol
+  import Testing
+
+  @testable import SoyehtClient
+
+  // A writing pane gives up an edit the engine refuses and shows the engine's text. Left on screen,
+  // the refused letter hides that it is not in the file, and moves the place of every key after it.
+
+  /// "abc" is in the file, and the engine refuses the next key.
+  @MainActor private func paneRefusing(
+    _ error: ErrorKind, _ kind: WritingSurfaceKind = .text
+  ) async throws -> WritingSurface {
+    let pane = try WritingSurface("", kind)
+    pane.engine.client.disconnect()
+    try await pane.engine.connect()
+    pane.engine.client.panes[0].mode = .writing
+    try pane.type("abc")
+    try await pane.settle()
+    pane.engine.client.problem = nil
+    pane.engine.refusal = .remote(error.rawValue, "no")
+    try pane.type("d")
+    return pane
+  }
+
+  /// The page read again is of the revision the view shows already. So it is after every refusal
+  /// but `stale_version` and `not_found`: `disk_full`, `internal_error`, `invalid_params`,
+  /// `unauthorized`, `forbidden_role` and `idempotency_conflict`.
+  @MainActor @Test(arguments: WritingSurfaceKind.allCases)
+  func aRefusedLetterLeavesTheScreenAndTheNextKeyLandsWhereItIsSeen(
+    kind: WritingSurfaceKind
+  ) async throws {
+    let pane = try await paneRefusing(.disk_full, kind)
+    try await pane.settle()
+    #expect(pane.engine.client.problem != nil)
+    #expect(pane.source == "abc")
+    #expect(pane.caret == [0, 3])
+
+    pane.engine.refusal = nil
+    try pane.type("e")
+    try await pane.settle()
+    #expect(pane.engine.text == "abce")
+    #expect(pane.source == "abce")
+  }
+
+  @MainActor @Test(arguments: WritingSurfaceKind.allCases)
+  func noKeyIsTakenWhileTheRefusedLetterIsOnScreen(kind: WritingSurfaceKind) async throws {
+    let pane = try await paneRefusing(.disk_full, kind)
+    let client = pane.engine.client
+    try await until { client.editorWriteTasks["file-1"] == nil }
+    pane.engine.refusal = nil
+    #expect(try !pane.takes("e"), "the page is being read")
+    try await until { pane.engine.isSettled }
+    #expect(try !pane.takes("e"), "the page came and is not drawn")
+
+    try pane.draw()
+    #expect(try pane.takes("e"))
+    try await pane.settle()
+    #expect(pane.engine.text == "abce")
+  }
+
+  /// The text changed elsewhere: the page read again is of another revision.
+  @MainActor @Test func aRefusalThatMovesTheRevisionShowsTheNewText() async throws {
+    let pane = try await paneRefusing(.stale_version)
+    pane.engine.refusal = nil
+    try await until { pane.engine.client.problem != nil }
+    try pane.engine.truncate(to: 1)
+    try await pane.settle()
+    #expect(pane.source == "abc")
+    try pane.type("e")
+    try await pane.settle()
+    #expect(pane.engine.text == "abce")
+  }
+
+  /// The engine does not have the file any more, so no page takes the refused letter away.
+  @MainActor @Test func aPaneWithNoPageToReadStopsUntilOneIsRead() async throws {
+    let pane = try await paneRefusing(.not_found)
+    let client = pane.engine.client
+    pane.engine.beforeRead = { _ in throw ClientFailure.remote("not_found", "Gone.") }
+    try await until { pane.engine.view?.takesEdits == false }
+    #expect(client.problem == "Gone. \(ClientPolicy.editorEditsPaused)")
+    try pane.draw()
+    #expect(pane.source == "abcd")
+    #expect(try !pane.takes("e"))
+    #expect(!client.hasUnacknowledgedEdits("file-1"))
+
+    (pane.engine.beforeRead, pane.engine.refusal) = (nil, nil)
+    client.disconnect()
+    try await pane.engine.connect()
+    try await until { pane.engine.view?.takesEdits == true }
+    try pane.draw()
+    #expect(pane.source == "abc")
+    try pane.type("e")
+    try await pane.settle()
+    #expect(pane.engine.text == "abce")
+  }
+
+  @MainActor @Test func aKeyAsksAgainForThePageThatDidNotCome() async throws {
+    let pane = try await paneRefusing(.disk_full)
+    pane.engine.beforeRead = { _ in throw ClientFailure.timeout }
+    try await pane.settle()
+    #expect(pane.source == "abcd")
+
+    (pane.engine.beforeRead, pane.engine.refusal) = (nil, nil)
+    #expect(try !pane.takes("e"))
+    try await pane.settle()
+    #expect(pane.source == "abc")
+    #expect(pane.engine.text == "abc")
+  }
+#endif

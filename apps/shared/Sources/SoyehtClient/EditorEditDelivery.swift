@@ -23,6 +23,13 @@ public struct EditorEditRefusal: Equatable, Sendable {
   static let full = EditorEditRefusal(
     text: ClientPolicy.editorEditsFull, offersRetry: false, offersDiscard: false)
 
+  /// The engine answers with `words` when a writing pane reads the text without an edit that was
+  /// given up. The next page that is read ends it.
+  static func withoutPage(_ words: String) -> EditorEditRefusal {
+    EditorEditRefusal(
+      text: "\(words) \(ClientPolicy.editorEditsPaused)", offersRetry: false, offersDiscard: false)
+  }
+
   private init(text: String, offersRetry: Bool, offersDiscard: Bool) {
     self.text = text
     self.offersRetry = offersRetry
@@ -254,17 +261,36 @@ extension EngineClient {
   }
 
   /// The engine will not take the edits. In an editor pane they stay, and so does the text, until
-  /// the person discards them. A writing pane has nowhere to say it: it tells the person and
-  /// reads the engine's text.
+  /// the person discards them. A writing pane has nowhere to say it: it tells the person, gives
+  /// the edits up and reads the engine's text. That can be of the revision the view shows, so the
+  /// discard is counted: the view draws it again, and takes no key until then
+  /// (`EngineClient.mayType`).
   private func refuse(_ fileId: String, _ refusal: EditorEditRefusal, _ error: any Error) {
     guard let file = editorFiles[fileId]?.file, !isWriting(file) else {
       editorWriteQueues[fileId] = nil
+      updateEditor(fileId) {
+        $0.textDiscards += 1
+        $0.awaitsPage = true
+      }
       tell(error)
       scheduleEditorReload(fileId)
       return
     }
     halt(fileId, .refused)
     updateEditor(fileId) { $0.refusal = refusal }
+  }
+
+  /// The engine does not give the text without the edits a writing pane gave up, as when it has
+  /// the file no more. The refused text stays, so typing is paused, as in an editor pane, and the
+  /// person is told. False when the read failed for another reason: a key asks for it again.
+  func pauseWithoutPage(_ fileId: String, _ error: any Error) -> Bool {
+    guard editorFiles[fileId]?.awaitsPage == true,
+      case ClientFailure.remote(_, let words, _) = error
+    else { return false }
+    let pause = EditorEditRefusal.withoutPage(words)
+    updateEditor(fileId) { $0.refusal = pause }
+    tell(ClientFailure.editorCommand(pause.text))
+    return true
   }
 
   /// The person asks for what the engine refused to be sent again, once: another refusal pauses
@@ -363,12 +389,12 @@ extension EngineClient {
   }
 
   /// The connection is up, after its snapshot: sends what waited for it, and reads again the
-  /// pages that are not of the revision the engine has.
+  /// pages that are not of the revision the engine has, or have an edit it refused.
   func resumeEditorWrites() {
     for (fileId, view) in editorFiles {
       releaseEditorWrites(fileId)
       if !hasUnacknowledgedEdits(fileId), let page = view.viewport,
-        page.file.revision != view.file.revision
+        view.awaitsPage || page.file.revision != view.file.revision
       {
         scheduleEditorReload(fileId)
       }

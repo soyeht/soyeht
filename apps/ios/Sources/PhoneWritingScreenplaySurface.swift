@@ -274,8 +274,8 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
     }
 
     private func make(_ edit: ScreenplayTypingEdit?) {
-      guard let edit else { return }
-      parent.client.type(edit, in: &text, of: parent.file.file.fileId)
+      guard let edit, parent.client.type(edit, in: &text, of: parent.file.file.fileId)
+      else { return }
       render(selection: NSRange(location: edit.cursor, length: 0))
       parent.onEditingActivity()
       updateElementMenu()

@@ -147,7 +147,14 @@ watches the disk, keeps history); the app renders and edits.
     - A pane that the engine or another client closes takes its unsent edits with it, and the
       client says so, with the file.
     - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
-      over a conflict, and an edit the engine refuses is told and dropped.
+      over a conflict, and an edit the engine refuses is told and dropped, with what was typed
+      after it. The pane then shows the text the engine has, also when the refusal left the file
+      at the same revision (`disk_full`), and takes no key until that text is on screen: a key
+      typed on the refused one would go to the wrong place. When the engine does not give that
+      text, as after `not_found`, the pane keeps what it shows, to be selected and copied, and
+      typing is paused as in an editor pane: the person is told so with the engine's words, and it
+      ends when the text is read. After a read that got no answer a key asks for the text again,
+      and so does the next connection.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently.

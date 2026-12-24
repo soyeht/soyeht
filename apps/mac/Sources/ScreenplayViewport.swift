@@ -164,9 +164,9 @@ struct ScreenplayViewport: WritingScrollViewport {
     }
 
     private func make(_ edit: ScreenplayTypingEdit?) {
-      guard let edit else { return }
+      guard let edit, parent.client.type(edit, in: &text, of: parent.view.file.fileId)
+      else { return }
       parent.onEditingActivity()
-      parent.client.type(edit, in: &text, of: parent.view.file.fileId)
       applyLocalReplacement(edit.range, with: edit.wireEdit.text)
       parent.activeLine = edit.activeLine
       restyle(selection: NSRange(location: edit.cursor, length: 0))

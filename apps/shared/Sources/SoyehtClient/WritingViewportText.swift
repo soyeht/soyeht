@@ -15,6 +15,8 @@ public struct WritingViewportText: Sendable {
   /// The page last taken, and the file it is of.
   private var shown: String?
   private var fileId: String?
+  /// How many times edits of the file had been given up when that page was taken.
+  private(set) var discards = 0
 
   public init(source: String = "", firstLine: UInt32 = 0) {
     self.source = source
@@ -31,7 +33,7 @@ public struct WritingViewportText: Sendable {
     guard identity != shown, edits.drawing(of: view.pageRead, isOnScreen: false) == .draws else {
       return nil
     }
-    shown = identity
+    (shown, discards) = (identity, view.textDiscards)
     return show(page, selection: selection)
   }
 
