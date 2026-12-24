@@ -136,6 +136,8 @@
     private struct Place {
       let line: UInt32
       let offset: CGFloat
+      /// The line was not loaded, so the offset is one in a line of average height.
+      var isGuess = false
     }
 
     /// What is at the top of the visible part, or the start of `page` when it is the first of its
@@ -146,14 +148,15 @@
       }
       guard let y = clip?.bounds.minY else { return nil }
       let line = line(at: y)
-      return Place(line: line, offset: y - top(of: line))
+      return Place(line: line, offset: y - top(of: line), isGuess: !isLoaded(line))
     }
 
     private var textInset: CGFloat { textView.textContainerOrigin.y }
 
     private func scroll(to place: Place) {
       guard let clip else { return }
-      let y = top(of: place.line) + place.offset
+      // A line that was loaded meanwhile is shown from its start.
+      let y = top(of: place.line) + (place.isGuess && isLoaded(place.line) ? 0 : place.offset)
       guard abs(clip.bounds.minY - y) > 0.25 else { return }
       let last = max(0, frame.height - clip.bounds.height)
       clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(max(0, y), last)))
@@ -179,12 +182,14 @@
       return geometry.firstLine + UInt32(low)
     }
 
+    private func isLoaded(_ line: UInt32) -> Bool {
+      line >= geometry.firstLine && Int(line - geometry.firstLine) < starts().count
+    }
+
     private func top(of line: UInt32) -> CGFloat {
-      let starts = starts()
-      guard line >= geometry.firstLine, Int(line - geometry.firstLine) < starts.count,
-        let layout = textView.layoutManager
+      guard isLoaded(line), let layout = textView.layoutManager
       else { return geometry.top(of: line) }
-      let start = starts[Int(line - geometry.firstLine)]
+      let start = starts()[Int(line - geometry.firstLine)]
       let rect =
         start < (textView.string as NSString).length
         ? layout.lineFragmentRect(
