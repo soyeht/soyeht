@@ -314,6 +314,8 @@ def test_module_files(masked: dict[str, str], declared: Iterable[str] = ()) -> s
 
     `masked` maps repository paths to source already passed through `mask`. `declared` are paths a
     caller knows another way to be test-only modules; their submodules are found like the others.
+    Not handled: a file declared inside an inline module (`mod a { #[cfg(test)] mod y; }` is
+    `a/y.rs`, and is looked for one directory too high).
     """
     pending = [
         candidate

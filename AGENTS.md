@@ -313,9 +313,10 @@ ADR when you change a boundary.
   (`parse`, `try_from`, `from_utf8`, `parse_from_rfc3339`, ... the `CONVERSIONS` of the script;
   the call does no IO, and `None` says all it can fail with), and a site that carries a
   `// ignored: <reason>` comment at the end of its line or alone on the line(s) directly above
-  it, saying why dropping the error is correct. Test code is not counted: crate
-  `tests/`, inline `#[cfg(test)]` items, modules declared `#[cfg(test)] mod x;` with their
-  submodules, the file names of `IGNORED_FILES`, and Swift `Tests` directories.
+  it, saying why dropping the error is correct. Test code is not counted: any
+  directory named `tests`, `benches` or `Tests`, inline `#[cfg(test)]` items, modules declared
+  `#[cfg(test)] mod x;` with their submodules, and test-support files by name. Generated files are
+  not counted either (`IGNORED_FILES` of the script holds both kinds of names).
   `uv run python scripts/check_swallowed_errors.py` lists every counted site, and `--exempt` the
   others with the form that exempts them.
 - The four counts of `central_objects` may not grow: the engine files that hold an inherent
