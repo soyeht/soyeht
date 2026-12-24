@@ -32,6 +32,7 @@ private func paired() throws -> JsonValue { try ContractVector.load("paired-rout
   #expect(reason(remote(EngineVerification.notYourMac)) == "not_paired_engine")
   #expect(reason(remote(EngineVerification.noProof)) == "not_paired_engine")
   #expect(reason(remote(ErrorKind.unauthorized.rawValue)) == "revoked")
+  #expect(reason(remote(ErrorKind.connection_limit_reached.rawValue)) == "connection_limit")
   // A greeting that names another engine is another engine answering: the timer dials again.
   #expect(reason(remote(ErrorKind.engine_identity_changed.rawValue)) == "not_paired_engine")
   #expect(reason(remote(ClientFailure.pairAgain)) == "revoked")
@@ -130,7 +131,7 @@ private func paired() throws -> JsonValue { try ContractVector.load("paired-rout
   #expect(await settles(within: 5000) { client.remote.lastEnd == .unreachable })
 }
 
-private func engineWelcome() throws -> Welcome {
+func engineWelcome() throws -> Welcome {
   try JsonValue.object([
     "engineVersion": .string("1"), "protocolVersion": .integer(1), "connectionId": .string("c"),
     "role": .string("human_device"), "capabilities": .array([]), "dbId": .string("d"),

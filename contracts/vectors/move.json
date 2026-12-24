@@ -1,5 +1,5 @@
 {
-  "description": "The rules of moving a live agent session that every implementation passes (contract 26): the repository key of an origin (section 2), the names that look like secrets and stay behind (section 5.4, `x-moveSecretNames`), the words of each refusal (section 7), the banner of a move that did not finish on each side (section 10.5, `unfinished`) and what the target warned of (section 9.6, `warnings`). `here` is the name of the computer that shows the words, or null when the client does not know it: `moveThisComputer`, with a capital when it opens the sentence. The steps of the carrier and its failures (sections 8.3 and 10.1) are `carrier`, which the Rust carrier passes (slice M7) and the Swift carrier will.",
+  "description": "The rules of moving a live agent session that every implementation passes (contract 26): the repository key of an origin (section 2), the names that look like secrets and stay behind (section 5.4, `x-moveSecretNames`), the words of each refusal (section 7), the banner of a move that did not finish on each side (section 10.5, `unfinished`) and what the target warned of (section 9.6, `warnings`). `here` is the name of the computer that shows the words, or null when the client does not know it: `moveThisComputer`, with a capital when it opens the sentence. The row \"Move to…\" and the computer its sheet chooses (section 10.2) are `menu` and `preselected`. The steps of the carrier and its failures (sections 8.3 and 10.1) are `carrier`, which the Rust carrier passes (slice M7) and the Swift carrier will.",
   "repoKeys": [
     {
       "name": "https with a .git suffix",
@@ -484,6 +484,491 @@
       "text": "This folder isn't trusted on this computer yet, so its language features stay off until you trust it there."
     }
   ],
+  "menu": {
+    "description": "The row \"Move to…\" of a pane's menu (section 10.2): whether it can be chosen, and the sentence that says why not. `source` is the machine in view, whose pane it is, and `others` the other machines of the window in the order of its list. `offers` is whether the engine listed `session-move` when it last answered, null for one that has not answered since the window opened. `movedTo` is the computer of a pane that is a record, and `moving` a move of the pane that is open. The first thing in the way is the one said. A null `reason` is a dimmed row that says nothing: the window already shows that its machine is not connected.",
+    "cases": [
+      {
+        "name": "an agent pane with one computer that takes sessions",
+        "pane": {
+          "mode": "agent",
+          "movedTo": null,
+          "moving": false
+        },
+        "connected": true,
+        "source": {
+          "name": "Mac Studio",
+          "offers": true
+        },
+        "others": [
+          {
+            "name": "Linux box",
+            "offers": true
+          }
+        ],
+        "offered": true,
+        "reason": null
+      },
+      {
+        "name": "one computer that takes sessions is enough, wherever it is in the list",
+        "pane": {
+          "mode": "agent",
+          "movedTo": null,
+          "moving": false
+        },
+        "connected": true,
+        "source": {
+          "name": "Mac Studio",
+          "offers": true
+        },
+        "others": [
+          {
+            "name": "Old box",
+            "offers": false
+          },
+          {
+            "name": "Server",
+            "offers": null
+          },
+          {
+            "name": "Linux box",
+            "offers": true
+          }
+        ],
+        "offered": true,
+        "reason": null
+      },
+      {
+        "name": "a terminal",
+        "pane": {
+          "mode": "terminal",
+          "movedTo": null,
+          "moving": false
+        },
+        "connected": true,
+        "source": {
+          "name": "Mac Studio",
+          "offers": true
+        },
+        "others": [
+          {
+            "name": "Linux box",
+            "offers": true
+          }
+        ],
+        "offered": false,
+        "reason": "In a terminal, the conversation belongs to the program that runs there."
+      },
+      {
+        "name": "a terminal says so before anything about the computers",
+        "pane": {
+          "mode": "terminal",
+          "movedTo": null,
+          "moving": false
+        },
+        "connected": true,
+        "source": {
+          "name": "Mac Studio",
+          "offers": true
+        },
+        "others": [],
+        "offered": false,
+        "reason": "In a terminal, the conversation belongs to the program that runs there."
+      },
+      {
+        "name": "the record of a session that moved",
+        "pane": {
+          "mode": "agent",
+          "movedTo": "Linux box",
+          "moving": false
+        },
+        "connected": true,
+        "source": {
+          "name": "Mac Studio",
+          "offers": true
+        },
+        "others": [
+          {
+            "name": "Linux box",
+            "offers": true
+          }
+        ],
+        "offered": false,
+        "reason": "This session already moved to Linux box."
+      },
+      {
+        "name": "the record says so with no other computer in the window",
+        "pane": {
+          "mode": "agent",
+          "movedTo": "Linux box",
+          "moving": false
+        },
+        "connected": true,
+        "source": {
+          "name": "Mac Studio",
+          "offers": true
+        },
+        "others": [],
+        "offered": false,
+        "reason": "This session already moved to Linux box."
+      },
+      {
+        "name": "a move of the pane is open",
+        "pane": {
+          "mode": "agent",
+          "movedTo": null,
+          "moving": true
+        },
+        "connected": true,
+        "source": {
+          "name": "Mac Studio",
+          "offers": true
+        },
+        "others": [
+          {
+            "name": "Linux box",
+            "offers": true
+          }
+        ],
+        "offered": false,
+        "reason": "This session is already being moved."
+      },
+      {
+        "name": "no other computer",
+        "pane": {
+          "mode": "agent",
+          "movedTo": null,
+          "moving": false
+        },
+        "connected": true,
+        "source": {
+          "name": "Mac Studio",
+          "offers": true
+        },
+        "others": [],
+        "offered": false,
+        "reason": "Add another computer to move a session to it."
+      },
+      {
+        "name": "the engine in view is too old to give a session",
+        "pane": {
+          "mode": "agent",
+          "movedTo": null,
+          "moving": false
+        },
+        "connected": true,
+        "source": {
+          "name": "Mac Studio",
+          "offers": false
+        },
+        "others": [
+          {
+            "name": "Linux box",
+            "offers": true
+          }
+        ],
+        "offered": false,
+        "reason": "Mac Studio runs a version of Soyeht that can't receive a session. Update it there."
+      },
+      {
+        "name": "no other computer is said before an engine in view that is too old",
+        "pane": {
+          "mode": "agent",
+          "movedTo": null,
+          "moving": false
+        },
+        "connected": true,
+        "source": {
+          "name": "Mac Studio",
+          "offers": false
+        },
+        "others": [],
+        "offered": false,
+        "reason": "Add another computer to move a session to it."
+      },
+      {
+        "name": "the only other computer has not answered yet",
+        "pane": {
+          "mode": "agent",
+          "movedTo": null,
+          "moving": false
+        },
+        "connected": true,
+        "source": {
+          "name": "Mac Studio",
+          "offers": true
+        },
+        "others": [
+          {
+            "name": "Linux box",
+            "offers": null
+          }
+        ],
+        "offered": false,
+        "reason": "Linux box is not answering. Soyeht keeps trying."
+      },
+      {
+        "name": "the only other computer is too old",
+        "pane": {
+          "mode": "agent",
+          "movedTo": null,
+          "moving": false
+        },
+        "connected": true,
+        "source": {
+          "name": "Mac Studio",
+          "offers": true
+        },
+        "others": [
+          {
+            "name": "Linux box",
+            "offers": false
+          }
+        ],
+        "offered": false,
+        "reason": "Linux box runs a version of Soyeht that can't receive a session. Update it there."
+      },
+      {
+        "name": "one that has not answered may still take the session, so it is named before one that is too old",
+        "pane": {
+          "mode": "agent",
+          "movedTo": null,
+          "moving": false
+        },
+        "connected": true,
+        "source": {
+          "name": "Mac Studio",
+          "offers": true
+        },
+        "others": [
+          {
+            "name": "Old box",
+            "offers": false
+          },
+          {
+            "name": "Server",
+            "offers": null
+          }
+        ],
+        "offered": false,
+        "reason": "Server is not answering. Soyeht keeps trying."
+      },
+      {
+        "name": "of several that are too old the first of the list is named",
+        "pane": {
+          "mode": "agent",
+          "movedTo": null,
+          "moving": false
+        },
+        "connected": true,
+        "source": {
+          "name": "Mac Studio",
+          "offers": true
+        },
+        "others": [
+          {
+            "name": "Old box",
+            "offers": false
+          },
+          {
+            "name": "Older box",
+            "offers": false
+          }
+        ],
+        "offered": false,
+        "reason": "Old box runs a version of Soyeht that can't receive a session. Update it there."
+      },
+      {
+        "name": "the machine in view is not connected",
+        "pane": {
+          "mode": "agent",
+          "movedTo": null,
+          "moving": false
+        },
+        "connected": false,
+        "source": {
+          "name": "Mac Studio",
+          "offers": true
+        },
+        "others": [
+          {
+            "name": "Linux box",
+            "offers": true
+          }
+        ],
+        "offered": false,
+        "reason": null
+      },
+      {
+        "name": "no other computer is said also while the machine in view is not connected",
+        "pane": {
+          "mode": "agent",
+          "movedTo": null,
+          "moving": false
+        },
+        "connected": false,
+        "source": {
+          "name": "Mac Studio",
+          "offers": true
+        },
+        "others": [],
+        "offered": false,
+        "reason": "Add another computer to move a session to it."
+      }
+    ]
+  },
+  "preselected": {
+    "description": "The computer the sheet of \"Move to…\" chooses by itself (section 10.2): the first of the list that is ready, once every one before it has answered, and never the one that answers first. Each step is what one computer of the list (counted from 0) does (`ready`, `refused`, or `failed` when it did not answer) or what the person does (`picked` a computer, or `asksAgain`, which asks every one that did not answer), with the computer that is chosen after it.",
+    "cases": [
+      {
+        "name": "the first of the list answers first",
+        "computers": 2,
+        "steps": [
+          {
+            "computer": 0,
+            "does": "ready",
+            "chosen": 0
+          },
+          {
+            "computer": 1,
+            "does": "ready",
+            "chosen": 0
+          }
+        ]
+      },
+      {
+        "name": "the one that answers first waits for the one before it",
+        "computers": 2,
+        "steps": [
+          {
+            "computer": 1,
+            "does": "ready",
+            "chosen": null
+          },
+          {
+            "computer": 0,
+            "does": "ready",
+            "chosen": 0
+          }
+        ]
+      },
+      {
+        "name": "a computer that refuses is passed over",
+        "computers": 2,
+        "steps": [
+          {
+            "computer": 1,
+            "does": "ready",
+            "chosen": null
+          },
+          {
+            "computer": 0,
+            "does": "refused",
+            "chosen": 1
+          }
+        ]
+      },
+      {
+        "name": "a computer that does not answer is passed over",
+        "computers": 2,
+        "steps": [
+          {
+            "computer": 0,
+            "does": "failed",
+            "chosen": null
+          },
+          {
+            "computer": 1,
+            "does": "ready",
+            "chosen": 1
+          }
+        ]
+      },
+      {
+        "name": "every one before it has to answer, not only the first",
+        "computers": 3,
+        "steps": [
+          {
+            "computer": 2,
+            "does": "ready",
+            "chosen": null
+          },
+          {
+            "computer": 0,
+            "does": "refused",
+            "chosen": null
+          },
+          {
+            "computer": 1,
+            "does": "failed",
+            "chosen": 2
+          }
+        ]
+      },
+      {
+        "name": "what the person picked stays, whoever answers after it",
+        "computers": 2,
+        "steps": [
+          {
+            "computer": 1,
+            "does": "ready",
+            "chosen": null
+          },
+          {
+            "computer": 1,
+            "does": "picked",
+            "chosen": 1
+          },
+          {
+            "computer": 0,
+            "does": "ready",
+            "chosen": 1
+          }
+        ]
+      },
+      {
+        "name": "a computer that is asked again is waited for again",
+        "computers": 2,
+        "steps": [
+          {
+            "computer": 0,
+            "does": "failed",
+            "chosen": null
+          },
+          {
+            "computer": null,
+            "does": "asksAgain",
+            "chosen": null
+          },
+          {
+            "computer": 1,
+            "does": "ready",
+            "chosen": null
+          },
+          {
+            "computer": 0,
+            "does": "ready",
+            "chosen": 0
+          }
+        ]
+      },
+      {
+        "name": "nobody is ready",
+        "computers": 2,
+        "steps": [
+          {
+            "computer": 0,
+            "does": "refused",
+            "chosen": null
+          },
+          {
+            "computer": 1,
+            "does": "failed",
+            "chosen": null
+          }
+        ]
+      }
+    ]
+  },
   "carrier": {
     "description": "The order of the carrier's calls and what it does at each failure (contract 26, sections 8.3 and 10.1). A case is run on two scripted engines. `actions` are what the person and the application do, in order: `check` (the sheet's check), `run` (Move), `finish` (Finish, or Try again), `cancel` (Cancel the move, or Bring it back), `force` (force the release) and `wait:<ms>` (time passes); `outcomes` is what each one ends in. `calls` is every request the carrier sent, as `<end> <method>`, in order; the copy of the parts is the one entry `parts`, which `parts` then describes for each part (`get` and `put` in the order they happened, `!` after a call that failed). `start` seeds the engines with a move already begun (a `held` part is one the target holds); without it they hold nothing. `capabilities`, `source` and `target` change what an engine does (`refuse`, `releaseAtPrepare`, `stayPreparing`, `changedAtCommit`, `releasedBeforeGuard`, `cancelOnMaterialize`, `dropArtifact` {artifact: times}, `continuation`, `reason`, `lostEvents`: states whose event is not sent, `statusCommitSeq`: a `commitSeq` that its status gives and its event did not); `faults` fail a call (`refuse` with a `reason`, `disconnect` before the engine acts, `lose-answer` after it, `gone` for `not_found`, `fail` for an error that says nothing, `corrupt` for a part read), `times` times, after letting `after` calls of that name through; `person` cancels after the n-th call. `states` are the engines' own states at the end. In every case the target never starts before the source has committed. An engine keeps the answer to each `idempotencyKey` and, as contract 08 R09 says, answers the same key and request with the first answer and a key with another request with `idempotency_conflict`, so a case fails when the carrier reuses a key for a request that is not the same.",
     "scenario": {

@@ -45,20 +45,6 @@ fn open_note(rig: &Rig, editor: &mut Client, name: &str) -> (std::path::PathBuf,
     (folder, editor.open_file(&workspace, "note.txt"))
 }
 
-/// Types `text` at the end of the first line; returns the reply, whose revision the next
-/// edit needs.
-fn type_after(editor: &mut Client, opened: &Value, column: u32, text: &str) -> Value {
-    editor.call(
-        "file.write",
-        json!({
-            "fileId":opened["file"]["fileId"],"baseRevision":opened["file"]["revision"],
-            "author":{"actor":{"role":"human_local","client":"runtime-test"},"name":"you"},
-            "edits":[{"range":{"start":{"line":0,"column":column},"end":{"line":0,"column":column}},"text":text}],
-            "idempotencyKey":format!("slow-{column}")
-        }),
-    )
-}
-
 fn wait_for_text(path: &std::path::Path, text: &str) {
     wait_until("the save reaches the disk", || {
         fs::read_to_string(path).unwrap() == text
@@ -87,13 +73,48 @@ fn a_slow_autosave_does_not_stall_terminal_output_or_requests() {
     let ticker = ticker(&rig);
 
     let disk = hold_disk(&rig);
-    type_after(&mut editor, &opened, 3, " two");
+    editor.type_text(&opened, 3, " two");
     wait_until("the autosave", || disk.reached("save"));
     ticker.assert_flowing(&mut editor);
     drop(disk);
     ticker.finish();
 
     wait_for_text(&folder.join("note.txt"), "one two\n");
+}
+
+/// The delete of a folder whose text is still being saved, and a file made in it right behind, on one
+/// connection. The file is refused or made after the delete: it never goes with the folder.
+#[test]
+fn a_file_made_behind_a_delete_that_waits_for_a_save_is_not_lost() {
+    let rig = rig();
+    let mut editor = rig.client();
+    let project = rig.path.join("project");
+    fs::create_dir_all(project.join("big")).unwrap();
+    fs::write(project.join("big/note.txt"), "one\n").unwrap();
+    let workspace = editor.add_workspace(&project, "delete-then-create");
+    let opened = editor.open_file(&workspace, "big/note.txt");
+
+    let disk = hold_disk(&rig);
+    editor.type_text(&opened, 3, " two");
+    let delete = editor.send(
+        "project.entry.delete",
+        json!({"workspaceId":workspace,"path":"big","permanent":true,"idempotencyKey":"delete"}),
+    );
+    let create = editor.send(
+        "project.entry.create",
+        json!({"workspaceId":workspace,"path":"big/new.txt","kind":"file",
+            "idempotencyKey":"create"}),
+    );
+    // The delete starts the save of what was typed and waits for it; then the disk answers.
+    wait_until("the save", || disk.reached("save"));
+    drop(disk);
+    let (deleted, created) = (editor.wait(delete), editor.wait(create));
+
+    let refused = created["error"]["data"]["kind"] == "stale_version";
+    assert!(
+        refused || project.join("big/new.txt").exists(),
+        "the file went with the folder: {deleted} {created}"
+    );
 }
 
 /// How long a rename waits for a save in flight before it is refused, as in `editor/disk_effects.rs`.
@@ -115,7 +136,7 @@ fn a_rename_during_a_slow_save_waits_without_stalling_the_engine() {
     };
 
     let disk = hold_disk(&rig);
-    type_after(&mut editor, &opened, 3, " two");
+    editor.type_text(&opened, 3, " two");
     wait_until("the autosave", || disk.reached("save"));
     let first = rename("during the save");
     let renaming = thread::spawn(move || {
@@ -157,10 +178,10 @@ fn closing_a_tab_during_a_slow_save_finishes_it_without_stalling_the_engine() {
     let ticker = ticker(&rig);
 
     let disk = hold_disk(&rig);
-    let first = type_after(&mut editor, &opened, 3, " two");
+    let first = editor.type_text(&opened, 3, " two");
     wait_until("the autosave", || disk.reached("save"));
     // Typed after the save began, then the tab is closed.
-    type_after(&mut editor, &first, 7, " three");
+    editor.type_text(&first, 7, " three");
     editor.call(
         "pane.close",
         json!({"paneId":pane,"idempotencyKey":"close-during-save"}),
