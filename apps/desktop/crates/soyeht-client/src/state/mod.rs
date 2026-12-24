@@ -11,8 +11,8 @@ use serde_json::Value;
 use soyeht_protocol::{
     AgentCommand, AttentionItem, EngineReadinessResult, EventName, HarnessInfo, LoopConfig, Pane,
     PaneClosedEvent, PaneCreatedEvent, PaneUpdatedEvent, ProjectTrustChangedEvent,
-    SkillsListResult, Task, TaskShowResult, UsageReading, WebNavigatedEvent, Workspace,
-    WorkspaceClosedEvent, WorkspaceCreatedEvent, WorkspaceLayoutUpdatedEvent,
+    SkillsListResult, Task, TaskShowResult, UsageReading, WebAgentDrivingEvent, WebNavigatedEvent,
+    Workspace, WorkspaceClosedEvent, WorkspaceCreatedEvent, WorkspaceLayoutUpdatedEvent,
     WorkspacePaneLayoutAxis, WorkspaceRenamedEvent,
 };
 use std::collections::{HashMap, HashSet};
@@ -76,6 +76,9 @@ pub struct State {
     /// The question an agent put to the person about a web pane (may it use the signed-in
     /// session of this site?), by pane: a web pane has no agent view to hold it.
     pub(crate) web_permissions: HashMap<String, soyeht_protocol::PermissionRequest>,
+    /// The web panes the engine has said an agent drove since this client started. A snapshot
+    /// says nothing of it, so it outlives one.
+    pub(crate) agent_driven: HashSet<String>,
     /// The loop of each pane that has one.
     pub(crate) loops: HashMap<String, LoopConfig>,
     /// The tasks of every workspace, in the order they arrived.
@@ -155,6 +158,7 @@ impl Default for State {
             in_view: InView::default(),
             message_flows: crate::message_flow::MessageFlows::default(),
             web_permissions: HashMap::new(),
+            agent_driven: HashSet::new(),
             loops: HashMap::new(),
             tasks: Vec::new(),
             task_details: HashMap::new(),
@@ -625,6 +629,10 @@ impl State {
             }
             EventName::WebNavigated => {
                 self.web_navigated(serde_json::from_value::<WebNavigatedEvent>(params)?);
+                Vec::new()
+            }
+            EventName::WebAgentDriving => {
+                self.web_driving(serde_json::from_value::<WebAgentDrivingEvent>(params)?);
                 Vec::new()
             }
             // The engine lost the supervisor that holds the terminals and is getting it back
