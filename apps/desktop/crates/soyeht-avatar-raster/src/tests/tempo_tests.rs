@@ -79,6 +79,8 @@ struct Painted {
     state: State,
     app_active: bool,
     reduced_motion: bool,
+    heard: f64,
+    width: u32,
 }
 
 impl Painted {
@@ -89,6 +91,8 @@ impl Painted {
             state,
             app_active,
             reduced_motion: false,
+            heard: 0.0,
+            width: 300,
         }
     }
 
@@ -98,6 +102,8 @@ impl Painted {
             state: self.state,
             app_active: self.app_active,
             reduced_motion: self.reduced_motion,
+            heard: self.heard,
+            width: self.width,
         })
     }
 
@@ -174,6 +180,36 @@ fn a_waiting_face_first_seen_behind_another_window_is_one_picture() {
 }
 
 #[test]
+fn a_picture_at_rest_is_made_again_when_the_view_shows_it_at_another_size() {
+    let mut stage = Painted::new(State::Idle, false);
+    assert_eq!(stage.paint(), Turn::Still { resting: false });
+    assert_eq!(stage.after(Duration::from_millis(10)), Turn::Rests);
+    stage.width = 400;
+    assert_eq!(
+        stage.after(Duration::from_millis(10)),
+        Turn::Still { resting: true }
+    );
+    assert_eq!(stage.after(Duration::from_millis(10)), Turn::Rests);
+}
+
+#[test]
+fn a_face_at_rest_seen_again_in_the_middle_of_a_sentence_shows_that_moment() {
+    let rested = || {
+        let mut stage = Painted::new(State::Idle, false);
+        stage.paint();
+        stage.state = State::Speaking;
+        stage
+    };
+    let mut stage = rested();
+    stage.heard = 3.0;
+    assert!(matches!(stage.after(HIDDEN), Turn::CatchUp { .. }));
+    // A sentence that has just begun is moved into from the rest the person sees.
+    let mut stage = rested();
+    stage.heard = 0.02;
+    assert!(matches!(stage.after(HIDDEN), Turn::Step { .. }));
+}
+
+#[test]
 fn a_change_of_state_ends_the_wait_between_two_steps() {
     let mut stage = Painted::new(State::Idle, true);
     stage.run(Duration::from_secs(2));
@@ -247,6 +283,12 @@ fn a_picture_that_stays_is_never_of_a_blink_and_a_waiting_face_looks_ahead() {
         let shut = still_frame(&mut runtime, State::Idle, Some(open));
         assert_eq!(shut.mouth, Params::REST, "seed {seed}");
         assert_eq!(shut.weights.visemes, [0.0; 8], "seed {seed}");
+        // A picture at rest made again, for another size of the view, is the same frame.
+        assert_eq!(
+            still_frame(&mut runtime, State::Idle, Some(shut)),
+            shut,
+            "seed {seed}"
+        );
         // Where the face is, and a second further on.
         for resting in [Some(moving), None] {
             let frame = still_frame(&mut runtime, State::Idle, resting);

@@ -83,28 +83,35 @@ mod tests {
 
     const SLOW: Duration = Duration::from_millis(30);
     const FAST: Duration = Duration::from_millis(2);
-    const FULL: Duration = Duration::from_micros(33_333);
-    const SPEAKING: Duration = Duration::from_micros(16_666);
+
+    /// The time between two steps of a face that moves at the full rate, and of one that speaks.
+    fn full() -> Duration {
+        Tempo::Attentive.interval().unwrap()
+    }
+
+    fn speaking() -> Duration {
+        Tempo::Speaking.interval().unwrap()
+    }
 
     #[test]
     fn a_waiting_face_is_not_given_a_larger_picture_for_its_longer_interval() {
         let waiting = Tempo::Idle.interval().unwrap();
         let mut pacer = Pacer::default();
-        pacer.record(pacer.next(WIDEST, FULL), SLOW, 1);
-        let narrow = pacer.next(WIDEST, FULL).width;
+        pacer.record(pacer.next(WIDEST, full()), SLOW, 1);
+        let narrow = pacer.next(WIDEST, full()).width;
         // 12 ms is under a third of the 100 ms between two steps and not of 33 ms.
         for _ in 0..100 {
             pacer.record(pacer.next(WIDEST, waiting), Duration::from_millis(12), 1);
         }
-        assert_eq!(pacer.next(WIDEST, FULL).width, narrow);
+        assert_eq!(pacer.next(WIDEST, full()).width, narrow);
     }
 
     #[test]
     fn the_picture_is_what_the_view_shows_within_the_limits() {
         let pacer = Pacer::default();
-        assert_eq!(pacer.next(300, FULL).width, 300);
-        assert_eq!(pacer.next(4000, FULL).width, WIDEST);
-        assert_eq!(pacer.next(10, FULL).width, NARROWEST);
+        assert_eq!(pacer.next(300, full()).width, 300);
+        assert_eq!(pacer.next(4000, full()).width, WIDEST);
+        assert_eq!(pacer.next(10, full()).width, NARROWEST);
     }
 
     #[test]
@@ -112,66 +119,66 @@ mod tests {
         let mut pacer = Pacer::default();
         let mut width = WIDEST;
         for _ in 0..20 {
-            let pace = pacer.next(WIDEST, SPEAKING);
+            let pace = pacer.next(WIDEST, speaking());
             assert!(pace.width <= width);
             width = pace.width;
             pacer.record(pace, SLOW, 1);
         }
         assert_eq!(width, NARROWEST);
-        assert_eq!(pacer.next(WIDEST, SPEAKING).width, NARROWEST);
+        assert_eq!(pacer.next(WIDEST, speaking()).width, NARROWEST);
     }
 
     #[test]
     fn it_grows_back_after_a_quiet_period_and_not_before() {
         let mut pacer = Pacer::default();
-        pacer.record(pacer.next(WIDEST, FULL), SLOW, 1);
-        let narrow = pacer.next(WIDEST, FULL).width;
+        pacer.record(pacer.next(WIDEST, full()), SLOW, 1);
+        let narrow = pacer.next(WIDEST, full()).width;
         assert!(narrow < WIDEST);
         // Two seconds of quiet frames at 30 a second: still as narrow.
         for _ in 0..60 {
-            pacer.record(pacer.next(WIDEST, FULL), FAST, 1);
+            pacer.record(pacer.next(WIDEST, full()), FAST, 1);
         }
-        assert_eq!(pacer.next(WIDEST, FULL).width, narrow);
+        assert_eq!(pacer.next(WIDEST, full()).width, narrow);
         // Past three seconds it grows, by a third each quiet period, never past the widest.
         for _ in 0..40 {
-            pacer.record(pacer.next(WIDEST, FULL), FAST, 1);
+            pacer.record(pacer.next(WIDEST, full()), FAST, 1);
         }
-        assert!(pacer.next(WIDEST, FULL).width > narrow);
+        assert!(pacer.next(WIDEST, full()).width > narrow);
         for _ in 0..2000 {
-            pacer.record(pacer.next(WIDEST, FULL), FAST, 1);
+            pacer.record(pacer.next(WIDEST, full()), FAST, 1);
         }
-        assert_eq!(pacer.next(WIDEST, FULL).width, WIDEST);
+        assert_eq!(pacer.next(WIDEST, full()).width, WIDEST);
     }
 
     #[test]
     fn a_picture_that_stands_for_two_steps_counts_two_steps_of_quiet() {
         let mut pacer = Pacer::default();
-        pacer.record(pacer.next(WIDEST, FULL), SLOW, 1);
-        let narrow = pacer.next(WIDEST, FULL).width;
-        // An idle face is drawn every other step: 40 pictures are 80 steps, 2.7 s at 30 a second.
+        pacer.record(pacer.next(WIDEST, full()), SLOW, 1);
+        let narrow = pacer.next(WIDEST, full()).width;
+        // A face that thinks is drawn every other step: 40 pictures are 80 steps, 2.7 s at 30 a second.
         for _ in 0..40 {
-            pacer.record(pacer.next(WIDEST, FULL), FAST, 2);
+            pacer.record(pacer.next(WIDEST, full()), FAST, 2);
         }
-        assert_eq!(pacer.next(WIDEST, FULL).width, narrow);
+        assert_eq!(pacer.next(WIDEST, full()).width, narrow);
         // 3 s of steps are 45 pictures: it grows after the same three seconds as with every step.
         for _ in 0..10 {
-            pacer.record(pacer.next(WIDEST, FULL), FAST, 2);
+            pacer.record(pacer.next(WIDEST, full()), FAST, 2);
         }
-        assert!(pacer.next(WIDEST, FULL).width > narrow);
+        assert!(pacer.next(WIDEST, full()).width > narrow);
     }
 
     #[test]
     fn a_frame_in_between_restarts_the_quiet_period() {
         let mut pacer = Pacer::default();
-        pacer.record(pacer.next(WIDEST, FULL), SLOW, 1);
-        let narrow = pacer.next(WIDEST, FULL).width;
+        pacer.record(pacer.next(WIDEST, full()), SLOW, 1);
+        let narrow = pacer.next(WIDEST, full()).width;
         for round in 0..3 {
             for _ in 0..80 {
-                pacer.record(pacer.next(WIDEST, FULL), FAST, 1);
+                pacer.record(pacer.next(WIDEST, full()), FAST, 1);
             }
             // Half the interval: neither quiet nor an overrun.
-            pacer.record(pacer.next(WIDEST, FULL), Duration::from_millis(15), 1);
-            assert_eq!(pacer.next(WIDEST, FULL).width, narrow, "round {round}");
+            pacer.record(pacer.next(WIDEST, full()), Duration::from_millis(15), 1);
+            assert_eq!(pacer.next(WIDEST, full()).width, narrow, "round {round}");
         }
     }
 }

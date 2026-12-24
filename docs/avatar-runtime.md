@@ -321,12 +321,16 @@ again draws first the face of that moment: the runtime goes through the last sec
 before the picture is drawn, so nothing on screen moves towards where it should already be. A change
 of state ends the wait between two steps, so a face at the idle rate starts to speak at once. At 10
 steps a second a blink is a step of closed lids and a step of half-closed ones, 0.2 s as at 30,
-without the half-closed drawing that comes first at 30. 
-On Windows and Linux the app is active when the stage's window is the one that receives the keys,
-and a window that is minimised or hidden is one the window system stops asking for frames, so its
-stage is not painted and its timer ends. The reduced motion setting is Windows' "Animation effects"
-and, on Linux, the desktop portal's `reduced-motion` (on a portal without it, GNOME's animations
-switch); it is read when the window opens and when it becomes active.
+without the half-closed drawing that comes first at 30.
+
+On Windows and Linux the app is active when the stage's window is the one that receives the keys. A
+minimised or hidden window is expected, not measured, to be one the window system stops asking for
+frames, so that its stage is not painted and its timer ends. A face that rested while nobody saw it
+moves from the rest pose, except when it is seen again in the middle of a sentence. The reduced
+motion setting is Windows' "Animation effects" and, on Linux, the desktop portal's `reduced-motion`
+(on a portal without it, GNOME's animations switch); it is read when the window opens and when it
+becomes active. A Windows session over remote desktop commonly has animations off: the avatar is
+then one picture per state.
 
 **Which frames are drawn** (`AvatarRedraw` on the Apple clients, `Redraw` of `soyeht-avatar-raster`
 on Windows and Linux; the cases are `contracts/vectors/avatar-redraw.json`, which both pass). The

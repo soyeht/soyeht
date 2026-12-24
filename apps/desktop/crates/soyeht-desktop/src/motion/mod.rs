@@ -3,7 +3,7 @@
 //! Linux asks the desktop portal, Windows reads its "Animation effects" setting
 //! (`soyeht_platform::motion`); where neither answers, motion is not reduced.
 
-use gpui::{App, Context, Global, Window};
+use gpui::{App, Context, Global, Task, Window};
 
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(not(target_os = "linux"), path = "other.rs")]
@@ -14,6 +14,14 @@ mod system;
 pub(crate) struct ReducedMotion(pub bool);
 
 impl Global for ReducedMotion {}
+
+/// The read in progress. A newer one drops it, so a portal that does not answer piles nothing up
+/// and an older answer cannot land after a newer one.
+struct Reading {
+    _task: Task<()>,
+}
+
+impl Global for Reading {}
 
 /// Reads the setting now and each time `window` becomes the active one.
 pub(crate) fn follow<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
@@ -28,7 +36,7 @@ pub(crate) fn follow<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
 
 fn read(cx: &mut App) {
     let asked = cx.background_executor().spawn(system::reduced());
-    cx.spawn(async move |cx| {
+    let task = cx.spawn(async move |cx| {
         let Some(reduced) = asked.await else {
             return;
         };
@@ -38,6 +46,6 @@ fn read(cx: &mut App) {
                 cx.refresh_windows();
             }
         });
-    })
-    .detach();
+    });
+    cx.set_global(Reading { _task: task });
 }

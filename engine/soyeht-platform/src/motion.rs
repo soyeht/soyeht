@@ -26,3 +26,11 @@ pub fn reduced() -> Option<bool> {
 pub fn reduced() -> Option<bool> {
     None
 }
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    #[test]
+    fn a_system_with_no_such_call_answers_nothing() {
+        assert_eq!(super::reduced(), None);
+    }
+}

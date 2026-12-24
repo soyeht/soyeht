@@ -89,6 +89,10 @@ pub struct Moment {
     pub app_active: bool,
     /// The system asks for reduced motion.
     pub reduced_motion: bool,
+    /// The seconds into the sentence that plays, 0 when none does.
+    pub heard: f64,
+    /// The pixels the view shows the picture across.
+    pub width: u32,
 }
 
 /// What the stage does now.
@@ -116,8 +120,8 @@ pub struct Stepper {
     stepped: Option<Instant>,
     due: Option<Instant>,
     painted: Option<Instant>,
-    /// The state the picture that stays was made for.
-    still: Option<State>,
+    /// The state the picture that stays was made for, and the pixels it is shown across.
+    still: Option<(State, u32)>,
 }
 
 impl Stepper {
@@ -134,9 +138,13 @@ impl Stepper {
             state,
             app_active,
             reduced_motion,
+            heard,
+            width,
         } = moment;
-        // A face at rest has nothing to have moved through while nobody painted it.
-        let unseen = !self.painted_lately(now) && self.still.is_none();
+        // A face at rest has nothing to have moved through while nobody painted it, unless it is
+        // seen again in the middle of a sentence.
+        let unseen = !self.painted_lately(now)
+            && (self.still.is_none() || heard >= HIDDEN_AFTER.as_secs_f64());
         self.painted = Some(now);
         if unseen {
             // A change nobody saw is not one to move through.
@@ -154,12 +162,14 @@ impl Stepper {
         };
         let tempo = Tempo::of(state, sight, reduced_motion, false, since_change);
         let Some(interval) = tempo.interval() else {
-            if self.still == Some(state) {
-                return Turn::Rests;
-            }
-            let resting =
-                !reduced_motion && !unseen && self.still.is_none() && self.stepped.is_some();
-            (self.still, self.stepped, self.due) = (Some(state), None, None);
+            let resting = match self.still {
+                Some(made) if made == (state, width) => return Turn::Rests,
+                // The same picture at another size: it is drawn again, and nothing is stepped.
+                Some((made, _)) if made == state => true,
+                Some(_) => false,
+                None => !reduced_motion && !unseen && self.stepped.is_some(),
+            };
+            (self.still, self.stepped, self.due) = (Some((state, width)), None, None);
             return Turn::Still { resting };
         };
         if unseen {

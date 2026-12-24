@@ -136,14 +136,21 @@ impl AvatarStage {
             return;
         }
         let Drive { state, audio } = self.driver.drive(0.0);
-        let speaking = state == State::Speaking || audio.is_some();
+        // Audio that plays is speech, whatever the conversation says.
+        let seen = if audio.is_some() {
+            State::Speaking
+        } else {
+            state
+        };
+        let across = (f32::from(shown.size.width) * scale).ceil() as u32;
         let turn = self.stepper.turn(Moment {
             now: cx.background_executor().now(),
-            state: if speaking { State::Speaking } else { state },
+            state: seen,
             app_active,
             reduced_motion: cx.try_global::<ReducedMotion>().is_some_and(|m| m.0),
+            heard: audio.map_or(0.0, |audio| audio.position),
+            width: across,
         });
-        let across = (f32::from(shown.size.width) * scale).ceil() as u32;
         let (frame, interval) = match turn {
             Turn::Wait(delay) => return self.wake_at(delay, cx),
             Turn::Rests => {
@@ -152,7 +159,7 @@ impl AvatarStage {
             }
             Turn::Still { resting } => {
                 let from = self.last.filter(|_| resting);
-                let frame = still_frame(&mut self.runtime, state, from);
+                let frame = still_frame(&mut self.runtime, seen, from);
                 (frame, None)
             }
             Turn::CatchUp { interval } => {
