@@ -3,7 +3,7 @@
 mod support;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use soyeht_protocol::{UsageProvider, UsageSource, UsageState};
+use soyeht_protocol::{UsageProvider, UsageSource, UsageState, UsageUnavailableReason};
 use soyeht_usage::{
     Trigger,
     host::{Cookie, CookieJar, FileRead, Platform, Secret, SecretRead},
@@ -61,6 +61,25 @@ fn app_login_is_sent_as_the_session_cookie() {
                 .join("Library/Application Support/Cursor/User/globalStorage/state.vscdb")
         )
     );
+}
+
+#[test]
+fn a_summary_with_no_usage_figure_is_no_reading_and_not_zero() {
+    let mut host = FakeHost::new(Platform::MacOs).respond(
+        SUMMARY,
+        200,
+        br#"{"billingCycleEnd":"2026-10-20T00:00:00.000Z","individualUsage":{"plan":{"enabled":true}}}"#,
+    );
+    host.state_db = SecretRead::Found(Secret::new(app_token()));
+    let host = Arc::new(host);
+    let reading =
+        support::read_once(&host, UsageProvider::Cursor, Trigger::Automatic, NOW, "now").reading;
+    assert_eq!(reading.state, UsageState::Unavailable);
+    assert_eq!(
+        reading.unavailable_reason,
+        Some(UsageUnavailableReason::NoData)
+    );
+    assert!(reading.primary.is_none(), "{reading:?}");
 }
 
 #[test]
