@@ -75,6 +75,12 @@ fn a_replay_after_the_engine_starts_again_says_the_sizes_of_the_history() {
         });
         start.unwrap()["params"]["sizes"].clone()
     };
+    // The program answers when its terminal has the size, which is before the engine has noted it.
+    wait_until("the engine noted the second size", || {
+        sizes(&mut client)
+            .as_array()
+            .is_some_and(|sizes| sizes.len() == 2)
+    });
     let before = sizes(&mut client);
     assert_eq!(before[0], json!({"fromOffset":"0","cols":cols,"rows":rows}));
     assert_eq!(
