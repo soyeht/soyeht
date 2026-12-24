@@ -209,13 +209,14 @@ impl Workbench {
         self.field_request = Some(field.focus_handle(cx));
     }
 
-    /// A sheet that is modal for the window's actions is shown: the trust question or the pairing
-    /// sheet. No action that changes a pane or a workspace runs under it, whichever way it
-    /// arrives (its key, or the menu item, which no key handler sees); a copy may.
+    /// A sheet that is modal for the window's actions is shown: the trust question, the pairing
+    /// sheet, the one that adds a machine, or the one of "Move to...". No action that changes a
+    /// pane or a workspace runs under it, whichever way it arrives (its key, or the menu item,
+    /// which no key handler sees); a copy may.
     pub(crate) fn sheet_is_modal(&self) -> bool {
         modal_sheet_shown(&self.state)
             || self.machines.adding().is_some()
-            || crate::move_ui::release_question(self).is_some()
+            || crate::move_ui::has_keys(self)
     }
 
     /// A sheet or form is on the stage and owns the keyboard: the new-task sheet, the
