@@ -129,6 +129,7 @@ impl Rig {
                 .collect(),
         };
         rig.start();
+        rig.wait_for_ptyd();
         rig
     }
     fn engine_log(&self) -> fs::File {
@@ -369,11 +370,7 @@ impl Rig {
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
-        let deadline = Instant::now() + assertion_timeout();
-        while connect(&self.path.join("ptyd.sock")).is_err() {
-            assert!(Instant::now() < deadline, "ptyd ready timeout");
-            thread::sleep(Duration::from_millis(10));
-        }
+        self.wait_for_ptyd();
     }
     pub fn client(&self) -> Client {
         Client::new(self.path.join("engine.sock"))
