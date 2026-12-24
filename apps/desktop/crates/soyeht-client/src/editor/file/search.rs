@@ -30,6 +30,12 @@ pub struct Search {
 }
 
 impl Search {
+    /// The person went on in the text: a match that comes now is counted and not selected, or
+    /// their next key would replace it.
+    pub(super) fn keep_caret(&mut self) {
+        self.going = None;
+    }
+
     /// Whether a search the person asked for has no answer yet.
     pub(super) fn is_going(&self) -> bool {
         self.going.is_some()

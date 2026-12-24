@@ -2,7 +2,7 @@
 
 use super::{
     EditorCommand, EditorEvent, Unsent,
-    tests::{caret, open, read, sent, snapshot, type_text, written},
+    tests::{caret, open, page_text, read, sent, snapshot, type_text, written},
 };
 use crate::{
     Command, Effect, Error, Event, State,
@@ -93,7 +93,7 @@ fn taken(state: &mut State, revision: u64) -> Vec<Effect> {
 fn a_search_that_fails_takes_the_older_count_down_and_says_why() {
     for error in [
         refused(ErrorKind::InvalidParams),
-        Error::Timeout("file.find"),
+        Error::Timeout(soyeht_protocol::method::FILE_FIND.into()),
         Error::Busy,
     ] {
         let mut state = file();
@@ -139,25 +139,75 @@ fn words_typed_while_edits_are_on_their_way_are_searched_once_the_engine_has_the
 }
 
 #[test]
-fn a_search_on_its_way_when_the_text_changes_still_goes_to_its_match() {
+fn a_search_on_its_way_when_the_file_changes_still_goes_to_its_match() {
+    let mut state = file();
+    let first = search(&mut state, "two", true);
+    // Somebody else's change: the page is read again and the search asked again.
+    let again = state.apply(read("main", "e1", 2, 0, &["one two three two"], 1));
+    // The answer about the older text is not taken.
+    found(&mut state, &first, 0, 4);
+    assert_eq!(bar(&state), (None, None));
+    assert_eq!(caret(&state), at(0));
+    found(&mut state, &again, 0, 4);
+    assert_eq!(caret(&state), at(7));
+}
+
+#[test]
+fn a_search_on_its_way_when_the_person_types_counts_and_leaves_the_caret() {
     let mut state = file();
     let first = search(&mut state, "two", true);
     type_text(&mut state, "x");
     let typed_at = caret(&state);
-    // About the text before the edit: the caret stays with the person.
     found(&mut state, &first, 0, 4);
     assert_eq!(caret(&state), typed_at);
     let again = taken(&mut state, 2);
-    let (_, words, from, _) = asked(&again).expect("asked again");
-    assert_eq!((words.as_str(), from), ("two", at(0)));
     found(&mut state, &again, 0, 5);
-    assert_eq!(caret(&state), at(8));
-    // Once answered it is only counted again, which moves nothing.
-    type_text(&mut state, "y");
-    let typed_at = caret(&state);
-    let count = taken(&mut state, 3);
-    found(&mut state, &count, 1, 0);
+    assert_eq!(bar(&state), (Some((0, 2)), None));
     assert_eq!(caret(&state), typed_at);
+    let file = state.editors.file_of_pane("e1").unwrap();
+    assert_eq!(file.selected_text(), None);
+    assert_eq!(page_text(&state), ["xone two three two"]);
+}
+
+#[test]
+fn a_search_on_its_way_when_the_person_undoes_counts_and_leaves_the_caret() {
+    let mut state = file();
+    let first = search(&mut state, "two", true);
+    state.editors.replay("e1", false);
+    found(&mut state, &first, 0, 4);
+    assert_eq!(bar(&state), (Some((0, 2)), None));
+    assert_eq!(caret(&state), at(0));
+}
+
+#[test]
+fn what_comes_for_a_search_after_its_bar_closed_is_not_taken() {
+    let mut state = file();
+    let first = search(&mut state, "two", true);
+    state.editors.file_of_pane_mut("e1").unwrap().stop_search();
+    found(&mut state, &first, 0, 4);
+    assert_eq!(bar(&state), (None, None));
+    assert_eq!(caret(&state), at(0));
+    fails(&mut state, &first, &refused(ErrorKind::InvalidParams));
+    assert_eq!(bar(&state), (None, None));
+}
+
+#[test]
+fn a_search_on_its_way_when_the_connection_ends_says_so_and_goes_nowhere() {
+    let mut state = file();
+    let first = search(&mut state, "two", true);
+    state.editors.connection_lost();
+    let gone = Error::Disconnected.to_string();
+    assert_eq!(bar(&state), (None, Some(gone.as_str())));
+    state.apply(Event::Connected(snapshot(
+        vec![pane("e1", "w", "editor")],
+        vec![super::tests::doc("main", "e1", 1, 1, false)],
+    )));
+    assert_eq!(bar(&state), (None, None));
+    let again = state.apply(read("main", "e1", 1, 0, &["one two three two"], 1));
+    found(&mut state, &first, 0, 4);
+    found(&mut state, &again, 0, 4);
+    assert_eq!(bar(&state), (Some((0, 2)), None));
+    assert_eq!(caret(&state), at(0));
 }
 
 #[test]
@@ -187,8 +237,8 @@ fn a_search_that_waits_for_edits_the_engine_is_not_taking_says_they_are_held() {
     let effects = taken(&mut state, 2);
     found(&mut state, &effects, 0, 8);
     assert_eq!(bar(&state), (Some((0, 2)), None));
-    assert_eq!(caret(&state), at(8), "its match, asked for while held");
-    assert_ne!(caret_before, at(8));
+    // No jump seconds after it was asked.
+    assert_eq!(caret(&state), caret_before);
 }
 
 #[test]
@@ -204,6 +254,8 @@ fn without_a_connection_the_bar_says_so_and_counts_again_on_the_next() {
     let panes = vec![pane("e1", "w", "editor")];
     let files = vec![super::tests::doc("main", "e1", 1, 1, false)];
     state.apply(Event::Connected(snapshot(panes, files)));
+    // Nothing is left to say of the connection that ended, before the count comes.
+    assert_eq!(bar(&state), (None, None));
     let effects = taken(&mut state, 2);
     let effects = if asked(&effects).is_some() {
         effects

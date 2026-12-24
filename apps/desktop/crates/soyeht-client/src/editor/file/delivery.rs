@@ -206,6 +206,8 @@ impl EditorFile {
     /// read again once it has.
     pub fn reconnect(&mut self, doc: FileDocument) -> Vec<Effect> {
         self.offline = false;
+        // Why there was no count was about the connection that ended.
+        self.search.problem = None;
         self.queue.stop();
         self.reading = None;
         self.pending = None;

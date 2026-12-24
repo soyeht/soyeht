@@ -375,6 +375,7 @@ impl EditorFile {
         if !plan.apply(page) {
             return Vec::new();
         }
+        self.search.keep_caret();
         let delta: i64 = plan
             .replacements
             .iter()
@@ -494,6 +495,7 @@ impl EditorFile {
         if self.is_stalled() {
             return Vec::new();
         }
+        self.search.keep_caret();
         self.replaying = true;
         if self.has_unsent() {
             self.defer(Deferred::Replay { redo });
