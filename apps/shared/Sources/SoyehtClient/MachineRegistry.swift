@@ -53,6 +53,9 @@ public final class MachineHandle: Identifiable {
   public let id: String
   /// The person dismissed the logout warning of this machine; kept until the app ends.
   public internal(set) var lingerDismissed = false
+  /// "Try again" was pressed a moment ago (`tryAgain`).
+  var retryTaken = false
+  @ObservationIgnored var retryFeedback: Task<Void, Never>?
 
   init(machine: SavedMachine, client: EngineClient) {
     id = machine.id
@@ -122,10 +125,7 @@ public final class MachineRegistry {
 
   /// The engine the window shows. A machine that was removed leaves the window on the local one.
   public var active: EngineClient {
-    if case .machine(let id) = selection, let handle = handles.first(where: { $0.id == id }) {
-      return handle.client
-    }
-    return local
+    machineInView?.client ?? local
   }
 
   public func select(_ selection: MachineSelection) {

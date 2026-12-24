@@ -33,12 +33,10 @@ impl Harness {
         let screen = rig.path.join("screen");
         let drawn = AT_PROMPT.trim_end_matches('\n').replace('\n', "\r\n");
         fs::write(&screen, drawn).unwrap();
-        write_script(
+        Rig::write_stand_in(
             &rig.path.join("bin").join("claude"),
             &format!(
-                r#"#!/bin/sh
-case "$1" in --version) echo stand-in; exit 0;; esac
-stty raw -echo
+                r#"stty raw -echo
 printf '\033[2J\033[H'
 cat '{screen}'
 printf '%s' "$SOYEHT_PANE_BINDING" > '{kept}'
