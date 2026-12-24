@@ -71,6 +71,21 @@
     }
   }
 
+  /// `:%s` right after a Return at the end: the page read after it holds the new line too.
+  @MainActor @Test func aSubstitutionLeavesTheCaretOnTheNewLine() async throws {
+    let surface = try await CaretSurface(lastOfFourteen)
+    try surface.click(line: 14)
+    surface.type("\n")
+    _ = try await surface.engine.client.substituteEditorFile(
+      fileId: "file-1", pattern: "line", replacement: "row", everyMatch: true)
+    try await surface.settle(revision: 3)
+    #expect(surface.text == lastOfFourteen.replacingOccurrences(of: "line", with: "row") + "\n")
+    #expect(surface.position == [15, 0])
+    surface.type("z")
+    try await surface.settle(revision: 4)
+    #expect(surface.engine.lines.last == "z")
+  }
+
   @MainActor @Test func severalLinesPastedAtTheEndKeepTheCaretAfterThem() async throws {
     let surface = try await CaretSurface(lastOfFourteen)
     try surface.click(line: 14)
