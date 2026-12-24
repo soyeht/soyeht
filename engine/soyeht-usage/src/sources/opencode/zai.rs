@@ -15,7 +15,7 @@ use super::credential;
 use crate::Window;
 use crate::host::{Host, HttpRequest};
 use crate::sources::{Attempt, Failure, ParsedReading, ReadContext, Source};
-use crate::sources::{epoch_text, http_body, json, length_name, percent_window};
+use crate::sources::{epoch_text, http_body, json, percent_window, window_name};
 use serde_json::Value;
 use soyeht_protocol::UsageSource;
 use std::time::Duration;
@@ -167,11 +167,10 @@ fn window(limit: &Limit, now_sec: u64) -> Result<Window, Failure> {
     )
 }
 
-/// "5-hour", "Weekly", "3-day", "90-minute"; a window of unknown length is the plan's.
+/// The name by length every reader uses; a window of unknown length is the plan's.
 fn label(minutes: Option<i64>) -> String {
-    match minutes {
-        None => "Plan".to_owned(),
-        Some(10_080) => "Weekly".to_owned(),
-        Some(minutes) => length_name(minutes.unsigned_abs()),
-    }
+    minutes.map_or_else(
+        || "Plan".to_owned(),
+        |minutes| window_name(minutes.unsigned_abs()),
+    )
 }

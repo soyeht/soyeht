@@ -237,11 +237,32 @@ pub(crate) fn env_dir(host: &dyn Host, name: &str) -> Option<PathBuf> {
     }
 }
 
-/// A window named by its own length: "3-day", "36-hour", "90-minute".
-pub(crate) fn length_name(minutes: u64) -> String {
+pub(crate) const SESSION_MINUTES: u64 = 5 * 60;
+pub(crate) const WEEK_MINUTES: u64 = 7 * 24 * 60;
+const MONTH_MINUTES: u64 = 30 * 24 * 60;
+
+/// The weekly window's name. Both clients find that window by the word in it
+/// (`USAGE_WINDOW_WEEKLY_KEYWORD`).
+pub(crate) const WEEKLY_NAME: &str = "Weekly";
+
+/// Whether a window of `minutes` is the `expected` one, with the 5 % slack Codex's own client
+/// allows when it names a window (a month is 28.5 to 31.5 days).
+pub(crate) fn is_about(minutes: u64, expected: u64) -> bool {
+    (expected * 95..=expected * 105).contains(&minutes.saturating_mul(100))
+}
+
+/// The name of a window by its length: "5-hour", "Weekly" and "Monthly" with the slack above,
+/// any other length by itself ("18-day", "36-hour", "90-minute").
+pub(crate) fn window_name(minutes: u64) -> String {
     const HOUR: u64 = 60;
     const DAY: u64 = 24 * HOUR;
-    if minutes.is_multiple_of(DAY) {
+    if is_about(minutes, WEEK_MINUTES) {
+        WEEKLY_NAME.to_owned()
+    } else if is_about(minutes, MONTH_MINUTES) {
+        "Monthly".to_owned()
+    } else if is_about(minutes, SESSION_MINUTES) {
+        format!("{}-hour", SESSION_MINUTES / HOUR)
+    } else if minutes.is_multiple_of(DAY) {
         format!("{}-day", minutes / DAY)
     } else if minutes.is_multiple_of(HOUR) {
         format!("{}-hour", minutes / HOUR)
@@ -323,4 +344,41 @@ pub(crate) fn number(value: &Value) -> Option<f64> {
     value
         .as_f64()
         .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_is_named_by_its_length() {
+        for (minutes, name) in [
+            (284, "284-minute"),
+            (285, "5-hour"),
+            (300, "5-hour"),
+            (315, "5-hour"),
+            (316, "316-minute"),
+            (90, "90-minute"),
+            (36 * 60, "36-hour"),
+            (9_575, "9575-minute"),
+            (9_576, "Weekly"),
+            (10_080, "Weekly"),
+            (10_584, "Weekly"),
+            (10_585, "10585-minute"),
+            (18 * 1440, "18-day"),
+            (28 * 1440, "28-day"),
+            (29 * 1440, "Monthly"),
+            (30 * 1440, "Monthly"),
+            (31 * 1440, "Monthly"),
+            (32 * 1440, "32-day"),
+        ] {
+            assert_eq!(window_name(minutes), name, "{minutes}");
+        }
+    }
+
+    #[test]
+    fn the_weekly_name_holds_the_word_the_clients_look_for() {
+        let keyword = soyeht_protocol::client_policy::USAGE_WINDOW_WEEKLY_KEYWORD;
+        assert!(window_name(WEEK_MINUTES).to_lowercase().contains(keyword));
+    }
 }

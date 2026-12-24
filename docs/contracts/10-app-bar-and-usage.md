@@ -24,8 +24,8 @@ One ring per **provider the user is signed in to on this Mac and for
 which a reader exists** (§3), in the order the providers appear in the
 harness catalog of contract 02. Screen 12 shows three as an example; the
 rail grows with the readers. Claude and Codex show the used fraction of the
-weekly window by default, falling back to the current window when no weekly
-reading is available. Other providers show their primary reported window.
+weekly window by default, falling back to the secondary window, then the
+primary one, when no weekly reading is available. Other providers show their primary reported window.
 The provider glyph sits inside the ring; the percentage sits below it. Band
 colors use the existing tokens: below 50 % `success`, 50–80 % `warning`
 (both ends included), above 80 % `danger`. The rule lives once, in
@@ -85,13 +85,19 @@ source answers. The ring's detail names the source that answered.
   ChatGPT usage endpoint; (3) a disposable `codex app-server` asked for
   `account/read` with `refreshToken` (so a login the endpoint refused is
   renewed first) and then `account/rateLimits/read`. A window is named by its
-  length: 5 hours is "5-hour window", 7 days "Weekly", 30 days "Monthly" (each with
-  the 5 % slack the provider's own client allows), any other length is named by
-  itself ("18-day window", "36-hour window"), and only a window that states no
-  length is "Current window" ("Secondary window" for the second). The shorter
-  window is the primary one. A full window says ", on credits" after its name ("Monthly,
-  on credits") only when the reply says the account has credits or is unlimited and says no
-  limit is reached; the ring stays full.
+  length (below), and one that states no length, or a length of zero, is "Current
+  window" ("Secondary window" for the second). When both windows state a length the
+  shorter one is primary, and equal lengths keep the reply's order. When one states
+  none the reply's order is kept, except that a weekly window goes second. Only two
+  windows are read, so the row named "Secondary window" can be the primary one.
+  A window that rounds to 100 % says ", on credits" after its name ("Monthly, on
+  credits") only when the usage endpoint's reply (the first two sources) states that
+  credits are paying: `rate_limit.allowed` true and `rate_limit.limit_reached`
+  false, `credits.has_credits` true with `credits.unlimited` true or a
+  `credits.balance` above zero, and no `spend_control.reached` or
+  `rate_limit_reached_type`. A field that is missing, null or unreadable is never a
+  yes. The app server's result has no `allowed`, so its windows keep the plain name.
+  The ring stays full.
 - **Cursor**: (1) the Cursor app's own login in its `state.vscdb`; (2) the
   login of Cursor's command line (`cursor-agent`): its `auth.json` first
   (`~/.cursor` on macOS, `$XDG_CONFIG_HOME/cursor`, else `~/.config/cursor`, on
@@ -162,8 +168,13 @@ source answers. The ring's detail names the source that answered.
   an `ok` reading with 0 tokens.
 
 Rules every source keeps:
-- A figure the source does not find is never a number: a reply with no usage figure is
-  `no_data` or `invalid_response`, and the ring shows "—", not 0 % and not 100 %.
+- A used share the source does not find is never a number: a reply with no figure for
+  a plan window is `no_data` or `invalid_response`, and the ring shows "—", not 0 %
+  and not 100 %.
+- A window named by its length has one name in every reader: "5-hour", "Weekly" and
+  "Monthly" (30 days), each with the 5 % slack Codex's own client allows, any other
+  length by itself ("18-day", "36-hour"). A name that is the provider's own ("Current
+  session", "Weekly (Sonnet)", "Billing cycle") stays.
 - Read only. Soyeht never refreshes, rewrites or moves another
   application's token, and never stores one. An expired login falls through
   to the provider's own CLI or app server, which refreshes its own login.

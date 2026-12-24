@@ -1,5 +1,4 @@
 {
-  "plan_type": "free",
   "rate_limit": {
     "allowed": false,
     "limit_reached": true,

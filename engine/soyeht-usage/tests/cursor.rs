@@ -81,6 +81,19 @@ fn a_summary_with_no_usage_figure_is_no_reading_and_not_zero() {
 }
 
 #[test]
+fn a_limit_with_nothing_used_is_zero_percent() {
+    let mut host = FakeHost::new(Platform::MacOs).respond(
+        SUMMARY,
+        200,
+        br#"{"individualUsage":{"plan":{"used":0,"limit":500}}}"#,
+    );
+    host.state_db = SecretRead::Found(Secret::new(app_token()));
+    let (_, reading) = reading_from(host);
+    assert_eq!(reading.state, UsageState::Ok);
+    assert_eq!(reading.primary.unwrap().used, 0.0);
+}
+
+#[test]
 fn rejected_app_login_falls_back_to_browser_cookies_on_macos() {
     let mut host = FakeHost::new(Platform::MacOs)
         .respond(SUMMARY, 401, b"{}")
