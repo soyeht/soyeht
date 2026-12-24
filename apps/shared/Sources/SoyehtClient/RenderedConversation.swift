@@ -10,6 +10,12 @@ enum RenderedRow: Identifiable, Sendable {
   case question(RenderedQuestion)
   case turnEnd(id: String, note: String)
 
+  /// How far a message's row was written; other rows do not change.
+  var revision: UInt64? {
+    guard case .message(_, let revision, _) = self else { return nil }
+    return revision
+  }
+
   var id: String {
     switch self {
     case .message(let message, _, _): message.localId
@@ -96,6 +102,7 @@ extension RenderedView {
   /// for them at every keystroke, and a view holds up to the window of items.
   mutating func drawRows() {
     rows = items.compactMap(RenderedRow.init)
+    latestRevision = rows.compactMap(\.revision).max() ?? 0
     waitingQuestion = nil
     for case .question(let question) in rows.reversed() where question.waiting {
       waitingQuestion = question

@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-test-support = ["rusqlite/hooks"]
+test-support = ["rusqlite/hooks", "soyeht-platform/test-support"]
 
 [dependencies]
 soyeht-protocol = { path = "../soyeht-protocol" }
