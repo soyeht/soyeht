@@ -116,14 +116,7 @@ import Testing
     func render(selection: NSRange) { textView.draw(text.source, text.clamped(selection)) }
 
     func edit(_ range: NSRange, _ replacement: String) {
-      let cursor: Int?
-      if kind == .screenplay {
-        let edit = file.screenplayTyping(in: text, range: range, replacement: replacement)
-        let made = edit.map { client.type($0, in: &text, caret: caret, of: fileId) } ?? false
-        cursor = made ? edit?.cursor : nil
-      } else {
-        cursor = type(replacement, over: range)?.cursor
-      }
+      let cursor = write(replacement, over: range, as: kind)
       // The page of a screenplay is drawn again for each edit.
       guard let cursor, kind == .screenplay || !showsDocument else { return }
       render(selection: NSRange(location: cursor, length: 0))

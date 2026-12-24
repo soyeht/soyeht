@@ -54,16 +54,10 @@
     }
 
     override func edit(_ range: NSRange, _ replacement: String) {
-      let cursor: Int?
-      if kind == .screenplay {
-        if waits(range, replacement) { return }
-        let edit = file.screenplayTyping(in: text, range: range, replacement: replacement)
-        let made = edit.map { client.type($0, in: &text, caret: caret, of: fileId) } ?? false
-        cursor = made ? edit?.cursor : nil
-      } else {
-        cursor = type(replacement, over: range)?.cursor
+      if kind == .screenplay, waits(range, replacement) { return }
+      if let cursor = write(replacement, over: range, as: kind) {
+        draw(NSRange(location: cursor, length: 0))
       }
-      if let cursor { draw(NSRange(location: cursor, length: 0)) }
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
@@ -78,6 +72,18 @@
     func settle() async throws {
       try await until { engine.isSettled }
       redraw()
+    }
+  }
+
+  extension WritingTextCoordinator {
+    /// Makes an edit as the pane of `kind` does. Returns where the caret goes, or nil when it is
+    /// not made.
+    func write(_ replacement: String, over range: NSRange, as kind: WritingSurfaceKind) -> Int? {
+      guard kind == .screenplay else { return type(replacement, over: range)?.cursor }
+      guard let edit = file.screenplayTyping(in: text, range: range, replacement: replacement),
+        client.type(edit, in: &text, caret: caret, of: fileId)
+      else { return nil }
+      return edit.cursor
     }
   }
 
