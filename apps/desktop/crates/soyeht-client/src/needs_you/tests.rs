@@ -89,34 +89,47 @@ fn ended(state: &mut crate::State, reason: &str) {
         .unwrap();
 }
 
-#[test]
-fn the_marks_of_a_pane_follow_the_shared_vector() {
-    for case in cases("needs-you", "marks") {
-        let mut state = crate::testing::connected(&[("p", "agent")]);
+/// The window draws the panes of the selected workspace, or none.
+fn show(state: &mut crate::State, shown: bool) {
+    state.show(if shown {
+        crate::InView::All
+    } else {
+        crate::InView::Nothing
+    });
+}
+
+/// Plays the sequences `key` of the vector on a new `start` each, and compares what is left unseen
+/// of the pane `p` after every step.
+fn follows(key: &str, start: fn() -> crate::State, play: fn(&mut crate::State, &Value)) {
+    for case in cases("needs-you", key) {
+        let mut state = start();
         for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
-            // The pane starts in a workspace that is selected, so it is shown: a turn that ends
-            // out of sight is one that ends while another workspace is.
-            let shown = step["shown"].as_bool().unwrap_or(false);
-            match text(&step["event"]) {
-                "turn_ended" => {
-                    state.agents.get_mut("p").unwrap().set_shown(shown);
-                    ended(&mut state, text(&step["stopReason"]));
-                }
-                "shown" => state.agents.get_mut("p").unwrap().set_shown(true),
-                _ => {
-                    let mut running = pane("p", "w", "agent");
-                    running.state = PaneState::Working;
-                    crate::agents::observe_turn(state.agents.get_mut("p").unwrap(), &running);
-                }
-            }
+            play(&mut state, step);
             assert_eq!(
-                state.agents["p"].unseen(),
+                state.unseen.get("p").copied(),
                 unseen(&step["unseen"]),
                 "{}, step {index}",
                 text(&case["name"])
             );
         }
     }
+}
+
+#[test]
+fn the_marks_of_a_pane_follow_the_shared_vector() {
+    let start = || crate::testing::connected(&[("p", "agent")]);
+    follows("marks", start, |state, step| match text(&step["event"]) {
+        "turn_ended" => {
+            show(state, step["shown"].as_bool().unwrap());
+            ended(state, text(&step["stopReason"]));
+        }
+        "shown" => show(state, true),
+        _ => {
+            let mut running = pane("p", "w", "agent");
+            running.state = PaneState::Working;
+            tell(state, &running);
+        }
+    });
 }
 
 #[test]
@@ -233,7 +246,6 @@ fn asking(state: &mut crate::State, pane_id: &str) {
 fn the_rows_follow_the_workspaces_and_say_what_each_pane_asks() {
     let mut state = crate::testing::connected(&[("a", "agent"), ("b", "agent"), ("t", "terminal")]);
     asking(&mut state, "b");
-    state.agents.get_mut("a").unwrap().set_shown(false);
     ended(&mut state, "end_turn");
     let rows = state.needs_you_rows();
     assert_eq!(
@@ -241,10 +253,140 @@ fn the_rows_follow_the_workspaces_and_say_what_each_pane_asks() {
             .map(|row| row.pane_id.as_str())
             .collect::<Vec<_>>(),
         ["a", "b"],
-        "a terminal is not listed"
+        "a plain shell is not listed"
     );
     assert_eq!(rows[1].state, State::NeedsYou);
     assert_eq!(rows[1].summary, "Run the tests?");
     assert_eq!(rows[1].workspace_name, workspace("w").name);
     assert_eq!(state.needs_you_count(), 1);
+}
+
+#[test]
+fn a_pane_is_listed_as_the_shared_vector_says() {
+    for case in cases("needs-you", "panes") {
+        let pane = described(&case);
+        let mut state = crate::testing::connected(&[]);
+        state.panes = vec![pane];
+        if let Some(left) = unseen(&case["unseen"]) {
+            state.unseen.insert("p".to_owned(), left);
+        }
+        let listed = state.needs_you_rows();
+        assert_eq!(
+            listed.first().map(|row| state_id(row.state)),
+            case["state"].as_str(),
+            "{}",
+            text(&case["name"])
+        );
+    }
+}
+
+/// The pane a case describes: its mode (a terminal when left out), its state and whether a known
+/// harness runs in it (one does when left out).
+fn described(case: &Value) -> Pane {
+    let mode = case["mode"].as_str().unwrap_or("terminal");
+    let mut pane = pane(case["paneId"].as_str().unwrap_or("p"), "w", mode);
+    pane.state = pane_state_named(text(&case["paneState"]));
+    if mode == "terminal" && case["harness"].as_bool().unwrap_or(true) {
+        pane.terminal_harness =
+            Some(serde_json::from_value(json!({"id": "harness", "name": "Harness"})).unwrap());
+    }
+    pane
+}
+
+/// The first view of a connection: the workspaces `w` and `other`, and `panes` in `w`.
+fn connect(state: &mut crate::State, panes: Vec<Pane>) {
+    state.apply(crate::Event::Connected(crate::Snapshot {
+        workspaces: vec![workspace("w"), workspace("other")],
+        panes,
+        ..crate::Snapshot::default()
+    }));
+}
+
+/// Tells a change of a pane the way the engine does: the pane, then its state.
+fn tell(state: &mut crate::State, pane: &Pane) {
+    state.apply(crate::testing::event(
+        EventName::PaneUpdated,
+        json!({"pane": pane}),
+    ));
+    state.apply(crate::testing::event(
+        EventName::PaneStateChanged,
+        json!({"paneId": pane.pane_id, "state": pane.state, "source": pane.source,
+            "confidence": pane.confidence, "phrase": pane.phrase}),
+    ));
+}
+
+#[test]
+fn the_marks_of_a_terminal_follow_the_shared_vector() {
+    let start = || {
+        let mut state = crate::State::default();
+        connect(&mut state, Vec::new());
+        state
+    };
+    follows("terminalMarks", start, |state, step| {
+        show(state, step["shown"].as_bool().unwrap());
+        match text(&step["event"]) {
+            "change" => tell(state, &described(step)),
+            "snapshot" => connect(state, vec![described(step)]),
+            _ => {}
+        }
+    });
+}
+
+#[test]
+fn the_badges_count_as_the_shared_vector_says() {
+    for case in cases("needs-you", "badges") {
+        let panes = case["panes"].as_array().unwrap();
+        let mut state = crate::State::default();
+        connect(&mut state, panes.iter().map(described).collect());
+        for pane in panes.iter().filter(|pane| pane["request"] == true) {
+            asking(&mut state, text(&pane["paneId"]));
+        }
+        let (needing, requests) = (&case["needsYou"], &case["requests"]);
+        assert_eq!(json!(state.needs_you_count()), *needing);
+        assert_eq!(json!(state.waiting_requests(None)), *requests);
+        assert_eq!(
+            json!(state.attention().len()),
+            *requests,
+            "and notifications"
+        );
+    }
+}
+
+#[test]
+fn the_row_of_a_terminal_says_the_engines_phrase_in_the_place_of_its_pane() {
+    let mut state = crate::State::default();
+    let mut waits = described(&json!({"paneId": "t", "paneState": "waiting_for_you"}));
+    waits.phrase = "Asks for permission".to_owned();
+    connect(&mut state, vec![waits, pane("a", "w", "agent")]);
+    asking(&mut state, "a");
+    let rows = shown(&state.needs_you_rows(), Filter::NeedsYou, "");
+    let ids: Vec<&str> = rows.iter().map(|row| row.pane_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["t", "a"],
+        "in the order of the panes, not agents first"
+    );
+    assert_eq!(rows[0].summary, "Asks for permission");
+    assert_eq!(rows[0].workspace_name, "w");
+}
+
+#[test]
+fn a_terminal_that_closed_leaves_no_mark() {
+    for away in [false, true] {
+        let mut state = crate::State::default();
+        connect(&mut state, Vec::new());
+        for name in ["working", "idle"] {
+            tell(&mut state, &described(&json!({"paneState": name})));
+        }
+        assert_eq!(state.needs_you_count(), 1);
+        if away {
+            connect(&mut state, Vec::new());
+        } else {
+            state.apply(crate::testing::event(
+                EventName::PaneClosed,
+                json!({"paneId": "p", "workspaceId": "w"}),
+            ));
+        }
+        assert!(state.unseen.is_empty(), "away: {away}");
+    }
 }

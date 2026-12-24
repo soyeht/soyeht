@@ -5,17 +5,22 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import agent_precheck
+import gate_timings
 from forbidden_terms import VocabularyMissing
 from test_forbidden_terms import setUpModule  # noqa: F401 - no test reads the developer's vocabulary
 from agent_precheck import (
-    CHECK_ALL, Result, affected_by, format_roots, import_closure, main, report, select_steps, unit_tests,
+    CHECK_ALL, DEFAULT_JOBS, JOBS_ENV, MAX_JOBS, QUALITY_STEP, Result, affected_by, checks, format_roots,
+    import_closure, in_order, keep_timings, main, parallel_jobs, report, select_steps, unit_tests,
 )
 
 BASE = "a" * 40
@@ -133,15 +138,17 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(areas.get(step_id), "gate_scripts", step_id)
 
 
+@mock.patch.dict(os.environ, {JOBS_ENV: "4"})  # not the developer's own value
 class RunTests(unittest.TestCase):
     def run_main(self, *arguments, failing=(), base=BASE, fetch=None, listed=None):
         output = io.StringIO()
-        with (mock.patch.object(agent_precheck, "fetch_main", return_value=fetch),
+        with (mock.patch.dict(os.environ, {JOBS_ENV: "4"}),
+              mock.patch.object(agent_precheck, "fetch_main", return_value=fetch),
               mock.patch.object(agent_precheck, "resolve_base", return_value=base),
               mock.patch.object(agent_precheck, "changed_files", return_value=["a.swift"]),
               mock.patch.object(agent_precheck, "listed_steps", return_value=listed or STEPS),
               mock.patch.object(agent_precheck, "gate_step",
-                                side_effect=lambda step_id, event=None:
+                                side_effect=lambda step_id, event=None, timings=None:
                                 Result(step_id, step_id not in failing, 0.1, "boom\n")),
               mock.patch.object(agent_precheck, "message_checks", return_value=[Result("msgs", True, 0.1)]),
               mock.patch.object(agent_precheck, "swift_format", return_value=[Result("swift", True, 0.1)]),
@@ -193,6 +200,279 @@ class RunTests(unittest.TestCase):
         code, output = self.run_main(fetch="could not fetch origin/main")
         self.assertEqual(code, 0)
         self.assertIn("warning: could not fetch", output)
+
+
+def job(name, body=lambda: None):
+    def run():
+        body()
+        return [Result(name, True, 0.0)]
+    return name, run
+
+
+class ParallelTests(unittest.TestCase):
+    def test_four_checks_run_at_a_time_unless_the_variable_says_otherwise(self):
+        self.assertEqual((DEFAULT_JOBS, parallel_jobs({})), (4, 4))
+        self.assertEqual([parallel_jobs({JOBS_ENV: value}) for value in ("1", "7", "16")], [1, 7, MAX_JOBS])
+
+    def test_a_value_that_is_not_a_number_of_checks_is_an_error_and_never_unset(self):
+        for value in ("", "0", "-1", "four", "1.5", " 4", "+4", "\u00b2", str(MAX_JOBS + 1), "1000"):
+            with self.subTest(value=value):
+                errors = io.StringIO()
+                with (mock.patch.dict(os.environ, {JOBS_ENV: value}),
+                      mock.patch.object(agent_precheck, "fetch_main") as fetch,
+                      contextlib.redirect_stderr(errors)):
+                    self.assertEqual(main([]), 2)
+                fetch.assert_not_called()
+                self.assertIn(f"{JOBS_ENV} must be a whole number from 1 to {MAX_JOBS}", errors.getvalue())
+
+    def test_the_report_keeps_the_order_of_the_checks_when_they_end_in_another(self):
+        ended = [threading.Event() for _ in range(4)]
+        order = []
+
+        def ends_after(index):
+            if index < 3:
+                self.assertTrue(ended[index + 1].wait(10))  # the next one ends first
+            order.append(index)
+            ended[index].set()
+
+        jobs = [job(str(index), lambda index=index: ends_after(index)) for index in range(4)]
+        self.assertEqual([result.name for result in in_order(jobs, 4)], ["0", "1", "2", "3"])
+        self.assertEqual(order, [3, 2, 1, 0])
+
+    def test_two_checks_that_share_an_install_never_run_together_and_the_others_run_beside_them(self):
+        first, second = list(agent_precheck.NOT_TOGETHER)
+        inside, overlaps, other_ran = threading.Event(), [], threading.Event()
+
+        def holds():
+            inside.set()
+            self.assertTrue(other_ran.wait(10))  # a check of neither runs while this one does
+            overlaps.append(inside.is_set())
+            inside.clear()
+
+        def follows():
+            overlaps.append(inside.is_set())
+
+        def other():
+            self.assertTrue(inside.wait(10))
+            other_ran.set()
+
+        list(in_order([job(first, holds), job(second, follows), job("other", other)], 3))
+        self.assertEqual(overlaps, [True, False])
+
+    def test_the_checks_kept_apart_are_steps_of_the_gate(self):
+        listed = {words[3] for words in map(str.split, CHECK_ALL.read_text().splitlines()) if words[:1] == ["step"]}
+        for step_id in (*agent_precheck.NOT_TOGETHER, *agent_precheck.RUN_ALONE):
+            self.assertIn(step_id, listed)
+
+    def test_the_message_checks_start_first_and_are_reported_in_their_place(self):
+        messages_started = threading.Event()
+
+        def waits_for_messages():
+            self.assertTrue(messages_started.wait(10))
+
+        # Two workers, and two checks listed before the messages that end only once those started.
+        jobs = [job("a", waits_for_messages), job("b", waits_for_messages), job("messages", messages_started.set)]
+        self.assertEqual([result.name for result in in_order(jobs, 2)], ["a", "b", "messages"])
+
+    def test_no_more_checks_run_at_a_time_than_asked(self):
+        together = threading.Barrier(2, timeout=10)
+        lock, running, peak = threading.Lock(), [], []
+
+        def body():
+            with lock:
+                running.append(1)
+                peak.append(len(running))
+            together.wait()
+            with lock:
+                running.pop()
+
+        self.assertEqual(len(list(in_order([job(str(index), body) for index in range(6)], 2))), 6)
+        self.assertEqual(max(peak), 2)
+
+    def test_with_one_each_check_starts_after_the_report_before_it_in_the_callers_thread(self):
+        events = []
+        jobs = [job(name, lambda name=name: events.append((name, threading.current_thread()))) for name in "abc"]
+        for result in in_order(jobs, 1):
+            events.append(("report " + result.name, threading.current_thread()))
+        self.assertEqual([name for name, _ in events], ["a", "report a", "b", "report b", "c", "report c"])
+        self.assertEqual({thread for _, thread in events}, {threading.current_thread()})
+
+    def test_the_quality_check_starts_only_when_every_other_check_has_ended(self):
+        ended = []
+        others = [job(str(index), lambda index=index: ended.append(index)) for index in range(8)]
+        seen = []
+        list(in_order([*others, job(QUALITY_STEP, lambda: seen.append(len(ended)))], 4))
+        self.assertEqual(seen, [8])
+
+    def test_a_check_that_cannot_run_stops_the_precheck_and_starts_nothing_more(self):
+        raising = threading.Event()
+        started, reported = [], []
+
+        def still_running():
+            self.assertTrue(raising.wait(10))
+            time.sleep(1)  # holds its worker while the other one meets every job left
+
+        def broken():
+            raising.set()
+            raise FileNotFoundError("bash")
+
+        jobs = [job("before", still_running), job("broken", broken),
+                *(job(str(index), lambda index=index: started.append(index)) for index in range(50)),
+                job(QUALITY_STEP, lambda: started.append("quality"))]
+        with self.assertRaises(FileNotFoundError):
+            for result in in_order(jobs, 2):
+                reported.append(result.name)
+        self.assertEqual((started, reported), ([], ["before"]))
+
+    def test_the_checks_listed_before_one_that_cannot_run_still_run_and_are_reported(self):
+        raised = threading.Event()
+        reported = []
+
+        def broken():
+            raised.set()
+            raise FileNotFoundError("git")
+
+        jobs = [job("a", lambda: self.assertTrue(raised.wait(10))), job("b"), job("messages", broken), job("after")]
+        with self.assertRaises(FileNotFoundError):
+            for result in in_order(jobs, 2):  # `messages` starts first
+                reported.append(result.name)
+        self.assertEqual(reported, ["a", "b"])
+
+    def test_a_failing_check_in_the_middle_is_reported_in_its_place_and_the_rest_still_run(self):
+        steps = [("always", f"s{index}:check") for index in range(9)]
+        code, output = RunTests().run_main(listed=steps, failing=("s4:check",))
+        self.assertEqual(code, 1)
+        marks = [line.split()[1:3] for line in output.splitlines()
+                 if line.startswith(("precheck: ok", "precheck: FAIL "))]
+        self.assertEqual([name for _, name in marks], [*(step for _, step in steps), "msgs", "swift"])
+        self.assertEqual([mark for mark, _ in marks].count("FAIL"), 1)
+        self.assertIn("precheck: FAILED: s4:check\n", output)
+        self.assertIn("s4:check (0.1s)\n    boom", output)
+
+    def planned(self, changed: list[str], jobs: int) -> list[str]:
+        """The checks the precheck reports, in order, for a change of `changed`: the gate's own list
+        and selection, with nothing run."""
+        with tempfile.TemporaryDirectory() as directory:
+            files = Path(directory) / "changed.txt"
+            files.write_text("".join(f"{path}\n" for path in changed))
+            output = io.StringIO()
+            with (mock.patch.dict(os.environ, {"SOYEHT_GATE_FILES_FROM": str(files), JOBS_ENV: str(jobs)}),
+                  mock.patch.object(agent_precheck, "fetch_main", return_value=None),
+                  mock.patch.object(agent_precheck, "resolve_base", return_value=BASE),
+                  mock.patch.object(agent_precheck, "changed_files", return_value=changed),
+                  mock.patch.object(agent_precheck, "gate_step",
+                                    side_effect=lambda step_id, event=None, timings=None: Result(step_id, True, 0.0)),
+                  mock.patch.object(agent_precheck, "message_checks", return_value=[Result("messages", True, 0.0)]),
+                  mock.patch.object(agent_precheck, "swift_format",
+                                    return_value=[Result("swift-format", True, 0.0)]),
+                  contextlib.redirect_stdout(output)):
+                self.assertEqual(main([]), 0, output.getvalue())
+        return [line.split()[2] for line in output.getvalue().splitlines() if line.startswith("precheck: ok")]
+
+    def test_several_at_a_time_runs_the_checks_one_at_a_time_runs_in_the_same_order(self):
+        changes = {"scripts": "scripts/post_merge.py", "engine": "engine/soyeht-web/src/lib.rs",
+                   "shared": "apps/shared/Sources/SoyehtClient/AgentPaneTicker.swift",
+                   "documents": "docs/adr/0089-fast-gate-before-merge-full-gate-after.md"}
+        units = unit_tests(CHECK_ALL.read_text())
+        planned = {}
+        listed = [line.split() for line in CHECK_ALL.read_text().splitlines() if line.startswith("step ")]
+        for name, path in changes.items():
+            with self.subTest(change=name):
+                planned[name] = self.planned([path], 1)
+                self.assertEqual(self.planned([path], 4), planned[name])
+                gate_scripts = ("gate_scripts",) if name == "scripts" else ()
+                areas = [(words[1], words[3]) for words in listed if words[1] in ("always", *gate_scripts)]
+                cheap, contracts, _ = select_steps(areas, units, [path])
+                self.assertEqual(planned[name], [*cheap, "messages", "swift-format", *contracts, QUALITY_STEP])
+        self.assertIn("post-merge:unit", planned["scripts"])
+        self.assertEqual(planned["engine"], planned["shared"])
+        self.assertEqual(planned["engine"], planned["documents"])
+
+    def test_checks_that_run_together_each_keep_their_timings_in_the_order_of_the_report(self):
+        steps = [f"s{index}:check" for index in range(8)]
+        together = threading.Barrier(4, timeout=10)
+        files = []
+
+        def gate(name, arguments, env=None, rerun=""):
+            """What `check_all.sh --only` does to the file it is given: read it, then rewrite it."""
+            path = Path(env["SOYEHT_GATE_TIMINGS"])
+            files.append(path)
+            if name != QUALITY_STEP:
+                together.wait()
+            gate_timings.finalize([{"id": name, "area": "always", "seconds": 1.0, "status": 0}], f"only:{name}", 0,
+                                  "always", path, 0.0)
+            return Result(name, True, 1.0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            timings = Path(directory) / "timings.json"
+            with (mock.patch.object(agent_precheck, "TIMINGS", timings),
+                  mock.patch.object(agent_precheck, "timed", side_effect=gate),
+                  mock.patch.object(agent_precheck, "message_checks", return_value=[]),
+                  contextlib.redirect_stdout(io.StringIO())):
+                list(checks(steps, [], True, BASE, [], [], [], 4))
+            history = json.loads(timings.read_text())["history"]
+        self.assertEqual([run["tier"] for run in history], [f"only:{step}" for step in [*steps, QUALITY_STEP]])
+        self.assertEqual(len(set(files)), 9)
+
+
+class TimingsTests(unittest.TestCase):
+    """The timings are bookkeeping: whatever is wrong with a file, the run keeps its outcome."""
+
+    ENTRY = {"latest": {"steps": [{"id": "a:check", "area": "always", "seconds": 1.0, "status": 0}],
+                        "tier": "only:a:check", "exit_code": 0, "areas": ["always"]}, "history": []}
+
+    def keep(self, contents: list[str | None], target) -> str:
+        """Run `keep_timings` on one file per content (None: no file) with `TIMINGS` at `target(dir)`."""
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            parts = []
+            for index, content in enumerate(contents):
+                part = Path(directory) / f"{index}.json"
+                if content is not None:
+                    part.write_text(content)
+                parts.append((f"s{index}:check", part))
+            self.target = target(Path(directory))
+            with (mock.patch.object(agent_precheck, "TIMINGS", self.target),
+                  contextlib.redirect_stdout(output)):
+                keep_timings(parts)
+            if self.target.is_file():
+                self.kept = len(json.loads(self.target.read_text())["history"])
+        return output.getvalue()
+
+    def test_a_missing_file_is_a_step_that_never_started_and_says_nothing(self):
+        self.assertEqual(self.keep([None, json.dumps(self.ENTRY)], lambda directory: directory / "t.json"), "")
+        self.assertEqual(self.kept, 1)
+
+    def test_a_broken_file_or_one_without_a_key_is_a_warning_and_the_others_are_kept(self):
+        for broken in ("{", "[]", '{"latest": {"tier": "x"}, "history": []}'):
+            with self.subTest(broken=broken):
+                output = self.keep([broken, json.dumps(self.ENTRY)], lambda directory: directory / "t.json")
+                self.assertIn("precheck: warning: the timings of 1 checks were not kept, first s0:check", output)
+                self.assertEqual(self.kept, 1)
+
+    def test_a_file_that_cannot_be_written_is_one_warning(self):
+        def a_directory(directory):
+            (directory / "t.json").mkdir()
+            return directory / "t.json"
+
+        output = self.keep([json.dumps(self.ENTRY)] * 3, a_directory)
+        self.assertEqual(output.count("precheck: warning:"), 1)
+        self.assertIn("the timings of 3 checks were not kept", output)
+
+    def test_timings_that_cannot_be_written_leave_the_outcome_of_the_run(self):
+        def gate(name, arguments, env=None, rerun=""):
+            Path(env["SOYEHT_GATE_TIMINGS"]).write_text(json.dumps(self.ENTRY))
+            return Result(name, name != "bad:check", 1.0)
+
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            with (mock.patch.object(agent_precheck, "TIMINGS", Path(directory)),
+                  mock.patch.object(agent_precheck, "timed", side_effect=gate),
+                  mock.patch.object(agent_precheck, "message_checks", return_value=[]),
+                  contextlib.redirect_stdout(output)):
+                results = list(checks(["good:check", "bad:check"], [], False, BASE, [], [], [], 4))
+        self.assertEqual([result.ok for result in results], [True, False])
+        self.assertIn("precheck: warning: the timings of 2 checks were not kept", output.getvalue())
 
 
 class GitTests(unittest.TestCase):

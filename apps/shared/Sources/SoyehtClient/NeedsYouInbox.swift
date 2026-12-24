@@ -1,7 +1,7 @@
 import Foundation
 import SoyehtProtocol
 
-/// The state of an agent pane in the needs-you inbox (contract 24).
+/// The state of a pane in the needs-you inbox (contract 24).
 public enum NeedsYouState: String, Sendable, CaseIterable {
   case needsYou = "needs_you"
   case error
@@ -29,7 +29,7 @@ public enum NeedsYouState: String, Sendable, CaseIterable {
   }
 }
 
-/// What the person has not seen of the last turn of an agent pane.
+/// What the person has not seen of the last turn of a pane.
 public enum UnseenTurnOutcome: String, Equatable, Sendable {
   case reply
   case failure
@@ -49,7 +49,7 @@ public enum NeedsYouFilter: String, CaseIterable, Sendable {
   }
 }
 
-/// One agent pane of the inbox.
+/// One pane of the inbox: an agent's, or a terminal's whose harness tells its state.
 public struct NeedsYouRow: Equatable, Identifiable, Sendable {
   public let paneId: String
   public let workspaceId: String
@@ -90,6 +90,20 @@ public enum NeedsYouPolicy {
   /// The letter of the picker's shortcut, held with Shift and the command key.
   public static let shortcutKey: Character = "i"
 
+  /// Whether the inbox lists the pane: an agent pane always, a terminal pane while it runs a known
+  /// harness that tells its state (section 1.1), and nothing else.
+  static func lists(_ pane: Pane) -> Bool {
+    switch pane.mode {
+    case .agent: return true
+    case .terminal:
+      switch pane.state {
+      case .waiting_for_you, .working, .idle: return pane.terminalHarness != nil
+      default: return false
+      }
+    case .editor, .web, .writing: return false
+    }
+  }
+
   /// The first rule that holds decides (contract 24, section 1).
   public static func state(
     of paneState: PaneState, hasRequest: Bool, unseen: UnseenTurnOutcome?
@@ -114,6 +128,16 @@ public enum NeedsYouPolicy {
     case .error: .failure
     default: .reply
     }
+  }
+
+  /// What is unseen of a terminal pane once it is `pane`, when `held` was (section 1.1). A terminal
+  /// has no event that ends a turn: its work ended when the state went from `working` to `idle`.
+  /// `before` is the state it had, `nil` when a snapshot tells the pane, which is no news.
+  static func unseen(
+    of pane: Pane, before: PaneState?, held: UnseenTurnOutcome?, shown: Bool
+  ) -> UnseenTurnOutcome? {
+    guard !shown, lists(pane), !pane.state.isTurnRunning else { return nil }
+    return before == .working ? .reply : held
   }
 
   /// The one line of a row (section 3).
