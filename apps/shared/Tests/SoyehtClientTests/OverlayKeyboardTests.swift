@@ -250,6 +250,11 @@
     }
   }
 
+  /// A button of the rail, as the system's keyboard navigation gives it the keyboard.
+  private final class RailButton: NSView {
+    override var acceptsFirstResponder: Bool { true }
+  }
+
   private let escape: UInt16 = 53
   private let tab: UInt16 = 48
   private let enter: UInt16 = 36
@@ -378,6 +383,34 @@
       #expect(await desk.until { desk.editor(paneId).map(desk.has) == true })
       try desk.press("X")
       #expect(desk.editor(paneId)?.string.contains("X") == true)
+    }
+
+    @Test func aButtonOfTheRailDoesNotKeepTheKeyboardOfAChosenPlace() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let rail = RailButton()
+      desk.window.contentView?.addSubview(rail)
+      desk.window.makeFirstResponder(try #require(desk.editor("a")))
+      await desk.openPalette(over: "a")
+      desk.menu.close(.editorPalette, choosing: "a")
+      desk.window.makeFirstResponder(rail)
+      #expect(await desk.leaves(.editorPalette))
+      #expect(desk.editor("a").map(desk.has) == true, "it got it as the palette's field went")
+
+      desk.window.makeFirstResponder(rail)
+      await desk.openPalette(over: "a")
+      try desk.press("\u{1B}", code: escape)
+      #expect(await desk.leaves(.editorPalette))
+      #expect(desk.window.firstResponder === rail, "Escape changes nothing")
+      await desk.openPalette(over: "a")
+      desk.menu.close(.editorPalette, choosing: "a")
+      #expect(desk.editor("a").map(desk.has) == true, "it had it before the palette")
+
+      await desk.openPalette(over: "a")
+      desk.menu.close(.editorPalette, choosing: "new")
+      desk.window.makeFirstResponder(rail)
+      desk.model.editors.append("new")
+      #expect(await desk.until { desk.editor("new").map(desk.has) == true }, "drawn later")
     }
 
     /// A large file holds the main thread as it is drawn, and the palette's field waits with it.

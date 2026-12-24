@@ -34,10 +34,11 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
 - **Back.** A form is closed in the rule first and its draft dropped after. Closing gives the keyboard and the
   selection back to what had them, unless another pane was chosen. A field of the overlay that was still
   asking for the keyboard can take it once more as it goes, so it is given back again when the overlay's view
-  has left. When the keyboard cannot go back (another pane was chosen, or nothing had it) and the chosen
-  pane is an editor, its text has it: a file opened from the palette can be typed in at once. The text says
-  when it is drawn (`paneTextShown`), a moment after the palette closed for a file that was not open, and
-  takes the keyboard only while nothing else has it.
+  has left. When it cannot go back to a text (another pane was chosen, or nothing or a button had it) and
+  the chosen pane is an editor, its text has it, so a file opened from the palette can be typed in at once.
+  With the system's keyboard navigation on, a button of the window can get it when the palette's field
+  goes; that counts as nobody typing. The text says when it is drawn (`paneTextShown`), a moment after the
+  palette closed for a file that was not open, and takes the keyboard only while nobody types.
 - **Escape** closes the top overlay, except while an input method is composing, and except the slide
   show, which reads its own plain keys and ends itself on Escape. Command-W does the
   same: it would otherwise close the tab or the window behind.

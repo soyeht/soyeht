@@ -162,6 +162,11 @@
     private struct Holder {
       weak var responder: NSResponder?
       let selection: NSRange?
+
+      /// Not a button, a list or the window: those have it when nobody types.
+      @MainActor var takesText: Bool {
+        responder is NSTextField || responder is any NSTextInputClient
+      }
     }
 
     /// The rule of each window that has overlays, for a view or a monitor that only knows its window.
@@ -224,50 +229,57 @@
       if rule.overlay == nil, !rule.newPaneForm { stopWatching() }
       // The form went from under an overlay, which has the keyboard.
       if !overlay.coversWindow, rule.overlay != nil { return }
-      // What is not the overlay's or this view's is where the person took the keyboard to. The window
-      // itself has it when a field of the overlay left the window before the overlay closed.
+      // A text that is not the overlay's is where the person took the keyboard to.
       guard let window,
-        rule.keyboardOverlay != nil || window.firstResponder === window
-          || isHeld(window, by: overlay)
+        rule.keyboardOverlay != nil || Self.isFree(window) || isHeld(window, by: overlay)
       else { return }
       (givenBack, chosen) = (nil, nil)
-      if returning, let last, give(last, in: window) {
-        givenBack = (overlay, last)
-      } else {
+      let back = returning ? last : nil
+      if back?.takesText != true || !give(back, in: window, from: overlay) {
         window.makeFirstResponder(nil)
         chosen = paneId.map { (from: overlay, pane: $0) }
         paneTextShown()
+        if givenBack == nil, give(back, in: window, from: overlay) { chosen = nil }
       }
       keyboardMoved(byClick: false)
     }
 
-    /// Only while nothing has the keyboard: the person may have clicked somewhere since.
+    /// Whether nobody types in `window`. It has the keyboard itself, or a button got it: with the
+    /// system's keyboard navigation on, one does when the field that had it goes.
+    private static func isFree(_ window: NSWindow) -> Bool {
+      !(window.firstResponder is any NSTextInputClient)
+    }
+
+    /// Only while nobody types: the person may have clicked in a text since.
     func paneTextShown() {
-      guard let chosen, let window, rule.keyboardOverlay == nil, window.firstResponder === window,
+      guard let chosen, let window, rule.keyboardOverlay == nil, Self.isFree(window),
         let text = Self.views(in: window).first(where: {
           ($0 as? EditorKeyCommandTextView)?.paneId == chosen.pane
         })
       else { return }
-      let holder = Holder(responder: text, selection: nil)
-      guard give(holder, in: window) else { return }
-      givenBack = (chosen.from, holder)
-      self.chosen = nil
+      if give(Holder(responder: text, selection: nil), in: window, from: chosen.from) {
+        self.chosen = nil
+      }
     }
 
     func paneMenuClosed() { keyboardMoved(byClick: false) }
 
     /// The content of a closed overlay is out of the window. A field of it that was asking for the
-    /// keyboard as it closed got it after the pane did, and left it with nobody.
+    /// keyboard as it closed got it after the pane did, and left it with nobody or a button.
     func overlayLeft(_ overlay: WindowOverlay) {
       guard let holder = givenBack?.to, givenBack?.from == overlay else { return }
       givenBack = nil
       // After the removal SwiftUI and AppKit are in the middle of.
       DispatchQueue.main.async { [self] in
-        guard let window, rule.keyboardOverlay == nil, window.firstResponder === window else {
-          return
-        }
+        guard let window, rule.keyboardOverlay == nil, Self.isFree(window) else { return }
         _ = give(holder, in: window)
       }
+    }
+
+    private func give(_ holder: Holder?, in window: NSWindow, from overlay: WindowOverlay) -> Bool {
+      guard let holder, give(holder, in: window) else { return false }
+      givenBack = (overlay, holder)
+      return true
     }
 
     private func give(_ holder: Holder, in window: NSWindow) -> Bool {
