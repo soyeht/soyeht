@@ -116,31 +116,6 @@ fn read_agent_state(
     Ok(None)
 }
 
-fn prompt_origin(params: &Value) -> Result<PromptOrigin> {
-    params
-        .get("origin")
-        .map(|value| {
-            serde_json::from_value(value.clone())
-                .map_err(|_| errors::invalid("Prompt origin is invalid"))
-        })
-        .transpose()
-        .map(|origin| origin.unwrap_or(PromptOrigin::Human))
-}
-
-/// A prompt joined the queue: clients learn of it, and a pane that waits for
-/// sign-in reacts to a prompt of the person.
-fn prompt_queued(
-    pane: &str,
-    state: &mut super::state::State,
-    saved: &crate::model::StoredPane,
-    changes: &mut Changes,
-    now_ms: i64,
-    prompt: &soyeht_protocol::PromptItem,
-) -> Result<()> {
-    changes.events.push(queued(pane, state, now_ms, None)?);
-    super::sign_in::prompt_arrived(state, saved, changes, &prompt.origin)
-}
-
 /// Gives a paused queue back and tells the clients; a queue that is not paused changes nothing.
 pub(super) fn resume_queue(pane: &str, state: &mut super::state::State, changes: &mut Changes) {
     if state.queue_paused {
@@ -599,18 +574,18 @@ impl Core {
         Ok(result)
     }
 
-    pub fn agent_method(
+    /// The methods of `handles` but `pane.prompt`, which is `prompt_request`'s.
+    pub(crate) fn agent_method(
         &mut self,
         connection: &str,
         method: &str,
         params: &Value,
-        prompt_attachments: Vec<super::attachments::PreparedAttachment>,
     ) -> Result<Value> {
+        let now_ms = self.now_ms();
         let pane = errors::param_str(params, "paneId")?;
         let mut state = self.agent_state(pane)?;
         let mut saved = self.pane(pane)?.stored.clone();
         let mut changes = Changes::default();
-        let now_ms = self.now_ms();
         let timestamp = self.timestamp();
         crate::moves::refuse_busy_for(method, &saved.pane)?;
         if let Some(result) = read_agent_state(&self.store, method, params, pane, &state, now_ms)? {
@@ -621,34 +596,6 @@ impl Core {
         }
         let result = match method {
             method::PANE_SESSION_RESET => return reset::session_reset(self, connection, params),
-            method::PANE_PROMPT => {
-                changes.clear_attention = true;
-                let origin = prompt_origin(params)?;
-                if origin == PromptOrigin::Human {
-                    // Sending the composer's text ends its draft in the same
-                    // commit, so held agent messages follow it, never precede it.
-                    state.draft_until_ms = 0;
-                }
-                let attachments = (!prompt_attachments.is_empty()).then(|| {
-                    prompt_attachments
-                        .iter()
-                        .map(|prepared| prepared.attachment.clone())
-                        .collect()
-                });
-                let prompt = state.enqueue_with_attachments(
-                    errors::param_str(params, "text")?.into(),
-                    origin,
-                    timestamp.clone(),
-                    attachments,
-                )?;
-                // Staged bytes are written only once the queue accepted the
-                // prompt, and before the commit that names their paths.
-                for prepared in &prompt_attachments {
-                    prepared.publish()?;
-                }
-                prompt_queued(pane, &mut state, &saved, &mut changes, now_ms, &prompt)?;
-                json!({"promptId":prompt.prompt_id,"queued":true})
-            }
             method::PANE_QUEUE_REMOVE => {
                 let prompt = errors::param_str(params, "promptId")?;
                 let removed = state.remove(prompt)?;
