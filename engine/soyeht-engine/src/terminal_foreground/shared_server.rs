@@ -52,7 +52,7 @@ pub(crate) fn shared_server(program: &Program) -> Option<SharedBy> {
             .iter()
             .find_map(|name| known.commands.iter().find(|command| *command == name))?;
         is_reachable_server(server, arguments).then(|| SharedBy {
-            harness: known.name,
+            harness: known.name(),
             private_command: format!("{command} {}", server.without),
         })
     })

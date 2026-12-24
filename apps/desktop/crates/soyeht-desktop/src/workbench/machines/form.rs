@@ -2,13 +2,16 @@
 //! person types, which must be a target of the grammar before it reaches `ssh`, and the machine is
 //! kept and dialled. Forgetting one drops its replica and its listener with it.
 
-use super::{Roster, attach, switch};
+use super::{Roster, attach, end_moves_of, hand_to_moves, switch};
 use crate::{
     composer_field::{ComposerEvent, ComposerField, new_form_field},
     workbench::Workbench,
 };
 use gpui::{Context, Entity};
-use soyeht_client::machines::{MachineId, Target, scrub};
+use soyeht_client::{
+    machines::{MachineId, Target, scrub},
+    r#move::Held,
+};
 
 /// What the sheet says when the text is not a target.
 pub(crate) const NOT_A_TARGET: &str = "That is not an address SSH can use. Write it as user@host, with :port when the port is not 22.";
@@ -92,11 +95,27 @@ pub(crate) fn submit(window: &mut Workbench, cx: &mut Context<Workbench>) {
     }
 }
 
+/// Whether a move that starts on the machine `id` has begun and is not over. Its engine holds the
+/// session and is the one that cancels, and nobody could ask it once the machine is forgotten.
+pub(crate) fn is_moving_from(window: &Workbench, id: &MachineId) -> bool {
+    let held = if id == window.machines.in_view() {
+        window.moving.as_ref()
+    } else {
+        let parked = window.machines.parked.get(id);
+        parked.and_then(|parked| parked.moving.as_ref())
+    };
+    held.is_some_and(Held::has_begun)
+}
+
 /// "Remove this machine", which asks for a second press: forgets a machine reached by `ssh`, and what
 /// the window kept for it goes. The machine in view, when it is the one forgotten, first gives the
-/// view back to this computer.
+/// view back to this computer. A move to it is ended first, as when its engine changes; while one
+/// that has begun starts on it, it is not forgotten, and the press shows why under the button.
 pub(crate) fn remove(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
     if window.machines.set.target(id).is_none() {
+        return;
+    }
+    if is_moving_from(window, id) && window.menus.is_armed(id.as_str()) {
         return;
     }
     if !window.menus.confirm(id.as_str()) {
@@ -108,6 +127,9 @@ pub(crate) fn remove(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
     if id == window.machines.in_view() {
         switch(window, &MachineId::local(), cx);
     }
+    let ended = window.machines.set.computers(id).source;
+    let engine = ended.map(|computer| computer.peer.engine_id);
+    end_moves_of(window, id, engine.as_deref());
     // `Set::remove` waits for the engine to revoke this computer's device, which only a paired
     // machine has. One reached by `ssh` (checked above) has none: its engine is told to stop and
     // the file is written, so this runs on the interface's own thread.
@@ -115,6 +137,7 @@ pub(crate) fn remove(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
     window.machines.presences.remove(id);
     window.machines.parked.remove(id);
     window.machines.listeners.remove(id);
+    hand_to_moves(window);
     cx.notify();
 }
 

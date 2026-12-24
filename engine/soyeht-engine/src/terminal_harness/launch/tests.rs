@@ -66,6 +66,15 @@ fn a_harness_whose_server_can_know_its_pane_is_given_the_soyeht_server_and_no_ot
 }
 
 #[test]
+fn a_codex_that_cannot_be_told_its_session_still_gets_the_server_and_no_hook() {
+    let directory = folder();
+    let tools = tools(directory.join("no-managed-servers"));
+    let start = codex(&directory, Path::new("/bin/codex"), false, &tools).unwrap();
+    assert_eq!(start.args.len(), CODEX_SERVER_WORDS);
+    assert!(start.args.join(" ").contains(SERVER_NAME));
+}
+
+#[test]
 fn a_claude_that_cannot_have_the_server_starts_without_it_and_is_not_told_of_it() {
     let directory = folder();
     let managed = directory.join("managed-mcp.json");
@@ -80,7 +89,7 @@ fn a_claude_that_cannot_have_the_server_starts_without_it_and_is_not_told_of_it(
         let settings: Value = serde_json::from_str(&start.args[1]).unwrap();
         assert!(settings.get("autoMode").is_none() && settings["hooks"].is_object());
     }
-    let codex = codex(&directory, Path::new("/bin/codex"), &missing).unwrap();
+    let codex = codex(&directory, Path::new("/bin/codex"), true, &missing).unwrap();
     assert!(!codex.args.join(" ").contains(SERVER_NAME));
     assert!(claude_managed_servers().ends_with("managed-mcp.json"));
 }
@@ -378,6 +387,64 @@ fn a_harness_with_no_way_to_be_told_is_not_started() {
     .err()
     .unwrap();
     assert!(matches!(error, crate::errors::Error::HarnessUnavailable(_)));
+    // Its program is not even looked for.
+    assert!(!starts_bound("registry.other", || unreachable!()));
+    assert!(starts_bound(OPENCODE, || Some("/unused".into())));
+    assert!(!starts_bound(OPENCODE, || None));
+}
+
+#[test]
+fn a_pane_starts_bound_only_where_its_harness_can_be_told() {
+    let bound = |line_hooks, gemini| {
+        WAYS.iter()
+            .filter(|(_, way)| told(*way, line_hooks, || gemini))
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(bound(true, GeminiWay::Hook), WAYS.map(|(id, _)| id));
+    assert_eq!(
+        bound(true, GeminiWay::Untold),
+        [CLAUDE_HARNESS_ID, CODEX, CURSOR, OPENCODE, ANTIGRAVITY]
+    );
+    // Windows: the hooks of one command line are not given, and an id needs none.
+    assert_eq!(
+        bound(false, GeminiWay::Id),
+        [CLAUDE_HARNESS_ID, GEMINI, OPENCODE, ANTIGRAVITY]
+    );
+}
+
+#[test]
+fn the_release_of_gemini_says_how_it_is_told_its_session() {
+    let old = Some(Version::new(0, 46, 0));
+    let root_owned = Some(GEMINI_ROOT_OWNED_DEFAULTS);
+    assert_eq!(gemini_way(root_owned, false, || true), GeminiWay::Id);
+    assert_eq!(gemini_way(old, true, || false), GeminiWay::Hook);
+    // The machine has defaults of its own, which are not replaced.
+    assert_eq!(gemini_way(old, true, || true), GeminiWay::Untold);
+    assert_eq!(gemini_way(old, false, || false), GeminiWay::Untold);
+    assert_eq!(gemini_way(None, true, || false), GeminiWay::Untold);
+}
+
+#[test]
+fn a_gemini_pane_starts_bound_by_the_release_of_the_program_it_is_given() {
+    let directory = folder();
+    let bound = |release| {
+        let program = gemini_program(&directory, release);
+        starts_bound(GEMINI, || Some(program))
+    };
+    assert!(bound("0.60.0"));
+    assert!(!bound("soon"));
+    #[cfg(unix)]
+    assert_eq!(bound("0.46.0"), !gemini_defaults_taken());
+}
+
+/// The pane's header and `agent.list` name a harness only when the scan of the foreground
+/// knows it: one that can be started and is not known there would run unnamed.
+#[test]
+fn every_harness_a_pane_can_start_is_known_by_the_foreground_scan() {
+    for (harness, _) in WAYS {
+        assert!(crate::terminal_foreground::knows(harness), "{harness}");
+    }
 }
 
 #[test]
