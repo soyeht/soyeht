@@ -14,6 +14,7 @@ use crate::{
     reconnect::Backoff,
     session::EventSink,
 };
+use soyeht_protocol::{ErrorKind, client_policy::DEVICE_CONNECTION_LIMIT};
 use std::{
     path::Path,
     sync::atomic::Ordering,
@@ -79,7 +80,7 @@ pub(super) fn supervise(
             return;
         }
         if events
-            .send_blocking(Event::Disconnected(ended.to_string()))
+            .send_blocking(Event::Disconnected(words(&ended)))
             .is_err()
         {
             return;
@@ -154,6 +155,17 @@ pub(super) fn note_connection(
         backoff.reset();
         *may_start = true;
         watch.engine_answered();
+    }
+}
+
+/// What the person is told of a connection that ended: the shared text for a device that holds as
+/// many connections as it may, whatever the engine's own words are, else the failure's words.
+fn words(ended: &Error) -> String {
+    match ended {
+        Error::Remote(refusal) if refusal.data.kind == ErrorKind::ConnectionLimitReached => {
+            DEVICE_CONNECTION_LIMIT.to_owned()
+        }
+        _ => ended.to_string(),
     }
 }
 
