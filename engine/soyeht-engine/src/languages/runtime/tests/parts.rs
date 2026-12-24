@@ -58,6 +58,15 @@ fn link_taking(core: &mut Core, takes: &[usize]) -> Arc<std::sync::Mutex<Receive
     received
 }
 
+/// A ready server, with no link, of a project the person trusts.
+fn core_with_a_trusted_server() -> (Core, String) {
+    let (mut core, directory, key) = core_with_a_ready_server_and_no_link();
+    trust(&mut core, &directory);
+    let server = language_mut(&mut core.languages, &key).unwrap();
+    server.trust_recorded = true;
+    (core, key)
+}
+
 fn run_the_tick(core: &mut Core) {
     for _ in 0..5 {
         core.advance_language_servers();
@@ -178,10 +187,7 @@ fn an_engine_that_starts_again_in_the_middle_of_a_write_finishes_it_once() {
 
 #[test]
 fn a_write_too_large_to_store_starts_the_server_again_if_the_engine_ends_before_it_is_over() {
-    let (mut core, directory, key) = core_with_a_ready_server_and_no_link();
-    trust(&mut core, &directory);
-    let server = language_mut(&mut core.languages, &key).unwrap();
-    server.trust_recorded = true;
+    let (mut core, key) = core_with_a_trusted_server();
     link_taking(&mut core, &[0]);
     let mut file = open_rust_file(&mut core, "open");
     edit(&mut core, &key, &mut file, &"x".repeat(900_000));
@@ -203,10 +209,7 @@ fn a_write_too_large_to_store_starts_the_server_again_if_the_engine_ends_before_
 
 #[test]
 fn a_file_past_the_limit_is_refused_and_its_server_goes_on() {
-    let (mut core, directory, key) = core_with_a_ready_server_and_no_link();
-    trust(&mut core, &directory);
-    let server = language_mut(&mut core.languages, &key).unwrap();
-    server.trust_recorded = true;
+    let (mut core, key) = core_with_a_trusted_server();
     link_taking(&mut core, &[]);
     let mut file = open_rust_file(&mut core, "open");
     file.disk_text = "x".repeat(soyeht_lsp::DOCUMENT_BYTES + 1).into();
