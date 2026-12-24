@@ -226,13 +226,16 @@ fn a_pane_without_a_session_has_no_control_row() {
 
 #[test]
 fn the_status_word_names_the_state() {
-    assert_eq!(status_word(&PaneState::Idle, false, true), "idle");
+    assert_eq!(status_word(&PaneState::Idle, false, true, false), "idle");
     assert_eq!(
-        status_word(&PaneState::WaitingForYou, false, true),
+        status_word(&PaneState::WaitingForYou, false, true, false),
         "waiting for you"
     );
-    assert_eq!(status_word(&PaneState::Starting, false, true), "ready");
-    assert_eq!(status_word(&PaneState::Idle, true, true), "Sign in");
+    assert_eq!(
+        status_word(&PaneState::Starting, false, true, false),
+        "ready"
+    );
+    assert_eq!(status_word(&PaneState::Idle, true, true, false), "Sign in");
 }
 
 fn state(name: &str) -> PaneState {
@@ -247,6 +250,7 @@ fn the_status_word_is_the_one_in_the_vector() {
                 &state(case["state"].as_str().unwrap()),
                 case["needsAuthentication"].as_bool().unwrap(),
                 case["hasSession"].as_bool().unwrap(),
+                case["switching"].as_bool() == Some(true),
             ),
             case["title"].as_str().unwrap(),
             "{}",
@@ -260,7 +264,7 @@ fn every_state_word_is_its_wire_spelling_spaced() {
     for case in cases("pane-state-presentation", "states") {
         let wire = case["state"].as_str().unwrap();
         assert_eq!(
-            status_word(&state(wire), false, false),
+            status_word(&state(wire), false, false, false),
             case["word"].as_str().unwrap()
         );
     }

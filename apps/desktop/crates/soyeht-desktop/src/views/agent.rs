@@ -343,11 +343,16 @@ pub(super) fn pill(key: SharedString, fill: u32, ink: u32) -> gpui::Stateful<Div
 
 /// A caption with the small icon the Mac's `Label` puts before it.
 pub(super) fn labelled(glyph: Icon, color: u32, text: impl Into<SharedString>) -> Div {
+    marked(icon(glyph, desktop::INLINE_GLYPH, color), color, text)
+}
+
+/// A line of text behind a mark, which may move.
+pub(super) fn marked(mark: impl IntoElement, color: u32, text: impl Into<SharedString>) -> Div {
     row()
         .gap(px(space::X6))
         .text_size(px(pane_interior::CAPTION_POINT_SIZE))
         .text_color(rgb(color))
-        .child(icon(glyph, desktop::INLINE_GLYPH, color))
+        .child(mark)
         .child(div().flex_1().min_w_0().child(text.into()))
 }
 
