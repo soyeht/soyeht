@@ -57,8 +57,9 @@ fn type_over_an_outside_write(
     wait_for_editor_file(client, file_id, |file| file["conflicted"] == true);
 }
 
-/// A text of the writing pane in a conflict: the draft is "mine base", the disk "lost-token-42".
-fn conflicted_note(rig: &Rig) -> (Client, String, PathBuf) {
+/// A text of the writing pane that an engine restart leaves in a conflict: the draft is "mine base",
+/// the disk "lost-token-42".
+fn conflicted_note(rig: &mut Rig) -> (String, PathBuf) {
     let repository = rig.path.join("writing-conflict");
     fs::create_dir_all(repository.join("Writing/Texts")).unwrap();
     let path = repository.join("Writing/Texts/note.md");
@@ -76,7 +77,10 @@ fn conflicted_note(rig: &Rig) -> (Client, String, PathBuf) {
         .to_owned();
     let file = (file_id.as_str(), path.as_path());
     type_over_an_outside_write(&mut client, file, ("1", "mine "), "lost-token-42\n");
-    (client, file_id, path)
+    drop(client);
+    rig.kill_engine();
+    rig.start();
+    (file_id, path)
 }
 
 fn version(author: &str, text: &str) -> (String, String) {
@@ -96,10 +100,7 @@ fn choice(file: &Value, keep: &str) -> Value {
 #[test]
 fn two_clients_choose_after_an_engine_restart_and_no_text_is_lost() {
     let mut rig = Rig::new();
-    let (client, file_id, path) = conflicted_note(&rig);
-    drop(client);
-    rig.kill_engine();
-    rig.start();
+    let (file_id, path) = conflicted_note(&mut rig);
     let (mut client, mut other) = (rig.client(), rig.subscribed_client());
     let conflicted = |file: &Value| file["conflicted"] == true;
     let shown = wait_for_editor_file(&mut client, &file_id, conflicted);
@@ -160,11 +161,7 @@ fn two_clients_choose_after_an_engine_restart_and_no_text_is_lost() {
 #[test]
 fn a_conflict_survives_an_engine_restart_and_ending_it_keeps_the_outside_text_in_history() {
     let mut rig = Rig::new();
-    let (client, file_id, path) = conflicted_note(&rig);
-
-    drop(client);
-    rig.kill_engine();
-    rig.start();
+    let (file_id, path) = conflicted_note(&mut rig);
     let mut client = rig.client();
     wait_for_editor_file(&mut client, &file_id, |file| file["conflicted"] == true);
     let draft = first_line(&mut client, &file_id, json!({"source":"draft"}));

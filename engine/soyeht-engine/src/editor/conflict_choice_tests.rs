@@ -2,12 +2,12 @@
 
 use super::{
     conflict_history_tests::{DRAFT, OUTSIDE, mine, outside},
-    save_failure_tests::{Rig, TICK_MS, scripted_rig},
+    save_failure_tests::{Rig, TICK_MS},
 };
 use crate::errors::{Error, Result};
 use serde_json::{Value, json};
 use soyeht_protocol::Role;
-use std::{fs, io};
+use std::fs;
 
 impl Rig {
     /// The two texts of the conflict as a client shows them now.
@@ -261,15 +261,7 @@ async fn a_choice_about_a_file_that_is_gone_keeps_the_text_chosen() {
 #[tokio::test]
 async fn a_choice_about_a_file_that_cannot_be_written_tells_only_a_failure_that_is_left() {
     for (keep, failure) in [("draft", json!("denied")), ("disk", Value::Null)] {
-        let (mut rig, disk) = scripted_rig().await;
-        disk.fail_with(Some(io::ErrorKind::PermissionDenied));
-        rig.type_text("// ");
-        rig.tick_for(2_000);
-        assert_eq!(rig.save_failure(), "denied");
-        fs::write(rig.path(), OUTSIDE).unwrap();
-        rig.tick_for(61_000);
-        assert!(rig.conflicted());
-
+        let (mut rig, _disk) = Rig::in_conflict_after_a_refused_save().await;
         let shown = rig.shown();
         rig.keep(keep, &shown).unwrap();
         rig.tick_for(2_000);

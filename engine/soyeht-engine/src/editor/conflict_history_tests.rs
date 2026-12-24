@@ -1,9 +1,9 @@
 //! A conflict between a draft and the disk loses no text: whatever ends it puts the text it
 //! replaces in the file's local history first (ADR 0047).
 
-use super::save_failure_tests::{Rig, scripted_rig};
+use super::save_failure_tests::{Rig, Scripted, scripted_rig};
 use serde_json::{Value, json};
-use std::{fs, io};
+use std::{fs, io, sync::Arc};
 
 const ORIGINAL: &str = "fn main() {}\n";
 pub(super) const OUTSIDE: &str = "fn main() {}\nlost-token-42\n";
@@ -20,6 +20,19 @@ impl Rig {
         assert_eq!(rig.on_disk(), OUTSIDE);
         assert_eq!(rig.history(), Vec::<(String, String)>::new());
         rig
+    }
+
+    /// The same after a save that was refused, over files that still refuse one.
+    pub(super) async fn in_conflict_after_a_refused_save() -> (Self, Arc<Scripted>) {
+        let (mut rig, disk) = scripted_rig().await;
+        disk.fail_with(Some(io::ErrorKind::PermissionDenied));
+        rig.type_text("// ");
+        rig.tick_for(2_000);
+        assert_eq!(rig.save_failure(), "denied");
+        fs::write(rig.path(), OUTSIDE).unwrap();
+        rig.tick_for(61_000);
+        assert!(rig.conflicted());
+        (rig, disk)
     }
 
     pub(super) fn on_disk(&self) -> String {
@@ -79,14 +92,7 @@ pub(super) fn mine(text: &str) -> (String, String) {
 
 #[tokio::test]
 async fn a_key_after_a_blocked_save_and_an_outside_write_keeps_the_outside_text_in_history() {
-    let (mut rig, disk) = scripted_rig().await;
-    disk.fail_with(Some(io::ErrorKind::PermissionDenied));
-    rig.type_text("// ");
-    rig.tick_for(2_000);
-    assert_eq!(rig.save_failure(), "denied");
-    fs::write(rig.path(), OUTSIDE).unwrap();
-    rig.tick_for(2_000);
-    assert!(rig.conflicted());
+    let (mut rig, disk) = Rig::in_conflict_after_a_refused_save().await;
     disk.fail_with(None);
     rig.tick_for(61_000);
     assert_eq!(rig.on_disk(), OUTSIDE, "a conflict is not saved over");
