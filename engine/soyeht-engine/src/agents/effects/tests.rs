@@ -546,6 +546,37 @@ async fn an_agent_whose_folder_is_stored_as_a_link_reads_and_writes_in_it() {
     }
 }
 
+/// The worktree of a task may lie in a `.git` folder, and the agent may name its files by that place.
+/// A `.git` inside the worktree is refused as ever.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_that_lies_in_a_git_folder_is_written_by_both_its_names() {
+    let mut agent = Asking::new().await;
+    let real = agent.editor.root.join("repository/.git/worktrees/task");
+    let link = agent.editor.root.join("task");
+    fs::create_dir_all(real.join(".git")).unwrap();
+    soyeht_platform::fs::symlink(&real, &link).unwrap();
+    let pane = agent.editor.core.panes.get_mut("agent").unwrap();
+    pane.stored.pane.cwd = link.to_str().unwrap().into();
+    // The first one is asked before the engine knows where the folder is.
+    for (asked, folder) in [&real, &real, &link].into_iter().enumerate() {
+        let path = folder.join("new.txt");
+        agent.ask(file_work::WRITE, json!({"path":path,"content":"mine\n"}));
+        agent.began(asked + 1);
+        agent.let_go();
+        assert_eq!(agent.answer(asked).unwrap()["result"], json!({}));
+    }
+    for (asked, folder) in [(3, &real), (4, &link)] {
+        let path = folder.join(".git/config");
+        agent.ask(file_work::WRITE, json!({"path":path,"content":"mine\n"}));
+        agent.settle();
+        let refused = agent.answer(asked).unwrap();
+        let code = &refused["error"]["code"];
+        assert_eq!(*code, json!(write_refused("x").code), "{refused}");
+    }
+    assert!(!real.join(".git/config").exists());
+}
+
 /// The agent was given a place, and a link put there later does not take it to another one. A folder
 /// that the pane is given instead is its own, as that of a task is.
 #[cfg(unix)]
@@ -574,7 +605,7 @@ async fn an_agent_does_not_follow_its_folder_to_another_place() {
         assert_eq!(*code, json!(write_refused("x").code), "{refused}");
         let told = refused["error"]["message"].as_str().unwrap();
         assert!(told.contains(project.to_str().unwrap()), "{told}");
-        assert!(told.contains("opened again"), "{told}");
+        assert!(told.contains("in a new pane"), "{told}");
     }
     let kept = fs::read_to_string(other.join("note.txt")).unwrap();
     assert_eq!(kept, "other\n");

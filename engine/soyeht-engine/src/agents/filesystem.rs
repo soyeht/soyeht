@@ -142,6 +142,17 @@ impl Folder {
         }
     }
 
+    /// Whether `path` names a file in a repository's control folder inside this one. The folder itself
+    /// may lie in such a one, as a worktree can. A path by another spelling is judged by where it
+    /// leads, in [`locate_to_write`].
+    pub(crate) fn names_control(&self, path: &Path) -> bool {
+        [Some(&self.spelled), self.first.get()]
+            .into_iter()
+            .flatten()
+            .find_map(|folder| path.strip_prefix(folder).ok())
+            .is_some_and(|inside| is_repository_control(Path::new(""), inside))
+    }
+
     /// Where the folder is. A link put in its place later does not take the agent to another one.
     fn real(&self) -> Result<PathBuf> {
         let now = resolve(&self.spelled).map_err(errors::workspace_root)?;
@@ -149,7 +160,7 @@ impl Folder {
             return Ok(now);
         }
         Err(errors::invalid(format!(
-            "{FOLDER_MOVED}, {}. Its files are reached again when the pane is closed and opened again",
+            "{FOLDER_MOVED}, {}. Its files are reached again in a new pane",
             self.spelled.display()
         )))
     }

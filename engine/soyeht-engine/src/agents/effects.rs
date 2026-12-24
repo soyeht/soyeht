@@ -211,7 +211,7 @@ impl Core {
             .as_str()
             .ok_or_else(|| failure("Text content is required"))?;
         // By its name, before the disk is asked where it leads, which is judged too.
-        let editor = if filesystem::is_repository_control(&folder.spelled, path) {
+        let editor = if folder.names_control(path) {
             Err(filesystem::control_refusal())
         } else {
             self.editor_lookup(pane)

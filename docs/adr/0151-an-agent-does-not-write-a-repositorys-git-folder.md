@@ -15,7 +15,8 @@ project files could reach code that runs outside every permission it was given.
 
 ## Decision
 
-- **The engine refuses a write whose path has a `.git` component**, at any depth, in any case, as
+- **The engine refuses a write whose path has a `.git` component** below the pane's folder (a worktree may
+  itself lie in a `.git` folder), at any depth, in any case, as
   Windows reads the name (`.git.`, `GIT~1`, and an NTFS stream, `.git::$INDEX_ALLOCATION`,
   `.git:x`; on Windows any name with a `:` is refused). The check is one function,
   `filesystem::is_repository_control`; the effect that carries out `fs/write_text_file` is where
@@ -42,7 +43,7 @@ project files could reach code that runs outside every permission it was given.
   through a link: that of a task has the path the worktree tool gave. The place it leads to at the agent's
   first file request is kept in memory. When it leads to another one later, reads and writes are refused with
   the same code and logged with `reason=folder_moved` (`engine.agent_read_refused` for a read). The answer
-  names the folder and says that the pane has to be closed and opened again, which is the way out for a person
+  names the folder and says that its files are reached again in a new pane, which is the way out for a person
   who moved the project and left a link. A pane that is given another folder starts over.
 
 ## What this does not cover
