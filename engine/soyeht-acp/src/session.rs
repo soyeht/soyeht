@@ -20,6 +20,9 @@ pub struct NativeAuth {
     pub env: BTreeMap<String, String>,
 }
 
+/// The notification a session reports with ([`update`]).
+pub const UPDATE: &str = "session/update";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Initialization {
     /// The `agentInfo.name` of the adapter: its package name for a packaged adapter. A harness
