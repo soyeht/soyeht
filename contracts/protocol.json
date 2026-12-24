@@ -19229,6 +19229,7 @@
       "machineListUnreadable": "The list of saved machines could not be read, so none is shown. The file was not changed.",
       "machineNotSaved": "This computer could not save the machine, so it was not added.",
       "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
+      "machineRemoveMoveOpen": "A move from this machine is not over. Finish it or cancel it first, then remove the machine.",
       "deviceKindPhone": "phone",
       "deviceKindTablet": "tablet",
       "deviceKindComputer": "computer",
