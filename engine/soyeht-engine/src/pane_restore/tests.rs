@@ -124,7 +124,9 @@ fn an_agent_whose_history_ends_before_what_it_decoded_goes_on_from_there() {
 fn the_damaged_files_of_a_pane_go_when_it_closes() {
     let root = ended_engine(0);
     let panes = ["one-pane", "agent"];
-    panes.map(|pane| damage(&root, pane));
+    for pane in panes {
+        damage(&root, pane);
+    }
     let mut core = Core::open(&root).unwrap();
     core.background = crate::offload::Background::inline();
     for pane in panes {
