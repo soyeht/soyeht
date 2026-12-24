@@ -352,12 +352,11 @@ impl Core {
         let saved = self.pane(pane)?.stored.clone();
         let mut emitted = change.events();
         if queued.is_some() {
-            let prompt_ids = state.queue.iter().map(|item| item.prompt_id.clone());
-            emitted.push(crate::model::pane_queued(
+            emitted.push(crate::agents::methods::queued(
                 pane,
-                state.queue.len(),
-                prompt_ids.collect(),
-                false,
+                &state,
+                self.now_ms(),
+                None,
             )?);
         }
         if needs_attention.is_some() {
