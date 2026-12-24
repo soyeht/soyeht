@@ -17,8 +17,8 @@ public struct EditorEditRefusal: Equatable, Sendable {
   /// Nil when `error` is not an answer of the engine: a connection that ends and an answer that
   /// does not come refuse nothing.
   init?(_ error: any Error) {
-    guard case ClientFailure.remote(let kind, let words, _) = error else { return nil }
-    let kind = ErrorKind(rawValue: kind)
+    guard case ClientFailure.remote(let name, let words, _) = error else { return nil }
+    let kind = ErrorKind(rawValue: name)
     offersRetry = kind != .stale_version && kind != .not_found
     let reason = kind == .stale_version ? ClientPolicy.editorEditsStale : words
     let advice = offersRetry ? ClientPolicy.editorEditsPausedRetry : ClientPolicy.editorEditsPaused
