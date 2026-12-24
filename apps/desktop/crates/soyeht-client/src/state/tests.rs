@@ -2,7 +2,8 @@ use super::*;
 use crate::commands::Command;
 use crate::screen::TerminalScreen;
 use crate::streams::StreamOutput;
-use crate::testing::{pane, pane_json, workspace, workspace_json};
+use crate::testing::{cases, pane, pane_json, strings, workspace, workspace_json};
+use crate::web_host::Badge;
 use serde_json::json;
 use soyeht_protocol::{ClientFocus, ProjectTrust, ProjectTrustEntry};
 
@@ -443,6 +444,36 @@ fn the_panes_an_agent_has_driven_are_kept_across_a_snapshot_and_forgotten_with_t
     assert!(state.agent_has_driven("web1") && !state.agent_has_driven("web2"));
     state.remove_pane("web1");
     assert!(!state.agent_has_driven("web1"));
+}
+
+#[test]
+fn the_panes_shown_as_driven_follow_the_vector() {
+    let panes = || snapshot(&["w"], &[("web-1", "w", "web"), ("web-2", "w", "web")]);
+    let all = cases("web-control", "driving");
+    assert!(!all.is_empty());
+    for case in all {
+        let (mut state, _) = connected(panes());
+        for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
+            let id = step["pane"].as_str().unwrap_or_default();
+            let driving = |on: bool| {
+                notification(EventName::WebAgentDriving, json!({"paneId": id, "on": on}))
+            };
+            match step["step"].as_str().unwrap() {
+                "on" => drop(state.apply(driving(true))),
+                "off" => drop(state.apply(driving(false))),
+                "snapshot" => drop(state.apply(Event::Connected(panes()))),
+                "close" => state.remove_pane(id),
+                "open" => drop(state.upsert_pane(pane(id, "w", "web"))),
+                other => panic!("unknown step {other}"),
+            }
+            let shown: Vec<&str> = ["web-1", "web-2", "web-3"]
+                .into_iter()
+                .filter(|id| state.web_badge(id, false, "about:blank") != Badge::Nothing)
+                .collect();
+            let expected = strings(&step["shown"]);
+            assert_eq!(shown, expected, "{} at step {index}", case["name"]);
+        }
+    }
 }
 
 #[test]
