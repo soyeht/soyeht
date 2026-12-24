@@ -1,6 +1,6 @@
 use super::{
     Service,
-    persistence::{filesystem_author, next_revision, stored_version},
+    persistence::{filesystem_author, next_revision, outside_version, stored_version},
     service::ResolvedPath,
     tabs::EditorPaneOpening,
 };
@@ -146,14 +146,14 @@ impl Core {
             saved,
             file,
             syntax,
-            version: None,
+            versions: Vec::new(),
             preview: request.preview == Some(true),
         })
     }
 
     fn reattach_editor(&mut self, request: ReattachRequest<'_>, file: EditorFile) -> Result<Value> {
         let disk = self.editor.read_disk(request.canonical)?;
-        let (mut file, version) =
+        let (mut file, versions) =
             reconcile_reopened_file(file, disk, self.now_ms(), self.timestamp())?;
         let pane = editor_pane(request.workspace, &file.relative_path);
         file.pane_id = Some(pane.pane_id.clone());
@@ -179,7 +179,7 @@ impl Core {
             saved,
             file,
             syntax,
-            version,
+            versions,
             preview: request.preview,
         })?;
         if pending_draft {
@@ -319,13 +319,21 @@ impl Core {
     }
 }
 
+/// The stored file as it opens again over `disk`, what the disk holds now, and the versions its
+/// history gains: a text that reached the disk, and the outside text of a conflict that another
+/// change made outside the app, while the file was closed, replaces.
 pub(crate) fn reconcile_reopened_file(
     mut file: EditorFile,
     disk: SharedText,
     now_ms: i64,
     created_at: String,
-) -> Result<(EditorFile, Option<StoredFileVersion>)> {
+) -> Result<(EditorFile, Vec<StoredFileVersion>)> {
     let known = file.conflict_text.as_ref().unwrap_or(&file.disk_text);
+    let changed = disk != *known;
+    let mut versions = Vec::new();
+    if changed {
+        versions.extend(outside_version(&file, created_at.clone()));
+    }
     if file.draft_text.as_deref() == Some(&*disk) {
         let author = file
             .draft_author
@@ -337,21 +345,22 @@ pub(crate) fn reconcile_reopened_file(
         file.disk_revision = next_revision(file.disk_revision)?;
         file.updated_ms = now_ms;
         let version = stored_version(&file, disk, author, created_at);
-        return Ok((file, Some(version)));
+        versions.push(version);
+        return Ok((file, versions));
     }
-    if disk == *known {
-        return Ok((file, None));
+    if !changed {
+        return Ok((file, versions));
     }
     file.disk_revision = next_revision(file.disk_revision)?;
     file.updated_ms = now_ms;
     if file.draft_text.is_some() {
         file.conflict_text = Some(disk);
-        return Ok((file, None));
+        return Ok((file, versions));
     }
     file.revision = next_revision(file.revision)?;
     file.disk_text = disk.clone();
-    let version = stored_version(&file, disk, filesystem_author(), created_at);
-    Ok((file, Some(version)))
+    versions.push(stored_version(&file, disk, filesystem_author(), created_at));
+    Ok((file, versions))
 }
 
 /// The file a client names to open: a path relative to the workspace, or an absolute path inside

@@ -237,23 +237,26 @@ impl Core {
             .ok_or_else(|| errors::internal("Due editor save has no author"))?;
         file.disk_revision = next_revision(file.disk_revision)?;
         file.disk_text = content.clone();
-        file.conflict_text = None;
         file.updated_ms = now;
         let version = stored_version(&file, content, author.clone(), self.timestamp());
         self.persist_saved(file, version, author)
     }
 
-    /// Stores a file whose draft reached the disk, with the version written, and announces it.
+    /// Stores a file whose draft reached the disk, with the version written, and announces it. A
+    /// conflict it was in has ended, and the outside text goes into the history before.
     pub(super) fn persist_saved(
         &mut self,
-        file: EditorFile,
+        mut file: EditorFile,
         version: StoredFileVersion,
         author: FileAuthor,
     ) -> Result<()> {
+        let mut versions = Vec::from_iter(outside_version(&file, self.timestamp()));
+        versions.push(version);
+        file.conflict_text = None;
         let wire = document(&file).map_err(errors::storage)?;
         let result = json!({"file":wire});
         let events = vec![(event::FILE_SAVED.into(), json!({"file":wire,"by":author}))];
-        self.persist_editor_system("save", file, &[version], result, events, true)
+        self.persist_editor_system("save", file, &versions, result, events, true)
     }
 
     fn reload_editor_file(

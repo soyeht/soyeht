@@ -64,7 +64,9 @@ Only a person may choose. A `file.save` without `keep` during a conflict writes
 nothing.
 
 Another outside change during the conflict replaces the disk text of the
-conflict, so the earlier one goes into the history too.
+conflict, so the earlier one goes into the history too: when the engine sees
+the change, when it finds it as a closed file opens again, and when the new
+disk text is the draft's own, which ends the conflict.
 
 A revision names one version in the history. A text that was not saved under a
 revision of its own, as one that lost a conflict, takes the next free one, so
