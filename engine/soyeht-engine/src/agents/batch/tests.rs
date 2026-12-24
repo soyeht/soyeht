@@ -44,7 +44,7 @@ fn feed(core: &mut Core, lines: &[String]) {
     let screen = &mut core.panes.get_mut(PANE).unwrap().screen;
     let next = screen.next_offset();
     screen
-        .append_data(next, lines.concat().into_bytes())
+        .append_data_flushed(next, lines.concat().into_bytes())
         .unwrap();
 }
 

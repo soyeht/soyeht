@@ -233,7 +233,7 @@ impl Core {
                 .get_mut(pane)
                 .ok_or_else(|| errors::internal("Agent pane disappeared during output gap"))?
                 .screen
-                .append(SegmentRecord::Gap {
+                .append_flushed(SegmentRecord::Gap {
                     from: sequence_base + seq,
                     to: sequence_base + output.from_seq,
                 })?;
@@ -251,7 +251,7 @@ impl Core {
                 .get_mut(pane)
                 .ok_or_else(|| errors::internal("Agent pane disappeared during output append"))?
                 .screen
-                .append(SegmentRecord::Data {
+                .append_flushed(SegmentRecord::Data {
                     offset: sequence_base + output.from_seq,
                     bytes,
                 })?;

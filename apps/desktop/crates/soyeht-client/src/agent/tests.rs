@@ -371,6 +371,8 @@ fn only_the_panes_of_the_selected_workspace_hold_the_large_window() {
 #[test]
 fn a_configuration_change_reaches_a_pane_that_is_not_shown() {
     let mut state = two_workspaces(&[("p", "a"), ("q", "b")]);
+    assert!(state.agent("p").unwrap().is_shown());
+    assert!(!state.agent("q").unwrap().is_shown());
     let line = "Agent updated its mode";
     for pane in ["p", "q"] {
         state
