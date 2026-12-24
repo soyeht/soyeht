@@ -320,6 +320,7 @@
     surface.type("BC")
     await letRun()
     #expect(surface.engine.reads == reads)
+    #expect(surface.engine.revision == 1)
     #expect(client.problem == nil)
     // Once they are gone from here, a key asks for its page again.
     client.editorWriteQueues["file-1"] = nil
@@ -425,8 +426,29 @@
     #expect(surface.engine.revision == 1)
   }
 
+  /// Shift+Command+Down selects from the caret, which the text view shows elsewhere.
+  @MainActor @Test func aSelectionToTheEndStartsAtACaretThatIsOffScreen() async throws {
+    let surface = try await CaretSurface(numberedLines(5_000))
+    surface.scroll(to: 3_190)
+    try await surface.settle()
+    try surface.click(line: 3_200, column: 2)
+    surface.scroll(to: 3)
+    try await surface.settle()
+    #expect(surface.caret.away?.line == 3_200)
+    surface.selectToEnd()
+    // The end of the file comes on screen first, and then the selection up to it.
+    try await until {
+      surface.draw()
+      return surface.selection.last == [4_999, 9] && surface.selection.first != [4_999, 9]
+    }
+    #expect(surface.selection == [[3_200, 2], [4_999, 9]])
+  }
+
   @Test func onlyCommandsThatStartFromTheCaretWaitForIt() {
-    for command in ["moveUp:", "deleteBackward:", "insertNewline:", "moveToEndOfLine:"] {
+    for command in [
+      "moveUp:", "deleteBackward:", "insertNewline:", "moveToEndOfLine:",
+      "moveToBeginningOfDocumentAndModifySelection:", "moveToEndOfDocumentAndModifySelection:",
+    ] {
       #expect(EditorCaretKeeper.startsFromCaret(command))
     }
     for command in ["scrollPageDown:", "moveToEndOfDocument:", "cancelOperation:"] {
