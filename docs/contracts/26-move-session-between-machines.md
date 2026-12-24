@@ -1041,9 +1041,9 @@ and can finish it from the engines' states alone.
   nothing closes, and a move to that machine is cancelled: carried on, it would go to an engine it
   was not begun with. If the cancel pauses, "Finish" is not offered: the person ends the move by
   cancelling again or releasing by force, neither of which needs that computer (section 8.3, "With no
-  computer to ask"), or closes the sheet. A move between two other machines goes
-  on with all its choices. In both cases "Try again" opens the sheet afresh, over the engines as they
-  are, or closes it when no other machine is left. A move that starts on the machine ends with its
+  computer to ask"), or closes the sheet. A move between two other machines goes on with all its
+  choices. In both cases "Try again" opens the sheet afresh, over the engines as they are, or closes it
+  when no other machine is left. A move that starts on the machine ends with its
   old engine when that changed. **The source of a move that has begun cannot be removed** until the
   move is finished or cancelled, or its paused sheet is closed: its engine holds the session and is
   the one that cancels, and nobody could ask it from this window once the machine is forgotten.
@@ -1196,8 +1196,9 @@ be a surprise. The first press sends nothing. It asks `moveReleaseQuestion`, whi
 and promises nothing, since the window cannot know whether the other computer started the session. The
 answers are `moveReleaseKeep` ("Keep it as it is") and `moveForce`. The first is the one Return and
 Escape give; the release cannot be undone, so it takes a press on its own button. No key goes past the
-question to a pane under it: with the keyboard still in a composer, Return would send its message. The same question
-comes before every such release, also from a paused sheet and also after the lease refused one.
+question to a pane under it: with the keyboard still in a composer, Return would send its message. The
+same question comes before every such release, also from a paused sheet and also after the lease
+refused one.
 
 The rules of this part are the `alone` section of `contracts/vectors/move.json`: what each state
 offers, the question, the time left, what a paused sheet offers and the carrier's calls. The Windows and

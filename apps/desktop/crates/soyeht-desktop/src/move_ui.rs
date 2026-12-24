@@ -131,6 +131,17 @@ pub(crate) fn release_question(window: &Workbench) -> Option<String> {
     held.release_question(&window.computers)
 }
 
+/// What the carrier of the move of `machine` tells. A move the person closed the sheet of is not there
+/// any more, and nothing brings its sheet back: its pane shows the move from what the engines say.
+pub(crate) fn hear(
+    window: &mut Workbench,
+    machine: &MachineId,
+    update: Update,
+    cx: &mut Context<Workbench>,
+) {
+    with_held(window, machine, cx, |held| held.told(update));
+}
+
 /// Holds the move `made` makes in the window, unless one is open (which is shown), and hears its
 /// carrier. `true` when a move began.
 fn begin_held(
