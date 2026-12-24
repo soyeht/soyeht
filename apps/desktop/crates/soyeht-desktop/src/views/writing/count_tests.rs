@@ -2,7 +2,10 @@
 //! `soyeht_client::writing`'s; here is that the window looks when it is due, with no key and no
 //! paint to make it look.
 
-use crate::workbench::{Workbench, machines::testing};
+use crate::workbench::{
+    Workbench,
+    machines::testing::{self, pass, typed},
+};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 use soyeht_client::{
@@ -19,10 +22,6 @@ use std::time::Duration;
 const EVERY: Duration = Duration::from_millis(WRITING_COUNT_EVERY_MS);
 const STILL: Duration = Duration::from_millis(WRITING_COUNT_STILL_MS);
 const MOMENT: Duration = Duration::from_millis(1);
-
-fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
-    serde_json::from_value(value).unwrap()
-}
 
 fn file(revision: usize) -> Value {
     json!({
@@ -74,14 +73,20 @@ fn types(window: &Entity<Workbench>, cx: &mut TestAppContext, letters: usize) {
 }
 
 /// The engine took an edit, which made `revision`.
-fn written(window: &Entity<Workbench>, cx: &mut TestAppContext, revision: usize) {
-    let event = Event::Editor(EditorEvent::Written {
+fn taken(revision: usize) -> Event {
+    let result = json!({ "file": file(revision), "changedLines": [0] });
+    Event::Editor(EditorEvent::Written {
         file_id: "f".into(),
-        result: Box::new(typed(
-            json!({ "file": file(revision), "changedLines": [0] }),
-        )),
-    });
+        result: Box::new(typed(result)),
+    })
+}
+
+fn told(window: &Entity<Workbench>, cx: &mut TestAppContext, event: Event) {
     window.update(cx, |this, cx| testing::tell(this, vec![event], cx));
+}
+
+fn written(window: &Entity<Workbench>, cx: &mut TestAppContext, revision: usize) {
+    told(window, cx, taken(revision));
 }
 
 /// The engine answers with the count of `revision`.
@@ -90,7 +95,7 @@ fn counted(window: &Entity<Workbench>, cx: &mut TestAppContext, revision: usize)
         "document": document(revision), "slides": [], "scenes": [], "elements": [],
         "variants": [], "beats": [], "wordCount": revision, "truncated": false
     })))));
-    window.update(cx, |this, cx| testing::tell(this, vec![event], cx));
+    told(window, cx, event);
 }
 
 /// The revisions the window asked the count of.
@@ -102,11 +107,6 @@ fn counts(window: &Entity<Workbench>, cx: &TestAppContext) -> Vec<String> {
         });
         asked.collect()
     })
-}
-
-fn pass(cx: &mut TestAppContext, time: Duration) {
-    cx.executor().advance_clock(time);
-    cx.run_until_parked();
 }
 
 #[gpui::test]
@@ -132,10 +132,7 @@ fn a_timer_that_wakes_early_waits_for_what_is_left(cx: &mut TestAppContext) {
     types(&window, cx, 1);
     window.update(cx, |this, cx| {
         // As `count_writings` does when the answer comes, but for the time.
-        this.state.apply(Event::Editor(EditorEvent::Written {
-            file_id: "f".into(),
-            result: Box::new(typed(json!({ "file": file(2), "changedLines": [0] }))),
-        }));
+        this.state.apply(taken(2));
         let now = cx.background_executor().now();
         assert!(this.state.writing_tick(now).is_empty());
         let wait = this.state.writings.until_next_count(now).unwrap();

@@ -598,7 +598,7 @@ pub(crate) mod testing {
         }
     }
 
-    fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
+    pub(crate) fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
         serde_json::from_value(value).unwrap()
     }
 
@@ -616,6 +616,12 @@ pub(crate) mod testing {
             }))],
             ..Snapshot::default()
         }
+    }
+
+    /// Lets `time` pass on the clock of the test, with what the window does meanwhile.
+    pub(crate) fn pass(cx: &mut gpui::TestAppContext, time: std::time::Duration) {
+        cx.executor().advance_clock(time);
+        cx.run_until_parked();
     }
 
     /// What the engine of the machine in view tells the window.
