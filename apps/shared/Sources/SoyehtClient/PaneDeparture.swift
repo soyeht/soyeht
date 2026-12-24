@@ -161,6 +161,13 @@ extension EngineClient {
     ) { try await self.loadAgentPane(paneId, replacing: replacing) }
   }
 
+  /// Reads the pane's transcript now when a view shows it, and when it is shown otherwise. A turn
+  /// that starts or ends asks for it: the person's message enters the transcript as its turn starts,
+  /// and no `pane.update` carries it (contract 04, R17).
+  func readShownAgent(_ paneId: String) {
+    if agentPanes.isShown(paneId) { refreshAgent(paneId) } else { agentPanes.markStale(paneId) }
+  }
+
   /// The engine dropped the pane's transcript: the view is emptied, then read again.
   func dropConversation(_ paneId: String) {
     // What streamed before the reset is written first, so it is dropped with the rest.

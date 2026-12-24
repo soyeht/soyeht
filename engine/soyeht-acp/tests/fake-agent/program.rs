@@ -210,13 +210,7 @@ impl Runtime {
                     return;
                 }
                 for (index, (prompt, text)) in session.history.iter().enumerate() {
-                    self.replay_user(&session.id, index, prompt);
-                    for block in session.attached.get(&index).into_iter().flatten() {
-                        self.update(
-                            &session.id,
-                            json!({"sessionUpdate":"user_message_chunk","content":block}),
-                        );
-                    }
+                    self.replay_prompt(&session, index, prompt);
                     if let Some(script) = subagents::script(prompt, &session.id, index) {
                         subagents::emit(self, &session.id, script);
                     } else if prompt == "separate-message-ids" {
@@ -236,6 +230,17 @@ impl Runtime {
                 skills::advertise(self, &session);
             }
             Err(_) => self.error(id, -32002, "Session not found"),
+        }
+    }
+
+    /// The person's message of the turn `index`, its text and then its files.
+    pub(crate) fn replay_prompt(&self, session: &Session, index: usize, prompt: &str) {
+        self.replay_user(&session.id, index, prompt);
+        for block in session.attached.get(&index).into_iter().flatten() {
+            self.update(
+                &session.id,
+                json!({"sessionUpdate":"user_message_chunk","content":block}),
+            );
         }
     }
 

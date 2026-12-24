@@ -543,6 +543,16 @@ fn execute_turn(
     }
 }
 
+/// An adapter that repeats the person's message in the turn itself does it where the file
+/// `user-echo` says: `early` (before any output) or `late` (after all of it).
+fn echo_prompt(runtime: &Runtime, session: &str, text: &str, place: &str) {
+    let echoes = std::fs::read_to_string(runtime.settings.directory.join("user-echo"));
+    if echoes.is_ok_and(|echoes| echoes == place) {
+        let saved = runtime.sessions.lock().unwrap()[session].clone();
+        runtime.replay_prompt(&saved, saved.history.len(), text);
+    }
+}
+
 pub fn run(
     runtime: Arc<Runtime>,
     id: Value,
@@ -573,11 +583,13 @@ pub fn run(
             json!({"sessionUpdate":"usage_update","used":1,"size":1000}),
         );
     }
+    echo_prompt(&runtime, &session, &text, "early");
     if text != "silent-no-output" {
         runtime.update(&session,json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Checking the test request."}}));
     }
     let stops_at_limit = text == STOP_AT_LIMIT;
     let output = execute_turn(&runtime, &session, &text, &cancelled);
+    echo_prompt(&runtime, &session, &text, "late");
     let mut sessions = runtime.sessions.lock().unwrap();
     if let Some(saved) = sessions.get_mut(&session) {
         saved.history.push((text, output));
