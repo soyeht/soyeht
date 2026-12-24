@@ -140,15 +140,22 @@ mod tests {
     use std::sync::mpsc;
 
     /// A speaker over a test's line, whose first open is held when `held` is there, with the
-    /// players its streams were given. The first stream reports a failure as it closes.
+    /// players its streams were given. The first stream reports a failure as it closes, and it
+    /// closes no sooner than the next one is asked for.
     fn speaker(held: Option<Held>) -> (CpalSpeaker, Clock, Arc<Mutex<Vec<Arc<Player>>>>) {
         let (line, clock) = line();
         let players = Arc::new(Mutex::new(Vec::<Arc<Player>>::new()));
         let (seen, held) = (Arc::clone(&players), Mutex::new(held));
+        let (next_is_asked, closes) = hold();
+        let closes = Mutex::new(Some(closes));
         let speaker = CpalSpeaker::on(Box::new(move |player| {
             let first = seen.lock().unwrap().first().cloned();
             seen.lock().unwrap().push(Arc::clone(&player));
             let held = held.lock().unwrap().take();
+            let closes = closes.lock().unwrap().take();
+            if first.is_some() {
+                next_is_asked.release();
+            }
             line.open(
                 AudioError::NoOutput,
                 || true,
@@ -158,9 +165,12 @@ mod tests {
                     }
                     player.set_rate(8);
                     let stream = FakeStream::new("speaker", &Calls::default());
-                    Ok(match first {
-                        Some(_) => stream,
-                        None => stream.on_close(move || player.fail(AudioError::Stream)),
+                    Ok(match closes {
+                        None => stream,
+                        Some(closes) => stream.on_close(move || {
+                            closes.wait();
+                            player.fail(AudioError::Stream);
+                        }),
                     })
                 },
                 |_| Ok(()),
