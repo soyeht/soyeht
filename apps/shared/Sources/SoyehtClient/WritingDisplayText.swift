@@ -59,11 +59,12 @@ public enum WritingDisplayText {
     return "Lines \(lines(of: page))"
   }
 
-  /// The line under a page: that the document went past what the engine reads while it was
-  /// written, or which part of it the page is.
-  public static func footnote(_ writing: WritingDocumentView?, page: FileReadResult?) -> String? {
-    if let writing, writing.isPastLimits, writing.structure != nil {
-      return pastLimits(writing.document.kind)
+  /// The line under the page of a writing pane: that its document will not open again, or which
+  /// part of it the page is.
+  public static func footnote(_ page: FileReadResult?, of writing: WritingDocumentView?) -> String?
+  {
+    if let writing, writing.isPastLimits, writing.structure != nil, writing.document.kind != .text {
+      return pastLimits(writing.document.kind, isOpen: true)
     }
     return part(page)
   }
@@ -86,17 +87,19 @@ public enum WritingDisplayText {
     return "\(number(first)) to \(number(last)) of \(number(Int(page.file.lineCount)))"
   }
 
-  /// What a pane says in place of a document whose structure is past what the engine reads.
-  public static func pastLimits(_ kind: WritingKind) -> String {
+  /// What a pane says in place of a document whose structure is past what the engine reads, or
+  /// under one that passed it while it was open.
+  public static func pastLimits(_ kind: WritingKind, isOpen: Bool = false) -> String {
+    let fate = isOpen ? "to open again" : "to show"
     switch kind {
     case .screenplay:
       let (elements, scenes) = (ProtocolLimits.writingElements, ProtocolLimits.writingScenes)
-      return "This screenplay is too long to show. "
+      return "This screenplay is too long \(fate). "
         + "It can have \(number(elements)) elements and \(number(scenes)) scenes."
     case .presentation:
-      return "This presentation is too long to show. "
+      return "This presentation is too long \(fate). "
         + "It can have \(number(ProtocolLimits.writingSlides)) slides."
-    case .text: return "This document is too long to show."
+    case .text: return "This document is too long \(fate)."
     }
   }
 
