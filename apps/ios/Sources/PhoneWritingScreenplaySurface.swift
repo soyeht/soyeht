@@ -12,6 +12,8 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
   let writing: WritingDocumentView
   let file: EditorFileView
   let structure: WritingStructureResult
+  /// Where the pane was last asked to go: a scene of the list, or an end of the document.
+  let target: EditorNavigationTarget?
   let viewportSize: PaneLayoutSize
   let pageSize: PaneLayoutSize
   let fitScale: Double
@@ -39,6 +41,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
     private let textView = PhoneWritingTextView()
     private let elementButton = UIButton(type: .system)
     private weak var outerScrollView: UIScrollView?
+    private let caret = EditorCaretKeeper()
     private var text = WritingViewportText()
     private var renderedStyle: String?
     private var applying = false
@@ -79,6 +82,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
         guard let self else { return }
         parent.client.didCopy(textView.selectedRange, of: text, in: parent.file.file.fileId)
       }
+      textView.onDelete = { [weak self] in self?.keeps("") ?? false }
       textView.backgroundColor = UIColor(PhonePalette.face)
       textView.isEditable = true
       textView.isSelectable = true
@@ -148,7 +152,9 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       guard parent.file.viewport != nil else { return }
       let taken = text.take(
         parent.file, selection: textView.selectedRange,
-        target: parent.client.editorNavigationTarget)
+        target: parent.target, caret: caret, in: parent.client)
+      // This pane does not page as it is scrolled, so it shows the page of the caret.
+      if taken != nil { caret.bringBack() }
       let style = [
         parent.writing.document.sidecarRevision,
         String(describing: SoyehtThemeStore.shared.activeTheme),
@@ -191,7 +197,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
 
     func textViewDidChangeSelection(_ textView: UITextView) {
       guard !applying else { return }
-      text.selected(textView.selectedRange)
+      text.place(caret, at: textView.selectedRange)
       parent.onSelectionActivity(textView.selectedRange.length > 0)
       updateElementMenu()
     }
@@ -200,14 +206,29 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       _ textView: UITextView, shouldChangeTextIn range: NSRange,
       replacementText: String
     ) -> Bool {
-      if !applying {
+      if !applying, range != textView.selectedRange || !keeps(replacementText) {
         make(parent.file.screenplayTyping(in: text, range: range, replacement: replacementText))
       }
       return false
     }
 
+    /// Keeps a key while the caret is not on screen, and does it once the caret's page came.
+    /// Nothing in `replacement` is Backspace.
+    private func keeps(_ replacement: String) -> Bool {
+      parent.client.keeps({ [weak self] in self?.type(replacement) }, for: caret)
+    }
+
+    private func type(_ replacement: String) {
+      let selection = textView.selectedRange
+      let range = replacement.isEmpty ? text.deletion(at: selection) : selection
+      guard let range, !keeps(replacement) else { return }
+      make(parent.file.screenplayTyping(in: text, range: range, replacement: replacement))
+      textView.scrollRangeToVisible(textView.selectedRange)
+    }
+
     private func updateElementMenu() {
-      guard let scrollView = outerScrollView else {
+      // The button belongs to the line of the caret.
+      guard let scrollView = outerScrollView, caret.away == nil else {
         elementButton.isHidden = true
         return
       }
@@ -289,7 +310,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
     }
 
     private func make(_ edit: ScreenplayTypingEdit?) {
-      guard let edit, parent.client.type(edit, in: &text, of: parent.file.file.fileId)
+      guard let edit, parent.client.type(edit, in: &text, caret: caret, of: parent.file.file.fileId)
       else { return }
       render(selection: NSRange(location: edit.cursor, length: 0))
       parent.onEditingActivity()

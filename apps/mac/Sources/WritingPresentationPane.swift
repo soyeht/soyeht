@@ -19,7 +19,6 @@ struct WritingPresentationPane: View {
   let layoutActionsDisabled: Bool
   @State private var selectedSlide: UInt32 = 0
   @State private var activeLine: UInt32 = 0
-  @State private var targetLine: UInt32?
   @State private var showingOptions = false
   @State private var chrome = WritingChromeModel()
 
@@ -28,7 +27,8 @@ struct WritingPresentationPane: View {
 
   var body: some View {
     WritingPaneChrome(
-      chrome: chrome, clipsPage: true, part: context.part,
+      chrome: chrome, clipsPage: true, footnote: context.footnote,
+      pastLimits: context.pastLimits,
       resolve: { size -> WritingResolvedPane<PresentationReady>? in
         guard let document = context.writing?.document, let file = context.file,
           file.viewport != nil,
@@ -164,7 +164,8 @@ struct WritingPresentationPane: View {
 
   private func presentationStage(_ file: EditorFileView) -> some View {
     WritingPresentationViewport(
-      client: client, view: file, activeLine: $activeLine, targetLine: $targetLine,
+      client: client, view: file, activeLine: $activeLine,
+      navigationTarget: client.editorNavigationTarget,
       paneId: pane.paneId, viewportRegistry: viewportRegistry,
       onEditingActivity: { chrome.send(.edited) }
     )
@@ -197,8 +198,8 @@ struct WritingPresentationPane: View {
 
   private func select(_ slide: WritingSlide) {
     selectedSlide = slide.index
-    targetLine = slide.startLine
-    context.revealLine(slide.startLine)
+    activeLine = slide.startLine
+    context.jump(toLine: slide.startLine)
   }
 }
 
@@ -261,7 +262,8 @@ private struct WritingPresentationViewport: NSViewRepresentable {
   @Bindable var client: EngineClient
   let view: EditorFileView
   @Binding var activeLine: UInt32
-  @Binding var targetLine: UInt32?
+  /// The jump the client holds: a new one draws the pane again.
+  let navigationTarget: EditorNavigationTarget?
   let paneId: String
   let viewportRegistry: WritingPresentationViewportRegistry?
   let onEditingActivity: () -> Void
@@ -275,18 +277,19 @@ private struct WritingPresentationViewport: NSViewRepresentable {
   func updateNSView(_ scrollView: NSScrollView, context: Context) {
     context.coordinator.parent = self
     viewportRegistry?.attach(scrollView, paneId: paneId)
-    context.coordinator.update()
+    context.coordinator.redraw()
   }
 
   static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
     coordinator.parent.viewportRegistry?.detach(scrollView, paneId: coordinator.parent.paneId)
   }
 
-  @MainActor final class Coordinator: NSObject, WritingTextCoordinator {
+  @MainActor final class Coordinator: WritingTextDelegate, WritingTextCoordinator {
     var parent: WritingPresentationViewport
     var client: EngineClient { parent.client }
     var file: EditorFileView { parent.view }
     let textView = WritingImagePasteTextView()
+    let caret = EditorCaretKeeper()
     var text = WritingViewportText()
     private var renderedTheme: TerminalColorTheme?
     private var applying = false
@@ -294,46 +297,39 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     init(_ parent: WritingPresentationViewport) { self.parent = parent }
 
     func makeScrollView() -> NSScrollView {
-      let scroll = NSScrollView.writingScrollView(holding: textView)
+      let scroll = NSScrollView.writingScrollView()
+      scroll.documentView = textView
       configure()
       listen()
       return scroll
     }
 
-    func update() {
-      guard let (viewport, taken) = takePage() else { return }
+    func redraw() {
+      guard let (_, taken, landing) = takePage() else { return }
+      // This pane does not page as it is scrolled, so it shows the page of the caret.
+      if taken != nil { caret.bringBack() }
       if taken != nil || renderedTheme != SoyehtThemeStore.shared.activeTheme {
         renderedTheme = SoyehtThemeStore.shared.activeTheme
         render(selection: taken ?? textView.selectedRange())
       }
-      if let taken, text.landing() { textView.showLanding(taken) }
-      if let line = parent.targetLine, line >= viewport.fromLine, line < viewport.toLine {
-        scroll(to: line)
-        parent.targetLine = nil
-      }
+      if let landing { textView.showLanding(landing) }
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-      parent.client.does(selector, in: parent.view)
+      parent.client.does(selector, of: textView, caret: caret, in: parent.view)
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-      guard !applying, let position = text.selected(textView.selectedRange()) else { return }
+      guard !applying, let position = placeCaret() else { return }
       parent.activeLine = position.line
     }
 
-    func textView(
-      _ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?
-    ) -> Bool {
-      let replacement = replacementString ?? ""
-      let fileId = parent.view.file.fileId
-      guard let change = parent.client.type(replacement, over: range, in: &text, of: fileId)
-      else { return false }
+    override func edit(_ range: NSRange, _ replacement: String) {
+      guard let change = type(replacement, over: range) else { return }
       parent.onEditingActivity()
       parent.activeLine =
         change.edit.range.start.line &+ UInt32(clamping: replacement.filter { $0 == "\n" }.count)
       render(selection: NSRange(location: change.cursor, length: 0))
-      return false
     }
 
     private func render(selection: NSRange) {
@@ -344,21 +340,10 @@ private struct WritingPresentationViewport: NSViewRepresentable {
       applying = false
     }
 
-    private func scroll(to line: UInt32) {
-      guard let location = text.utf16Location(ofLine: line) else { return }
-      textView.placeCaret(at: location)
-      parent.activeLine = line
-    }
-
     private func configure() {
       textView.configureWritingEditing(delegate: self, checksSpelling: false)
       textView.configureWritingColumn(inset: NSSize(width: 48, height: 36))
-      textView.acceptImages(for: parent.client) { [weak self] pasteboard in
-        guard let self else { return false }
-        return WritingImageInsertion.insert(
-          from: pasteboard, in: textView, text: text, client: parent.client,
-          fileId: parent.view.file.fileId)
-      }
+      acceptImages()
     }
   }
 }

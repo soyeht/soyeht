@@ -280,28 +280,30 @@ struct PhoneWritingLeaf: View {
     } else {
       VStack(spacing: 0) {
         documentContent
-        if let part {
-          Text(part)
+        if let footnote {
+          Text(footnote)
             .font(.caption)
             .foregroundStyle(PhonePalette.secondary)
-            .frame(maxWidth: .infinity, minHeight: partHeight, maxHeight: partHeight)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, minHeight: footnoteHeight, maxHeight: footnoteHeight)
         }
       }
     }
   }
 
-  /// Which lines of the document the pane has, when it does not have all of them.
-  private var part: String? {
-    leaf.availability == .ready ? WritingDisplayText.part(file?.viewport) : nil
+  /// The line under the document (`WritingDisplayText.footnote`).
+  private var footnote: String? {
+    leaf.availability == .ready ? WritingDisplayText.footnote(file?.viewport, of: writing) : nil
   }
 
-  private var partHeight: Double { WritingChromeMetrics.standard.headerHeight }
+  private var footnoteHeight: Double { WritingChromeMetrics.standard.headerHeight }
 
-  /// The room for the document, above the line that says which part of it is shown.
+  /// The room for the document, above the line under it.
   private var documentSize: PaneLayoutSize? {
     leaf.contentRect.map {
       PaneLayoutSize(
-        width: $0.size.width, height: max(0, $0.size.height - (part == nil ? 0 : partHeight)))
+        width: $0.size.width,
+        height: max(0, $0.size.height - (footnote == nil ? 0 : footnoteHeight)))
     }
   }
 
@@ -337,8 +339,8 @@ struct PhoneWritingLeaf: View {
         {
           PhoneWritingScreenplaySurface(
             client: client, identity: leaf.identity, writing: writing, file: file,
-            structure: structure, viewportSize: size, pageSize: pageSize,
-            fitScale: fitScale, zoomMultiplier: leaf.screenplayZoom,
+            structure: structure, target: client.editorNavigationTarget, viewportSize: size,
+            pageSize: pageSize, fitScale: fitScale, zoomMultiplier: leaf.screenplayZoom,
             accessibilityName: leaf.name,
             onEditingActivity: { updateChrome(.edited) },
             onSelectionActivity: { updateChrome(.selectionChanged($0)) },

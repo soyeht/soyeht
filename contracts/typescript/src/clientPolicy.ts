@@ -119,6 +119,10 @@ export const clientPolicy = {
     "indentUnit": "    ",
     "indentOpeners": "{[("
   },
+  "writing": {
+    "countStillMs": 240,
+    "countEveryMs": 1000
+  },
   "voice": {
     "frameMs": 32,
     "sampleRate": 16000,

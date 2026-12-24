@@ -17,6 +17,10 @@ watches the disk, keeps history); the app renders and edits.
   in a 100k-line file; project search over 1 GB in < 1 s.
 - Large files are handled in pieces (rope or piece table); highlighting is
   incremental (tree-sitter); never reparse the whole file per keystroke.
+- While no language server runs for a file, a key makes one durable write: the
+  draft. The engine stores once that the file is open for the server, not each
+  revision of it, and tells the server the text it has when the server is ready.
+  `lsp.status` stores nothing when it finds nothing new.
 
 ## 3. v1 features (closed list)
 **Navigation**
@@ -43,7 +47,9 @@ watches the disk, keeps history); the app renders and edits.
 
 **Editing**
 7. Syntax highlighting (tree-sitter) for Rust, Swift, TypeScript, Python,
-   JSON, Markdown and shell; plain text for everything else.
+   JSON and shell; plain text for everything else. Markdown is plain text here,
+   in the code pane and in a writing document: the engine never parses it, so a
+   key costs the same however long the prose is.
 8. Multi-cursor: `Cmd+D` selects the next occurrence, `Opt+click` adds a cursor.
 9. Auto-close brackets and quotes, auto-indent, toggle line comment (`Cmd+/`).
 9a. Undo and redo (`Cmd+Z`, `Cmd+Shift+Z`, Vim `u`) over an engine-owned,
@@ -78,10 +84,9 @@ watches the disk, keeps history); the app renders and edits.
     the file. A reload reads a full page, so it holds the lines an edit added; when the file got
     too short for the page, its last page is read, and a caret whose line is gone is at the end
     of the file. While the loaded page does not hold the caret's line, a key is never done at the
-    place the view draws the caret instead: in the code view it waits until the caret's page is
-    read and is done there. When that page does not come, or more than 1,000 keys wait for it,
-    the client says once that not everything typed was added. In a writing pane, which has one
-    page, nothing is typed until the person places the caret.
+    place the view draws the caret instead: in the code view and in a writing pane it waits until
+    the caret's page is read and is done there. When that page does not come, or more than 1,000 keys wait for it,
+    the client says once that not everything typed was added.
 9f. Undo and Redo of a writing pane (text, screenplay, presentation) are the history of item 9a,
     asked with `file.undo` and `file.redo` as by the code view: on the Mac `Cmd+Z`,
     `Cmd+Shift+Z` and the Edit menu, on iPhone and iPad a keyboard's keys and the system's own
@@ -91,10 +96,10 @@ watches the disk, keeps history); the app renders and edits.
     presentation has no step of its own for a key or an element. What was typed and is still on
     its way is written first; when the engine refuses it, nothing is undone. Without a
     connection, or when the engine refuses, the text does not change and the person is told. The
-    caret goes where the change was made, and the pane keeps the lines above it. No key is taken from the moment Undo or Redo is asked
-    until the pane shows what it left; when that page cannot be read, each key says so and asks
-    for it again, as after a refused edit. The menu never dims them, and `Cmd+Shift+Z` with
-    nothing to redo zooms the pane, both as in the code view.
+    caret goes where the change was made, and the pane keeps the lines above it. No key is taken
+    from the moment Undo or Redo is asked until the pane shows what it left; when that page cannot
+    be read, each key says so and asks for it again, as after a refused edit. The menu never dims
+    them, and `Cmd+Shift+Z` with nothing to redo zooms the pane, both as in the code view.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
@@ -113,6 +118,9 @@ watches the disk, keeps history); the app renders and edits.
     restarted engine starts none that nothing needs. A server that keeps failing is started
     again with a growing wait, and a language request answers `harness_unavailable` while it
     waits. With no process supervisor a language request answers `ptyd_unavailable`.
+    One long message never costs the file its other errors: a message over
+    `limits.diagnosticMessageChars` characters is cut to that many, the last one a `…`, and a
+    list too long to send loses items from its end, with the number lost in the engine's log.
 13. The same LSP provides go to definition, references and the symbol list.
 
 **File and disk**
@@ -178,21 +186,48 @@ watches the disk, keeps history); the app renders and edits.
       typed on the refused one would go to the wrong place. When that text cannot be
       read, as after `not_found` or when no answer comes within `requestTimeoutMs`, the pane keeps
       what it shows, to be selected and copied, and typing is paused: the person is told so, with
-      the reason, then and again at each key that is not taken. A read that got no answer is made
-      again by itself, and a key, the choice of the pane or the next connection asks again too.
+      the reason, then and again at each key after the read failed. While the page is still being
+      read a key is not taken either, and nothing is said. A read that got no answer is made again
+      by itself, and a key, the choice of the pane or the next connection asks again too.
       The pause and its message end when the text is read.
 14b. The pane of a writing document holds one page of at most `editorViewportLines` lines, and
     says which lines those are when the document has more. "The end", "the start" and "all" mean
     the document, not the page:
     - Going to the end or the start (`Cmd+Down`, `Cmd+Up`) reads the page of that end when the
-      pane does not have it, and puts the caret there. When it cannot be read the caret stays and
+      pane does not have it, and puts the caret there. Go to Line does the same for its line, and
+      moves the caret at once when the page has it. When the page cannot be read the caret stays and
       the person is told.
-    - An edit of all the text of the page, as after Select All, changes nothing while the document
-      has more, and a selection does not extend to an end the page does not have. The person is
-      told which lines are loaded. A copy of all of it is made, and says which lines it has.
+    - An edit or a format of all the text of the page, as after Select All, changes nothing while
+      the document has more, and a selection does not extend to an end the page does not have. The
+      person is told which lines are loaded. A copy of all of it is made, and says which lines it
+      has.
+    - On the Mac a text or a screenplay that is scrolled near the end of its page reads the next
+      one, as the code view does (9c). The line at the top of the view stays where it is on screen
+      when the page changes. The scroll bar is that of the document: lines that are not loaded
+      count with the average height of the page that is, so it moves a little when a page comes,
+      and never because of a key. The other writing panes (presentations, the iPhone and the iPad)
+      show the page of the caret.
+      A scene of the list, and a slide on the Mac, is a jump as in 9c: the caret goes to its first
+      line, so it is the page of the caret that is read. The jump is made once, also when the page
+      holds the line: no later drawing of the pane moves the caret again.
+    - A writing pane has no status bar: without a connection, a key for a caret that is not on
+      the page is not typed, and the client says so at each key.
+    - A page does not replace text that is being composed. On the Mac an accent of a dead key and
+      the text of an input method stay in the pane until the composition ends, and are then one
+      edit, after the selection they replace is deleted. The edit goes to the caret's place (9e) in
+      the page that waited.
     - A pane that is loaded again (chosen again, a new connection) stays on its page.
     - A screenplay past `writingElements` or `writingScenes`, for which the engine gives no
-      structure, says so with those limits in place of the page.
+      structure, says so with those limits in place of the page, and so does a presentation past
+      `writingSlides`. One that passes them while it is open keeps its page, and the line under it
+      says that it will not open again, until a count succeeds. Neither is an alert.
+    - The count of words, scenes or slides follows the writing (`writing.structure`): it is asked
+      for when the text has been still for `x-clientPolicy.writing.countStillMs`, and once in
+      `countEveryMs` while it never is, never more often. It goes between two writes, which do not
+      wait for its answer, so a count that is late or fails stops no key. The engine counts beside
+      its writes and refuses (`stale_version`) the count of a text that changed meanwhile. So while
+      keys wait to be written a count may not succeed: the one that does comes when the last of
+      them is written, within `countEveryMs`. The cases are `counting` of `contracts/vectors/writing.json`.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently.

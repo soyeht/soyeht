@@ -36,8 +36,8 @@ extension WritingScrollViewport {
 }
 
 extension NSScrollView {
-  /// The scroll view a writing text view sits in: the face background and overlay scrollers.
-  @MainActor static func writingScrollView(holding textView: NSTextView) -> NSScrollView {
+  /// The scroll view a writing text sits in: the face background and overlay scrollers.
+  @MainActor static func writingScrollView() -> NSScrollView {
     let scroll = NSScrollView()
     scroll.drawsBackground = true
     scroll.backgroundColor = NSColor(MacTheme.face)
@@ -45,7 +45,6 @@ extension NSScrollView {
     scroll.autohidesScrollers = true
     scroll.scrollerStyle = .overlay
     scroll.borderType = .noBorder
-    scroll.documentView = textView
     return scroll
   }
 }
@@ -78,6 +77,8 @@ extension NSTextView {
     (self as? WritingDocumentTextView)?.nothingToRedo = {
       NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)
     }
+    // A prediction is drawn as composed text, which can end up in the document.
+    inlinePredictionType = .no
     usesFindPanel = true
     if checksSpelling { isContinuousSpellCheckingEnabled = true }
     drawsBackground = true
@@ -107,51 +108,36 @@ extension NSTextView {
   }
 }
 
-extension EngineClient {
-  /// Does a command of the text view that goes to an end of the document the page does not reach.
-  func does(_ selector: Selector, in file: EditorFileView) -> Bool {
-    WritingEndCommand(selector: NSStringFromSelector(selector)).map {
-      does($0, in: file.file.fileId)
-    } ?? false
-  }
-}
-
-/// The coordinator of a writing text view. What it does the same way whatever the text looks like
-/// is here.
-@MainActor protocol WritingTextCoordinator: NSObject, NSTextViewDelegate {
-  associatedtype TextView: HostFileTextView
-  var textView: TextView { get }
-  var text: WritingViewportText { get set }
-  var client: EngineClient { get }
-  var file: EditorFileView { get }
-}
-
 extension WritingTextCoordinator {
-  /// Hears from the text view what its delegate is not told.
-  func listen() {
-    textView.onClick = { [weak self] in self?.text.placed() }
-    textView.onCopy = { [weak self] in
-      guard let self else { return }
-      client.didCopy(textView.selectedRange(), of: text, in: file.file.fileId)
+  func takePalette() { textView.applyWritingPalette() }
+}
+
+extension WritingTextCoordinator where TextView == WritingImagePasteTextView {
+  /// Puts a pasted or dropped image in the document, at the selection.
+  func acceptImages() {
+    textView.acceptImages(for: client) { [weak self] pasteboard in
+      guard let self else { return false }
+      return WritingImageInsertion.insert(
+        from: pasteboard, caret: caret, client: client, fileId: fileId
+      ) { [weak self] in self.flatMap { $0.text.wireRange($0.textView.selectedRange()) } }
     }
   }
-
-  /// Takes the page the client holds (`WritingViewportText.take`), before it is drawn, with the
-  /// selection to draw it with, or nil when the text on screen stays. Nil without a page.
-  func takePage() -> (page: FileReadResult, selection: NSRange?)? {
-    guard let page = file.viewport else { return nil }
-    textView.follow(file)
-    let taken = text.take(
-      file, selection: textView.selectedRange(), target: client.editorNavigationTarget)
-    return (page, taken)
-  }
 }
 
-extension HostFileTextView {
-  /// What every update takes: the palette, and whether the file takes edits.
-  func follow(_ file: EditorFileView) {
-    applyWritingPalette()
-    takeEdits(as: file)
+extension EngineClient {
+  /// Takes a command from the text view when the page on screen is not the one it is for: it goes
+  /// to an end of the document the page does not reach, or its place is the caret and that is not
+  /// on screen. Moves, deletions and line breaks all come through here.
+  func does(
+    _ selector: Selector, of textView: NSTextView, caret: EditorCaretKeeper, in file: EditorFileView
+  ) -> Bool {
+    let command = NSStringFromSelector(selector)
+    if EditorCaretKeeper.startsFromCaret(command), !caret.movesOnPage(command),
+      keeps({ [weak textView] in textView?.doCommand(by: selector) }, for: caret)
+    {
+      return true
+    }
+    return WritingEndCommand(selector: command).map { does($0, in: file.file.fileId) } ?? false
   }
 }
 

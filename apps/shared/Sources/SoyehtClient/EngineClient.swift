@@ -179,6 +179,7 @@ public final class EngineClient {
   @ObservationIgnored var writingRefreshTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var writingRefreshGeneration: [String: UInt64] = [:]
   @ObservationIgnored var writingHistoryHolds: [String: WritingHistoryHold] = [:]
+  @ObservationIgnored lazy var writingCounts = WritingCounts(self)
   @ObservationIgnored let socket: String
   @ObservationIgnored let credential: DeviceCredential?
   @ObservationIgnored let webHost: (any WebHostPort)?
@@ -269,9 +270,7 @@ public final class EngineClient {
     editorPageTurns.removeAll()
     editorCommandReads.removeAll()
     editorDroppedScrolls.removeAll()
-    for task in writingRefreshTasks.values { task.cancel() }
-    writingRefreshTasks.removeAll()
-    writingRefreshGeneration.removeAll()
+    writingCounts.stop()
     for replica in replicas { replica.cancelInFlight() }
     for task in webHostTasks.values { task.cancel() }
     webHostTasks.removeAll()

@@ -1,4 +1,5 @@
 #if os(macOS)
+  import Foundation
   import SoyehtProtocol
   import Testing
 
@@ -40,6 +41,33 @@
     #expect(pane.caret == [0, 0])
   }
 
+  /// Go to Line for a line of the page: no page comes that the caret could land on. It lands at
+  /// once, in the text typed since, and no later page takes it back there.
+  @MainActor @Test(arguments: WritingSurfaceKind.allCases)
+  func goingToALineOfThePageLandsAtOnceAndOnlyOnce(kind: WritingSurfaceKind) async throws {
+    let pane = try longPane(kind)
+    let client = pane.engine.client
+    try pane.click(line: 5)
+    try pane.type("\n")
+    try await client.goToEditorLine("file-1", line: 11)
+    let read = pane.engine.view?.pageRead
+    try pane.draw()
+    #expect(pane.caret == [11, 0])
+    #expect(pane.engine.view?.pageRead == read)
+
+    try pane.type("x")
+    try pane.click(line: 20)
+    try pane.type("y")
+    try await pane.settle()
+    #expect(pane.engine.view?.pageRead != read)
+    #expect(pane.caret == [20, 8])
+    // Return in a screenplay leaves an empty line too.
+    let added = kind == .screenplay ? 2 : 1
+    let lines = pane.engine.text.components(separatedBy: "\n")
+    #expect(lines[11] == "xline \(11 - added)")
+    #expect(lines[20] == "line \(20 - added)y")
+  }
+
   @MainActor @Test func goingToTheEndWithoutAConnectionIsTold() async throws {
     let pane = try longPane()
     let client = pane.engine.client
@@ -68,6 +96,54 @@
     try whole.type("x")
     try await whole.settle()
     #expect(whole.engine.text == "x")
+  }
+
+  @MainActor @Test func formattingAllOfADocumentThatIsNotAllLoadedChangesNothing() async throws {
+    let client = try longPane().engine.client
+    var formats = 0
+    let answer = try #require(client.requestStub)
+    let file = try #require(client.editorFiles["file-1"]?.file)
+    client.requestStub = { method, params in
+      guard method == .writingFormat else { return try await answer(method, params) }
+      formats += 1
+      return try .encoded(WritingFormatResult(file: file))
+    }
+    client.writingDocuments["file-1"] = WritingDocumentView(document: document(file))
+    func bold(to end: TextPosition) async -> String? {
+      let range = TextRange(start: TextPosition(line: 0, column: 0), end: end)
+      do {
+        _ = try await client.formatWritingDocument(fileId: "file-1", range: range, kind: .bold)
+        return nil
+      } catch { return error.localizedDescription }
+    }
+
+    let refused = await bold(to: TextPosition(line: 1_999, column: 9))
+    #expect(
+      refused
+        == "Nothing was changed: only lines 1 to 2,000 of 3,000 are loaded, not the whole text. "
+        + "Select fewer lines to format them.")
+    #expect(formats == 0)
+    // A selection that stops before the end of the page is one the person made.
+    _ = await bold(to: TextPosition(line: 1_999, column: 0))
+    #expect(formats == 1)
+  }
+
+  /// A document past its limits is a long one, so which lines are loaded is said as well.
+  @MainActor @Test func theLineUnderAPageSaysItsLinesAndThatTheLimitWasPassed() throws {
+    let view = try #require(try longPane(.screenplay).engine.view)
+    let open = document(view.file)
+    var writing = WritingDocumentView(
+      document: open,
+      structure: WritingStructureResult(
+        document: open, slides: [], scenes: [], elements: [], variants: [], beats: [],
+        wordCount: 2, truncated: false))
+    #expect(
+      WritingDisplayText.footnote(view.viewport, of: writing) == "Lines 1 to 2,000 of 3,000")
+    writing.isPastLimits = true
+    #expect(
+      WritingDisplayText.footnote(view.viewport, of: writing)
+        == "Lines 1 to 2,000 of 3,000. "
+        + WritingDisplayText.pastLimits(open.kind, isOpen: true))
   }
 
   @MainActor @Test func copyingAllOfThePageSaysWhichLinesItWas() throws {
@@ -131,12 +207,35 @@
       }
       return try .encoded(engine.page(from: 0))
     }
-    await #expect(throws: ClientFailure.self) { try await client.loadWritingPane("pane-1") }
+    try await client.loadWritingPane("pane-1")
+    #expect(client.problem == nil)
     #expect(client.writingDocuments["file-1"]?.isPastLimits == true)
     #expect(client.writingDocuments["file-1"]?.structure == nil)
     #expect(
       WritingDisplayText.pastLimits(.screenplay)
         == "This screenplay is too long to show. It can have 10,000 elements and 1,000 scenes.")
+  }
+
+  /// The document got shorter than where the pane's page starts: the last page is read.
+  @MainActor @Test func aChangeOfADocumentThatGotShorterShowsItsLastPage() async throws {
+    let engine = try TextEngine(numbered(6_000), opened: 2_000)
+    let client = engine.client
+    try await client.goToEditorLine("file-1", line: 5_999)
+    #expect(try #require(engine.view?.viewport).fromLine > 2_500)
+    let answer = try #require(client.requestStub)
+    client.requestStub = { method, params in
+      guard method == .writingFormat else { return try await answer(method, params) }
+      try engine.truncate(to: 2_500)
+      return try .encoded(WritingFormatResult(file: engine.page(from: 0).file))
+    }
+    let file = try #require(engine.view?.file)
+    client.writingDocuments["file-1"] = WritingDocumentView(document: document(file))
+    let place = TextPosition(line: 5_999, column: 0)
+
+    _ = try await client.formatWritingDocument(
+      fileId: "file-1", range: TextRange(start: place, end: place), kind: .bold)
+    #expect(engine.view?.viewport?.toLine == 2_500)
+    #expect(engine.view?.viewport?.fromLine == 500)
   }
 
   private func document(_ file: FileDocument) -> WritingDocument {
