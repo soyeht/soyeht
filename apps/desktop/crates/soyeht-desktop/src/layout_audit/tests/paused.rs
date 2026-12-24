@@ -11,14 +11,12 @@ use crate::{
 use soyeht_client::{Event, machines::MachineId};
 use soyeht_protocol::client_policy::PaneShortcut;
 
-/// The computer a paused move went to is removed: the sheet says where the move stays, and that
-/// adding the computer again helps only when its engine is still the one the move went to.
+/// The computer a paused move went to is removed, with its engine or with another answering there:
+/// the sheet says where the move stays and that its pane offers to end it.
 pub(super) fn a_pause_over_a_computer_that_left_says_what_stays_open_and_closes()
 -> Result<(), String> {
-    for (changed, sentence) in [
-        (false, "Studio is no longer in this window."),
-        (true, "The Soyeht this move went to"),
-    ] {
+    let sentence = "This window no longer reaches the Soyeht this move went to";
+    for changed in [false, true] {
         let (mut window, mut closed) = (settled_moves_window()?, false);
         window.update(|wb, _, cx| {
             move_from(wb, "aria", cx);

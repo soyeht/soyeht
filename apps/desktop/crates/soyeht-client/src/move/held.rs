@@ -4,7 +4,8 @@
 //! forward the person's choices, so every rule here runs in a test without a window.
 
 use super::{
-    Action, Choice, Ended, Machine, Mover, Sheet, Side, Stage, Update,
+    Action, Choice, Ended, Machine, Mover, Outcome, Pause, Sheet, Side, Stage, Update,
+    alone::{Unreachable, offers, releases_in},
     machine::offers_session_move,
     menu::{self, Entry, Facts},
     words::fill,
@@ -12,12 +13,13 @@ use super::{
 use crate::{
     Connection, State, harness_picker,
     state::{MoveRecord, Unfinished},
+    timestamp,
 };
 use soyeht_protocol::{
     MovePeer, MoveSide, Pane, PaneMode,
     client_policy::{
-        MOVE_NO_COMPUTERS, MOVE_PAUSED_COMPUTER_REMOVED, MOVE_PAUSED_COMPUTER_REPLACED,
-        MOVE_PAUSED_SOURCE_AWAY, MOVE_REFUSAL_ENGINE_TOO_OLD, MOVE_THIS_COMPUTER, MOVE_TITLE,
+        MOVE_NO_COMPUTERS, MOVE_PAUSED_COMPUTER_GONE, MOVE_PAUSED_SOURCE_AWAY,
+        MOVE_REFUSAL_ENGINE_TOO_OLD, MOVE_RELEASE_QUESTION, MOVE_THIS_COMPUTER, MOVE_TITLE,
         MOVE_UNREACHABLE,
     },
 };
@@ -102,10 +104,23 @@ impl Computers {
         self.position(&record.peer.engine_id)
     }
 
+    /// These computers and `peer`, the other end of a move that is no machine of the window and that
+    /// nobody can ask, with its place among the others.
+    fn with_unreachable(&self, peer: &MovePeer) -> (Self, usize) {
+        let mut computers = self.clone();
+        computers.others.push(Computer {
+            peer: peer.clone(),
+            name: peer.name.clone(),
+            listed: peer.name.clone(),
+            machine: Arc::new(Unreachable),
+        });
+        (computers, self.others.len())
+    }
+
     /// Where the other end of an unfinished move is among the others, when this window can finish
     /// it: the carrier starts from the source's end of a move, so the machine in view must be its
-    /// source and the computer it went to a machine of this window. The banner shows its buttons by
-    /// this and the sheet opens by it: one rule.
+    /// source and the computer it went to a machine of this window. What the banner offers
+    /// ([`offers`](super::offers)) and the sheet it opens depend on it.
     pub fn holds_other_end(&self, open: &Unfinished) -> Option<usize> {
         let peer = open
             .peer
@@ -115,19 +130,14 @@ impl Computers {
     }
 
     /// Whether a move that starts on the source, as its engine last told `state`, waits and could
-    /// be finished or cancelled from this window.
+    /// be finished or cancelled from this window while the source answers.
     pub fn hold_an_open_move(&self, state: &State) -> bool {
         let open = state.unfinished_moves(&[], self.source_name());
-        open.iter().any(|open| self.holds_other_end(open).is_some())
+        open.iter().any(|open| {
+            let reaches = self.holds_other_end(open).is_some();
+            !offers(&open.side, &open.state, reaches, true).is_empty()
+        })
     }
-}
-
-/// How the other end of a move left the window: the person can still cancel the move from here once a
-/// computer that was removed is added again, and not when its engine was replaced.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Gone {
-    Removed,
-    Replaced,
 }
 
 /// What the person presses on the sheet.
@@ -166,9 +176,14 @@ pub struct Held {
     pub shown: bool,
     /// What the sheet calls the pane.
     pub pane_name: String,
-    /// The computers of the sheet that the person removed, or for which they accepted another
-    /// engine: the engine it lists there is not one its carrier would reach.
-    gone: Vec<(usize, Gone)>,
+    /// The computers of the sheet its carrier has no way to: one the person removed, one for which
+    /// they accepted another engine, and one that was no machine of the window when it opened.
+    gone: Vec<usize>,
+    /// The person is asked whether to release the session with nobody to say that it does not run
+    /// on the other computer.
+    asks_release: bool,
+    /// The source refused the release because its lease runs.
+    too_soon: bool,
     /// `None` in a replay, which has no engine to move between.
     mover: Option<Mover>,
 }
@@ -194,6 +209,8 @@ impl Held {
             shown: true,
             pane_name: pane_name.to_owned(),
             gone: Vec::new(),
+            asks_release: false,
+            too_soon: false,
             mover: None,
         }
     }
@@ -227,15 +244,19 @@ impl Held {
             .unfinished_moves(&[], computers.source_name())
             .into_iter()
             .find(|open| open.move_id == move_id)?;
-        let index = computers.holds_other_end(&open)?;
         let pane = state.pane(open.pane_id.as_deref()?)?;
-        Self::over_move(
-            state,
-            computers,
-            (pane, index),
-            (move_id, decision),
-            deliver,
-        )
+        let decision = (move_id, decision);
+        if let Some(index) = computers.holds_other_end(&open) {
+            return Self::over_move(state, computers, (pane, index), decision, deliver);
+        }
+        if !offers(&open.side, &open.state, false, true).contains(&decision.1) {
+            return None;
+        }
+        let (computers, index) = computers.with_unreachable(open.peer.as_ref()?);
+        let mut held = Self::over(state, &computers, (pane, index), move_id, deliver)?;
+        held.gone.push(index);
+        held.press(Act::Decide(decision.1));
+        Some(held)
     }
 
     /// "Bring it back" on the record of a pane whose session moved: the sheet opens on the move,
@@ -255,13 +276,51 @@ impl Held {
         Self::over_move(state, computers, (pane, index), decision, deliver)
     }
 
+    /// "Release it here anyway" on the record of a pane whose session went to a computer that is no
+    /// machine of the window: the sheet opens on the move and asks first, and nothing is sent.
+    pub fn releasing(
+        state: &State,
+        computers: &Computers,
+        pane_id: &str,
+        deliver: impl Fn(Update) + Send + Sync + 'static,
+    ) -> Option<Self> {
+        let (pane, record) = (state.pane(pane_id)?, state.move_record(pane_id)?);
+        if computers.reaches(&record).is_some() {
+            return None;
+        }
+        let (computers, index) = computers.with_unreachable(&record.peer);
+        let place = (pane, index);
+        let mut held = Self::over(state, &computers, place, &record.move_id, deliver)?;
+        held.gone.push(index);
+        held.sheet.stage = Stage::Ended(Ended::Paused {
+            move_id: Some(record.move_id),
+            lines: Vec::new(),
+            actions: vec![Action::Force],
+        });
+        held.asks_release = true;
+        Some(held)
+    }
+
     /// The sheet over the move `move_id` of `pane`, which is open on the computer at `index`, and
     /// does what `decision` says.
     fn over_move(
         state: &State,
         computers: &Computers,
-        (pane, index): (&Pane, usize),
+        place: (&Pane, usize),
         (move_id, decision): (&str, Action),
+        deliver: impl Fn(Update) + Send + Sync + 'static,
+    ) -> Option<Self> {
+        let mut held = Self::over(state, computers, place, move_id, deliver)?;
+        held.press(Act::Decide(decision));
+        Some(held)
+    }
+
+    /// The sheet over the move `move_id` of `pane`, which is open on the computer at `index`.
+    fn over(
+        state: &State,
+        computers: &Computers,
+        (pane, index): (&Pane, usize),
+        move_id: &str,
         deliver: impl Fn(Update) + Send + Sync + 'static,
     ) -> Option<Self> {
         let sheet = Sheet::over_open_move(
@@ -272,9 +331,6 @@ impl Held {
             move_id,
         );
         let mover = Self::mover(computers, deliver)?;
-        if let Some((index, move_id, choice, decision)) = sheet.deciding(decision) {
-            mover.finish(index, &move_id, choice, decision);
-        }
         Some(Self::with(sheet, &pane.name, mover))
     }
 
@@ -314,24 +370,36 @@ impl Held {
         self.is_paused() || matches!(self.sheet.stage, Stage::Moving { .. })
     }
 
-    /// What a paused sheet says beside its pause when closing it leaves the move where the window
-    /// shows nothing of it: what stays open and where (contract 26, section 10.2). None while the
-    /// banner or the record shows the move, which is while the source answers and the other end is a
-    /// machine of the window.
-    pub fn stays_open(&self, state: &State, computers: &Computers) -> Option<String> {
-        let other = self.sheet.candidate().filter(|_| self.is_paused())?;
-        let text = if computers.position(&other.engine_id).is_none() {
-            match self.end_gone()? {
-                Gone::Removed => MOVE_PAUSED_COMPUTER_REMOVED,
-                Gone::Replaced => MOVE_PAUSED_COMPUTER_REPLACED,
-            }
-        } else if state.connection != Connection::Connected {
-            MOVE_PAUSED_SOURCE_AWAY
-        } else {
-            return None;
+    /// The question the sheet shows in place of its page, before a release that nobody but the source
+    /// is asked about: the window cannot know whether the other computer runs the session. Any answer
+    /// but [`Action::Force`] closes the sheet and leaves the move as it is.
+    pub fn release_question(&self, computers: &Computers) -> Option<String> {
+        let other = self.sheet.candidate().filter(|_| self.asks_release)?;
+        Some(said(MOVE_RELEASE_QUESTION, &other.name, computers))
+    }
+
+    /// What a paused sheet says: its pause, when a source whose lease runs lets go of the session, and
+    /// what stays open and where when the source does not answer or the other end left the window (contract
+    /// 26, section 10.2).
+    pub fn paused_lines(&self, state: &State, computers: &Computers) -> Vec<String> {
+        let (Stage::Ended(Ended::Paused { lines, .. }), Some(other)) =
+            (&self.sheet.stage, self.sheet.candidate())
+        else {
+            return Vec::new();
         };
+        let committed = state.move_committed_at(&self.sheet.pane_id);
         let source = computers.source_name();
-        Some(fill(text, &[("machine", &other.name), ("source", source)]))
+        let mut lines = if self.too_soon && self.end_gone() {
+            vec![releases_in(committed, timestamp::now(), source)]
+        } else {
+            lines.clone()
+        };
+        if state.connection != Connection::Connected {
+            lines.push(said(MOVE_PAUSED_SOURCE_AWAY, &other.name, computers));
+        } else if computers.position(&other.engine_id).is_none() {
+            lines.push(said(MOVE_PAUSED_COMPUTER_GONE, &other.name, computers));
+        }
+        lines
     }
 
     /// What the chip of the pane says while the sheet is hidden and the engine has told no phase of
@@ -347,15 +415,15 @@ impl Held {
     /// sheet that lists it and has begun nothing is over with (`true`: the window forgets it). A
     /// move with that computer as its other end is cancelled, and its sheet says how that ended; a
     /// move with another goes on.
-    pub fn engine_changed(&mut self, engine_id: &str, gone: Gone) -> bool {
+    pub fn engine_changed(&mut self, engine_id: &str) -> bool {
         let listed = &self.sheet.candidates;
         let Some(index) = listed.iter().position(|c| c.engine_id == engine_id) else {
             return false;
         };
-        self.gone.push((index, gone));
         if !self.has_begun() {
             return true;
         }
+        // The other end is asked once more, while a removed one may still answer.
         if self.sheet.chosen == Some(index) {
             // A carrier that has not named the move yet has only its run to cancel.
             match self.sheet.move_id {
@@ -363,13 +431,14 @@ impl Held {
                 None => self.abandon(),
             }
         }
+        self.gone.push(index);
         false
     }
 
-    /// How the other end of the move left the window, when it did.
-    fn end_gone(&self) -> Option<Gone> {
-        let mut gone = self.gone.iter();
-        gone.find_map(|(index, gone)| (self.sheet.chosen == Some(*index)).then_some(*gone))
+    /// Whether the carrier has no way to the other end of the move.
+    fn end_gone(&self) -> bool {
+        let chosen = self.sheet.chosen;
+        chosen.is_some_and(|index| self.gone.contains(&index))
     }
 
     /// Cancels what the carrier does, for a window that is about to forget the move.
@@ -381,9 +450,10 @@ impl Held {
 
     /// What a press on the sheet does to it. `true` when the move is over with, and the window
     /// forgets it. A paused sheet always closes: that cancels nothing on either end, and the sheet
-    /// says where the move stays ([`Self::stays_open`]).
+    /// says where the move stays ([`Self::paused_lines`]). A release that nobody but the source is
+    /// asked about is done at a second press, after [`Self::release_question`].
     pub fn press(&mut self, act: Act) -> bool {
-        let end_gone = self.end_gone().is_some();
+        let end_gone = self.end_gone();
         let sheet = &mut self.sheet;
         match act {
             // Its carrier would ask, or move to, an engine it names wrongly: the window opens the
@@ -431,8 +501,13 @@ impl Held {
                 sheet.try_again();
                 self.check();
             }
+            Act::Decide(Action::Force) if end_gone && !self.asks_release => {
+                self.asks_release = true;
+            }
             Act::Decide(action) => {
+                self.asks_release = false;
                 if let Some((index, move_id, choice, decision)) = sheet.deciding(action) {
+                    let decision = if end_gone { decision.alone() } else { decision };
                     sheet.begin();
                     if let Some(mover) = &self.mover {
                         mover.finish(index, &move_id, choice, decision);
@@ -461,23 +536,39 @@ impl Held {
     /// window forgets it (one that moved, behind a closed sheet).
     pub fn told(&mut self, update: Update) -> bool {
         let pushed = matches!(update, Update::Pushed(Ok(_)));
+        let pause = match &update {
+            Update::Ended {
+                outcome: Outcome::Paused(pause),
+                ..
+            } => Some(pause.clone()),
+            _ => None,
+        };
+        self.too_soon = pause == Some(Pause::TooSoon);
         self.sheet.apply(update);
         // The branch is on its origin: every computer is asked afresh, for the bundle is smaller.
         if pushed && self.sheet.stage == Stage::Choosing {
             self.check();
         }
-        let end_gone = self.end_gone().is_some();
+        let end_gone = self.end_gone();
         let Stage::Ended(ended) = &mut self.sheet.stage else {
             return false;
         };
-        // Finished, a move whose computer changed its engine would go on to one it was not begun
-        // with.
-        if let Ended::Paused { actions, .. } = ended
-            && end_gone
+        // With nobody to ask at the other end the move cannot be finished: what did not commit is
+        // cancelled on the source, and what did is released by force.
+        if let (Ended::Paused { lines, actions, .. }, Some(pause), true) = (ended, pause, end_gone)
         {
-            actions.retain(|action| *action != Action::Finish);
+            let committed = matches!(pause, Pause::Nowhere | Pause::TooSoon);
+            *actions = vec![if committed {
+                Action::Force
+            } else {
+                Action::CancelMove
+            }];
+            // The window cannot know that the other computer did not start the session.
+            if pause == Pause::Nowhere {
+                lines.clear();
+            }
         }
-        let gone = !self.shown && matches!(ended, Ended::Moved(_));
+        let gone = !self.shown && matches!(self.sheet.stage, Stage::Ended(Ended::Moved(_)));
         self.shown = self.shown || !gone;
         gone
     }
@@ -495,6 +586,12 @@ pub fn pane_entry(state: &State, computers: &Computers, open: Option<&Held>, pan
         obstacle: obstacle.as_deref(),
         connected: state.connection == Connection::Connected,
     })
+}
+
+/// A sentence of a move with its computers filled in: the other end, `machine`, and the source.
+fn said(text: &str, machine: &str, computers: &Computers) -> String {
+    let source = computers.source_name();
+    fill(text, &[("machine", machine), ("source", source)])
 }
 
 /// The harness of a pane as the person knows it.

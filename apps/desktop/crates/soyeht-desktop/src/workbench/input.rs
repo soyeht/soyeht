@@ -76,7 +76,7 @@ impl Workbench {
         }
         // So are they while the sheet of "Move to..." is, whose close button hides a running move.
         if crate::move_ui::has_keys(self) {
-            if keystroke.key == "escape" {
+            if crate::move_ui::closes(self, &keystroke.key) {
                 crate::move_ui::act(self, crate::move_ui::Act::Close, cx);
             }
             cx.stop_propagation();

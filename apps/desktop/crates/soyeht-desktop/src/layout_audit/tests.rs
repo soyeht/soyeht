@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use soyeht_client::{Event, keep_awake::text, machines::MachineId};
 use soyeht_protocol::client_policy::{MACHINE_REMOVE_MOVE_AWAY, MACHINE_REMOVE_MOVE_OPEN};
 
+mod alone;
 mod paused;
 
 const VECTORS: &str = include_str!("../../../../../../contracts/vectors/layout-overlap.json");
@@ -603,6 +604,7 @@ fn no_view_collides_at_any_size() {
     report.extend(a_machine_that_is_removed_ends_its_moves().err());
     report.extend(a_machine_a_move_starts_from_is_not_removed().err());
     report.extend(a_machine_that_is_away_is_asked_about_with_the_move_it_leaves().err());
+    report.extend(alone::a_move_with_no_computer_to_ask_is_ended_from_its_pane().err());
     report
         .extend(paused::a_pause_over_a_computer_that_left_says_what_stays_open_and_closes().err());
     report.extend(paused::a_paused_move_does_not_keep_a_source_that_never_answers().err());

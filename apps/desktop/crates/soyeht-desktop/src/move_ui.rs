@@ -58,6 +58,12 @@ pub(crate) fn has_keys(window: &Workbench) -> bool {
         && !crate::avatar_settings_ui::shown(window)
 }
 
+/// Whether `key` closes the sheet: Escape, and Return while it asks before a release, which leaves the
+/// move as it is. A release cannot be undone, so it takes a press on its own button.
+pub(crate) fn closes(window: &Workbench, key: &str) -> bool {
+    key == "escape" || (key == "enter" && release_question(window).is_some())
+}
+
 /// The row "Move to..." of the pane's menu: whether it works, and why not.
 pub(crate) fn entry(window: &Workbench, pane: &Pane) -> soyeht_client::r#move::menu::Entry {
     soyeht_client::r#move::pane_entry(
@@ -109,6 +115,20 @@ pub(crate) fn bring_back(window: &mut Workbench, pane_id: &str, cx: &mut Context
     begin_held(window, cx, |state, computers, deliver| {
         Held::bringing_back(state, computers, pane_id, deliver)
     });
+}
+
+/// "Release it here anyway" on the record of a pane whose session went to a computer that is no
+/// machine of the window: the sheet opens on the move and asks first.
+pub(crate) fn release(window: &mut Workbench, pane_id: &str, cx: &mut Context<Workbench>) {
+    begin_held(window, cx, |state, computers, deliver| {
+        Held::releasing(state, computers, pane_id, deliver)
+    });
+}
+
+/// The question the sheet on screen asks before a release, when it asks one.
+pub(crate) fn release_question(window: &Workbench) -> Option<String> {
+    let held = window.moving.as_ref().filter(|held| held.shown)?;
+    held.release_question(&window.computers)
 }
 
 /// What the carrier of the move of `machine` tells. A move the person closed the sheet of is not there

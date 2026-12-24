@@ -28,7 +28,7 @@ use soyeht_client::{
     machines::{
         self, Clock, EngineInView, Linger, MachineId, NotAdded, Presence, Route, Set, Target,
     },
-    r#move::{Gone, Held},
+    r#move::Held,
 };
 use soyeht_protocol::client_policy::{MACHINE_NOT_SAVED, MACHINE_SAME_ENGINE};
 use std::{
@@ -464,8 +464,7 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
         .and_then(|presence| presence.changed_to().map(str::to_owned));
     if let Some(answered) = answered {
         let replaced = window.machines.set.confirm(id, &answered);
-        let replaced = replaced.as_deref().map(|engine| (engine, Gone::Replaced));
-        end_moves_of(window, id, replaced);
+        end_moves_of(window, id, replaced.as_deref());
         show_dialling(window, id, cx);
         // What was kept for the old engine is dropped with its replica, in view or parked.
         if let Some(parked) = window.machines.parked.get_mut(id) {
@@ -478,14 +477,14 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
     cx.notify();
 }
 
-/// Ends the open moves that have the machine `id` as an end, whose engine is `gone` as it says: their
+/// Ends the open moves that have the machine `id` as an end, whose `engine` left the window: their
 /// handle of it reaches the new engine, which knows nothing of them, or none once `id` is removed.
-fn end_moves_of(window: &mut Workbench, id: &MachineId, gone: Option<(&str, Gone)>) {
+fn end_moves_of(window: &mut Workbench, id: &MachineId, engine: Option<&str>) {
     if let Some((Some(held), _)) = moving_of(window, id) {
         // Its panes go with the old engine; the other end is told.
         held.abandon();
     }
-    let Some((engine, gone)) = gone else {
+    let Some(engine) = engine else {
         return;
     };
     let parked = window.machines.parked.values_mut();
@@ -494,7 +493,7 @@ fn end_moves_of(window: &mut Workbench, id: &MachineId, gone: Option<(&str, Gone
     for (moving, updates) in std::iter::once(in_view).chain(parked) {
         if moving
             .as_mut()
-            .is_some_and(|held| held.engine_changed(engine, gone))
+            .is_some_and(|held| held.engine_changed(engine))
         {
             (*moving, *updates) = (None, None);
         }
