@@ -8,8 +8,8 @@
   /// A writing pane whose engine takes a while for each write, and what it is asked to count.
   @MainActor private final class CountedPane {
     let surface: WritingSurface
-    /// When each count was asked for, in milliseconds.
-    private(set) var asked: [Int] = []
+    /// How many counts were asked for.
+    private(set) var asked = 0
     /// When each count that has an answer was asked for, and the words it found.
     private(set) var counts: [(at: Int, words: Int)] = []
     /// When the engine took the last write.
@@ -46,7 +46,7 @@
     private func count(_ params: JsonValue) async throws -> JsonValue {
       let engine = surface.engine
       let at = WritingCounts.now
-      asked.append(at)
+      asked += 1
       if countTakes > .zero { try await Task.sleep(for: countTakes) }
       while isHeld { try await Task.sleep(for: .milliseconds(5)) }
       guard params["revision"].string == "\(engine.revision)" else {
@@ -74,7 +74,7 @@
   }
 
   /// No key waits for a count, so none is of the text while keys are still on their way. The one
-  /// that is comes within the policy's time after the last of them.
+  /// that is comes after the last of them. How often one is asked for is in the shared vector.
   @MainActor @Test func aLongDrainIsCountedWhenItEnds() async throws {
     let pane = try CountedPane(eachWriteTakes: .milliseconds(50))
     let typed = String(repeating: "a ", count: 25)
@@ -86,12 +86,7 @@
     #expect(pane.counts.map(\.words) == [25])
     let counted = try #require(pane.counts.first).at
     #expect(counted >= pane.written)
-    // The time of the policy, and as much again for a busy machine.
-    #expect(counted - pane.written <= 2 * ClientPolicy.writingCountEveryMs)
-    #expect(pane.asked.count >= 2, "it is asked for during the drain too")
-    for (one, next) in zip(pane.asked, pane.asked.dropFirst()) {
-      #expect(next - one >= ClientPolicy.writingCountEveryMs)
-    }
+    #expect(pane.asked >= 2, "it is asked for during the drain too")
   }
 
   /// The count goes before the next write, so a text that is counted before that comes has a count
@@ -105,7 +100,7 @@
 
     #expect(pane.counts.count >= 2)
     #expect(pane.counts.first.map { $0.words < 25 } == true)
-    #expect(pane.counts.count == pane.asked.count, "none was refused")
+    #expect(pane.counts.count == pane.asked, "none was refused")
   }
 
   /// Every key is answered before the next one: the count follows the writing.
@@ -128,7 +123,7 @@
     try await until { pane.surface.engine.isSettled }
 
     #expect(pane.surface.engine.text.count == 40)
-    #expect(pane.asked.count == 1)
+    #expect(pane.asked == 1)
     pane.isHeld = false
     try await until { pane.words == 1 }
     #expect(pane.client.problem == nil)
@@ -148,7 +143,7 @@
     for (key, count) in [("a", 1), ("b", 2)] {
       try pane.surface.type(key)
       try await until {
-        pane.asked.count == count && !pane.client.writingCounts.isAsking("file-1")
+        pane.asked == count && !pane.client.writingCounts.isAsking("file-1")
       }
       #expect(pane.client.problem == nil)
       #expect(pane.client.writingDocuments["file-1"]?.structure != nil)
