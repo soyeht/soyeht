@@ -16,6 +16,13 @@ public struct WritingDocumentView: Sendable {
 }
 
 extension EngineClient {
+  /// What a writing pane keys its load on: its document and the connection. The snapshot of a new
+  /// connection holds neither the page nor why a save failed, so the pane reads its document again.
+  public func writingLoadKey(_ paneId: String) -> String {
+    let view = writingDocuments.values.first { $0.document.file.paneId == paneId }
+    return "\(view?.loadIdentity ?? paneId):\(connectionRevision)"
+  }
+
   func applyWritingSnapshot(_ sections: [String: [JsonValue]], panes: [Pane]) throws {
     let live = Dictionary(
       uniqueKeysWithValues: panes.lazy.filter { $0.mode == .writing }.map { ($0.paneId, $0) })

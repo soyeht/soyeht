@@ -23,7 +23,7 @@ struct WritingTextPane: View {
 
   var body: some View {
     WritingPaneChrome(
-      chrome: chrome,
+      chrome: chrome, context: context,
       resolve: { size -> WritingResolvedPane<WritingDocument>? in
         guard let document = context.writing?.document,
           let plan = layoutPlan(size: size, document: document)
@@ -95,8 +95,7 @@ struct WritingTextPane: View {
 
   private func writingHeader(document: WritingDocument?) -> some View {
     WritingChromeHeader(
-      paneId: pane.paneId, title: context.documentFileName,
-      metadata: wordCountLabel,
+      context: context, metadata: wordCountLabel,
       companionLinked: companionLinked, opacity: chrome.opacity,
       headerDrag: headerDrag,
       onHover: { chrome.send(.headerHoverChanged($0)) },
