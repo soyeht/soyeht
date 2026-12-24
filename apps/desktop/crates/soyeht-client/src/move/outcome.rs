@@ -63,8 +63,10 @@ pub enum Pause {
     /// This computer, the source, did not answer the person's cancel: the session is not released here
     /// yet, and "Cancel the move" asks again.
     CancellingHere,
-    /// The source was still committing when it was asked to cancel, and the commit did not end while
-    /// the carrier waited. "Cancel the move" asks the source again.
+    /// The source is still committing, so it did not take the cancel. After the target's own cancel
+    /// the carrier waited for the commit first; a plain cancel the source answers `pane_busy` does
+    /// not wait, and with no computer at the other end nothing is sent to a source that says
+    /// `committing`. "Cancel the move" asks the source again.
     Committing,
 }
 

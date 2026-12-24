@@ -267,9 +267,7 @@ extension MoveCall {
       .source, releaseMethod, releaseParams, tries)
     switch released {
     case .success: return .end(outcome)
-    case .failure(.failed(let failure)) where failure.isBusy: return .end(.paused(.committing))
-    case .failure(.failed(let failure)) where failure.isLost: return .end(.paused(.cancellingHere))
-    case .failure(let halt): return .end(endedBy(.source, halt, .cancelled))
+    case .failure(let halt): return .end(unreleased(halt))
     }
   }
 

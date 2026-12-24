@@ -2592,7 +2592,7 @@
         }
       },
       {
-        "name": "cancelling a move whose source does not answer stops asking after a request's time",
+        "name": "cancelling a move whose source does not answer stops asking after a request's time (13 tries: requestTimeoutMs / 1000 + 1, for a retry pause of 1 s)",
         "section": "8.3",
         "start": {
           "source": "prepared",
