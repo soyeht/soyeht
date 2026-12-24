@@ -779,15 +779,9 @@ mod tests {
             let there = asked(place.sized(&parked.state, shell.clone()));
             // The machine in view has the same panes, and asks for the size they are drawn at.
             this.state.expect_open(7, &workspace_id);
-            let here = asked(this.sized(shell.clone()));
+            let here = asked(this.sized(shell));
             assert!(here.is_some());
             assert_eq!(there, here);
-            // A terminal that runs a harness has the room of a shell.
-            let mut running = shell;
-            if let Command::CreateTerminal { harness, .. } = &mut running {
-                *harness = Some("registry.some".to_owned());
-            }
-            assert_eq!(asked(this.sized(running)), here);
         });
     }
 

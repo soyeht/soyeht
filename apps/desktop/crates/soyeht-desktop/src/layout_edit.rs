@@ -240,6 +240,17 @@ mod tests {
             let ticket = this.next_ticket();
             expect(&mut this.state, ticket);
             let asked = size_of(this, ticket);
+            // The room is the terminal's, whether it runs a shell or a harness.
+            for harness in [None, Some("registry.some".to_owned())] {
+                let command = this.sized(Command::CreateTerminal {
+                    workspace_id: this.workspace_id().unwrap(),
+                    harness,
+                    cwd: None,
+                    size: None,
+                    ticket,
+                });
+                assert!(matches!(command, Command::CreateTerminal { size, .. } if size == asked));
+            }
             let anchor = this.state.pane("t").unwrap();
             let mut pane = serde_json::to_value(anchor).unwrap();
             pane["paneId"] = json!(id);
