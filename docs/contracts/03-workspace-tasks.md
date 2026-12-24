@@ -92,7 +92,11 @@ the first prompt (title, description, must not change, how to verify, existing s
 comments, worktree). The prompt never exceeds the prompt limit: a long description or subitem
 list is cut with a marker, and the newest comments are kept, with a line that says how many
 earlier ones were left out. A dispatch that cannot advance is logged and does not hold back
-the dispatches of other tasks. A dispatch made while the engine has no link to the process
+the dispatches of other tasks. When the harness of a pane that has to start (or be made) again for its
+task cannot be found or read, the engine tries again a few times at growing intervals: the task gets a
+comment at the first failure, and a repeat of the request is answered with the failure. After the last
+try the task returns to `todo`, its attempt closes as “returned” with the reason, and the pane, if it is
+still there, stays idle. A dispatch made while the engine has no link to the process
 supervisor (it has just started, or is reconnecting) is accepted like the opening of any pane:
 the task is claimed, and its pane starts when the link is back. Until then the pane shows as
 starting and can be closed. If the task is taken back before the first prompt (the pane is closed,
@@ -196,7 +200,8 @@ permissions, failed CI without a live pane, refused moves. Each item has
 sends the prompt if the pane is idle; if it is in a turn, it waits. Typical
 use: prompt “pull the next task with task_next; if empty, reply 'nothing to do'”.
 Stop when: rounds exhausted, `task_next` returned empty 3 consecutive times,
-or you turned it off. The prompt is at most the prompt limit (the same bound as a typed
+or you turned it off. Three tasks in a row that the pane lost because it could not start for them
+(section 5) end the loop too. The prompt is at most the prompt limit (the same bound as a typed
 prompt). A loop that cannot send its prompt is logged and held back for one interval; the
 loops of other panes go on.
 Maximum rounds: PENDING Q1 (assumed 10, configurable, 0 = unlimited).

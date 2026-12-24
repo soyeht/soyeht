@@ -8,43 +8,41 @@ public struct MoveRoute: Sendable {
   public let targets: [MoveComputer]
   /// What the words of a move call the source in this window.
   public let here: String
+  /// Whether the engine of the source offers `session-move`.
+  let sourceOffersMove: Bool?
 
-  public init(source: MoveParty, targets: [MoveComputer], here: String) {
-    self.source = source
+  init(source: MoveComputer, targets: [MoveComputer]) {
+    self.source = source.party
     self.targets = targets
-    self.here = here
+    here = source.name
+    sourceOffersMove = source.offersMove
   }
 
-  /// The targets known to take a session: one that has not answered may, once it does.
-  var takers: Int { targets.count { $0.offersMove == true } }
+  /// What each engine said of `session-move`, by the names of this window.
+  var offers: (source: MoveOffer, others: [MoveOffer]) {
+    (
+      MoveOffer(name: here, offersMove: sourceOffersMove),
+      targets.map { MoveOffer(name: $0.name, offersMove: $0.offersMove) }
+    )
+  }
 }
 
 /// Whether "Move to…" is offered for a pane, and the sheet it opens.
 public enum MoveSheetEntry {
-  /// An agent pane of a connected engine that offers `session-move`, with a computer to move to.
-  /// The computers are counted last, only for a pane that could move.
-  public static func offered(
-    connected: Bool, engineOffersMove: Bool, mode: PaneMode, computers: @autoclosure () -> Int
-  ) -> Bool {
-    connected && engineOffersMove && mode == .agent && computers() > 0
-  }
-
-  /// Whether "Move to…" is offered for `paneId` now: what the Pane menu enables by, and what the
-  /// sheet opens by. The record of a session that moved, and one whose move is open, have none.
+  /// The item "Move to…" for `paneId` now: what the Pane menu shows, and what the sheet opens by.
   @MainActor
-  public static func offered(for paneId: String, in client: EngineClient) -> Bool {
-    guard let pane = client.pane(paneId), !MoveRecord.isOf(pane),
-      !client.openMoves.waits(on: paneId)
-    else { return false }
-    return offered(
-      connected: client.connected, engineOffersMove: client.engineOffers(.session_move),
-      mode: pane.mode, computers: client.moveRoute?()?.takers ?? 0)
+  public static func menu(for paneId: String, in client: EngineClient) -> MoveMenuEntry {
+    guard let pane = client.pane(paneId) else { return .disabled(nil) }
+    return .of(
+      mode: pane.mode, movedTo: MoveRecord.isOf(pane) ? pane.move?.peer.name : nil,
+      moving: client.openMoves.waits(on: paneId), connected: client.connected,
+      offers: { client.moveRoute?()?.offers })
   }
 
   /// The sheet of `paneId`, or none when "Move to…" is not offered for it.
   @MainActor
   public static func model(for paneId: String, in client: EngineClient) -> MoveSheetModel? {
-    guard offered(for: paneId, in: client), let pane = client.pane(paneId),
+    guard menu(for: paneId, in: client) == .enabled, let pane = client.pane(paneId),
       let route = client.moveRoute?()
     else { return nil }
     let harness = pane.agent.flatMap { client.harness(id: $0.harness)?.name } ?? ""

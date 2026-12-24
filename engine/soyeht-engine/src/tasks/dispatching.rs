@@ -7,20 +7,25 @@ use super::{
     worktree::{self, PreparedWorktree, WorktreePort},
 };
 use crate::{
-    agents::{Changes, mode_ceiling::ModeCeiling, state::State},
+    agents::{
+        Changes,
+        mode_ceiling::ModeCeiling,
+        preparation::prepare_harness,
+        registry::{self, PreparedHarness},
+        state::State,
+    },
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
-    model::{self, PaneSetup as _, RunningPane, StoredPane},
+    model::{self, RunningPane},
     offload::{Offload, SharedPort},
     panes::persist_new_pane,
     ports::StorePort,
-    screen::Screen,
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{
-    Actor, PaneMode, PaneState, PromptOrigin, Role, Task, TaskDispatchParams, TaskExecutor,
-    TaskMove, TaskNextParams, TaskState, TaskWorktree, method,
+    Actor, PaneState, PromptOrigin, Role, Task, TaskDispatchParams, TaskExecutor, TaskMove,
+    TaskNextParams, TaskState, TaskWorktree, method,
 };
 use soyeht_store::{
     database::Change,
@@ -36,6 +41,7 @@ use uuid::Uuid;
 /// ceiling that dispatcher puts on the pane.
 struct NewExecutor {
     preset: TaskExecutor,
+    harness: PreparedHarness,
     pane_id: String,
     actor: String,
     ceiling: Option<ModeCeiling>,
@@ -77,7 +83,18 @@ impl TaskDispatchChange {
 }
 
 impl Core {
+    /// `task.dispatch`. The program of the harness is read off the lock (`prepare_harness`) once the
+    /// checks allow the dispatch, and the request is then judged again with it.
     pub(crate) fn task_dispatch(&mut self, connection: &str, raw: &Value) -> Result<Outcome> {
+        self.dispatch_with(connection, raw, None)
+    }
+
+    fn dispatch_with(
+        &mut self,
+        connection: &str,
+        raw: &Value,
+        harness: Option<PreparedHarness>,
+    ) -> Result<Outcome> {
         let params: TaskDispatchParams = parameters(raw)?;
         if let Some(result) = self.repeated_mutation(connection, method::TASK_DISPATCH, raw)? {
             return self.continue_dispatch(&params.workspace_id, &params.task_id, result);
@@ -86,6 +103,17 @@ impl Core {
         require_dispatch_role(&actor)?;
         let current = super::api::task(&self.store, &params.workspace_id, &params.task_id)?;
         let (preset, ceiling) = preflight(self, &actor, &current, &params.preset)?;
+        let Some(harness) = harness else {
+            let id = required_harness(&preset)?.to_owned();
+            return Ok(prepare_harness(
+                self,
+                connection,
+                method::TASK_DISPATCH,
+                raw,
+                move |directory| registry::prepare(directory, &id),
+                |core, connection, raw, harness| core.dispatch_with(connection, raw, Some(harness)),
+            ));
+        };
         // The chief's call counts once it passed every check that needs no process.
         if let (Role::Chief, Some(chief)) = (&actor.role, actor.pane_id.as_deref()) {
             crate::agents::chief_panes::admit(self, chief, &params.workspace_id)?;
@@ -98,6 +126,7 @@ impl Core {
             current,
             NewExecutor {
                 preset,
+                harness,
                 pane_id,
                 actor: actor_name,
                 ceiling,
@@ -111,7 +140,8 @@ impl Core {
     /// answers with `result`. A failure of this task's own row (its worktree, pane, session
     /// or prompt) reaches the caller; the other rows are advanced too, and one that cannot
     /// advance is logged and does not fail this call. No link to the supervisor is not a failure:
-    /// the reservation is durable and the pane starts when the link is back.
+    /// the reservation is durable and the pane starts when the link is back. While the pane waits to
+    /// be tried again, the caller gets the failure of its last try (`retry`).
     fn continue_dispatch(
         &mut self,
         workspace: &str,
@@ -120,6 +150,7 @@ impl Core {
     ) -> Result<Outcome> {
         let Some(request) = self.worktree_request(workspace, task_id)? else {
             self.advance_dispatches_for(workspace, task_id)?;
+            retry::failure(self, workspace, task_id)?;
             return Ok(Outcome::Reply(result));
         };
         let (workspace, task_id) = (workspace.to_owned(), task_id.to_owned());
@@ -183,6 +214,7 @@ impl Core {
     ) -> Result<Value> {
         let NewExecutor {
             preset,
+            harness: prepared,
             pane_id,
             actor,
             ceiling,
@@ -194,7 +226,7 @@ impl Core {
         let harness = required_harness(&preset)?.to_owned();
         let model = preset.model.clone().unwrap_or_default();
         let repository = PathBuf::from(model::workspace(&self.store, &workspace)?.path);
-        let prepared = prepare_new_pane(
+        let prepared = pane::prepare(
             self,
             &current,
             &pane_id,
@@ -202,6 +234,7 @@ impl Core {
                 .to_str()
                 .ok_or_else(|| errors::invalid("Workspace path must be UTF-8"))?,
             &preset,
+            prepared,
             ceiling,
         )?;
         let saved = prepared.0.clone();
@@ -271,7 +304,7 @@ impl Core {
             if checkpoint.stage != "prompt_accepted" {
                 waiting = true;
                 // A row that cannot advance is logged under its own key and the others go on.
-                let advanced = self.advance_task_dispatch(&workspace, &task, checkpoint);
+                let advanced = self.advance_task_dispatch(&workspace, &task, checkpoint, None);
                 self.background
                     .report(&format!("task_dispatch_row:{workspace}:{task}"), &advanced);
                 if let Err(error) = advanced
@@ -284,11 +317,14 @@ impl Core {
         own_failure.map_or(Ok(waiting), Err)
     }
 
+    /// Takes the dispatch as far as it goes now. `harness` is what the pane it needs was prepared
+    /// with, off the lock; without it, a pane that needs one is left for the job that reads it.
     fn advance_task_dispatch(
         &mut self,
         workspace: &str,
         task_id: &str,
         mut checkpoint: DispatchCheckpoint,
+        harness: Option<PreparedHarness>,
     ) -> Result<()> {
         let task = super::api::task(&self.store, workspace, task_id)?;
         let pane_id = checkpoint
@@ -307,9 +343,10 @@ impl Core {
                 // reconciliation of the new link leaves its pane alone, and the tick goes on.
                 return Ok(());
             }
-            if !self.ensure_task_pane(&task, &pane_id, &checkpoint)? {
+            if !self.ensure_task_pane(&task, &pane_id, &checkpoint, harness)? {
                 return Ok(());
             }
+            retry::started(self, &pane_id);
             checkpoint.stage = "pane_opened".into();
             self.store
                 .record_dispatch_checkpoint(workspace, task_id, &checkpoint)
@@ -335,7 +372,9 @@ impl Core {
             move |core, prepared| match core
                 .record_worktree(&workspace, &task_id, reserved, prepared?)?
             {
-                Some(checkpoint) => core.advance_task_dispatch(&workspace, &task_id, checkpoint),
+                Some(checkpoint) => {
+                    core.advance_task_dispatch(&workspace, &task_id, checkpoint, None)
+                }
                 None => Ok(()),
             },
         )
@@ -525,6 +564,7 @@ impl Core {
         task: &Task,
         pane_id: &str,
         checkpoint: &DispatchCheckpoint,
+        harness: Option<PreparedHarness>,
     ) -> Result<bool> {
         let cwd = checkpoint
             .worktree_path
@@ -537,10 +577,14 @@ impl Core {
                 self.start_reserved_task_pane(task, pane_id, cwd)?;
                 return Ok(true);
             }
-            return self.restart_task_pane(task, pane_id, cwd);
+            return self.restart_task_pane(task, pane_id, cwd, harness);
         }
         let preset = self.effective_task_preset(task, None)?;
-        let prepared = prepare_new_pane(self, task, pane_id, cwd, &preset, None)?;
+        let Some(harness) = harness else {
+            pane::read_harness(self, task, required_harness(&preset)?)?;
+            return Ok(false);
+        };
+        let prepared = pane::prepare(self, task, pane_id, cwd, &preset, harness, None)?;
         let saved = prepared.0.clone();
         let state = prepared.1.clone();
         let screen = prepared.2;
@@ -590,7 +634,13 @@ impl Core {
         Ok(())
     }
 
-    fn restart_task_pane(&mut self, task: &Task, pane_id: &str, cwd: &str) -> Result<bool> {
+    fn restart_task_pane(
+        &mut self,
+        task: &Task,
+        pane_id: &str,
+        cwd: &str,
+        harness: Option<PreparedHarness>,
+    ) -> Result<bool> {
         let existing = self
             .panes
             .get(pane_id)
@@ -603,8 +653,12 @@ impl Core {
             return Ok(false);
         }
         let preset = self.effective_task_preset(task, Some(pane_id))?;
-        let (launch, digest) =
-            crate::agents::registry::prepare(&self.directory, required_harness(&preset)?)?;
+        let id = required_harness(&preset)?;
+        let Some(harness) = harness else {
+            pane::read_harness(self, task, id)?;
+            return Ok(false);
+        };
+        let (launch, digest) = harness.of(id)?;
         crate::agents::adapter_consent::require(&self.store, &launch, None)?;
         let state = old_state.restart_for_task(launch, digest, &preset)?;
         let old_instance = existing.stored.instance_id.clone();
@@ -723,49 +777,6 @@ impl Core {
     }
 }
 
-fn prepare_new_pane(
-    core: &Core,
-    task: &Task,
-    pane_id: &str,
-    cwd: &str,
-    preset: &TaskExecutor,
-    ceiling: Option<ModeCeiling>,
-) -> Result<(StoredPane, State, Screen)> {
-    let (launch, digest) =
-        crate::agents::registry::prepare(&core.directory, required_harness(preset)?)?;
-    // A task is started by an agent or a rule, never by the person who reads the notice.
-    crate::agents::adapter_consent::require(&core.store, &launch, None)?;
-    let mode = core.new_pane_mode(preset)?;
-    let mut state = State::new(launch, digest, mode)?;
-    state.mode_ceiling = ceiling;
-    for (name, value) in [("model", &preset.model), ("effort", &preset.effort)] {
-        if let Some(value) = value {
-            state
-                .requested_options
-                .insert(name.into(), soyeht_protocol::ConfigValue::V0(value.clone()));
-        }
-    }
-    let pane = model::new_pane(
-        PaneMode::Agent,
-        task.workspace_id.clone(),
-        task.title.clone(),
-        cwd,
-    )
-    .with_id(pane_id)
-    .starting("Starting task session")
-    .recorded_agent(state.public(core.now_ms()), 80, 24);
-    let saved = StoredPane {
-        pane,
-        closed: false,
-        instance_key: Uuid::new_v4().to_string(),
-        instance_id: None,
-        supervisor_id: None,
-        sequence_base: 0,
-    };
-    let screen = Screen::open(&core.directory.join("sessions").join(pane_id), true)?;
-    Ok((saved, state, screen))
-}
-
 fn claimed_events(task: &Task, movement: &TaskMove, pane: &str) -> Vec<(String, Value)> {
     vec![
         events::moved(task, movement),
@@ -775,7 +786,11 @@ fn claimed_events(task: &Task, movement: &TaskMove, pane: &str) -> Vec<(String, 
     ]
 }
 
+mod pane;
+mod retry;
 mod unowned;
+
+pub(crate) use retry::DispatchRetries;
 
 #[cfg(test)]
 mod tests;
