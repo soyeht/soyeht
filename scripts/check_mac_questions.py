@@ -10,6 +10,12 @@ way, on a scene without the root rule, on a view tree hosted apart (it inherits 
 quit setting written anywhere else, and on a SwiftUI file panel (`.fileImporter`, `.fileExporter`,
 `.fileMover`, which take no rule from the app) beyond the ones listed in `FILE_PANELS`.
 
+The rules rest on how AppKit and SwiftUI behave on macOS 27.2.1 (build 26B131), read from the
+system's disassembly and not all of it seen on a screen: SwiftUI writes the quit setting on what it
+presents, and AppKit's open panel answers that it never holds Quit. After a new major macOS, press
+Cmd-Q under each kind of question again; where one holds it, fix `SheetQuit.swift`, or run that
+panel with `runModalLettingQuit`, before touching the lists here.
+
 Known limits: scenes and root rules are compared by count, not matched one to one, and a question
 chained after another modifier that follows the root rule is not seen.
 """
