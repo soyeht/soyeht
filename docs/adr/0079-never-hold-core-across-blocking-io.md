@@ -50,7 +50,10 @@ step 1. For example, usage frees its in-flight providers. A request keeps
 its place in its connection's order, while other connections and the tick go
 on (ADR 0095 lets a few reads overtake the requests behind them). The protocol is unchanged: a client still gets one reply per request.
 `writing.section.list` used to have its own deferred outcome and timeout. It
-now uses `Offload`. `task.dispatch` and `task.create` with `dispatch` still
+now uses `Offload`. `writing.structure` waits for nothing, but it goes through a
+whole document each time a person stops typing, so its count is an `Offload`
+too. A document that changed meanwhile is never answered with the old count.
+`task.dispatch` and `task.create` with `dispatch` still
 report a failed worktree creation to their caller. They create the worktree
 in an `Offload`, then advance the dispatch under the lock.
 
