@@ -575,7 +575,8 @@ closed source `not_probed | native_session`),
 `push.register|unregister`, `settings.get`/`settings.set {key, value}`
 (schema-typed keys), `skills.list {workspaceId?}` → `{items, userDirectory,
 workspaceDirectory?}` and `skills.read|create|update|delete` over the user's and
-a workspace's skill folders (ADR 0075), `engine.status` → `{version, generation,
+a workspace's skill folders (ADR 0075; while a delete removes the folder, a change of that skill is
+refused with `stale_version`), `engine.status` → `{version, generation,
 ptyd: {connected, version, generation}, db: {id, schemaVersion},
 reachability?: {remote, reason?}, keepsRunningAfterLogout?}` (the last one: contract 22,
 section 6). `engine.reachability_changed` (transient)

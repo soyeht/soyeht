@@ -460,7 +460,7 @@ impl Core {
             }
             method::PANE_COMMANDS_LIST => self.pane_commands_list(params)?,
             method if crate::skills::handles(method) => {
-                self.skills_request(connection, method, params)?
+                return self.skills_request(connection, method, params);
             }
             method::USAGE_LIST => self.usage_list()?,
             method::USAGE_REFRESH => return self.usage_refresh(connection, params),
