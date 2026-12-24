@@ -1,5 +1,6 @@
-//! The needs-you inbox (contract 24): every agent pane of every workspace with a state, the names
-//! of its workspace and pane and one line of what the agent said.
+//! The needs-you inbox (contract 24): every agent pane of every workspace, and every terminal pane
+//! whose harness tells its state, with a state, the names of its workspace and pane and one line of
+//! what the agent said.
 //!
 //! This is the Mac's `NeedsYouPolicy`. The cases both clients pass are
 //! `contracts/vectors/needs-you.json`.
@@ -10,11 +11,12 @@ use soyeht_protocol::{
     Workspace,
     client_policy::{CAPS_INBOX_SUMMARY_CHARS, StateDot},
 };
+use std::collections::HashMap;
 
 /// The letter of the picker's shortcut, held with Shift and the application's command key.
 pub const SHORTCUT_KEY: char = 'i';
 
-/// The state of an agent pane in the inbox, in the order the picker lists them.
+/// The state of a pane in the inbox, in the order the picker lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     NeedsYou,
@@ -45,11 +47,45 @@ impl State {
     }
 }
 
-/// What the person has not seen of the last turn of an agent pane.
+/// What the person has not seen of the last turn of a pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unseen {
     Reply,
     Failure,
+}
+
+/// Whether the inbox lists the pane: an agent pane always, a terminal pane while it runs a known
+/// harness that tells its state (contract 24, section 1.1), and nothing else.
+fn is_listed(pane: &Pane) -> bool {
+    match pane.mode {
+        PaneMode::Agent => true,
+        PaneMode::Terminal => {
+            pane.terminal_harness.is_some()
+                && matches!(
+                    pane.state,
+                    PaneState::WaitingForYou | PaneState::Working | PaneState::Idle
+                )
+        }
+        PaneMode::Editor | PaneMode::Web | PaneMode::Writing => false,
+    }
+}
+
+/// What is unseen of a pane that no view shows once it is `pane`, when `held` was. A state that runs
+/// clears the mark (section 2). A terminal has no event that ends a turn: its work ended when the
+/// state went from working to idle (section 1.1). `before` is the state it had, none when a
+/// snapshot tells the pane, which is no news.
+pub(crate) fn unseen_after_change(
+    pane: &Pane,
+    before: Option<&PaneState>,
+    held: Option<Unseen>,
+) -> Option<Unseen> {
+    if pane.state.is_turn_running() || !is_listed(pane) {
+        return None;
+    }
+    if pane.mode == PaneMode::Terminal && before == Some(&PaneState::Working) {
+        return Some(Unseen::Reply);
+    }
+    held
 }
 
 /// The first rule that holds decides (contract 24, section 1).
@@ -136,7 +172,7 @@ fn clipped(text: &str) -> String {
     cut
 }
 
-/// One agent pane of the inbox.
+/// One pane of the inbox.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub pane_id: String,
@@ -167,34 +203,42 @@ impl Filter {
     }
 }
 
-/// The state of an agent pane, from what the window holds of it.
-pub fn pane_state(pane: &Pane, view: Option<&AgentView>) -> State {
-    let asked =
-        view.is_some_and(|view| view.permission.is_some() || view.cards.elicitation.is_some());
-    state_of(pane.state.clone(), asked, view.and_then(AgentView::unseen))
+/// What the window holds of the panes that the inbox reads: the view of each agent pane, and what
+/// the person has not seen of each pane.
+#[derive(Clone, Copy)]
+pub(crate) struct Held<'a> {
+    pub agents: &'a HashMap<String, AgentView>,
+    pub unseen: &'a HashMap<String, Unseen>,
+}
+
+impl Held<'_> {
+    /// The state of a pane, none when it is not listed.
+    fn state(&self, pane: &Pane) -> Option<State> {
+        if !is_listed(pane) {
+            return None;
+        }
+        let view = self.agents.get(&pane.pane_id);
+        let asked =
+            view.is_some_and(|view| view.permission.is_some() || view.cards.elicitation.is_some());
+        let unseen = self.unseen.get(&pane.pane_id).copied();
+        Some(state_of(pane.state.clone(), asked, unseen))
+    }
 }
 
 /// The rows of the inbox, in the order of the workspaces and of their panes.
-pub fn rows<'a>(
-    workspaces: &[Workspace],
-    panes: &[Pane],
-    view: impl Fn(&str) -> Option<&'a AgentView>,
-) -> Vec<Row> {
+pub(crate) fn rows(workspaces: &[Workspace], panes: &[Pane], held: Held) -> Vec<Row> {
     workspaces
         .iter()
         .flat_map(|workspace| {
             panes
                 .iter()
-                .filter(|pane| {
-                    pane.mode == PaneMode::Agent && pane.workspace_id == workspace.workspace_id
-                })
-                .map(move |pane| (workspace, pane))
+                .filter(|pane| pane.workspace_id == workspace.workspace_id)
+                .filter_map(move |pane| Some((workspace, pane, held.state(pane)?)))
         })
-        .map(|(workspace, pane)| {
-            let held = view(&pane.pane_id);
-            let state = pane_state(pane, held);
+        .map(|(workspace, pane, state)| {
+            let view = held.agents.get(&pane.pane_id);
             let source = LineSource {
-                request_title: held.and_then(|view| {
+                request_title: view.and_then(|view| {
                     view.permission
                         .as_ref()
                         .map(|request| request.title.as_str())
@@ -206,7 +250,7 @@ pub fn rows<'a>(
                         })
                 }),
                 phrase: &pane.phrase,
-                messages: held.map_or(&[], AgentView::messages),
+                messages: view.map_or(&[], AgentView::messages),
             };
             Row {
                 pane_id: pane.pane_id.clone(),
@@ -231,12 +275,11 @@ pub fn choice<'a>(ids: &[&'a str], current: Option<&str>, step: isize) -> Option
     ids.get(at.saturating_add_signed(step).min(last)).copied()
 }
 
-/// How many agent panes need the person.
-pub fn count<'a>(panes: &[Pane], view: impl Fn(&str) -> Option<&'a AgentView>) -> usize {
+/// How many panes need the person.
+pub(crate) fn count(panes: &[Pane], held: Held) -> usize {
     panes
         .iter()
-        .filter(|pane| pane.mode == PaneMode::Agent)
-        .filter(|pane| pane_state(pane, view(&pane.pane_id)) == State::NeedsYou)
+        .filter(|pane| held.state(pane) == Some(State::NeedsYou))
         .count()
 }
 
