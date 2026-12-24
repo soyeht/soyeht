@@ -69,8 +69,22 @@
       update(view, left)
     }
 
-    /// The pane is selected, and so shown. Its view takes the keyboard no other view has: a field,
-    /// or the composer of an agent, notes that it had it as it goes away (`AgentPromptDrafts`).
+    /// Another pane is selected, and something else of the pane left has the keyboard: a field, whose
+    /// Return can change its file, the composer of an agent, a web page. It gives the keyboard up,
+    /// unless the click that selected the pane was in it, or something over the panes has it.
+    fileprivate func clear() {
+      guard state.allowed, let window = view?.window,
+        window.firstResponder is any NSTextInputClient, !clickedField(in: window)
+      else { return }
+      window.makeFirstResponder(nil)
+    }
+
+    fileprivate func has(_ paneId: String?) -> Bool {
+      guard state.paneId == paneId, let view else { return false }
+      return view.window?.firstResponder === view
+    }
+
+    /// The pane is selected, and so shown. Its view takes the keyboard, which nothing has now.
     fileprivate func enter() {
       guard let view, let window = view.window, window.firstResponder === window else { return }
       var entered = state
@@ -107,6 +121,7 @@
     func select(_ paneId: String?) {
       let all = self.all.allObjects
       for keyboard in all where keyboard.state.paneId != paneId { keyboard.leave() }
+      if !all.contains(where: { $0.has(paneId) }) { for keyboard in all { keyboard.clear() } }
       for keyboard in all where keyboard.state.paneId == paneId { keyboard.enter() }
     }
 

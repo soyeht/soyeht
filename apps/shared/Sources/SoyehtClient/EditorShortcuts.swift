@@ -59,6 +59,7 @@ public struct EditorShortcut: Equatable, Sendable {
     /// Runs for `EditorShortcut.discardRefusedEdits`, only while the text cannot be edited.
     public var onDiscardRefusedEdits: (() -> Void)?
     public final override func performKeyEquivalent(with event: NSEvent) -> Bool {
+      guard takesKeys else { return false }
       if window?.firstResponder === self, EditorShortcut.softWrap.matches(event),
         let onToggleSoftWrap
       {
