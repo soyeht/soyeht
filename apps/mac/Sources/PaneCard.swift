@@ -85,11 +85,7 @@ struct PaneCard: View {
         if menu.clickSelectsPane(click, paneShown: shown) { client.select(paneId) }
       }
     )
-    .modifier(
-      PaneDropTargetModifier(
-        interaction: interaction, workspaceId: pane.workspaceId, paneId: pane.paneId,
-        size: dropTargetSize, onPaneDrop: onPaneDrop)
-    )
+    .dropTarget(of: PaneDragTransfer.acceptedTypes, delegate: dropDelegate)
     .overlay(alignment: .topLeading) {
       if let interaction, let dropTargetSize {
         PaneDropZonesOverlay(
@@ -116,6 +112,14 @@ struct PaneCard: View {
       .offset(x: -6, y: 38)
       .transition(.scale(scale: 0.98, anchor: .topTrailing).combined(with: .opacity))
       .zIndex(20)
+  }
+
+  /// Nil while the panes cannot be moved: zoomed, beside the new pane chooser, in a slide show.
+  private var dropDelegate: PaneLayoutPaneDropDelegate? {
+    guard let interaction, let dropTargetSize else { return nil }
+    return PaneLayoutPaneDropDelegate(
+      interaction: interaction, workspaceId: pane.workspaceId, targetPaneId: pane.paneId,
+      targetSize: dropTargetSize, onPaneDrop: onPaneDrop)
   }
 
   private var dragConfiguration: PaneHeaderDragConfiguration? {

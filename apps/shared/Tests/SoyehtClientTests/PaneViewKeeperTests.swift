@@ -9,52 +9,63 @@
   private struct KeptText: NSViewRepresentable {
     @MainActor final class Coordinator {
       let text = EditorKeyCommandTextView()
-      let keeper: PaneViewKeeper
+      let keeper: PaneViewKeeper?
 
-      init(_ keeper: PaneViewKeeper) {
+      init(_ keeper: PaneViewKeeper?) {
         self.keeper = keeper
         text.string = "one\ntwo\nthree"
       }
     }
 
-    let keeper: PaneViewKeeper
+    /// Without one the text is made anew at every new place of the tree.
+    let keeper: PaneViewKeeper?
 
     func makeCoordinator() -> Coordinator {
-      keeper.view(for: "pane-1") { Coordinator(keeper) }
+      keeper?.view(for: "pane-1") { Coordinator(keeper) } ?? Coordinator(nil)
     }
     func makeNSView(context: Context) -> EditorKeyCommandTextView { context.coordinator.text }
     func updateNSView(_ view: EditorKeyCommandTextView, context: Context) {}
     static func dismantleNSView(_ view: EditorKeyCommandTextView, coordinator: Coordinator) {
-      coordinator.keeper.left("pane-1")
+      coordinator.keeper?.left("pane-1")
     }
   }
 
-  /// A pane beside another one, or drawn alone, as `PaneGrid` draws a zoomed one: another place
-  /// of the tree.
+  private struct AnyDrop: DropDelegate {
+    func performDrop(info: DropInfo) -> Bool { true }
+  }
+
+  /// A pane as `PaneGrid` draws it: beside another one or the only one, where it takes the drop of
+  /// another pane, and zoomed, where it takes none. The place of the only one is the same zoomed.
   private struct Stage: View {
-    enum Drawing { case beside, alone, nowhere }
-    let keeper: PaneViewKeeper
+    enum Drawing { case beside, only, zoomed, nowhere }
+    let keeper: PaneViewKeeper?
     let drawing: Drawing
 
     var body: some View {
       switch drawing {
       case .beside:
         HStack {
-          KeptText(keeper: keeper)
+          card
           Color.clear
         }
-      case .alone: KeptText(keeper: keeper)
+      case .only, .zoomed: card
       case .nowhere: Color.clear
       }
+    }
+
+    private var card: some View {
+      KeptText(keeper: keeper)
+        .dropTarget(of: [.data], delegate: drawing == .zoomed ? nil : AnyDrop())
     }
   }
 
   @MainActor private final class StageWindow {
-    let keeper = PaneViewKeeper()
+    let keeper: PaneViewKeeper?
     let window: NSWindow
     private let host: NSHostingView<Stage>
 
-    init(_ drawing: Stage.Drawing) {
+    init(_ drawing: Stage.Drawing, keeper: PaneViewKeeper? = PaneViewKeeper()) {
+      self.keeper = keeper
       _ = NSApplication.shared
       window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
@@ -93,21 +104,23 @@
   }
 
   /// Redo with nothing to redo zooms the pane. The person goes on typing where the caret was.
+  /// Nothing moves when the pane is the only one, so there its views stay without a keeper too:
+  /// those of every kind of pane, not only the code view.
   @MainActor @Test(arguments: [true, false])
-  func aPaneThatZoomsAndZoomsBackKeepsItsCaretAndTheKeyboard(alone: Bool) async throws {
-    let stage = StageWindow(alone ? .alone : .beside)
+  func aPaneThatZoomsAndZoomsBackKeepsItsCaretAndTheKeyboard(only: Bool) async throws {
+    let stage = StageWindow(only ? .only : .beside, keeper: only ? nil : PaneViewKeeper())
     defer { stage.window.close() }
     let text = try #require(stage.text)
     #expect(stage.window.makeFirstResponder(text))
     text.setSelectedRange(NSRange(location: 5, length: 0))
 
-    try await stage.draw(.alone)
+    try await stage.draw(.zoomed)
     #expect(stage.text === text)
     #expect(stage.window.firstResponder === text)
     #expect(text.selectedRange() == NSRange(location: 5, length: 0))
     try stage.type("k")
 
-    try await stage.draw(alone ? .alone : .beside)
+    try await stage.draw(only ? .only : .beside)
     #expect(stage.text === text)
     #expect(stage.window.firstResponder === text)
     try stage.type("kkkk")
@@ -120,7 +133,7 @@
     defer { stage.window.close() }
     let text = try #require(stage.text)
     stage.window.makeFirstResponder(nil)
-    try await stage.draw(.alone)
+    try await stage.draw(.zoomed)
     #expect(stage.text === text)
     #expect(stage.window.firstResponder !== text)
   }
@@ -129,12 +142,13 @@
   @MainActor @Test func aPaneNoPlaceDrawsIsLetGo() async throws {
     let stage = StageWindow(.beside)
     defer { stage.window.close() }
-    try await stage.draw(.alone)
+    try await stage.draw(.zoomed)
     try await stage.draw(.nowhere)
+    let keeper = try #require(stage.keeper)
     var made = 0
-    _ = stage.keeper.view(for: "pane-1") {
+    _ = keeper.view(for: "pane-1") {
       made += 1
-      return KeptText.Coordinator(stage.keeper)
+      return KeptText.Coordinator(keeper)
     }
     #expect(made == 1)
   }
