@@ -509,7 +509,25 @@ fn a_move_that_did_not_commit_is_cancelled_with_nobody_to_ask() {
     assert!(matches!(held.sheet.stage, Stage::Moving { .. }));
     assert!(held.end_gone());
     assert!(over("prepared", Action::Finish).is_none());
-    assert!(over("committing", Action::CancelMove).is_none());
+    assert!(over("committing", Action::CancelMove).is_some());
+    assert!(over("committing", Action::Finish).is_none());
+}
+
+#[test]
+fn a_computer_that_leaves_the_window_is_asked_to_cancel_once_more() {
+    let start = json!({"start": {"source": "prepared", "target": "arrived"}});
+    let (mover, told, engines) = mover_in(start);
+    let mut held = waiting();
+    held.sheet.move_id = engines.scenario["moveId"].as_str().map(str::to_owned);
+    paused(&mut held);
+    held.mover = Some(mover);
+    assert!(!held.engine_changed("e1"));
+    // Its handle is dropped, so the channel closes when the cancel is over.
+    drop(held);
+    while told.recv_timeout(Duration::from_secs(20)).is_ok() {}
+    let asked = locked(&engines.log);
+    let asked: Vec<&str> = asked.iter().map(|entry| entry.call.as_str()).collect();
+    assert!(asked.contains(&"target move.cancel"), "{asked:?}");
 }
 
 #[test]

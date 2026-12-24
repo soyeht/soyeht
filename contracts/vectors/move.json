@@ -3068,7 +3068,9 @@
         "state": "committing",
         "reaches": false,
         "answers": true,
-        "offers": []
+        "offers": [
+          "cancel"
+        ]
       },
       {
         "side": "source",

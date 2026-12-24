@@ -121,7 +121,8 @@ class MoveRulesTests(unittest.TestCase):
 
     def test_the_carriers_cases_name_the_methods_states_and_reasons_the_schema_has(self):
         """Contract 26, section 10.1: the order of the carrier's calls is the vector's, so a name it
-        uses must be one the schema has, and every part of a case must be one the scenario makes."""
+        uses must be one the schema has, and every part of a case must be one the scenario makes. The
+        cases with nobody to ask at the other end (`alone`) are read by the same rules."""
         carrier = VECTOR["carrier"]
         methods = {name for name in SCHEMA["x-methods"] if name.startswith("move.")}
         states = set(SCHEMA["$defs"]["MoveState"]["enum"])
@@ -132,9 +133,12 @@ class MoveRulesTests(unittest.TestCase):
             for index in range(count)
         }
         actions = {"check", "run", "finish", "cancel", "force"}
-        names = [case["name"] for case in carrier["cases"]]
+        alone = VECTOR["alone"]["cases"]
+        cases = [(case, actions) for case in carrier["cases"]]
+        cases += [(case, actions | {"cancelAlone", "forceAlone"}) for case in alone]
+        names = [case["name"] for case, _ in cases]
         self.assertEqual(len(names), len(set(names)), "a case name is used twice")
-        for case in carrier["cases"]:
+        for case, actions in cases:
             name = case["name"]
             for call in case["calls"]:
                 if call != "parts":

@@ -15,7 +15,8 @@ use std::time::Duration;
 /// machine of the window, and `answers` that the end in view, which holds the pane, does.
 ///
 /// With no computer to ask, a move that did not commit is cancelled on the source alone, and one that
-/// did is released by force. A source that is committing is one of the two in a moment.
+/// did is released by force. A source that is committing is read again by the cancel, which sends
+/// nothing while it still is: its engine ends that state by itself.
 pub fn offers(
     side: &MoveSide,
     state: &MoveState,
@@ -30,7 +31,9 @@ pub fn offers(
         (_, true) => &[Action::Finish, Action::CancelMove],
         _ if !answers => &[],
         (MoveState::Committed, false) => &[Action::Force],
-        (MoveState::Preparing | MoveState::Prepared, false) => &[Action::CancelMove],
+        (MoveState::Preparing | MoveState::Prepared | MoveState::Committing, false) => {
+            &[Action::CancelMove]
+        }
         _ => &[],
     }
 }

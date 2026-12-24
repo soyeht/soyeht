@@ -589,12 +589,18 @@ Source: `preparing` → `prepared` → `committing` → `committed`, or `release
 |---|---|---|
 | `preparing` | fenced, packing | `prepared`, or `released` on a failure (a size over the limits found while packing is one: reason `too_large`) |
 | `prepared` | the artifacts are ready and are being read; the agent is stopped | `move.commit` → `committing`; `move.cancel` → `released` |
-| `committing` | the folder is being read again, off the Core lock; `move.cancel` and a second `move.commit` wait for it | `committed`, or back to `prepared` with `changed_since_prepare` |
+| `committing` | the folder is being read again, off the Core lock; `move.cancel` and a second `move.commit` wait for it | `committed`, or back to `prepared` with `changed_since_prepare` or `commit_failed` (the read failed); always by the engine itself (below) |
 | `committed` | the point of no return for the source: the pane is the record, and `commitSeq` and the time of the commit are in its row. The old copy is intact | `move.cancel` after the target answered `cancelled` → `released` (Bring it back); `move.cancel` with `force` → `released` (forced) |
 | `released` | the fence is lifted; the agent resumes as after a restart (contract 04, section 6), also when it had no process at the fence. A start that fails is tried again as any start is, and one that is given up says so on the pane and in the attention list | final |
 
 A source that is `prepared` stays so until a person decides: it has no expiry, because releasing it
 by itself could start the agent here while the target has the session.
+
+`committing` needs no carrier to end. The engine reads the folder in its own work, every git command of
+that read has a deadline, and a read that fails gives `prepared` again. An engine that stopped during
+the read puts the move back to `prepared` when it starts. One case is left: when the store refuses the
+result of the read and then also the return to `prepared`, the row stays `committing` until the engine
+starts again.
 
 Target: `receiving` → `received` → `arrived` → `started`, or `cancelled`.
 
@@ -659,8 +665,9 @@ was removed, its engine was replaced, or another client made the move. The sourc
 without it:
 
 - **Before the commit** "Cancel the move" is `move.cancel` on the source alone, with no try at the other
-  end. A source that is `committing` leaves the pause `movePausedCommitting`, and one that is
-  `committed` is not cancelled: the person is offered the release.
+  end. A source that is `committing` is sent nothing: it leaves the pause `movePausedCommitting`, whose
+  "Cancel the move" reads the source again. One that is `committed` is not cancelled: the person is
+  offered the release.
 - **After the commit** "Release it here anyway" is the forced release above, and the client asks first
   (section 10.5). The carrier's own wait, `forceReleaseAfterMs`, applies only when there is a computer
   to try: here it would guard nothing, so it is skipped, and the source's lease is the only guard.
@@ -668,8 +675,9 @@ without it:
   `moveReleaseIn`, with the time left in whole minutes, rounded up. The client counts it from the
   source's `at` of the commit (`Pane.move`) and `moveLeaseSec`; when there is no `at`, or its clock and
   the source's disagree so that the result is outside the lease, it says the whole lease.
-- **When the source does not answer**, the pause is `movePausedCancellingHere`, and "Cancel the move"
-  asks it again.
+- **When the source does not answer** its `move.cancel`, the pause is `movePausedCancellingHere`, and
+  "Cancel the move" asks it again. The `move.status` read before it is waited for as any read of the
+  carrier is, with no pause, until the source answers or the person cancels the wait.
 
 What the other computer still holds ends with its own cleanup. Nobody tells it, and the source never
 learns whether it started the session.
@@ -1187,7 +1195,7 @@ so nothing is offered while the source, which is the machine in view, does not a
 | The source holds the move | The other computer is a machine of the window | It is not |
 |---|---|---|
 | `preparing`, `prepared` | Finish, Cancel the move | Cancel the move |
-| `committing` | Finish, Cancel the move | nothing: it is `committed` or `prepared` in a moment |
+| `committing` | Finish, Cancel the move | Cancel the move, which reads the source again and sends nothing while it is `committing` |
 | `committed` (the record) | Bring it back; the release by force is offered on the sheet, after that computer was asked | Release it here anyway |
 
 The banner on the target's side only says that the move did not finish. A record that offers the
