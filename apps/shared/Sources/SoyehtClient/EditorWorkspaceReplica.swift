@@ -67,13 +67,18 @@ extension EngineClient {
     select(paneId)
   }
 
-  public func cycleEditorTab(in workspaceId: String, forward: Bool) {
+  /// Shows the file the next or previous key asks for. False when the editor does not take it.
+  public func cycleEditorTab(
+    in workspaceId: String, forward: Bool, anotherPaneTakesKey: Bool
+  ) -> Bool {
     let tabs = editorTabs(in: workspaceId).map(\.paneId)
     guard
-      let next = EditorTabPolicy.cycled(
-        from: activeEditorPaneId(in: workspaceId), tabs: tabs, forward: forward)
-    else { return }
+      let next = EditorTabPolicy.keyed(
+        from: activeEditorPaneId(in: workspaceId), tabs: tabs, forward: forward,
+        anotherPaneTakesKey: anotherPaneTakesKey)
+    else { return false }
     activateEditorTab(next)
+    return true
   }
 
   /// Loads the engine's tab order once per connection.

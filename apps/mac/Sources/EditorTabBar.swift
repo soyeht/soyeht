@@ -10,6 +10,7 @@ struct EditorTabBar: View {
   @Bindable var client: EngineClient
   let selected: SoyehtProtocol.FileDocument
   @Environment(\.askToClosePane) private var askToClosePane
+  @Environment(\.paneFocusTarget) private var paneFocusTarget
 
   private var workspaceId: String { selected.workspaceId }
   private var tabs: [EditorTab] { client.editorTabs(in: workspaceId) }
@@ -55,14 +56,19 @@ struct EditorTabBar: View {
     client.editorFiles[selected.fileId]?.agentCursors.values.sorted { $0.name < $1.name }.first
   }
 
-  /// Shortcuts act only for the editor pane the person is working in.
+  /// Shortcuts act only for the editor pane the person is working in. A key that is not taken goes
+  /// on to the Pane menu, as from a terminal.
   private func handle(_ shortcut: EditorTabShortcut) -> Bool {
     guard client.selectedPaneId == selected.paneId else { return false }
     switch shortcut {
     case .close:
       if let tab = tabs.first(where: { $0.paneId == selected.paneId }) { requestClose(tab) }
-    case .next: client.cycleEditorTab(in: workspaceId, forward: true)
-    case .previous: client.cycleEditorTab(in: workspaceId, forward: false)
+    case .next:
+      return client.cycleEditorTab(
+        in: workspaceId, forward: true, anotherPaneTakesKey: paneFocusTarget(.next) != nil)
+    case .previous:
+      return client.cycleEditorTab(
+        in: workspaceId, forward: false, anotherPaneTakesKey: paneFocusTarget(.previous) != nil)
     }
     return true
   }
