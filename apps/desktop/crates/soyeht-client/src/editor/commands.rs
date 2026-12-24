@@ -366,6 +366,7 @@ fn save(rpc: &Rpc, page: &PageRequest) -> Result<Event> {
     rpc.call(&Request::FileSave(FileSaveParams {
         file_id: page.file_id.clone(),
         keep: None,
+        base_revision: None,
         disk_revision: None,
     }))?;
     let mut attempt = 0;

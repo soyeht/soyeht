@@ -9553,6 +9553,7 @@
     "value": {
       "fileId": "x",
       "keep": "disk",
+      "baseRevision": "3",
       "diskRevision": "2"
     }
   },

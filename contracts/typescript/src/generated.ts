@@ -2702,6 +2702,7 @@ export interface FileWriteResult {
 export interface FileSaveParams {
   "fileId": Id;
   "keep"?: FileConflictChoice;
+  "baseRevision"?: Decimal;
   "diskRevision"?: Decimal;
 }
 
@@ -3168,7 +3169,7 @@ export interface EditorReviewRequestedEvent {
 
 export type ClientCapability = "web_host";
 
-export type EngineCapability = "terminal" | "workspaces" | "snapshot-parts" | "event-replay" | "terminal-replay" | "device-pairing" | "workspace-tasks" | "subscription-usage" | "push" | "ink-recognition" | "pairing-code" | "avatars" | "session-move" | "view-say";
+export type EngineCapability = "terminal" | "workspaces" | "snapshot-parts" | "event-replay" | "terminal-replay" | "device-pairing" | "workspace-tasks" | "subscription-usage" | "push" | "ink-recognition" | "pairing-code" | "avatars" | "session-move" | "view-say" | "conflict-choice";
 
 export type WebInteractionMode = "structured" | "human";
 

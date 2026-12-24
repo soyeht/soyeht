@@ -128,14 +128,6 @@ impl EditHistory {
         }
     }
 
-    /// The document moved from revision `from` to `to` with the same text, so the edits recorded
-    /// up to `from` still replay.
-    pub fn carry(&mut self, from: u64, to: u64) {
-        if self.revision == Some(from) {
-            self.revision = Some(to);
-        }
-    }
-
     pub fn can_replay(&self, direction: HistoryDirection, revision: u64) -> bool {
         self.revision == Some(revision) && !self.stack(direction).is_empty()
     }

@@ -5092,6 +5092,8 @@ pub struct FileSaveParams {
     pub file_id: Id,
     #[serde(rename = "keep", skip_serializing_if = "Option::is_none")]
     pub keep: Option<FileConflictChoice>,
+    #[serde(rename = "baseRevision", skip_serializing_if = "Option::is_none")]
+    pub base_revision: Option<Decimal>,
     #[serde(rename = "diskRevision", skip_serializing_if = "Option::is_none")]
     pub disk_revision: Option<Decimal>,
 }
@@ -5856,6 +5858,8 @@ pub enum EngineCapability {
     SessionMove,
     #[serde(rename = "view-say")]
     ViewSay,
+    #[serde(rename = "conflict-choice")]
+    ConflictChoice,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WebInteractionMode {

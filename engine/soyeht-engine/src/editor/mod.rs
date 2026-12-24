@@ -2,7 +2,8 @@
 
 pub(crate) mod agent_review;
 pub(crate) mod api;
-mod conflict;
+#[cfg(test)]
+mod conflict_choice_tests;
 #[cfg(test)]
 mod conflict_history_tests;
 #[cfg(test)]

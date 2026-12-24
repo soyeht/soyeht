@@ -245,6 +245,7 @@ export const clientPolicy = {
     "editorConflictKeepDraft": "Keep my draft",
     "editorConflictUseDisk": "Use the disk version",
     "editorConflictWaiting": "Your draft is kept here and is not saved until you choose.",
+    "editorConflictNotTaken": "Your choice was not taken. Update Soyeht on the computer that holds this file.",
     "editorNoFile": "The engine has no file for this editor tab.",
     "editorFileNotText": "Binary file, can't be shown.",
     "editorFileTooLarge": "This file is too large to open in the editor.",

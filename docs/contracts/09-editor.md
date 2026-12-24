@@ -83,8 +83,14 @@ watches the disk, keeps history); the app renders and edits.
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently. Whatever ends the conflict
     first puts the text it replaces in the local history. `file.save` with
-    `keep` (`draft` or `disk`) and the `diskRevision` shown is the person's
-    choice between the two (ADR 0047).
+    `keep` (`draft` or `disk`) is the person's choice between the two. It names
+    both texts as the person saw them, `baseRevision` for the draft and
+    `diskRevision` for the disk, and is refused as `stale_version`, with nothing
+    changed, when either changed since or the conflict has ended. So a client
+    that lost the answer sends the choice again without an idempotency key (the
+    method is no `mutation` in the contract: that flag asks for a key), and on
+    `stale_version` reads the file again. An engine that takes `keep` lists
+    `conflict-choice` in its `capabilities` (ADR 0047).
 16. Local history for every file, even without git: every write becomes a
     version in the engine, with who wrote it (you or which agent); "restore
     this version".

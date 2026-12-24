@@ -76,6 +76,8 @@ pub const EDITOR_CONFLICT_KEEP_DRAFT: &str = "Keep my draft";
 pub const EDITOR_CONFLICT_USE_DISK: &str = "Use the disk version";
 pub const EDITOR_CONFLICT_WAITING: &str =
     "Your draft is kept here and is not saved until you choose.";
+pub const EDITOR_CONFLICT_NOT_TAKEN: &str =
+    "Your choice was not taken. Update Soyeht on the computer that holds this file.";
 pub const EDITOR_NO_FILE: &str = "The engine has no file for this editor tab.";
 pub const EDITOR_FILE_NOT_TEXT: &str = "Binary file, can't be shown.";
 pub const EDITOR_FILE_TOO_LARGE: &str = "This file is too large to open in the editor.";
