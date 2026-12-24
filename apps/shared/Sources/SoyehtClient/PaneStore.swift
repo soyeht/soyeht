@@ -67,6 +67,9 @@ final class PaneStore {
   @ObservationIgnored private var byMode: [PaneMode: PaneSlice] = [:]
   @ObservationIgnored private var outlineBoxes: [String: PaneOutlineBox] = [:]
   @ObservationIgnored private var outlines: [String: OutlineSlice] = [:]
+  /// Told before one pane is replaced, with what it was and what it becomes. A snapshot, which
+  /// replaces every pane, is not told here: it is existing state and no change anybody saw.
+  @ObservationIgnored var willChange: (@MainActor (_ before: Pane, _ after: Pane) -> Void)?
   /// Told after every write, for what is made from the whole list (the attention summary).
   @ObservationIgnored var didChange: (@MainActor () -> Void)?
 
@@ -136,6 +139,7 @@ final class PaneStore {
   /// One pane added or replaced in place.
   func upsert(_ pane: Pane) {
     let previous = box(pane.paneId).pane
+    if let previous { willChange?(previous, pane) }
     var next = list
     if let index = next.firstIndex(where: { $0.paneId == pane.paneId }) {
       next[index] = pane
