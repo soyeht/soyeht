@@ -51,7 +51,8 @@ watches the disk, keeps history); the app renders and edits.
     and input-method composition reach the engine like typing (ADR 0071).
 9b. In-file find and replace (`Cmd+F`, `Cmd+Option+F`, `Cmd+G`,
     `Cmd+Shift+G`, Escape) over the whole file with case, whole-word and
-    regex toggles, a match count, and Replace All as one undo step (ADR 0073).
+    regex toggles, a match count, and Replace All as one undo step (ADR 0073). While the bar is
+    open the matches are counted again after an edit; that moves neither the caret nor the view.
 9c. The view follows the caret after typing, deleting, pasting and Vim motions (in a visual
     selection, the end being moved; with several carets, the first). Without soft wrap (the
     default, ADR 0074) a long line scrolls sideways; with View > Soft Wrap (`Cmd+Option+Z`) it
