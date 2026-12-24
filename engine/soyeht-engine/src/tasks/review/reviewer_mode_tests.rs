@@ -1,5 +1,8 @@
-use super::{ModeCeiling, State, reviewer_mode};
-use crate::test_panes::{CLAUDE_MODES, CODEX_MODES, agent_with_modes, codex_2_agent};
+use super::{State, start::reviewer_mode};
+use crate::{
+    agents::mode_ceiling::ModeCeiling,
+    test_panes::{CLAUDE_MODES, CODEX_MODES, agent_with_modes, codex_2_agent},
+};
 
 /// An executor on the harness `test` that announces `choices` and runs in `current`.
 fn executor(current: &str, choices: &[(&str, &str)]) -> State {
