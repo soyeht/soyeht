@@ -94,15 +94,10 @@ pub(crate) fn expire(core: &mut Core) -> Result<()> {
 fn expire_hold(core: &mut Core, pane: &str) -> Result<()> {
     let ended = end_hold(core, pane);
     let now = core.now_ms();
-    if let Some(agent) = core.agents.get_mut(pane) {
-        match &ended {
-            Ok(()) => agent.idle.draft_end.succeeded(),
-            Err(error) => {
-                if agent.idle.draft_end.failed(now, &error.failure_kind()) {
-                    log::failure("engine.draft_end_failed", error);
-                }
-            }
-        }
+    if let (Err(error), Some(agent)) = (&ended, core.agents.get_mut(pane))
+        && agent.idle.draft_end.failed(now, &error.failure_kind())
+    {
+        log::failure("engine.draft_end_failed", error);
     }
     // A process that is gone is recovered and a failure of this pane alone stops it, as in its
     // poll.
@@ -111,10 +106,12 @@ fn expire_hold(core: &mut Core, pane: &str) -> Result<()> {
 
 /// Keeps the deadline of a hold that clients already see, or of none: nothing to store.
 pub(super) fn keep_deadline(core: &mut Core, pane: &str, until_ms: i64) -> Result<()> {
+    let now = core.now_ms();
     let running = errors::invariant(core.agents.get_mut(pane), "Agent runtime disappeared")?;
-    running
-        .idle
-        .move_rest(running.state.draft_until_ms, until_ms);
+    // A rest that ends with the hold is worked out again, from the new end.
+    if running.state.held_until(now).is_some() {
+        running.idle.touch();
+    }
     running.state.draft_until_ms = until_ms;
     Ok(())
 }
