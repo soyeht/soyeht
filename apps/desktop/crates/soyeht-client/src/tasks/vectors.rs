@@ -208,6 +208,19 @@ fn the_detail_names_the_runner_the_subitems_the_attempts_and_the_timeline() {
 }
 
 #[test]
+fn the_one_new_task_goes_where_the_vector_says() {
+    let listed = cases("newTaskPlace");
+    assert!(!listed.is_empty());
+    for case in listed {
+        let place = match new_task_place(case["tasks"].as_u64().unwrap() > 0) {
+            NewTaskPlace::Toolbar => "toolbar",
+            NewTaskPlace::EmptyState => "emptyState",
+        };
+        assert_eq!(place, text(&case["place"]));
+    }
+}
+
+#[test]
 fn the_new_task_form_says_what_is_missing() {
     let form = vector("tasks")["newTask"].clone();
     for case in form["missing"].as_array().unwrap() {

@@ -51,7 +51,8 @@ private func contract() throws -> JsonValue {
     #expect(
       AgentPaneStatusPresentation.title(
         state: state, needsAuthentication: item["needsAuthentication"].bool == true,
-        hasSession: item["hasSession"].bool == true) == item["title"].string,
+        hasSession: item["hasSession"].bool == true,
+        switching: item["switching"].bool == true) == item["title"].string,
       "\(item["name"].string ?? "")")
   }
 }

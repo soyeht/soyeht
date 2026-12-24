@@ -39,7 +39,8 @@ harnesses are grouped and when a switch may start are `contracts/vectors/harness
   permission. Each opens a menu; the current choice carries a check. The harness menu asks the person to
   confirm ("Restart conversation with Codex", and the handover sentence, which a menu would cut short) before
   anything is sent, and offers "Check agents again" (`rescan`). The menus wait while a configuration change is
-  applied. A failed switch shows as the pane's notice, as it does on the other clients. The pane's title follows
+  applied. A failed switch shows as the pane's notice (the other clients
+  show it above the composer). The pane's title follows
   the computer, because a switch renames the pane.
 
 ## Not done
