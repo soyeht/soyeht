@@ -1033,10 +1033,10 @@ and can finish it from the engines' states alone.
   which ends the move there.
 - **The sheet of a paused move can always be closed**, whichever computer does not answer or has left
   the window, with its close button or with Escape. Escape does what the button does on every page of
-  the sheet: a running move goes on behind its chip. Closing a paused one cancels nothing on either end: the source's engine keeps the move (section
-  8.2), and what the target holds waits for the person's answer or ends with the target's own cleanup
-  (section 8.3). When nothing outside the sheet would show the move, the sheet says what stays open
-  and where:
+  the sheet: a running move goes on behind its chip. No other key reaches a pane under the sheet.
+  Closing a paused one cancels nothing on either end: the source's engine keeps the move (section 8.2), and what the target holds waits for the
+  person's answer or ends with the target's own cleanup (section 8.3). When nothing outside the sheet
+  would show the move, the sheet says what stays open and where:
   - the source does not answer, and the other end is a machine of the window: `movePausedSourceAway`.
     When the source answers, the client finds the move again (section 10.5);
   - the other end was removed from the window: `movePausedComputerRemoved`. The move stays open on the

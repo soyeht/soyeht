@@ -5,7 +5,7 @@
 //! move stays with the machine it started from when another comes into view.
 
 use crate::workbench::{Workbench, machines};
-use gpui::{Context, KeyDownEvent};
+use gpui::Context;
 pub(crate) use soyeht_client::r#move::{Act, Computers};
 use soyeht_client::r#move::{Action, Held, Update, begin};
 use soyeht_client::{State, machines::MachineId};
@@ -49,19 +49,13 @@ pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>)
     }
 }
 
-/// Escape does what the close button of the sheet does. The sheet hears it before the pane under it,
-/// whose composer or page can still have the keyboard and has its own use for the key. A menu, or a
-/// sheet drawn over this one, closes first.
-pub(crate) fn sheet_key(window: &mut Workbench, event: &KeyDownEvent, cx: &mut Context<Workbench>) {
-    let covered = window.menus.any_open()
-        || window.state.pairing.shown()
-        || window.machines.adding().is_some()
-        || crate::avatar_settings_ui::shown(window);
-    let shown = window.moving.as_ref().is_some_and(|held| held.shown);
-    if event.keystroke.key == "escape" && shown && !covered {
-        act(window, Act::Close, cx);
-        cx.stop_propagation();
-    }
+/// Whether the sheet is on screen with no other sheet over it: the keys are its own then, and none
+/// reaches a pane under it.
+pub(crate) fn has_keys(window: &Workbench) -> bool {
+    window.moving.as_ref().is_some_and(|held| held.shown)
+        && !window.state.pairing.shown()
+        && window.machines.adding().is_none()
+        && !crate::avatar_settings_ui::shown(window)
 }
 
 /// The row "Move to..." of the pane's menu: whether it works, and why not.
