@@ -45,6 +45,32 @@ pub struct Harness {
     pub decoder: fn() -> Box<dyn Decoder>,
     /// The harness's own question dialog, which the phone answers by typing into the pane.
     pub dialog: Dialog,
+    /// What was seen of its input prompt, which `pane.view.say` types into.
+    pub prompt: Prompt,
+}
+
+/// What was seen, in the program itself, of a harness's input prompt (ADR 0194). The engine does
+/// not see the screen, so a fact that was not seen is false: the message is then typed in the
+/// terminal.
+pub struct Prompt {
+    /// The prompt turns bracketed paste on, so the pasted text of a message presses no key.
+    pub bracketed_paste: bool,
+    /// The words the session-start hook gives (`source`) for the starts after which the harness
+    /// was seen to wait at this prompt, past the screens that ask to trust a folder, to approve
+    /// something or to sign in.
+    pub ready_starts: &'static [&'static str],
+    /// The release of the program the facts above were seen in; empty when none was. Another
+    /// release is typed for all the same: the engine does not ask the program which one it is.
+    pub seen_in: &'static str,
+}
+
+impl Prompt {
+    /// A harness whose prompt the engine has not seen.
+    pub const UNSEEN: Prompt = Prompt {
+        bracketed_paste: false,
+        ready_starts: &[],
+        seen_in: "",
+    };
 }
 
 /// One answer of a harness's question dialog, as the dialog takes it.
@@ -172,7 +198,7 @@ pub fn served(id: &str) -> Option<&'static Served> {
 
 #[cfg(test)]
 mod tests {
-    use super::HARNESSES;
+    use super::*;
 
     /// The clients type into a pane from its conversation only for the harnesses whose dialogs the
     /// engine reports, so their list is the harnesses whose dialog was seen here, whether or not
@@ -190,6 +216,15 @@ mod tests {
             known,
             soyeht_protocol::client_policy::RENDERED_DIALOG_HARNESSES
         );
+    }
+
+    #[test]
+    fn a_start_counts_and_a_paste_is_taken_only_in_a_release_they_were_seen_in() {
+        for harness in HARNESSES {
+            let prompt = &harness.prompt;
+            let claims = prompt.bracketed_paste || !prompt.ready_starts.is_empty();
+            assert_eq!(!prompt.seen_in.is_empty(), claims, "{}", harness.id);
+        }
     }
 
     /// A message a client types ends in Enter, which a dialog takes as the choice it shows: a
