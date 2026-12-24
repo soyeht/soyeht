@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 mod migrations;
 
-pub const SCHEMA_VERSION: u32 = 43;
+pub const SCHEMA_VERSION: u32 = 44;
 /// What the operation key of a message of `pane.view.say` starts with. The engine's orphan sweep
 /// leaves its intent for [`Store::prune`]: a message is never typed a second time while its key is
 /// remembered.
