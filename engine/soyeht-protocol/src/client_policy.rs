@@ -61,6 +61,8 @@ pub const PAGE_SIZE_MODELS: u32 = 64;
 pub const PAGE_SIZE_TRANSCRIPT: u32 = 100;
 pub const PAGE_SIZE_TASKS: u32 = 100;
 pub const PAGE_SIZE_WRITING_SECTION: u32 = 100;
+pub const WEB_AGENT_DRIVING: &str = "Agent driving · {host}";
+pub const WEB_AGENT_DRIVING_NO_HOST: &str = "web pane";
 pub const TERMINAL_NOT_TAKING_INPUT: &str =
     "The terminal is not taking input. What was typed or pasted after that point was not sent.";
 pub const HARNESS_SWITCH_TITLE: &str = "Switch agent";
@@ -197,6 +199,9 @@ pub const PAIRING_CODE_TITLE: &str = "Type this code on your computer";
 pub const PAIRING_CODE_INSTRUCTION: &str = "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:";
 pub const PAIRING_CODE_MISMATCH: &str = "If it shows another one, or none, tap Cancel.";
 pub const PAIRING_CODE_REFUSED: &str = "The code was not accepted. Start again on the computer.";
+pub const DEVICE_REVOKED: &str = "The computer no longer accepts this device.";
+pub const DEVICE_CONNECTION_LIMIT: &str =
+    "This device has too many connections open to the computer. Soyeht keeps trying.";
 pub const MACHINE_NEEDS_LOGIN: &str = "SSH could not sign in to this machine without asking you something. Sign in once in a terminal with the command below, then try again.";
 pub const MACHINE_HOST_KEY: &str = "SSH does not know this machine's key, or the key has changed. Connect once in a terminal with the command below and check it, then try again.";
 pub const MACHINE_NOT_INSTALLED: &str = "Soyeht is not installed on this machine.";

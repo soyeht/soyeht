@@ -84,12 +84,20 @@ in `SECURITY.md` and is revisited after launch.
    in the message, because it could not check the engine's answer.
 3. The engine responds ONCE: `welcome {engineVersion, protocolVersion,
    connectionId, role, capabilities, dbId, engineProof?, machine?}` or an error
-   (`unauthorized`, `protocol_version_unsupported`) and closes. To a device,
+   (`unauthorized`, `protocol_version_unsupported`, and `connection_limit_reached`
+   for a device that already holds as many connections as section 8 allows) and closes. The
+   limit is checked only after the device's proof, so a device the engine does not know, or that
+   cannot prove itself, reads `unauthorized` whatever the number of connections. On
+   `unauthorized` a device stops dialling and the person pairs again (text `deviceRevoked`). On
+   `connection_limit_reached` the access is good: the device keeps it, says why (text
+   `deviceConnectionLimit`) and dials again with the reconnection backoff, which the refusal does
+   not start over. An engine from before this code answers the limit as `unauthorized` too: the
+   two cannot be told apart then, and the device shows the refused access. To a device,
    `engineProof = Ed25519(engine private key, bytes = "soyeht-engine-v1" ||
    nonce || clientNonce || engineId || 0x00 || deviceId)`. The device holds the
    engine's public key from pairing (§2.2) and closes the connection when the
    proof is absent or does not verify (`not_your_mac` on the device, which keeps
-   trying with backoff: only an engine's own refusal stops it). The vectors of
+   trying with backoff: only an engine's own `unauthorized` stops it). The vectors of
    `contracts/vectors/engine-proof.json` hold the bytes for both languages.
    `machine` names the computer the engine runs on, for a client that shows
    several engines (contract 22, section 6).
@@ -736,7 +744,8 @@ and a later request succeeds once Git is installed),
 person's panes need more open files than the limit of the supervisor allows; the pane that could
 not start says so, and a start may pass when another pane closes, ADR 0169),
 `push_unavailable` (`push.register` while the engine cannot send alerts, §2.3; nothing is stored),
-`terminal_only` (`pane.view.say` for a pane whose screen the engine cannot know: the person types in the terminal, contract 28 §5), `harness_busy` (`pane.view.say` while the engine is not told the harness waits at its prompt: the client keeps the message and sends it when the page says `idle`, contract 28 §5), `pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),
+`terminal_only` (`pane.view.say` for a pane whose screen the engine cannot know: the person types in the terminal, contract 28 §5), `harness_busy` (`pane.view.say` while the engine is not told the harness waits at its prompt: the client keeps the message and sends it when the page says `idle`, contract 28 §5), `connection_limit_reached` (the `hello` of a known device that already holds the connections of section 8, §2.1),
+`pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),
 `adapter_not_acknowledged` (a built-in agent that its package runner downloads unchecked,
 `HarnessInfo.package` with `packageLocked` false, was asked to start without a person's
 acknowledgement of that exact `name@version`: `pane.create` and `pane.harness.switch` carry it as
@@ -757,7 +766,7 @@ that workspace with a way to close it, not as a dialog (ADR 0154).
 | comments within snapshot | 20 per task (remainder through `task.comments`) |
 | retained event log | 10,000 events or 7 days |
 | output queue per connection | 8 MiB (control before terminal); overflow = `slow_consumer` |
-| connections per device | 8 |
+| connections per device | 8; one more = `connection_limit_reached` |
 | `tail` replay | 2 MiB |
 
 **Attachment chunks.** The type 3 subheader is the 16 raw bytes of the UUID

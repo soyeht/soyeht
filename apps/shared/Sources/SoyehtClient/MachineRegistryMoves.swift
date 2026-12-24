@@ -13,7 +13,7 @@ extension MachineRegistry {
       guard let computer = computer(holder, engineId: engineId) else { continue }
       if holder == source { here = computer } else { others.append(computer) }
     }
-    return here.map { MoveRoute(source: $0.party, targets: others, here: $0.name) }
+    return here.map { MoveRoute(source: $0, targets: others) }
   }
 
   /// A machine as an end of a move. The other engine keeps the name and shows it on its own
