@@ -123,6 +123,24 @@ async fn a_delete_that_fails_closes_nothing_and_can_be_asked_again() {
     assert!(!has_tab(&mut rig) && !rig.path().exists());
 }
 
+#[tokio::test]
+async fn a_workspace_closed_while_its_file_is_deleted_ends_the_delete_too() {
+    let (mut rig, gate, offload) = deleting().await;
+    let workspace = rig.fixture.workspace_id.clone();
+    rig.fixture.call(
+        "workspace.close",
+        json!({"workspaceId":workspace,"idempotencyKey":"close"}),
+    );
+
+    end(&mut rig, &gate);
+    assert!(!rig.path().exists());
+    let answered = offload.run_inline(&mut rig.fixture.core).err().unwrap();
+    assert_eq!(
+        crate::errors::wire(answered).data.kind,
+        soyeht_protocol::ErrorKind::NotFound
+    );
+}
+
 /// The requests behind a delete go on only once it refuses the ones it clashes with.
 #[tokio::test]
 async fn a_delete_that_waits_for_a_save_keeps_its_place_until_it_started() {

@@ -15,10 +15,10 @@ const GIVEN_UP: &str = "given up";
 const HARNESS: &str = "registry.codex-acp";
 
 /// Holds back the disk work of `method`'s requests until it is dropped.
-struct Gate<'a>(&'a Rig);
+pub(super) struct Gate<'a>(&'a Rig);
 
 impl<'a> Gate<'a> {
-    fn close(rig: &'a Rig, method: &str) -> Self {
+    pub(super) fn close(rig: &'a Rig, method: &str) -> Self {
         fs::write(rig.path.join(GATE), method).unwrap();
         Self(rig)
     }
@@ -40,7 +40,7 @@ impl<'a> Gate<'a> {
         held.lines().count()
     }
 
-    fn wait_for(&self, requests: usize) {
+    pub(super) fn wait_for(&self, requests: usize) {
         wait_until("the disk work of the request", || {
             self.holding() == requests
         });
@@ -74,20 +74,32 @@ fn assert_prints(client: &mut Client, pane: &str, watcher: &mut Client) {
 
 /// Sends a request that reads the disk, holds it there, and checks that the others are served
 /// meanwhile. Returns the reply it gets once the gate opens.
-fn reply_after_the_others(rig: &Rig, asker: &mut Client, method: &str, params: Value) -> Value {
+pub(super) fn reply_after_the_others(
+    rig: &Rig,
+    asker: &mut Client,
+    method: &str,
+    params: Value,
+) -> Value {
+    let request = others_served_during(rig, method, || asker.send(method, params));
+    asker.wait(request)
+}
+
+/// Holds the disk work of the request of `method` that `ask` makes, checks that the others are
+/// served meanwhile, and lets it go.
+pub(super) fn others_served_during<T>(rig: &Rig, method: &str, ask: impl FnOnce() -> T) -> T {
     let mut other = rig.client();
     let (_, shell) = other.create(rig);
     let mut watcher = rig.client();
     watcher.tail(&shell);
 
     let gate = Gate::close(rig, method);
-    let request = asker.send(method, params);
+    let asked = ask();
     gate.wait_for(1);
     other.call("engine.status", json!({}));
     assert_prints(&mut other, &shell, &mut watcher);
     assert_eq!(gate.holding(), 1, "{method} left the gate by itself");
     drop(gate);
-    asker.wait(request)
+    asked
 }
 
 fn harness_terminal(workspace: &str, key: &str) -> Value {
@@ -95,7 +107,7 @@ fn harness_terminal(workspace: &str, key: &str) -> Value {
 }
 
 /// The panes of the snapshot that run in `workspace`.
-fn panes_of(client: &mut Client, workspace: &str) -> Vec<Value> {
+pub(super) fn panes_of(client: &mut Client, workspace: &str) -> Vec<Value> {
     let mut panes = client.section("panes");
     panes.retain(|pane| pane["workspaceId"] == workspace);
     panes
@@ -175,17 +187,15 @@ fn a_harness_terminal_that_cannot_start_is_refused_as_before() {
 }
 
 /// The same request sent twice finds no stored answer either time while the disk work of the first
-/// is held; the second is answered with the pane of the first, and starts nothing.
-#[test]
-fn a_repeated_harness_terminal_request_makes_one_pane() {
-    let rig = Rig::new();
-    rig.install_stub_executable("codex");
+/// is held; the second is answered with the pane of the first, and starts nothing. `params` makes
+/// the request from a workspace and a key.
+pub(super) fn assert_a_repeat_makes_one_pane(rig: &Rig, params: fn(&str, &str) -> Value) {
     let (mut first, mut second) = (rig.client(), rig.client());
     let workspace = first.add_workspace(&rig.path, "repeated");
 
-    let gate = Gate::close(&rig, "pane.create");
+    let gate = Gate::close(rig, "pane.create");
     let requests = [&mut first, &mut second]
-        .map(|client| client.send("pane.create", harness_terminal(&workspace, "same-key")));
+        .map(|client| client.send("pane.create", params(&workspace, "same-key")));
     gate.wait_for(2);
     drop(gate);
 
@@ -193,23 +203,20 @@ fn a_repeated_harness_terminal_request_makes_one_pane() {
     assert!(replies[0]["result"]["paneId"].is_string(), "{replies:?}");
     assert_eq!(replies[0]["result"], replies[1]["result"]);
     assert_eq!(panes_of(&mut first, &workspace).len(), 1);
-    let sessions = fs::read_dir(rig.path.join("sessions")).unwrap().count();
     assert_eq!(
-        sessions, 1,
+        session_folders(rig),
+        1,
         "the repeat left the folder of a pane nobody has"
     );
 }
 
 /// A workspace that closes while the disk work runs gets no pane.
-#[test]
-fn a_workspace_closed_meanwhile_gets_no_harness_terminal() {
-    let rig = Rig::new();
-    rig.install_stub_executable("codex");
+pub(super) fn assert_a_closed_workspace_gets_no_pane(rig: &Rig, params: fn(&str, &str) -> Value) {
     let (mut asker, mut other) = (rig.client(), rig.client());
     let workspace = asker.add_workspace(&rig.path, "closing");
 
-    let gate = Gate::close(&rig, "pane.create");
-    let request = asker.send("pane.create", harness_terminal(&workspace, "late-pane"));
+    let gate = Gate::close(rig, "pane.create");
+    let request = asker.send("pane.create", params(&workspace, "late-pane"));
     gate.wait_for(1);
     other.call(
         "workspace.close",
@@ -220,6 +227,26 @@ fn a_workspace_closed_meanwhile_gets_no_harness_terminal() {
     let reply = asker.wait(request);
     assert_eq!(reply["error"]["data"]["kind"], "not_found", "{reply}");
     assert!(panes_of(&mut other, &workspace).is_empty());
+    assert_eq!(session_folders(rig), 0);
+}
+
+/// How many panes ever got the folder of a session.
+pub(super) fn session_folders(rig: &Rig) -> usize {
+    fs::read_dir(rig.path.join("sessions")).map_or(0, Iterator::count)
+}
+
+#[test]
+fn a_repeated_harness_terminal_request_makes_one_pane() {
+    let rig = Rig::new();
+    rig.install_stub_executable("codex");
+    assert_a_repeat_makes_one_pane(&rig, harness_terminal);
+}
+
+#[test]
+fn a_workspace_closed_meanwhile_gets_no_harness_terminal() {
+    let rig = Rig::new();
+    rig.install_stub_executable("codex");
+    assert_a_closed_workspace_gets_no_pane(&rig, harness_terminal);
 }
 
 /// A project of one folder, `big`, that holds `inside.txt`, and its workspace.
@@ -271,6 +298,29 @@ fn moving_to_the_trash_holds_back_nobody_else() {
     let (project, reply) = delete_beside_the_others(&rig, false);
     assert_eq!(reply["result"]["outcome"], "needs_confirmation", "{reply}");
     assert!(project.join("big/inside.txt").exists());
+}
+
+/// A delete that waited for a save lets the requests behind it on the connection go once it runs.
+/// Held behind it, they would wait until it gives up waiting and says that the delete goes on.
+#[test]
+fn a_delete_that_waited_for_a_save_lets_the_requests_behind_it_go() {
+    let rig = Rig::with_environment(&[("SOYEHT_TEST_SLOW_DISK_MS", "300")]);
+    let mut asker = rig.client();
+    let (_, workspace) = project_with_a_folder(&rig, &mut asker);
+    let opened = asker.open_file(&workspace, "big/inside.txt");
+    asker.type_text(&opened, 0, "zero ");
+
+    let gate = Gate::close(&rig, "project.entry.delete");
+    let delete = asker.send(
+        "project.entry.delete",
+        deletion(&workspace, "big", "delete"),
+    );
+    asker.call("engine.status", json!({}));
+    gate.wait_for(1);
+    drop(gate);
+
+    let reply = asker.wait(delete);
+    assert_eq!(reply["result"]["outcome"], "deleted", "{reply}");
 }
 
 /// While a folder is being deleted, the connection that asked goes on, the same request sent again

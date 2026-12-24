@@ -11,10 +11,13 @@ use crate::{
     dispatch::Outcome,
     errors::{self, Error, Result},
     offload::Offload,
+    streak::Streak,
 };
 use serde_json::Value;
-use soyeht_platform::log;
-use soyeht_protocol::{ProjectDeleteOutcome, ProjectEntryDeleteParams, RpcError, method};
+use soyeht_platform::log::{self, Failure as _};
+use soyeht_protocol::{
+    ErrorKind, ProjectDeleteOutcome, ProjectEntryDeleteParams, RpcError, method,
+};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -22,8 +25,9 @@ use std::{
     time::Duration,
 };
 
-/// How long a request waits for its delete. With the two waits for a save that may come before it, it
-/// is answered before the 12 s after which a client gives up.
+/// How long a request waits for its delete. With the two waits for a save that may come before it
+/// that is 11 s of the 12 s after which a client gives up. Only a wait that needs its slack too
+/// (`OFFLOAD_SLACK`) can take longer.
 const DELETE_WAIT: Duration = Duration::from_secs(8);
 
 /// What the delete ended with, for every request that waits for it.
@@ -31,7 +35,7 @@ type Answer = Arc<OnceLock<std::result::Result<Value, RpcError>>>;
 
 /// A delete that has started and whose end is not applied yet.
 pub(crate) struct ProjectDelete {
-    /// The entry, by the workspace's folder as it is stored: two workspaces on one folder meet here.
+    /// The entry, as `place_of` gives it: two workspaces on one folder meet here.
     place: PathBuf,
     pub(super) workspace_id: String,
     pub(super) path: String,
@@ -44,38 +48,53 @@ impl ProjectDelete {
         format!("editor.delete:{}", self.place.display())
     }
 
-    /// Letter case is not compared: on many disks `Big` is `big`, and what goes there would go with it.
     fn covers(&self, place: &Path) -> bool {
-        let (place, deleted) = (caseless(place), caseless(&self.place));
-        place.starts_with(&deleted) || deleted.starts_with(&place)
+        place.starts_with(&self.place) || self.place.starts_with(place)
     }
 }
 
-fn caseless(path: &Path) -> PathBuf {
-    path.to_string_lossy().to_lowercase().into()
+/// Where `path` is, to compare with other places, by the workspace's folder `root` as it is stored.
+/// It has no letter case: on many disks `Big` is `big`, and what goes there would go with it.
+fn place_of(root: &Path, path: &str) -> PathBuf {
+    root.join(path).to_string_lossy().to_lowercase().into()
 }
 
 /// The deletes under way.
-#[derive(Default)]
-pub(crate) struct ProjectDeletes(Vec<ProjectDelete>);
+pub(crate) struct ProjectDeletes {
+    running: Vec<ProjectDelete>,
+    failures: Streak,
+}
+
+impl Default for ProjectDeletes {
+    fn default() -> Self {
+        Self {
+            running: Vec::new(),
+            failures: Streak::once(),
+        }
+    }
+}
 
 impl ProjectDeletes {
     #[cfg(test)]
     pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.running.is_empty()
     }
 
     fn take(&mut self, job: &str) -> Option<ProjectDelete> {
-        let index = self.0.iter().position(|it| it.job() == job)?;
-        Some(self.0.remove(index))
+        let index = self.running.iter().position(|it| it.job() == job)?;
+        Some(self.running.remove(index))
     }
 }
 
 /// Refuses a request that would change `path` while a delete of it, of a folder above it or of
 /// something in it runs: what the request made there would go with the rest.
 pub(super) fn refuse_while_deleting(core: &mut Core, workspace_id: &str, path: &str) -> Result<()> {
-    let place = core.workspace_root(workspace_id)?.join(path);
-    let running = core.project_deletes().0.iter().find(|it| it.covers(&place));
+    let place = place_of(&core.workspace_root(workspace_id)?, path);
+    let running = core
+        .project_deletes()
+        .running
+        .iter()
+        .find(|it| it.covers(&place));
     running.map_or(Ok(()), |it| {
         Err(errors::stale_version(format!(
             "{} is being deleted; try again when it is gone",
@@ -86,7 +105,7 @@ pub(super) fn refuse_while_deleting(core: &mut Core, workspace_id: &str, path: &
 
 /// The wait for the delete that `caller` has already started with this same request.
 pub(super) fn join(core: &mut Core, caller: &Caller) -> Result<Option<Outcome>> {
-    for running in &core.project_deletes().0 {
+    for running in &core.project_deletes().running {
         if running.caller.repeats(caller)? {
             let (path, answer) = (running.path.clone(), Arc::clone(&running.answer));
             let job = running.job();
@@ -104,7 +123,7 @@ pub(super) fn start(
 ) -> Result<Outcome> {
     let root = core.workspace_root(&request.workspace_id)?;
     let deletion = ProjectDelete {
-        place: root.join(&path),
+        place: place_of(&root, &path),
         workspace_id: request.workspace_id,
         path: path.clone(),
         caller,
@@ -118,7 +137,7 @@ pub(super) fn start(
         return Err(errors::internal("The delete could not start"));
     }
     core.background.run_alone(&job);
-    core.project_deletes().0.push(deletion);
+    core.project_deletes().running.push(deletion);
     let ended = job.clone();
     let started = core.spawn_background(
         job.clone(),
@@ -161,9 +180,18 @@ fn finish(core: &mut Core, job: &str, outcome: Result<ProjectDeleteOutcome>) {
         return;
     };
     let result = outcome.and_then(|outcome| core.record_delete(&deletion, outcome));
-    if let Err(error) = &result {
-        // Nobody may be waiting for the answer any more.
-        log::failure("engine.project_delete_failed", error);
+    let failures = &mut core.project_deletes().failures;
+    match &result {
+        Ok(_) => {
+            failures.succeed();
+        }
+        // Nobody may be waiting for the answer any more. An entry that is gone already is no failure
+        // of the engine's.
+        Err(error) => {
+            if errors::kind(error) != ErrorKind::NotFound && failures.fail(&error.failure_kind()) {
+                log::failure("engine.project_delete_failed", error);
+            }
+        }
     }
     deletion.answer.get_or_init(|| result.map_err(errors::wire));
 }
