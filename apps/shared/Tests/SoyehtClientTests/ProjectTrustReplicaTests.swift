@@ -392,7 +392,7 @@ func everyFailedAnswerFreesTheQuestionAndSaysWhy(_ failure: any Error & Sendable
 
 /// Quitting, or any other way the question leaves the screen without a button, is not an answer:
 /// nothing is sent, and the next launch asks.
-@MainActor @Test func leavingTheQuestionSendsNoAnswerAndTheNextLaunchAsks() {
+@MainActor @Test func leavingTheQuestionSendsNoAnswerAndTheNextLaunchAsks() async {
   let client = undecidedClient(failing: refusal)
   var sent = 0
   client.requestStub = { _, _ in
@@ -401,6 +401,8 @@ func everyFailedAnswerFreesTheQuestionAndSaysWhy(_ failure: any Error & Sendable
   }
 
   client.projectTrustPrompt(selected: "a").wrappedValue = false
+  // A request started by the dismissal would be on its way by the end of this wait.
+  await settle(within: .zero) { sent > 0 }
 
   #expect(client.projectTrustSheet(selected: "a") == nil)
   #expect(sent == 0)
