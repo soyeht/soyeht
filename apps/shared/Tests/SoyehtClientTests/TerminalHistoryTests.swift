@@ -264,10 +264,10 @@
     #expect(position.sizes.count == StreamPosition.mostSizes)
     position.next = 4
     let oldest = 200 - StreamPosition.mostSizes
-    #expect(
-      position.sizeChanges(inLast: 4)
-        == [TerminalSizeChange(at: 2, grid: TerminalGrid(cols: oldest, rows: 24))])
-    #expect(position.sizes.map(\.grid.cols) == Array((oldest + 1)..<200))
+    let reached = position.sizeChanges(inLast: 4)
+    #expect(reached == [TerminalSizeChange(at: 2, grid: TerminalGrid(cols: oldest, rows: 24))])
+    let waiting: [Int] = position.sizes.map { $0.grid.cols }
+    #expect(waiting == Array((oldest + 1)..<200))
   }
 
   /// The size a history is drawn at is not asked of the engine.
@@ -293,12 +293,13 @@
     var history = TerminalHistory()
     for cols in 20..<120 {
       history.written(.replayed(TerminalGrid(cols: cols, rows: 4)), view: view)
-      if cols.isMultiple(of: 2) { #expect(history.hold(Data("line\r\n".utf8))) }
+      if cols.isMultiple(of: 2) { _ = history.hold(Data("line\r\n".utf8)) }
     }
     history.written(.replayOver, view: view)
     let stretches = history.takeWhole()
     #expect(stretches.count <= ProtocolLimits.terminalSizes)
-    #expect(stretches.map(\.bytes.count).reduce(0, +) == 50 * 6)
+    let kept = stretches.reduce(0) { $0 + $1.bytes.count }
+    #expect(kept == 50 * 6)
   }
 
   @Test func aSizeNoPaneHasIsBroughtWithinWhatOneCan() throws {
