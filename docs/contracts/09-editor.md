@@ -174,7 +174,13 @@ watches the disk, keeps history); the app renders and edits.
       the page is not typed, and the client says so at each key.
     - A pane that is loaded again (chosen again, a new connection) stays on its page.
     - A screenplay past `writingElements` or `writingScenes`, for which the engine gives no
-      structure, says so with those limits in place of the page.
+      structure, says so with those limits in place of the page. One that passes them while it is
+      written stays as it is, and the person is told once.
+    - The count of words, scenes or slides follows the writing (`writing.structure`): it is asked
+      for when the text has been still for `x-clientPolicy.writing.countStillMs`, and once in
+      `countEveryMs` while it never is, never more often. It goes between two writes, which do not
+      wait for its answer, so a count that is late or fails stops no key. The cases are `counting`
+      of `contracts/vectors/writing.json`.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently.

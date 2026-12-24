@@ -48,18 +48,14 @@ extension EngineClient {
       file.file.revision = event.revision
       editorFiles[event.fileId] = file
     }
-    scheduleWritingReload(event.fileId)
+    scheduleWritingCount(event.fileId)
   }
 
   func discardWritingPane(_ paneId: String) {
     let fileIds = writingDocuments.values.lazy.filter {
       $0.document.file.paneId == paneId
     }.map(\.document.file.fileId)
-    for fileId in fileIds {
-      writingRefreshTasks[fileId]?.cancel()
-      writingRefreshTasks[fileId] = nil
-      writingRefreshGeneration[fileId] = nil
-    }
+    for fileId in fileIds { stopWritingCount(fileId) }
     writingDocuments = writingDocuments.filter { $0.value.document.file.paneId != paneId }
   }
 
@@ -370,40 +366,6 @@ extension EngineClient {
     let changed = view.document.file.revision != file.revision
     view.document.file = file
     writingDocuments[file.fileId] = view
-    if changed { scheduleWritingReload(file.fileId) }
-  }
-
-  private func scheduleWritingReload(_ fileId: String) {
-    guard connected, writingDocuments[fileId]?.structure != nil else { return }
-    let generation = (writingRefreshGeneration[fileId] ?? 0) &+ 1
-    writingRefreshGeneration[fileId] = generation
-    writingRefreshTasks[fileId]?.cancel()
-    writingRefreshTasks[fileId] = Task { [weak self] in
-      do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
-      guard let self else { return }
-      await self.settleEditorWrites(fileId)
-      guard self.writingRefreshGeneration[fileId] == generation else { return }
-      do {
-        try await self.refreshWritingStructure(fileId, generation: generation)
-      } catch is CancellationError {} catch {
-        guard self.writingRefreshGeneration[fileId] == generation else { return }
-        self.settleUnrequested(error, kind: "writing_reload", key: fileId)
-      }
-      if self.writingRefreshGeneration[fileId] == generation {
-        self.writingRefreshTasks[fileId] = nil
-      }
-    }
-  }
-
-  private func refreshWritingStructure(_ fileId: String, generation: UInt64) async throws {
-    let revision = try writingRevision(fileId)
-    let result = try await request(
-      .writingStructure, .encoded(WritingStructureParams(fileId: fileId, revision: revision))
-    ).decoded(WritingStructureResult.self)
-    guard result.document.file.revision == revision,
-      writingRefreshGeneration[fileId] == generation,
-      writingDocuments[fileId]?.document.file.revision == revision
-    else { return }
-    writingDocuments[fileId] = WritingDocumentView(document: result.document, structure: result)
+    if changed { scheduleWritingCount(file.fileId) }
   }
 }

@@ -388,6 +388,10 @@ public enum ClientPolicy {
     public static let editorSaveRetrySeconds: Double = 0.1
     public static let editorIndentUnit = "    "
     public static let editorIndentOpeners = "{[("
+    public static let writingCountStillMs = 240
+    public static let writingCountStillSeconds: Double = 0.24
+    public static let writingCountEveryMs = 1000
+    public static let writingCountEverySeconds: Double = 1.0
     public static let voiceFrameMs = 32
     public static let voiceFrameSeconds: Double = 0.032
     public static let voiceSampleRate = 16000
