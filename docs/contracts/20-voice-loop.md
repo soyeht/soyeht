@@ -560,7 +560,7 @@ makes the audio of a sentence. The rules of section 2 and 3 are the same; what d
   a windowed-sinc resampler, a loudspeaker that opens at the first sentence and stays open until `stop`. The
   system's refusal of the microphone, a missing device and a stream that stops are `AudioError`s with fixed
   texts. No echo cancellation is attempted in this slice.
-- **A device the system holds** (section 4's rules for a start, on this app; ADR 0227): a stream is opened on
+- **A device the system holds** (section 4's rules for a start, on this app; ADR 0229): a stream is opened on
   an audio thread (`line`), one for the microphone and one for the loudspeaker, each one call at a time, and is
   held and closed by a thread of its own, never by the thread that draws. A close waits for nothing, not for a
   held loudspeaker and not for a microphone that another pane is opening, and a device's next stream is made after

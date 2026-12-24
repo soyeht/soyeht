@@ -18,7 +18,7 @@ or runs the app, and a person who never turns the voice on would carry them anyw
 - **Audio is `cpal`, in a crate of its own, `soyeht-voice-audio`.** WASAPI on Windows and ALSA on Linux (the
   sound servers answer through the ALSA plug-in); no optional host is turned on. The loop names what it needs
   as the traits `Microphone` and `Speaker`; the crate implements them for the default devices, each stream on a
-  thread of its own (ADR 0227 replaced this with one thread for each direction and a deadline) (cpal's streams stay on the thread that made them, so the two types are `Send`), with a
+  thread of its own (ADR 0229 replaced this with one thread for each direction and a deadline) (cpal's streams stay on the thread that made them, so the two types are `Send`), with a
   resampler of our own (a windowed sinc, deterministic and tested against tones, no dependency).
   `libasound` is a link-time dependency of the app on Linux the day the window uses the crate; the Linux gate
   and the package build lists already carry it.
