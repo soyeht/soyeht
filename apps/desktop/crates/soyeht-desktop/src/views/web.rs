@@ -228,7 +228,7 @@ impl Workbench {
                     .bg(rgb(palette.face))
                     .rounded(px(radius::COMPACT))
                     .px(px(space::X8))
-                    .on_mouse_down(MouseButton::Left, {
+                    .on_mouse_down(gpui::MouseButton::Left, {
                         let owner = pane_id.clone();
                         cx.listener(move |this, _, _, _| {
                             this.note_web(&owner, PersonInput::Address);
