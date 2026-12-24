@@ -37,6 +37,12 @@
     /// Command-A.
     func selectAll() { selection = NSRange(location: 0, length: text.source.utf16.count) }
 
+    /// A click at the start of `line`.
+    func click(line: UInt32) throws {
+      selection = NSRange(location: try #require(text.utf16Location(ofLine: line)), length: 0)
+      text.placed()
+    }
+
     /// Command-C, without a clipboard.
     func copy() { engine.client.didCopy(selection, of: text, in: "file-1") }
 

@@ -5,7 +5,7 @@ public struct WritingDocumentView: Sendable {
   public var document: WritingDocument
   public var structure: WritingStructureResult?
   /// The document has more elements, scenes or slides than the engine reads, so no structure
-  /// comes and a pane that is drawn from it says so.
+  /// comes. A pane that is drawn from it says so, also under one from before (`footnote`).
   public internal(set) var isPastLimits = false
 
   public init(document: WritingDocument, structure: WritingStructureResult? = nil) {
@@ -66,13 +66,20 @@ extension EngineClient {
   public func loadWritingPane(_ paneId: String) async throws {
     guard let view = writingDocuments.values.first(where: { $0.document.file.paneId == paneId })
     else { throw ClientFailure.invalidSnapshot }
-    await settleEditorWrites(view.document.file.fileId)
     let fileId = view.document.file.fileId
-    // The page the pane has, where the person left it.
-    let start = editorFiles[fileId]?.viewport?.fromLine ?? 0
-    acceptEditorRead(
-      try await fullEditorPage(fileId, from: start), requested: EditorViewportPaging.pageLines)
+    await settleEditorWrites(fileId)
+    try await readWritingPage(fileId)
     _ = try await loadWritingStructure(fileId: fileId)
+  }
+
+  /// Reads the page the pane has again, where the person left it. Of a document that got shorter
+  /// than that it is the last one.
+  @discardableResult
+  private func readWritingPage(_ fileId: String) async throws -> FileReadResult {
+    let start = editorFiles[fileId]?.viewport?.fromLine ?? 0
+    let page = try await fullEditorPage(fileId, from: start)
+    acceptEditorRead(page, requested: EditorViewportPaging.pageLines)
+    return page
   }
 
   public func listWritingSection(
@@ -136,15 +143,25 @@ extension EngineClient {
         return value
       }
     } catch {
-      if case ClientFailure.remote(ErrorKind.writing_limit_exceeded.rawValue, _, _) = error {
-        writingDocuments[fileId]?.isPastLimits = true
-      }
+      notePastLimits(error, of: fileId)
       throw error
     }
     writingDocuments[fileId] = WritingDocumentView(document: result.document, structure: result)
     return result
   }
 
+  /// Marks the document when `error` says that it is past the engine's limits.
+  @discardableResult
+  private func notePastLimits(_ error: any Error, of fileId: String) -> Bool {
+    guard case ClientFailure.remote(ErrorKind.writing_limit_exceeded.rawValue, _, _) = error else {
+      return false
+    }
+    writingDocuments[fileId]?.isPastLimits = true
+    return true
+  }
+
+  /// Formats `range`. Refused when that is all the page the pane has and the document has more:
+  /// the lines that are not loaded would be left out without a word.
   @discardableResult
   public func formatWritingDocument(
     fileId: String, range: SoyehtProtocol.TextRange, kind: WritingFormatKind,
@@ -153,7 +170,10 @@ extension EngineClient {
     let key = UUID().uuidString
     let result: WritingFormatResult = try await withWritingRevision(fileId, changesText: true) {
       revision in
-      try await self.mutation(
+      if let page = self.part(covering: range, in: fileId) {
+        throw ClientFailure.editorCommand(WritingDisplayText.editOfPart(page))
+      }
+      return try await self.mutation(
         .writingFormat,
         WritingFormatParams(
           fileId: fileId, baseRevision: revision, range: range, kind: kind, value: value,
@@ -162,10 +182,7 @@ extension EngineClient {
       ).decoded(WritingFormatResult.self)
     }
     acceptWritingFile(result.file)
-    _ = try await readEditorFile(
-      fileId: result.file.fileId, revision: result.file.revision,
-      fromLine: editorFiles[result.file.fileId]?.viewport?.fromLine ?? 0,
-      lineCount: UInt32(ProtocolLimits.editorViewportLines))
+    try await readWritingPage(result.file.fileId)
     return result
   }
 
@@ -309,10 +326,7 @@ extension EngineClient {
     let fileId = result.document.file.fileId
     writingDocuments[fileId] = WritingDocumentView(document: result.document)
     upsertEditor(result.document.file)
-    _ = try await readEditorFile(
-      fileId: fileId, revision: result.document.file.revision,
-      fromLine: editorFiles[fileId]?.viewport?.fromLine ?? 0,
-      lineCount: UInt32(ProtocolLimits.editorViewportLines))
+    try await readWritingPage(fileId)
     _ = try await loadWritingStructure(fileId: fileId)
     return result
   }
@@ -336,11 +350,7 @@ extension EngineClient {
   }
 
   private func refreshWritingRevision(_ fileId: String) async throws -> String {
-    let fromLine = editorFiles[fileId]?.viewport?.fromLine ?? 0
-    let result = try await readEditorFile(
-      fileId: fileId, fromLine: fromLine,
-      lineCount: UInt32(ProtocolLimits.editorViewportLines))
-    return result.file.revision
+    try await readWritingPage(fileId).file.revision
   }
 
   private func acceptWritingBeatResult(_ result: WritingBeatResult, fileId: String) async throws {
@@ -385,7 +395,9 @@ extension EngineClient {
         try await self.refreshWritingStructure(fileId, generation: generation)
       } catch is CancellationError {} catch {
         guard self.writingRefreshGeneration[fileId] == generation else { return }
-        self.settleUnrequested(error, kind: "writing_reload", key: fileId)
+        if !self.notePastLimits(error, of: fileId) {
+          self.settleUnrequested(error, kind: "writing_reload", key: fileId)
+        }
       }
       if self.writingRefreshGeneration[fileId] == generation {
         self.writingRefreshTasks[fileId] = nil
@@ -497,5 +509,21 @@ extension EngineClient {
       let page = editorFiles[fileId]?.viewport, page.isPart
     else { return nil }
     return page
+  }
+
+  /// The same for a range that names places in the document.
+  private func part(
+    covering range: SoyehtProtocol.TextRange, in fileId: String
+  ) -> FileReadResult? {
+    guard let view = editorFiles[fileId], let page = view.viewport, page.isPart,
+      let last = page.lines.last
+    else { return nil }
+    // The lines typed since the page was read are on screen too.
+    let typed = Int(view.file.lineCount) - Int(page.file.lineCount)
+    let (start, end) = (range.start, range.end)
+    let isAll =
+      start.line == page.fromLine && start.column == 0 && Int(end.line) == Int(last.line) + typed
+      && Int(end.column) >= last.text.utf16.count
+    return isAll ? page : nil
   }
 }

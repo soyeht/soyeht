@@ -182,14 +182,17 @@ watches the disk, keeps history); the app renders and edits.
     says which lines those are when the document has more. "The end", "the start" and "all" mean
     the document, not the page:
     - Going to the end or the start (`Cmd+Down`, `Cmd+Up`) reads the page of that end when the
-      pane does not have it, and puts the caret there. When it cannot be read the caret stays and
+      pane does not have it, and puts the caret there. Go to Line does the same for its line, and
+      moves the caret at once when the page has it. When the page cannot be read the caret stays and
       the person is told.
-    - An edit of all the text of the page, as after Select All, changes nothing while the document
+    - An edit or a format of all the text of the page, as after Select All, changes nothing while the document
       has more, and a selection does not extend to an end the page does not have. The person is
       told which lines are loaded. A copy of all of it is made, and says which lines it has.
     - A pane that is loaded again (chosen again, a new connection) stays on its page.
     - A screenplay past `writingElements` or `writingScenes`, for which the engine gives no
-      structure, says so with those limits in place of the page.
+      structure, says so with those limits in place of the page, and so does a presentation past
+      `writingSlides`. One that passes them while it is open keeps the structure it had, and the
+      line under the page says that it will not open again.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently.

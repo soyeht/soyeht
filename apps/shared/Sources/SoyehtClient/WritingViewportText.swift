@@ -30,24 +30,38 @@ public struct WritingViewportText: Sendable {
   /// Shows the page of `view` in place of the text, and returns `selection` where its lines now
   /// are. Nil when the text stays: it is that page already, or the page was read before the last
   /// key and does not have it. A new font or theme is no reason to take the page again.
-  /// The caret lands at `target` when the page holds it (`landing`).
+  /// The caret lands at `target` once the page holds it (`landing`), also when the text stays.
   public mutating func take(
     _ view: EditorFileView, selection: NSRange, target: EditorNavigationTarget? = nil
   ) -> NSRange? {
     guard let page = view.viewport else { return nil }
     if fileId != view.file.fileId { (fileId, edits) = (view.file.fileId, EditorPageEdits()) }
     let identity = "\(view.pageIdentity):\(page.fromLine):\(page.toLine)"
-    guard identity != shown, edits.drawing(of: view.pageRead, isOnScreen: false) == .draws else {
-      return nil
-    }
     if shown == nil { landed = target?.id }
+    let jump = target.flatMap { $0.id != landed && $0.fileId == fileId ? $0 : nil }
+    // Left for the next page, the jump would take the caret from where the person then types.
+    guard identity != shown else { return jump.flatMap { land($0, in: typedPage(of: page, view)) } }
+    guard edits.drawing(of: view.pageRead, isOnScreen: false) == .draws else { return nil }
     (shown, discards) = (identity, view.textDiscards)
     let carried = show(page, selection: selection)
-    guard let target, target.id != landed, target.fileId == fileId,
-      let place = EditorViewportPaging.landing(target, in: page)
-    else { return carried }
-    (landed, hasLanding, away) = (target.id, true, nil)
+    return jump.flatMap { land($0, in: page) } ?? carried
+  }
+
+  private mutating func land(_ jump: EditorNavigationTarget, in page: FileReadResult) -> NSRange? {
+    guard let place = EditorViewportPaging.landing(jump, in: page) else { return nil }
+    (landed, hasLanding, away) = (jump.id, true, nil)
     return place
+  }
+
+  /// `page`, which is on screen, with the text typed over it since.
+  private func typedPage(of page: FileReadResult, _ view: EditorFileView) -> FileReadResult {
+    let texts = source.components(separatedBy: "\n")
+    return FileReadResult(
+      file: view.file, source: page.source, fromLine: firstLine,
+      toLine: firstLine + UInt32(texts.count),
+      lines: texts.enumerated().map {
+        EditorLine(line: firstLine + UInt32($0.offset), text: $0.element, highlights: [])
+      })
   }
 
   /// Whether the page last taken put the caret somewhere to be scrolled to. Asked once.
