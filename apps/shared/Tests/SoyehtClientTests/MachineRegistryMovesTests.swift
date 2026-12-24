@@ -281,7 +281,7 @@
         box.requestStub = { method, _ in
           asked.append(method)
           self.tell(box, .source, .preparing, peer: "e0")
-          guard revokes else { throw ClientFailure.requestTimeout }
+          guard revokes else { throw ClientFailure.requestTimeout(method.rawValue) }
           return .object([:])
         }
         if revokes {
