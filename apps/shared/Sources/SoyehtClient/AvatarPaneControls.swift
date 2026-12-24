@@ -69,7 +69,8 @@ struct AvatarCaptionText: View {
         Button(action: dismiss) {
           Image(systemName: "xmark").foregroundStyle(style.secondary)
             #if os(iOS)
-              .frame(width: PaneInteriorMetrics.touchTarget, height: PaneInteriorMetrics.touchTarget)
+              .frame(
+                width: PaneInteriorMetrics.touchTarget, height: PaneInteriorMetrics.touchTarget)
             #endif
             .contentShape(Rectangle())
         }
