@@ -89,4 +89,4 @@ pub use error::{Error, Result};
 pub use event::{Event, PackageOutcome, PackageReport};
 pub use session::Session;
 pub use snapshot::Snapshot;
-pub use state::{Connection, Effect, State};
+pub use state::{Connection, Effect, InView, State};
