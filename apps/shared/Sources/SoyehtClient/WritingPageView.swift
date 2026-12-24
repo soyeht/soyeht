@@ -13,6 +13,8 @@
     /// The text and its place are being changed: a scroll that comes of it is not the person's.
     private var isPlacing = false
     private var lineStarts: [Int]?
+    /// The text last drawn, as it was given: AppKit changes the fonts of the one it holds.
+    private var drawn: NSAttributedString?
     /// Where the text goes once the pane has a size.
     private var unplaced: Place?
     /// The least height of the page of a pane that draws one.
@@ -100,6 +102,21 @@
       } else if let top {
         scroll(to: top)
       }
+    }
+
+    /// Gives the text view `text`, for the closure of `replaceText`. Only what is not there yet is
+    /// changed, so a key lays out the lines it changed and not the whole page.
+    public func show(_ text: NSAttributedString) {
+      guard let storage = textView.textStorage else { return }
+      defer { drawn = text }
+      guard let drawn, (storage.string as NSString).isEqual(to: drawn.string) else {
+        return storage.setAttributedString(text)
+      }
+      let same = drawn.ends(sharedWith: text)
+      let put = NSRange(location: same.head, length: text.length - same.tail - same.head)
+      let taken = NSRange(location: same.head, length: drawn.length - same.tail - same.head)
+      guard put.length > 0 || taken.length > 0 else { return }
+      storage.replaceCharacters(in: taken, with: text.attributedSubstring(from: put))
     }
 
     @objc private func sizeChanged(_ notification: Notification) {
@@ -211,6 +228,40 @@
       }
       lineStarts = starts
       return starts
+    }
+  }
+
+  extension NSAttributedString {
+    /// How much this text and `other` have in common at their ends, letters and attributes.
+    fileprivate func ends(sharedWith other: NSAttributedString) -> (head: Int, tail: Int) {
+      let letters = TextDifference.ends(string, other.string)
+      var head = 0
+      while head < letters.head, let run = run(at: head, sharedWith: other, at: head) {
+        head = min(letters.head, run.end)
+      }
+      var tail = 0
+      while tail < letters.tail,
+        let run = run(at: length - tail - 1, sharedWith: other, at: other.length - tail - 1)
+      {
+        tail = min(letters.tail, tail + run.before)
+      }
+      return (head, tail)
+    }
+
+    /// The letters around the one at `place` that have its attributes here, and in `other` around
+    /// `there`: where they end, and how many go up to and with it. Nil when the two differ.
+    private func run(
+      at place: Int, sharedWith other: NSAttributedString, at there: Int
+    ) -> (end: Int, before: Int)? {
+      var (mine, theirs) = (NSRange(), NSRange())
+      let attributes = attributes(at: place, effectiveRange: &mine) as NSDictionary
+      guard attributes.isEqual(to: other.attributes(at: there, effectiveRange: &theirs)) else {
+        return nil
+      }
+      return (
+        place + min(NSMaxRange(mine) - place, NSMaxRange(theirs) - there),
+        min(place - mine.location, there - theirs.location) + 1
+      )
     }
   }
 #endif

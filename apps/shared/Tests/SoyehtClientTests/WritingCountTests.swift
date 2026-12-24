@@ -8,10 +8,12 @@
   /// A writing pane whose engine takes a while for each write, and what it is asked to count.
   @MainActor private final class CountedPane {
     let surface: WritingSurface
-    /// When each count was asked for, in milliseconds, and the words it found.
+    /// When each count was asked for, in milliseconds.
+    private(set) var asked: [Int] = []
+    /// When each count that has an answer was asked for, and the words it found.
     private(set) var counts: [(at: Int, words: Int)] = []
-    /// Counts of a text the engine no longer had.
-    private(set) var stale = 0
+    /// When the engine took the last write.
+    private(set) var written = 0
     var refusal: ClientFailure?
     /// Holds the answers of the counts.
     var isHeld = false
@@ -28,30 +30,35 @@
       client.requestStub = { [weak self] method, params in
         guard let self else { throw ClientFailure.disconnected }
         if method == .writingStructure { return try await self.count(params) }
-        // The engine has the text of a write before its answer is here: a count sent after it is old.
+        // The engine has the text of a write before its answer is here.
         let result = try await answer(method, params)
-        if method == .fileWrite { try await Task.sleep(for: delay) }
+        if method == .fileWrite {
+          written = WritingCounts.now
+          try await Task.sleep(for: delay)
+        }
         return result
       }
     }
 
+    /// The engine counts beside its writes, and has no answer when one came before it was done.
     private func count(_ params: JsonValue) async throws -> JsonValue {
       let engine = surface.engine
+      let at = WritingCounts.now
+      asked.append(at)
+      repeat { try await Task.sleep(for: .milliseconds(5)) } while isHeld
       guard params["revision"].string == "\(engine.revision)" else {
-        stale += 1
         throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "changed")
       }
+      if let refusal { throw refusal }
       let file = try engine.page(from: 0).file
       let words = engine.text.split(whereSeparator: \.isWhitespace).count
-      counts.append((WritingCounts.now, words))
-      while isHeld { try await Task.sleep(for: .milliseconds(5)) }
-      if let refusal { throw refusal }
+      counts.append((at, words))
       return try .encoded(Self.structure(file, words: words))
     }
 
     private static func document(_ file: FileDocument) -> WritingDocument {
       WritingDocument(
-        file: file, kind: .text, section: .texts, sidecarRevision: "0", font: .reading_serif,
+        file: file, kind: .screenplay, section: .screenplays, sidecarRevision: "0", font: .reading_serif,
         focusMode: false, fullWidth: false)
     }
 
@@ -62,8 +69,9 @@
     }
   }
 
-  /// The pane said "0 WORDS" for as long as its keys were still on their way.
-  @MainActor @Test func aLongDrainIsCountedWhileItLasts() async throws {
+  /// No key waits for a count, so none is of the text while keys are still on their way. The one
+  /// that is comes within the policy's time after the last of them.
+  @MainActor @Test func aLongDrainIsCountedWhenItEnds() async throws {
     let pane = try CountedPane(eachWriteTakes: .milliseconds(50))
     let typed = String(repeating: "a ", count: 25)
 
@@ -71,12 +79,27 @@
     try await until { pane.words == 25 }
 
     #expect(pane.surface.engine.text == typed)
-    #expect(pane.counts.count >= 2)
-    #expect(pane.counts.first.map { $0.words < 25 } == true)
-    #expect(pane.stale == 0)
-    for (one, next) in zip(pane.counts, pane.counts.dropFirst()) {
-      #expect(next.at - one.at >= ClientPolicy.writingCountEveryMs)
+    #expect(pane.counts.map(\.words) == [25])
+    let counted = try #require(pane.counts.first).at
+    #expect(counted >= pane.written)
+    // The time of the policy, and as much again for a busy machine.
+    #expect(counted - pane.written <= 2 * ClientPolicy.writingCountEveryMs)
+    #expect(pane.asked.count >= 2, "it is asked for during the drain too")
+    for (one, next) in zip(pane.asked, pane.asked.dropFirst()) {
+      #expect(next - one >= ClientPolicy.writingCountEveryMs)
     }
+  }
+
+  /// Every key is answered before the next one: the count follows the writing.
+  @MainActor @Test func steadyTypingIsCountedWhileItLasts() async throws {
+    let pane = try CountedPane(eachWriteTakes: .zero)
+    while pane.counts.count < 2, pane.surface.source.utf16.count < 400 {
+      try pane.surface.type("a ")
+      try await until { !pane.client.hasUnacknowledgedEdits("file-1") }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    #expect(pane.counts.count == 2)
+    #expect(pane.words.map { $0 > 0 } == true)
   }
 
   @MainActor @Test func aCountWithNoAnswerHoldsNoKeyBack() async throws {
@@ -87,7 +110,7 @@
     try await until { pane.surface.engine.isSettled }
 
     #expect(pane.surface.engine.text.count == 40)
-    #expect(pane.counts.count == 1)
+    #expect(pane.asked.count == 1)
     pane.isHeld = false
     try await until { pane.words == 1 }
     #expect(pane.client.problem == nil)
@@ -101,17 +124,17 @@
     pane.refusal = .remote(ErrorKind.writing_limit_exceeded.rawValue, "too long")
     func footnote() -> String? {
       WritingDisplayText.footnote(
-        pane.client.writingDocuments["file-1"], page: pane.surface.engine.view?.viewport)
+        pane.surface.engine.view?.viewport, of: pane.client.writingDocuments["file-1"])
     }
 
     for (key, count) in [("a", 1), ("b", 2)] {
       try pane.surface.type(key)
       try await until {
-        pane.counts.count == count && !pane.client.writingCounts.isAsking("file-1")
+        pane.asked.count == count && !pane.client.writingCounts.isAsking("file-1")
       }
       #expect(pane.client.problem == nil)
       #expect(pane.client.writingDocuments["file-1"]?.structure != nil)
-      #expect(footnote() == WritingDisplayText.pastLimits(.text))
+      #expect(footnote() == WritingDisplayText.pastLimits(.screenplay, isOpen: true))
     }
 
     pane.refusal = nil

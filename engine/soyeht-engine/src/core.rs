@@ -8,7 +8,10 @@ use crate::{
     tasks::{revision::GitRevision, worktree::CommandWorktree},
 };
 use serde_json::{Value, json};
-use soyeht_platform::log::{self, Line};
+use soyeht_platform::{
+    hold_cost::step,
+    log::{self, Line},
+};
 use soyeht_protocol::{
     PaneState, PaneStateChangedDraft, StateSource, event,
     profile::{DEV, PTYD_SOCKET, Profile},
@@ -548,6 +551,9 @@ impl Core {
             return Ok(());
         }
         if let Some(instance) = existing.filter(|instance| !instance.closed) {
+            if self.agent_leaves(id, instance) {
+                return self.replace_agent_process(id, instance);
+            }
             self.adopt(id, instance)?;
             // What it printed meanwhile is old.
             self.terminal_status_mut().found_again(id);
@@ -693,11 +699,11 @@ impl Core {
         self.isolated("harness_switches", Self::advance_harness_switches);
         self.isolated("retired_agents", Self::cleanup_retired_agent_processes);
         self.isolated("experiment_captures", Self::reconcile_experiment_captures);
-        let drained = self.drain_panes();
+        let drained = step("panes", || self.drain_panes());
         self.isolated("foreground", Self::advance_foreground);
         self.isolated("terminal_status", crate::terminal_status::advance);
         self.isolated("rendered_views", crate::rendered_view::advance);
-        self.advance_language_servers();
+        step("languages", || self.advance_language_servers());
         self.isolated("task_reviews", Self::advance_task_reviews);
         self.isolated("task_feedback", Self::advance_task_feedback);
         self.isolated("task_blocking", Self::advance_task_blocking);
@@ -708,8 +714,8 @@ impl Core {
         drained
     }
 
-    fn isolated(&mut self, subsystem: &'static str, step: fn(&mut Self) -> Result<()>) {
-        let result = step(self);
+    fn isolated(&mut self, subsystem: &'static str, work: fn(&mut Self) -> Result<()>) {
+        let result = step(subsystem, || work(self));
         self.background.report(subsystem, &result);
     }
 

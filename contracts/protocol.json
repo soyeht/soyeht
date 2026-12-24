@@ -5738,6 +5738,7 @@
     },
     "PaneQueuedEvent": {
       "type": "object",
+      "description": "`promptIds` is the whole queue of the pane, in order, and `n` is its length. `draft` is true while a person's unsent text holds that queue (`pane.draft`): no automatic prompt starts.",
       "properties": {
         "eventId": {
           "$ref": "#/$defs/Decimal"

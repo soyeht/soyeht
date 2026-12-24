@@ -134,6 +134,22 @@
     try await pane.takesTheNextKeyAfterABC()
   }
 
+  /// Typed text still waits, so the page is not read. The next reload is not taken for one that is
+  /// on its way.
+  @MainActor @Test func aReloadThatReadsNothingLeavesNoTask() async throws {
+    let pane = try WritingSurface("abc", .text)
+    let client = pane.engine.client
+    pane.engine.refusal = .timeout
+    try pane.type("d")
+    try await until { client.editorWriteQueues["file-1"]?.halt == .unanswered }
+    let reads = pane.engine.reads
+
+    client.scheduleEditorReload("file-1")
+    try await until { client.editorRefreshTasks["file-1"] == nil }
+    #expect(client.hasUnacknowledgedEdits("file-1"))
+    #expect(pane.engine.reads == reads)
+  }
+
   /// The editor pane and the writing pane say it with the same line.
   @Test(arguments: [("No such file", "No such file. Go on."), ("Stop.", "Stop. Go on.")])
   func theReasonOfAPauseEndsAsASentence(reason: String, line: String) {

@@ -2,7 +2,9 @@ import Foundation
 import SoyehtProtocol
 
 /// When a document is counted while it is written: once the text has been still for a moment, and
-/// once a second while it never is. `contracts/vectors/writing.json`, `counting`, has the cases.
+/// once a second while it never is. While keys wait to be written the engine refuses those counts,
+/// because its text changes before it has counted: the one that is shown is that of the text after
+/// the last key. `contracts/vectors/writing.json`, `counting`, has the cases.
 /// Times are milliseconds of one clock.
 struct WritingCountClock: Equatable {
   /// The first change that no count was asked for.
@@ -68,7 +70,8 @@ struct WritingCountClock: Equatable {
   func stop() { for fileId in counts.keys { stop(fileId) } }
 
   /// Called between two writes. A count is of one revision, so one that is due goes to the engine
-  /// before the next write does. Nothing waits for its answer.
+  /// before the next write does. No write waits for its answer, so of a text that takes longer to
+  /// count than the next write takes to come there is none.
   func goFirst(_ fileId: String) async { if isAsking(fileId) { await Task.yield() } }
 
   /// Whether the read of a pane that opens has no structure to give yet, which is no failure: the
