@@ -182,6 +182,8 @@ pub(crate) fn toggle(workbench: &mut Workbench, cx: &mut Context<Workbench>) {
 }
 
 #[cfg(test)]
+mod seen_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -234,8 +234,9 @@ under the lock, and each is bounded:
 - SQLite reads and writes, and the minute prune.
 - Single-file reads and writes of bounded size: editor open, the save of a pending
   draft before a delete (the autosave, the disk watch and the save of a closed tab run off the
-  lock, ADR 0097), one project folder listing, one skill folder listing after a file event
-  (ADR 0075), writing documents, settings and registry files.
+  lock, ADR 0097), the listing of a watched project folder and of one skill folder after a file
+  event (ADR 0075), writing documents, settings and registry files. `project.tree.list`, and what a
+  harness in a terminal pane needs from the disk before it starts, run off the lock.
 - `file.search` with a replacement still plans and writes under the lock, so
   the editor buffers, the disk and the replacement journal stay consistent.
   A plain search runs off the lock.

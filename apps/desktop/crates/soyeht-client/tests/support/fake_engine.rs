@@ -91,7 +91,7 @@ impl<S: Read + Write> FakeEngine<S> {
         self.handshake_on(Some(system), &[], &[]);
     }
 
-    fn handshake_on(
+    pub fn handshake_on(
         &mut self,
         system: Option<&str>,
         capabilities: &[&str],
