@@ -16,7 +16,7 @@
     let revision = client.editorFiles[fileId]?.file.revision
     // The person is told of what they asked for when the connection cuts it off, so the opening
     // of the panes is over first: what is typed afterwards is told by nobody.
-    try await until { client.channel.pending.count == 0 }
+    try await openingIsOver(client)
     #expect(client.problem == nil)
 
     fixture.engine?.terminate()
@@ -179,6 +179,16 @@
     #expect(link.server.requests.count == 2)
     link.queue.finish()
     await applier.value
+  }
+
+  /// Waits for what a selection starts: requests one after the other, whose first may not have
+  /// left yet, so one look that finds nothing on its way is not enough.
+  @MainActor private func openingIsOver(_ client: EngineClient) async throws {
+    var quiet = 0
+    try await until {
+      quiet = client.channel.pending.count == 0 && client.replayGate.isIdle ? quiet + 1 : 0
+      return quiet == 20
+    }
   }
 
   /// Opens a file of two lines in a new workspace, as saved.

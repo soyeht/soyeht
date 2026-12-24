@@ -110,7 +110,11 @@ import Testing
     for flags in [[], .command, .shift, [.command, .shift]] as [NSEvent.ModifierFlags] {
       press("\r", 36, flags)
       press("\u{1B}", 53, flags)
+      press("\t", 48, flags)
+      press("\u{19}", 48, flags)
     }
+    // The keyboard stays in the text, or neither a copy nor the discard key would reach it.
+    #expect(window.firstResponder === textView)
     press("\u{7F}", 51)
     press("\u{7F}", 51, .command)
     #expect(discards == 0)
