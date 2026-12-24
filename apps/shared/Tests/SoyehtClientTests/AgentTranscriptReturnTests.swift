@@ -178,13 +178,15 @@
     let height = document.frame.height
     let room = scrollView.contentView.bounds.height
     try #require(height > room * 2)
+    var off: CGFloat = 0
     for offset in stride(from: 0, through: height - room, by: room / 2) {
       scrollView.contentView.scroll(to: NSPoint(x: 0, y: offset))
       scrollView.reflectScrolledClipView(scrollView.contentView)
       scrollView.layoutSubtreeIfNeeded()
       try await Task.sleep(for: .milliseconds(20))
-      #expect(abs(document.frame.height - height) <= 1)
+      off = max(off, abs(document.frame.height - height))
     }
+    #expect(off <= 1, "the height was \(off) points off")
   }
 
   /// A long conversation does not pay for the rows above the newest ones.
