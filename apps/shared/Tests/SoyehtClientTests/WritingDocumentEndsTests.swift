@@ -59,10 +59,10 @@
     try pane.type("y")
     try await pane.settle()
     #expect(pane.engine.view?.pageRead != read)
-    #expect(pane.caret == [20, 1])
+    #expect(pane.caret == [20, 8])
     let lines = pane.engine.text.components(separatedBy: "\n")
     #expect(lines[11] == "xline 10")
-    #expect(lines[20] == "yline 19")
+    #expect(lines[20] == "line 19y")
   }
 
   @MainActor @Test func goingToTheEndWithoutAConnectionIsTold() async throws {

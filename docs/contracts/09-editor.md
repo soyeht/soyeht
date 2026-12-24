@@ -185,9 +185,10 @@ watches the disk, keeps history); the app renders and edits.
       pane does not have it, and puts the caret there. Go to Line does the same for its line, and
       moves the caret at once when the page has it. When the page cannot be read the caret stays and
       the person is told.
-    - An edit or a format of all the text of the page, as after Select All, changes nothing while the document
-      has more, and a selection does not extend to an end the page does not have. The person is
-      told which lines are loaded. A copy of all of it is made, and says which lines it has.
+    - An edit or a format of all the text of the page, as after Select All, changes nothing while
+      the document has more, and a selection does not extend to an end the page does not have. The
+      person is told which lines are loaded. A copy of all of it is made, and says which lines it
+      has.
     - A pane that is loaded again (chosen again, a new connection) stays on its page.
     - A screenplay past `writingElements` or `writingScenes`, for which the engine gives no
       structure, says so with those limits in place of the page, and so does a presentation past

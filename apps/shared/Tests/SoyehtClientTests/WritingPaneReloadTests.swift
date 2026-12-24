@@ -34,14 +34,15 @@
       for key in keys { try #require(try takes(key)) }
     }
 
-    /// Command-A.
-    func selectAll() { selection = NSRange(location: 0, length: text.source.utf16.count) }
-
-    /// A click at the start of `line`.
+    /// Puts the caret at the end of `line`, which is on screen.
     func click(line: UInt32) throws {
-      selection = NSRange(location: try #require(text.utf16Location(ofLine: line)), length: 0)
+      let range = try #require(text.range(fromLine: line, throughLine: line))
+      selection = NSRange(location: NSMaxRange(range), length: 0)
       text.placed()
     }
+
+    /// Command-A.
+    func selectAll() { selection = NSRange(location: 0, length: text.source.utf16.count) }
 
     /// Command-C, without a clipboard.
     func copy() { engine.client.didCopy(selection, of: text, in: "file-1") }
