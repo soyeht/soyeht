@@ -327,6 +327,15 @@ private func distance(_ a: AvatarMorphWeights, _ b: AvatarMorphWeights) -> Doubl
     for _ in 0..<(20 + Int(seed)) {
       _ = await engine.frame(dt: 0.1, state: .idle, allowed: 1)
     }
+    // A face whose mouth is still open comes to rest with it closed.
+    var open: AvatarStagePicture?
+    while open == nil {
+      open = await engine.frame(
+        dt: 0.1, state: .idle, audio: AvatarAudio(position: 0.1, db: -10), allowed: 1)
+    }
+    #expect(open?.frame.weights.visemes.contains { $0 > 0.1 } == true, "seed \(seed)")
+    let shut = try #require(await engine.stillFrame(state: .idle, resting: true))
+    #expect(shut.frame.weights.visemes.allSatisfy { $0 == 0 }, "seed \(seed)")
     // Once where the face is, and once a second further on.
     for resting in [true, false] {
       let picture = try #require(await engine.stillFrame(state: .idle, resting: resting))
