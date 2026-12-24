@@ -64,7 +64,7 @@ struct StreamPosition {
       guard from < end else { break }
       sizes?.removeFirst()
       let rest = Int(min(end - from, UInt64(count)))
-      let grid = TerminalGrid(cols: Int(size.cols), rows: Int(size.rows))
+      let grid = TerminalGrid(cols: Int(size.cols), rows: Int(size.rows)).clamped
       changes.append(TerminalSizeChange(at: count - rest, grid: grid))
     }
     return changes

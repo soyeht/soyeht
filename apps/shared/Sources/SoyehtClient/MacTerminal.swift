@@ -62,7 +62,9 @@ public enum PaneInteriorFont {
   final class TerminalSurface: TerminalView {
     private var keyboardInputEnabled = true
     private var claimedInitialFocus = false
-    private(set) var isReceivingOutput = false
+    private var isFed = false
+    /// The surface is being fed: what it reports meanwhile is the program's, not the person's.
+    var isReceivingOutput: Bool { isFed || history.isDrawing }
     private var appliedTheme: [SwiftUI.Color] = []
 
     private lazy var scrollerFade = TerminalScrollerFade(terminal: self)
@@ -86,7 +88,7 @@ public enum PaneInteriorFont {
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
-      if window != nil { drawHistory() }
+      showHistory()
       scrollerFade.attach()
       claimInitialFocusIfNeeded()
     }
@@ -103,43 +105,22 @@ public enum PaneInteriorFont {
     }
 
     func receive(_ bytes: Data, reset: Bool) {
-      if reset { history.forget() }
-      if history.hold(bytes) { askForTurn() } else { output.enqueue(bytes, reset: reset) }
-    }
-
-    /// Where a surface that is not shown waits to draw a replay after which its program wrote.
-    var historyTurns = TerminalHistoryTurns()
-    private var hasAskedForTurn = false
-
-    private func askForTurn() {
-      guard history.isWhole, !hasAskedForTurn else { return }
-      hasAskedForTurn = true
-      historyTurns.ask { [weak self] in
-        self?.hasAskedForTurn = false
-        self?.drawHistory()
-      }
+      if !history.keeps(bytes, reset: reset) { output.enqueue(bytes, reset: reset) }
     }
 
     /// A replay with output that was written at another size than the view has.
-    private var history = TerminalHistory()
-
-    /// What is received next was written at `grid`, or at the size of the view (`TerminalHistory`).
-    /// A surface with no window belongs to a tab that is not shown, and draws when it is.
-    func written(at grid: TerminalGrid?) {
-      let terminal = getTerminal()
-      history.written(at: grid, view: TerminalGrid(cols: terminal.cols, rows: terminal.rows))
-      if window != nil { drawHistory() }
+    private(set) lazy var history = TerminalHistoryDrawing(self) { [weak self] in
+      self?.flushOutput()
     }
 
-    /// Draws the replay that waits, if all of it is here.
-    func drawHistory() {
-      let drawn = history.takeWhole()
-      guard !drawn.isEmpty else { return }
-      flushOutput()
-      isReceivingOutput = true
-      defer { isReceivingOutput = false }
-      TerminalHistory.draw(drawn, on: getTerminal()) { feed(byteArray: Array($0)[...]) }
+    /// Whether the grid shows this surface's pane. A tab of a group that is not open keeps its
+    /// surface in the window, unseen, so having a window says nothing; a surface that left the
+    /// window is not seen, whatever it was told last.
+    var isShownByGrid = false {
+      didSet { showHistory() }
     }
+
+    private func showHistory() { history.isShown = isShownByGrid && window != nil }
 
     /// Feeds what waits, before something that must see the screen as it is: a new grid.
     func flushOutput() { output.flush() }
@@ -148,8 +129,8 @@ public enum PaneInteriorFont {
     func noteUserInput() { output.noteInput() }
 
     private func feed(_ batch: TerminalOutputBatch) {
-      isReceivingOutput = true
-      defer { isReceivingOutput = false }
+      isFed = true
+      defer { isFed = false }
       if batch.reset { getTerminal().resetToInitialState() }
       feed(byteArray: batch.bytes[...])
     }
@@ -195,7 +176,7 @@ public enum PaneInteriorFont {
     ) -> (view: TerminalSurface, isNew: Bool) {
       if let surface = surfaces[paneId] { return (surface, false) }
       let surface = make()
-      surface.historyTurns = historyTurns
+      surface.history.turns = historyTurns
       surfaces[paneId] = surface
       return (surface, true)
     }
@@ -215,6 +196,7 @@ public enum PaneInteriorFont {
   public struct MacTerminal: NSViewRepresentable {
     private let client: EngineClient
     private let paneId: String
+    private let isShown: Bool
     @Environment(\.terminalKeyboardInputEnabled) private var keyboardInputEnabled
     @Environment(\.filePathOpenAction) private var openFile
     @Environment(\.webLinkOpenAction) private var openWeb
@@ -223,9 +205,12 @@ public enum PaneInteriorFont {
     public static var scrollerWidth: Double {
       Double(NSScroller.scrollerWidth(for: .regular, scrollerStyle: .overlay))
     }
-    public init(client: EngineClient, paneId: String) {
+    /// `isShown` is false for a pane that stays mounted while a person cannot see it, in a tab
+    /// that is not open.
+    public init(client: EngineClient, paneId: String, isShown: Bool) {
       self.client = client
       self.paneId = paneId
+      self.isShown = isShown
     }
     public func makeCoordinator() -> TerminalHost {
       TerminalHost(
@@ -249,7 +234,7 @@ public enum PaneInteriorFont {
       view.setAccessibilityLabel("Terminal pane")
       view.updateKeyboardInputEnabled(keyboardInputEnabled)
       client.claimTerminalOutput(
-        paneId: paneId, owner: view, sizes: { [weak view] in view?.written(at: $0) },
+        paneId: paneId, owner: view, sizes: { [weak view] in view?.history.written(at: $0) },
         sink: { [weak view] bytes, reset in view?.receive(bytes, reset: reset) })
       context.coordinator.attach(view, refresh: registered.isNew)
       return view
@@ -259,6 +244,7 @@ public enum PaneInteriorFont {
       context.coordinator.updateAcceptsInput(keyboardInputEnabled)
       if let surface = view as? TerminalSurface {
         surface.updateKeyboardInputEnabled(keyboardInputEnabled)
+        surface.isShownByGrid = isShown
       }
       context.coordinator.updateOpenFile { workspaceId, reference in
         openFile(workspaceId: workspaceId, reference: reference)

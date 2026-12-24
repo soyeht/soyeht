@@ -5,7 +5,7 @@
 use crate::{Error, Result};
 use soyeht_protocol::{
     StreamGapEvent, StreamInfo, StreamReplayDoneEvent, StreamReplayStartEvent, StreamResizedEvent,
-    StreamSize,
+    StreamSize, limits::PANE_MAX_CELLS,
 };
 use std::collections::{HashMap, VecDeque};
 
@@ -126,14 +126,16 @@ impl Position {
     }
 }
 
-/// The offset and the (rows, columns) of a size of the wire.
+/// The offset and the (rows, columns) of a size of the wire, within what a pane is sized to: the
+/// screen that draws it has as many cells.
 fn size_of(size: &StreamSize) -> Result<(u64, (u16, u16))> {
     let cells = |cells: u32| {
-        u16::try_from(cells).map_err(|_| Error::Invalid("a stream size is out of range"))
+        let most = u16::try_from(PANE_MAX_CELLS).unwrap_or(u16::MAX);
+        u16::try_from(cells).unwrap_or(most).clamp(1, most)
     };
     Ok((
         decimal(&size.from_offset)?,
-        (cells(size.rows)?, cells(size.cols)?),
+        (cells(size.rows), cells(size.cols)),
     ))
 }
 
@@ -338,6 +340,80 @@ mod tests {
                 next_offset: "4".into(),
             })
             .unwrap();
+    }
+
+    fn size(from: u64, cols: u32, rows: u32) -> StreamSize {
+        StreamSize {
+            from_offset: from.to_string(),
+            cols,
+            rows,
+        }
+    }
+
+    /// What the pane is told: a size as `rows` by `columns`, or its output.
+    fn told(outputs: &[StreamOutput]) -> Vec<String> {
+        let one = |output: &StreamOutput| match output {
+            StreamOutput::Bytes { bytes, .. } => String::from_utf8(bytes.clone()).unwrap(),
+            StreamOutput::WrittenAt { size, .. } => format!("{size:?}"),
+            other => format!("{other:?}"),
+        };
+        outputs.iter().map(one).collect()
+    }
+
+    #[test]
+    fn a_replay_says_each_size_where_its_output_begins() {
+        let mut streams = TerminalStreams::default();
+        streams.install(&info("p1", "s1", 7)).unwrap();
+        let mut replay = start("s1", 10, 30, true);
+        // One from before the frame, one inside it, and one at its end.
+        replay.sizes = Some(vec![size(5, 80, 24), size(12, 100, 30), size(14, 56, 40)]);
+        streams.start(&replay).unwrap();
+        let first = streams.accept(7, 3, 10, b"abcd".to_vec()).unwrap();
+        assert_eq!(
+            told(&first),
+            ["Some((24, 80))", "ab", "Some((30, 100))", "cd"]
+        );
+        let second = streams.accept(7, 3, 14, b"ef".to_vec()).unwrap();
+        assert_eq!(told(&second), ["Some((40, 56))", "ef"]);
+
+        // The size changes while the replay is on its way, and the end of it says so.
+        let changed = |from, cols| StreamResizedEvent {
+            stream_id: "s1".into(),
+            size: size(from, cols, 40),
+        };
+        streams.resized(&changed(17, 90)).unwrap();
+        let third = streams.accept(7, 3, 16, b"gh".to_vec()).unwrap();
+        assert_eq!(told(&third), ["g", "Some((40, 90))", "h"]);
+
+        // The engine no longer has a part: the sizes in it are passed over with it.
+        streams.resized(&changed(19, 70)).unwrap();
+        streams.resized(&changed(20, 60)).unwrap();
+        let gap = StreamGapEvent {
+            stream_id: "s1".into(),
+            from_offset: "18".into(),
+            to_offset: "28".into(),
+        };
+        streams.gap(&gap).unwrap();
+        let last = streams.accept(7, 3, 28, b"ij".to_vec()).unwrap();
+        assert_eq!(told(&last), ["Some((40, 70))", "Some((40, 60))", "ij"]);
+        let done = StreamReplayDoneEvent {
+            stream_id: "s1".into(),
+            next_offset: "30".into(),
+        };
+        let over = streams.finish(&done).unwrap();
+        assert_eq!(told(&[over.unwrap()]), ["None"]);
+
+        // Live output is of the size the pane has.
+        streams.resized(&changed(30, 50)).unwrap();
+        let live = streams.accept(7, 3, 30, b"k".to_vec()).unwrap();
+        assert_eq!(told(&live), ["k"]);
+    }
+
+    #[test]
+    fn a_size_no_pane_has_is_brought_within_what_one_can() {
+        let sized = |cols, rows| size_of(&size(0, cols, rows)).unwrap().1;
+        assert_eq!(sized(65_535, u32::MAX), (1000, 1000));
+        assert_eq!(sized(0, 40), (40, 1));
     }
 
     #[test]

@@ -102,8 +102,19 @@ byte stream every client reads.
      decision. A client draws it at the size of its view, as today. A list that is absent says that of
      all of the replay.
    - From the first stretch of another size than the view's on, a client keeps the replay, and draws it
-     in one step once all of it has come and the pane is on screen. So no frame shows a size the view
-     does not have, and a tab that is not shown costs no layout until it is.
+     in one step once all of it has come and the pane is shown. So no frame shows a size the view
+     does not have, and a tab that is not shown costs no layout until it is. Shown is what the
+     client's own layout says and never that the view exists: the Mac keeps the terminals of a group's
+     tabs in its window, transparent, and its grid tells each one whether its tab is open. The
+     Windows and Linux app draws what a frame paints. On the iPhone and iPad a terminal has a window
+     only while it is on screen (the board makes a card for the open tab alone), and that is the rule
+     there. The Mac, the iPhone and the iPad share one piece for it, `TerminalHistoryDrawing`.
+   - A client holds what it is sent to the same limits: a size is brought within what a pane can have
+     (`limits.paneMaxCells`), a size nothing was written at is dropped, and past
+     `limits.terminalSizes` the oldest output takes the size of the output after it, as in point 4.
+     A size that changes while a replay is on its way counts with the rest.
+   - On Android the draw runs with the replica locked, as each part of a replay did before, and the
+     connection's next event and the calls of the screen wait for it once, when the pane is opened.
    - A program in a tab that is not shown can write after the replay. In the Windows and Linux app,
      and on Android, which have no terminal bell, what it writes waits with the history. On the Mac the
      history is drawn then, for a bell to ring when it rings: one tab in each display frame
@@ -113,7 +124,9 @@ byte stream every client reads.
    - What waits is at most a replay (2 MiB) for each terminal, and in the Windows and Linux app a
      quarter more, since the oldest output is dropped past a whole tail. With 50 tabs that all have a
      whole tail with output of another size, that is 100 MiB on the Mac and 125 MiB in the other app at
-     worst, until each tab is shown. A replay that needs no other size is drawn at once and keeps nothing.
+     worst, until each tab is shown. It is of the order of what a drawn terminal holds in the Windows and
+     Linux app, where a full history takes 1.4 to 1.6 MB (ADR 0144); the same figure of the Mac was
+     not measured. A replay that needs no other size is drawn at once and keeps nothing.
    - A client could drop it, end the subscription and ask the engine again when the tab is shown. It
      would keep no memory, and would pay with a request and up to 2 MiB more to receive before the
      tab shows anything, and on the Mac with the bells of the tabs it left. It is not done: this

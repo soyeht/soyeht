@@ -15,7 +15,8 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
   private var openFile: (String, FilePathReference) -> Void
   private var openWeb: (String, URL) -> Void
   private var feeding = false
-  private var history = TerminalHistory()
+  /// The replays of a view that has no rule of its own for them, as the Mac's surface has.
+  private var history: TerminalHistoryDrawing?
   private var selection: String?
   private var applyingRemoteSize = false
   private var sizeMode: TerminalSizeMode
@@ -87,26 +88,17 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
 
   func attach(_ view: TerminalView, refresh: Bool = true) {
     view.terminalDelegate = self
+    let history = TerminalHistoryDrawing(view)
+    history.isShown = view.window != nil
+    self.history = history
     let sink: (Data, Bool) -> Void = { [weak self, weak view] bytes, reset in
       guard let self, let view else { return }
       feeding = true
       defer { feeding = false }
-      if reset {
-        history.forget()
-        view.getTerminal().resetToInitialState()
-      }
-      if !history.hold(bytes) { view.feed(byteArray: Array(bytes)[...]) }
+      if reset { view.getTerminal().resetToInitialState() }
+      if !history.keeps(bytes, reset: reset) { view.feed(byteArray: Array(bytes)[...]) }
     }
-    let sizes: TerminalOutputSinks.Sizes = { [weak self, weak view] grid in
-      guard let self, let view else { return }
-      feeding = true
-      defer { feeding = false }
-      let terminal = view.getTerminal()
-      history.written(at: grid, view: TerminalGrid(cols: terminal.cols, rows: terminal.rows))
-      TerminalHistory.draw(history.takeWhole(), on: terminal) {
-        view.feed(byteArray: Array($0)[...])
-      }
-    }
+    let sizes: TerminalOutputSinks.Sizes = { history.written(at: $0) }
     if paneId == nil {
       client.claimTerminalOutput(owner: self, sizes: sizes, sink: sink)
     } else {
@@ -124,6 +116,10 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
       if let paneId { client.refreshTerminal(paneId) } else { client.refreshTerminal() }
     }
   }
+
+  /// The view came on screen or left it. On a phone and a tablet that is having a window: the
+  /// board makes a card for the open tab only, and a screen that is left loses its views' window.
+  func shown(_ isShown: Bool) { history?.isShown = isShown }
 
   /// Replays the screen after the view changed its grid, so the lines are laid out again from
   /// the pane's own bytes instead of reflowed in place.
@@ -197,7 +193,9 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
   }
 
   public func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-    guard !applyingRemoteSize, !isReceiving(source) else { return }
+    // A size the view takes while it draws a history is that of the history, and no pane has it. A
+    // program that sets its own terminal to 80 or 132 columns is asked of the engine as before.
+    guard !applyingRemoteSize, drawnHistory(of: source)?.isDrawing != true else { return }
     perform(
       TerminalSizePolicy.layoutChanged(
         mode: sizeMode, pane: representedPane.map(grid(of:)),
@@ -215,13 +213,21 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
     sendInput(Data(data))
   }
 
-  /// Whether the view is drawing output now: what it says then is no act of the person, and a size
-  /// it takes is that of the history it draws.
+  /// Whether the view is being fed output now: what it says then is no act of the person.
   private func isReceiving(_ view: TerminalView) -> Bool {
     #if os(macOS)
       return feeding || (view as? TerminalSurface)?.isReceivingOutput == true
+        || drawnHistory(of: view)?.isDrawing == true
     #else
-      return feeding
+      return feeding || drawnHistory(of: view)?.isDrawing == true
+    #endif
+  }
+
+  private func drawnHistory(of view: TerminalView) -> TerminalHistoryDrawing? {
+    #if os(macOS)
+      return (view as? TerminalSurface)?.history ?? history
+    #else
+      return history
     #endif
   }
 

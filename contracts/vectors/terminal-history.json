@@ -1,5 +1,5 @@
 {
-  "description": "Output a shell wrote while its terminal had one size after another, and what a screen of another size shows of it (ADR 0224): each stretch of output is laid out at the size it was written at, and the result is then fitted to the screen's own. `rows` of a stretch is that of the screen when it is left out. A stretch with no `cols` was written before the engine kept sizes, and is laid out at the screen's.",
+  "description": "Output a shell wrote while its terminal had one size after another, and what a screen of another size shows of it (ADR 0224): each stretch of output is laid out at the size it was written at, and the result is then fitted to the screen's own. `rows` of a stretch is that of the screen when it is left out. A stretch with no `cols` was written before the engine kept sizes, and is laid out at the screen's. A stretch has `bytes` in place of `output` when it ends inside a character. `history` is the first lines above the screen, the oldest first.",
   "replay": [
     {
       "name": "a pane split while its shell started at the default width",
@@ -81,20 +81,10 @@
       ]
     },
     {
-      "name": "a pane that changed size many times",
+      "name": "a pane that changed size as often as a replay may say",
       "rows": 12,
       "cols": 51,
       "stretches": [
-        {
-          "cols": 80,
-          "rows": 24,
-          "output": "\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Juser@host project \u001b[K\u001b[?2004h"
-        },
-        {
-          "cols": 100,
-          "rows": 30,
-          "output": "\u001b[?2004l\r\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                                                   \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Juser@host project \u001b[K\u001b[?2004h"
-        },
         {
           "cols": 119,
           "rows": 40,
@@ -109,17 +99,9 @@
           "cols": 90,
           "rows": 20,
           "output": "\u001b[?2004l\r\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                                         \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Juser@host project \u001b[K\u001b[?2004h"
-        },
-        {
-          "cols": 70,
-          "rows": 12,
-          "output": "\u001b[?2004l\r\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                     \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Juser@host project \u001b[K\u001b[?2004h"
         }
       ],
       "screen": [
-        "user@host project",
-        "user@host project",
-        "user@host project",
         "user@host project",
         "user@host project",
         "user@host project",
@@ -164,6 +146,182 @@
         "twelve wid",
         "e!",
         "now"
+      ]
+    },
+    {
+      "name": "more sizes than a replay may have: the oldest output has the size after it",
+      "rows": 6,
+      "cols": 40,
+      "stretches": [
+        {
+          "cols": 11,
+          "output": "aaaaaaaaaa\u001b[99Gb\r\n"
+        },
+        {
+          "cols": 10,
+          "output": "aaaaaaaaaa\u001b[99Gb\r\n"
+        },
+        {
+          "cols": 12,
+          "output": "aaaaaaaaaaa\u001b[99Gb\r\n"
+        },
+        {
+          "cols": 13,
+          "output": "aaaaaaaaaaaa\u001b[99Gb\r\n"
+        }
+      ],
+      "screen": [
+        "aaaaaaaaab",
+        "aaaaaaaaab",
+        "aaaaaaaaaaab",
+        "aaaaaaaaaaaab",
+        ""
+      ]
+    },
+    {
+      "name": "sizes at which nothing was written",
+      "rows": 4,
+      "cols": 10,
+      "stretches": [
+        {
+          "cols": 30,
+          "output": ""
+        },
+        {
+          "cols": 20,
+          "output": "twelve wide!\r\n"
+        },
+        {
+          "cols": 15,
+          "output": ""
+        },
+        {
+          "cols": 10,
+          "output": "now"
+        }
+      ],
+      "screen": [
+        "twelve wid",
+        "e!",
+        "now"
+      ]
+    },
+    {
+      "name": "a size that changes inside an escape sequence",
+      "rows": 4,
+      "cols": 10,
+      "stretches": [
+        {
+          "cols": 20,
+          "output": "one\u001b[1"
+        },
+        {
+          "cols": 10,
+          "output": "mtwo\u001b["
+        },
+        {
+          "cols": 20,
+          "output": "0m three"
+        }
+      ],
+      "screen": [
+        "onetwo thr",
+        "ee"
+      ]
+    },
+    {
+      "name": "a size that changes inside a character of three bytes",
+      "rows": 4,
+      "cols": 10,
+      "stretches": [
+        {
+          "cols": 20,
+          "bytes": [
+            111,
+            110,
+            101,
+            32,
+            226,
+            130
+          ]
+        },
+        {
+          "cols": 10,
+          "bytes": [
+            172,
+            32,
+            116,
+            119,
+            111
+          ]
+        }
+      ],
+      "screen": [
+        "one \u20ac two"
+      ]
+    },
+    {
+      "name": "a program that draws the whole screen, and is still there",
+      "rows": 4,
+      "cols": 12,
+      "stretches": [
+        {
+          "cols": 20,
+          "output": "$ top\r\n\u001b[?1049h\u001b[Hsixteen columns."
+        },
+        {
+          "cols": 12,
+          "output": "\u001b[2J\u001b[Hten wide."
+        }
+      ],
+      "screen": [
+        "ten wide.",
+        ""
+      ]
+    },
+    {
+      "name": "a program that drew the whole screen, and ended",
+      "rows": 4,
+      "cols": 12,
+      "stretches": [
+        {
+          "cols": 20,
+          "output": "$ top\r\n\u001b[?1049h\u001b[Hsixteen columns."
+        },
+        {
+          "cols": 12,
+          "output": "\u001b[2J\u001b[Hten wide.\u001b[?1049l$ "
+        }
+      ],
+      "screen": [
+        "$ top",
+        "$",
+        ""
+      ]
+    },
+    {
+      "name": "history above the screen",
+      "rows": 3,
+      "cols": 10,
+      "stretches": [
+        {
+          "cols": 20,
+          "output": "a line of 18 chars\r\nb\r\nc\r\nd\r\n"
+        },
+        {
+          "cols": 10,
+          "output": "end"
+        }
+      ],
+      "history": [
+        "a line of",
+        "18 chars",
+        "b"
+      ],
+      "screen": [
+        "c",
+        "d",
+        "end"
       ]
     }
   ]

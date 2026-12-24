@@ -3,6 +3,7 @@
   import Foundation
   import SoyehtProtocol
   import SwiftTerm
+  import SwiftUI
   import Testing
 
   @testable import SoyehtClient
@@ -26,7 +27,11 @@
                 rows: UInt32(stretch["rows"].int ?? rows))
             ]
         }
-        output += Data(try #require(stretch["output"].string).utf8)
+        if let bytes = stretch["bytes"].array {
+          output += Data(bytes.compactMap { $0.int.map(UInt8.init) })
+        } else {
+          output += Data(try #require(stretch["output"].string).utf8)
+        }
       }
     }
   }
@@ -46,7 +51,7 @@
           streamId: "stream", paneId: paneId, generation: 1, firstRetainedOffset: "0",
           nextOffset: "0", binaryPaneRef: 1))
       client.claimTerminalOutput(
-        paneId: paneId, owner: surface, sizes: { [surface] in surface.written(at: $0) },
+        paneId: paneId, owner: surface, sizes: { [surface] in surface.history.written(at: $0) },
         sink: { [surface] bytes, reset in surface.receive(bytes, reset: reset) })
     }
 
@@ -79,8 +84,8 @@
       surface.flushOutput()
     }
 
-    /// The surface comes on screen.
-    func show() { surface.drawHistory() }
+    /// The view is shown.
+    func show() { surface.history.isShown = true }
 
     func play(_ replay: SentReplay, chunk: Int = ProtocolLimits.terminalPayloadBytes) throws {
       try start(replay)
@@ -91,13 +96,17 @@
       show()
     }
 
-    func shown(_ rows: Int) -> [String] {
-      (0..<rows).map { row in
-        let text =
-          terminal.getLine(row: row)?.translateToString(
-            trimRight: true, skipNullCellsFollowingWide: true) ?? "<none>"
-        return text.replacingOccurrences(of: "[ \0]+$", with: "", options: .regularExpression)
-      }
+    func shown(_ rows: Int) -> [String] { (0..<rows).map { text(terminal.getLine(row: $0)) } }
+
+    /// The oldest `rows` lines, the ones above the screen first.
+    func oldest(_ rows: Int) -> [String] {
+      (0..<rows).map { text(terminal.getScrollInvariantLine(row: $0)) }
+    }
+
+    private func text(_ line: BufferLine?) -> String {
+      let text =
+        line?.translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? "<none>"
+      return text.replacingOccurrences(of: "[ \0]+$", with: "", options: .regularExpression)
     }
   }
 
@@ -113,6 +122,8 @@
       for _ in 0..<times { try reader.play(replay, chunk: chunk) }
       let expected = (item["screen"].array ?? []).map { $0.string ?? "" }
       #expect(reader.shown(expected.count) == expected, "\(item["name"].string ?? "")")
+      let above = (item["history"].array ?? []).map { $0.string ?? "" }
+      #expect(reader.oldest(above.count) == above, "\(item["name"].string ?? "")")
       #expect(reader.terminal.cols == cols && reader.terminal.rows == rows)
     }
   }
@@ -141,13 +152,45 @@
     try reader.send(replay.output.suffix(3), at: 14)
     reader.show()
     #expect(reader.shown(1) == [""])
-    // The replay is whole, and the surface is in no window: it waits for the tab to be shown.
     try reader.finish(at: replay.output.count)
-    #expect(reader.shown(1) == [""])
-    let window = NSWindow(
-      contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
-    window.contentView?.addSubview(reader.surface)
     #expect(reader.shown(3) == ["twelve wid", "e!", "now"])
+  }
+
+  /// A tab of a group that is not open is mounted in the window and not seen, as the grid keeps it.
+  private struct Tab: View {
+    let client: EngineClient
+    let isOpen: Bool
+
+    var body: some View {
+      MacTerminal(client: client, paneId: paneId, isShown: isOpen).opacity(isOpen ? 1 : 0)
+    }
+  }
+
+  @MainActor @Test func aTabThatIsNotOpenDrawsItsHistoryWhenItIsOpened() async throws {
+    let reader = try Reader(cols: 10, rows: 4)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 400), styleMask: .borderless,
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let host = NSHostingView(rootView: Tab(client: reader.client, isOpen: false))
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(50))
+    let mounted = reader.client.terminalViewRegistry.surface(for: paneId) { reader.surface }.view
+    #expect(mounted.window === window)
+    var replay = SentReplay()
+    replay.output = Data("old".utf8)
+    replay.sizes = [StreamSize(fromOffset: "0", cols: 200, rows: 40)]
+    try reader.start(replay)
+    try reader.send(replay.output, at: 0)
+    try reader.finish(at: replay.output.count)
+    let first = { mounted.getTerminal().getLine(row: 0)?.translateToString(trimRight: true) }
+    #expect(first() == "")
+    host.rootView = Tab(client: reader.client, isOpen: true)
+    host.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(first() == "old")
   }
 
   /// Hidden tabs whose programs write after a connection draw one for each frame, so the longest
@@ -160,7 +203,7 @@
     replay.output = Data("old\r\n".utf8)
     replay.sizes = [StreamSize(fromOffset: "0", cols: 20, rows: 4)]
     for reader in readers {
-      reader.surface.historyTurns = turns
+      reader.surface.history.turns = turns
       try reader.start(replay)
       try reader.send(replay.output, at: 0)
       try reader.finish(at: replay.output.count)
@@ -194,30 +237,30 @@
     #expect(asked == 0)
   }
 
-  /// What the sizes of a history cost: a whole tail with the most sizes a replay carries, against
-  /// the same tail with none. The figures of ADR 0224 are of a release build, where the budget is;
-  /// here the ratio only shows that a size costs one layout, whatever the machine does meanwhile.
-  @MainActor @Test func aWholeTailOfTheMostSizesCostsOneLayoutForEach() throws {
-    var replay = SentReplay()
-    var line = 0
-    while replay.output.count < ProtocolLimits.tailBytes {
-      let text = String(repeating: "word ", count: 3 + line % 20)
-      replay.output += Data(String(format: "%06d \(text)\r\n", line).utf8)
-      line += 1
+  /// Each size costs a layout of all that is drawn so far, so sizes without end, as a wrong or a
+  /// remote engine could send, cost what the most a replay may have cost.
+  @Test func sizesWithoutEndCostALayoutForTheMostAReplayMayHave() {
+    let view = TerminalGrid(cols: 10, rows: 4)
+    var history = TerminalHistory()
+    for cols in 20..<120 {
+      history.written(at: TerminalGrid(cols: cols, rows: 4), view: view)
+      if cols.isMultiple(of: 2) { #expect(history.hold(Data("line\r\n".utf8))) }
     }
-    func time(sizes: Int) throws -> Duration {
-      let share = replay.output.count / max(sizes, 1)
-      replay.sizes = (0..<sizes).map {
-        StreamSize(fromOffset: String($0 * share), cols: [119, 56, 80][$0 % 3], rows: 40)
-      }
-      let reader = try Reader(cols: 51, rows: 40)
-      let spent = try ContinuousClock().measure { try reader.play(replay) }
-      #expect(reader.terminal.cols == 51 && reader.terminal.rows == 40)
-      return spent
-    }
-    let (none, most) = (try time(sizes: 0), try time(sizes: ProtocolLimits.terminalSizes))
-    print("A whole tail: \(none) with no size, \(most) with \(ProtocolLimits.terminalSizes)")
-    #expect(most < none * (2 + 2 * ProtocolLimits.terminalSizes))
+    history.written(at: nil, view: view)
+    let stretches = history.takeWhole()
+    #expect(stretches.count <= ProtocolLimits.terminalSizes + 1)
+    #expect(stretches.map(\.bytes.count).reduce(0, +) == 50 * 6)
+  }
+
+  @Test func aSizeNoPaneHasIsBroughtWithinWhatOneCan() throws {
+    var position = StreamPosition(streamId: "stream", reference: 1, generation: 1)
+    _ = try position.start(
+      StreamReplayStartEvent(
+        streamId: "stream", generation: 1, fromOffset: "0", toOffset: "1", reset: true,
+        sizes: [StreamSize(fromOffset: "0", cols: .max, rows: 0)]))
+    position.next = 1
+    let sizes = try position.sizeChanges(inLast: 1).map(\.grid)
+    #expect(sizes == [TerminalGrid(cols: ProtocolLimits.paneMaxCells, rows: 1)])
   }
 
   extension SentReplay {

@@ -6,7 +6,7 @@
 
 use super::TerminalScreen;
 
-use soyeht_protocol::limits::TAIL_BYTES;
+use soyeht_protocol::limits::{TAIL_BYTES, TERMINAL_SIZES};
 
 /// How far what waits may pass a whole tail before its oldest output is dropped.
 const SLACK_BYTES: usize = TAIL_BYTES / 4;
@@ -27,11 +27,24 @@ pub(super) struct Held {
 }
 
 impl Held {
+    /// Output of `size` follows. A size nothing was written at is dropped.
     fn begin(&mut self, size: (u16, u16)) {
+        self.stretches.pop_if(|last| last.bytes.is_empty());
         self.stretches.push(Stretch {
             size,
             bytes: Vec::new(),
         });
+    }
+
+    /// Past the sizes a replay may have, takes the oldest output to have the size of the output after
+    /// it, as the engine does: each size costs a layout of all that is drawn so far.
+    fn merge_oldest(&mut self) {
+        if self.stretches.len() > TERMINAL_SIZES {
+            let mut oldest = self.stretches.remove(0).bytes;
+            let next = &mut self.stretches[0].bytes;
+            oldest.append(next);
+            *next = oldest;
+        }
     }
 
     /// Drops the oldest output past a whole tail, up to the end of a line: a replay asked for now
@@ -62,6 +75,9 @@ impl TerminalScreen {
         let size_or_own = size.map_or(own, |(rows, cols)| Self::fitted(rows, cols));
         if !self.held.stretches.is_empty() || size_or_own != own {
             self.held.begin(size_or_own);
+            if size.is_some() {
+                self.held.merge_oldest();
+            }
             self.held.whole = size.is_none();
         }
     }
@@ -115,8 +131,15 @@ mod tests {
                 let rows = cells(&stretch["rows"]).unwrap_or(screen.size().0);
                 screen.written_at(Some((rows, cols)));
             }
-            let output = stretch["output"].as_str().unwrap();
-            for bytes in output.as_bytes().chunks(chunk) {
+            // The bytes of a stretch that ends inside a character.
+            let output = match stretch["bytes"].as_array() {
+                Some(bytes) => bytes
+                    .iter()
+                    .map(|byte| byte.as_u64().unwrap() as u8)
+                    .collect(),
+                None => stretch["output"].as_str().unwrap().as_bytes().to_vec(),
+            };
+            for bytes in output.chunks(chunk) {
                 screen.feed(bytes);
             }
         }
@@ -144,6 +167,16 @@ mod tests {
                 .map(|row| shown.get(row).copied().unwrap_or_default())
                 .collect();
             assert_eq!(shown, expected, "{}", case["name"]);
+            let above: Vec<&str> = case["history"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|row| row.as_str().unwrap())
+                .collect();
+            screen.scroll(i32::from(u16::MAX));
+            let contents = screen.contents();
+            let kept: Vec<&str> = contents.lines().map(str::trim_end).collect();
+            assert_eq!(kept[..above.len()], above[..], "{}", case["name"]);
         }
     }
 
@@ -179,6 +212,21 @@ mod tests {
         assert_eq!(screen.size(), (4, 10));
         assert!(screen.contents().starts_with("twelve wid"));
         assert!(screen.contents().contains("now"));
+    }
+
+    #[test]
+    fn sizes_without_end_cost_a_layout_for_the_most_a_replay_may_have() {
+        let mut screen = TerminalScreen::new(4, 10);
+        for (index, cols) in (20..120).enumerate() {
+            screen.written_at(Some((4, cols)));
+            if index % 2 == 0 {
+                screen.feed(b"line\r\n");
+            }
+        }
+        assert_eq!(screen.held.stretches.len(), TERMINAL_SIZES);
+        assert_eq!(screen.held.bytes, 50 * b"line\r\n".len());
+        screen.written_at(None);
+        assert!(screen.held.stretches.len() <= TERMINAL_SIZES + 1);
     }
 
     /// The panes of tabs that are not shown, after a connection: their programs write, and none of
