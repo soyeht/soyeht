@@ -276,8 +276,10 @@ impl Workbench {
             .items_center()
             .gap(px(space::X5))
             .when(!connected, |pill| {
+                // The pill's own press style would brighten a disabled one.
                 pill.opacity(crate::theme::pane_interior::DISABLED_OPACITY)
                     .cursor_default()
+                    .active(|style| style.opacity(crate::theme::pane_interior::DISABLED_OPACITY))
             })
             .own_press()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
