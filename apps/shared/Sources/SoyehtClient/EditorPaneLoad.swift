@@ -205,9 +205,11 @@ extension EngineClient {
     editorNavigationTarget = nil
   }
 
-  /// What an editor pane says of the connection while there is none: also that a key has no place,
-  /// when the caret is not on the page the pane has. A pane that takes no edits says why itself.
+  /// What an editor pane says of the connection while there is none, also that a key has no place,
+  /// when the caret is not on the page the pane has; and what became of a command the engine did
+  /// not answer. A pane that takes no edits says why itself.
   public func editorConnectionNotice(_ view: EditorFileView, caret: TextPosition?) -> String? {
+    if let notice = view.commandNotice { return notice }
     guard !connected, view.takesEdits, let caret, view.viewport?.holds(caret.line) == false
     else { return editorConnectionNotice }
     return ClientPolicy.editorNotConnectedCaretAway

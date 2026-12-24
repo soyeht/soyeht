@@ -82,12 +82,10 @@ struct EditorNativeViewport: NSViewRepresentable {
     private var vim = EditorVimMachine()
     private var wasVimEnabled = false
     private var requestedViewportStart: UInt32?
-    /// True from an undo or redo request until its text is on screen; edits
-    /// wait so they are never computed against text the engine replaced.
-    private(set) var replayingHistory = false
-    private var replayRendersAfterRevision: String?
+    /// Undo and redo, and the keys that wait until the text of one is on screen.
+    let history = EditorHistoryKeys()
     /// While the engine refuses what was typed the text is only read, selected and copied.
-    private var takesNoEdit: Bool { replayingHistory || !textView.isEditable }
+    private var takesNoEdit: Bool { !textView.isEditable }
     private var documentHeight: CGFloat = 0
     /// Rows of the loaded page; one per line unless soft wrap is on.
     private var wrapLayout = EditorWrapLayout(text: "", columns: nil)
@@ -156,6 +154,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       let content =
         "\(view.pageIdentity):\(diagnosticIdentity(view.diagnostics)):\(SoyehtThemeStore.shared.activeTheme.rawValue)"
       caret.follow(page.file.fileId, in: parent.client)
+      history.follow(page.file.fileId, in: parent.client)
       let drawing = caret.drawing(
         of: view.pageRead, isOnScreen: renderedContent == content && renderedTo == page.toLine)
       if drawing == .keepsText { return }
@@ -188,10 +187,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       }
       if drawing == .draws { applyNavigation(viewport) }
       applyFind(viewport)
-      if let before = replayRendersAfterRevision, viewport.file.revision != before {
-        replayRendersAfterRevision = nil
-        replayingHistory = false
-      }
+      history.drew(page: view.pageRead, target: parent.navigationTarget?.id)
       requestViewportIfNeeded()
       if windowTop(page) != displayTop, !textView.hasMarkedText() {
         DispatchQueue.main.async { [weak self] in self?.moveWindowIfNeeded() }
@@ -501,28 +497,6 @@ struct EditorNativeViewport: NSViewRepresentable {
       return true
     }
 
-    func replayHistory(_ direction: EditorHistoryDirection, zoomWhenNothingToRedo: Bool = false) {
-      guard !replayingHistory else { return }
-      replayingHistory = true
-      let fileId = parent.view.file.fileId
-      let before = parent.view.file.revision
-      Task { @MainActor in
-        var applied: Bool?  // nil: the engine did not answer
-        await report {
-          applied = try await self.parent.client.replayEditorHistory(fileId, direction: direction)
-            .applied
-        }
-        if applied == true, parent.view.viewport?.file.revision == before {
-          replayRendersAfterRevision = before
-        } else {
-          replayingHistory = false
-        }
-        if applied == false, zoomWhenNothingToRedo {
-          NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)
-        }
-      }
-    }
-
     func toggleComment(_ ranges: [NSRange]) {
       if takesNoEdit || waits(ranges, { $0.toggleComment($1) }) { return }
       guard
@@ -563,6 +537,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       var selections = caret.away == nil ? selectedRanges : []
       let added = NSRange(location: offset, length: 0)
       guard !selections.contains(added) else { return }
+      history.caretWasPlaced()
       selections.append(added)
       textView.selectedRanges = selections.sorted { $0.location < $1.location }.map(
         NSValue.init(range:))

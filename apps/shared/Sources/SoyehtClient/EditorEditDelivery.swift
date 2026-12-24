@@ -71,6 +71,7 @@ extension EngineClient {
   /// again meanwhile has them too.
   public func enqueueEditorEdits(fileId: String, edits: [TextEdit]) {
     guard !edits.isEmpty, let view = editorFiles[fileId] else { return }
+    noteEditorCommand(fileId, nil)
     invalidateEditorRefresh(fileId)
     let (base, disk) = (view.textRevision ?? view.file.revision, view.file.diskRevision)
     let queue = EditorWriteQueue(base: base, seenDiskRevision: disk, page: view.viewport)
@@ -132,6 +133,47 @@ extension EngineClient {
     guard hasUnacknowledgedEdits(fileId) else { return }
     guard connected else { throw ClientFailure.disconnected }
     throw ClientFailure.editorCommand(ClientPolicy.editorEditsHeld)
+  }
+
+  /// A command that changes text through the engine is asked for only while the engine answers
+  /// (contract 09, item 14a): a frozen one keeps what it is sent, and does it when nobody expects
+  /// it any more.
+  func requireEngineAnswer() async throws {
+    guard connected, await engineAnswers(within: ReconnectBackoff.liveProbe.deadline) else {
+      throw ClientFailure.disconnected
+    }
+  }
+
+  /// The person asks for a command on the text of `fileId`: it goes on once the engine answered
+  /// and has every edit. When it does not go on for want of the engine, the pane says so.
+  func takeEditorCommand(_ fileId: String) async throws {
+    noteEditorCommand(fileId, nil)
+    do {
+      try await requireEngineAnswer()
+      try await settleEditorWritesFully(fileId)
+    } catch ClientFailure.disconnected {
+      noteEditorCommand(fileId, ClientPolicy.editorCommandNotDone)
+      throw ClientFailure.disconnected
+    }
+  }
+
+  /// Sends such a command once: tried again on the next connection it would change the text long
+  /// after the person asked for it.
+  func sendEditorCommand<T: Encodable>(
+    _ method: RequestMethod, _ params: T, of fileId: String? = nil,
+    attachments: [WebHostAttachment] = []
+  ) async throws -> JsonValue {
+    do {
+      return try await request(method, .encoded(params), attachments: attachments)
+    } catch let failure as ClientFailure where failure.canRetry {
+      if let fileId { noteEditorCommand(fileId, ClientPolicy.editorCommandUnanswered) }
+      throw failure
+    }
+  }
+
+  func noteEditorCommand(_ fileId: String, _ notice: String?) {
+    guard editorFiles[fileId]?.commandNotice != notice else { return }
+    updateEditor(fileId) { $0.commandNotice = notice }
   }
 
   /// The person asks for something that needs the edits in the file: on a connection that is up,
@@ -401,6 +443,7 @@ extension EngineClient {
   /// pages that are not of the revision the engine has.
   func resumeEditorWrites() {
     for (fileId, view) in editorFiles {
+      noteEditorCommand(fileId, nil)
       releaseEditorWrites(fileId)
       if !hasUnacknowledgedEdits(fileId), let page = view.viewport,
         page.file.revision != view.file.revision

@@ -153,7 +153,11 @@ import SoyehtProtocol
   /// when keys pressed before it still wait. False: the key is to be done now.
   public func holds(_ key: @escaping Key) -> Bool {
     guard away != nil || !waiting.isEmpty else { return false }
-    if away != nil, !readsPages { return true }
+    if away != nil, !readsPages {
+      // The pane says that this key has no place, not what became of the command before it.
+      client?.noteEditorCommand(fileId, nil)
+      return true
+    }
     // No page has room for edits that are held here, and the person was told: asked for every
     // key, it would send them again each time.
     if told, client?.holdsEditorEdits(fileId) == true { return true }

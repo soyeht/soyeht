@@ -112,6 +112,7 @@
         for edit in write.edits.reversed() { apply(edit) }
         revision += 1
         return try .encoded(FileWriteResult(file: file, changedLines: []))
+      case .engineStatus: return .object([:])
       default: throw ClientFailure.disconnected
       }
     }

@@ -89,6 +89,10 @@ pub const EDITOR_SAVE_AGAIN: &str = "Save again";
 pub const EDITOR_NOT_CONNECTED: &str = "Not connected. Your changes are kept here.";
 pub const EDITOR_NOT_CONNECTED_CARET_AWAY: &str =
     "Not connected. Your changes are kept. Click in the text to type.";
+pub const EDITOR_COMMAND_NOT_DONE: &str =
+    "Not connected. That command was not done. Your changes are kept here.";
+pub const EDITOR_COMMAND_UNANSWERED: &str =
+    "The engine did not answer. It may have done that command: check the text.";
 pub const EDITOR_KEYS_NOT_TYPED: &str = "Not everything you typed was added, because the text around the caret could not be loaded. Click in the text and type again.";
 pub const EDITOR_EDITS_STALE: &str = "The file changed before your last changes were saved.";
 pub const EDITOR_EDITS_PAUSED: &str = "Typing is paused. Copy what you need first.";

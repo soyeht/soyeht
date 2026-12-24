@@ -82,12 +82,7 @@ func aCommandThatChangesTheTextSendsWhatIsHeldFirst(method: RequestMethod) async
   let engine = FakeFileEngine(lines: ["one"])
   let client = engine.client
   try await engine.open()
-  if method.rawValue.hasPrefix("writing") {
-    client.writingDocuments["file-1"] = WritingDocumentView(
-      document: WritingDocument(
-        file: engine.document, kind: .text, section: .texts, sidecarRevision: "0",
-        font: .sans, focusMode: false, fullWidth: false))
-  }
+  if method.rawValue.hasPrefix("writing") { engine.showAsWriting() }
   engine.unreadableAnswer = ClientFailure.invalidFrame
   engine.type("!", line: 0, column: 3)
   await client.settleEditorWrites("file-1")
@@ -113,6 +108,34 @@ func aCommandThatChangesTheTextSendsWhatIsHeldFirst(method: RequestMethod) async
     .fileRevert: shown, .editorReviewAccept: shown, .editorReviewReject: shown, .fileSearch: "",
   ]
   #expect(command.base == named[method] ?? engine.document.revision)
+}
+
+/// A frozen engine does what it was sent once it goes on. The person saw nothing happen and was
+/// told so: nothing may happen then, and nothing is asked again on the next connection.
+@MainActor
+@Test(
+  arguments: commandsThatChangeTheText + [
+    .editorReviewComment, .projectEntryCreate, .projectEntryRename, .projectEntryDelete,
+  ])
+func aCommandAFrozenEngineDoesNotAnswerIsNeverDoneLater(method: RequestMethod) async throws {
+  let engine = FakeFileEngine(lines: ["one!"])
+  try await engine.open()
+  if method.rawValue.hasPrefix("writing") { engine.showAsWriting() }
+  let shown = engine.document.revision
+  engine.freeze()
+  await run(method, on: engine.client, shown: shown)
+  #expect(engine.shown == ["one!"])
+  let ofTheFile = ![.fileSearch, .editorReviewComment].contains(method)
+  if ofTheFile, !method.rawValue.hasPrefix("project") {
+    #expect(engine.view?.commandNotice == ClientPolicy.editorCommandNotDone)
+  }
+
+  engine.thaw()
+  try await engine.connect()
+  #expect(engine.commands.isEmpty)
+  #expect(engine.writes.isEmpty)
+  #expect(engine.lines == ["one!"])
+  #expect(engine.view?.commandNotice == nil)
 }
 
 /// The engine writes no file with unsaved text in it: a person whose edits were held hears that in
@@ -191,6 +214,15 @@ func aCommandThatChangesTheTextSendsWhatIsHeldFirst(method: RequestMethod) async
       _ = try await client.selectWritingVariant(fileId: "file-1", lineId: "l", variantId: "v")
     case .writingVariantRemove:
       _ = try await client.removeWritingVariant(fileId: "file-1", lineId: "l", variantId: "v")
+    case .editorReviewComment:
+      _ = try await client.commentOnEditorReview(
+        fileId: "file-1", range: TextRange(start: start, end: start), body: "why")
+    case .projectEntryCreate:
+      _ = try await client.createProjectEntry(workspaceId: "workspace-1", path: "b", kind: .file)
+    case .projectEntryRename:
+      try await client.renameProjectEntry(workspaceId: "workspace-1", from: "b", to: "c")
+    case .projectEntryDelete:
+      _ = try await client.deleteProjectEntry(workspaceId: "workspace-1", path: "b")
     default: Issue.record("no command for \(method.rawValue)")
     }
   } catch {}

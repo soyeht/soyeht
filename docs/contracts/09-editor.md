@@ -48,7 +48,10 @@ watches the disk, keeps history); the app renders and edits.
 9. Auto-close brackets and quotes, auto-indent, toggle line comment (`Cmd+/`).
 9a. Undo and redo (`Cmd+Z`, `Cmd+Shift+Z`, Vim `u`) over an engine-owned,
     per-file history shared by every paired client; paste, cut, drag and drop
-    and input-method composition reach the engine like typing (ADR 0071).
+    and input-method composition reach the engine like typing (ADR 0071). Presses are done in
+    their order, one at a time, and what is typed behind one waits and goes where it leaves the
+    caret; a key held down does not add presses to one that is not done. Without an answer of the
+    engine neither is taken (item 14a).
 9b. In-file find and replace (`Cmd+F`, `Cmd+Option+F`, `Cmd+G`,
     `Cmd+Shift+G`, Escape) over the whole file with case, whole-word and
     regex toggles, a match count, and Replace All as one undo step (ADR 0073).
@@ -154,6 +157,15 @@ watches the disk, keeps history); the app renders and edits.
       once, and the next keystroke, a save, a command that changes the text (format, revert,
       undo, a review, a replacement in the file or the project), or the close of the pane sends
       the edits again. Such a command runs only once the engine has every edit.
+    - Only typing waits for a connection. A command that changes the text through the engine (undo,
+      redo, format, revert, a review, a replacement in the file or the project, a Vim
+      substitution, the choice of a draft, and making, renaming or deleting an entry of the
+      project) is asked for only after the engine answered one cheap request (`engine.status`,
+      within `machineProbeMs`), and is sent once. Without that answer it is not done and is never
+      done later, none of the undo and redo presses that waited behind it is either, and the client
+      says so: the status bar until the next key or the next connection, and the place that asked.
+      What was typed behind an undo is typed then. When the engine answered and then gives
+      no answer to the command, the client says that it may have been done.
     - The client keeps up to `x-clientPolicy.caps.editorUnsentBytes` (4 MiB) of typed text and
       edits for each file. The keystroke that reaches it is kept, and typing is paused: the
       text can be selected and copied, and typing comes back by itself once the edits are sent.

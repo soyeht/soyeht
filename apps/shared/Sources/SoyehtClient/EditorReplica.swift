@@ -24,6 +24,9 @@ public struct EditorFileView: Sendable {
   public var diff: EditorDiffState = .none
   /// Why the engine does not take what was typed, when it does not; the pane says it.
   public internal(set) var refusal: EditorEditRefusal?
+  /// What the pane says of the last command when the engine did not do it or did not say so, until
+  /// the next key, the next command or the next connection.
+  var commandNotice: String?
   /// Whether the pane asks if the refused edits are to be given up.
   public internal(set) var asksToDiscard = false
   /// The revision of the text on screen while the engine has another: after a snapshot or a
@@ -320,11 +323,12 @@ extension EngineClient {
     // A read asked before this write answers without it, and the reload that was due is owed.
     invalidateEditorRefresh(fileId)
     defer { scheduleEditorReload(fileId) }
-    let result = try await mutation(
+    let result = try await sendEditorCommand(
       .fileWrite,
       FileWriteParams(
         fileId: fileId, baseRevision: baseRevision, edits: edits,
-        author: FileAuthor(actor: actor, name: "you"), idempotencyKey: UUID().uuidString)
+        author: FileAuthor(actor: actor, name: "you"), idempotencyKey: UUID().uuidString),
+      of: fileId
     ).decoded(FileWriteResult.self)
     upsertEditor(result.file) { $0.changedLines = result.changedLines }
     return result
@@ -384,7 +388,8 @@ extension EngineClient {
     guard !pattern.isEmpty else {
       throw ClientFailure.editorCommand("The substitution pattern cannot be empty.")
     }
-    try await reloadEditorFile(fileId)
+    try await takeEditorCommand(fileId)
+    try await refreshEditorFile(fileId)
     guard let baseRevision = editorFiles[fileId]?.file.revision else {
       throw ClientFailure.invalidSnapshot
     }
@@ -429,14 +434,15 @@ extension EngineClient {
   public func replayEditorHistory(
     _ fileId: String, direction: EditorHistoryDirection
   ) async throws -> FileUndoResult {
-    try await settleEditorWritesFully(fileId)
+    try await takeEditorCommand(fileId)
     invalidateEditorRefresh(fileId)
     guard let revision = editorFiles[fileId]?.file.revision else {
       throw ClientFailure.invalidSnapshot
     }
-    let result = try await mutation(
+    let result = try await sendEditorCommand(
       direction.method,
-      FileUndoParams(fileId: fileId, baseRevision: revision, idempotencyKey: UUID().uuidString)
+      FileUndoParams(fileId: fileId, baseRevision: revision, idempotencyKey: UUID().uuidString),
+      of: fileId
     ).decoded(FileUndoResult.self)
     upsertEditor(result.file) { $0.changedLines = result.changedLines }
     guard result.applied else { return result }
@@ -556,6 +562,7 @@ extension EngineClient {
   public func keepEditorDraft(fileId: String, baseRevision: String) async throws
     -> FileWriteResult
   {
+    try await requireEngineAnswer()
     let origin = TextPosition(line: 0, column: 0)
     let editsWaited = editorWriteQueues[fileId]?.halt == .conflict
     if let kept = try await releaseEditsHeldByConflict(fileId) { return kept }
@@ -569,12 +576,13 @@ extension EngineClient {
   public func revertEditorFile(
     _ fileId: String, versionId: String, baseRevision: String
   ) async throws -> FileRevertResult {
-    try await settleEditorWritesFully(fileId)
-    let result = try await mutation(
+    try await takeEditorCommand(fileId)
+    let result = try await sendEditorCommand(
       .fileRevert,
       FileRevertParams(
         fileId: fileId, versionId: versionId, baseRevision: baseRevision,
-        idempotencyKey: UUID().uuidString)
+        idempotencyKey: UUID().uuidString),
+      of: fileId
     ).decoded(FileRevertResult.self)
     upsertEditor(result.file)
     try await refreshEditorFile(fileId)
@@ -586,21 +594,20 @@ extension EngineClient {
     replacement: String? = nil, caseSensitive: Bool = false,
     limit: UInt32 = UInt32(ProtocolLimits.editorSearchResults)
   ) async throws -> FileSearchResult {
-    // A replacement writes the files themselves.
-    if replacement != nil {
-      for file in filesWithUnsentEdits where file.workspaceId == workspaceId {
-        try await settleEditorWritesFully(file.fileId)
-      }
+    let params = FileSearchParams(
+      workspaceId: workspaceId, scope: scope, query: query, replacement: replacement,
+      caseSensitive: caseSensitive,
+      limit: min(limit, UInt32(ProtocolLimits.editorSearchResults)),
+      idempotencyKey: UUID().uuidString)
+    guard replacement != nil else {
+      return try await mutation(.fileSearch, params).decoded(FileSearchResult.self)
     }
-    return try await mutation(
-      .fileSearch,
-      FileSearchParams(
-        workspaceId: workspaceId, scope: scope, query: query, replacement: replacement,
-        caseSensitive: caseSensitive,
-        limit: min(limit, UInt32(ProtocolLimits.editorSearchResults)),
-        idempotencyKey: UUID().uuidString)
-    )
-    .decoded(FileSearchResult.self)
+    // A replacement writes the files themselves.
+    try await requireEngineAnswer()
+    for file in filesWithUnsentEdits where file.workspaceId == workspaceId {
+      try await settleEditorWritesFully(file.fileId)
+    }
+    return try await sendEditorCommand(.fileSearch, params).decoded(FileSearchResult.self)
   }
 
   public func editorDiff(fileId: String, revision: String) async throws -> FileDiffResult {
@@ -630,7 +637,8 @@ extension EngineClient {
   public func commentOnEditorReview(
     fileId: String, range: SoyehtProtocol.TextRange, body: String
   ) async throws -> EditorReviewCommentResult {
-    try await mutation(
+    try await requireEngineAnswer()
+    return try await sendEditorCommand(
       .editorReviewComment,
       EditorReviewCommentParams(
         fileId: fileId, range: range, body: body, idempotencyKey: UUID().uuidString)
@@ -639,14 +647,15 @@ extension EngineClient {
 
   @discardableResult
   public func formatEditorFile(_ fileId: String) async throws -> FileFormatResult {
-    try await settleEditorWritesFully(fileId)
+    try await takeEditorCommand(fileId)
     guard let revision = editorFiles[fileId]?.file.revision else {
       throw ClientFailure.invalidSnapshot
     }
-    let result = try await mutation(
+    let result = try await sendEditorCommand(
       .fileFormat,
       FileFormatParams(
-        fileId: fileId, baseRevision: revision, idempotencyKey: UUID().uuidString)
+        fileId: fileId, baseRevision: revision, idempotencyKey: UUID().uuidString),
+      of: fileId
     ).decoded(FileFormatResult.self)
     upsertEditor(result.file)
     try await refreshEditorFile(fileId)
@@ -763,12 +772,13 @@ extension EngineClient {
   private func resolveEditorReview(
     method: RequestMethod, fileId: String, hunkId: String, baseRevision: String
   ) async throws -> EditorReviewResult {
-    try await settleEditorWritesFully(fileId)
-    let result = try await mutation(
+    try await takeEditorCommand(fileId)
+    let result = try await sendEditorCommand(
       method,
       EditorReviewParams(
         fileId: fileId, hunkId: hunkId, baseRevision: baseRevision,
-        idempotencyKey: UUID().uuidString)
+        idempotencyKey: UUID().uuidString),
+      of: fileId
     ).decoded(EditorReviewResult.self)
     upsertEditor(result.file)
     try await refreshEditorFile(fileId)

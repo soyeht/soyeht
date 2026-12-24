@@ -267,24 +267,34 @@ extension EngineClient {
     // One probe at a time: a path that keeps changing is one question, not one for each change.
     guard !wake.probing else { return }
     wake.probing = true
-    let revision = connectionRevision
     Task { [weak self] in
       guard let self else { return }
       defer { self.wake.probing = false }
-      do {
-        _ = try await self.request(
-          ReconnectBackoff.liveProbe.method, .object([:]), timeoutSeconds: probe.seconds,
-          lane: .priority)
-      } catch ClientFailure.requestTimeout {
-        // Only an answer that does not come ends the line; an error the engine sent is an answer.
-        guard self.connected, self.connectionRevision == revision else { return }
-        self.wake.requested = true
-        self.wire?.close()
-      } catch {
-        // The engine answered, with an error or a lost line the connection loop already handles:
-        // the line is not silent, so there is nothing to end.
-      }
+      _ = await self.engineAnswers(within: probe)
     }
+  }
+
+  /// Asks the engine one cheap request. No answer in time ends the line, which is then dialled at
+  /// once; an error the engine sent is an answer.
+  func engineAnswers(within deadline: Duration) async -> Bool {
+    let revision = connectionRevision
+    do {
+      _ = try await request(
+        ReconnectBackoff.liveProbe.method, .object([:]), timeoutSeconds: deadline.seconds,
+        lane: .priority)
+    } catch ClientFailure.requestTimeout {
+      if connected, connectionRevision == revision {
+        wake.requested = true
+        wire?.close()
+      }
+      return false
+    } catch let failure as ClientFailure where failure.canRetry {
+      // The line was lost, which the connection loop already handles: there is nothing to end.
+      return false
+    } catch {
+      return true
+    }
+    return true
   }
 
   /// Waits `wait` before the next dial, in slices so that a wake ends it at once, or as soon as

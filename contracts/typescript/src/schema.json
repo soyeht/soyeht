@@ -19337,6 +19337,8 @@
       "editorSaveAgain": "Save again",
       "editorNotConnected": "Not connected. Your changes are kept here.",
       "editorNotConnectedCaretAway": "Not connected. Your changes are kept. Click in the text to type.",
+      "editorCommandNotDone": "Not connected. That command was not done. Your changes are kept here.",
+      "editorCommandUnanswered": "The engine did not answer. It may have done that command: check the text.",
       "editorKeysNotTyped": "Not everything you typed was added, because the text around the caret could not be loaded. Click in the text and type again.",
       "editorEditsStale": "The file changed before your last changes were saved.",
       "editorEditsPaused": "Typing is paused. Copy what you need first.",

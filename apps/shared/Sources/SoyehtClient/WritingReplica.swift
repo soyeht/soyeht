@@ -141,7 +141,7 @@ extension EngineClient {
     let key = UUID().uuidString
     let result: WritingFormatResult = try await withWritingRevision(fileId, changesText: true) {
       revision in
-      try await self.mutation(
+      try await self.sendEditorCommand(
         .writingFormat,
         WritingFormatParams(
           fileId: fileId, baseRevision: revision, range: range, kind: kind, value: value,
@@ -212,7 +212,7 @@ extension EngineClient {
   ) async throws -> WritingVariantResult {
     let key = UUID().uuidString
     let result = try await withWritingRevision(fileId, changesText: true) { revision in
-      try await self.mutation(
+      try await self.sendEditorCommand(
         .writingVariantSelect,
         WritingVariantSelectParams(
           fileId: fileId, lineId: lineId, variantId: variantId,
@@ -228,7 +228,7 @@ extension EngineClient {
   ) async throws -> WritingVariantResult {
     let key = UUID().uuidString
     let result = try await withWritingRevision(fileId, changesText: true) { revision in
-      try await self.mutation(
+      try await self.sendEditorCommand(
         .writingVariantRemove,
         WritingVariantRemoveParams(
           fileId: fileId, lineId: lineId, variantId: variantId,
@@ -309,7 +309,7 @@ extension EngineClient {
     _ fileId: String, changesText: Bool = false, operation: (String) async throws -> Value
   ) async throws -> Value {
     if changesText {
-      try await settleEditorWritesFully(fileId)
+      try await takeEditorCommand(fileId)
     } else {
       await settleEditorWrites(fileId)
     }

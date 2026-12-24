@@ -19,6 +19,14 @@ import SoyehtProtocol
   var unanswered = 0
   /// What the next writes fail with on this side, on a connection that stays up.
   var unreadableAnswer: (any Error)?
+  /// The program stands still: it answers nothing, and does what it was sent once it goes on.
+  private(set) var frozen = false
+  private var sentWhileFrozen: [(RequestMethod, JsonValue)] = []
+  /// Undo and redo are done, each step one write; without it they are given an answer that cannot
+  /// be read.
+  var keepsHistory = false
+  private var past: [[String]] = []
+  private var undone: [[String]] = []
   /// Runs once, after the next answer of this method is made and before it is given.
   var beforeAnswer: (method: RequestMethod, run: () -> Void)?
   private(set) var closes = 0
@@ -58,6 +66,11 @@ import SoyehtProtocol
 
   private func answer(_ method: RequestMethod, _ params: JsonValue) throws -> JsonValue {
     guard client.connected else { throw ClientFailure.disconnected }
+    guard !frozen else {
+      sentWhileFrozen.append((method, params))
+      client.disconnect()
+      throw ClientFailure.requestTimeout(method.rawValue)
+    }
     let result = try result(method, params)
     if let hook = beforeAnswer, hook.method == method {
       beforeAnswer = nil
@@ -72,9 +85,12 @@ import SoyehtProtocol
       return try .encoded(
         page(from: params["fromLine"].int ?? 0, count: params["lineCount"].int ?? 0))
     case .fileWrite: return try write(params)
+    case .fileUndo where keepsHistory: return try step(params, from: &past, to: &undone)
+    case .fileRedo where keepsHistory: return try step(params, from: &undone, to: &past)
     case .fileFormat, .fileRevert, .fileUndo, .fileRedo, .fileReplace, .fileSearch,
       .editorReviewAccept, .editorReviewReject, .writingFormat, .writingVariantSelect,
-      .writingVariantRemove:
+      .writingVariantRemove, .projectEntryCreate, .projectEntryRename, .projectEntryDelete,
+      .editorReviewComment:
       commands.append((method, params["baseRevision"].string ?? "", lines))
       if method == .fileSearch, dirty {
         throw ClientFailure.remote(
@@ -91,6 +107,33 @@ import SoyehtProtocol
     }
   }
 
+  private func step(
+    _ params: JsonValue, from: inout [[String]], to: inout [[String]]
+  ) throws -> JsonValue {
+    let request = try params.decoded(FileUndoParams.self)
+    guard request.baseRevision == "\(revision)" else {
+      throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "File revision changed")
+    }
+    guard let text = from.popLast() else {
+      return try .encoded(FileUndoResult(file: document, applied: false, changedLines: []))
+    }
+    to.append(lines)
+    (lines, revision, dirty) = (text, revision + 1, true)
+    return try .encoded(
+      FileUndoResult(
+        file: document, applied: true, changedLines: [], cursor: TextPosition(line: 0, column: 0)))
+  }
+
+  func freeze() { frozen = true }
+
+  /// The program goes on: what was sent to it meanwhile is done, whoever still waits for it.
+  func thaw() {
+    frozen = false
+    // Nobody hears the answers: the connection they are for is over.
+    for (method, params) in sentWhileFrozen { _ = try? result(method, params) }
+    sentWhileFrozen = []
+  }
+
   private func write(_ params: JsonValue) throws -> JsonValue {
     let request = try params.decoded(FileWriteParams.self)
     writes.append(
@@ -105,6 +148,7 @@ import SoyehtProtocol
     guard request.baseRevision == "\(revision)" else {
       throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "File revision changed")
     }
+    (past, undone) = (past + [lines], [])
     lines = try page(from: 0, count: lines.count).applying(request.edits).lines.map(\.text)
     revision += 1
     (dirty, conflicted) = (true, false)
@@ -151,6 +195,13 @@ import SoyehtProtocol
     try await open()
     type("!", line: 0, column: 3)
     await client.settleEditorWrites("file-1")
+  }
+
+  func showAsWriting() {
+    client.writingDocuments["file-1"] = WritingDocumentView(
+      document: WritingDocument(
+        file: document, kind: .text, section: .texts, sidecarRevision: "0", font: .sans,
+        focusMode: false, fullWidth: false))
   }
 
   func type(_ text: String, line: UInt32, column: UInt32) {
