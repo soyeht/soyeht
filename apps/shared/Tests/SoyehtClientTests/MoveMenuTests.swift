@@ -19,6 +19,7 @@ struct MoveMenuTests {
       try ContractVector.expectKeys(
         found, ["name", "pane", "connected", "source", "others", "offered", "reason"], name)
       let pane = found["pane"]
+      try ContractVector.expectKeys(pane, ["mode", "movedTo", "moving"], "\(name): the pane")
       let offers = (
         source: try offer(found["source"]), others: try need(found["others"].array, name).map(offer)
       )

@@ -107,6 +107,34 @@ class SwallowedErrorTests(unittest.TestCase):
         # `parse().ok()` is a conversion, not counted.
         self.assertNotIn(("rust_ok", "engine/crate/src/lib.rs", 4), sites(root))
 
+    def test_a_test_module_in_a_file_of_its_own_is_not_counted_nor_are_its_submodules(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        source = root / "engine/crate/src"
+        (source / "server/catalog_tests").mkdir(parents=True)
+        (source / "lib.rs").write_text("mod server;\n")
+        (source / "server.rs").write_text(
+            "#[cfg(test)]\nmod catalog_tests;\n"
+            "#[cfg(all(test, unix))]\n#[allow(dead_code)]\npub(crate) mod socket_checks;\n"
+            "mod shutdown;\n"
+            "// #[cfg(test)] mod commented_out;\nmod commented_out;\n"
+        )
+        dropped = "fn f() { let _ = close(); }\n"
+        (source / "server/catalog_tests.rs").write_text("mod gate;\n" + dropped)
+        (source / "server/catalog_tests/gate.rs").write_text(dropped)
+        (source / "server/socket_checks.rs").write_text(dropped)
+        # Production modules beside them, one of them named only in a comment as test code.
+        (source / "server/shutdown.rs").write_text(dropped)
+        (source / "server/commented_out.rs").write_text(dropped)
+        self.assertEqual(
+            sorted(path for _, path, _ in sites(root)),
+            [
+                "engine/crate/src/server/commented_out.rs",
+                "engine/crate/src/server/shutdown.rs",
+            ],
+        )
+
     def exempt(self, source: str) -> list[tuple[str, int, str]]:
         """(metric, line, exemption) of every site in one production file."""
         directory = tempfile.TemporaryDirectory()

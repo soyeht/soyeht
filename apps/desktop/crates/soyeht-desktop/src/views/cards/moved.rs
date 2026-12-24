@@ -8,9 +8,13 @@ use crate::{
     theme::{Palette, pane_interior},
     views::{hint::hint, prelude::*},
 };
+use soyeht_client::{
+    Connection,
+    r#move::{Action, fill, offers},
+};
 use soyeht_protocol::{
-    Pane,
-    client_policy::{MOVE_BRING_BACK, MOVE_OPEN_THERE},
+    MoveSide, MoveState, Pane,
+    client_policy::{MOVE_BRING_BACK, MOVE_FORCE, MOVE_NOT_IN_WINDOW, MOVE_OPEN_THERE},
 };
 
 /// The record of a pane whose session moved, and the arrival of one that came from another
@@ -22,29 +26,36 @@ pub(super) fn move_cards(
     cx: &mut Context<Workbench>,
 ) -> Option<AnyElement> {
     if let Some(record) = wb.state.move_record(&pane.pane_id) {
-        // "Bring it back" asks the computer the session went to, so it is live while that computer
-        // is a machine of the window. The window does not go from the record to the pane there
-        // yet, so "Open there" is not.
+        // "Bring it back" asks the computer the session went to, so it is there while that computer is
+        // a machine of the window; with nobody to ask, the record offers the release and says why.
+        // The window does not go from the record to the pane there yet, so "Open there" is dimmed.
         let listed = wb.computers.reaches(&record);
         let listed = listed.and_then(|index| wb.computers.others.get(index));
         let elsewhere = opens_there(&record.peer.name, listed.map(|other| &*other.listed));
         let reaches = listed.is_some();
-        let pane_id = pane.pane_id.clone();
-        let bring_back = button(
-            id("move-bring-back", &pane.pane_id),
-            Role::Secondary,
-            MOVE_BRING_BACK,
-            palette,
-        );
-        let bring_back = if reaches {
-            bring_back.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                move_ui::bring_back(this, &pane_id, cx);
-            }))
-        } else {
-            bring_back
-                .opacity(pane_interior::DISABLED_OPACITY)
-                .tooltip(hint(elsewhere.clone(), palette))
-        };
+        let answers = wb.state.connection == Connection::Connected;
+        let offered = offers(&MoveSide::Source, &MoveState::Committed, reaches, answers);
+        let buttons = offered.iter().map(|action| {
+            let (pane_id, releases) = (pane.pane_id.clone(), *action == Action::Force);
+            let (key, text) = if releases {
+                ("move-release", MOVE_FORCE)
+            } else {
+                ("move-bring-back", MOVE_BRING_BACK)
+            };
+            button(id(key, &pane.pane_id), Role::Secondary, text, palette).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    if releases {
+                        move_ui::release(this, &pane_id, cx);
+                    } else {
+                        move_ui::bring_back(this, &pane_id, cx);
+                    }
+                },
+            ))
+        });
+        let why = offered.contains(&Action::Force).then(|| {
+            let line = fill(MOVE_NOT_IN_WINDOW, &[("machine", &record.peer.name)]);
+            caption(palette.secondary, line)
+        });
         let open_there = button(
             id("move-open-there", &pane.pane_id),
             Role::Secondary,
@@ -56,11 +67,12 @@ pub(super) fn move_cards(
         return Some(
             card(pane_interior::COMPACT_SPACING, palette)
                 .child(heading(Icon::ArrowRightCircle, palette.ink, record.text))
+                .children(why)
                 .child(
                     row()
                         .gap(px(pane_interior::COMPACT_SPACING))
                         .justify_end()
-                        .child(bring_back)
+                        .children(buttons)
                         .child(open_there),
                 )
                 .into_any_element(),

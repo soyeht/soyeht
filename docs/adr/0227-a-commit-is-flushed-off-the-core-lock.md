@@ -834,9 +834,9 @@ No test depends on a wait being long enough.
 It answers one question once: what do people wait for before and after.
 
 **Measured before and after**, main and the branch at the same time on the same disk, ten minutes
-(`tests/stall_session.rs`, `scripts/compare_stalls.sh`): 20 shells of which one prints every 20 ms, an
-agent stand-in that streams, a person who types a letter at a time and a new line now and then. It
-compares the longest and the p99 gap in the output, key to echo, and `engine.status` on another
+(`tests/stall_session.rs` and `scripts/compare_stalls.sh`, which come with pull request 1): 20 shells of
+which one prints every 20 ms, an agent stand-in that streams, a person who types a letter at a time and a
+new line now and then. It compares the longest and the p99 gap in the output, key to echo, and `engine.status` on another
 connection; the holds of 100 ms and more and the waits for one, how many and the longest (the lines of
 single holds *and* the counts of the summary each minute, since the log names only the first of a run and
 one twice as long); the time from commit to durable; the number of flushes; the answers that waited for a
@@ -904,6 +904,6 @@ when no engine is there at all.
 - ADR 0079 gets: a commit is made under the lock and flushed off it. ADR 0004 and contract 07 say
   `NORMAL` and the barrier where they say `FULL`. ADR 0159 names a second place the engine ends itself
   from.
-- Contract 07 promised a notice in the inbox when the disk is full. It was never built, and it cannot
+- Contract 07 promises a notice in the inbox when the disk is full. It was never built, and it cannot
   be: a notice is itself a stored row. The typed error, the field of `engine.status` and the words of the
   clients take its place.

@@ -134,10 +134,12 @@ Nothing is moved, restored or started empty by the engine on its own, however lo
   the file is only used for a backup that cannot be read, since a copy of the folder or a restore from the
   system's own backup changes it. The command shows schema and time of both, and the person can name
   either.
-- *Two backups are kept.* Nothing removes them today, and each schema step leaves one more full copy of the
-  database. After a start that finished its migration the engine keeps the two that come first in the order
-  above and removes the older ones. A start that waits for a choice, or that did not finish, removes none.
-  (A small pull request of its own.)
+- *Two backups are kept.* A start that opened the database keeps the two newest and removes the older ones
+  (#717, contract 07). A start that waits for a choice, or that did not finish, removes none. Of two with
+  the same schema that rule goes by the time of the file, not by the content as the choice above does. The
+  two orders can differ, after a migration that ran on a restored copy or when something else changed the
+  times. That matters once there are three of one schema, and the pull request that builds the restore
+  makes them one order.
 - *A restore gives back no access.* A device that was revoked after the backup would be paired again in
   it. So the restore keeps the person's work and resets everything that grants access. By name:
   - the devices: `devices`, `device_nodes`, `device_notice_marks`, `pairing_tailnet`, `pair_windows`,
