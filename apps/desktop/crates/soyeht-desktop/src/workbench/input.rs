@@ -74,6 +74,14 @@ impl Workbench {
             cx.stop_propagation();
             return;
         }
+        // So are they while the sheet of "Move to..." is, whose close button hides a running move.
+        if crate::move_ui::has_keys(self) {
+            if crate::move_ui::closes(self, &keystroke.key) {
+                crate::move_ui::act(self, crate::move_ui::Act::Close, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         // The avatar screen closes with Escape, as its Cancel button does, whether or not one of
         // its fields has the keyboard. The other keys are left to the field.
         if crate::avatar_settings_ui::shown(self)

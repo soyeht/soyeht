@@ -628,7 +628,7 @@ fn a_closed_pause_stays_closed_and_its_pane_shows_the_move() -> Result<(), Strin
 
 /// Escape does what the close button of the sheet does, also when the composer under it has the
 /// keyboard: it closes a sheet that has begun nothing and a paused one, and hides a running one. A
-/// menu that is open closes first.
+/// menu that is open closes first, and a hidden sheet leaves the key to the pane.
 fn escape_closes_the_move_sheet_over_a_composer() -> Result<(), String> {
     for (begun, paused, menu, left) in [
         (false, false, false, None),
@@ -649,10 +649,15 @@ fn escape_closes_the_move_sheet_over_a_composer() -> Result<(), String> {
         })?;
         window.settled()?;
         window.press("escape")?;
-        window.update(|wb, _, _| sheet = wb.moving.as_ref().map(|held| held.shown))?;
-        if sheet != left {
+        window.settled()?;
+        window.update(|wb, window, cx| {
+            sheet = wb.moving.as_ref().map(|held| held.shown);
+            window.focus(&wb.focus.clone(), cx);
+        })?;
+        let taken = window.press("escape")?;
+        if sheet != left || taken != menu {
             return Err(format!(
-                "Escape (begun {begun}, paused {paused}, menu {menu}) left {sheet:?}"
+                "Escape (begun {begun}, paused {paused}, menu {menu}) left {sheet:?}, then taken {taken}"
             ));
         }
     }
