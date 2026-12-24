@@ -42,8 +42,9 @@ struct PaneHarnessControl: View {
     .popover(isPresented: $presented, arrowEdge: .bottom) {
       AgentHarnessSwitchPicker(
         client: client, pane: pane, isPresented: $presented, submission: submission,
-        asked: $asked)
-        .ignoresStrayKeys()
+        asked: $asked
+      )
+      .ignoresStrayKeys()
     }
     .returnsFocusToComposer(whenClosed: presented)
   }
