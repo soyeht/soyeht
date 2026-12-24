@@ -1,22 +1,16 @@
 import SoyehtProtocol
 import SwiftUI
 
-/// Draws the control row's chips out of sight, to read their natural widths for the row plan:
-/// a selector behind "more" keeps being measured, so it comes back when the row widens.
+/// Draws the control row's selector chips out of sight, to read their natural widths for the row
+/// plan: a selector behind "more" keeps being measured, so it comes back when the row widens. The
+/// harness chip is the host's and tells its own width (`composerHarnessNaturalWidth`).
 struct AgentComposerChipRuler: View {
   let controls: AgentComposerControls
-  let harness: HarnessSwitchControl?
-  let harnessId: String
   let style: AgentConversationStyle
   @Binding var widths: AgentComposerChipWidths
 
   var body: some View {
     ZStack(alignment: .leading) {
-      if let harness {
-        measured(AgentHarnessChipLabel(control: harness, harnessId: harnessId, style: style)) {
-          widths.harness = $0
-        }
-      }
       if let model = controls.model {
         measured(AgentConfigMenuChip.label(model, dropsProvider: true, style: style)) {
           widths.model = $0
@@ -51,7 +45,8 @@ extension AgentComposerChipWidths {
     AgentComposerChipWidths(
       harness: harness, model: controls.model.map { _ in model ?? 0 },
       effort: controls.effort.map { _ in effort ?? 0 },
-      permission: controls.permission.map { _ in permission ?? 0 })
+      permission: controls.permission.map { _ in permission ?? 0 },
+      permissionWarns: controls.permission?.currentMode?.fullAccess == true)
   }
 }
 
@@ -72,14 +67,19 @@ struct AgentComposerMoreMenu: View {
       .accessibilityIdentifier("agent-more-settings")
   }
 
-  @ViewBuilder private var label: some View {
-    if selectors.contains(where: pending) {
-      ProgressView().controlSize(.mini)
-        .frame(
-          width: AgentComposerMetrics.controlHeight, height: AgentComposerMetrics.controlHeight)
-    } else {
-      AgentComposerIcon(
-        systemImage: "ellipsis", tint: warns ? style.warning : style.secondary)
+  /// A mode that approves everything behind "more" shows its shield on the control, also while a
+  /// change is pending: never a color alone.
+  private var label: some View {
+    HStack(spacing: 0) {
+      if warns { AgentComposerShield(fullAccess: true, style: style) }
+      if selectors.contains(where: pending) {
+        ProgressView().controlSize(.mini)
+          .frame(
+            width: AgentComposerMetrics.controlHeight, height: AgentComposerMetrics.controlHeight)
+      } else {
+        AgentComposerIcon(
+          systemImage: "ellipsis", tint: warns ? style.warning : style.secondary)
+      }
     }
   }
 
@@ -108,8 +108,8 @@ struct AgentComposerMoreMenu: View {
   }
 
   #if os(macOS)
-    /// One floating menu, each choice saying under its name which selector it sets; the models
-    /// last, as theirs is the list that can be long.
+    /// One floating menu with a section for each selector, headed by its name; the models last,
+    /// as theirs is the list that can be long.
     private var menu: some View {
       FloatingMenuPopover {
         label
@@ -118,11 +118,11 @@ struct AgentComposerMoreMenu: View {
           .flatMap { selector -> [FloatingMenuChoice] in
             if let menu = config(selector) {
               return AgentConfigMenuChip.choices(
-                menu, under: selector.title, select: { select($0, menu) }, dismiss: dismiss)
+                menu, heading: selector.title, select: { select($0, menu) }, dismiss: dismiss)
             }
             guard let modes = controls.permission else { return [] }
             return AgentPermissionModeMenu.choices(
-              modes, under: selector.title, warning: style.warning, select: selectMode,
+              modes, heading: selector.title, warning: style.warning, select: selectMode,
               dismiss: dismiss)
           }
       }

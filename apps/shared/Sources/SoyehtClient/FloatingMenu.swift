@@ -75,13 +75,16 @@ public struct FloatingMenuChoice {
   let selected: Bool
   let destructive: Bool
   let enabled: Bool
+  /// The name of the section this choice is the first of, drawn above it.
+  let heading: String?
   let action: () -> Void
 
   public init(
     _ title: String, detail: String? = nil, systemImage: String? = nil, imageColor: Color? = nil,
     selected: Bool = false, destructive: Bool = false, enabled: Bool = true,
-    action: @escaping () -> Void
+    heading: String? = nil, action: @escaping () -> Void
   ) {
+    self.heading = heading
     self.title = title
     self.detail = detail
     self.systemImage = systemImage
@@ -155,6 +158,14 @@ public struct FloatingMenu: View {
           VStack(alignment: .leading, spacing: DesignTokens.Space.x2) {
             ForEach(choices.indices, id: \.self) { index in
               let choice = choices[index]
+              if let heading = choice.heading {
+                Text(heading)
+                  .font(PaneInteriorFont.ui(DesignTokens.TypeScale.control, weight: .semibold))
+                  .foregroundStyle(SoyehtThemeColors.active.secondary)
+                  .padding(.horizontal, DesignTokens.Space.x10)
+                  .padding(.top, DesignTokens.Space.x6)
+                  .accessibilityAddTraits(.isHeader)
+              }
               FloatingMenuRow(
                 choice.title, detail: choice.detail, systemImage: choice.systemImage,
                 imageColor: choice.imageColor, selected: choice.selected, reservesCheck: true,

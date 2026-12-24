@@ -27,10 +27,7 @@ struct AgentPermissionModeMenu: View {
       if modes.pending != nil {
         ProgressView().controlSize(.mini)
       } else {
-        Image(systemName: fullAccess ? "exclamationmark.shield" : "shield")
-          .font(.system(size: AgentComposerMetrics.shieldSize - 2, weight: .medium))
-          .foregroundStyle(fullAccess ? style.warning : style.secondary)
-          .frame(width: AgentComposerMetrics.shieldSize, height: AgentComposerMetrics.shieldSize)
+        AgentComposerShield(fullAccess: fullAccess, style: style)
       }
     }
   }
@@ -46,18 +43,18 @@ struct AgentPermissionModeMenu: View {
       }
     }
 
-    /// The rows of the menu. `group` stands in for the description where the composer's "more"
-    /// lists the rows of several selectors.
+    /// The rows of the menu, headed by `heading` where the composer's "more" lists the rows of
+    /// several selectors.
     static func choices(
-      _ modes: AgentPermissionModes, under group: String? = nil, warning: Color,
+      _ modes: AgentPermissionModes, heading: String? = nil, warning: Color,
       select: @escaping (String) -> Void, dismiss: @escaping () -> Void
     ) -> [FloatingMenuChoice] {
-      modes.modes.map { mode in
+      modes.modes.enumerated().map { index, mode in
         FloatingMenuChoice(
-          mode.name, detail: group ?? mode.detail,
+          mode.name, detail: mode.detail,
           systemImage: mode.fullAccess ? "exclamationmark.shield" : "shield",
           imageColor: mode.fullAccess ? warning : nil, selected: mode.id == modes.current,
-          enabled: modes.pending == nil
+          enabled: modes.pending == nil, heading: index == 0 ? heading : nil
         ) {
           if mode.id != modes.current { select(mode.id) }
           dismiss()

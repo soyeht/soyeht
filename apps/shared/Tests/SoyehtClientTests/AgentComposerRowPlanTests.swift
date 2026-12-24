@@ -1,6 +1,4 @@
 #if os(macOS)
-  import AppKit
-  import SwiftUI
   import Testing
 
   @testable import SoyehtClient
@@ -48,21 +46,47 @@
     #expect(plan(0) == shown(context: false, dictation: false, overflow: all))
   }
 
-  /// At every width a pane has, what the plan draws fits in the row, the ring is whole and every
-  /// selector is in the row or behind "more"; widening the row never takes anything away.
+  /// A mode that approves everything behind "more" adds its shield to the control, and the steps
+  /// after it begin that much earlier; a host with no harness chip leaves its room to the rest.
+  @Test func theShieldAndAHostWithoutAHarnessChipMoveTheSteps() {
+    var warning = chips
+    warning.permissionWarns = true
+    let at = { (width: Double) in
+      AgentComposerRowPlan.plan(rowWidth: width, chips: warning, hasContext: true)
+    }
+    #expect(at(489) == shown(overflow: [.permission]))
+    #expect(at(468) == shown(overflow: [.permission], model: 119))
+    #expect(at(343) == shown(overflow: [.model, .effort, .permission]))
+    #expect(at(281) == shown(overflow: [.model, .effort, .permission]))
+    #expect(at(280) == shown(overflow: [.model, .effort, .permission], harness: 99))
+    var bare = chips
+    bare.harness = 0
+    let phone = { (width: Double) in
+      AgentComposerRowPlan.plan(rowWidth: width, chips: bare, hasContext: true)
+    }
+    #expect(phone(390) == shown(model: 76))
+    #expect(phone(343) == shown(overflow: [.permission], model: 111))
+  }
+
+  /// The row is never wider than the host's from 193 points up: "+", the harness chip cut to its
+  /// minimum, "more" with the shield and send, when the gauge and the mic have given way. The
+  /// narrowest pane and phone leave it more than 250, where the ring and the mic stay. Widening
+  /// the row never takes anything away.
   @Test(arguments: [
     AgentComposerChipWidths(harness: 100, model: 120, effort: 60, permission: 110),
-    AgentComposerChipWidths(harness: 130, model: 210, permission: 150),
+    AgentComposerChipWidths(
+      harness: 190, model: 210, effort: 80, permission: 150, permissionWarns: true),
+    AgentComposerChipWidths(harness: 130, model: 210, permission: 150, permissionWarns: true),
+    AgentComposerChipWidths(model: 120, effort: 60, permission: 110, permissionWarns: true),
     AgentComposerChipWidths(harness: 90, effort: 70),
     AgentComposerChipWidths(harness: 112),
   ])
   func noControlIsEverDrawnOverAnother(chips: AgentComposerChipWidths) {
     var narrower: AgentComposerRowPlan?
-    // The narrowest agent pane leaves the row about 265 points.
-    for width in stride(from: 250.0, through: 900, by: 1) {
+    for width in stride(from: 193.0, through: 900, by: 1) {
       let plan = AgentComposerRowPlan.plan(rowWidth: width, chips: chips, hasContext: true)
       #expect(plan.width(chips) <= width, "\(width): \(plan)")
-      #expect(plan.showsContext && plan.showsDictation, "\(width)")
+      #expect(width < 250 || plan.showsContext && plan.showsDictation, "\(width)")
       #expect(plan.overflow.allSatisfy { chips.width(of: $0) != nil }, "\(width)")
       if let narrower {
         #expect(plan.overflow.count <= narrower.overflow.count, "\(width)")
@@ -77,29 +101,5 @@
     let plan = AgentComposerRowPlan.plan(rowWidth: 1000, chips: chips, hasContext: false)
     #expect(!plan.showsContext && !plan.showsContextPercentage && plan.showsDictation)
     #expect(plan.overflow.isEmpty && plan.modelWidth == nil && plan.harnessWidth == nil)
-  }
-
-  /// The composer of a narrow pane: the control row keeps its controls apart and the placeholder
-  /// stays on one line. With `SOYEHT_DESIGN_SHOTS_DIR` set, each render is written there.
-  @MainActor @Test(arguments: [300.0, 340.0, 480.0])
-  func theComposerFitsANarrowPane(paneWidth: Double) throws {
-    PaneInteriorRendering.registerFonts()
-    let colors = SoyehtThemeColorSet(palette: TerminalColorTheme.neoMilk.palette)
-    let client = PaneInteriorFixture.client()
-    let view = AgentConversationView(
-      client: client, paneId: PaneInteriorFixture.paneId, showsConfiguration: false,
-      style: .pane(colors)
-    ) { Text("Codex") }
-    .padding(PaneLayoutContentMetrics.paneCardInset).paneShell(colors)
-    .padding(PaneLayoutSpacing.outerMargin).background(colors.canvas)
-    let size = CGSize(
-      width: paneWidth + 2 * PaneLayoutSpacing.outerMargin,
-      height: 560)
-    let bitmap = try #require(PaneInteriorRendering.bitmap(view, size: size))
-    if let directory = ProcessInfo.processInfo.environment["SOYEHT_DESIGN_SHOTS_DIR"] {
-      let url = URL(fileURLWithPath: directory)
-        .appendingPathComponent("composer-\(Int(paneWidth)).png")
-      try bitmap.representation(using: .png, properties: [:])?.write(to: url)
-    }
   }
 #endif

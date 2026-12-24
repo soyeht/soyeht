@@ -12,16 +12,21 @@ public enum AgentComposerSelector: CaseIterable, Sendable {
   }
 }
 
-/// The natural widths of the control row's chips; nil for a selector the harness does not have.
+/// The natural widths of the control row's chips: 0 for the harness chip of a host that draws
+/// none, nil for a selector the harness does not have.
 public struct AgentComposerChipWidths: Equatable, Sendable {
   public var harness: Double
   public var model: Double?
   public var effort: Double?
   public var permission: Double?
+  /// The current mode approves everything, so "more" shows its shield when it holds the mode.
+  public var permissionWarns: Bool
 
   public init(
-    harness: Double = 0, model: Double? = nil, effort: Double? = nil, permission: Double? = nil
+    harness: Double = 0, model: Double? = nil, effort: Double? = nil, permission: Double? = nil,
+    permissionWarns: Bool = false
   ) {
+    self.permissionWarns = permissionWarns
     self.harness = harness
     self.model = model
     self.effort = effort
@@ -70,18 +75,23 @@ public struct AgentComposerRowPlan: Equatable, Sendable {
     step.showsContext = false
     if let fitted = step.fitted(chips, in: rowWidth) { return fitted }
     step.showsDictation = false
-    return step
+    return step.fitted(chips, in: rowWidth) ?? step
   }
 
   /// The width of the row drawn as this plan says.
   func width(_ chips: AgentComposerChipWidths) -> Double {
     let button = Double(AgentComposerMetrics.controlHeight)
-    var items = [button, harnessWidth ?? chips.harness]
+    var items = [button]
+    let harness = harnessWidth ?? chips.harness
+    if harness > 0 { items.append(harness) }
     for selector in AgentComposerSelector.allCases where !overflow.contains(selector) {
       guard let natural = chips.width(of: selector) else { continue }
       items.append(selector == .model ? modelWidth ?? natural : natural)
     }
-    if !overflow.isEmpty { items.append(button) }
+    if !overflow.isEmpty {
+      let warns = chips.permissionWarns && overflow.contains(.permission)
+      items.append(warns ? button + Double(AgentComposerMetrics.shieldSize) : button)
+    }
     if showsContext {
       var gauge = Double(
         AgentComposerMetrics.ringDiameter + 2 * AgentComposerMetrics.contextHorizontalPadding)

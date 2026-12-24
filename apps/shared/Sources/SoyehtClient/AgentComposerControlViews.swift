@@ -65,6 +65,7 @@ public struct AgentHarnessChipLabel: View {
   let harnessId: String
   let style: AgentConversationStyle
   @Environment(\.composerHarnessWidth) private var width
+  @Environment(\.composerHarnessNaturalWidth) private var naturalWidth
 
   public init(control: HarnessSwitchControl, harnessId: String, style: AgentConversationStyle) {
     self.control = control
@@ -73,6 +74,21 @@ public struct AgentHarnessChipLabel: View {
   }
 
   public var body: some View {
+    chip
+      .frame(width: width.map { CGFloat($0) })
+      .background(alignment: .leading) {
+        if let naturalWidth {
+          chip.fixedSize().hidden().accessibilityHidden(true)
+            .onGeometryChange(for: Double.self) {
+              Double($0.size.width)
+            } action: {
+              naturalWidth.wrappedValue = $0
+            }
+        }
+      }
+  }
+
+  private var chip: some View {
     AgentComposerChip(title: control.title, emphasized: true, style: style) {
       if control.busy {
         ProgressView().controlSize(.mini)
@@ -83,7 +99,6 @@ public struct AgentHarnessChipLabel: View {
             height: AgentComposerMetrics.harnessLogoSize)
       }
     }
-    .frame(width: width.map { CGFloat($0) })
   }
 }
 
@@ -91,6 +106,23 @@ extension EnvironmentValues {
   /// The width the control row cuts the harness chip to, which its host draws inside its own
   /// button or menu; nil draws it whole.
   @Entry var composerHarnessWidth: Double?
+  /// Where the harness chip the host draws writes its natural width, as the host builds it. A
+  /// host that draws none writes nothing.
+  @Entry var composerHarnessNaturalWidth: Binding<Double>?
+}
+
+/// The shield of the permission chip, and the mark of a mode that approves everything wherever its
+/// chip is not drawn.
+struct AgentComposerShield: View {
+  let fullAccess: Bool
+  let style: AgentConversationStyle
+
+  var body: some View {
+    Image(systemName: fullAccess ? "exclamationmark.shield" : "shield")
+      .font(.system(size: AgentComposerMetrics.shieldSize - 2, weight: .medium))
+      .foregroundStyle(fullAccess ? style.warning : style.secondary)
+      .frame(width: AgentComposerMetrics.shieldSize, height: AgentComposerMetrics.shieldSize)
+  }
 }
 
 /// A model or effort menu, listing the harness's own choices.
@@ -140,16 +172,16 @@ struct AgentConfigMenuChip: View {
       }
     }
 
-    /// The rows of the menu. `group` stands in for the description where "more" lists the rows
-    /// of several selectors.
+    /// The rows of the menu, headed by `heading` where "more" lists the rows of several
+    /// selectors.
     static func choices(
-      _ menu: AgentConfigMenu, under group: String? = nil, select: @escaping (String) -> Void,
+      _ menu: AgentConfigMenu, heading: String? = nil, select: @escaping (String) -> Void,
       dismiss: @escaping () -> Void
     ) -> [FloatingMenuChoice] {
-      menu.choices.map { choice in
+      menu.choices.enumerated().map { index, choice in
         FloatingMenuChoice(
-          choice.name, detail: group ?? choice.detail, selected: choice.id == menu.current,
-          enabled: menu.pending == nil
+          choice.name, detail: choice.detail, selected: choice.id == menu.current,
+          enabled: menu.pending == nil, heading: index == 0 ? heading : nil
         ) {
           if choice.id != menu.current { select(choice.id) }
           dismiss()

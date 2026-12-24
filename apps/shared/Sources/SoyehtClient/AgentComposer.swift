@@ -78,9 +78,7 @@ struct AgentComposer<HarnessControl: View>: View {
       }
       .frame(height: controlHeight)
       .background(alignment: .leading) {
-        AgentComposerChipRuler(
-          controls: controls, harness: harness, harnessId: pane?.agent?.harness ?? "",
-          style: style, widths: $chipWidths)
+        AgentComposerChipRuler(controls: controls, style: style, widths: $chipWidths)
       }
     }
     .padding(.horizontal, PaneInteriorMetrics.cardPadding)
@@ -129,7 +127,9 @@ struct AgentComposer<HarnessControl: View>: View {
     _ controls: AgentComposerControls, plan: AgentComposerRowPlan
   ) -> some View {
     HStack(spacing: AgentComposerMetrics.controlSpacing) {
-      harnessControl.environment(\.composerHarnessWidth, plan.harnessWidth)
+      harnessControl
+        .environment(\.composerHarnessWidth, plan.harnessWidth)
+        .environment(\.composerHarnessNaturalWidth, $chipWidths.harness)
       if let model = controls.model, !plan.overflow.contains(.model) {
         AgentConfigMenuChip(
           menu: model, enabled: controls.configurable, style: style,
