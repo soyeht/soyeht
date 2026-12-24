@@ -5,6 +5,7 @@ use super::{
     service::{FileSystemPort, read_disk_from, resolve_in},
 };
 use crate::{
+    agents::filesystem,
     core::Core,
     errors::{self, Result},
     model,
@@ -13,8 +14,8 @@ use crate::{
 use serde_json::{Value, json};
 use soyeht_protocol::{
     Actor, DiffHunk, EditorReviewCommentParams, EditorReviewCommentResult, EditorReviewParams,
-    EditorReviewResult, FileAuthor, PaneState, Role, TextPosition, TextRange, event, method,
-    shared_text::SharedText,
+    EditorReviewResult, ErrorKind, FileAuthor, PaneState, Role, TextPosition, TextRange, event,
+    method, shared_text::SharedText,
 };
 use soyeht_store::{
     database::Change,
@@ -53,8 +54,6 @@ pub(crate) struct AgentWrite {
     workspace_root: PathBuf,
     file_id: String,
     relative_path: String,
-    /// The revisions of the file and of its disk text when the write was decided.
-    revisions: (u64, u64),
     /// The text the editor knows the disk to hold.
     known: SharedText,
     content: SharedText,
@@ -111,6 +110,10 @@ impl Core {
         let Some(resolved) = self.editor.resolve_absolute_if_contained(root, path)? else {
             return Ok(None);
         };
+        // Where the path really leads: a link of the project may name the folder without its name.
+        if filesystem::is_repository_control(Path::new(""), Path::new(&resolved.relative)) {
+            return Err(filesystem::control_refusal());
+        }
         let Some(file) = self
             .store
             .editor_file_for_path(&workspace.workspace_id, &resolved.relative)
@@ -130,7 +133,6 @@ impl Core {
         Ok(Some(AgentWrite {
             files: Arc::clone(&self.editor.files),
             workspace_root: root.to_owned(),
-            revisions: (file.revision, file.disk_revision),
             file_id: file.file_id,
             relative_path: file.relative_path,
             known: file.disk_text,
@@ -165,13 +167,14 @@ impl Core {
         let Some(mut file) = current.filter(|file| file.disk_text != write.content) else {
             return Ok(None);
         };
-        if (file.revision, file.disk_revision) != write.revisions {
+        let Some(baseline) = self.baseline_after_write(&file, write)? else {
             // Somebody typed in it meanwhile. That text does not have the agent's, so it is judged
             // as a draft whose file changed on the disk: both are kept, and the person chooses.
             self.apply_disk_change(file, write.content.clone(), self.now_ms())?;
             return Ok(None);
-        }
-        let baseline = self.review_baseline(&file, &write.pane_id)?;
+        };
+        file.draft_text = None;
+        file.draft_author = None;
         file.revision = next_revision(file.revision)?;
         file.disk_revision = next_revision(file.disk_revision)?;
         file.disk_text = write.content.clone();
@@ -197,6 +200,26 @@ impl Core {
             },
             events,
         }))
+    }
+
+    /// The text the review of `write` starts from, or `None` when the editor's file is no longer
+    /// the one the write replaced. What was typed and undone meanwhile left it as it was.
+    fn baseline_after_write(
+        &self,
+        file: &EditorFile,
+        write: &AgentWrite,
+    ) -> Result<Option<String>> {
+        let undone = |draft: &SharedText| *draft == write.known;
+        if file.conflict_text.is_some()
+            || file.disk_text != write.known
+            || !file.draft_text.as_ref().is_none_or(undone)
+        {
+            return Ok(None);
+        }
+        match self.review_baseline(file, &write.pane_id) {
+            Err(error) if errors::kind(&error) == ErrorKind::StaleVersion => Ok(None),
+            baseline => baseline.map(Some),
+        }
     }
 
     pub(crate) fn install_agent_write(&mut self, write: AgentWriteChange) {

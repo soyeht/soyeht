@@ -20,6 +20,18 @@ type Decided = std::result::Result<Work, RpcError>;
 
 /// The key of the work on the files of one agent that no editor has open.
 const FILES_PREFIX: &str = "agent.files:";
+/// How long the disk may take for one piece of work before the agent is told that it does not
+/// answer. The work cannot be stopped, and nothing else is written for the agent until it ends.
+pub(super) const FILE_WAIT_MS: i64 = 60_000;
+
+/// The disk work of an agent's file requests.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FileWork {
+    Idle,
+    Running,
+    /// It runs for longer than [`FILE_WAIT_MS`].
+    Stuck,
+}
 
 pub fn finish(
     request: &NativeRequest,
@@ -93,7 +105,7 @@ impl Core {
     /// time, so its requests take effect in the order it made them: reads that follow each other go
     /// together, a write goes alone.
     pub fn run_native_files(&mut self, pane: &str) -> Result<()> {
-        if self.agents.require(pane)?.files_under_way {
+        if self.file_work_of(pane)? != FileWork::Idle {
             return Ok(());
         }
         let requests = self
@@ -169,7 +181,7 @@ impl Core {
         }
         let edit = self
             .prepare_agent_write(pane, path, content)
-            .map_err(|error| failure(error.to_string()))?;
+            .map_err(|error| write_failure(&error))?;
         Ok(edit.map_or_else(
             || Work::Write {
                 root: root.to_owned(),
@@ -190,20 +202,23 @@ impl Core {
         if !self.background.accepts(&key) {
             return Ok(());
         }
-        if !file_work::write_began(&effect.request)
-            && let Err(error) = self.start_native_file_effect(&effect.request)
-        {
-            let refused = Err(failure(error.to_string()));
-            return self.answer_file_request(&effect.request, refused, None);
+        if file_work::write_began(&effect.request) {
+            return self.start_file_work(pane, key, vec![effect]);
         }
-        self.start_file_work(pane, key, vec![effect])
+        let request = effect.request.clone();
+        let started = self
+            .start_native_file_effect(&request)
+            .and_then(|()| self.start_file_work(pane, key, vec![effect]));
+        // Nothing was written: the next look must not search the disk for a write that never ran.
+        let Err(error) = started else { return Ok(()) };
+        self.answer_file_request(&request, Err(failure(error.to_string())), None)
     }
 
     fn start_file_work(&mut self, pane: &str, key: String, effects: Vec<FileEffect>) -> Result<()> {
         if !self.background.accepts(&key) {
             return Ok(());
         }
-        self.mark_files_under_way(pane, true);
+        self.mark_files_under_way(pane, Some(self.now_ms()));
         self.background.run_alone(&key);
         let (hooks, owner) = (Arc::clone(&self.hooks), pane.to_owned());
         let started = self.spawn_prompt_background(
@@ -217,7 +232,7 @@ impl Core {
                 Ok(effects.into_iter().map(run).collect::<Vec<_>>())
             },
             move |core, done| {
-                core.mark_files_under_way(&owner, false);
+                core.mark_files_under_way(&owner, None);
                 for (effect, result) in done? {
                     core.finish_file_effect(&effect, result)?;
                 }
@@ -226,15 +241,35 @@ impl Core {
             |_| true,
         );
         if started.is_err() {
-            self.mark_files_under_way(pane, false);
+            self.mark_files_under_way(pane, None);
         }
         started
     }
 
-    fn mark_files_under_way(&mut self, pane: &str, under_way: bool) {
+    fn mark_files_under_way(&mut self, pane: &str, since_ms: Option<i64>) {
         if let Some(agent) = self.agents.get_mut(pane) {
-            agent.files_under_way = under_way;
+            agent.files_under_way = since_ms;
         }
+    }
+
+    pub(super) fn file_work_of(&self, pane: &str) -> Result<FileWork> {
+        let since = self.agents.require(pane)?.files_under_way;
+        Ok(match since {
+            None => FileWork::Idle,
+            Some(since) if self.now_ms() - since < FILE_WAIT_MS => FileWork::Running,
+            Some(_) => FileWork::Stuck,
+        })
+    }
+
+    /// Answers a file request that the disk keeps waiting. A write that is out can still end: the
+    /// editor records it then, as that of an agent that no longer waits.
+    pub(super) fn answer_stuck_file_request(&mut self, request: &NativeRequest) -> Result<()> {
+        let message = if file_work::write_began(request) {
+            "The disk does not answer. The file may still be written: read it before you write it again"
+        } else {
+            "The disk does not answer. Nothing was read or written"
+        };
+        self.answer_file_request(request, Err(failure(message)), None)
     }
 
     /// Records what a write left on the disk and answers the request. The agent may be gone by now,
@@ -242,7 +277,7 @@ impl Core {
     fn finish_file_effect(
         &mut self,
         effect: &FileEffect,
-        mut result: std::result::Result<Value, RpcError>,
+        result: std::result::Result<Value, RpcError>,
     ) -> Result<()> {
         let mut written = None;
         if result.is_ok()
@@ -250,7 +285,11 @@ impl Core {
         {
             match self.agent_write_change(write) {
                 Ok(change) => written = change,
-                Err(error) => result = Err(failure(error.to_string())),
+                // The text is on the disk, and the agent is told so. The editor finds it there at
+                // its next look at the file.
+                Err(error) => {
+                    soyeht_platform::log::failure("engine.agent_write_unrecorded", &error)
+                }
             }
         }
         if self.awaits_file_answer(&effect.request)? {

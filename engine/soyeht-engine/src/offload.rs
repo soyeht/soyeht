@@ -200,6 +200,8 @@ pub struct Background {
     /// Unit tests run work and apply in the caller, for determinism.
     #[cfg(test)]
     inline: bool,
+    #[cfg(test)]
+    unstartable: bool,
     pool: Option<mpsc::Sender<Task>>,
     active: BTreeSet<String>,
     finished: Arc<Mutex<Vec<(String, ApplyJob)>>>,
@@ -294,13 +296,11 @@ impl Background {
         }
     }
 
-    /// Background work that cannot start: its workers are gone, so every job fails to submit.
+    /// Background work that cannot start: there are no threads, so every job fails to submit.
     #[cfg(test)]
     pub(crate) fn unstartable() -> Self {
-        let (sender, receiver) = mpsc::channel::<Task>();
-        drop(receiver);
         Self {
-            pool: Some(sender),
+            unstartable: true,
             ..Self::default()
         }
     }
@@ -404,6 +404,10 @@ impl Background {
     }
 
     fn submit(&mut self, task: Task, own_thread: bool) -> Result<()> {
+        #[cfg(test)]
+        if self.unstartable {
+            return Err(errors::internal("Background workers stopped"));
+        }
         if own_thread {
             // A job that may block for as long as a disk does must not take one of the shared
             // workers, which the terminal path also needs.

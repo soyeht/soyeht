@@ -101,8 +101,12 @@ is done, and a read is up to 1 MiB.
   the write is judged as any change of the file on the disk: a conflict that keeps both.
 - *A write that began cannot be taken back.* The file holds the old text or the new one, never a part.
   If the pane closes or its agent stops first, the change is still recorded as that agent's and only
-  the answer is dropped. An interruption does not answer it as cancelled, and its time does not run
-  out: the agent is told what became of it.
+  the answer is dropped. An interruption does not answer it as cancelled: the agent is told what
+  became of it.
+- *A disk that does not answer* cannot be interrupted either. After 60 s the agent is told so, for the
+  request that is out and for those behind it, and may read the file before it writes it again.
+  Nothing else is read or written for it until the work ends, and a write that ends then is still
+  recorded as its own.
 
 **One writer per file between comparison and rename.** The same folder can be open in two
 workspaces, which gives two editor files, two keys and two concurrent jobs on one file. The
