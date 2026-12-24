@@ -11,9 +11,12 @@ use soyeht_store::{database::Event, editor::EditorAgentReview};
 
 const SCRIPT: &str = "Writing/Screenplays/night-train.fountain";
 
+/// Makes one producer queue a prompt in the pane.
+type Produce = fn(&mut EditorFixture);
+
 #[tokio::test]
 async fn each_producer_says_the_draft_holds_the_queue_and_names_all_of_it() {
-    let producers: [(&str, fn(&mut EditorFixture)); 4] = [
+    let producers: [(&str, Produce); 4] = [
         ("a task retried", retries_a_blocked_task),
         ("a variant asked for", asks_for_a_variant),
         ("a review comment", comments_on_a_review),
