@@ -37,14 +37,6 @@ struct EditorPaneView: View {
 
   private var currentDiff: FileDiffResult? { view?.readyDiff }
 
-  private func saveAgain(_ fileId: String) {
-    Task { @MainActor in
-      do {
-        try await client.saveEditorFile(fileId)
-      } catch { client.problem = error.localizedDescription }
-    }
-  }
-
   var body: some View {
     VStack(spacing: PaneLayoutContentMetrics.paneStackSpacing) {
       EditorPaneHeader(
@@ -52,17 +44,13 @@ struct EditorPaneView: View {
         toggleProjectPanel: toggleProjectPanel, showHistory: { showHistory = true },
         showConflict: { showConflict = true }, showDiff: { showDiff = true },
         diffReady: currentDiff != nil, diffProblem: view?.diffProblem,
-        saveFailed: view?.saveStatus.failure != nil, headerDrag: headerDrag)
+        state: FileState(view), headerDrag: headerDrag)
       if let view {
-        if view.file.conflicted {
-          EditorBanner(
-            text: "The file changed on disk while this draft was open.",
-            actionTitle: "Compare versions", action: { showConflict = true })
-        }
-        if let text = view.saveStatus.text {
-          EditorBanner(
-            text: text, actionTitle: ClientPolicy.editorSaveAgain,
-            action: { saveAgain(view.file.fileId) })
+        FileNoticeBanners(view.notices(canCompare: true), paneId: pane.paneId, style: .mac) {
+          switch $0 {
+          case .compareVersions: showConflict = true
+          case .saveAgain: client.saveEditorFileAgain(view.file.fileId)
+          }
         }
         EditorPaneBody(
           client: client, view: view, showsProjectPanel: showsProjectPanel,
@@ -186,7 +174,7 @@ private struct EditorPaneHeader: View {
   let showDiff: () -> Void
   let diffReady: Bool
   let diffProblem: String?
-  let saveFailed: Bool
+  let state: FileState
   let headerDrag: PaneHeaderDragConfiguration?
 
   var body: some View {
@@ -226,14 +214,14 @@ private struct EditorPaneHeader: View {
       .foregroundStyle(diffProblem == nil ? MacTheme.secondary : MacTheme.danger)
       .disabled(!diffReady)
       .help(diffProblem ?? "Compare the current buffer with HEAD")
-      if file?.conflicted == true {
+      if state == .conflict {
         Button(action: showConflict) {
-          Text(statusLabel).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
+          Text(state.word).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
         }
-        .buttonStyle(.plain).foregroundStyle(statusColor).help("Compare conflicting versions")
+        .buttonStyle(.plain).foregroundStyle(state.tone.color).help("Compare conflicting versions")
       } else {
-        Text(statusLabel).font(MacTheme.ui(MacTheme.TypeScale.small))
-          .foregroundStyle(statusColor)
+        Text(state.word).font(MacTheme.ui(MacTheme.TypeScale.small))
+          .foregroundStyle(state.tone.color)
       }
     }
     .padding(.horizontal, MacTheme.Space.x12)
@@ -246,44 +234,6 @@ private struct EditorPaneHeader: View {
   private var pathLabel: String {
     guard let file else { return "Editor" }
     return file.path.split(separator: "/").joined(separator: " › ")
-  }
-
-  private var statusLabel: String {
-    guard let file else { return "· loading" }
-    if file.conflicted { return "· conflict" }
-    if saveFailed { return "· not saved" }
-    return file.dirty ? "· unsaved" : "· saved"
-  }
-
-  private var statusColor: Color {
-    if file?.conflicted == true || saveFailed { return MacTheme.danger }
-    if file?.dirty == true { return MacTheme.warning }
-    return MacTheme.muted
-  }
-}
-
-/// A line under the header with a reason and a button: a conflict to compare, or a save that
-/// failed and can be tried again. Closing the tab is the tab bar's.
-private struct EditorBanner: View {
-  let text: String
-  let actionTitle: String
-  let action: () -> Void
-
-  var body: some View {
-    HStack(spacing: MacTheme.Space.x8) {
-      Image(systemName: "exclamationmark.triangle.fill")
-        .font(.system(size: MacTheme.TypeScale.control, weight: .semibold)).foregroundStyle(
-          MacTheme.danger)
-      Text(text)
-        .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
-        .foregroundStyle(MacTheme.ink).lineLimit(2)
-      Spacer(minLength: 0)
-      Button(actionTitle, action: action)
-        .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
-        .buttonStyle(.paneSecondary)
-    }
-    .padding(.horizontal, MacTheme.Space.x10).frame(minHeight: 34)
-    .paneWell(radius: MacTheme.Radius.compact)
   }
 }
 

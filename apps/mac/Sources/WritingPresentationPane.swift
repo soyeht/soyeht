@@ -28,7 +28,7 @@ struct WritingPresentationPane: View {
 
   var body: some View {
     WritingPaneChrome(
-      chrome: chrome, clipsPage: true,
+      chrome: chrome, context: context, clipsPage: true,
       resolve: { size -> WritingResolvedPane<PresentationReady>? in
         guard let document = context.writing?.document, let file = context.file,
           file.viewport != nil,
@@ -75,7 +75,7 @@ struct WritingPresentationPane: View {
 
   private var presentationHeader: some View {
     WritingChromeHeader(
-      paneId: pane.paneId, title: context.documentFileName,
+      context: context,
       metadata: context.writing?.structure.map {
         WritingDisplayText.count($0.slides.count, kind: .slide)
       },

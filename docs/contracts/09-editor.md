@@ -78,7 +78,10 @@ watches the disk, keeps history); the app renders and edits.
     clients with its reason (`file.save_failed`, `saveFailure` of the file: the file is
     gone, permission denied, the disk is full, or another cause); the pane shows it with a
     button that saves again (`file.save`, which also creates a file that is gone). The engine
-    keeps the draft and retries with a growing wait (ADR 0107).
+    keeps the draft and retries with a growing wait (ADR 0107). A writing pane is backed by the
+    same file and says the same, with the same button, and its header stops looking saved. A
+    watched file that is removed or becomes unreadable while nothing is unsaved is not announced:
+    the pane says so only after a save fails.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently. Whatever ends the conflict
@@ -95,6 +98,7 @@ watches the disk, keeps history); the app renders and edits.
     engine that takes `keep` lists `conflict-choice` in its `capabilities`. For
     one that does not, by its latest greeting, a client sends no `keep` and
     shows `editorConflictNotTaken` in place of the choices (ADR 0047).
+    A writing pane says that the file changed; comparing the two versions is the editor's.
 16. Local history for every file, even without git: every write becomes a
     version in the engine, with who wrote it (you or which agent); "restore
     this version".

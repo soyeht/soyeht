@@ -30,6 +30,7 @@ INTERIOR_FILES = (
     "apps/shared/Sources/SoyehtClient/AgentSignInCard.swift",
     "apps/shared/Sources/SoyehtClient/AgentPaneTickerView.swift",
     "apps/shared/Sources/SoyehtClient/AgentSubagents.swift",
+    "apps/shared/Sources/SoyehtClient/FileNoticeBanners.swift",
     "apps/shared/Sources/SoyehtClient/PermissionPresentationView.swift",
     "apps/shared/Sources/SoyehtClient/PaneInteriorControls.swift",
     "apps/shared/Sources/SoyehtClient/SlashCompletionList.swift",

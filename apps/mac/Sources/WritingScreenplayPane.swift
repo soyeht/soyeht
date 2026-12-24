@@ -51,7 +51,7 @@ struct WritingScreenplayPane: View {
         .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.card))
       } else {
         WritingPaneChrome(
-          chrome: chrome, clipsPage: true,
+          chrome: chrome, context: context, clipsPage: true,
           resolve: { size -> WritingResolvedPane<ScreenplayReady>? in
             guard let writing = context.writing, let file = context.file, file.viewport != nil,
               let structure = writing.structure, let plan = layoutPlan(size: size),
@@ -112,7 +112,7 @@ struct WritingScreenplayPane: View {
     document: WritingDocument?, structure: WritingStructureResult?
   ) -> some View {
     WritingChromeHeader(
-      paneId: pane.paneId, title: context.documentFileName,
+      context: context,
       metadata: structure.map { WritingDisplayText.count($0.scenes.count, kind: .scene) },
       companionLinked: companionLinked, opacity: chrome.opacity,
       headerDrag: headerDrag,
