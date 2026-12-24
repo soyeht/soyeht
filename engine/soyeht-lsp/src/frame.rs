@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use soyeht_protocol::limits;
 
+/// The longest text of a document a server is told.
+pub const DOCUMENT_BYTES: usize = limits::JSON_BYTES;
+/// The longest message to a server: a text in which every byte is escaped as `\u00XX`, and the rest.
+const OUTGOING_BYTES: usize = DOCUMENT_BYTES * 6 + HEADER_BYTES;
 const HEADER_BYTES: usize = 8192;
 const SEPARATOR: &[u8] = b"\r\n\r\n";
 
@@ -70,7 +74,7 @@ impl Decoder {
 
 pub fn encode(value: &Value) -> Result<Vec<u8>> {
     let body = serde_json::to_vec(value)?;
-    if body.len() > limits::JSON_BYTES {
+    if body.len() > OUTGOING_BYTES {
         return Err(Error::MessageTooLarge);
     }
     let mut message = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
