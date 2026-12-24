@@ -331,9 +331,10 @@ impl Engine {
         let reads_harnesses = matches!(command, Command::LoadHarnesses { .. });
         let sent = self.send(command);
         if reads_harnesses {
-            match &sent {
-                Ok(()) => state.harness_read_started(),
-                Err(_) => state.harness_read_refused(),
+            if sent.is_ok() {
+                state.harness_read_started();
+            } else {
+                state.harness_read_refused();
             }
         }
         sent

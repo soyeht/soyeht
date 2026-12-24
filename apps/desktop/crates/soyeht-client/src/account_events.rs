@@ -45,11 +45,6 @@ pub enum HarnessList {
 }
 
 impl State {
-    /// Whether the list of harnesses has arrived, so that an empty one means there are none.
-    pub fn harnesses_loaded(&self) -> bool {
-        self.harnesses_loaded
-    }
-
     /// The harnesses that can start a pane now.
     pub fn available_harnesses(&self) -> impl Iterator<Item = &HarnessInfo> {
         self.harnesses.iter().filter(|harness| harness.available)
@@ -312,10 +307,6 @@ mod tests {
             Some("codex")
         );
 
-        assert!(!state.harnesses_loaded());
-        state.apply(Event::Harnesses(Vec::new(), None));
-        assert!(state.harnesses_loaded());
-
         assert!(state.catalogue("codex").is_none());
         state.apply(Event::CatalogueFailed {
             harness: "codex".into(),
@@ -389,6 +380,22 @@ mod tests {
         assert_eq!(state.harness_environment_issue(), None);
         state.apply(Event::HarnessesFailed);
         assert_eq!(state.harness_list(None), HarnessList::Failed);
+    }
+
+    #[test]
+    fn a_connection_that_drops_in_the_middle_of_a_read_leaves_nothing_behind() {
+        let mut state = crate::testing::connected(&[]);
+        state.harness_read_started();
+        state.apply(Event::Disconnected("gone".into()));
+        // The read fails with the connection: there is nothing to read over, and nothing to blame.
+        state.apply(Event::HarnessesFailed);
+        assert_eq!(state.harness_list(None), HarnessList::Loading);
+        // The read of the new connection is the only one waited for.
+        state.apply(Event::Connected(Default::default()));
+        state.harness_read_started();
+        assert_eq!(state.harness_list(None), HarnessList::Loading);
+        state.apply(Event::Harnesses(Vec::new(), None));
+        assert_eq!(state.harness_list(None), HarnessList::Arrived);
     }
 
     #[test]

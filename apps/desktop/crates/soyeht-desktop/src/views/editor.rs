@@ -19,7 +19,10 @@ use crate::{
 };
 use gpui::{Entity, MouseButton};
 use soyeht_client::editor::{EditorFile, PaneLoad, page::CRLF, refusal::Refusal};
-use soyeht_protocol::{EditorLanguage, Pane, client_policy::EDITOR_SAVE_AGAIN};
+use soyeht_protocol::{
+    EditorLanguage, Pane,
+    client_policy::{EDITOR_SAVE_AGAIN, RETRY},
+};
 
 /// The language as the status bar names it.
 fn language_name(file: &EditorFile) -> &'static str {
@@ -236,14 +239,9 @@ impl Workbench {
             Some(SharedString::from(reason)),
         )
         .child(
-            button(
-                id("editor-retry", pane_id),
-                Role::Secondary,
-                "Retry",
-                palette,
-            )
-            .own_press()
-            .on_click(acting(cx, pane_id, Workbench::retry_editor_load)),
+            button(id("editor-retry", pane_id), Role::Secondary, RETRY, palette)
+                .own_press()
+                .on_click(acting(cx, pane_id, Workbench::retry_editor_load)),
         )
         .into_any_element()
     }

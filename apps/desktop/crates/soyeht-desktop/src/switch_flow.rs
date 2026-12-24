@@ -398,7 +398,12 @@ mod tests {
         let (engine, inbox) = Engine::start("no-engine.sock".into());
         // With nobody to tell, the worker ends at its first failure and its queue refuses.
         drop(inbox);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !matches!(engine.send(Command::LoadUsage), Err(Error::Disconnected)) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the queue never refused"
+            );
             std::thread::yield_now();
         }
         let (_, events) = async_channel::unbounded();

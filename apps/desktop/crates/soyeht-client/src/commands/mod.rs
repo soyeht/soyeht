@@ -400,6 +400,8 @@ impl Command {
             Self::Writing(writing) => writing.failure(),
             // The lists say so and offer to read again; the failure is reported too. A read the
             // queue refused is no answer: `Engine::send_for` has said it.
+            // Every read counted must be answered, here or by the worker: one lost answer would
+            // drop every later list of that machine.
             Self::LoadHarnesses { .. } => {
                 (!matches!(error, crate::Error::Busy)).then_some(Event::HarnessesFailed)
             }
