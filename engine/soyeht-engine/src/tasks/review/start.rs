@@ -1,7 +1,7 @@
 //! The start of a contract-drift review: the reviewer's pane and agent, and what is stored and
 //! published when it begins.
 
-use super::{ReviewCheckpoint, drift::reviewer_prompt, events, revision::RevisionSnapshot};
+use super::ReviewCheckpoint;
 use crate::{
     agents::{mode_ceiling::ModeCeiling, state::State},
     core::Core,
@@ -9,6 +9,7 @@ use crate::{
     model::{self, PaneSetup as _, StoredPane},
     panes::persist_new_pane,
     screen::Screen,
+    tasks::{drift::reviewer_prompt, events, revision::RevisionSnapshot},
 };
 use serde_json::Value;
 use soyeht_protocol::{PaneMode, PromptOrigin, Task, TaskMove};
