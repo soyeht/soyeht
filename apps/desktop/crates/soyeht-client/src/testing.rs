@@ -74,6 +74,14 @@ pub fn vector(name: &str) -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
+/// The harnesses a new-pane case lists, by name from its vector's catalogue.
+pub fn case_harnesses(vector: &Value, case: &Value) -> Vec<soyeht_protocol::HarnessInfo> {
+    strings(&case["harnesses"])
+        .iter()
+        .map(|name| serde_json::from_value(vector["catalogue"][name].clone()).unwrap())
+        .collect()
+}
+
 /// The numbers of a vector's array of milliseconds.
 pub fn millis(value: &Value) -> Vec<u128> {
     value
