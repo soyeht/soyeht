@@ -110,6 +110,9 @@ watches the disk, keeps history); the app renders and edits.
     `limits.diagnosticMessageChars` characters is cut to that many, the last one a `…`, and a
     list too long to send loses items from its end, with the number lost in the engine's log.
 13. The same LSP provides go to definition, references and the symbol list.
+    The symbol list has the symbols inside others too, each after the one that holds it, whichever
+    form the server answers in. A kind the clients have no name for is given as the nearest one, or
+    as `variable`: it never costs the file its list. A list too long to send keeps its start.
 
 **File and disk**
 14. Autosave (500 ms debounce); unsaved text survives engine and app restarts
