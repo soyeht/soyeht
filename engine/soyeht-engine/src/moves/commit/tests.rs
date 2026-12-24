@@ -120,6 +120,10 @@ fn the_tick_gives_a_row_with_no_read_back_and_it_can_be_cancelled() {
     let (connection, _receiver) = handshaken_connection(&mut core);
     crate::moves::advance(&mut core).unwrap();
     assert_eq!(said(&core), prepared_again());
+    assert_eq!(
+        snapshot_of(&mut core, &connection),
+        [json!("prepared"), json!("prepared")]
+    );
     let listed = status_of(&mut core, &connection);
     assert_eq!(listed["state"], "prepared", "{listed}");
     assert_eq!(listed["reason"], "commit_failed", "{listed}");
@@ -195,10 +199,10 @@ fn a_row_whose_read_runs_is_left_as_it_is() {
     let (mut core, directory, _) = moving(MoveState::Committing);
     core.background.busy(&commit_key(MOVE));
     let (connection, _receiver) = handshaken_connection(&mut core);
-    crate::moves::advance(&mut core).unwrap();
-    assert_eq!(status_of(&mut core, &connection)["state"], "committing");
     let refused = cancel_of(&mut core, &connection).unwrap_err();
     assert!(matches!(refused, errors::Error::PaneBusy(_)), "{refused:?}");
+    crate::moves::advance(&mut core).unwrap();
+    assert_eq!(status_of(&mut core, &connection)["state"], "committing");
     assert_eq!(said(&core), (MoveState::Committing, None));
     crate::test_paths::remove_after(core, directory);
 }
