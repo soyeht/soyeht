@@ -450,6 +450,8 @@ pub mod layout {
     pub const WORKSPACE_TAB_HEIGHT: f32 = 36.0;
     pub const WORKSPACE_TAB_FACE: f32 = 28.0;
     pub const WORKSPACE_TAB_MAXIMUM_WIDTH: f32 = 216.0;
+    pub const WORKSPACE_TAB_TITLE_MINIMUM_CHARACTERS: f32 = 6.0;
+    pub const TOP_BAR_MACHINE_NAME_MINIMUM_WIDTH: f32 = 40.0;
     pub const WORKSPACE_OVERFLOW_BUTTON_WIDTH: f32 = 44.0;
     pub const WORKSPACE_OVERFLOW_POPOVER_WIDTH: f32 = 340.0;
     pub const MACHINE_LIST_MIN_WIDTH: f32 = 280.0;
@@ -463,6 +465,10 @@ pub mod layout {
     pub const TASK_SHEET_WIDTH: f32 = 460.0;
     pub const TASK_SHEET_HEIGHT: f32 = 826.0;
     pub const ATTENTION_POPOVER_WIDTH: f32 = 340.0;
+    pub const COVER_WINDOW_INSET: f32 = 12.0;
+    pub const EDITOR_PALETTE_WIDTH: f32 = 620.0;
+    pub const PAIR_REQUEST_WIDTH: f32 = 420.0;
+    pub const CRASH_NOTICE_WIDTH: f32 = 380.0;
     pub const NEEDS_YOU_PICKER_WIDTH: f32 = 560.0;
     pub const NEEDS_YOU_ROW_HEIGHT: f32 = 48.0;
     pub const NEEDS_YOU_LIST_MAXIMUM_HEIGHT: f32 = 336.0;
