@@ -174,9 +174,9 @@ import SoyehtClient
     #endif
     if event.keyCode == 53, inputDelegate?.closeFind() == true { return }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-    guard vimEnabled, !flags.contains(.command), !flags.contains(.control),
+    guard vimEnabled, isEditable, !flags.contains(.command), !flags.contains(.control),
       !flags.contains(.option), let key = vimKey(event),
-      inputDelegate?.handleVim(key, ranges: selectedRanges.map(\.rangeValue)) == true
+      inputDelegate?.handleVim(key, ranges: selectedRanges.map(\.rangeValue), event: event) == true
     else {
       super.keyDown(with: event)
       return

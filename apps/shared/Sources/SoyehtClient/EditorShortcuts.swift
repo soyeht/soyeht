@@ -25,6 +25,10 @@ public struct EditorShortcut: Equatable, Sendable {
 
   /// Toggle Project Panel: Cmd+Shift+E, Zed's project panel key.
   public static let projectPanel = EditorShortcut(key: "e", shift: true)
+
+  /// Discards the edits the engine refused and loads the current text: Cmd+Shift+Delete, in the
+  /// focused text and only while its typing is paused.
+  public static let discardRefusedEdits = EditorShortcut(key: "\u{7F}", shift: true)
 }
 
 #if os(macOS)
@@ -52,6 +56,8 @@ public struct EditorShortcut: Equatable, Sendable {
   /// the text. Subclasses override `editorKeyEquivalent(with:)`, not `performKeyEquivalent`.
   @MainActor open class EditorKeyCommandTextView: HostFileTextView {
     public var onToggleSoftWrap: (() -> Void)?
+    /// Runs for `EditorShortcut.discardRefusedEdits`, only while the text cannot be edited.
+    public var onDiscardRefusedEdits: (() -> Void)?
 
     public final override func performKeyEquivalent(with event: NSEvent) -> Bool {
       if window?.firstResponder === self, EditorShortcut.softWrap.matches(event),
@@ -60,8 +66,28 @@ public struct EditorShortcut: Equatable, Sendable {
         onToggleSoftWrap()
         return true
       }
+      if window?.firstResponder === self, !isEditable,
+        EditorShortcut.discardRefusedEdits.matches(event), let onDiscardRefusedEdits
+      {
+        onDiscardRefusedEdits()
+        return true
+      }
       return editorKeyEquivalent(with: event)
     }
+
+    /// AppKit's text view gives the keyboard away at Return and Tab while it is read-only: copying
+    /// and the discard key would then reach nothing. Here they do nothing.
+    open override func keyDown(with event: NSEvent) {
+      if !isEditable, !event.modifierFlags.contains(.control),
+        let key = event.charactersIgnoringModifiers, Self.keysThatLeave.contains(key)
+      {
+        return
+      }
+      super.keyDown(with: event)
+    }
+
+    /// Return, Enter, Tab and Shift+Tab.
+    private static let keysThatLeave: Set<String> = ["\r", "\u{3}", "\t", "\u{19}"]
 
     open func editorKeyEquivalent(with event: NSEvent) -> Bool {
       super.performKeyEquivalent(with: event)

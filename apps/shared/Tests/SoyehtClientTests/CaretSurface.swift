@@ -14,7 +14,11 @@
     let client = EngineClient(socket: "/tmp/sn-editor-caret/engine.sock")
     private(set) var lines: [String]
     private(set) var revision = 1
-    var refusesWrites = false
+    /// What every write is answered with, when the engine does not take it.
+    var refusal: ClientFailure?
+    /// Runs before a read is answered, which waits for it and fails when it throws.
+    var beforeRead: ((FileReadParams) async throws -> Void)?
+    private(set) var reads = 0
 
     init(_ text: String, opened: UInt32 = 200) throws {
       lines = text.components(separatedBy: "\n")
@@ -22,6 +26,11 @@
       client.connectionActor = Actor(role: .human_local, client: "test")
       client.requestStub = { [weak self] method, params in
         guard let self else { throw ClientFailure.disconnected }
+        if method == .fileRead {
+          self.reads += 1
+          try await self.beforeRead?(try params.decoded(FileReadParams.self))
+        }
+        guard self.client.connected else { throw ClientFailure.disconnected }
         return try self.answer(method, params)
       }
       client.acceptEditorRead(try page(from: 0, count: opened))
@@ -34,6 +43,19 @@
     var isSettled: Bool {
       client.editorWriteTasks["file-1"] == nil && client.editorRefreshTasks["file-1"] == nil
         && view?.viewport?.file.revision == "\(revision)"
+    }
+
+    /// The next connection after `client.disconnect()`: its snapshot, then what waited is sent.
+    func connect() async throws {
+      client.panes = [
+        Pane(
+          paneId: "pane-1", workspaceId: "workspace-1", name: "wide.md", cwd: "/repo",
+          mode: .editor, state: .idle, source: .protocol, confidence: 1, phrase: "", generation: 1,
+          cols: 80, rows: 24, record: false)
+      ]
+      client.connectionActor = Actor(role: .human_local, client: "test")
+      try client.applyEditorSnapshot(["files": [.encoded(file)]], panes: client.panes)
+      try await client.settleConnection(followsEveryTerminal: false)
     }
 
     /// Another program leaves only the first `count` lines, and the engine says the file changed.
@@ -55,7 +77,7 @@
         conflicted: false, watching: true)
     }
 
-    private func page(from: UInt32, count: UInt32) throws -> FileReadResult {
+    func page(from: UInt32, count: UInt32 = 2_000) throws -> FileReadResult {
       guard from < lines.count else {
         throw ClientFailure.remote(ErrorKind.invalid_params.rawValue, "outside the document")
       }
@@ -72,7 +94,7 @@
         return try .encoded(try page(from: asked.fromLine, count: asked.lineCount))
       case .fileWrite:
         let write = try params.decoded(FileWriteParams.self)
-        if refusesWrites { throw ClientFailure.disconnected }
+        if let refusal { throw refusal }
         #expect(write.baseRevision == "\(revision)")
         for edit in write.edits.reversed() { apply(edit) }
         revision += 1
@@ -103,6 +125,11 @@
     private var top: UInt32?
     private var visibleFrom: UInt32 = 0
     private var drawn = ""
+    private var drawnContent = ""
+    private var drawnTo: UInt32 = 0
+    /// Stands for the theme and the diagnostics: another one draws the same page again.
+    var look = 0
+    private(set) var drawnLook = 0
     private var landed: String?
     private var loading = false
 
@@ -125,9 +152,11 @@
 
     func draw() {
       guard let view = engine.view, let page = view.viewport else { return }
-      caret.follow("file-1")
-      if caret.isNewer(than: view.pageRead) { return }
-      if caret.tookPage() { drawn = "" }
+      caret.follow("file-1", in: client)
+      let content = "\(page.file.revision):\(view.textDiscards):\(look)"
+      let drawing = caret.drawing(
+        of: view.pageRead, isOnScreen: drawnContent == content && drawnTo == page.toLine)
+      if drawing == .keepsText { return }
       let target = client.editorNavigationTarget.flatMap { $0.id == landed ? nil : $0 }
       top =
         wraps
@@ -136,13 +165,15 @@
           pageFrom: page.fromLine, pageTo: page.toLine, current: top, visibleFrom: visibleFrom,
           required: [target?.position.line, currentPosition?.line].compactMap { $0 }.min())
       let shown = EditorDisplayWindow.viewport(page, top: top ?? 0)
-      let identity = "\(page.file.revision):\(shown.fromLine):\(shown.toLine)"
+      let identity = "\(content):\(shown.fromLine):\(shown.toLine)"
       if identity != drawn {
         ranges = caret.selections(
           in: shown, previous: ranges, text: text, from: start, published: nil)
         (text, start, drawn) = (EditorEditing.viewportText(shown.lines), shown.fromLine, identity)
+        (drawnContent, drawnTo, drawnLook) = (content, page.toLine, look)
       }
-      if let target, let range = EditorViewportPaging.landing(target, in: shown) {
+      if drawing == .draws, let target, let range = EditorViewportPaging.landing(target, in: shown)
+      {
         landed = target.id
         select(range)
         visibleFrom = target.position.line > 10 ? target.position.line - 10 : 0
@@ -152,7 +183,7 @@
 
     private func readAhead(_ view: EditorFileView, _ page: FileReadResult) {
       visibleFrom = min(visibleFrom, page.file.lineCount - 1)
-      guard !loading,
+      guard !loading, client.readsEditorPages("file-1"),
         let from = EditorViewportPaging.requestedStart(
           visibleFrom: visibleFrom, visibleLines: 20, loadedFrom: page.fromLine,
           loadedTo: page.toLine, totalLines: page.file.lineCount,
@@ -161,7 +192,8 @@
       loading = true
       Task {
         defer { loading = false }
-        try await client.loadEditorViewport(fileId: "file-1", fromLine: from)
+        try await client.loadEditorViewport(
+          fileId: "file-1", fromLine: from, scrolledOn: view.pageRead)
       }
     }
 
@@ -206,23 +238,29 @@
       }
     }
 
+    /// The Down arrow.
+    func moveDown() {
+      if !caret.movesOnPage("moveDown:"), caret.holds({ [weak self] in self?.moveDown() }) {
+        return
+      }
+      guard let place = position(ranges[0].location), let page = engine.view?.viewport,
+        let offset = EditorViewportPaging.localOffset(
+          TextPosition(line: place.line + 1, column: place.column),
+          in: EditorDisplayWindow.viewport(page, top: start))
+      else { return }
+      select(NSRange(location: offset, length: 0))
+    }
+
     private func insertion(_ key: String) -> EditorInputPlan? {
       EditorEditing.insertionPlan(
         text: text, viewportStartLine: start, ranges: ranges, inserted: key, language: .markdown)
     }
 
     private func press(_ key: @escaping @MainActor (CaretSurface) -> EditorInputPlan?) {
-      let waits = caret.holds {
-        [weak self] in
-        self?.press(key)
-      } bring: { [client] place in
-        do {
-          try await client.goToEditorLine("file-1", line: place.line, column: place.column)
-          return true
-        } catch { return false }
-      }
-      guard !waits, let plan = key(self) else { return }
-      caret.edited(over: engine.view?.pageRead ?? 0)
+      guard engine.view?.takesEdits == true, !caret.holds({ [weak self] in self?.press(key) }),
+        let plan = key(self)
+      else { return }
+      caret.edited()
       client.enqueueEditorEdits(fileId: "file-1", edits: plan.edits)
       text = EditorEditing.applying(plan.replacements, to: text)
       ranges = plan.selections

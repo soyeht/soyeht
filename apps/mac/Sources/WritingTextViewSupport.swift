@@ -58,6 +58,12 @@ extension NSTextView {
     selectedTextAttributes = [.backgroundColor: NSColor(MacTheme.selection)]
   }
 
+  /// What every update takes from the file: the palette, and whether a keystroke is taken.
+  @MainActor func follow(_ file: EditorFileView) {
+    applyWritingPalette()
+    if isEditable != file.takesEdits { isEditable = file.takesEdits }
+  }
+
   /// Moves the caret to a UTF-16 offset and scrolls it into view.
   @MainActor func placeCaret(at location: Int) {
     setSelectedRange(NSRange(location: location, length: 0))

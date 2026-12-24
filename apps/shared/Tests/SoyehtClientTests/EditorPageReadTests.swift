@@ -335,12 +335,16 @@
   /// A writer that stopped with edits still held must not leave a command waiting in silence.
   @MainActor @Test func goToLineSaysWhyWhenEditsAreHeldAndNothingSendsThem() async throws {
     let engine = HeldEngine()
-    engine.client.editorWriteQueues["file-1"] = [[engine.edit]]
-    await #expect(throws: ClientFailure.self) {
-      try await engine.client.goToEditorLine("file-1", line: 19_998)
-    }
+    var queue = EditorWriteQueue(base: "3", seenDiskRevision: "3")
+    queue.append([engine.edit], base: "3", seenDiskRevision: "3")
+    queue.halt = .conflict
+    engine.client.editorWriteQueues["file-1"] = queue
+    let goTo = engine.goTo(19_998)
+    try await engine.answerRead(from: 19_498)
+    await #expect(throws: ClientFailure.self) { try await goTo.value }
     #expect(engine.client.editorNavigationTarget == nil)
-    #expect(engine.reads == 0)
+    // The page on screen is the one that shows the edit.
+    #expect(engine.shownFrom == 0)
   }
 
   @MainActor @Test func aLineWhosePageCannotBeReadLeavesNoTargetBehind() async throws {

@@ -86,7 +86,10 @@ public final class EngineClient {
   /// `nil` while it is connected, connecting, or dialled again by a timer.
   public internal(set) var routeProblem: ClientFailure?
   public internal(set) var connectionText = ActiveProfile.values.connectingText
-  public var problem: String?
+  public var problem: String? { didSet { problemIsLostConnection = false } }
+  /// Whether `problem` says that the connection was lost (`tell`), which stops being true when it
+  /// returns. Any other problem waits for the person to dismiss it.
+  @ObservationIgnored private(set) var problemIsLostConnection = false
   /// How many failures of loads nobody asked for were only logged (`settleUnrequested`).
   @ObservationIgnored var quietFailures = 0
   /// The reads of a pane that wait for one another (`refresh(onPane:coalescing:)`).
@@ -161,7 +164,7 @@ public final class EngineClient {
   @ObservationIgnored var agentTranscriptLoadsInFlight: [String: UInt64] = [:]
   @ObservationIgnored var harnessRefreshGeneration: UInt64 = 0
   @ObservationIgnored var modelRefreshGenerations: [String: UInt64] = [:]
-  @ObservationIgnored var editorWriteQueues: [String: [[TextEdit]]] = [:]
+  @ObservationIgnored var editorWriteQueues: [String: EditorWriteQueue] = [:]
   @ObservationIgnored var editorWriteTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var editorRefreshTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var editorRefreshGeneration: [String: UInt64] = [:]
@@ -253,9 +256,7 @@ public final class EngineClient {
   func disconnect() {
     (connected, engineCapabilities, remote.hasEnded, remote.dialling) = (false, [], true, false)
     resetAgentSession()
-    for task in editorWriteTasks.values { task.cancel() }
-    editorWriteTasks.removeAll()
-    editorWriteQueues.removeAll()
+    holdEditorWrites()
     for task in editorRefreshTasks.values { task.cancel() }
     editorRefreshTasks.removeAll()
     editorRefreshGeneration.removeAll()
@@ -675,6 +676,12 @@ public final class EngineClient {
   }
   /// Runs `action` without waiting for it; a failure becomes the visible `problem`.
   public func perform(_ action: @escaping @MainActor () async throws -> Void) {
-    Task { do { try await action() } catch { self.problem = error.localizedDescription } }
+    Task { do { try await action() } catch { self.tell(error) } }
+  }
+
+  /// Shows the person a failure of something they asked for.
+  func tell(_ error: any Error) {
+    problem = error.localizedDescription
+    if case ClientFailure.disconnected = error { problemIsLostConnection = true }
   }
 }

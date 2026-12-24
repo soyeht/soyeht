@@ -180,7 +180,6 @@
           file: editorView.file, source: .buffer, fromLine: start, toLine: end,
           lines: lines)
         editorView = EditorFileView(file: editorView.file, viewport: viewport)
-        editorView.pageRead = EditorPageOrder.next()
         coordinator.parent.view = editorView
         coordinator.isPerformanceLoadingViewport = true
         coordinator.update(editorView)

@@ -62,13 +62,14 @@ watches the disk, keeps history); the app renders and edits.
     Replace All) is never overtaken by one that only follows the scroll position, which is
     dropped until the jump has landed; between two of a kind the later wins, and a key or a
     change that overtook one asks it again, as for the reload after a save, a change or a write.
-9d. The caret stays where the person's last edit, click or jump put it, as a line and column of
-    the file. A reload reads a full page, so it holds the lines an edit added; a page that starts
-    past the end of a file that got shorter is replaced by the file's first. While the loaded
-    page does not hold the caret's line, a key is never done at the place the view draws the
-    caret instead: in the code view it waits until the caret's page is read and is done there,
-    and in a writing pane, which has one page, nothing is typed until the person places the
-    caret.
+9e. The caret stays where the person's last edit, click or jump put it, as a line and column of
+    the file. A reload reads a full page, so it holds the lines an edit added; when the file got
+    too short for the page, its last page is read, and a caret whose line is gone is at the end
+    of the file. While the loaded page does not hold the caret's line, a key is never done at the
+    place the view draws the caret instead: in the code view it waits until the caret's page is
+    read and is done there. When that page does not come, or more than 1,000 keys wait for it,
+    the client says once that not everything typed was added. In a writing pane, which has one
+    page, nothing is typed until the person places the caret.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
@@ -96,6 +97,45 @@ watches the disk, keeps history); the app renders and edits.
     gone, permission denied, the disk is full, or another cause); the pane shows it with a
     button that saves again (`file.save`, which also creates a file that is gone). The engine
     keeps the draft and retries with a growing wait (ADR 0107).
+14a. Text typed without a connection to the engine stays in the pane and in the client, and the
+    next connection sends it, with the revision it was typed on and the same idempotency key, so
+    an edit whose answer was lost is made once. The client holds it in memory only: until the
+    engine has it, quitting the app loses it. The page, the scroll position, the caret and the
+    keyboard stay where they were; the status bar says that there is no connection, with no
+    dialog, and the header says "saved" only of text the engine has and wrote to the disk.
+    - The caret can be off the page the pane has, which no connection can bring (item 9e). A key
+      then has no place: it is not typed and not kept for later, no dialog opens, and the status
+      bar says that a click in the text gives it one, for as long as both are true. The click, or
+      an arrow key, puts the caret on that page and typing goes on as above. An editor pane asks
+      for no other page while there is no connection or typing is paused.
+    - When the file changed on disk under a draft meanwhile, the conflict of item 15 comes first:
+      what was typed before the person saw it waits for their choice, and is part of their draft.
+    - When the engine refuses the edits, the text stays on screen, the header says "not saved",
+      and typing is paused: the text can be scrolled, selected and copied without the engine. A
+      page the person scrolls to is taken only when it holds every edit the engine does not
+      have, so what was refused is always on the page the pane shows. One line in the pane says
+      why and offers to load the current text (`Cmd+Shift+Delete` in the text), which is the only
+      thing that discards what was typed. It asks once first, and Return and Escape keep the
+      text; the discard shows the same lines of the current text.
+      After `stale_version` (the file changed and there was no draft) and `not_found` the text
+      the edits were typed on is gone, so that is the only offer. After any other reason, such
+      as `disk_full`, the line has the engine's words and offers to try again too, which sends
+      the edits once for each press.
+    - Only an answer of the engine is a refusal: after a connection that ends, or an answer that
+      does not come in time, the edits are sent again. An answer the client cannot read is told
+      once, and the next keystroke sends the edits again.
+    - The client keeps up to `x-clientPolicy.caps.editorUnsentBytes` (4 MiB) of typed text and
+      edits for each file. The keystroke that reaches it is kept, and typing is paused: the
+      text can be selected and copied, and a line says that typing comes back by itself once the
+      edits are sent. Nothing was refused, so there is nothing to try again or to discard.
+    - A pane with text the engine never got does not close without a connection: the client says
+      that its last changes are not in the file yet, and to close it again when it is connected
+      and has sent them. When its edits wait for a choice or were refused the client asks first,
+      and only an answer to a question that named the file closes it without them.
+    - A pane that the engine or another client closes takes its unsent edits with it, and the
+      client says so, with the file.
+    - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
+      over a conflict, and an edit the engine refuses is told and dropped.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently.

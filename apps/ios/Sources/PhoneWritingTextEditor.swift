@@ -56,6 +56,9 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
 
     func update(_ textView: UITextView) {
       guard let viewport = parent.view.viewport else { return }
+      if textView.isEditable != parent.view.takesEdits {
+        textView.isEditable = parent.view.takesEdits
+      }
       let identity = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       let theme = SoyehtThemeStore.shared.activeTheme
       let needsContent = identity != renderedIdentity

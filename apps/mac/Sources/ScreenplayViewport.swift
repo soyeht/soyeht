@@ -46,7 +46,7 @@ struct ScreenplayViewport: WritingScrollViewport {
 
     func update(_ scrollView: NSScrollView) {
       guard let viewport = parent.view.viewport else { return }
-      textView.applyWritingPalette()
+      textView.follow(parent.view)
       applyPageGeometry(scrollView)
       let revision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       if revision != renderedRevision || renderedTheme != SoyehtThemeStore.shared.activeTheme {

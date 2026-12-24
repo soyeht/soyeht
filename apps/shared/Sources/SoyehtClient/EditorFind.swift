@@ -27,7 +27,7 @@ extension EngineClient {
   public func findInEditorFile(
     _ fileId: String, query: FileFindQuery, from: TextPosition, direction: FileFindDirection
   ) async throws -> FileFindResult {
-    await settleEditorWrites(fileId)
+    try await settleEditorWritesFully(fileId)
     guard let view = editorFiles[fileId], let loaded = view.viewport else {
       throw ClientFailure.invalidSnapshot
     }
@@ -65,7 +65,7 @@ extension EngineClient {
   public func replaceInEditorFile(
     _ fileId: String, query: FileFindQuery, replacement: String, range: SoyehtProtocol.TextRange?
   ) async throws -> FileReplaceResult {
-    await settleEditorWrites(fileId)
+    try await settleEditorWritesFully(fileId)
     invalidateEditorRefresh(fileId)
     guard let revision = editorFiles[fileId]?.file.revision else {
       throw ClientFailure.invalidSnapshot

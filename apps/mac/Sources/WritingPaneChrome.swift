@@ -27,10 +27,10 @@ import SwiftUI
   }
 
   /// Closes the pane after what was typed in it has reached the engine.
-  func close() {
+  func close(answered question: CloseConfirmation? = nil) {
     let client = client
     let paneId = pane.paneId
-    Task { @MainActor in await client.closePaneSavingEdits(paneId) }
+    Task { @MainActor in await client.closePaneSavingEdits(paneId, answered: question) }
   }
 
   /// Loads the document's first viewport. A pane that only needs the text once passes
@@ -63,7 +63,7 @@ import SwiftUI
 /// close waits for the person's answer.
 @MainActor @Observable final class WritingChromeModel {
   private(set) var activity = WritingChromeActivityState()
-  private(set) var closePrompt: (title: String, message: String)?
+  private(set) var closePrompt: CloseConfirmation?
   var isConfirmingClose = false
 
   var opacity: Double { WritingChromeMetrics.standard.opacity(for: activity.visibility) }
@@ -79,7 +79,7 @@ import SwiftUI
   /// (`PaneClosePolicy`, shared with the iPhone).
   func requestClose(_ context: WritingPaneContext) {
     if let question = context.client.closeConfirmation(forPane: context.pane.paneId) {
-      closePrompt = (question.title, question.message)
+      closePrompt = question
       isConfirmingClose = true
     } else {
       context.close()
@@ -99,7 +99,9 @@ private struct WritingPaneLifecycle: ViewModifier {
       }
       .alert(chrome.closePrompt?.title ?? "", isPresented: $chrome.isConfirmingClose) {
         Button("Cancel", role: .cancel) {}
-        Button("Close", role: .destructive) { context.close() }
+        Button("Close", role: .destructive) {
+          context.close(answered: chrome.closePrompt)
+        }
       } message: {
         Text(chrome.closePrompt?.message ?? "")
       }

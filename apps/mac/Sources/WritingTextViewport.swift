@@ -41,7 +41,7 @@ struct WritingTextViewport: WritingScrollViewport {
 
     func update(_ scrollView: NSScrollView) {
       guard let viewport = parent.view.viewport else { return }
-      textView.applyWritingPalette()
+      textView.follow(parent.view)
       let revision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       if revision != renderedRevision || renderedFont != parent.document.font
         || renderedTheme != SoyehtThemeStore.shared.activeTheme

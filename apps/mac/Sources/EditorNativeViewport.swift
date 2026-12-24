@@ -39,6 +39,7 @@ struct EditorNativeViewport: NSViewRepresentable {
   var softWrap = false
   @Environment(\.askToClosePane) private var askToClosePane
   var onToggleSoftWrap: (() -> Void)? = nil
+  var onDiscardRefusedEdits: (() -> Void)? = nil
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -85,6 +86,8 @@ struct EditorNativeViewport: NSViewRepresentable {
     /// wait so they are never computed against text the engine replaced.
     private(set) var replayingHistory = false
     private var replayRendersAfterRevision: String?
+    /// While the engine refuses what was typed the text is only read, selected and copied.
+    private var takesNoEdit: Bool { replayingHistory || !textView.isEditable }
     private var documentHeight: CGFloat = 0
     /// Rows of the loaded page; one per line unless soft wrap is on.
     private var wrapLayout = EditorWrapLayout(text: "", columns: nil)
@@ -141,7 +144,9 @@ struct EditorNativeViewport: NSViewRepresentable {
       language = view.file.language
       textView.inputDelegate = self
       textView.onToggleSoftWrap = parent.onToggleSoftWrap
+      textView.onDiscardRefusedEdits = parent.onDiscardRefusedEdits
       textView.vimEnabled = parent.vimEnabled
+      if textView.isEditable != view.takesEdits { textView.isEditable = view.takesEdits }
       if wasVimEnabled, !parent.vimEnabled { vim.reset() }
       wasVimEnabled = parent.vimEnabled
       publishVimState()
@@ -149,12 +154,11 @@ struct EditorNativeViewport: NSViewRepresentable {
       updating = true
       defer { updating = false }
       let content =
-        "\(page.file.fileId):\(page.file.revision):\(diagnosticIdentity(view.diagnostics)):\(SoyehtThemeStore.shared.activeTheme.rawValue)"
-      caret.follow(page.file.fileId)
-      // A page read before the last key would take it off the screen: the reload draws.
-      let edited = caret.isNewer(than: view.pageRead)
-      if edited, renderedContent != content || renderedTo != page.toLine { return }
-      if !edited, caret.tookPage() { (renderedContent, renderedIdentity) = (nil, nil) }
+        "\(page.file.fileId):\(page.file.revision):\(view.textDiscards):\(diagnosticIdentity(view.diagnostics)):\(SoyehtThemeStore.shared.activeTheme.rawValue)"
+      caret.follow(page.file.fileId, in: parent.client)
+      let drawing = caret.drawing(
+        of: view.pageRead, isOnScreen: renderedContent == content && renderedTo == page.toLine)
+      if drawing == .keepsText { return }
       let viewport = placeWindow(page, content: content, diagnostics: view.diagnostics)
       viewportStart = viewport.fromLine
       if requestedViewportStart == page.fromLine { requestedViewportStart = nil }
@@ -182,7 +186,7 @@ struct EditorNativeViewport: NSViewRepresentable {
         // The text under the caret changed, so the status bar must re-read it.
         selectionChanged()
       }
-      if !edited { applyNavigation(viewport) }
+      if drawing == .draws { applyNavigation(viewport) }
       applyFind(viewport)
       if let before = replayRendersAfterRevision, viewport.file.revision != before {
         replayRendersAfterRevision = nil
@@ -438,26 +442,30 @@ struct EditorNativeViewport: NSViewRepresentable {
           totalLines: viewport.file.lineCount,
           askedLines: parent.view.viewportRequestedLines)
       else { return }
-      requestedViewportStart = start
       let fileId = viewport.file.fileId
       #if SOYEHT_PERFORMANCE_METER
         if let onPerformanceViewportRequested {
+          requestedViewportStart = start
           onPerformanceViewportRequested(start)
           return
         }
       #endif
+      guard parent.client.readsEditorPages(fileId) else { return }
+      requestedViewportStart = start
+      let page = parent.view.pageRead
       Task { @MainActor in
         do {
-          try await parent.client.loadEditorViewport(fileId: fileId, fromLine: start)
+          try await parent.client.loadEditorViewport(
+            fileId: fileId, fromLine: start, scrolledOn: page)
         } catch {
-          parent.client.problem = error.localizedDescription
+          parent.client.reportEditorFailure(error, fileId: fileId)
         }
         requestedViewportStart = nil
       }
     }
 
     func insert(_ inserted: String, ranges: [NSRange]) -> Bool {
-      if replayingHistory || waits(ranges, { _ = $0.insert(inserted, ranges: $1) }) { return true }
+      if takesNoEdit || waits(ranges, { _ = $0.insert(inserted, ranges: $1) }) { return true }
       guard
         let plan = EditorEditing.insertionPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
@@ -468,9 +476,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func delete(_ ranges: [NSRange], backward: Bool) -> Bool {
-      if replayingHistory || waits(ranges, { _ = $0.delete($1, backward: backward) }) {
-        return true
-      }
+      if takesNoEdit || waits(ranges, { _ = $0.delete($1, backward: backward) }) { return true }
       guard
         let plan = EditorEditing.deletionPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
@@ -481,8 +487,9 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func replaceVerbatim(_ ranges: [NSRange], with strings: [String]) -> Bool {
+      if takesNoEdit { return false }
       if waits(ranges, { _ = $0.replaceVerbatim($1, with: strings) }) { return true }
-      guard !replayingHistory,
+      guard
         let plan = EditorEditing.verbatimPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
           strings: strings)
@@ -514,7 +521,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func toggleComment(_ ranges: [NSRange]) {
-      if replayingHistory || waits(ranges, { $0.toggleComment($1) }) { return }
+      if takesNoEdit || waits(ranges, { $0.toggleComment($1) }) { return }
       guard
         let plan = EditorEditing.toggleCommentPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
@@ -557,9 +564,14 @@ struct EditorNativeViewport: NSViewRepresentable {
       parent.onReferences(position)
     }
 
-    func handleVim(_ key: EditorVimKey, ranges: [NSRange]) -> Bool {
+    func handleVim(_ key: EditorVimKey, ranges: [NSRange], event: NSEvent) -> Bool {
       guard parent.vimEnabled else { return false }
-      if waits(ranges, { _ = $0.handleVim(key, ranges: $1) }) { return true }
+      // An arrow is the text view's to move with while the caret is not on screen.
+      if caret.away != nil, event.modifierFlags.contains(.function) { return false }
+      // The whole press waits: in insert mode the machine leaves it to the text view.
+      if waits(ranges, { coordinator, _ in coordinator.textView.keyDown(with: event) }) {
+        return true
+      }
       let result = vim.handle(
         key, text: textView.string, viewportStartLine: viewportStart,
         selections: ranges, language: language)
@@ -607,7 +619,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       // Queued first: following the caret may ask for a page, and that read waits for the edits.
       if !plan.edits.isEmpty {
         let fileId = parent.view.file.fileId
-        caret.edited(over: parent.client.editorFiles[fileId]?.pageRead ?? parent.view.pageRead)
+        caret.edited()
         parent.client.enqueueEditorEdits(fileId: fileId, edits: plan.edits)
       }
       EditorTextLayout.apply(plan, to: textView)
@@ -746,43 +758,14 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     private func report(_ operation: () async throws -> Void) async {
-      do { try await operation() } catch { parent.client.problem = error.localizedDescription }
+      do { try await operation() } catch {
+        parent.client.reportEditorFailure(error, fileId: parent.view.file.fileId)
+      }
     }
 
     func position(at offset: Int) -> TextPosition? {
       EditorEditing.textPosition(
         text: textView.string, viewportStartLine: viewportStart, utf16Offset: offset)
     }
-  }
-}
-
-@MainActor final class EditorViewportHostView: NSView {
-  let scrollView: NSScrollView
-  let gutter: EditorLineGutter
-
-  init(scrollView: NSScrollView, gutter: EditorLineGutter) {
-    self.scrollView = scrollView
-    self.gutter = gutter
-    super.init(frame: .zero)
-    wantsLayer = true
-    layer?.masksToBounds = true
-    scrollView.translatesAutoresizingMaskIntoConstraints = false
-    gutter.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(gutter)
-    addSubview(scrollView)
-    NSLayoutConstraint.activate([
-      gutter.leadingAnchor.constraint(equalTo: leadingAnchor),
-      gutter.topAnchor.constraint(equalTo: topAnchor),
-      gutter.bottomAnchor.constraint(equalTo: bottomAnchor),
-      gutter.widthConstraint,
-      scrollView.leadingAnchor.constraint(equalTo: gutter.trailingAnchor),
-      scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-      scrollView.topAnchor.constraint(equalTo: topAnchor),
-      scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-    ])
-  }
-
-  required init?(coder: NSCoder) {
-    nil
   }
 }

@@ -20,17 +20,8 @@ extension EditorNativeViewport.Coordinator {
     _ key: @escaping @MainActor (EditorNativeViewport.Coordinator, [NSRange]) -> Void
   ) -> Bool {
     guard ranges == selectedRanges else { return false }
-    let (client, fileId) = (parent.client, parent.view.file.fileId)
     return caret.holds { [weak self] in
       if let self { key(self, selectedRanges) }
-    } bring: { place in
-      do {
-        try await client.goToEditorLine(fileId, line: place.line, column: place.column)
-        return true
-      } catch {
-        client.problem = error.localizedDescription
-        return false
-      }
     }
   }
 
@@ -39,8 +30,9 @@ extension EditorNativeViewport.Coordinator {
 
   /// Moves, deletions and line breaks all come through here before the text view does them.
   func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-    guard !replayingHistory,
-      EditorCaretKeeper.startsFromCaret(NSStringFromSelector(selector))
+    let command = NSStringFromSelector(selector)
+    guard !replayingHistory, EditorCaretKeeper.startsFromCaret(command),
+      !caret.movesOnPage(command)
     else { return false }
     return waits(selectedRanges) { coordinator, _ in coordinator.textView.doCommand(by: selector) }
   }

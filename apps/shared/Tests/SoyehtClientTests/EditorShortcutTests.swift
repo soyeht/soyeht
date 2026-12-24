@@ -1,3 +1,4 @@
+import SoyehtProtocol
 import Testing
 
 @testable import SoyehtClient
@@ -31,6 +32,25 @@ import Testing
       charactersIgnoringModifiers: key, isARepeat: false, keyCode: keyCode)!
   }
 
+  @MainActor private func type(
+    _ key: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow,
+    menu: NSMenu
+  ) {
+    deliver(
+      keyDown(key, key: key, keyCode: code, flags: flags, window: window), in: window, menu: menu)
+  }
+
+  /// A window that is never shown, with `view` in all of it and the keyboard in `view`.
+  @MainActor private func windowWithKeyboard(in view: NSView) -> NSWindow {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    view.frame = window.contentView!.bounds
+    window.contentView!.addSubview(view)
+    #expect(window.makeFirstResponder(view))
+    return window
+  }
+
   @MainActor private final class Counter: NSObject {
     var count = 0
     @objc func fire(_ sender: Any?) { count += 1 }
@@ -51,17 +71,13 @@ import Testing
   /// Cmd+Option+Z on a focused editor text view toggles soft wrap once and types nothing,
   /// while Option+Z, the shortcut it replaced, is text that reaches the file.
   @MainActor @Test func softWrapKeyTogglesInTheFocusedEditorAndTypesNothing() throws {
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
-      backing: .buffered, defer: false)
-    let textView = EditorKeyCommandTextView(frame: window.contentView!.bounds)
-    window.contentView!.addSubview(textView)
+    let textView = EditorKeyCommandTextView()
+    let window = windowWithKeyboard(in: textView)
     textView.string = "abc"
     var toggles = 0
     textView.onToggleSoftWrap = { toggles += 1 }
     let menuCounter = Counter()
     let menu = viewMenu(menuCounter)
-    #expect(window.makeFirstResponder(textView))
     textView.setSelectedRange(NSRange(location: 3, length: 0))
 
     let softWrap = keyDown(
@@ -84,17 +100,85 @@ import Testing
     #expect(textView.string == "abcΩ")
   }
 
+  /// Cmd+Shift+Delete discards only while the text is read-only; no other key ever does.
+  @MainActor @Test func onlyTheDiscardKeyDiscardsAndOnlyWhileTypingIsPaused() {
+    let textView = EditorKeyCommandTextView()
+    let window = windowWithKeyboard(in: textView)
+    textView.string = "abc"
+    var discards = 0
+    textView.onDiscardRefusedEdits = { discards += 1 }
+    func press(_ key: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+      type(key, code, flags, in: window, menu: NSMenu())
+    }
+
+    press("\u{7F}", 51, [.command, .shift])
+    #expect(discards == 0)
+
+    textView.isEditable = false
+    #expect(window.firstResponder === textView)
+    textView.string = "abc"
+    for flags in [[], .command, .shift, [.command, .shift]] as [NSEvent.ModifierFlags] {
+      press("\r", 36, flags)
+      press("\u{1B}", 53, flags)
+      press("\t", 48, flags)
+      press("\u{19}", 48, flags)
+    }
+    // The keyboard stays in the text, or neither a copy nor the discard key would reach it.
+    #expect(window.firstResponder === textView)
+    press("\u{7F}", 51)
+    press("\u{7F}", 51, .command)
+    #expect(discards == 0)
+    #expect(textView.string == "abc")
+
+    press("\u{7F}", 51, [.command, .shift])
+    #expect(discards == 1)
+  }
+
+  /// Keeps what Command-C copies away from the clipboard of the person who runs the tests.
+  @MainActor private final class CopyingTextView: EditorKeyCommandTextView {
+    var copied: String?
+    override func copy(_ sender: Any?) {
+      copied = (string as NSString).substring(with: selectedRange())
+    }
+  }
+
+  /// A pane that has as much waiting as the client keeps takes no keystroke, and gives its text.
+  @MainActor @Test func commandCCopiesAllTheTextOfAPaneThatIsFull() {
+    let textView = CopyingTextView()
+    let window = windowWithKeyboard(in: textView)
+    textView.string = "typed and not sent"
+    let menu = NSMenu()
+    for (title, action, key) in [
+      ("Copy", #selector(NSText.copy(_:)), "c"),
+      ("Select All", #selector(NSText.selectAll(_:)), "a"),
+    ] {
+      menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = textView
+    }
+    var view = EditorFileView(
+      file: FileDocument(
+        fileId: "f", paneId: "p", workspaceId: "w", path: "a.txt", language: .plain_text,
+        revision: "1", diskRevision: "1", lineCount: 1, byteCount: "1", dirty: true,
+        conflicted: false, watching: true))
+    view.refusal = .full
+    textView.isEditable = view.takesEdits
+    #expect(!textView.isEditable)
+
+    type("\r", 36, in: window, menu: menu)
+    type("x", 7, in: window, menu: menu)
+    #expect(window.firstResponder === textView)
+    type("a", 0, .command, in: window, menu: menu)
+    type("c", 8, .command, in: window, menu: menu)
+    #expect(textView.copied == "typed and not sent")
+    #expect(textView.string == "typed and not sent")
+  }
+
   /// With the find field focused, the menu item catches the same key and nothing is typed.
   @MainActor @Test func softWrapKeyReachesTheMenuFromTheFindField() throws {
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
-      backing: .buffered, defer: false)
-    let field = NSTextField(frame: NSRect(x: 10, y: 10, width: 200, height: 24))
-    window.contentView!.addSubview(field)
+    let field = NSTextField()
+    let window = windowWithKeyboard(in: field)
     field.stringValue = "needle"
     let counter = Counter()
     let menu = viewMenu(counter)
-    #expect(window.makeFirstResponder(field))
 
     deliver(
       keyDown("Ω", key: "z", keyCode: 6, flags: [.command, .option], window: window),

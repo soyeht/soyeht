@@ -15,8 +15,8 @@ struct WorkspaceWindow: View {
   @State private var addingMachine = false
   @State private var navigation = WorkspaceNavigation()
   @State private var zoom = PaneZoom()
-  @State private var paneToClose: String?
-  @State private var workspaceToClose: String?
+  @State private var paneToClose: AskedClose?
+  @State private var workspaceToClose: AskedClose?
   @State private var newPaneDraft: NewPaneDraft?
   @State private var showPairing = false
   @State private var deviceToRevoke: String?
@@ -45,9 +45,8 @@ struct WorkspaceWindow: View {
     .avatarSettingsSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
     .modifier(
       CloseAlerts(
-        paneToClose: $paneToClose, workspaceToClose: $workspaceToClose,
-        paneQuestion: paneCloseQuestion, workspaceQuestion: workspaceCloseQuestion,
-        closePane: closePane, closeWorkspace: closeWorkspace)
+        pane: $paneToClose, workspace: $workspaceToClose, closePane: closePane,
+        closeWorkspace: closeWorkspace)
     )
     .alert(
       "Could not complete",
@@ -285,34 +284,28 @@ struct WorkspaceWindow: View {
       client.select(pane.paneId)
     }
   }
-  /// What the person is asked before the pane they chose to close goes (`PaneClosePolicy`,
-  /// shared with the iPhone): a process asks, a document only while it holds unsaved changes.
-  private var paneCloseQuestion: CloseConfirmation? {
-    paneToClose.flatMap { client.closeConfirmation(forPane: $0) }
-  }
+  /// Asks before the pane the person chose to close goes (`PaneClosePolicy`, shared with the
+  /// iPhone): a process asks, a document only while it holds unsaved changes.
   private func askToClosePane(_ paneId: String) {
-    if client.closeConfirmation(forPane: paneId) == nil {
-      closePane(paneId)
+    if let question = client.closeConfirmation(forPane: paneId) {
+      paneToClose = AskedClose(id: paneId, question: question)
     } else {
-      paneToClose = paneId
+      closePane(paneId, answered: nil)
     }
   }
-  private func closePane(_ paneId: String) {
-    Task { @MainActor in await client.closePaneSavingEdits(paneId) }
+  private func closePane(_ paneId: String, answered question: CloseConfirmation?) {
+    Task { @MainActor in await client.closePaneSavingEdits(paneId, answered: question) }
   }
-  /// What the person is asked before the workspace they chose to close goes. A workspace with no
-  /// pane has nothing to lose and closes at once (`PaneClosePolicy`, shared with the iPhone).
-  private var workspaceCloseQuestion: CloseConfirmation? {
-    workspaceToClose.flatMap { client.closeConfirmation(forWorkspace: $0) }
-  }
+  /// Asks before the workspace the person chose to close goes. A workspace with no pane has
+  /// nothing to lose and closes at once (`PaneClosePolicy`, shared with the iPhone).
   private func askToCloseWorkspace(_ workspaceId: String) {
-    if client.closeConfirmation(forWorkspace: workspaceId) == nil {
-      closeWorkspace(workspaceId)
+    if let question = client.closeConfirmation(forWorkspace: workspaceId) {
+      workspaceToClose = AskedClose(id: workspaceId, question: question)
     } else {
-      workspaceToClose = workspaceId
+      closeWorkspace(workspaceId, answered: nil)
     }
   }
-  private func closeWorkspace(_ workspaceId: String) {
+  private func closeWorkspace(_ workspaceId: String, answered question: CloseConfirmation?) {
     let order = client.workspaces.map(\.workspaceId)
     let wasSelected = selectedTaskWorkspaceId == workspaceId
     let replacement = WorkspaceTabStripPolicy.selectionAfterClosing(
@@ -326,7 +319,8 @@ struct WorkspaceWindow: View {
       }
     }
     Task { @MainActor in
-      let closed = await client.closeWorkspaceReportingFailure(workspaceId)
+      let closed = await client.closeWorkspaceReportingFailure(
+        workspaceId, answered: question)
       if !closed, wasSelected, client.workspaces.contains(where: { $0.workspaceId == workspaceId })
       {
         selectWorkspace(workspaceId)
@@ -697,42 +691,42 @@ private struct EmptyWorkspaceView: View {
   }
 }
 
+/// What the person chose to close, with the question they were asked: their answer is to that one,
+/// whatever became of the pane while they read it.
+private struct AskedClose {
+  let id: String
+  let question: CloseConfirmation
+}
+
 /// The questions a person answers before a pane or a workspace they chose to close goes.
 private struct CloseAlerts: ViewModifier {
-  @Binding var paneToClose: String?
-  @Binding var workspaceToClose: String?
-  let paneQuestion: CloseConfirmation?
-  let workspaceQuestion: CloseConfirmation?
-  let closePane: (String) -> Void
-  let closeWorkspace: (String) -> Void
+  @Binding var pane: AskedClose?
+  @Binding var workspace: AskedClose?
+  let closePane: (String, CloseConfirmation?) -> Void
+  let closeWorkspace: (String, CloseConfirmation?) -> Void
 
   func body(content: Content) -> some View {
-    content
-      .alert(
-        paneQuestion?.title ?? "",
-        isPresented: Binding(get: { paneToClose != nil }, set: { if !$0 { paneToClose = nil } })
-      ) {
-        Button("Cancel", role: .cancel) { paneToClose = nil }
-        Button(paneQuestion?.confirmTitle ?? "Close", role: .destructive) {
-          if let id = paneToClose { closePane(id) }
-          paneToClose = nil
-        }
-      } message: {
-        Text(paneQuestion?.message ?? "")
+    alert(on: alert(on: content, $pane, close: closePane), $workspace, close: closeWorkspace)
+  }
+
+  private func alert(
+    on content: some View, _ asked: Binding<AskedClose?>,
+    close: @escaping (String, CloseConfirmation?) -> Void
+  ) -> some View {
+    content.alert(
+      asked.wrappedValue?.question.title ?? "",
+      isPresented: Binding(
+        get: { asked.wrappedValue != nil }, set: { if !$0 { asked.wrappedValue = nil } }),
+      presenting: asked.wrappedValue
+    ) { shown in
+      Button("Cancel", role: .cancel) { asked.wrappedValue = nil }
+      Button(shown.question.confirmTitle, role: .destructive) {
+        close(shown.id, shown.question)
+        asked.wrappedValue = nil
       }
-      .alert(
-        workspaceQuestion?.title ?? "",
-        isPresented: Binding(
-          get: { workspaceQuestion != nil }, set: { if !$0 { workspaceToClose = nil } })
-      ) {
-        Button("Cancel", role: .cancel) { workspaceToClose = nil }
-        Button(workspaceQuestion?.confirmTitle ?? "Close", role: .destructive) {
-          if let id = workspaceToClose { closeWorkspace(id) }
-          workspaceToClose = nil
-        }
-      } message: {
-        Text(workspaceQuestion?.message ?? "")
-      }
+    } message: { shown in
+      Text(shown.question.message)
+    }
   }
 }
 
