@@ -39,8 +39,30 @@ byte), then binds the socket; `accept` yields only connections that proved. The 
 a `ProvedListener`; `Client::connect` and `Watcher::connect` use `connect_proved`. The proof is
 the first thing on the connection: the supervisor reads no frame of its own protocol, so no `hello`
 reaches `connection`, the registry or the live connection from a peer that did not prove. A wrong
-proof is dropped with one `local.proof_refused` log line (a peer that hangs up, as the probes that
+proof is dropped and logged as `local.proof_refused` (a peer that hangs up, as the probes that
 ask whether a supervisor runs do, is not logged).
+
+**What a peer that proves nothing can cost (added 2026-12-23).** Three bounds, all in
+`soyeht-platform`'s `local` module and the same for the loopback endpoint of Windows:
+
+- *Time.* The exchange has one deadline of 2 s, `HANDSHAKE_TIMEOUT`, however its bytes arrive. What
+  is left of it is set again before each read. It was set once for each 32 bytes, so a peer that
+  sent one byte just before each limit ran out held its connection and its thread for a minute.
+- *Number.* At most 256 connections, `MAX_PENDING`, are in the exchange; at the limit the oldest is
+  closed. Each has a thread of its own, so none of them is in front of the engine. One that does
+  not prove the secret counts until its descriptor is closed.
+- *The log.* A refused connection is closed before its refusal is logged. The line was written
+  first, after the connection had left the 256, so a reader of standard error that was slow kept the
+  refused peer connected past the 2 s, with a descriptor and a thread each and no limit to
+  their number: enough of them would have left the supervisor unable to accept the engine.
+
+A failure that a peer can cause at will is not logged once per connection. `log::repeats::Repeats`
+logs the first of each kind at once and then at most one line a minute with the `count` since the
+last, and one thread at most writes the line of a kind while the others only count. The supervisor
+uses it for `local.proof_refused` and for `ptyd.connection_failed`, the connections that proved and
+then failed. So a peer cannot fill the disk with lines, and a log that takes nothing holds one
+thread for each kind of failure. A `Streak` does not fit: only a success ends it, and it logs each
+change of kind, which a peer that alternates two kinds turns into a line per connection.
 
 I put the proof under `hello`, in front of it, and not inside it. A proof in `hello` needs a
 challenge before the answer, which is three messages in a protocol whose first message is the

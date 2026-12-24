@@ -4,7 +4,7 @@
 //! share it (ADR 0160).
 
 use super::endpoint::{self, Admission, Proving, Token};
-use crate::net::ConnectionErrors;
+use crate::{log::repeats::Repeats, net::ConnectionErrors};
 use std::{
     io::{self, Read, Write},
     sync::{
@@ -21,6 +21,9 @@ const OUT_OF_DESCRIPTORS_PAUSE: Duration = Duration::from_millis(100);
 
 /// How often a listener that is still out of descriptors says so.
 const EXHAUSTION_SUMMARY: Duration = Duration::from_secs(60);
+
+/// The wrong proofs, which anyone who reaches the endpoint can send as often as they like.
+static REFUSALS: Repeats = Repeats::new();
 
 /// The accepts that failed for lack of descriptors, in a row: the first is logged, then a summary
 /// each minute with the count, and the accept that works again is logged once.
@@ -194,27 +197,37 @@ pub(super) fn serve<S>(
         let spawned = thread::Builder::new()
             .name("local-handshake".into())
             .spawn(move || {
-                let proved = endpoint::serve(&*held, &token);
-                // Leave the admitted ones before anything else is done with the connection, so
-                // that eviction, which closes what it finds there, cannot close one that proved.
-                // One that was evicted first is closed already and is not handed on.
-                let admitted = listed
-                    .lock()
-                    .is_ok_and(|mut waiting| waiting.release(number));
-                if let Err(error) = &proved
-                    && error.kind() == io::ErrorKind::PermissionDenied
-                {
-                    // A peer that answered and was wrong. One that hung up or was too slow is a
-                    // probe or a client that gave up, and anyone who asks whether a program
-                    // runs probes the same endpoint.
-                    crate::log::event("local.proof_refused", &[]);
-                }
-                if proved.is_ok()
-                    && admitted
-                    && let Ok(stream) = held.duplicate()
-                {
-                    // The listener was dropped when this fails: nobody is left to take it.
-                    drop(ready.send(Ok(stream)));
+                let release = || {
+                    listed
+                        .lock()
+                        .is_ok_and(|mut waiting| waiting.release(number))
+                };
+                match endpoint::serve(&*held, &token) {
+                    // It leaves the admitted ones before anything else is done with it, so that
+                    // eviction, which closes what it finds there, cannot close it. One that was
+                    // evicted first is closed already and is not handed on.
+                    Ok(()) => {
+                        if release()
+                            && let Ok(stream) = held.duplicate()
+                        {
+                            // The listener was dropped when this fails: nobody is left to take it.
+                            drop(ready.send(Ok(stream)));
+                        }
+                    }
+                    // It is closed before it leaves the admitted ones, whose handle is then the
+                    // last, so that they count it for as long as it costs a descriptor; and before
+                    // anything is logged, so that a slow log holds nothing of a refused peer.
+                    Err(error) => {
+                        held.close();
+                        drop(held);
+                        release();
+                        if error.kind() == io::ErrorKind::PermissionDenied {
+                            // A peer that answered and was wrong. One that hung up or was too slow
+                            // is a probe or a client that gave up, and anyone who asks whether a
+                            // program runs probes the same endpoint.
+                            REFUSALS.failure("local.proof_refused", &error);
+                        }
+                    }
                 }
             });
         if spawned.is_err() {
