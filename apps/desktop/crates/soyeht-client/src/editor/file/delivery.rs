@@ -60,7 +60,7 @@ impl EditorFile {
     /// Whether the engine is not taking the queue: there is no connection, edits wait with no
     /// write on its way, or the write on its way is one that already failed.
     pub(super) fn is_stalled(&self) -> bool {
-        self.offline || self.refusal.is_some() || self.is_held_up()
+        self.offline || self.is_held_up()
     }
 
     fn is_held_up(&self) -> bool {
