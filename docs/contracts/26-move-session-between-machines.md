@@ -614,8 +614,8 @@ under the folder stops answering where no deadline reaches, counts as running: t
 back.
 
 While the read runs, "Cancel the move" changes nothing on the source, however often it is pressed.
-When the other computer has cancelled its part and the read outlasts the carrier's wait, it ends at
-the pause `movePausedCommitting`; section 8.3 has the other ends.
+When the other computer has cancelled its part and the source still answers `pane_busy` after the
+carrier's wait, it ends at the pause `movePausedCommitting`; section 8.3 has the other ends.
 
 Target: `receiving` → `received` → `arrived` → `started`, or `cancelled`.
 
