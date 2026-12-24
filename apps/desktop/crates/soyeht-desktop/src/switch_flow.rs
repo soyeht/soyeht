@@ -224,8 +224,14 @@ mod tests {
             }))
         };
         workbench.update(cx, |this, cx| {
-            let listed = Event::Harnesses(vec![harness("claude"), harness("codex")], None);
-            testing::tell(this, vec![Event::Connected(snapshot), listed], cx);
+            let listed = || Event::Harnesses(vec![harness("claude"), harness("codex")], None);
+            // The window's connection asked for the list, and so does this one: the engine
+            // answers each read, and the newest answer is the one taken.
+            testing::tell(
+                this,
+                vec![Event::Connected(snapshot), listed(), listed()],
+                cx,
+            );
             this.toggle_menu(Menu::Harness("t".into()), cx);
         });
         workbench
