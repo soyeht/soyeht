@@ -64,8 +64,11 @@ fn write_refused(message: impl Into<String>) -> RpcError {
 }
 
 /// The answer to a write that failed: the refusal of a path keeps its code, the rest are failures.
+/// Each refusal is logged, wherever the path was refused.
 fn write_failure(error: &errors::Error) -> RpcError {
     if filesystem::is_control_refusal(error) {
+        // The kind only, so that an agent that probes for the folder shows in the log.
+        soyeht_platform::log::event("engine.agent_write_refused", &[("reason", "git_folder")]);
         write_refused(error.to_string())
     } else {
         failure(error.to_string())
@@ -170,18 +173,14 @@ impl Core {
         let content = request.params["content"]
             .as_str()
             .ok_or_else(|| failure("Text content is required"))?;
-        // The one place a path is refused, before the editor sees it: a file the editor tracks is
-        // written by another route than the file API.
-        if filesystem::is_repository_control(root, path) {
-            // The kind only, so that an agent that probes for the folder shows in the log.
-            soyeht_platform::log::event("engine.agent_write_refused", &[("reason", "git_folder")]);
-            return Err(write_refused(
-                "A repository's .git folder is not written by an agent",
-            ));
+        // By its name, before the editor sees it: a file the editor tracks is written by another
+        // route than the file API. The editor also refuses it by where it leads.
+        let edit = if filesystem::is_repository_control(root, path) {
+            Err(filesystem::control_refusal())
+        } else {
+            self.prepare_agent_write(pane, path, content)
         }
-        let edit = self
-            .prepare_agent_write(pane, path, content)
-            .map_err(|error| write_failure(&error))?;
+        .map_err(|error| write_failure(&error))?;
         Ok(edit.map_or_else(
             || Work::Write {
                 root: root.to_owned(),

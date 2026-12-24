@@ -98,7 +98,9 @@ is done, and a read is up to 1 MiB.
   watch, and a rename or delete of the file waits for it.
 - *The review is made from the text that reached the disk*, against the file as it is then. If the
   person typed meanwhile, their draft does not have the agent's text and its save would erase it, so
-  the write is judged as any change of the file on the disk: a conflict that keeps both.
+  the write is judged as any change of the file on the disk: a conflict that keeps both. Text that was
+  typed and undone meanwhile left the file as it was, so the write keeps its review, and an open review
+  of the same agent goes on.
 - *A write that began cannot be taken back.* The file holds the old text or the new one, never a part.
   If the pane closes or its agent stops first, the change is still recorded as that agent's and only
   the answer is dropped. An interruption does not answer it as cancelled: the agent is told what
@@ -106,7 +108,14 @@ is done, and a read is up to 1 MiB.
 - *A disk that does not answer* cannot be interrupted either. After 60 s the agent is told so, for the
   request that is out and for those behind it, and may read the file before it writes it again.
   Nothing else is read or written for it until the work ends, and a write that ends then is still
-  recorded as its own.
+  recorded as its own. This does not cover the decision: when it is a write, the engine resolves the
+  path of the file under the lock, before there is a thread or a clock, and a disk that does not answer
+  there stops the whole engine.
+- *What the agent is told is what happened.* A write whose thread could not be started is answered as one
+  that never ran, and is not looked for on the disk. A write that is on the disk but that the editor cannot
+  record is told as done, and logged (`engine.agent_write_unrecorded`). It has no review: the editor's row
+  keeps the old text, and its next look at the file takes the change for one from outside, without the
+  agent as its author.
 
 **One writer per file between comparison and rename.** The same folder can be open in two
 workspaces, which gives two editor files, two keys and two concurrent jobs on one file. The

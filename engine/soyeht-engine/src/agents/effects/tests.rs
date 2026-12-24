@@ -156,6 +156,14 @@ impl Asking {
         self.ask(file_work::WRITE, json!({"path":path,"content":content}));
     }
 
+    /// The person types in the note and takes it back.
+    fn type_and_undo(&mut self) {
+        let typed = self.editor.type_at(&self.file_id, 0, 0, "my ");
+        let undo = json!({"fileId":self.file_id,"baseRevision":typed["file"]["revision"],
+            "idempotencyKey":Uuid::new_v4().to_string()});
+        self.editor.call("file.undo", undo);
+    }
+
     /// The text that the review of the agent's change starts from, if the change has a review.
     fn reviewed_from(&self) -> Option<String> {
         let review = self.editor.core.store.editor_agent_review(&self.file_id);
@@ -169,6 +177,15 @@ impl Asking {
             .unwrap()
             .result
             .map(|answer| answer["native"].clone())
+    }
+
+    /// The first request was refused, and the git folder has the text it had.
+    #[cfg(unix)]
+    fn first_is_refused(&self) {
+        let answer = self.answer(0).expect("it is answered");
+        assert_eq!(answer["error"]["code"], json!(write_refused("x").code));
+        let held = fs::read_to_string(self.editor.project().join(".git/config")).unwrap();
+        assert_eq!(held, "[core]\n");
     }
 
     /// Waits until the disk work of `count` requests began.
@@ -280,20 +297,21 @@ async fn a_person_who_types_while_a_write_is_out_keeps_both_texts() {
 }
 
 /// The file is then as the agent's write found it, so the change is the agent's and is reviewed.
+/// The second write goes on with the review that the first one left open.
 #[tokio::test]
 async fn what_a_person_typed_and_undid_while_a_write_is_out_changes_nothing_about_it() {
-    let mut agent = Asking::with_a_write_out().await;
-    let file = agent.file_id.clone();
-    let typed = agent.editor.type_at(&file, 0, 0, "my ");
-    let undo = json!({"fileId":file,"baseRevision":typed["file"]["revision"],
-        "idempotencyKey":"undo"});
-    agent.editor.call("file.undo", undo);
-    agent.let_go();
+    let mut agent = Asking::new().await;
+    for (count, text) in [(1, "second\n"), (2, "third\n")] {
+        agent.write(text);
+        agent.began(count);
+        agent.type_and_undo();
+        agent.let_go();
 
-    let stored = agent.editor.core.editor.stored(&file).unwrap();
-    assert_eq!(stored.disk_text, "second\n");
-    assert_eq!(stored.draft_text, None);
-    assert_eq!(agent.reviewed_from().as_deref(), Some("first\n"));
+        let stored = agent.editor.core.editor.stored(&agent.file_id).unwrap();
+        assert_eq!(stored.disk_text, text);
+        assert_eq!((&stored.draft_text, &stored.conflict_text), (&None, &None));
+        assert_eq!(agent.reviewed_from().as_deref(), Some("first\n"));
+    }
 }
 
 /// The text is on the disk whatever the editor makes of it, and the agent is told what is there.
@@ -343,11 +361,14 @@ async fn a_disk_that_does_not_answer_does_not_keep_the_agent_waiting_for_ever() 
     let late = agent.editor.core.now_ms() + FILE_WAIT_MS;
     agent.editor.at(late);
     look(&mut agent);
-    let told = |asked| agent.answer(asked).unwrap()["error"]["message"].to_string();
-    assert!(told(0).contains("may still be written"), "{}", told(0));
-    assert!(told(1).contains("Nothing was read"), "{}", told(1));
+    let told = [agent.answer(0).unwrap(), agent.answer(1).unwrap()];
+    let says = |asked: usize| told[asked]["error"]["message"].to_string();
+    assert!(says(0).contains("may still be written"), "{}", says(0));
+    assert!(says(1).contains("Nothing was read"), "{}", says(1));
 
     agent.let_go();
+    let after = [agent.answer(0).unwrap(), agent.answer(1).unwrap()];
+    assert_eq!(after, told, "a request was answered twice");
     assert_eq!(fs::read_to_string(agent.note()).unwrap(), "second\n");
     assert!(agent.reviewed_from().is_some(), "the change has no review");
 }
@@ -366,10 +387,28 @@ async fn a_link_to_the_git_folder_does_not_let_an_agent_write_a_file_open_in_the
     let path = project.join("link/config");
     agent.ask(file_work::WRITE, json!({"path":path,"content":"mine\n"}));
 
-    let answer = agent.answer(0).expect("it is refused at once");
-    assert_eq!(answer["error"]["code"], json!(write_refused("x").code));
-    let held = fs::read_to_string(project.join(".git/config")).unwrap();
-    assert_eq!(held, "[core]\n");
+    agent.first_is_refused();
+}
+
+/// The folder of the file becomes a link to the git folder after the write was decided.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_that_becomes_a_link_to_the_git_folder_is_not_written_through() {
+    let mut agent = Asking::new().await;
+    let project = agent.editor.project();
+    for folder in [".git", "notes"] {
+        fs::create_dir(project.join(folder)).unwrap();
+        fs::write(project.join(folder).join("config"), "[core]\n").unwrap();
+    }
+    agent.editor.open("notes/config", false);
+    let path = project.join("notes/config");
+    agent.ask(file_work::WRITE, json!({"path":path,"content":"mine\n"}));
+    agent.began(1);
+    fs::rename(project.join("notes"), project.join("moved")).unwrap();
+    std::os::unix::fs::symlink(project.join(".git"), project.join("notes")).unwrap();
+    agent.let_go();
+
+    agent.first_is_refused();
 }
 
 /// An interruption answers what still waits, and leaves a write that began to its own answer.
