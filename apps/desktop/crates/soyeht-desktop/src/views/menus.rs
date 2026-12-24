@@ -256,6 +256,28 @@ fn label_cell(label: SharedString) -> Div {
     div().flex_1().min_w_0().truncate().child(label)
 }
 
+/// The column the mark before a row's label is centered in.
+fn mark_slot() -> Div {
+    div()
+        .w(px(menu::ICON_SIZE))
+        .flex_none()
+        .flex()
+        .justify_center()
+}
+
+/// A row of one line with a mark before its label, when there is one; rows without keep the room.
+/// One that is not `enabled` is drawn as off.
+pub fn marked_item(
+    palette: &Palette,
+    key: &str,
+    mark: Option<AnyElement>,
+    (label, enabled): (impl Into<SharedString>, bool),
+) -> Stateful<Div> {
+    row_frame(palette, key, (menu::ROW_HEIGHT, false, enabled))
+        .child(mark_slot().children(mark))
+        .child(label_cell(label.into()))
+}
+
 /// A row of a menu that does something when it is pressed.
 pub fn item(palette: &Palette, key: &str, label: impl Into<SharedString>) -> Stateful<Div> {
     row_frame(palette, key, (menu::ROW_HEIGHT, false, true)).child(label_cell(label.into()))
@@ -307,14 +329,7 @@ pub fn detail_item(
     (checked, enabled): (bool, bool),
 ) -> Stateful<Div> {
     row_frame(palette, key, (menu::ROW_HEIGHT_DETAIL, checked, enabled))
-        .child(
-            div()
-                .w(px(menu::ICON_SIZE))
-                .flex_none()
-                .flex()
-                .justify_center()
-                .child(mark),
-        )
+        .child(mark_slot().child(mark))
         .child(
             column()
                 .flex_1()
@@ -389,8 +404,17 @@ pub fn on_pick(
     cx: &mut Context<Workbench>,
     handler: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
 ) -> AnyElement {
+    on_click(item, cx, move |this, _, cx| handler(this, cx))
+}
+
+/// [`on_pick`] for a row that has to know which click of a double click it got.
+pub fn on_click(
+    item: Stateful<Div>,
+    cx: &mut Context<Workbench>,
+    handler: impl Fn(&mut Workbench, &ClickEvent, &mut Context<Workbench>) + 'static,
+) -> AnyElement {
     item.own_press()
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| handler(this, cx)))
+        .on_click(cx.listener(move |this, click: &ClickEvent, _, cx| handler(this, click, cx)))
         .into_any_element()
 }
 

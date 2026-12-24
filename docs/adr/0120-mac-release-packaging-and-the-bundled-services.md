@@ -228,7 +228,8 @@ What this gives up, stated plainly:
 
 - **Attribution.** A launch agent whose program sits in an app bundle is listed in Login Items by
   macOS; whether it is listed under the app's name or the developer's, and which process privacy
-  prompts are attributed to, was not verified (no Developer ID, no registration).
+  prompts are attributed to, was not verified (no Developer ID, no registration). The list's name
+  is since asked for with `AssociatedBundleIdentifiers` (ADR 0114, amendment of 2026-12-23).
 - **Removal.** Dragging the app to the Trash leaves the agent registered. Its `KeepAlive` is
   conditioned on the program's existence (see the amendment), so launchd does not retry a program
   that is gone. `soyeht uninstall` (ADR 0118) is still the removal.
@@ -240,7 +241,7 @@ What this gives up, stated plainly:
 answered, the first by giving the programs a way to open their own log and find their data
 directory with no arguments.
 
-**First launch.** The app asks once: "Keep Soyeht running in the background?" (an alert on the
+**First launch.** The app asks once: "Keep Soyeht running in the background?" (a sheet on the
 main window, shown only when the engine is not reachable and nothing is registered). "Turn on"
 runs `soyeht service install`; "Not now" is remembered and the setup list keeps a "Start Soyeht"
 button, so a no is never a dead end. This follows contract 13, section 3: the app registers only
@@ -319,6 +320,7 @@ check's job (ADR 0122), because stopping the supervisor ends the person's termin
   (a missing entitlement for a code path I did not find) cannot be excluded. The dictation engine
   that downloads a model is the one to try first.
 - **Login Items attribution** and the privacy prompts of the programs a launch agent starts.
+  The agents now name the app (ADR 0114, amendment of 2026-12-23), not yet seen on a signed build.
   One part is now known (ADR 0114, amendment of 2026-12-15): the engine a launch agent starts is
   checked by macOS privacy as itself, with no app responsible for it, and other apps' data
   (`kTCCServiceSystemPolicyAppDataDetailed`, browsers included) is refused with no prompt. A
@@ -520,7 +522,7 @@ path. The engine is simply off, and the setup list says why in one sentence ("Th
 needs Soyeht in your Applications folder so macOS remembers its permissions.") with a "Move to
 Applications" button. "Not now" is remembered (`soyeht.appPlacement.declined`), so the question is not
 asked at every launch; a "Soyeht" menu item "Move to Applications…" is there for as long as the app
-is outside a stable place. A failure shows a short alert with the reason and "Try again"; "OK" leaves the engine off
+is outside a stable place. A failure shows a short sheet with the reason and "Try again"; "OK" leaves the engine off
 and the move available. Cancelling the replacement counts as a no. A move that succeeds but whose
 copy does not open says where the app is now, keeps this copy running and offers no second move
 (it would replace the one just made). Nothing loops: the new copy is in a stable place, and every

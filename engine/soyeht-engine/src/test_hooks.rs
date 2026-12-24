@@ -43,6 +43,8 @@ const FAIL_AGENT_POLL: &str = "test-fail-agent-poll";
 const DROP_AGENT_BEFORE_POLL: &str = "test-drop-current-agent-before-poll";
 /// Appends one gap to the candidate's screen just before a harness switch commits.
 const ADVANCE_SCREEN_BEFORE_SWITCH: &str = "test-advance-screen-before-harness-switch-commit";
+/// The time of every harness switch is over while this file exists.
+const SWITCH_TIME_IS_OVER: &str = "test-harness-switch-time-is-over";
 /// Makes closing the process a harness switch retired fail.
 const FAIL_OLD_CLOSE: &str = "test-fail-harness-switch-old-close";
 /// Makes the stand-in avatar builder say the face models are not installed while it holds `missing`
@@ -54,6 +56,8 @@ const AVATAR_HOLD: &str = "test-avatar-hold";
 const AVATAR_FACE_FAIL: &str = "test-avatar-face-fail";
 /// Milliseconds the second read of a move's commit waits before it reads the folder.
 const MOVE_COMMIT_DELAY: &str = "test-move-commit-delay-ms";
+/// Starting the second read of a move's commit fails while this file exists.
+const FAIL_MOVE_COMMIT_START: &str = "test-fail-move-commit-start";
 /// Milliseconds the packing of a move waits before it reads the folder.
 const MOVE_PACK_DELAY: &str = "test-move-pack-delay-ms";
 /// Milliseconds the last step of an arrival waits before it writes the work in the worktree.
@@ -354,6 +358,10 @@ impl Hooks for FileHooks {
             .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
     }
 
+    fn fail_move_commit_start(&self) -> bool {
+        self.marker(FAIL_MOVE_COMMIT_START).is_file()
+    }
+
     fn move_pack_delay(&self) -> std::time::Duration {
         self.number(MOVE_PACK_DELAY)
             .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
@@ -418,6 +426,10 @@ impl Hooks for FileHooks {
 
     fn fail_move_arrival(&self) -> bool {
         self.marker(FAIL_MOVE_ARRIVAL).is_file()
+    }
+
+    fn switch_time_is_over(&self) -> bool {
+        self.marker(SWITCH_TIME_IS_OVER).is_file()
     }
 
     fn placed_session_load_ms(&self) -> u64 {
