@@ -4,7 +4,7 @@
 use crate::{
     Command,
     agent::{self, AgentView},
-    layout,
+    layout, new_terminal,
     state::{Connection, Effect, Expected, State, same_panes},
     switch::{HarnessSwitchView, Phase},
 };
@@ -52,13 +52,22 @@ impl State {
         crate::attention::count(&self.panes, |pane_id| self.agents.get(pane_id), workspace)
     }
 
-    /// How many agent panes need the person, as the badge of the needs-you inbox counts them (a
-    /// request or a reply nobody has read). Nothing needs them while the engine is out of reach.
+    /// What the needs-you inbox reads of the panes.
+    fn held_for_inbox(&self) -> crate::needs_you::Held<'_> {
+        crate::needs_you::Held {
+            agents: &self.agents,
+            unseen: &self.unseen,
+        }
+    }
+
+    /// How many panes need the person, as the badge of the needs-you inbox counts them (a request,
+    /// a harness that waits in a terminal or a reply nobody has read). Nothing needs them while the
+    /// engine is out of reach.
     pub fn needs_you_count(&self) -> usize {
         if self.connection != Connection::Connected {
             return 0;
         }
-        crate::needs_you::count(&self.panes, |pane_id| self.agents.get(pane_id))
+        crate::needs_you::count(&self.panes, self.held_for_inbox())
     }
 
     /// The rows of the needs-you inbox, in the order of the workspaces and their panes.
@@ -66,9 +75,7 @@ impl State {
         if self.connection != Connection::Connected {
             return Vec::new();
         }
-        crate::needs_you::rows(&self.workspaces, &self.panes, |pane_id| {
-            self.agents.get(pane_id)
-        })
+        crate::needs_you::rows(&self.workspaces, &self.panes, self.held_for_inbox())
     }
 
     /// Whether an agent of `workspace`, or of any, is working: the dot beside the badges.
@@ -236,24 +243,48 @@ impl State {
         cwd: Option<String>,
         ticket: u64,
     ) -> Command {
-        let cwd = cwd.or_else(|| {
-            self.workspace(&workspace_id)
-                .map(|workspace| workspace.path.clone())
-        });
         match harness {
             Some(harness) => Command::CreateAgent {
+                cwd: self.pane_folder(&workspace_id, cwd),
                 workspace_id,
                 acknowledged: self.acknowledged_package(&harness),
                 harness,
-                cwd,
                 ticket,
             },
             None => Command::CreateTerminal {
+                cwd: self.pane_folder(&workspace_id, cwd),
                 workspace_id,
-                cwd,
+                harness: None,
                 ticket,
             },
         }
+    }
+
+    /// The request that opens a terminal running `harness` in the folder of `workspace_id`, for
+    /// `ticket`; `None`, and nothing is to be created, while [`new_terminal::blocker`] stops it.
+    pub fn open_harness_terminal_request(
+        &self,
+        workspace_id: String,
+        harness: String,
+        ticket: u64,
+    ) -> Option<Command> {
+        let cwd = self.pane_folder(&workspace_id, None);
+        let directory = cwd.as_deref().unwrap_or_default();
+        new_terminal::blocker(self.harnesses(), directory, &harness)
+            .is_none()
+            .then_some(Command::CreateTerminal {
+                workspace_id,
+                harness: Some(harness),
+                cwd,
+                ticket,
+            })
+    }
+
+    fn pane_folder(&self, workspace_id: &str, cwd: Option<String>) -> Option<String> {
+        cwd.or_else(|| {
+            self.workspace(workspace_id)
+                .map(|workspace| workspace.path.clone())
+        })
     }
 
     /// The engine answered request `ticket` with the pane it opened.
@@ -419,7 +450,10 @@ impl State {
                         to: running.to_harness.clone(),
                         phase: Phase::Switching,
                         reason: None,
+                        restored: false,
                     });
+                // An answer still on its way was lost with the old connection.
+                view.switch_request = None;
             }
         }
         for entry in requests {
@@ -495,12 +529,8 @@ impl State {
                     .get("stopReason")
                     .and_then(|reason| serde_json::from_value(reason.clone()).ok())
                     .unwrap_or(soyeht_protocol::TurnStopReason::EndTurn);
-                if let Some(view) = params
-                    .get("paneId")
-                    .and_then(Value::as_str)
-                    .and_then(|id| self.agents.get_mut(id))
-                {
-                    view.note_turn_ended(&reason);
+                if let Some(pane_id) = params.get("paneId").and_then(Value::as_str) {
+                    self.note_turn_ended(pane_id, &reason);
                 }
                 self.reload_shown_transcript(&params)
             }
@@ -749,9 +779,6 @@ pub(crate) fn observe_turn(view: &mut AgentView, pane: &Pane) {
         .as_ref()
         .and_then(|agent| agent.active_prompt_id.as_deref());
     view.turn.observe(prompt, std::time::Instant::now());
-    if pane.state.is_turn_running() {
-        view.note_turn_running();
-    }
 }
 
 #[cfg(test)]

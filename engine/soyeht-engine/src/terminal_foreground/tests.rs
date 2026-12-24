@@ -12,17 +12,21 @@ use crate::{
     },
     tick_due::Next,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use soyeht_protocol::{Actor, Role, method};
-use soyeht_ptyd::wire::{FEATURE_FOREGROUND, Foreground};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicI64, AtomicUsize, Ordering},
+use soyeht_ptyd::wire::{FEATURE_FOREGROUND, Foreground, Output};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicI64, AtomicUsize, Ordering},
+    },
 };
 
 const WORKSPACE: &str = "workspace-1";
 
-fn program(pid: u32, exe: &str, arguments: &[&str]) -> Program {
+pub(crate) fn program(pid: u32, exe: &str, arguments: &[&str]) -> Program {
     harnesses::sample(pid, None, exe, arguments)
 }
 
@@ -31,21 +35,36 @@ type ByInstance = Vec<(String, Vec<Program>)>;
 
 /// What the supervisor says each terminal runs; `asked` counts its `Foreground` requests.
 #[derive(Clone, Default)]
-struct Programs {
+pub(crate) struct Programs {
     by_instance: Arc<Mutex<ByInstance>>,
+    /// All that each instance printed.
+    printed: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     /// The instances whose answer says programs were left out for want of room.
     truncated: Arc<Mutex<Vec<String>>>,
     asked: Arc<AtomicUsize>,
 }
 
 impl Programs {
-    fn set(&self, instance: &str, programs: Vec<Program>) {
+    pub(crate) fn set(&self, instance: &str, programs: Vec<Program>) {
         let mut by_instance = self.by_instance.lock().unwrap();
         by_instance.retain(|(id, _)| id != instance);
         by_instance.push((instance.into(), programs));
     }
 
-    fn asked(&self) -> usize {
+    /// Whether the process `pid` is among the programs of `instance`.
+    pub(crate) fn runs(&self, instance: &str, pid: u32) -> bool {
+        let known = self.by_instance.lock().unwrap();
+        let mut programs = known.iter().filter(|(id, _)| id == instance);
+        programs.any(|(_, programs)| programs.iter().any(|program| program.pid == pid))
+    }
+
+    /// The process of `instance` prints `bytes`.
+    pub(crate) fn print(&self, instance: &str, bytes: &[u8]) {
+        let mut printed = self.printed.lock().unwrap();
+        printed.entry(instance.into()).or_default().extend(bytes);
+    }
+
+    pub(crate) fn asked(&self) -> usize {
         self.asked.load(Ordering::SeqCst)
     }
 
@@ -54,7 +73,7 @@ impl Programs {
         Box::new(Featured(self.answering(), vec![FEATURE_FOREGROUND.into()]))
     }
 
-    fn answering(&self) -> Box<dyn crate::ports::SupervisorPort> {
+    pub(crate) fn answering(&self) -> Box<dyn crate::ports::SupervisorPort> {
         let programs = self.clone();
         let cut = Arc::clone(&self.truncated);
         Box::new(Answering(move |request| match request {
@@ -79,21 +98,37 @@ impl Programs {
                         .collect(),
                 ))
             }
+            Request::Drain {
+                instance_id,
+                from_seq,
+            } => {
+                let printed = programs.printed.lock().unwrap();
+                let all = printed.get(&instance_id).map_or(&[][..], Vec::as_slice);
+                let end_seq = all.len() as u64;
+                Ok(Response::Output(Output {
+                    from_seq,
+                    next_seq: end_seq,
+                    end_seq,
+                    bytes: STANDARD.encode(&all[from_seq as usize..]),
+                    gap: None,
+                    exited: false,
+                }))
+            }
             _ => Ok(Response::Ok),
         }))
     }
 }
 
-struct Rig {
-    core: Core,
+pub(crate) struct Rig {
+    pub(crate) core: Core,
     directory: std::path::PathBuf,
-    programs: Programs,
+    pub(crate) programs: Programs,
     clock: Arc<Manual>,
     _receivers: Vec<outbox::Receiver>,
 }
 
 impl Rig {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let (mut core, directory) = core_with_workspace(WORKSPACE);
         let programs = Programs::default();
         let clock = Arc::new(Manual(AtomicI64::new(1_000_000)));
@@ -108,11 +143,11 @@ impl Rig {
         }
     }
 
-    fn advance(&self, milliseconds: i64) {
+    pub(crate) fn advance(&self, milliseconds: i64) {
         self.clock.0.fetch_add(milliseconds, Ordering::SeqCst);
     }
 
-    fn terminal(&mut self, label: &str) -> (String, String) {
+    pub(crate) fn terminal(&mut self, label: &str) -> (String, String) {
         let pane = insert_terminal_pane(&mut self.core, &self.directory, label, false);
         let Some(running) = self.core.panes.get_mut(&pane) else {
             panic!("the pane was just inserted");
@@ -158,7 +193,7 @@ impl Rig {
     }
 
     /// An app that has subscribed to events.
-    fn watch(&mut self) {
+    pub(crate) fn watch(&mut self) {
         let (sender, receiver) = outbox::channel();
         self._receivers.push(receiver);
         let connection = self.core.connect(true, false, sender).unwrap();
@@ -166,12 +201,14 @@ impl Rig {
     }
 
     /// An agent binding of `pane`, as `soyeht-mcp` is.
-    fn agent_binding(&mut self, pane: &str) -> String {
+    pub(crate) fn agent_binding(&mut self, pane: &str) -> String {
         insert_agent_pane(&mut self.core, &self.directory, pane, WORKSPACE);
         let (sender, receiver) = outbox::channel();
         self._receivers.push(receiver);
         let connection = self.core.connect(true, false, sender).unwrap();
-        self.core.clients.get_mut(&connection).unwrap().actor = Some(Actor {
+        let client = self.core.clients.get_mut(&connection).unwrap();
+        client.scope = format!("agent:{pane}");
+        client.actor = Some(Actor {
             role: Role::Agent,
             client: "test".into(),
             device_id: None,
@@ -180,11 +217,11 @@ impl Rig {
         connection
     }
 
-    fn harness_of(&self, pane: &str) -> Option<TerminalHarness> {
+    pub(crate) fn harness_of(&self, pane: &str) -> Option<TerminalHarness> {
         self.core.panes[pane].stored.pane.terminal_harness.clone()
     }
 
-    fn agent_list(&mut self, connection: &str) -> Value {
+    pub(crate) fn agent_list(&mut self, connection: &str) -> Value {
         let outcome = self
             .core
             .agent_peer(connection, method::AGENT_LIST, &json!({}))
@@ -206,7 +243,7 @@ impl Rig {
         assert_eq!(self.programs.asked(), 0);
     }
 
-    fn finish(self) {
+    pub(crate) fn finish(self) {
         crate::test_paths::remove_after(self.core, self.directory);
     }
 }
@@ -223,7 +260,7 @@ fn a_terminal_that_runs_a_known_harness_is_recorded_with_its_version_and_cleared
         rig.harness_of(&pane),
         Some(TerminalHarness {
             id: "registry.claude-acp".into(),
-            name: "Claude Code".into(),
+            name: "Claude".into(),
             version: Some("2.1.325".into()),
         })
     );
@@ -239,7 +276,7 @@ fn a_terminal_that_runs_a_known_harness_is_recorded_with_its_version_and_cleared
             .terminal_harness
             .as_ref()
             .map(|harness| harness.name.as_str()),
-        Some("Claude Code")
+        Some("Claude")
     );
 
     // The person leaves the harness: the shell is in the foreground again.
@@ -420,7 +457,7 @@ fn agent_list_names_the_terminals_that_run_a_harness_and_leaves_the_others_out()
     expected.sort_unstable();
     assert_eq!(described, expected);
     let terminal = items.iter().find(|item| item["paneId"] == running).unwrap();
-    assert_eq!(terminal["harness"], "Cursor Agent");
+    assert_eq!(terminal["harness"], "Cursor");
     assert_eq!(terminal["name"], "busy");
     assert_eq!(rig.programs.asked(), 1);
 
@@ -450,6 +487,49 @@ fn agent_list_names_the_terminals_of_every_workspace_with_the_workspace() {
     assert_eq!(items[0]["harness"], "OpenCode");
     assert!(items[0]["workspaceName"].is_string());
     assert_eq!(rig.programs.asked(), 1);
+    rig.finish();
+}
+
+#[test]
+fn a_message_that_may_be_for_a_terminal_reads_what_the_terminals_run_first() {
+    let mut rig = Rig::new();
+    let sender = rig.agent_binding("chief");
+    insert_agent_pane(&mut rig.core, &rig.directory, "peer", WORKSPACE);
+    let (terminal, instance) = rig.terminal("Builder");
+    let send = |rig: &mut Rig, target: Value, key: &str| {
+        let mut params = json!({"text":"hello","idempotencyKey":key});
+        let fields = params.as_object_mut().unwrap();
+        fields.extend(target.as_object().unwrap().clone());
+        let outcome = rig
+            .core
+            .agent_peer(&sender, method::AGENT_MESSAGE, &params)?;
+        match outcome {
+            Outcome::Offload(offload) => offload.run_inline(&mut rig.core),
+            outcome => Ok(outcome),
+        }
+    };
+    // No terminal has the name: nothing is asked.
+    send(&mut rig, json!({"targetPaneId":"peer"}), "to-peer").unwrap();
+    assert_eq!(rig.programs.asked(), 0);
+
+    // Nobody had read the terminal, which runs a harness.
+    rig.programs.set(
+        &instance,
+        vec![program(12, "/nowhere/bin/opencode", &["opencode"])],
+    );
+    assert_eq!(rig.harness_of(&terminal), None);
+    let sent = send(&mut rig, json!({"targetName":"builder"}), "to-builder").unwrap();
+    let Outcome::Reply(sent) = sent else {
+        panic!("expected a reply");
+    };
+    assert_eq!(sent["delivery"], "held");
+    assert_eq!(rig.programs.asked(), 1);
+
+    // The harness left since: the message is refused, not stored for a shell.
+    rig.programs
+        .set(&instance, vec![program(1, "/bin/zsh", &["zsh"])]);
+    rig.advance(FRESH_MS);
+    assert!(send(&mut rig, json!({"targetPaneId":terminal}), "to-shell").is_err());
     rig.finish();
 }
 
@@ -562,7 +642,7 @@ fn output_that_arrives_while_a_scan_is_in_flight_is_read_by_the_next_scan() {
         .iter()
         .map(|target| target.pane_id.clone())
         .collect();
-    let scan = rig.core.start_scan(targets).unwrap().unwrap();
+    let scan = rig.core.start_scan(targets, true).unwrap().unwrap();
     let used = scan.supervisor.clone();
     assert!(
         rig.core.foreground().printed.is_empty(),

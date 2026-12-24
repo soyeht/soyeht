@@ -30,8 +30,21 @@ fn assert_human_args(command: &Value, args: Value) {
     assert_eq!(command["params"]["args"], human_args(args));
 }
 
-async fn connect(core: &mut Core, capabilities: Value) -> (String, outbox::Receiver) {
+async fn connect(core: &mut Core, capabilities: Value) -> Client {
     connect_local(core, "web-host-test", capabilities).await
+}
+
+type Client = (String, outbox::Receiver);
+
+/// A core and its folder, the connection that hosts its web panes, one that does not, and a web
+/// pane that one opened.
+async fn hosted_pane() -> ((Core, std::path::PathBuf), Client, Client, String) {
+    let root = temp_root();
+    let mut core = Core::open(&root).unwrap();
+    let host = connect(&mut core, json!(["web_host"])).await;
+    let caller = connect(&mut core, json!([])).await;
+    let pane = create_web_pane(&mut core, &caller.0, &root);
+    ((core, root), host, caller, pane)
 }
 
 #[tokio::test]
@@ -191,11 +204,8 @@ async fn a_second_live_host_and_nonlocal_host_claims_are_rejected() {
 
 #[tokio::test]
 async fn reads_are_fresh_and_mutations_are_typed_bounded_and_idempotent() {
-    let root = temp_root();
-    let mut core = Core::open(&root).unwrap();
-    let (host, mut host_receiver) = connect(&mut core, json!(["web_host"])).await;
-    let (caller, mut caller_receiver) = connect(&mut core, json!([])).await;
-    let pane = create_web_pane(&mut core, &caller, &root);
+    let ((mut core, root), (host, mut host_receiver), (caller, mut caller_receiver), pane) =
+        hosted_pane().await;
     let Outcome::Queued = core
         .dispatch(
             &caller,
@@ -321,6 +331,38 @@ async fn an_image_answer_that_comes_late_does_not_break_the_next_answer() {
 
 async fn image_precedes_response(method: &str, value: impl Fn(Value) -> Value) -> Value {
     image_after_late_answer(method, value, false).await
+}
+
+/// Its connection closes after an answer it still waits for (contract 08): what it sends meanwhile
+/// answers no command.
+#[tokio::test]
+async fn a_host_whose_connection_is_closing_answers_no_command() {
+    let ((mut core, root), (host, mut host_receiver), (caller, mut caller_receiver), pane) =
+        hosted_pane().await;
+    let raw = navigate_params(&pane, "operation");
+    let params = command_params(&pane, "operation");
+    let command = core
+        .queue_web_command(&caller, json!(46), "web.navigate", &raw, params)
+        .unwrap();
+    assert_eq!(next_json(&mut host_receiver).await["id"], command);
+    core.clients[&host].outbox.close_after_answer(
+        outbox::CloseReason::DeviceRevoked,
+        soyeht_protocol::method::DEVICE_REVOKE,
+    );
+    let answer = json!({"jsonrpc":"2.0","id":command,"result":{"paneId":pane,"value":[]}});
+    let refused = core.web_host_response(&host, answer).unwrap_err();
+    assert_eq!(
+        errors::kind(&refused),
+        soyeht_protocol::ErrorKind::Unauthorized
+    );
+    assert!(core.web_waiters.contains_key(&command));
+    let waited = std::time::Duration::from_millis(30);
+    assert!(
+        tokio::time::timeout(waited, caller_receiver.next())
+            .await
+            .is_err()
+    );
+    crate::test_paths::remove_after(core, root);
 }
 
 /// With `late`, the host first answers, with an image, a command the engine had stopped waiting

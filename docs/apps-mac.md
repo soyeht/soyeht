@@ -19,7 +19,9 @@ open '.cache/mac-derived/Build/Products/Debug/Soyeht Dev.app'
 
 The development account and certificate must be configured in Xcode.
 No distribution profile or certificate is used. The project is
-`apps/mac/SoyehtMac.xcodeproj`, scheme `SoyehtMac`.
+`apps/mac/SoyehtMac.xcodeproj`, scheme `SoyehtMac`. It needs Xcode 16 or later to open: every
+Swift file under `apps/mac/Sources` and `apps/mac/PerformanceUITests` belongs to its target
+because it is there, with no entry in the project file (ADR 0222).
 
 Client tests use disposable processes and never the installed socket:
 
@@ -47,6 +49,18 @@ with a chevron that pages one view. Selecting a workspace scrolls its tab fully
 into view; scrolled away by hand, the active tab stays pinned at the edge it
 left from. "+N" lists the workspaces whose tabs are hidden. The rules live in
 `WorkspaceTabStripPolicy` (apps/shared).
+
+In a narrow window the top bar keeps room for one tab whose title is readable, and gives way in
+this order, only as far as needed: the gaps tighten, the trust chip becomes its glyph,
+"Reconnecting" becomes its dot, the machine's name is cut with an ellipsis down to a minimum, and
+the tab's title truncates to the strip. A strip too narrow to show a tab between its edge fades
+and their chevrons draws a narrower fade alone on each side that hides tabs, so it never ends on a
+tab cut hard; "+N" says there are more. The window is never narrower than the bar with all of that
+given way (`TopBarLayoutPolicy`).
+
+What the window draws over itself (the command palette and searches, Needs You, a request to
+pair, the crash notice, the new-task form) is its designed width, or the window's width less a
+margin on each side when that is narrower (`MacCoverFit`).
 
 An agent pane's composer follows the approved design (`DCzvR` in
 design/soyeht-desktop.pen): the message line, then one row of "+" (attach),

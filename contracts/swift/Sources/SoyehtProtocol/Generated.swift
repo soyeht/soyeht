@@ -165,9 +165,12 @@ public enum ErrorKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterab
     case `pairing_code_invalid`
     case `too_many_open_files`
     case `move_refused`
+    case `terminal_only`
+    case `harness_busy`
+    case `connection_limit_reached`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [ErrorKind] = [.`not_found`, .`invalid_params`, .`unauthorized`, .`forbidden_role`, .`pane_busy`, .`task_has_owner`, .`transition_refused`, .`stale_version`, .`idempotency_conflict`, .`harness_unavailable`, .`needs_login`, .`cursor_too_old`, .`resync_required`, .`slow_consumer`, .`protocol_version_unsupported`, .`disk_full`, .`ptyd_unavailable`, .`stale_engine_generation`, .`internal_error`, .`snapshot_too_large`, .`engine_identity_changed`, .`stale_attempt`, .`dependency_cycle`, .`dependency_open`, .`rate_limited`, .`stale_reference`, .`human_took_over`, .`web_host_unavailable`, .`navigation_refused`, .`writing_kind_refused`, .`writing_limit_exceeded`, .`writing_sidecar_conflict`, .`writing_line_not_found`, .`writing_scene_not_found`, .`writing_section_refused`, .`harness_switch_failed`, .`attachment_limit_exceeded`, .`platform_unsupported`, .`git_unavailable`, .`file_not_text`, .`file_too_large`, .`adapter_not_acknowledged`, .`workspace_folder_missing`, .`push_unavailable`, .`ink_unsupported`, .`ink_language_unavailable`, .`ink_limit_exceeded`, .`ink_recognition_failed`, .`pairing_code_invalid`, .`too_many_open_files`, .`move_refused`]
+    public static let allCases: [ErrorKind] = [.`not_found`, .`invalid_params`, .`unauthorized`, .`forbidden_role`, .`pane_busy`, .`task_has_owner`, .`transition_refused`, .`stale_version`, .`idempotency_conflict`, .`harness_unavailable`, .`needs_login`, .`cursor_too_old`, .`resync_required`, .`slow_consumer`, .`protocol_version_unsupported`, .`disk_full`, .`ptyd_unavailable`, .`stale_engine_generation`, .`internal_error`, .`snapshot_too_large`, .`engine_identity_changed`, .`stale_attempt`, .`dependency_cycle`, .`dependency_open`, .`rate_limited`, .`stale_reference`, .`human_took_over`, .`web_host_unavailable`, .`navigation_refused`, .`writing_kind_refused`, .`writing_limit_exceeded`, .`writing_sidecar_conflict`, .`writing_line_not_found`, .`writing_scene_not_found`, .`writing_section_refused`, .`harness_switch_failed`, .`attachment_limit_exceeded`, .`platform_unsupported`, .`git_unavailable`, .`file_not_text`, .`file_too_large`, .`adapter_not_acknowledged`, .`workspace_folder_missing`, .`push_unavailable`, .`ink_unsupported`, .`ink_language_unavailable`, .`ink_limit_exceeded`, .`ink_recognition_failed`, .`pairing_code_invalid`, .`too_many_open_files`, .`move_refused`, .`terminal_only`, .`harness_busy`, .`connection_limit_reached`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
@@ -222,6 +225,9 @@ public enum ErrorKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterab
         case "pairing_code_invalid": self = .`pairing_code_invalid`
         case "too_many_open_files": self = .`too_many_open_files`
         case "move_refused": self = .`move_refused`
+        case "terminal_only": self = .`terminal_only`
+        case "harness_busy": self = .`harness_busy`
+        case "connection_limit_reached": self = .`connection_limit_reached`
         default: self = .unknown(rawValue)
         }
     }
@@ -278,6 +284,9 @@ public enum ErrorKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterab
         case .`pairing_code_invalid`: "pairing_code_invalid"
         case .`too_many_open_files`: "too_many_open_files"
         case .`move_refused`: "move_refused"
+        case .`terminal_only`: "terminal_only"
+        case .`harness_busy`: "harness_busy"
+        case .`connection_limit_reached`: "connection_limit_reached"
         case .unknown(let value): value
         }
     }
@@ -1738,10 +1747,12 @@ public struct PaneViewBindParams: Codable, Sendable {
     public var `harness`: String
     public var `sessionId`: String
     public var `transcriptPath`: String?
-    public init(`harness`: String, `sessionId`: String, `transcriptPath`: String? = nil) {
+    public var `source`: String?
+    public init(`harness`: String, `sessionId`: String, `transcriptPath`: String? = nil, `source`: String? = nil) {
         self.`harness` = `harness`
         self.`sessionId` = `sessionId`
         self.`transcriptPath` = `transcriptPath`
+        self.`source` = `source`
     }
 }
 
@@ -1757,6 +1768,7 @@ public struct PaneViewBindResult: Codable, Sendable {
 public enum PaneViewAskEvent: String, Codable, Sendable, CaseIterable {
     case `asked` = "asked"
     case `settled` = "settled"
+    case `working` = "working"
 }
 
 public struct PaneViewAskParams: Codable, Sendable {
@@ -1765,12 +1777,14 @@ public struct PaneViewAskParams: Codable, Sendable {
     public var `tool`: String?
     public var `summary`: String?
     public var `truncated`: Bool?
-    public init(`harness`: String, `event`: PaneViewAskEvent, `tool`: String? = nil, `summary`: String? = nil, `truncated`: Bool? = nil) {
+    public var `turnEnded`: Bool?
+    public init(`harness`: String, `event`: PaneViewAskEvent, `tool`: String? = nil, `summary`: String? = nil, `truncated`: Bool? = nil, `turnEnded`: Bool? = nil) {
         self.`harness` = `harness`
         self.`event` = `event`
         self.`tool` = `tool`
         self.`summary` = `summary`
         self.`truncated` = `truncated`
+        self.`turnEnded` = `turnEnded`
     }
 }
 
@@ -1796,6 +1810,32 @@ public struct PaneViewAnswerParams: Codable, Sendable {
     }
 }
 
+public struct PaneViewSayParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `epoch`: String
+    public var `afterSeq`: Decimal
+    public var `text`: String
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `epoch`: String, `afterSeq`: Decimal, `text`: String, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`epoch` = `epoch`
+        self.`afterSeq` = `afterSeq`
+        self.`text` = `text`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct PaneViewSayResult: Codable, Sendable {
+    public var `acceptedBytes`: UInt32
+    public var `complete`: Bool
+    public var `refused`: ErrorKind?
+    public init(`acceptedBytes`: UInt32, `complete`: Bool, `refused`: ErrorKind? = nil) {
+        self.`acceptedBytes` = `acceptedBytes`
+        self.`complete` = `complete`
+        self.`refused` = `refused`
+    }
+}
+
 public struct PaneViewPage: Codable, Sendable {
     public var `paneId`: Id
     public var `harness`: String?
@@ -1807,7 +1847,10 @@ public struct PaneViewPage: Codable, Sendable {
     public var `earlier`: Bool
     public var `reset`: Bool
     public var `ignoredRecords`: UInt32
-    public init(`paneId`: Id, `harness`: String? = nil, `state`: RenderedViewState, `items`: [RenderedItem], `epoch`: String, `lastSeq`: Decimal, `hasMore`: Bool, `earlier`: Bool, `reset`: Bool, `ignoredRecords`: UInt32) {
+    public var `reportsQuestions`: Bool?
+    public var `started`: Bool?
+    public var `idle`: Bool?
+    public init(`paneId`: Id, `harness`: String? = nil, `state`: RenderedViewState, `items`: [RenderedItem], `epoch`: String, `lastSeq`: Decimal, `hasMore`: Bool, `earlier`: Bool, `reset`: Bool, `ignoredRecords`: UInt32, `reportsQuestions`: Bool? = nil, `started`: Bool? = nil, `idle`: Bool? = nil) {
         self.`paneId` = `paneId`
         self.`harness` = `harness`
         self.`state` = `state`
@@ -1818,6 +1861,9 @@ public struct PaneViewPage: Codable, Sendable {
         self.`earlier` = `earlier`
         self.`reset` = `reset`
         self.`ignoredRecords` = `ignoredRecords`
+        self.`reportsQuestions` = `reportsQuestions`
+        self.`started` = `started`
+        self.`idle` = `idle`
     }
 }
 
@@ -2641,9 +2687,28 @@ public struct AgentListParams: Codable, Sendable {
     }
 }
 
+public struct AgentListItem: Codable, Sendable {
+    public var `paneId`: Id
+    public var `name`: String
+    public var `harness`: String
+    public var `kind`: AgentMessageKind?
+    public var `workspaceName`: String?
+    public var `canReceive`: Bool?
+    public var `reason`: AgentMessageReason?
+    public init(`paneId`: Id, `name`: String, `harness`: String, `kind`: AgentMessageKind? = nil, `workspaceName`: String? = nil, `canReceive`: Bool? = nil, `reason`: AgentMessageReason? = nil) {
+        self.`paneId` = `paneId`
+        self.`name` = `name`
+        self.`harness` = `harness`
+        self.`kind` = `kind`
+        self.`workspaceName` = `workspaceName`
+        self.`canReceive` = `canReceive`
+        self.`reason` = `reason`
+    }
+}
+
 public struct AgentListResult: Codable, Sendable {
-    public var `items`: [AgentMessageSource]
-    public init(`items`: [AgentMessageSource]) {
+    public var `items`: [AgentListItem]
+    public init(`items`: [AgentListItem]) {
         self.`items` = `items`
     }
 }
@@ -2667,10 +2732,103 @@ public struct AgentMessageResult: Codable, Sendable {
     public var `promptId`: Id
     public var `queued`: Bool
     public var `messageId`: String?
-    public init(`promptId`: Id, `queued`: Bool, `messageId`: String? = nil) {
+    public var `delivery`: AgentMessageDelivery?
+    public var `reason`: AgentMessageReason?
+    public init(`promptId`: Id, `queued`: Bool, `messageId`: String? = nil, `delivery`: AgentMessageDelivery? = nil, `reason`: AgentMessageReason? = nil) {
         self.`promptId` = `promptId`
         self.`queued` = `queued`
         self.`messageId` = `messageId`
+        self.`delivery` = `delivery`
+        self.`reason` = `reason`
+    }
+}
+
+public enum AgentMessageDelivery: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `typing_now`
+    case `waiting`
+    case `held`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [AgentMessageDelivery] = [.`typing_now`, .`waiting`, .`held`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "typing_now": self = .`typing_now`
+        case "waiting": self = .`waiting`
+        case "held": self = .`held`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`typing_now`: "typing_now"
+        case .`waiting`: "waiting"
+        case .`held`: "held"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = AgentMessageDelivery(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public enum AgentMessageReason: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `busy`
+    case `draft`
+    case `question`
+    case `starting`
+    case `behind`
+    case `not_running`
+    case `turn_end`
+    case `by_hand`
+    case `unverified`
+    case `no_paste`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [AgentMessageReason] = [.`busy`, .`draft`, .`question`, .`starting`, .`behind`, .`not_running`, .`turn_end`, .`by_hand`, .`unverified`, .`no_paste`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "busy": self = .`busy`
+        case "draft": self = .`draft`
+        case "question": self = .`question`
+        case "starting": self = .`starting`
+        case "behind": self = .`behind`
+        case "not_running": self = .`not_running`
+        case "turn_end": self = .`turn_end`
+        case "by_hand": self = .`by_hand`
+        case "unverified": self = .`unverified`
+        case "no_paste": self = .`no_paste`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`busy`: "busy"
+        case .`draft`: "draft"
+        case .`question`: "question"
+        case .`starting`: "starting"
+        case .`behind`: "behind"
+        case .`not_running`: "not_running"
+        case .`turn_end`: "turn_end"
+        case .`by_hand`: "by_hand"
+        case .`unverified`: "unverified"
+        case .`no_paste`: "no_paste"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = AgentMessageReason(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
     }
 }
 
@@ -3133,7 +3291,8 @@ public struct HarnessInfo: Codable, Sendable {
     public var `lastReadyAtMs`: Decimal?
     public var `package`: String?
     public var `packageLocked`: Bool?
-    public init(`id`: Id, `name`: String, `available`: Bool, `installed`: Bool? = nil, `version`: String? = nil, `fingerprint`: String? = nil, `capabilities`: [ProbeCapability], `options`: [ConfigOption], `authMethods`: [AuthMethod], `source`: HarnessSource? = nil, `setupState`: HarnessSetupState? = nil, `setupReason`: HarnessSetupReason? = nil, `lastReadyAtMs`: Decimal? = nil, `package`: String? = nil, `packageLocked`: Bool? = nil) {
+    public var `startsInTerminal`: Bool?
+    public init(`id`: Id, `name`: String, `available`: Bool, `installed`: Bool? = nil, `version`: String? = nil, `fingerprint`: String? = nil, `capabilities`: [ProbeCapability], `options`: [ConfigOption], `authMethods`: [AuthMethod], `source`: HarnessSource? = nil, `setupState`: HarnessSetupState? = nil, `setupReason`: HarnessSetupReason? = nil, `lastReadyAtMs`: Decimal? = nil, `package`: String? = nil, `packageLocked`: Bool? = nil, `startsInTerminal`: Bool? = nil) {
         self.`id` = `id`
         self.`name` = `name`
         self.`available` = `available`
@@ -3149,6 +3308,7 @@ public struct HarnessInfo: Codable, Sendable {
         self.`lastReadyAtMs` = `lastReadyAtMs`
         self.`package` = `package`
         self.`packageLocked` = `packageLocked`
+        self.`startsInTerminal` = `startsInTerminal`
     }
 }
 
@@ -7111,6 +7271,7 @@ public enum EngineCapability: String, Codable, Sendable, CaseIterable {
     case `pairing_code` = "pairing-code"
     case `avatars` = "avatars"
     case `session_move` = "session-move"
+    case `view_say` = "view-say"
 }
 
 public enum WebInteractionMode: String, Codable, Sendable, CaseIterable {
@@ -10005,6 +10166,7 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case paneViewBind = "pane.view.bind"
     case paneViewAsk = "pane.view.ask"
     case paneViewAnswer = "pane.view.answer"
+    case paneViewSay = "pane.view.say"
     case agentList = "agent.list"
     case agentMessage = "agent.message"
     case agentReportProblem = "agent.report_problem"

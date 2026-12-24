@@ -74,7 +74,9 @@ extension EngineClient {
   /// caller.
   private func complete(_ request: PendingRequests.Entry, with message: JsonValue) throws {
     if message["error"] != .null {
-      request.continuation.resume(throwing: ClientFailure.remote(error: message))
+      request.continuation.resume(
+        throwing: RequestMethod.moveFamily.contains(request.method)
+          ? ClientFailure.moveRemote(error: message) : ClientFailure.remote(error: message))
       return
     }
     let result = message["result"]
@@ -107,6 +109,35 @@ extension EngineClient {
     } catch {
       request.continuation.resume(throwing: error)
       throw error
+    }
+  }
+
+  func applyPaneEvent(_ eventName: EventName, _ params: JsonValue) throws {
+    switch eventName {
+    case .paneCreated:
+      try applyPaneCreated(params.decoded(PaneCreatedEvent.self))
+    case .paneUpdated, .paneRenamed:
+      let pane = try params["pane"].decoded(Pane.self)
+      acceptPane(pane)
+    case .paneClosed: removePane(params["paneId"].string)
+    case .paneStateChanged:
+      let event = try params.decoded(PaneStateChangedEvent.self)
+      if let pane = pane(event.paneId) {
+        // The engine sends the pane and then its state: a state the pane holds already is not a
+        // change for any view.
+        if pane.state != event.state || pane.source != event.source
+          || pane.confidence != event.confidence || pane.phrase != event.phrase
+        {
+          paneStore.update(event.paneId) {
+            $0.state = event.state
+            $0.source = event.source
+            $0.confidence = event.confidence
+            $0.phrase = event.phrase
+          }
+        }
+        if pane.mode == .agent && event.state == .dead { refreshHarnesses() }
+      }
+    default: break
     }
   }
 }
@@ -157,6 +188,15 @@ extension EngineClient {
         remote.deviceRevoked = true
       }
       return ClientFailure.route(reason, kind: nil)
+    }
+    if pairedDevice,
+      case ClientFailure.remote(ErrorKind.connection_limit_reached.rawValue, _, _) = error
+    {
+      // The engine checks the limit after the device's proof, so the access is good: an earlier
+      // refusal is over, the timer dials again and the person reads the shared words.
+      credentialRejection = nil
+      return ClientFailure.remote(
+        ErrorKind.connection_limit_reached.rawValue, ClientPolicy.deviceConnectionLimit)
     }
     guard route == .ssh,
       case ClientFailure.remote(let kind, _, _) = error,

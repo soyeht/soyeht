@@ -43,6 +43,13 @@ public final class EngineClient {
   public internal(set) var paneLoops: [String: LoopConfig] = [:]
   /// The usage readings of the providers; the client asks the engine, the replica keeps them.
   public let usage = UsageReplica()
+  /// The `move.updated` events this connection received, for the carrier of a move to read.
+  public let moves = MoveInbox()
+  /// The moves that are not final, for the banner of one that did not finish (contract 26).
+  public internal(set) var openMoves = MoveOpenMoves()
+  /// The computers a session of this engine could move to: `MachineRegistry` gives it to every
+  /// client it holds, and what it reads there is observed. With none, "Move to…" is not offered.
+  public internal(set) var moveRoute: (@MainActor () -> MoveRoute?)?
   /// The trust of each open workspace's folder; the client asks the engine, the replica keeps it.
   public let projectTrust = ProjectTrustReplica()
   /// The avatars: the library and the avatar each workspace has (contract 19).
@@ -73,13 +80,16 @@ public final class EngineClient {
   func agentReadEpoch(of paneId: String) -> AvatarReadEpoch {
     AvatarReadEpoch(connection: connectionRevision, replays: agentSessionStarts[paneId] ?? 0)
   }
-  /// The kind of the refusal that made the saved access no good, when it did (`credentialRejected`).
-  public internal(set) var credentialRejection: String?
+  /// The refusal that made the saved access no good, when one did (`credentialRejected`).
+  public internal(set) var credentialRejection: CredentialRefusal?
   /// Why the route stopped and waits for the person ("Try again", or confirming a changed engine);
   /// `nil` while it is connected, connecting, or dialled again by a timer.
   public internal(set) var routeProblem: ClientFailure?
   public internal(set) var connectionText = ActiveProfile.values.connectingText
-  public var problem: String?
+  public var problem: String? { didSet { problemIsLostConnection = false } }
+  /// Whether `problem` says that the connection was lost (`tell`), which stops being true when it
+  /// returns. Any other problem waits for the person to dismiss it.
+  @ObservationIgnored private(set) var problemIsLostConnection = false
   /// How many failures of loads nobody asked for were only logged (`settleUnrequested`).
   @ObservationIgnored var quietFailures = 0
   /// The reads of a pane that wait for one another (`refresh(onPane:coalescing:)`).
@@ -103,6 +113,9 @@ public final class EngineClient {
   public internal(set) var remote = RemoteMachineState()
   public internal(set) var drafts: AgentPromptDrafts = .shared
   public internal(set) var engineCapabilities: Set<String> = []
+  /// What the engine offered when it last greeted this client, kept when the connection drops;
+  /// none while it has not answered.
+  public internal(set) var lastOffered: Set<String>?
   @ObservationIgnored let terminalSinks = TerminalOutputSinks()
   #if os(macOS)
     @ObservationIgnored let terminalViewRegistry = MacTerminalViewRegistry()
@@ -151,10 +164,18 @@ public final class EngineClient {
   @ObservationIgnored var agentTranscriptLoadsInFlight: [String: UInt64] = [:]
   @ObservationIgnored var harnessRefreshGeneration: UInt64 = 0
   @ObservationIgnored var modelRefreshGenerations: [String: UInt64] = [:]
-  @ObservationIgnored var editorWriteQueues: [String: [[TextEdit]]] = [:]
+  @ObservationIgnored var editorWriteQueues: [String: EditorWriteQueue] = [:]
   @ObservationIgnored var editorWriteTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var editorRefreshTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var editorRefreshGeneration: [String: UInt64] = [:]
+  /// Moves when a page of a file is asked for and when it is taken.
+  @ObservationIgnored var editorPageTurns: [String: UInt64] = [:]
+  /// What the turns and generations above are numbered from: a number is never given out twice.
+  @ObservationIgnored var editorReadClock: UInt64 = 0
+  /// How many pages a command of the person is waiting for, by file.
+  @ObservationIgnored var editorCommandReads: [String: Int] = [:]
+  /// The line a scroll asked for while a command was reading, and the page it was worked out from.
+  @ObservationIgnored var editorDroppedScrolls: [String: (line: UInt32, page: UInt64)] = [:]
   @ObservationIgnored var writingRefreshTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var writingRefreshGeneration: [String: UInt64] = [:]
   @ObservationIgnored let socket: String
@@ -214,7 +235,8 @@ public final class EngineClient {
             // Another Mac app already hosts the browser: connect without claiming it.
             if kind == ErrorKind.web_host_unavailable.rawValue { self.webHostRefused = true }
             if self.pairedDevice && ClientFailure.refusesCredential(kind: kind) {
-              self.credentialRejection = kind
+              self.credentialRejection = CredentialRefusal(
+                kind: kind, said: error.localizedDescription)
               self.disconnect()
               return
             }
@@ -239,12 +261,13 @@ public final class EngineClient {
   func disconnect() {
     (connected, engineCapabilities, remote.hasEnded, remote.dialling) = (false, [], true, false)
     resetAgentSession()
-    for task in editorWriteTasks.values { task.cancel() }
-    editorWriteTasks.removeAll()
-    editorWriteQueues.removeAll()
+    holdEditorWrites()
     for task in editorRefreshTasks.values { task.cancel() }
     editorRefreshTasks.removeAll()
     editorRefreshGeneration.removeAll()
+    editorPageTurns.removeAll()
+    editorCommandReads.removeAll()
+    editorDroppedScrolls.removeAll()
     for task in writingRefreshTasks.values { task.cancel() }
     writingRefreshTasks.removeAll()
     writingRefreshGeneration.removeAll()
@@ -503,46 +526,22 @@ public final class EngineClient {
     case .avatarModelsProgress: try avatarFace.applyProgress(params)
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
-      // The carrier of a move (contract 26) reads these; nothing draws them before it exists.
-      .moveUpdated, .moveProgress,
+      // The progress of a move is told by the phases of its updates (contract 26).
+      .moveProgress,
       // The keep-awake switch (contract 27) reads this later.
       .powerChanged:
       break
     case .writingChanged: try applyWritingEvent(params)
+    case .moveUpdated:
+      moves.accept(eventName, params)
+      openMoves.accept(eventName, params)
     }
   }
+
   func applyWorkspaceClosed(_ params: JsonValue) {
     let workspaceId = params["workspaceId"].string
     workspaces.removeAll { $0.workspaceId == workspaceId }
     forgetWorkspace(workspaceId)
-  }
-  func applyPaneEvent(_ eventName: EventName, _ params: JsonValue) throws {
-    switch eventName {
-    case .paneCreated:
-      try applyPaneCreated(params.decoded(PaneCreatedEvent.self))
-    case .paneUpdated, .paneRenamed:
-      let pane = try params["pane"].decoded(Pane.self)
-      acceptPane(pane)
-    case .paneClosed: removePane(params["paneId"].string)
-    case .paneStateChanged:
-      let event = try params.decoded(PaneStateChangedEvent.self)
-      if let pane = pane(event.paneId) {
-        // The engine sends the pane and then its state: a state the pane holds already is not a
-        // change for any view.
-        if pane.state != event.state || pane.source != event.source
-          || pane.confidence != event.confidence || pane.phrase != event.phrase
-        {
-          paneStore.update(event.paneId) {
-            $0.state = event.state
-            $0.source = event.source
-            $0.confidence = event.confidence
-            $0.phrase = event.phrase
-          }
-        }
-        if pane.mode == .agent && event.state == .dead { refreshHarnesses() }
-      }
-    default: break
-    }
   }
 
   func acceptPane(_ pane: Pane) {
@@ -597,6 +596,7 @@ public final class EngineClient {
     try applyEditorSnapshot(sections, panes: panes)
     try applyWritingSnapshot(sections, panes: panes)
     try applyProjectTrustSnapshot(sections)
+    try openMoves.load(sections)
     applyWebSnapshot(panes: panes)
     pairRequests = requests
     cursor = UInt64(result.cursor)!
@@ -675,13 +675,19 @@ public final class EngineClient {
       workspaceId: workspace.workspaceId, confirmed: paneLayoutState(for: workspace))
   }
   public func closePane(_ id: String) {
-    perform {
+    perform(onPane: id) {
       _ = try await self.mutation(
         .paneClose, PaneCloseParams(paneId: id, idempotencyKey: UUID().uuidString))
     }
   }
   /// Runs `action` without waiting for it; a failure becomes the visible `problem`.
   public func perform(_ action: @escaping @MainActor () async throws -> Void) {
-    Task { do { try await action() } catch { self.problem = error.localizedDescription } }
+    Task { do { try await action() } catch { self.tell(error) } }
+  }
+
+  /// Shows the person a failure of something they asked for.
+  func tell(_ error: any Error) {
+    problem = error.localizedDescription
+    if case ClientFailure.disconnected = error { problemIsLostConnection = true }
   }
 }

@@ -6,7 +6,7 @@ use super::{
     harness_menu::{Pick, Picker},
     keep_awake,
     machines::status_dot,
-    menus,
+    menus, terminal_harness,
     top_bar_popup::{inbox_button, popup_button, with_body},
     ui::{
         ChromeBold, HoverFill, OwnPress, Typeface, chrome_text, edge_fades, folder_row,
@@ -501,6 +501,9 @@ impl Workbench {
 
 type PaneOpener = fn(&mut Workbench, &mut Context<Workbench>);
 
+/// The row that opens a terminal, which the harnesses of a new terminal are listed under.
+const TERMINAL_ROW: &str = "terminal";
+
 /// The kinds the "+" button opens besides an agent, each with the row's id, its words and what
 /// opens it. A kind the desktop client cannot draw has no row: its place says so instead
 /// (`views::ui::not_available`), so the menu never leads to a pane that is only a notice. A web
@@ -508,7 +511,9 @@ type PaneOpener = fn(&mut Workbench, &mut Context<Workbench>);
 /// pane at all.
 fn open_pane_entries() -> Vec<(&'static str, &'static str, PaneOpener)> {
     let mut entries: Vec<(&'static str, &'static str, PaneOpener)> = vec![
-        ("terminal", "Terminal", |this, cx| this.open_pane(None, cx)),
+        (TERMINAL_ROW, "Terminal", |this, cx| {
+            this.open_pane(None, cx)
+        }),
         ("editor", "Editor", Workbench::open_editor_place),
         ("text", "Text", Workbench::open_new_text),
         (
@@ -545,11 +550,13 @@ impl Workbench {
             cx,
             Workbench::open_start,
         );
+        let machine = super::machines::add_row(cx, palette);
         let mut rows = vec![
             menus::heading(palette, "Start").into_any_element(),
             start,
             menus::heading(palette, "Open a workspace").into_any_element(),
             folder,
+            machine,
         ];
         let recent = menus::folder_rows(
             ("recent-folder", ""),
@@ -566,6 +573,9 @@ impl Workbench {
         rows.push(menus::heading(palette, "Open a pane").into_any_element());
         for (id, label, open) in open_pane_entries() {
             rows.push(menus::on_pick(menus::item(palette, id, label), cx, open));
+            if id == TERMINAL_ROW {
+                rows.extend(terminal_harness::menu_rows(self, palette, cx));
+            }
         }
         rows.extend(self.harness_rows(Picker::default(), palette, &pick, cx));
         // The avatar of the workspace, from an engine that has avatars: a workspace with none has no

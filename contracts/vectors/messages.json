@@ -2927,6 +2927,17 @@
       "result": {"acceptedBytes": 1}
     }
   },
+  {"name": "request:pane.view.say", "type": "RequestEnvelope", "value": {"jsonrpc": "2.0", "id": "request-1", "method": "pane.view.say", "params": {"paneId": "pane-1", "epoch": "8fa1552102ac4a43", "afterSeq": "7", "text": "go on", "idempotencyKey": "say-1"}}},
+  {"name": "response:pane.view.say", "type": "SuccessEnvelope", "value": {"jsonrpc": "2.0", "id": "request-1", "result": {"acceptedBytes": 18, "complete": true}}},
+  {"name": "PaneViewSayParams", "type": "PaneViewSayParams", "value": {"paneId": "pane-1", "epoch": "8fa1552102ac4a43", "afterSeq": "0", "text": "one\ntwo", "idempotencyKey": "say-2"}},
+  {"name": "PaneViewSayResult", "type": "PaneViewSayResult", "value": {"acceptedBytes": 0, "complete": false}},
+  {"name": "PaneViewPage:gates", "type": "PaneViewPage", "value": {"paneId": "pane-1", "harness": "registry.claude-acp", "state": "live", "items": [], "epoch": "8fa1552102ac4a43", "lastSeq": "7", "hasMore": false, "earlier": false, "reset": false, "ignoredRecords": 0, "reportsQuestions": true, "started": true, "idle": false}},
+  {"name": "ErrorKind:terminal_only", "type": "ErrorKind", "value": "terminal_only"},
+  {"name": "ErrorKind:harness_busy", "type": "ErrorKind", "value": "harness_busy"},
+  {"name": "PaneViewSayResult:withheld", "type": "PaneViewSayResult", "value": {"acceptedBytes": 15, "complete": false, "refused": "harness_busy"}},
+  {"name": "PaneViewAskParams:working", "type": "PaneViewAskParams", "value": {"harness": "registry.claude-acp", "event": "working"}},
+  {"name": "PaneViewAskParams:turn-end", "type": "PaneViewAskParams", "value": {"harness": "registry.claude-acp", "event": "settled", "turnEnded": true}},
+  {"name": "PaneViewBindParams:source", "type": "PaneViewBindParams", "value": {"harness": "registry.claude-acp", "sessionId": "s-1", "source": "startup"}},
   {"name": "PaneViewAskParams", "type": "PaneViewAskParams", "value": {"harness": "registry.codex-acp", "event": "settled"}},
   {"name": "PaneViewAskResult", "type": "PaneViewAskResult", "value": {"paneId": "pane-1", "shown": false}},
   {"name": "PaneViewAskEvent", "type": "PaneViewAskEvent", "value": "asked"},
@@ -4947,6 +4958,29 @@
     "value": "terminal"
   },
   {
+    "name": "AgentMessageDelivery",
+    "type": "AgentMessageDelivery",
+    "value": "waiting"
+  },
+  {
+    "name": "AgentMessageReason",
+    "type": "AgentMessageReason",
+    "value": "by_hand"
+  },
+  {
+    "name": "AgentListItem",
+    "type": "AgentListItem",
+    "value": {
+      "paneId": "00000000-0000-4000-8000-000000000001",
+      "name": "Reviews",
+      "harness": "OpenCode",
+      "kind": "terminal",
+      "workspaceName": "Soyeht",
+      "canReceive": true,
+      "reason": "by_hand"
+    }
+  },
+  {
     "name": "AgentListParams",
     "type": "AgentListParams",
     "value": {}
@@ -4977,6 +5011,17 @@
     "value": {
       "promptId": "00000000-0000-4000-8000-000000000003",
       "queued": true
+    }
+  },
+  {
+    "name": "AgentMessageResult:terminal",
+    "type": "AgentMessageResult",
+    "value": {
+      "promptId": "00000000-0000-4000-8000-000000000003",
+      "queued": true,
+      "messageId": "m:F8C1",
+      "delivery": "held",
+      "reason": "by_hand"
     }
   },
   {
@@ -14748,6 +14793,7 @@
   {"name": "EngineCapability:session-move", "type": "EngineCapability", "value": "session-move"},
   {"name": "SnapshotSection:moves", "type": "SnapshotSection", "value": "moves"},
   {"name": "ErrorKind:move_refused", "type": "ErrorKind", "value": "move_refused"},
+  {"name": "ErrorKind:connection_limit_reached", "type": "ErrorKind", "value": "connection_limit_reached"},
   {"name": "move-refused-error-data", "type": "ErrorData", "value": {"kind": "move_refused", "moveReason": "turn_running", "side": "source"}},
   {"name": "Pane:moving", "type": "Pane", "value": {"paneId": "00000000-0000-4000-8000-000000000001", "workspaceId": "00000000-0000-4000-8000-000000000003", "name": "Reviewer", "cwd": "/tmp/soyeht-test", "mode": "agent", "state": "idle", "source": "protocol", "confidence": 0.5, "phrase": "example", "generation": 1, "cols": 1, "rows": 1, "record": false, "move": {"moveId": "00000000-0000-4000-8000-000000000002", "state": "prepared", "peer": {"engineId": "00000000-0000-4000-8000-000000000005", "name": "Linux box"}}}},
   {"name": "request:move.check", "type": "RequestEnvelope", "value": {"jsonrpc": "2.0", "id": "move-check-1", "method": "move.check", "params": {"paneId": "00000000-0000-4000-8000-000000000001"}}},

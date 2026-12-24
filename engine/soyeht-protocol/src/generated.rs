@@ -205,6 +205,12 @@ pub enum ErrorKind {
     TooManyOpenFiles,
     #[serde(rename = "move_refused")]
     MoveRefused,
+    #[serde(rename = "terminal_only")]
+    TerminalOnly,
+    #[serde(rename = "harness_busy")]
+    HarnessBusy,
+    #[serde(rename = "connection_limit_reached")]
+    ConnectionLimitReached,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -1278,6 +1284,8 @@ pub struct PaneViewBindParams {
     pub session_id: String,
     #[serde(rename = "transcriptPath", skip_serializing_if = "Option::is_none")]
     pub transcript_path: Option<String>,
+    #[serde(rename = "source", skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewBindResult {
@@ -1292,6 +1300,8 @@ pub enum PaneViewAskEvent {
     Asked,
     #[serde(rename = "settled")]
     Settled,
+    #[serde(rename = "working")]
+    Working,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewAskParams {
@@ -1305,6 +1315,8 @@ pub struct PaneViewAskParams {
     pub summary: Option<String>,
     #[serde(rename = "truncated", skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
+    #[serde(rename = "turnEnded", skip_serializing_if = "Option::is_none")]
+    pub turn_ended: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewAskResult {
@@ -1323,6 +1335,28 @@ pub struct PaneViewAnswerParams {
     pub option_id: String,
     #[serde(rename = "idempotencyKey")]
     pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewSayParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "epoch")]
+    pub epoch: String,
+    #[serde(rename = "afterSeq")]
+    pub after_seq: Decimal,
+    #[serde(rename = "text")]
+    pub text: String,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewSayResult {
+    #[serde(rename = "acceptedBytes")]
+    pub accepted_bytes: u32,
+    #[serde(rename = "complete")]
+    pub complete: bool,
+    #[serde(rename = "refused", skip_serializing_if = "Option::is_none")]
+    pub refused: Option<ErrorKind>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewPage {
@@ -1346,6 +1380,12 @@ pub struct PaneViewPage {
     pub reset: bool,
     #[serde(rename = "ignoredRecords")]
     pub ignored_records: u32,
+    #[serde(rename = "reportsQuestions", skip_serializing_if = "Option::is_none")]
+    pub reports_questions: Option<bool>,
+    #[serde(rename = "started", skip_serializing_if = "Option::is_none")]
+    pub started: Option<bool>,
+    #[serde(rename = "idle", skip_serializing_if = "Option::is_none")]
+    pub idle: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewChangedEvent {
@@ -1978,9 +2018,26 @@ pub struct AgentMessageSource {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentListParams {}
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentListItem {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "harness")]
+    pub harness: String,
+    #[serde(rename = "kind", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<AgentMessageKind>,
+    #[serde(rename = "workspaceName", skip_serializing_if = "Option::is_none")]
+    pub workspace_name: Option<String>,
+    #[serde(rename = "canReceive", skip_serializing_if = "Option::is_none")]
+    pub can_receive: Option<bool>,
+    #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<AgentMessageReason>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentListResult {
     #[serde(rename = "items")]
-    pub items: Vec<AgentMessageSource>,
+    pub items: Vec<AgentListItem>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentMessageParams {
@@ -2003,6 +2060,50 @@ pub struct AgentMessageResult {
     pub queued: bool,
     #[serde(rename = "messageId", skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
+    #[serde(rename = "delivery", skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<AgentMessageDelivery>,
+    #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<AgentMessageReason>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum AgentMessageDelivery {
+    #[serde(rename = "typing_now")]
+    TypingNow,
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "held")]
+    Held,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum AgentMessageReason {
+    #[serde(rename = "busy")]
+    Busy,
+    #[serde(rename = "draft")]
+    Draft,
+    #[serde(rename = "question")]
+    Question,
+    #[serde(rename = "starting")]
+    Starting,
+    #[serde(rename = "behind")]
+    Behind,
+    #[serde(rename = "not_running")]
+    NotRunning,
+    #[serde(rename = "turn_end")]
+    TurnEnd,
+    #[serde(rename = "by_hand")]
+    ByHand,
+    #[serde(rename = "unverified")]
+    Unverified,
+    #[serde(rename = "no_paste")]
+    NoPaste,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum AgentProblemKind {
@@ -2407,6 +2508,8 @@ pub struct HarnessInfo {
     pub package: Option<String>,
     #[serde(rename = "packageLocked", skip_serializing_if = "Option::is_none")]
     pub package_locked: Option<bool>,
+    #[serde(rename = "startsInTerminal", skip_serializing_if = "Option::is_none")]
+    pub starts_in_terminal: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ModelRefusal {
@@ -5805,6 +5908,8 @@ pub enum EngineCapability {
     Avatars,
     #[serde(rename = "session-move")]
     SessionMove,
+    #[serde(rename = "view-say")]
+    ViewSay,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WebInteractionMode {
@@ -8205,6 +8310,8 @@ pub enum Request {
     PaneViewAsk(PaneViewAskParams),
     #[serde(rename = "pane.view.answer")]
     PaneViewAnswer(PaneViewAnswerParams),
+    #[serde(rename = "pane.view.say")]
+    PaneViewSay(PaneViewSayParams),
     #[serde(rename = "agent.list")]
     AgentList(AgentListParams),
     #[serde(rename = "agent.message")]
@@ -8703,6 +8810,12 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "pane.view.answer",
         "PaneViewAnswerParams",
         "PaneInputResult",
+        true,
+    ),
+    (
+        "pane.view.say",
+        "PaneViewSayParams",
+        "PaneViewSayResult",
         true,
     ),
     ("agent.list", "AgentListParams", "AgentListResult", false),
@@ -9337,6 +9450,7 @@ pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
     ("pane.prompt", "paneId"),
     ("pane.view.read", "paneId"),
     ("pane.view.answer", "paneId"),
+    ("pane.view.say", "paneId"),
     ("agent.message", "targetPaneId"),
     ("pane.queue.list", "paneId"),
     ("pane.queue.remove", "paneId"),
@@ -11016,6 +11130,7 @@ pub mod method {
     pub const PANE_VIEW_BIND: &str = "pane.view.bind";
     pub const PANE_VIEW_ASK: &str = "pane.view.ask";
     pub const PANE_VIEW_ANSWER: &str = "pane.view.answer";
+    pub const PANE_VIEW_SAY: &str = "pane.view.say";
     pub const AGENT_LIST: &str = "agent.list";
     pub const AGENT_MESSAGE: &str = "agent.message";
     pub const AGENT_REPORT_PROBLEM: &str = "agent.report_problem";
@@ -11431,6 +11546,9 @@ pub fn error_code(kind: &ErrorKind) -> i64 {
         ErrorKind::PairingCodeInvalid => -32048,
         ErrorKind::TooManyOpenFiles => -32049,
         ErrorKind::MoveRefused => -32050,
+        ErrorKind::TerminalOnly => -32051,
+        ErrorKind::HarnessBusy => -32052,
+        ErrorKind::ConnectionLimitReached => -32055,
         #[cfg(feature = "open-enums")]
         ErrorKind::Unknown => -32018,
     }

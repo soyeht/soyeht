@@ -3,6 +3,7 @@ package com.soyeht.next.android.ui
 import com.soyeht.next.android.Destination
 import kotlin.math.ceil
 import kotlin.math.floor
+import uniffi.soyeht_android.Link
 import uniffi.soyeht_android.PaneKind
 import uniffi.soyeht_android.PaneRow
 
@@ -21,6 +22,12 @@ object Board {
 
     /** The room the tabs and the status line take over the panes, in dp. */
     const val CHROME_HEIGHT = 120f
+
+    /**
+     * An empty board invites the person to open a pane only while the computer is connected. Otherwise the panes are
+     * not known, and the notice over the board says why and what to do.
+     */
+    fun invitesToOpenAPane(link: Link?): Boolean = link == Link.Connected
 
     /** Either [columns] by [rows] panes are shown, or, with [tabs], one pane at a time under a strip of tabs. */
     data class Plan(val columns: Int, val rows: Int, val tabs: Boolean)

@@ -323,20 +323,14 @@ impl Workbench {
     ) -> AnyElement {
         let sync = self.state.editors.trees.sync(workspace_id);
         self.run_effects(sync);
-        let connected = self.state.connection == soyeht_client::Connection::Connected;
         let panel = self.project_panel(cx, palette, None, workspace_id);
-        let detail = if connected {
-            "Pick one in Files."
-        } else {
-            "Waiting for the engine."
-        };
         let message = match self.state.editors.refusal(workspace_id) {
             Some(refusal) => refusal_state(refusal, palette),
             None => empty_state(
                 palette,
                 Some(Icon::FileText),
                 "Open a file to begin",
-                Some(detail.into()),
+                Some("Pick one in Files.".into()),
             ),
         };
         pane_card_shell(palette)

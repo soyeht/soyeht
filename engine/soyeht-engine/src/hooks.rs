@@ -45,11 +45,29 @@ pub trait Hooks: Send + Sync {
         None
     }
 
+    /// Runs where a request does its disk work, or counts a whole document, just before it: on a
+    /// thread that does not hold the Core lock (ADR 0079). `method` is the request's. A test holds
+    /// one request there and sees that the others, and terminal output, go on.
+    fn before_disk_work(&self, _method: &str) {}
+
     /// The file that says an administrator manages the servers of Claude Code (ADR 0165), in place
     /// of the system's. A test points it into its own folder, so the machine it runs on does not
     /// decide the result.
     fn claude_managed_servers(&self) -> Option<std::path::PathBuf> {
         None
+    }
+
+    /// Whether the engine answers a harness that asks whether its reports are read (ADR 0211): what
+    /// the platform says. A test sets it to see both on every system.
+    fn answers_status_questions(&self) -> bool {
+        soyeht_platform::terminal::ANSWERS_STATUS_QUESTIONS
+    }
+
+    /// Whether the time a harness switch has for its new agent is over before the clock says so,
+    /// which is how a test sees both sides of the deadline without waiting for it. `false` is the
+    /// shipped engine's.
+    fn switch_time_is_over(&self) -> bool {
+        false
     }
 
     /// Whether closing the process a harness switch retired fails.
@@ -96,6 +114,12 @@ pub trait Hooks: Send + Sync {
         std::time::Duration::ZERO
     }
 
+    /// Whether starting the second read of a move's commit fails, as a worker pool that takes no
+    /// more work does. `false` is the shipped engine's.
+    fn fail_move_commit_start(&self) -> bool {
+        false
+    }
+
     /// How long the packing of a move waits before it reads the folder, so a test can act while a
     /// move is `preparing` (contract 26, section 8.2). `Duration::ZERO` is the shipped engine's.
     fn move_pack_delay(&self) -> std::time::Duration {
@@ -117,7 +141,7 @@ pub trait Hooks: Send + Sync {
 
     /// How long a harness may take to load a session a move placed before the pane gives it up
     /// and opens a new one from the package (contract 26, section 6.2), in milliseconds. A test
-    /// shortens it. The harness switch's own timeout is the shipped engine's.
+    /// shortens it.
     fn placed_session_load_ms(&self) -> u64 {
         soyeht_protocol::limits::HARNESS_SWITCH_TIMEOUT_SEC as u64 * 1000
     }
@@ -228,6 +252,18 @@ pub trait Hooks: Send + Sync {
     /// A recognizer that replaces the system's for `ink.recognize`.
     fn ink_recognizer(&self) -> Option<Box<dyn Recognizer>> {
         None
+    }
+
+    /// Run off the Core lock just before `pane.view.say` writes its paste: a test has the harness
+    /// say something between the engine's check and the write.
+    fn view_say_before_paste(&self) -> Box<dyn FnOnce() + Send> {
+        Box::new(|| {})
+    }
+
+    /// Run off the Core lock once the paste of `pane.view.say` is written, before the engine
+    /// checks again for its Enter.
+    fn view_say_after_paste(&self) -> Box<dyn FnOnce() + Send> {
+        Box::new(|| {})
     }
 
     /// Whether [`Hooks::lock_held`] wants to hear of every hold of the Core lock. Asked as the lock

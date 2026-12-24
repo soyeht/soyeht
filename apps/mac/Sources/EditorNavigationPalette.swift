@@ -53,13 +53,14 @@ struct EditorNavigationPalette: View {
         .keepsHostPathsOut(of: $query, for: client)
       if activeMode == .project { replacementField }
       resultList
-      if let status {
-        Text(status).font(MacTheme.ui(MacTheme.TypeScale.small))
+      if let said = status ?? linePreview {
+        Text(said).font(MacTheme.ui(MacTheme.TypeScale.small))
           .foregroundStyle(MacTheme.secondary)
       }
     }
-    .padding(MacTheme.Space.x14).frame(width: 620).frame(maxHeight: 520)
+    .padding(MacTheme.Space.x14).frame(maxWidth: .infinity).frame(maxHeight: 520)
     .floatingSurface(.sheet)
+    .macCover(.editorPalette)
     .task(id: searchKey) { await updateResults() }
     .task {
       // The overlay is inserted in the same update that opens the palette. Wait until SwiftUI
@@ -77,10 +78,10 @@ struct EditorNavigationPalette: View {
       Image(systemName: activeMode == .commands ? "command" : "magnifyingglass")
         .font(.system(size: 13, weight: .semibold)).foregroundStyle(MacTheme.accent)
       Text(activeMode.title)
-        .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
+        .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold)).lineLimit(1)
       Spacer()
       Text("esc").font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .semibold))
-        .foregroundStyle(MacTheme.secondary)
+        .foregroundStyle(MacTheme.secondary).fixedSize()
     }
   }
 
@@ -90,7 +91,7 @@ struct EditorNavigationPalette: View {
         .textFieldStyle(.plain).floatingField()
         .keepsHostPathsOut(of: $replacement, for: client)
       Button("Replace all") { replaceAll() }
-        .buttonStyle(.floatingPrimary).disabled(query.isEmpty)
+        .buttonStyle(.floatingPrimary).disabled(query.isEmpty).fixedSize()
     }
   }
 
@@ -108,7 +109,10 @@ struct EditorNavigationPalette: View {
         ForEach(matches, id: \.paletteId) { match in
           matchRow(match)
         }
-        if filteredCommands.isEmpty && symbols.isEmpty && matches.isEmpty && !query.isEmpty {
+        // A line number has no result list to be empty.
+        if activeMode != .line && filteredCommands.isEmpty && symbols.isEmpty && matches.isEmpty
+          && !query.isEmpty
+        {
           Text("No matches")
             .font(MacTheme.ui(MacTheme.TypeScale.caption))
             .foregroundStyle(MacTheme.secondary).padding(.vertical, MacTheme.Space.x18)
@@ -127,12 +131,13 @@ struct EditorNavigationPalette: View {
           .frame(width: 20).foregroundStyle(MacTheme.accent)
         VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
           Text(command.title).font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
+            .lineLimit(1)
           Text(command.hint).font(MacTheme.ui(MacTheme.TypeScale.small))
-            .foregroundStyle(MacTheme.secondary)
+            .foregroundStyle(MacTheme.secondary).lineLimit(1)
         }
         Spacer()
         Text(command.shortcut).font(MacTheme.mono(MacTheme.TypeScale.small))
-          .foregroundStyle(MacTheme.muted)
+          .foregroundStyle(MacTheme.muted).fixedSize()
       }
       .padding(.horizontal, MacTheme.Space.x10).frame(height: 46)
       .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
@@ -148,7 +153,7 @@ struct EditorNavigationPalette: View {
           .frame(width: 20).foregroundStyle(MacTheme.secondary)
         VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
           Text(match.path).font(MacTheme.mono(MacTheme.TypeScale.caption, weight: .semibold))
-            .lineLimit(1)
+            .lineLimit(1).truncationMode(.middle)
           if !match.preview.isEmpty {
             Text(match.preview).font(MacTheme.mono(MacTheme.TypeScale.small))
               .foregroundStyle(MacTheme.secondary).lineLimit(1)
@@ -158,7 +163,7 @@ struct EditorNavigationPalette: View {
         Text(
           "\(identifier: UInt64(match.range.start.line) + 1):\(identifier: UInt64(match.range.start.column) + 1)"
         )
-        .font(MacTheme.mono(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.muted)
+        .font(MacTheme.mono(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.muted).fixedSize()
       }
       .padding(.horizontal, MacTheme.Space.x10).frame(height: 46)
       .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
@@ -174,12 +179,13 @@ struct EditorNavigationPalette: View {
           .frame(width: 20).foregroundStyle(MacTheme.accent)
         VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
           Text(symbol.name).font(MacTheme.mono(MacTheme.TypeScale.caption, weight: .semibold))
+            .lineLimit(1)
           Text("Symbol · \(symbol.kind.rawValue)")
             .font(MacTheme.ui(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.secondary)
         }
         Spacer()
         Text("\(identifier: UInt64(symbol.selectionRange.start.line) + 1)")
-          .font(MacTheme.mono(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.muted)
+          .font(MacTheme.mono(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.muted).fixedSize()
       }
       .padding(.horizontal, MacTheme.Space.x10).frame(height: 46)
       .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
@@ -188,6 +194,14 @@ struct EditorNavigationPalette: View {
 
   private var activeMode: EditorPaletteMode { mode ?? .commands }
   private var searchKey: String { "\(activeMode.rawValue):\(query)" }
+
+  /// Where Return will go from a Go to Line entry.
+  private var linePreview: String? {
+    guard activeMode == .line else { return nil }
+    let view = client.selectedEditorFile
+    return EditorNavigationTarget.preview(
+      of: query, lineCount: view?.viewport == nil ? nil : view?.file.lineCount)
+  }
 
   private var filteredCommands: [EditorCommand] {
     guard activeMode == .commands || activeMode == .everywhere else { return [] }
@@ -290,8 +304,8 @@ struct EditorNavigationPalette: View {
     guard let file = client.selectedEditorFile?.file else { return }
     Task { @MainActor in
       do {
-        _ = try await client.readEditorFile(
-          fileId: file.fileId, fromLine: symbol.selectionRange.start.line, lineCount: 200)
+        let start = symbol.selectionRange.start
+        try await client.goToEditorLine(file.fileId, line: start.line, column: start.column)
         mode = nil
       } catch { status = error.localizedDescription }
     }
@@ -306,14 +320,15 @@ struct EditorNavigationPalette: View {
   }
 
   private func goToLine() {
-    guard let line = UInt32(query), line > 0, let file = client.selectedEditorFile else {
-      status = "Enter a line number in an open editor file"
+    guard let line = EditorNavigationTarget.line(named: query),
+      let file = client.selectedEditorFile
+    else {
+      status = EditorNavigationTarget.noLineNamed
       return
     }
     Task { @MainActor in
       do {
-        _ = try await client.readEditorFile(
-          fileId: file.file.fileId, fromLine: line - 1, lineCount: 200)
+        try await client.goToEditorLine(file.file.fileId, line: line)
         mode = nil
       } catch { status = error.localizedDescription }
     }
@@ -338,7 +353,7 @@ struct EditorNavigationPalette: View {
     }
     Task { @MainActor in
       do {
-        _ = try await client.formatEditorFile(fileId: file.fileId, baseRevision: file.revision)
+        _ = try await client.formatEditorFile(file.fileId)
         mode = nil
       } catch { status = error.localizedDescription }
     }

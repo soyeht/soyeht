@@ -5,7 +5,7 @@ use super::Workbench;
 use crate::web_page::{Signal, WebRegistry};
 use gpui::{Context, Entity, Focusable};
 use soyeht_client::{Command, Event};
-use soyeht_protocol::{PaneMode, WebNavigationAction};
+use soyeht_protocol::{Pane, PaneMode, WebNavigationAction};
 use std::sync::Arc;
 
 impl Workbench {
@@ -36,6 +36,7 @@ impl Workbench {
             || self.switch.is_some()
             || self.state.trust_prompt().is_some()
             || self.state.avatar_settings().is_some()
+            || self.machines.adding().is_some()
             || self.stage.gestures.dragging_divider()
     }
 
@@ -65,17 +66,40 @@ impl Workbench {
         else {
             return;
         };
-        registry.sync(
-            self.state
-                .panes()
-                .iter()
-                .filter(|pane| pane.mode == PaneMode::Web),
-        );
+        registry.sync(self.web_panes());
+        self.tell_pages_of_agents();
+    }
+
+    /// Each page learns whether an agent has driven its pane, however young the page is.
+    fn tell_pages_of_agents(&self) {
+        let Some(registry) = &self.web else {
+            return;
+        };
+        for pane in self.web_panes() {
+            if self.state.agent_has_driven(&pane.pane_id)
+                && let Some(page) = registry.get(&pane.pane_id)
+            {
+                page.control().note_agent_driving();
+            }
+        }
+    }
+
+    /// The web panes of the machine in view.
+    fn web_panes(&self) -> impl Iterator<Item = &Pane> {
+        self.state
+            .panes()
+            .iter()
+            .filter(|pane| pane.mode == PaneMode::Web)
     }
 
     fn web_signal(&mut self, signal: &Signal, cx: &mut Context<Self>) {
         match signal {
-            Signal::Created(_) => cx.notify(),
+            Signal::Created(_) => {
+                if self.machines.in_view_is_local() {
+                    self.tell_pages_of_agents();
+                }
+                cx.notify();
+            }
             Signal::Frame(pane_id) => {
                 if let Some(surface) = self
                     .panes
@@ -125,6 +149,17 @@ impl Workbench {
             soyeht_platform::log::failure("desktop.web_report_failed", &failure);
         }
         cx.notify();
+    }
+
+    /// The pages went on while another machine was in view: their addresses are read again.
+    pub(crate) fn refresh_web_addresses(&mut self, cx: &mut Context<Self>) {
+        if !self.machines.in_view_is_local() {
+            return;
+        }
+        let pages: Vec<String> = self.web_panes().map(|pane| pane.pane_id.clone()).collect();
+        for pane_id in pages {
+            self.web_state(&pane_id, cx);
+        }
     }
 
     /// Sends a web pane to `address`. The engine checks it and asks this window's page to go.

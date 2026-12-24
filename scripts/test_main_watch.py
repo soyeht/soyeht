@@ -505,6 +505,18 @@ class PassTests(WatchCase):
         self.assertNotIn("last_sha", status)
         self.assertEqual(self.gh_calls(), [])
 
+    def test_a_fetch_that_fails_is_not_a_red_main_and_leaves_the_pass_open(self):
+        with self.scripted("pass"):
+            self.assertEqual(self.watch("--apply"), 0)
+        before = self.status()
+        with mock.patch.object(main_watch.gate_worktree, "git", side_effect=RuntimeError("git fetch failed")), \
+                mock.patch.object(post_merge, "main", side_effect=AssertionError("ran the gate")):
+            self.assertEqual(self.watch("--apply"), main_watch.INFRASTRUCTURE_EXIT)
+        status = self.status()
+        self.assertEqual((status["result"], status["note"]), ("infrastructure", "origin/main could not be fetched"))
+        self.assertEqual((status["last_sha"], status["head"]), (before["last_sha"], before["head"]))
+        self.assertEqual(self.gh_calls(), [])
+
     def test_only_one_pass_at_a_time(self):
         self.health.mkdir(parents=True)
         with (self.health / main_watch.LOCK_FILE).open("w") as lock:
@@ -583,7 +595,8 @@ class HelperTests(unittest.TestCase):
                          "host")
 
     def test_the_script_never_forces_a_push_or_touches_other_branches(self):
-        source = Path(main_watch.__file__).read_text()
+        source = "".join(Path(main_watch.__file__).with_name(f"{name}.py").read_text()
+                         for name in ("main_watch", "main_watch_pull_request", "main_watch_baseline"))
         for forbidden in ("--force-with-lease", "push -f", "push --force", "reset --hard", "checkout main"):
             self.assertNotIn(forbidden, source)
         pushes = [line for line in source.splitlines() if '"push"' in line]

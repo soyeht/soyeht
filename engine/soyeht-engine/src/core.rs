@@ -8,7 +8,10 @@ use crate::{
     tasks::{revision::GitRevision, worktree::CommandWorktree},
 };
 use serde_json::{Value, json};
-use soyeht_platform::log::{self, Line};
+use soyeht_platform::{
+    hold_cost::step,
+    log::{self, Line},
+};
 use soyeht_protocol::{
     PaneState, PaneStateChangedDraft, StateSource, event,
     profile::{DEV, PTYD_SOCKET, Profile},
@@ -87,6 +90,8 @@ pub struct Core {
     pub vcs: soyeht_vcs::Service,
     pub editor: crate::editor::Service,
     pub(crate) project_watches: crate::editor::ProjectWatches,
+    /// The deletes of project entries under way (`editor/project_delete.rs`).
+    project_deletes: crate::editor::ProjectDeletes,
     pub(crate) skill_watches: crate::skills::Watches,
     /// What the tick remembers between its runs (ADR 0147, step 1b).
     tick: crate::tick_due::State,
@@ -237,6 +242,7 @@ impl Core {
                     .unwrap_or_else(|| Box::new(crate::editor::SystemFiles)),
             ))),
             project_watches: Default::default(),
+            project_deletes: Default::default(),
             skill_watches: Default::default(),
             tick: Default::default(),
             languages: crate::languages::Service::restore(language_servers)?,
@@ -324,6 +330,10 @@ impl Core {
         Ok(())
     }
 
+    pub(crate) fn project_deletes(&mut self) -> &mut crate::editor::ProjectDeletes {
+        &mut self.project_deletes
+    }
+
     pub(crate) fn move_progress(&mut self) -> &mut crate::moves::Progress {
         &mut self.move_progress
     }
@@ -363,26 +373,7 @@ impl Core {
     where
         F: FnOnce(&Change<'_>) -> soyeht_store::database::Result<(Value, Vec<(String, Value)>)>,
     {
-        let client = self
-            .clients
-            .get(connection)
-            .ok_or_else(|| errors::unauthorized("Connection not found"))?;
-        let actor = self.actor_json(connection)?;
-        let key = params["idempotencyKey"]
-            .as_str()
-            .ok_or_else(|| errors::invalid("Missing idempotency key"))?;
-        let fingerprint = crate::auth::call_fingerprint(method, params);
-        let mutation = StorePort::mutate_as(
-            &mut self.store,
-            &client.scope,
-            key,
-            &fingerprint,
-            Some(&actor),
-            change,
-        )
-        .map_err(errors::storage)?;
-        self.publish(&mutation.events)?;
-        Ok(mutation)
+        crate::caller::Caller::of(self, connection, method, params)?.mutate(self, change)
     }
 
     /// Who the connection is, as the store records it with an idempotency receipt.
@@ -560,7 +551,13 @@ impl Core {
             return Ok(());
         }
         if let Some(instance) = existing.filter(|instance| !instance.closed) {
-            return self.adopt(id, instance);
+            if self.agent_leaves(id, instance) {
+                return self.replace_agent_process(id, instance);
+            }
+            self.adopt(id, instance)?;
+            // What it printed meanwhile is old.
+            self.terminal_status_mut().found_again(id);
+            return Ok(());
         }
         if self.agents.has(id) {
             if self.agents.require(id)?.state.phase == crate::agents::state::Phase::Faulted {
@@ -620,6 +617,8 @@ impl Core {
         // A harness that is already running, and idle, prints nothing to be noticed by: read the
         // pane once now that it has a process.
         self.foreground_mut().note_output(id);
+        self.terminal_status_mut()
+            .adopted(id, &instance.instance_id);
         let mut saved = self.pane(id)?.stored.clone();
         saved.instance_id = Some(instance.instance_id.clone());
         saved.supervisor_id = Some(instance.supervisor_id.clone());
@@ -635,7 +634,7 @@ impl Core {
         saved.pane.phrase = if instance.exit_code.is_some() {
             "Shell exited"
         } else {
-            "Shell active"
+            crate::terminal_status::SHELL_ACTIVE
         }
         .into();
         // The size is durable: nobody waits for the supervisor to take it.
@@ -647,7 +646,8 @@ impl Core {
         self.save_runtime(id, saved)
     }
 
-    pub fn save_runtime(&mut self, id: &str, saved: StoredPane) -> Result<()> {
+    pub fn save_runtime(&mut self, id: &str, mut saved: StoredPane) -> Result<()> {
+        crate::terminal_status::end_with_the_process(&mut saved.pane);
         let state_changed = state_event(&saved)?;
         self.save_pane(id, saved, "runtime", vec![state_changed])
     }
@@ -659,6 +659,14 @@ impl Core {
 
     pub(crate) fn foreground_mut(&mut self) -> &mut crate::terminal_foreground::Service {
         &mut self.tick.foreground
+    }
+
+    pub(crate) fn terminal_status(&self) -> &crate::terminal_status::Service {
+        &self.tick.terminal_status
+    }
+
+    pub(crate) fn terminal_status_mut(&mut self) -> &mut crate::terminal_status::Service {
+        &mut self.tick.terminal_status
     }
 
     /// The records of the harnesses in terminal panes that clients read (contract 28).
@@ -691,10 +699,11 @@ impl Core {
         self.isolated("harness_switches", Self::advance_harness_switches);
         self.isolated("retired_agents", Self::cleanup_retired_agent_processes);
         self.isolated("experiment_captures", Self::reconcile_experiment_captures);
-        let drained = self.drain_panes();
+        let drained = step("panes", || self.drain_panes());
         self.isolated("foreground", Self::advance_foreground);
+        self.isolated("terminal_status", crate::terminal_status::advance);
         self.isolated("rendered_views", crate::rendered_view::advance);
-        self.advance_language_servers();
+        step("languages", || self.advance_language_servers());
         self.isolated("task_reviews", Self::advance_task_reviews);
         self.isolated("task_feedback", Self::advance_task_feedback);
         self.isolated("task_blocking", Self::advance_task_blocking);
@@ -705,8 +714,8 @@ impl Core {
         drained
     }
 
-    fn isolated(&mut self, subsystem: &'static str, step: fn(&mut Self) -> Result<()>) {
-        let result = step(self);
+    fn isolated(&mut self, subsystem: &'static str, work: fn(&mut Self) -> Result<()>) {
+        let result = step(subsystem, || work(self));
         self.background.report(subsystem, &result);
     }
 

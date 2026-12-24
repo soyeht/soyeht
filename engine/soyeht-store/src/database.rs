@@ -4,12 +4,21 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use soyeht_platform::fs::{set_private_dir, set_private_file, sync_directory};
 use soyeht_protocol::ErrorKind;
-use std::{fmt, fs, io, path::Path, time::Duration};
+use std::{
+    cell::Cell,
+    fmt, fs, io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use uuid::Uuid;
 
 mod migrations;
 
-pub const SCHEMA_VERSION: u32 = 42;
+pub const SCHEMA_VERSION: u32 = 43;
+/// What the operation key of a message of `pane.view.say` starts with. The engine's orphan sweep
+/// leaves its intent for [`Store::prune`]: a message is never typed a second time while its key is
+/// remembered.
+pub const MESSAGE_OPERATION: &str = "say-";
 
 #[derive(Debug)]
 pub enum Error {
@@ -100,6 +109,7 @@ pub enum Error {
     InvalidAdapterAcknowledgement,
     InvalidProjectTrust,
     InvalidMove,
+    InvalidTerminalMessage,
     InvalidAvatar,
     AvatarInUse,
     StaleAvatarBinding,
@@ -209,6 +219,7 @@ impl fmt::Display for Error {
             Self::InvalidAdapterAcknowledgement => f.write_str("invalid adapter acknowledgement"),
             Self::InvalidProjectTrust => f.write_str("invalid project trust"),
             Self::InvalidMove => f.write_str("invalid move"),
+            Self::InvalidTerminalMessage => f.write_str("invalid terminal message"),
             Self::InvalidAvatar => f.write_str("invalid avatar"),
             Self::AvatarInUse => f.write_str("an open workspace has this avatar"),
             Self::StaleAvatarBinding => f.write_str("the avatar binding changed since it was read"),
@@ -322,6 +333,10 @@ pub struct Snapshot {
 pub struct Store {
     pub(crate) connection: Connection,
     pub db_id: String,
+    /// The database file, for the checkpoint's own connection.
+    pub(crate) path: PathBuf,
+    /// The change counter when the length of the log was last looked at (`checkpoint_due`).
+    pub(crate) log_seen: Cell<u64>,
     pub(crate) resting: crate::resting::Resting,
 }
 
@@ -383,7 +398,10 @@ impl Store {
         if version > SCHEMA_VERSION {
             return Err(Error::FutureVersion(version));
         }
-        connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA wal_autocheckpoint=1000;")?;
+        connection.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
+        )?;
+        crate::checkpoint::checkpoint_long_logs(&connection);
         if version < SCHEMA_VERSION {
             if existed {
                 backup_before_migration(&connection, directory)?;
@@ -479,6 +497,8 @@ impl Store {
         Ok(Self {
             connection,
             db_id,
+            path,
+            log_seen: Cell::new(0),
             resting: Default::default(),
         })
     }
@@ -700,6 +720,7 @@ impl Store {
         Ok((through, events))
     }
 
+    /// Deletes the rows that are too old to be asked for.
     pub fn prune(&mut self) -> Result<()> {
         let tx = self
             .connection
@@ -712,9 +733,13 @@ impl Store {
                 Utc::now().timestamp() - 7 * 86400
             ],
         )?;
+        let day_ago = Utc::now().timestamp() - 86400;
+        tx.execute("DELETE FROM idempotency WHERE created_unix<?1", [day_ago])?;
+        // A message of `pane.view.say` whose outcome nobody recorded is remembered as long as a
+        // receipt; the intents of other inputs are the engine's sweep's to drop.
         tx.execute(
-            "DELETE FROM idempotency WHERE created_unix<?1",
-            [Utc::now().timestamp() - 86400],
+            "DELETE FROM input_intents WHERE operation_key LIKE ?1 AND created_unix<?2",
+            params![format!("{MESSAGE_OPERATION}%"), day_ago],
         )?;
         tx.execute(
             "DELETE FROM pair_requests WHERE expires_unix<=?1",
@@ -724,9 +749,8 @@ impl Store {
             "DELETE FROM pair_windows WHERE expires_unix<=?1",
             [Utc::now().timestamp()],
         )?;
+        crate::terminal_messages::prune(&tx, Utc::now().timestamp_millis())?;
         tx.commit()?;
-        self.connection
-            .execute_batch("PRAGMA wal_checkpoint(PASSIVE)")?;
         Ok(())
     }
 }

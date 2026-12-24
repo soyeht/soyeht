@@ -1,7 +1,7 @@
 # Contract 29 · Messages to a terminal harness
 
-Status: PROPOSED. A terminal harness can already send (`agent.message` with the pane's binding, contract 08)
-and is listed by name (contract 05). No terminal pane receives. Revised on 2026-12-22: Soyeht writes nothing
+Status: PROPOSED. A terminal harness can already send (`agent.message` with the pane's binding, contract 08),
+is listed by name (contract 05) and is taken as a recipient. Revised on 2026-12-22: Soyeht writes nothing
 into the person's harness configuration, and a harness started by hand tells its state by itself (section 6).
 Decision: ADR 0165, its sections "What replaced slices 3 and 4" and "Nothing is written into the person's
 files", ADR 0205 and ADR 0211. Systems: macOS, Windows, Linux. Built on contract 04 R17 (the attributed
@@ -12,16 +12,23 @@ record, and the engine typing the phone's message).
 **The gate for typing an agent's message is defined here, in R11 to R13 and section 6, and nowhere else.**
 Contract 28 section 5 keeps the rules of the phone's message and points here for an agent's.
 
-One thing this contract builds on is in an open pull request when it is written: the engine typing a person's
-message in two checked writes (contract 28, section 5, pull request 534). Two more build parts of it: the inbox
-table (pull request 570) and the gate (pull request 550). Built already: the engine reading the rows a pane's
-screen shows (contract 28, section 7), the engine following the record of a harness that keeps it in a server
-(contract 28, section 3), the supervisor's guarded write (ADR 0205) and the message tools of a harness that
-Soyeht starts (R9).
+**Built**, of what this contract needs: the engine reads the state a harness reports (contract 05, section 3.1)
+and answers the harness that reports only after an answer (ADR 0211; not on Windows). It reads the rows a pane's
+screen shows (contract 28, section 7) and follows the record of a harness that keeps it in a server (contract
+28, section 3). The supervisor has the guarded write (ADR 0205), and a harness that Soyeht starts has the
+message tools (R9). The needs-you list of the Mac, and of the Windows and Linux app, lists a terminal harness by
+the state it reports (contract 24, section 1.1). The engine stores a message for a terminal pane before it
+answers the sender (R19), in the order of acceptance, with a bound for the pane and one for each sender
+(contract 08), and keeps it across a restart. Nothing types a stored message yet: it stays `queued` until it
+expires.
+
+**Not built:** the other states of a stored message (R21, R22), the gate (R11 to R13), the engine typing an
+agent's message in two checked writes (R12; a person's message is typed so by `pane.view.say`, contract 28,
+section 5, not on Windows), and the rest of this contract.
 
 The new methods, fields, event, limits, error codes and reason values are written in words or as field lists.
-Each lands in `contracts/protocol.json` with the pull request that implements it, additively (ADR 0161;
-`harness_busy` and `terminal_only` come with pull request 550), and from then on the schema decides when this
+Each lands in `contracts/protocol.json` with the code that implements it, additively (ADR 0161;
+`harness_busy` and `terminal_only` came with `pane.view.say`), and from then on the schema decides when this
 file and it differ. The limits are `x-limits`, and an engine that receives offers the capability
 `terminal-messages`.
 
@@ -96,7 +103,7 @@ recipient, of which one sender holds at most `terminalMessagesPerSender` (10). *
 
 **R9. Sending from a terminal harness.** A harness started from Soyeht's new-pane form gets the Soyeht MCP
 server for that launch only, with no file of the person's edited, under the same server name as in an agent
-pane (built, pull request 555; run on Linux): `--mcp-config` for Claude Code, and for Codex the `-c
+pane (built; run on Linux): `--mcp-config` for Claude Code, and for Codex the `-c
 mcp_servers...` overrides with `env_vars` naming the pane binding, which its server environment would
 otherwise lack. The auto-mode environment entry of ADR 0165 goes into the same per-launch settings. The
 others, and every harness started by hand (H6), can only send with `soyeht message` from their shell tool,
@@ -527,8 +534,8 @@ is `forbidden_role`. Paste is `{paneId, messageId, idempotencyKey}` and answers
 `terminal_only` when the foreground is not a harness, `stale_reference` for a state that does not
 take it.
 
-**W5. Listing.** `AgentMessageSource` gets `canReceive` (boolean) and `reason` (open string, the
-values of W1).
+**W5. Listing.** `AgentListItem`, the item of `agent.list`, gets `canReceive` (boolean) and `reason` (open
+string, the values of W1).
 
 ## 10. What the sender sees
 
@@ -637,9 +644,10 @@ when it does not report.
    `idle` or `done` can at most make the engine **look** at the screen and the foreground, and it types only
    when both agree. A false `working` or `blocked` holds the message, which the person can paste. A report
    never answers, approves or runs anything, and what it says in words is dropped (contract 05, section 3.1).
-7. The answer of ADR 0211 is the engine's own fixed bytes, written once for a process while the engine runs
-   (once more after a restart) and only to a harness that needs it, so a program that prints the question cannot
-   make the engine type anything else.
+7. The answer of ADR 0211 is the engine's own fixed bytes, written only to a harness that needs it, so a program
+   that prints the question cannot make the engine type anything else. A process gets one try while the engine
+   remembers it: the engine remembers the last 16 processes it tried in the pane, and none after a restart. An
+   older process that asks again can be answered again.
 
 ## 14. What the engine cannot see
 
@@ -777,7 +785,7 @@ A19. The rules without an end to end run of their own, and the kind of test that
 | --- | --- |
 | each row of H5, and its order | unit, a table over the pure function that answers W1; the row of a harness that has left also in the engine integration tests: a second run of it gets the message |
 | H4: `unconfirmed` for a pasted message, and after `needs_you` | unit, the inbox's state machine |
-| H7 and contract 24, section 1.1 | the shared cases of `contracts/vectors/needs-you.json`, passed by the Mac and the app for Windows and Linux; no answer control for such a pane, in the view tests of each client |
+| H7 and contract 24, section 1.1 | the shared cases of `contracts/vectors/needs-you.json`, passed by the Mac and the app for Windows and Linux. No answer control: the row of a terminal and the row of an agent are one type (`NeedsYouRow` in Swift, `needs_you::Row` in Rust) that carries no request and no answer, and the view of each client draws only what a row carries and gives it one action, to open its pane. Units: both kinds of row come from one list with the engine's phrase, on both clients (`theRowOfATerminalSaysTheEnginesPhraseInThePlaceOfItsPane`, `the_row_of_a_terminal_says_the_engines_phrase_in_the_place_of_its_pane`), and choosing one opens its pane, in the app for Windows and Linux (`choosing_the_row_of_a_terminal_opens_its_pane`); on the Mac that is the row view's only closure and has no test of its own |
 | H8 | engine integration: a hand-started harness is `unbound` with files of its session on disk; the phone's view model shows the raw terminal |
 | R15 and contract 05, "The version", for an npm install | unit, over recorded install layouts of each system (the manifest where the layout ends and not the nearest one, a link that is followed, a relative link, a manifest that is missing or cut short, which give no version); no program is run |
 | H9 and H10 | unit, at the limit and one byte over, and over shells and versions, an unknown one included |
@@ -795,12 +803,14 @@ Each is amended in the same pull request as the code that makes it true:
 | Contract 08 (the messaging methods) | a terminal pane is a candidate for a name and can receive; the new methods and their roles | makes a terminal pane a recipient, and each that adds a method |
 | Contract 04 R17 | the name rule counts terminal harnesses | makes a terminal pane a recipient |
 | Contract 05 | its list of harnesses gains Antigravity, which the engine already knows | makes a terminal pane a recipient |
-| Contract 05, section 3.1 | written with this contract; it loses "not built" | reads the reports |
+| The start of this contract | what is built moves out of "Not built" | builds any part of it |
+| Contract 05, section 3.1 | done: it says "built" | reads the reports (built) |
 | Contract 05, "The version" | says it; it loses "not built" | reads an npm install's version |
-| ADR 0211 | written with this contract; it loses "not built" | writes the answer |
+| ADR 0211 | done: it says "built", and not on Windows | writes the answer (built) |
 | Contract 17 | a terminal harness is no longer only listed | makes a terminal pane a recipient |
-| The reasons of W1 in the schema | `not_running` | stores the messages (pull request 570) |
-| Contract 24, section 1.1 | written with this contract; it loses "not built" | lists terminal panes, and adds the open messages to the wire |
+| The reasons of W1 in the schema | `not_running` | stores the messages |
+| Contract 24, section 1.1, all but its messages | done: it says "built" on the Mac, and on Windows and Linux | lists terminal panes (built) |
+| Contract 24, section 1.1, "A message that waits for the person" | written with this contract; it loses "not built" | adds the open messages to the wire |
 | Contract 28, section 5 | points to R11 to R13 for an agent's message; a turn may go on by a hand-over | builds the gate, and builds the hand-over |
 
 ## 17. Provisional choices, and what changes from ADR 0165

@@ -73,6 +73,7 @@ public final class PaneMenuAvailability {
   private var windows: [UUID: Window] = [:]
   private var shownWindow: UUID?
   private var needsYou: Set<UUID> = []
+  private var moves: [UUID: MoveMenuEntry] = [:]
   // Read when a click falls, drawn by no view.
   @ObservationIgnored private var workingSince: [UUID: TimeInterval] = [:]
   @ObservationIgnored private var covers: [UUID: (name: String, frame: CGRect)] = [:]
@@ -86,6 +87,18 @@ public final class PaneMenuAvailability {
     let window = window
     return window.facts?.showsFreePanes == true && needsYou.isEmpty && !window.sheet
       && !window.minimized
+  }
+
+  /// "Move to…" acts where the pane commands do, and only on a pane that can move (contract 26).
+  public var offersMove: Bool { isEnabled && moves.values.contains(.enabled) }
+
+  /// Why "Move to…" is dimmed where the pane commands act; none when it is not, or nothing says why.
+  public var moveReason: String? {
+    guard isEnabled, !offersMove else { return nil }
+    return moves.values.lazy.compactMap {
+      if case .disabled(let reason) = $0 { reason } else { nil }
+    }
+    .first
   }
 
   /// A click inside a pane selects it, so that a command acts on the pane the person is working
@@ -119,6 +132,9 @@ public final class PaneMenuAvailability {
   public func reportNeedsYou(shown: Bool, by owner: UUID) {
     if shown { needsYou.insert(owner) } else { needsYou.remove(owner) }
   }
+
+  /// The item "Move to…" for the selected pane (`MoveSheetEntry.menu`); none when no pane is.
+  public func reportMove(_ entry: MoveMenuEntry?, by owner: UUID) { moves[owner] = entry }
 
   /// Any sheet, alert or dialog attached to the window, whoever asked for it.
   public func reportSheet(attached: Bool, by owner: UUID) {

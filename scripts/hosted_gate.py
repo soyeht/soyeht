@@ -25,7 +25,7 @@ script gives those jobs what an event cannot tell them:
         fails when the pull request no longer has the text and the base of that digest.
     hosted_gate.py gate [--result RESULT --base SHA]
         prints `gate=success|failure|waiting`, the state of `merge-gate` for this head. RESULT is
-        the result of the job in this run; without it (an edit starts no gate) the state is that of
+        the result of the job in this run; without it (the run starts no gate) the state is that of
         the newest `merge-gate` check of the head commit, which also overrules a RESULT when a
         later gate of the same head failed. A green gate counts only when it covered
         every file the pull request changes against its base now (`uncovered`).
@@ -54,6 +54,7 @@ from gate_plan import changed_files, differs_on_macos
 from gate_remote import engine_test_args
 from gate_worktree import git
 from post_merge_gate import gate_step_areas, plan_problem
+from post_merge_hosts import MAC_ENGINE_CHECKS
 
 ROOT = Path(__file__).resolve().parents[1]
 # The name of the job in the workflow: the base commit the gate compared with is part of it, which
@@ -68,10 +69,10 @@ LINUX_PARTS = {
 }
 MAC_PART = "mac"
 # Run on the Mac as well when the change holds engine code that differs there (`gate_plan.MACOS_ENGINE`).
-# Linux runs them too: it is what compiles the other side of each `cfg`. The build is there for the tests,
-# which start its programs. The end-to-end suites and the TCC guard around them run on Linux only, where the
-# guard has nothing to check.
-MAC_ENGINE_STEPS = ("engine:clippy", "engine:build", "engine:test-changed")
+# Linux runs them too: it is what compiles the other side of each `cfg`. The end-to-end suites and the TCC
+# guard around them run on Linux only, where the guard has nothing to check; the Mac-only run on main
+# (`post_merge_mac.py`) has them.
+MAC_ENGINE_STEPS = (*MAC_ENGINE_CHECKS, "engine:test-changed")
 CACHED_PARTS = ("engine", "desktop", MAC_PART)
 # What the compiled dependencies, most of a build cache, are a function of.
 CACHE_INPUTS = ("rust-toolchain.toml", "engine/Cargo.lock", "apps/desktop/Cargo.lock", "apps/android/Cargo.lock")
@@ -145,7 +146,7 @@ def merged_base(event: dict, root: Path = ROOT) -> str:
 
 
 def newest_gate(checks: list[dict]) -> tuple[str, str | None]:
-    """(state, base) of the newest `merge-gate` check of a commit. A run that an edit started skips
+    """(state, base) of the newest `merge-gate` check of a commit. A run that starts no gate skips
     the job, and says nothing; a gate that is queued, running or not created yet is `waiting`. The
     newest started last: when one job is run again, GitHub copies the other checks of its run, with
     new and higher ids but their old times."""
@@ -248,6 +249,9 @@ def gate_state(event: dict, result: str | None, repository: str, root: Path = RO
             raise HostedGateError("a gate that passed needs --base, the commit it compared with")
         state, base = SUCCESS, compared
     if state == WAITING and base is None:
+        if (branch := request["base"]["ref"]) != "main":
+            print(f"hosted_gate: the base of this pull request is {branch}. The gate starts when it is main.", file=sys.stderr)
+            return state
         print("hosted_gate: no merge-gate has started for this head commit. If none is about to (the head was "
               "pushed before the hosted check had this job, or while it conflicted with its base), nothing will end "
               f"this wait: {RUN_AGAIN}", file=sys.stderr)

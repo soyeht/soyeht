@@ -69,6 +69,8 @@ pub(crate) struct State {
     pub(crate) streams_behind: bool,
     /// The scans of what the terminal panes run (ADR 0165).
     pub(crate) foreground: crate::terminal_foreground::Service,
+    /// The states the harnesses of terminal panes report (contract 05, section 3.1).
+    pub(crate) terminal_status: crate::terminal_status::Service,
     /// The records of the harnesses in terminal panes that clients read (contract 28).
     pub(crate) rendered_views: crate::rendered_view::Service,
 }
@@ -81,6 +83,7 @@ pub(crate) fn wait(core: &Core) -> Duration {
     let mut next = Next::default();
     file_and_service_dues(core, &mut next, now);
     core.host.power.due(&mut next, now);
+    crate::agents::draft::due(core, &mut next, now);
     core.link_due(&mut next, now);
     // The pump runs whether or not there is a link.
     if core.streams_behind() {
@@ -117,6 +120,7 @@ fn supervisor_dues(core: &Core, next: &mut Next, now: i64) {
     core.retries_due(next, now);
     core.output_due(next, now);
     core.foreground_due(next, now);
+    crate::terminal_status::due(core, next, now);
     crate::rendered_view::dues(core, next, now);
     crate::languages::watching::due(core, next);
     if core.agents.has_switches()

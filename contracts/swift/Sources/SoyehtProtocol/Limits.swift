@@ -24,6 +24,12 @@ public enum ProtocolLimits {
     public static let agentMessagesPerWindow = 6
     public static let agentMessageWindowSec = 60
     public static let agentMessageBytes = 60000
+    /// The most messages one terminal pane has open, from every sender together. `agent.message` beyond it is `pane_busy` with the count.
+    public static let terminalMessagesPending = 50
+    /// The most of those messages that one sender has. The next is `pane_busy` too, so one sender cannot fill the queue for the others.
+    public static let terminalMessagesPerSender = 10
+    /// How long a message waits for a terminal pane before the engine gives up on it (`expired`), in seconds. A message that ended is kept as long again.
+    public static let terminalMessageTtlSec = 86400
     /// The longest name (in characters) the engine puts in the header of a message between agents, and the longest it compares when a message names its recipient. A longer name is cut.
     public static let agentNameChars = 40
     public static let transcriptPageMessages = 200
@@ -250,6 +256,16 @@ public enum ProtocolLimits {
     public static let paneSizedByNameChars = 64
     /// How long the engine keeps a language server that nothing needs (no editor of its language open, no work unfinished) before it stops it, in milliseconds. Three minutes: enough to look at another file and come back without the server indexing the project again, short enough that an abandoned one gives its memory back.
     public static let lspIdleGraceMs = 180000
+    /// The longest status sequence (`OSC 7501`) of a terminal's output that the engine reads, its two ends included; a longer one is dropped.
+    public static let statusSequenceBytes = 4096
+    /// The most reports of a harness the engine holds for one terminal pane; the least recently changed goes first.
+    public static let statusReports = 64
+    /// The longest `id` of a status report; a report with a longer one is dropped.
+    public static let statusIdBytes = 128
+    /// The most parts, joined by `/`, of the `id` of a status report.
+    public static let statusIdParts = 8
+    /// The longest program name (`app`) of a status report, and the longest part of its `id`.
+    public static let statusNameBytes = 32
 }
 
 public enum ProtocolVersion {

@@ -137,6 +137,9 @@ pub fn to_value(value: &impl Serialize) -> Result<Value> {
     serde_json::to_value(value).map_err(|_| errors::internal("Serialization failed"))
 }
 
+/// The generation of a pane's first process.
+pub(crate) const FIRST_GENERATION: u32 = 1;
+
 /// A pane the engine creates: idle and in the protocol's own words, with a fresh id, a first
 /// generation, no size, no recording, the experiment capture off and no optional field set. A
 /// site sets what differs with `..new_pane(..)` or the setters of `PaneSetup`.
@@ -156,7 +159,7 @@ pub(crate) fn new_pane(
         source: StateSource::Protocol,
         confidence: 1.0,
         phrase: "Ready".into(),
-        generation: 1,
+        generation: FIRST_GENERATION,
         cols: 0,
         rows: 0,
         record: false,
@@ -180,6 +183,18 @@ pub(crate) fn new_pane(
         r#move: None,
         arrival: None,
         sized_by: None,
+    }
+}
+
+/// A pane as it is stored when it is made: open, with a key of its own and no process yet.
+pub(crate) fn stored_pane(pane: Pane) -> StoredPane {
+    StoredPane {
+        pane,
+        closed: false,
+        instance_key: uuid::Uuid::new_v4().to_string(),
+        instance_id: None,
+        supervisor_id: None,
+        sequence_base: 0,
     }
 }
 
@@ -244,18 +259,9 @@ pub fn attention_changed(workspace: &str, items: &[AttentionItem]) -> (String, V
     )
 }
 
-/// `pane.queued`: `n` prompts wait in the pane; `prompt_ids` are the ones this event names.
-pub fn pane_queued(
-    pane_id: &str,
-    n: usize,
-    prompt_ids: Vec<String>,
-    draft: bool,
-) -> Result<(String, Value)> {
-    pane_queued_from(pane_id, n, prompt_ids, draft, None)
-}
-
-/// `pane.queued` for a message another pane sent: it also names the sender and the recipient's
-/// own name, so a client can show the message flowing between the two panes (ADR 0188).
+/// `pane.queued`: `n` prompts wait in the pane, `prompt_ids`. For a message another pane sent it
+/// also names the sender and the recipient's own name, so a client can show the message flowing
+/// between the two panes (ADR 0188). `agents::methods::queued` builds it from an agent's state.
 pub fn pane_queued_from(
     pane_id: &str,
     n: usize,

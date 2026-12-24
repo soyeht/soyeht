@@ -52,6 +52,28 @@ private let view = UUID()
   #expect(shown.isEnabled)
 }
 
+@MainActor @Test func moveToIsOfferedOnlyWhereThePaneMenuActsAndThePaneCanMove() {
+  let shown = menu()
+  #expect(!shown.offersMove && shown.moveReason == nil, "nobody said the pane can move")
+  shown.reportMove(.disabled("Why not."), by: view)
+  #expect(!shown.offersMove && shown.moveReason == "Why not.")
+  shown.reportSheet(attached: true, by: view)
+  #expect(shown.moveReason == nil, "the reason is of a command that would act")
+  shown.reportSheet(attached: false, by: view)
+  shown.reportMove(.enabled, by: view)
+  #expect(shown.offersMove && shown.moveReason == nil)
+  shown.reportSheet(attached: true, by: view)
+  #expect(!shown.offersMove, "a sheet holds the commands")
+  shown.reportSheet(attached: false, by: view)
+  shown.report(PaneWindowFacts(destination: .editor), by: view)
+  #expect(!shown.offersMove, "another place than the agents")
+  shown.report(PaneWindowFacts(destination: .agents), by: view)
+  // The window is rebuilt for another machine: the view that goes takes back only its own.
+  shown.reportMove(.enabled, by: UUID())
+  shown.reportMove(nil, by: view)
+  #expect(shown.offersMove)
+}
+
 /// Two panes side by side, 200 wide each, as AppKit describes the right one to itself: its visible
 /// rectangle is the whole window's, the left pane included.
 @MainActor private func clickRightPane(

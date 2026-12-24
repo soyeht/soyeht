@@ -6,7 +6,7 @@ it and is not counted). A Rust `Err(_) =>` arm drops the error it matches the sa
 for example `Err(_) => None` or `Err(_) => break`; give the error a name and log it, or
 keep the arm with a one-line comment saying why the error carries nothing worth keeping.
 The totals are the `swallowed_errors` entries of scripts/quality_baseline.json, which
-scripts/check_quality.py holds exactly. Test code (Swift `Tests` directories, Rust
+scripts/check_quality.py does not let grow. Test code (Swift `Tests` directories, Rust
 `tests/` directories, `tests.rs` files and `#[cfg(test)]` items) is not counted.
 
 Two forms are not counted, because neither loses a failure the logs should know about:
@@ -28,6 +28,8 @@ import argparse
 import re
 from pathlib import Path
 
+from generated_outputs import GENERATED_NAMES
+
 ROOT = Path(__file__).resolve().parents[1]
 SWIFT_AREAS = {
     "shared": "apps/shared/Sources",
@@ -36,10 +38,9 @@ SWIFT_AREAS = {
 }
 RUST_ROOTS = ("engine", "apps/desktop", "apps/android")
 IGNORED_PARTS = {"target", ".build", ".cache", "node_modules", "tests", "Tests"}
-# Test-only helper modules compiled under `#[cfg(test)]` or a test-support feature.
+# The generated names, and test-only helper modules compiled under `#[cfg(test)]` or a test-support feature.
 IGNORED_FILES = {
-    "generated.rs",
-    "Generated.swift",
+    *GENERATED_NAMES,
     "tests.rs",
     "test_support.rs",
     "test_fixture.rs",

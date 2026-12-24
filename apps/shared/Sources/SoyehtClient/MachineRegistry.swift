@@ -19,6 +19,8 @@ public enum MachineError: Error, Equatable, LocalizedError {
   /// A pairing succeeded and the machine could not be saved: the device was revoked at the machine,
   /// or stays listed there (`Removal.stillListed`).
   case notSaved(Removal)
+  /// A move that starts on the machine is not over (`MachineRemoval`).
+  case moveOpen
 
   public var errorDescription: String? {
     switch self {
@@ -29,6 +31,7 @@ public enum MachineError: Error, Equatable, LocalizedError {
     case .listUnreadable:
       "\(ClientPolicy.machineNotSaved) \(ClientPolicy.machineListUnreadable)"
     case .notSaved(let removal): Self.words(ClientPolicy.machineNotSaved, removal)
+    case .moveOpen: ClientPolicy.machineRemoveMoveOpen
     }
   }
 
@@ -53,6 +56,9 @@ public final class MachineHandle: Identifiable {
   public let id: String
   /// The person dismissed the logout warning of this machine; kept until the app ends.
   public internal(set) var lingerDismissed = false
+  /// When "Try again" was last pressed, while that must still show (`tryAgain`).
+  var retryPressed: ContinuousClock.Instant?
+  @ObservationIgnored var retryFeedback: Task<Void, Never>?
 
   init(machine: SavedMachine, client: EngineClient) {
     id = machine.id
@@ -70,7 +76,8 @@ public final class MachineRegistry {
   public let local: EngineClient
   public internal(set) var handles: [MachineHandle] = []
   public private(set) var selection = MachineSelection.local
-  @ObservationIgnored var identities = EngineIdentities()
+  /// Observed: the first answer of an engine gives a move one more computer (`moveRoute(from:)`).
+  var identities = EngineIdentities()
   @ObservationIgnored private let store: any MachineStore
   /// The file of saved machines could not be read: the window starts with none, and nothing is
   /// written over the file.
@@ -104,6 +111,7 @@ public final class MachineRegistry {
     // (`closes`), so the verdict does not depend on which of the two connects first.
     identities.add(.local, route: .local, recorded: nil)
     local.identityGate = { [weak self] id in self?.admit(id, holder: .local) ?? .admitted }
+    local.moveRoute = { [weak self] in self?.moveRoute(from: .local) }
     let saved: [SavedMachine]
     do { saved = try store.load() } catch {
       clientLogger.error("machines_load_failed")
@@ -120,10 +128,7 @@ public final class MachineRegistry {
 
   /// The engine the window shows. A machine that was removed leaves the window on the local one.
   public var active: EngineClient {
-    if case .machine(let id) = selection, let handle = handles.first(where: { $0.id == id }) {
-      return handle.client
-    }
-    return local
+    machineInView?.client ?? local
   }
 
   public func select(_ selection: MachineSelection) {
@@ -184,13 +189,19 @@ public final class MachineRegistry {
   /// Forgets a machine: its connection ends, and so does everything kept for it. A paired machine
   /// is first asked to revoke this computer's own device, for no longer than `machineProbeMs`
   /// (`PairedRemoval`); one that cannot be reached is forgotten all the same, and the answer says
-  /// that this computer stays in its list of devices (`machineRemoveStillListed`).
+  /// that this computer stays in its list of devices (`machineRemoveStillListed`). One that an open
+  /// move starts from is kept (`MachineRemoval`), unless it is away and the person was told so and
+  /// confirmed: `leavingMoveOpen`.
   @discardableResult
-  public func remove(_ id: String) async throws -> Removal {
+  public func remove(_ id: String, leavingMoveOpen: Bool = false) async throws -> Removal {
     guard let index = handles.firstIndex(where: { $0.id == id }) else { return .removed }
+    try keepForAMove(id, leavingMoveOpen: leavingMoveOpen)
     var removal = Removal.removed
     if handles[index].machine.route == .paired {
       removal = await revokeOwnDevice(of: handles[index])
+      // A move may have opened, or the machine come back, while it was asked. Once it has revoked
+      // this computer's device nothing can be decided there any more, and the machine goes.
+      if removal == .stillListed { try keepForAMove(id, leavingMoveOpen: leavingMoveOpen) }
     }
     guard let index = handles.firstIndex(where: { $0.id == id }) else { return removal }
     // The file is written first, so a write that fails leaves the machine where it was.
@@ -249,8 +260,9 @@ public final class MachineRegistry {
     client.remote = RemoteMachineState(scope: machine.id)
     keepApart(client)
     client.drafts = AgentPromptDrafts()
+    let holder = EngineIdentities.Holder.machine(machine.id)
+    client.moveRoute = { [weak self] in self?.moveRoute(from: holder) }
     if machine.route != .paired {
-      let holder = EngineIdentities.Holder.machine(machine.id)
       client.identityGate = { [weak self] id in self?.admit(id, holder: holder) ?? .admitted }
     }
     return client
