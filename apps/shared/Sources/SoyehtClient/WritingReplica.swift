@@ -232,7 +232,8 @@ extension EngineClient {
   ) async throws -> WritingVariantResult {
     let key = UUID().uuidString
     let unmoved = try unmovedByHistory(fileId)
-    let result = try await withWritingRevision(fileId, changesText: true) { revision in
+    let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
+      revision in
       try unmoved()
       return try await self.mutation(
         .writingVariantSelect,
@@ -250,7 +251,8 @@ extension EngineClient {
   ) async throws -> WritingVariantResult {
     let key = UUID().uuidString
     let unmoved = try unmovedByHistory(fileId)
-    let result = try await withWritingRevision(fileId, changesText: true) { revision in
+    let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
+      revision in
       try unmoved()
       return try await self.mutation(
         .writingVariantRemove,
@@ -595,8 +597,10 @@ extension EngineClient {
     let unmoved: @MainActor () throws -> Void = {
       guard self.writingHistoryHolds[fileId] != nil || self.writingHistoryAsks[fileId] != asks
       else { return }
-      // What a key is told, where a key is told something.
-      self.answerRefusedKey(fileId)
+      // The command says what a key would be told. A page that did not come is asked for again.
+      if self.editorFiles[fileId]?.awaitedPage != nil, self.editorRefreshTasks[fileId] == nil {
+        self.scheduleEditorReload(fileId)
+      }
       if case .failed(let told) = self.editorFiles[fileId]?.awaitedPage {
         throw ClientFailure.editorCommand(told)
       }
