@@ -191,6 +191,7 @@ fn the_workspace_the_engine_made_is_selected_and_gets_a_terminal_in_its_folder()
         effects,
         [Effect::Send(Command::CreateTerminal {
             workspace_id: "new".into(),
+            harness: None,
             cwd: Some("/home/ana/notes".into()),
             ticket: 5,
         })]

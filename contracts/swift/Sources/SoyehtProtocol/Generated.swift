@@ -3183,7 +3183,8 @@ public struct HarnessInfo: Codable, Sendable {
     public var `lastReadyAtMs`: Decimal?
     public var `package`: String?
     public var `packageLocked`: Bool?
-    public init(`id`: Id, `name`: String, `available`: Bool, `installed`: Bool? = nil, `version`: String? = nil, `fingerprint`: String? = nil, `capabilities`: [ProbeCapability], `options`: [ConfigOption], `authMethods`: [AuthMethod], `source`: HarnessSource? = nil, `setupState`: HarnessSetupState? = nil, `setupReason`: HarnessSetupReason? = nil, `lastReadyAtMs`: Decimal? = nil, `package`: String? = nil, `packageLocked`: Bool? = nil) {
+    public var `startsInTerminal`: Bool?
+    public init(`id`: Id, `name`: String, `available`: Bool, `installed`: Bool? = nil, `version`: String? = nil, `fingerprint`: String? = nil, `capabilities`: [ProbeCapability], `options`: [ConfigOption], `authMethods`: [AuthMethod], `source`: HarnessSource? = nil, `setupState`: HarnessSetupState? = nil, `setupReason`: HarnessSetupReason? = nil, `lastReadyAtMs`: Decimal? = nil, `package`: String? = nil, `packageLocked`: Bool? = nil, `startsInTerminal`: Bool? = nil) {
         self.`id` = `id`
         self.`name` = `name`
         self.`available` = `available`
@@ -3199,6 +3200,7 @@ public struct HarnessInfo: Codable, Sendable {
         self.`lastReadyAtMs` = `lastReadyAtMs`
         self.`package` = `package`
         self.`packageLocked` = `packageLocked`
+        self.`startsInTerminal` = `startsInTerminal`
     }
 }
 

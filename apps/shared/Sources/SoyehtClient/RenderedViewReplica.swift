@@ -38,6 +38,8 @@ public struct RenderedView: Sendable {
   public internal(set) var items: [RenderedItem] = []
   /// The rows the items draw, oldest first, and the question the harness waits on now.
   var rows: [RenderedRow] = []
+  /// The furthest a message of `rows` was written, worked out with them.
+  var latestRevision: UInt64 = 0
   var waitingQuestion: RenderedQuestion?
   /// What the engine last said of the view; `nil` until it answered.
   public internal(set) var state: RenderedViewState?

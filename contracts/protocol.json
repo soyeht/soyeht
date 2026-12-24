@@ -4359,6 +4359,10 @@
         "packageLocked": {
           "type": "boolean",
           "description": "True when the engine installs that package once from a lockfile it carries, with every dependency checked by integrity; false when the runner downloads it and its dependencies on the first start, unchecked."
+        },
+        "startsInTerminal": {
+          "type": "boolean",
+          "description": "True when a terminal pane started with this harness now would tell which session it is (`pane.create` with `mode` terminal and `harness`, contract 28, section 3): the engine has a way to make it on this system and finds the harness's own program. Absent from an engine that does not say, where a client offers no harness for a terminal."
         }
       },
       "required": [
@@ -18861,7 +18865,7 @@
     "move_refused": -32050,
     "terminal_only": -32051,
     "harness_busy": -32052,
-    "input_left": -32053
+    "input_left": -32056
   },
   "x-clientPolicy": {
     "timeouts": {
@@ -19244,6 +19248,7 @@
       "machineSshUnusable": "SSH on this computer could not start: its configuration has an error, or the program is missing.",
       "machineVersion": "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both.",
       "machineUnreachable": "This machine cannot be reached. Soyeht keeps trying.",
+      "machineAway": "Its workspaces and panes open here once it is connected.",
       "machineNotSoyeht": "This machine answered with something that is not Soyeht.",
       "machineEngineChanged": "The Soyeht on this machine is not the one this app knew: it was set up again, or another machine answered. Nothing kept for the old one is used until you confirm.",
       "machineEngineChangedConfirm": "Use this machine",
@@ -19263,6 +19268,7 @@
       "machineListUnreadable": "The list of saved machines could not be read, so none is shown. The file was not changed.",
       "machineNotSaved": "This computer could not save the machine, so it was not added.",
       "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
+      "machineRemoveMoveOpen": "A move from this machine is not over. Finish it or cancel it first, then remove the machine.",
       "deviceKindPhone": "phone",
       "deviceKindTablet": "tablet",
       "deviceKindComputer": "computer",
