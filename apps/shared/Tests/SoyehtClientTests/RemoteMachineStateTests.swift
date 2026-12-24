@@ -198,10 +198,11 @@ func savedAccess(
   @Test func aRedialSaysTheDeviceIsGoneOnlyWhenTheEngineRefusesItAsUnauthorized() throws {
     let credential = try savedAccess()
     let redial = EngineClient(credential: credential)
-    redial.credentialRejection = ErrorKind.unauthorized.rawValue
+    redial.credentialRejection = CredentialRefusal(
+      kind: ErrorKind.unauthorized.rawValue, said: "")
     #expect(MachineRegistry.removal(after: redial) == .removed)
     // An access that cannot check the engine says nothing of what the engine holds.
-    redial.credentialRejection = ClientFailure.pairAgain
+    redial.credentialRejection = CredentialRefusal(kind: ClientFailure.pairAgain, said: "")
     #expect(MachineRegistry.removal(after: redial) == .stillListed)
     // A redial keeps the avatar packages of this computer apart like a machine's own client.
     let registry = MachineRegistry(
