@@ -105,6 +105,16 @@ pub(super) fn apply_recent_migrations(tx: &Transaction<'_>, version: u32) -> Res
             tx.execute_batch("PRAGMA user_version = 42;")?;
         }
     }
+    if version < 44 {
+        // A database built by a test from a few tables has no history to index.
+        if has_table(tx, "editor_file_versions")? {
+            tx.execute_batch(include_str!(
+                "../../migrations/044-editor-history-sizes.sql"
+            ))?;
+        } else {
+            tx.execute_batch("PRAGMA user_version = 44;")?;
+        }
+    }
     Ok(())
 }
 
