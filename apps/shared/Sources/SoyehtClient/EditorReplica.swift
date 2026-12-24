@@ -199,6 +199,8 @@ extension EngineClient {
     preview: Bool = false
   ) async throws -> FileOpenResult {
     let asked = shownWorkspaceId
+    // For a preview the engine closes the last one unless it has an edit of it, which it may not.
+    let preview = preview && !filesWithUnsentEdits.contains { $0.workspaceId == workspaceId }
     let result = try await mutation(
       .fileOpen,
       FileOpenParams(

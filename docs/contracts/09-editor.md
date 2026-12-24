@@ -39,6 +39,9 @@ watches the disk, keeps history); the app renders and edits.
     disk changes. Closable, reorderable tabs with one preview tab (ADR 0072): a
     single click on a file previews it in an italic tab that the next preview
     replaces; a double click, Return, `Cmd+P`, a link or the first edit keeps it.
+    While a file of the workspace has typed text the engine has not acknowledged, or refuses
+    (item 14a), a single click opens a tab that stays: the engine closes the last preview when
+    it knows of no edit of it, and that text would go with it.
     The italic face is bundled (`JetBrainsMono-Italic.ttf`), since a Mac
     without the family installed has none.
     A file that is not UTF-8 text, or is over the size limit, opens no tab: the

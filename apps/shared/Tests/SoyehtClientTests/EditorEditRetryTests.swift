@@ -247,3 +247,44 @@ func aCommandAFrozenEngineDoesNotAnswerIsNeverDoneLater(method: RequestMethod) a
   #expect(engine.view?.viewport?.file.revision == "1")
   #expect(engine.view?.pageIdentity != before)
 }
+
+/// A click on another file is a preview, for which the engine closes the last one when it knows of
+/// no edit of it. It knows of none it refused or did not answer.
+@MainActor @Test(arguments: [true, false])
+func aPreviewClosesNoTabWithTextTheEngineDoesNotHave(refused: Bool) async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  let client = engine.client
+  let answer = try #require(client.requestStub)
+  var previews: [Bool] = []
+  client.requestStub = { method, params in
+    guard method == .fileOpen else { return try await answer(method, params) }
+    previews.append(try params.decoded(FileOpenParams.self).preview == true)
+    throw ClientFailure.remote(ErrorKind.not_found.rawValue, "No such file")
+  }
+  @MainActor func click(in workspaceId: String) async {
+    // The file does not open here: what was asked is the test.
+    _ = try? await client.openEditorFile(workspaceId: workspaceId, path: "b.txt", preview: true)
+  }
+
+  await click(in: "workspace-1")
+  if refused {
+    engine.refusal = .remote(ErrorKind.disk_full.rawValue, "The disk is full")
+  } else {
+    engine.unanswered = .max
+  }
+  engine.type("!", line: 0, column: 3)
+  await client.settleEditorWrites("file-1")
+  await click(in: "workspace-1")
+  await click(in: "workspace-2")
+  #expect(previews == [true, false, true])
+
+  // The engine has the text: the next click is a preview again.
+  (engine.refusal, engine.unanswered) = (nil, 0)
+  client.retryRefusedEditorEdits("file-1")
+  client.sendAgainWhatWasUnanswered("file-1")
+  await client.settleEditorWrites("file-1")
+  await click(in: "workspace-1")
+  #expect(engine.lines == ["one!"])
+  #expect(previews.last == true)
+}
