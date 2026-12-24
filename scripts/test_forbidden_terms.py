@@ -19,13 +19,48 @@ ZERO = "0" * 40
 
 
 def setUpModule():
-    """No test reads the developer's own vocabulary file or git settings."""
+    """No test reads the developer's own vocabulary file or git settings.
+
+    The Rust toolchain stays the installed one: under a home that has none, the `cargo` a test
+    reaches is rustup's proxy, and it downloads a whole toolchain into that folder."""
+    # Read before HOME moves.
+    toolchain = {name: os.environ.get(name) or str(Path.home() / folder)
+                 for name, folder in (("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo"))}
     home = tempfile.mkdtemp()
     unittest.addModuleCleanup(shutil.rmtree, home, ignore_errors=True)
-    for patcher in (mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}),
+    for patcher in (mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home, **toolchain}),
                     mock.patch.object(forbidden_terms, "git_config", lambda *args: None)):
         patcher.start()
         unittest.addModuleCleanup(patcher.stop)
+
+
+class TemporaryHomeTests(unittest.TestCase):
+    # A child of its own runs `setUpModule` and asks a child of that for the two variables, so
+    # that the cleanups of this module are left alone and a failure shows nothing else.
+    PROBE = """
+import subprocess, sys, unittest, test_forbidden_terms
+test_forbidden_terms.setUpModule()
+subprocess.run([sys.executable, "-c",
+    "import os; print(os.environ.get('RUSTUP_HOME')); print(os.environ.get('CARGO_HOME'))"], check=True)
+unittest.doModuleCleanups()
+"""
+
+    def toolchain_of_a_child(self, **already_set):
+        person = str(Path(os.sep, "person"))
+        environment = {name: value for name, value in os.environ.items()
+                       if name not in ("RUSTUP_HOME", "CARGO_HOME")}
+        environment |= {"HOME": person, "USERPROFILE": person, **already_set}
+        return subprocess.run(
+            [sys.executable, "-c", self.PROBE], cwd=Path(__file__).parent, env=environment,
+            capture_output=True, text=True, check=True).stdout.splitlines()
+
+    def test_a_child_of_the_moved_home_finds_the_installed_toolchain(self):
+        self.assertEqual(self.toolchain_of_a_child(),
+                         [str(Path(os.sep, "person", ".rustup")), str(Path(os.sep, "person", ".cargo"))])
+
+    def test_a_toolchain_the_person_put_elsewhere_stays_there(self):
+        self.assertEqual(self.toolchain_of_a_child(RUSTUP_HOME="/tools/rustup", CARGO_HOME="/tools/cargo"),
+                         ["/tools/rustup", "/tools/cargo"])
 
 
 class VocabularyTests(unittest.TestCase):

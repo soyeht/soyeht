@@ -63,12 +63,29 @@ consistent with the kind, thumbnail format and size, declared size), then
 names sent bytes `<data dir>/prompt-attachments/<sha256>/<file name>` and
 rewrites the request's attachments as these paths. The mutation identity then
 names content: a retry with the same bytes repeats, different bytes conflict.
-The bytes are written only after the queue accepted the prompt and before the
-commit, through `immutable_file::publish` (temporary file, sync, exclusive hard
-link, identical content accepted), now shared with the writing images of ADR
-0064. A path source is canonicalized and must be a readable regular file.
+The bytes are written through `immutable_file::publish` (temporary file, sync,
+exclusive hard link, identical content accepted), now shared with the writing
+images of ADR 0064. A path source is canonicalized and must be a readable regular file.
 Queued prompts keep paths only; schema 30 drops `agent_prompt_attachments` and
 the earlier reference shape from queued payloads.
+
+**Off the Core lock (ADR 0079).** Up to 20 MiB are flushed for one message, so
+neither the write nor the read at delivery holds the lock.
+
+- *The write* (`agents/prompt_request.rs`). What refuses the message now does so
+  before a byte is written. A job then writes and flushes every file, and only
+  its last step, under the lock, checks the message again and queues it. The job
+  belongs to the engine and not to the connection: a phone that goes away
+  meanwhile has sent its message. The requests behind it on the connection wait,
+  so two messages keep their order.
+- *A refused message leaves nothing.* One file that cannot be written, a pane
+  that closed meanwhile, or 10 s without an end refuse the whole message, and the
+  files it put there are removed. Files are named by content, so
+  `agents/staging.rs` counts the messages on their way that name each one: a file
+  that was there before, or that another message was queued with, stays.
+- *The read* (`agents/prompt_files.rs`). When a message is next, a job reads the
+  files that can go inline. The message stays in the queue until they are read,
+  and is then sent with them.
 
 **Delivery (soyeht-acp).** `Initialization` records `promptCapabilities`.
 `soyeht_acp::prompt` decides each block: `image` for PNG, JPEG, GIF and WebP
