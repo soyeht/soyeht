@@ -173,7 +173,8 @@ watches the disk, keeps history); the app renders and edits.
     saved machine, and going on with a changed engine of one, say in their questions which files
     of that machine lose their changes; a removal sends them first, in the same time. A copy
     that takes over from this one (the move to Applications, ADR 0120) starts only once this one
-    is quitting.
+    is quitting. The question's words and what each send leads to are the cases of
+    `contracts/vectors/quit-unsent-edits.json`, for every client that asks.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently.

@@ -28,19 +28,22 @@ import SoyehtProtocol
   private(set) var commands: [(method: RequestMethod, base: String, lines: [String])] = []
   private var receipts: [String: JsonValue] = [:]
   let client = EngineClient(socket: "/tmp/editor-reconnect.sock")
+  /// The file's path in its folder.
+  let path: String
   let pane = Pane(
     paneId: "pane-1", workspaceId: "workspace-1", name: "a.txt", cwd: "/repo", mode: .editor,
     state: .idle, source: .protocol, confidence: 1, phrase: "editing a.txt", generation: 1,
     cols: 80, rows: 24, record: false)
 
-  init(lines: [String]) {
+  init(lines: [String], path: String = "src/a.txt") {
     self.lines = lines
+    self.path = path
     client.requestStub = { [unowned self] in try self.answer($0, $1) }
   }
 
   var document: FileDocument {
     FileDocument(
-      fileId: "file-1", paneId: "pane-1", workspaceId: "workspace-1", path: "src/a.txt",
+      fileId: "file-1", paneId: "pane-1", workspaceId: "workspace-1", path: path,
       language: .plain_text, revision: "\(revision)", diskRevision: "\(diskRevision)",
       lineCount: UInt32(lines.count), byteCount: "9", dirty: dirty, conflicted: conflicted,
       watching: true)

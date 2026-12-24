@@ -31,7 +31,103 @@ import Testing
   return engine
 }
 
-@MainActor @Test func aQuitWithTextNoEngineHasIsHeldAndAsked() async throws {
+/// The files of a case of `contracts/vectors/quit-unsent-edits.json`, each with an engine and a
+/// client of its own.
+@MainActor private final class HeldFiles {
+  private var engines: [String: FakeFileEngine] = [:]
+
+  /// Makes the file hold a change, and its engine do what `send` says when the quit sends it.
+  func hold(_ file: JsonValue) async throws {
+    try ContractVector.expectKeys(file, ["file", "send", "words"], "a held file")
+    let name = try need(file["file"].string, "file")
+    let engine: FakeFileEngine
+    if let known = engines[name] {
+      engine = known
+    } else {
+      engine = FakeFileEngine(lines: ["one"], path: "src/\(name)")
+      engines[name] = engine
+      try await engine.open()
+      // An answer that cannot be read leaves the edit here with no try of its own.
+      engine.unreadableAnswer = ClientFailure.invalidFrame
+      engine.type("!", line: 0, column: 3)
+      await engine.client.settleEditorWrites("file-1")
+    }
+    engine.client.problem = nil
+    switch try need(file["send"].string, "send") {
+    case "sent": engine.unreadableAnswer = nil
+    case "notSent": engine.unreadableAnswer = ClientFailure.invalidFrame
+    case "refused":
+      engine.unreadableAnswer = nil
+      let words = try need(file["words"].string, "words")
+      engine.refusal = .remote(ErrorKind.disk_full.rawValue, words)
+    default: Issue.record("the vector has a send this test does not know: \(file["send"])")
+    }
+  }
+
+  var clients: [EngineClient] { engines.values.map(\.client) }
+
+  var held: [String] {
+    engines.filter { !$0.value.client.filesWithUnsentEdits.isEmpty }.keys.sorted()
+  }
+
+  func lines(of name: String) -> [String] { engines[name]?.lines ?? [] }
+}
+
+@MainActor @Test func aQuitIsDecidedAsTheOtherClientsDecideIt() async throws {
+  let vector = try ContractVector.load("quit-unsent-edits")
+  for scenario in ContractVector.cases(vector, "quits") {
+    let name = try need(scenario["name"].string, "name")
+    let files = HeldFiles()
+    let quit = Quit([])
+    quit.rule.clients = { files.clients }
+    for request in ContractVector.cases(scenario, "requests") {
+      try ContractVector.expectKeys(
+        request, ["held", "asked", "answer", "quits", "stillHeld"], name)
+      let held = try need(request["held"].array, "held")
+      for file in held { try await files.hold(file) }
+      #expect(files.held == held.compactMap { $0["file"].string }.sorted(), "\(name)")
+      let message: String? =
+        try request["asked"] == .null ? nil : need(request["asked"].string, "asked")
+      if message != nil {
+        switch try need(request["answer"].string, "answer") {
+        case "keep": quit.answer = .dismiss
+        case "quit": quit.answer = .confirm
+        default: Issue.record("\(name): an answer this test does not know")
+        }
+      }
+      let (questions, replies) = (quit.asked.count, quit.replies.count)
+
+      var quits = true
+      if quit.request() == .later {
+        try await waitUntil { quit.replies.count > replies }
+        quits = quit.replies.last == true
+      }
+
+      #expect(quits == request["quits"].bool, "\(name)")
+      let said = quit.asked.dropFirst(questions).map(\.message)
+      #expect(said == [message].compactMap { $0 }, "\(name)")
+      let stillHeld = try ContractVector.strings(request["stillHeld"], "stillHeld")
+      #expect(files.held == stillHeld, "\(name)")
+      for file in held.compactMap({ $0["file"].string }) where !stillHeld.contains(file) {
+        #expect(files.lines(of: file) == ["one!"], "\(name): \(file) is in its engine")
+      }
+    }
+  }
+}
+
+@MainActor @Test func theFilesAreNamedAsTheOtherClientsNameThem() throws {
+  let vector = try ContractVector.load("quit-unsent-edits")
+  #expect(vector["quitFilesNamed"] == .integer(Int64(ClientPolicy.capsQuitFilesNamed)))
+  for example in ContractVector.cases(vector, "sentences") {
+    let names = try ContractVector.strings(example["files"], "files")
+    let said = names.isEmpty ? nil : EngineClient.unsentEditsSentence(names)
+    #expect(said == example["sentence"].string, "\(example["name"].string ?? "")")
+  }
+  // With no file there is nothing to say.
+  #expect(EngineClient(socket: "").unsentEditsNote(ClientPolicy.quitUnsentLoss) == nil)
+}
+
+@MainActor @Test func aQuitWithoutAConnectionIsHeld() async throws {
   let engine = try await heldEdits()
   let quit = Quit([engine.client])
 
@@ -39,28 +135,6 @@ import Testing
   try await waitUntil { quit.replies == [false] }
 
   #expect(quit.asked == [.quitLosingEdits(in: ["a.txt"])])
-  #expect(engine.client.hasUnacknowledgedEdits("file-1"))
-
-  quit.answer = .confirm
-  #expect(quit.request() == .later)
-  try await waitUntil { quit.replies == [false, true] }
-  #expect(quit.asked.count == 2)
-}
-
-@MainActor @Test func textThatReachesTheEngineAtTheQuitIsNotAskedAbout() async throws {
-  let engine = FakeFileEngine(lines: ["one"])
-  try await engine.open()
-  engine.unanswered = 1
-  engine.type("!", line: 0, column: 3)
-  await engine.client.settleEditorWrites("file-1")
-  #expect(engine.client.hasUnacknowledgedEdits("file-1"))
-  let quit = Quit([engine.client])
-
-  #expect(quit.request() == .later)
-  try await waitUntil { quit.replies == [true] }
-
-  #expect(quit.asked.isEmpty)
-  #expect(engine.lines == ["one!"])
 }
 
 @MainActor @Test func aQuitWithNothingHeldGoesAtOnce() async throws {
@@ -145,17 +219,13 @@ import Testing
   #expect(next.request() == .now)
 }
 
-@MainActor @Test func theQuitQuestionKeepsTheAppByDefaultAndNamesAFewFiles() {
-  let question = QuestionPresentation.quitLosingEdits(in: ["a", "b", "c", "d", "e"])
+@MainActor @Test func theQuitQuestionKeepsTheAppByDefault() {
+  let question = QuestionPresentation.quitLosingEdits(in: ["a.txt"])
 
   #expect(question.primary == .dismiss)
   #expect(question.keys(of: .dismiss) == [.returnKey, .escape])
   #expect(question.keys(of: .confirm) == [.commandDelete])
   #expect(question.label(of: .dismiss) == ClientPolicy.quitUnsentKeep)
-  #expect(question.message.hasPrefix("The last changes to a, b, c and 2 more are not"))
-  #expect(
-    EngineClient.unsentEditsSentence(["a"])
-      == "The last changes to a are not in the file yet.")
 }
 
 @MainActor @Test func whatIsAboutToLetAClientGoIsToldTheFilesItLoses() async throws {
