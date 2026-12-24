@@ -118,7 +118,7 @@ impl TerminalScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::cases;
+    use crate::testing::{cases, texts};
     use serde_json::Value;
 
     fn cells(value: &Value) -> Option<u16> {
@@ -158,24 +158,14 @@ mod tests {
                 replay(&mut screen, &case, chunk);
             }
             assert_eq!(screen.size(), (size("rows"), size("cols")));
-            let expected: Vec<&str> = case["screen"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|row| row.as_str().unwrap())
-                .collect();
+            let expected = texts(&case["screen"]);
             let contents = screen.contents();
             let shown: Vec<&str> = contents.lines().map(str::trim_end).collect();
             let shown: Vec<&str> = (0..expected.len())
                 .map(|row| shown.get(row).copied().unwrap_or_default())
                 .collect();
             assert_eq!(shown, expected, "{}", case["name"]);
-            let above: Vec<&str> = case["history"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|row| row.as_str().unwrap())
-                .collect();
+            let above = texts(&case["history"]);
             screen.scroll(i32::from(u16::MAX));
             let contents = screen.contents();
             let kept: Vec<&str> = contents.lines().map(str::trim_end).collect();

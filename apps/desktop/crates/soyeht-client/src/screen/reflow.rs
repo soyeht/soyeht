@@ -356,7 +356,7 @@ fn last_line(lines: &mut Lines, chain_last: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::super::{CellColor, TerminalScreen};
-    use crate::testing::{cases, screen};
+    use crate::testing::{cases, screen, texts};
 
     const PROMPT: &str = "macstudio@ubuntu-vm-1:~/work/proj$ ";
 
@@ -394,12 +394,7 @@ mod tests {
             for to in case["resizes"].as_array().unwrap() {
                 screen.resize(size(&to[0]).unwrap(), size(&to[1]).unwrap());
             }
-            let expected: Vec<&str> = case["screen"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|row| row.as_str().unwrap())
-                .collect();
+            let expected = texts(&case["screen"]);
             assert_eq!(rows(&screen)[..expected.len()], expected[..], "{name}");
             if let Some(at) = case["cursor"].as_array() {
                 let at = (size(&at[0]).unwrap(), size(&at[1]).unwrap());

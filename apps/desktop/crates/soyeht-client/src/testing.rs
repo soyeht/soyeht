@@ -4,6 +4,12 @@ use crate::Effect;
 use serde_json::{Value, json};
 use soyeht_protocol::{AgentSession, Pane, Workspace, WorkspacePaneLayoutNode};
 
+/// The lines a vector lists, or none.
+pub fn texts(list: &Value) -> Vec<&str> {
+    let lines = list.as_array().into_iter().flatten();
+    lines.map(|line| line.as_str().unwrap()).collect()
+}
+
 pub fn workspace_json(id: &str) -> Value {
     json!({"workspaceId": id, "name": id, "path": "/work", "layout": {}})
 }
