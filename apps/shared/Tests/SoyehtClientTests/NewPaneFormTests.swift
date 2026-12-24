@@ -132,7 +132,7 @@ private func harness(_ id: String, name: String? = nil, available: Bool = true) 
     stage: PaneLayoutSize(width: 1_400, height: 900), sizing: PaneLayoutFixture.sizing,
     halo: PaneLayoutFixture.halo,
     cell: PaneLayoutFontMetric(characterWidth: 8, lineHeight: 17, pointSize: 13), scrollerWidth: 16)
-  let form = NewPaneForm(kind: .terminal, directory: "/repo")
+  var form = NewPaneForm(kind: .terminal, directory: "/repo")
   func created() throws -> TerminalGrid {
     let request = try #require(sent.requests.last { $0.0 == .paneCreate }).1
     return try TerminalGrid(
@@ -147,6 +147,12 @@ private func harness(_ id: String, name: String? = nil, available: Bool = true) 
   _ = try await client.createPane(form, room: room)
   let second = try PaneLayoutFixture.workspace([.terminal, .terminal])
   #expect(try room.grid(of: "\(PaneLayoutKind.terminal)-1", in: second) == created())
+
+  // A harness that runs in the terminal has the place of a shell.
+  form.terminalHarness = "h"
+  _ = try await client.createPane(form, room: room)
+  #expect(try room.grid(of: "\(PaneLayoutKind.terminal)-1", in: second) == created())
+  #expect(sent.requests.last?.1["harness"].string == "h")
 
   _ = try await client.createPane(form)
   #expect(sent.requests.last?.1["cols"].int == nil)

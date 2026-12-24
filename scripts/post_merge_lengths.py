@@ -17,7 +17,8 @@ import subprocess
 from pathlib import Path
 
 from gate_worktree import git
-from hardening_gate import LONG_FUNCTION_LINES, CommitTree, Function, is_generated, metrics, source_functions
+from generated_outputs import is_generated
+from hardening_gate import LONG_FUNCTION_LINES, CommitTree, Function, metrics, source_functions
 from post_merge_records import commit_info, write_json
 
 LIST_FILE = "long_functions.json"

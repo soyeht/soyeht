@@ -53,10 +53,12 @@ pub enum Command {
     },
     CreateTerminal {
         workspace_id: String,
+        /// The harness the terminal runs (see `new_terminal::offered`); `None` is a plain shell.
+        harness: Option<String>,
         /// The folder the shell starts in; `None` is the workspace's folder.
         cwd: Option<String>,
         /// The size `(rows, columns)` its view will have, which the window fills in
-        /// (`State::new_terminal_room`): the shell writes its first prompt for it. `None` is the
+        /// (`State::new_terminal_room`): the program writes its first lines for it. `None` is the
         /// engine's default.
         size: Option<(u16, u16)>,
         /// Names this request in the answer (`Event::Opened`, `Event::OpenFailed`).
