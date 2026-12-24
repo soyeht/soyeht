@@ -19,6 +19,8 @@
     /// Runs before a read is answered, which waits for it and fails when it throws.
     var beforeRead: ((FileReadParams) async throws -> Void)?
     private(set) var reads = 0
+    /// Another program wrote the file while it had a draft.
+    var conflicted = false
 
     init(_ text: String, opened: UInt32 = 200) throws {
       lines = text.components(separatedBy: "\n")
@@ -72,9 +74,9 @@
     private var file: FileDocument {
       FileDocument(
         fileId: "file-1", paneId: "pane-1", workspaceId: "workspace-1", path: "wide.md",
-        language: .markdown, revision: "\(revision)", diskRevision: "1",
+        language: .markdown, revision: "\(revision)", diskRevision: conflicted ? "2" : "1",
         lineCount: UInt32(lines.count), byteCount: "\(text.utf8.count)", dirty: revision > 1,
-        conflicted: false, watching: true)
+        conflicted: conflicted, watching: true)
     }
 
     func page(from: UInt32, count: UInt32 = 2_000) throws -> FileReadResult {
