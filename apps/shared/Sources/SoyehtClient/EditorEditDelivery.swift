@@ -23,11 +23,13 @@ public struct EditorEditRefusal: Equatable, Sendable {
   static let full = EditorEditRefusal(
     text: ClientPolicy.editorEditsFull, offersRetry: false, offersDiscard: false)
 
-  /// The engine answers with `words` when a writing pane reads the text without an edit that was
-  /// given up. The next page that is read ends it.
-  static func withoutPage(_ words: String) -> EditorEditRefusal {
-    EditorEditRefusal(
-      text: "\(words) \(ClientPolicy.editorEditsPaused)", offersRetry: false, offersDiscard: false)
+  /// Why typing is paused, then what the person can do. `reason` can be the engine's words, which
+  /// need not end as a sentence.
+  static func paused(_ reason: String, _ advice: String = ClientPolicy.editorEditsPaused)
+    -> String
+  {
+    let ends = reason.last.map(".!?…".contains) ?? true
+    return "\(reason)\(ends ? "" : ".") \(advice)"
   }
 
   private init(text: String, offersRetry: Bool, offersDiscard: Bool) {
@@ -45,8 +47,16 @@ public struct EditorEditRefusal: Equatable, Sendable {
     offersDiscard = true
     let reason = kind == .stale_version ? ClientPolicy.editorEditsStale : words
     let advice = offersRetry ? ClientPolicy.editorEditsPausedRetry : ClientPolicy.editorEditsPaused
-    text = "\(reason) \(advice)"
+    text = Self.paused(reason, advice)
   }
+}
+
+/// The page a writing pane needs before it takes a key: the text on screen has an edit the engine
+/// refused, and a key would go to a place that is off by it.
+enum EditorAwaitedPage: Equatable, Sendable {
+  case asked
+  /// The read failed: what the person is told, at each key that is not taken.
+  case failed(String)
 }
 
 extension EditorFileView {
@@ -270,7 +280,7 @@ extension EngineClient {
       editorWriteQueues[fileId] = nil
       updateEditor(fileId) {
         $0.textDiscards += 1
-        $0.awaitsPage = true
+        $0.awaitedPage = .asked
       }
       tell(error)
       scheduleEditorReload(fileId)
@@ -280,17 +290,28 @@ extension EngineClient {
     updateEditor(fileId) { $0.refusal = refusal }
   }
 
-  /// The engine does not give the text without the edits a writing pane gave up, as when it has
-  /// the file no more. The refused text stays, so typing is paused, as in an editor pane, and the
-  /// person is told. False when the read failed for another reason: a key asks for it again.
+  /// The text without the edits a writing pane gave up cannot be read, as when the engine has the
+  /// file no more. The refused text stays, so typing is paused, and the person is told once here
+  /// and at each key. False when the pane waits for no page.
   func pauseWithoutPage(_ fileId: String, _ error: any Error) -> Bool {
-    guard editorFiles[fileId]?.awaitsPage == true,
-      case ClientFailure.remote(_, let words, _) = error
-    else { return false }
-    let pause = EditorEditRefusal.withoutPage(words)
-    updateEditor(fileId) { $0.refusal = pause }
-    tell(ClientFailure.editorCommand(pause.text))
+    guard let awaited = editorFiles[fileId]?.awaitedPage else { return false }
+    let text = EditorEditRefusal.paused(error.localizedDescription)
+    updateEditor(fileId) { $0.awaitedPage = .failed(text) }
+    if awaited == .asked { tell(ClientFailure.editorCommand(text)) }
     return true
+  }
+
+  /// A key was pressed in a writing pane whose text still has an edit the engine refused. While
+  /// the page without it is on its way nothing is said; the read ends by itself, and says so when
+  /// it failed (`ClientPolicy.requestTimeoutMs`). After that every key is answered.
+  func answerRefusedKey(_ fileId: String) {
+    guard let awaited = editorFiles[fileId]?.awaitedPage else { return }
+    if editorRefreshTasks[fileId] == nil { scheduleEditorReload(fileId) }
+    if case .failed(let text) = awaited {
+      tell(ClientFailure.editorCommand(text))
+    } else if !connected {
+      _ = pauseWithoutPage(fileId, ClientFailure.disconnected)
+    }
   }
 
   /// The person asks for what the engine refused to be sent again, once: another refusal pauses
@@ -394,7 +415,7 @@ extension EngineClient {
     for (fileId, view) in editorFiles {
       releaseEditorWrites(fileId)
       if !hasUnacknowledgedEdits(fileId), let page = view.viewport,
-        view.awaitsPage || page.file.revision != view.file.revision
+        view.awaitedPage != nil || page.file.revision != view.file.revision
       {
         scheduleEditorReload(fileId)
       }

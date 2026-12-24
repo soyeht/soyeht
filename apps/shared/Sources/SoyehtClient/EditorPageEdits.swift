@@ -64,11 +64,10 @@ extension EngineClient {
   }
 
   /// False while `text` still has an edit the engine refused, until the page without it is drawn:
-  /// a key would go to a place that is off by that edit. When no read of that page is on its way,
-  /// the last one having failed, the key asks for it again.
+  /// a key would go to a place that is off by that edit.
   private func mayType(in text: WritingViewportText, of fileId: String) -> Bool {
     guard let view = editorFiles[fileId], view.textDiscards != text.discards else { return true }
-    if view.awaitsPage, editorRefreshTasks[fileId] == nil { scheduleEditorReload(fileId) }
+    answerRefusedKey(fileId)
     return false
   }
 

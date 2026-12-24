@@ -150,11 +150,12 @@ watches the disk, keeps history); the app renders and edits.
       over a conflict, and an edit the engine refuses is told and dropped, with what was typed
       after it. The pane then shows the text the engine has, also when the refusal left the file
       at the same revision (`disk_full`), and takes no key until that text is on screen: a key
-      typed on the refused one would go to the wrong place. When the engine does not give that
-      text, as after `not_found`, the pane keeps what it shows, to be selected and copied, and
-      typing is paused as in an editor pane: the person is told so with the engine's words, and it
-      ends when the text is read. After a read that got no answer a key asks for the text again,
-      and so does the next connection.
+      typed on the refused one would go to the wrong place. When that text cannot be
+      read, as after `not_found` or when no answer comes within `requestTimeoutMs`, the pane keeps
+      what it shows, to be selected and copied, and typing is paused: the person is told so, with
+      the reason, then and again at each key that is not taken. A read that got no answer is made
+      again by itself, and a key, the choice of the pane or the next connection asks again too.
+      The pause and its message end when the text is read.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently.

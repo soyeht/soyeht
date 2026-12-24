@@ -76,35 +76,77 @@
   @MainActor @Test func aPaneWithNoPageToReadStopsUntilOneIsRead() async throws {
     let pane = try await paneRefusing(.not_found)
     let client = pane.engine.client
-    pane.engine.beforeRead = { _ in throw ClientFailure.remote("not_found", "Gone.") }
-    try await until { pane.engine.view?.takesEdits == false }
-    #expect(client.problem == "Gone. \(ClientPolicy.editorEditsPaused)")
+    let paused = "Open file not found. \(ClientPolicy.editorEditsPaused)"
+    pane.engine.beforeRead = { _ in
+      throw ClientFailure.remote(ErrorKind.not_found.rawValue, "Open file not found")
+    }
+    try await until { client.problem == paused }
     try pane.draw()
     #expect(pane.source == "abcd")
+
+    // The person closed the message: the next key brings it back.
+    client.problem = nil
     #expect(try !pane.takes("e"))
+    #expect(client.problem == paused)
     #expect(!client.hasUnacknowledgedEdits("file-1"))
 
     (pane.engine.beforeRead, pane.engine.refusal) = (nil, nil)
     client.disconnect()
     try await pane.engine.connect()
-    try await until { pane.engine.view?.takesEdits == true }
-    try pane.draw()
-    #expect(pane.source == "abc")
-    try pane.type("e")
-    try await pane.settle()
-    #expect(pane.engine.text == "abce")
+    try await until { client.problem == nil }
+    try await pane.takesTheNextKeyAfterABC()
   }
 
-  @MainActor @Test func aKeyAsksAgainForThePageThatDidNotCome() async throws {
+  /// The read gets no answer: a key waits in silence until the read ends, and is told then.
+  @MainActor @Test func aPaneWhosePageDoesNotComeSaysThatTypingIsPaused() async throws {
     let pane = try await paneRefusing(.disk_full)
-    pane.engine.beforeRead = { _ in throw ClientFailure.timeout }
-    try await pane.settle()
-    #expect(pane.source == "abcd")
-
-    (pane.engine.beforeRead, pane.engine.refusal) = (nil, nil)
+    let client = pane.engine.client
+    let paused = "The engine did not respond in time. \(ClientPolicy.editorEditsPaused)"
+    let read = HeldRead()
+    pane.engine.beforeRead = { _ in
+      try await read.hold()
+      throw ClientFailure.timeout
+    }
+    try await until { read.isAsked }
+    client.problem = nil
     #expect(try !pane.takes("e"))
-    try await pane.settle()
-    #expect(pane.source == "abc")
-    #expect(pane.engine.text == "abc")
+    #expect(client.problem == nil)
+    read.resume()
+    try await until { client.problem == paused }
+
+    // It is asked for again by itself.
+    (pane.engine.beforeRead, pane.engine.refusal) = (nil, nil)
+    try await until { client.problem == nil }
+    try await pane.takesTheNextKeyAfterABC()
+  }
+
+  @MainActor @Test func aKeyWithoutAConnectionIsToldToo() async throws {
+    let pane = try await paneRefusing(.disk_full)
+    let client = pane.engine.client
+    try await until { client.editorWriteTasks["file-1"] == nil }
+    client.disconnect()
+    client.problem = nil
+    #expect(try !pane.takes("e"))
+    #expect(client.problem?.hasSuffix(ClientPolicy.editorEditsPaused) == true)
+    pane.engine.refusal = nil
+    try await pane.engine.connect()
+    try await until { client.problem == nil }
+    try await pane.takesTheNextKeyAfterABC()
+  }
+
+  /// The editor pane and the writing pane say it with the same line.
+  @Test(arguments: [("No such file", "No such file. Go on."), ("Stop.", "Stop. Go on.")])
+  func theReasonOfAPauseEndsAsASentence(reason: String, line: String) {
+    #expect(EditorEditRefusal.paused(reason, "Go on.") == line)
+  }
+
+  extension WritingSurface {
+    @MainActor fileprivate func takesTheNextKeyAfterABC() async throws {
+      try await settle()
+      #expect(source == "abc")
+      try type("e")
+      try await settle()
+      #expect(engine.text == "abce")
+    }
   }
 #endif

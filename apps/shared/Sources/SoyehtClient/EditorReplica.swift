@@ -31,7 +31,7 @@ public struct EditorFileView: Sendable {
   /// when its revision is the one that was on screen.
   var textDiscards = 0
   /// Edits of a writing pane were given up, and the page without them was not read yet.
-  var awaitsPage = false
+  var awaitedPage: EditorAwaitedPage?
 
   public init(file: FileDocument, viewport: FileReadResult? = nil) {
     self.file = file
@@ -56,7 +56,7 @@ public struct EditorFileView: Sendable {
     refusal = held.refusal
     asksToDiscard = held.asksToDiscard
     textDiscards = held.textDiscards
-    awaitsPage = held.awaitsPage
+    awaitedPage = held.awaitedPage
     let shown = held.textRevision ?? held.file.revision
     if shown == file.revision {
       diagnostics = held.diagnostics
@@ -670,9 +670,16 @@ extension EngineClient {
           self.editorFiles[fileId].map {
             self.noteMissingWorkspaceFolder(error, workspaceId: $0.file.workspaceId)
           } ?? false
-        if !folderGone, !self.pauseWithoutPage(fileId, error) {
+        let paused = self.pauseWithoutPage(fileId, error)
+        if !folderGone, !paused {
           self.settleUnrequested(error, kind: "editor_reload", key: fileId)
         }
+        self.editorRefreshTasks[fileId] = nil
+        // Typing waits for this page, so an answer that did not come is asked for again.
+        if paused, (error as? ClientFailure)?.isTransient == true {
+          self.scheduleEditorReload(fileId)
+        }
+        return
       }
       if self.editorRefreshGeneration[fileId] == generation {
         self.editorRefreshTasks[fileId] = nil
@@ -699,7 +706,7 @@ extension EngineClient {
   func acceptEditorRead(_ result: FileReadResult, requested: UInt32? = nil) -> Bool {
     let holdsNone = editorFiles[result.file.fileId]?.viewport == nil
     let page = pageKeepingEdits(result) ?? (holdsNone ? result : nil)
-    let holdsEdits = hasUnacknowledgedEdits(result.file.fileId)
+    let awaited = editorFiles[result.file.fileId]?.awaitedPage
     upsertEditor(result.file) {
       $0.saveStatus.read(result)
       guard let page else { return }
@@ -711,9 +718,9 @@ extension EngineClient {
       $0.viewport = page
       $0.pageRead = EditorPageOrder.next()
       $0.textRevision = nil
-      $0.awaitsPage = false
-      if !holdsEdits { $0.refusal = nil }
+      $0.awaitedPage = nil
     }
+    if page != nil, case .failed(let told) = awaited, problem == told { problem = nil }
     return page != nil
   }
 
