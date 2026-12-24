@@ -63,6 +63,7 @@ from pathlib import Path, PurePosixPath
 
 import gate_vectors
 from gate_base import BaseError, main_health_dir, resolve_base
+from post_merge_lengths import list_lines
 
 ROOT = Path(__file__).resolve().parents[1]
 CODE_AREAS = ("engine", "desktop", "android_core", "swift", "swift_vectors", "protocol_vectors", "typescript")
@@ -125,8 +126,9 @@ CROSS_READS = (
 
 # Engine code that differs on macOS, so that Linux alone cannot vouch for a change of it: the hosted check
 # lints and tests the engine on its Mac too then (`hosted_gate.py`). The crates of the operating-system
-# seams, what every crate is built with, and each place that names macOS in a `cfg`; test_gate_plan scans
-# the engine and fails on a place that is not here.
+# seams, what every crate is built with, and each place that names a system or processor in a `cfg`, asks
+# for it at run time (`env::consts`) or uses `libc`, whose types differ. test_gate_plan_macos scans the engine
+# (`macos_places`) and fails on a place that is not here.
 MACOS_ENGINE = (
     "engine/soyeht-platform/",
     "engine/soyeht-process/",
@@ -137,18 +139,32 @@ MACOS_ENGINE = (
     "engine/Cargo.lock",
     "rust-toolchain.toml",
     "engine/soyeht-protocol/src/profile.rs",
+    "engine/soyeht-cli/src/crash_commands/metrickit.rs",
+    "engine/soyeht-image/tests/adapters.rs",
+    "engine/soyeht-onnx-runtime/src/pins.rs",
     "engine/soyeht-engine/Cargo.toml",
+    "engine/soyeht-engine/src/accept_loop.rs",
+    "engine/soyeht-engine/src/agents/filesystem/unix.rs",
     "engine/soyeht-engine/src/editor/trash.rs",
     "engine/soyeht-engine/src/keep_awake/",
     "engine/soyeht-engine/src/log_rotation",
+    "engine/soyeht-engine/src/machine.rs",
+    "engine/soyeht-engine/src/network/unix.rs",
     "engine/soyeht-engine/src/pairing",
     "engine/soyeht-engine/src/readiness.rs",
     "engine/soyeht-engine/src/terminal_harness/launch.rs",
     "engine/soyeht-engine/src/ui_attestation.rs",
     "engine/soyeht-engine/src/usage/",
+    "engine/soyeht-engine/src/web/project_page/serve.rs",
+    "engine/soyeht-engine/src/web/project_page/tests.rs",
+    "engine/soyeht-engine/tests/agent_login.rs",
     "engine/soyeht-engine/tests/idle_wakeups.rs",
+    "engine/soyeht-engine/tests/many_panes.rs",
     "engine/soyeht-engine/tests/typing_cost.rs",
+    "engine/soyeht-engine/tests/runtime/attack_pairing_code.rs",
+    "engine/soyeht-engine/tests/runtime/attack_pairing_peers.rs",
     "engine/soyeht-engine/tests/runtime/ink_recognition.rs",
+    "engine/soyeht-engine/tests/runtime/rendered_view_served.rs",
     "engine/soyeht-engine/tests/runtime/terminal_launch.rs",
 )
 
@@ -551,11 +567,16 @@ def render_shell(plan: Plan) -> str:
 
 
 def main_health_warning(health: Path) -> str | None:
-    """A warning when the post-merge run says main is red, a note when its head is flaky."""
+    """A warning when the post-merge run says main is red, a note when its head is flaky, and a note for
+    every function of main over the length limit."""
     try:
         latest = json.loads((health / "latest.json").read_text())
     except (OSError, ValueError):
         return None  # no post-merge run has been recorded here
+    return "\n".join(filter(None, [main_result_warning(latest), *list_lines(health)])) or None
+
+
+def main_result_warning(latest: dict) -> str | None:
     head = str(latest.get("sha"))[:12]
     if latest.get("result") == "flaky":
         return (

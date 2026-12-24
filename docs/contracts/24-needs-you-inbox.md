@@ -1,8 +1,8 @@
 # Contract 24 · The needs-you inbox
 
-Status: v1 for agent panes. Terminal panes (section 1.1) are decided on 2026-12-22 and not built. Built on
-contract 05 (pane state), contract 04 (the agent session, its requests and `pane.turn_ended`) and
-contract 10 (the app bar).
+Status: v1 for agent panes and, since 2026-12-23, for terminal panes (section 1.1), except the messages that
+wait for the person, which are not built. Built on contract 05 (pane state), contract 04 (the agent session,
+its requests and `pane.turn_ended`) and contract 10 (the app bar).
 
 One picker lists every agent pane of every workspace, and every terminal pane whose harness tells its
 state, with what it is doing, so the person sees at a glance which agents wait for them, without opening
@@ -30,7 +30,7 @@ reply (`needs_you`); otherwise `done`. A turn that runs again hides what an earl
 An editor, a web page or a writing document is never listed, and neither is a terminal with nothing to
 say (section 1.1).
 
-### 1.1 Terminal panes (not built)
+### 1.1 Terminal panes
 
 A harness in a terminal pane reports its own state (contract 05, section 3.1), so the person is told that
 it waits for them too, also when they started it by hand.
@@ -45,6 +45,10 @@ it waits for them too, also when they started it by hand.
   no view shows the pane, that leaves a `reply` unseen. A turn the person interrupted ends the same way and
   is not told apart: a client that did not show the pane at that moment lists it once too often. A view that
   shows the pane, or the state running again, clears the mark, and so does a pane that becomes `unknown`.
+  `waiting_for_you` is a state that runs, as for an agent pane, so it clears the mark too, and a question that
+  goes away and leaves the harness at its prompt is not a reply. A snapshot is existing state and not news: it
+  leaves no new mark, and a mark that was there stays unless the snapshot says that the pane runs, tells no
+  state or is gone.
   A turn that begins and ends inside one second may never be shown as `working` (contract 05, section 3.1), and
   then it leaves no mark.
 - **The line** is the pane's phrase, which is the engine's own words ("Asks for permission", "Asks a
@@ -53,11 +57,13 @@ it waits for them too, also when they started it by hand.
   the row, on any client: a report proves nothing about who wrote it, and the engine does not know the
   question.
 - **A message that waits for the person** (contract 29, R25) lists and counts the pane as `needs_you` too,
-  whatever its state, `unknown` included.
+  whatever its state, `unknown` included. **This one is not built:** the open messages are not on the wire yet.
 - The badge counts these rows like the others. The app bar's badge (contract 10) does not: no request is
   open. A terminal pane's report raises no system notification.
 
-The cases join `contracts/vectors/needs-you.json` with the code.
+The cases are `panes`, `terminalMarks`, `inView` and `badges` of `contracts/vectors/needs-you.json`. The phone and the
+tablet apps have no such list: a person there is not told that a terminal harness waits for them, and sees its
+state only on the pane itself.
 
 ## 2. A reply that has not been read
 
@@ -70,6 +76,13 @@ The engine keeps no read mark. Each client holds one per pane, in memory:
   left unseen.
 - A view that starts to show the pane, or the pane's state running again, clears the mark.
 - A later turn that ends replaces the mark of an earlier one.
+
+**A view shows a pane** while the window draws it, and the same for an agent and a terminal: its workspace,
+its place of the rail and its machine are the ones in view, no other pane is zoomed over it (ADR 0184), and it is
+not in a tab nobody has open (the Mac stacks panes in tabs, the Windows and Linux app does not). A view that stays
+in memory while it is not drawn does not show the pane. A window that is minimised or behind another one still
+draws its panes, on both clients (section 7), and an agent whose avatar reads it aloud counts as shown. These are
+the cases `inView` of the vector.
 
 Nothing is unseen at the first connected view: a turn that ended while the client was not connected is
 not known, and the first snapshot is existing state, not news (as contract 10 says of notifications).
@@ -126,7 +139,7 @@ app bar.
 
 - A sign-in an agent waits for (`needsAuthentication`) is not a row's state yet; the pane's own header
   says it.
-- A reply that arrives while a view shows the pane in a window that is behind another application counts
+- A reply that arrives while a view shows the pane in a window that is minimised or behind another application counts
   as read: the clients do not track which application is in front for this rule.
 - A terminal harness that does not report its state (contract 05, section 3.1) is not listed.
 - The picker lists panes of the engine the window is connected to (contract 22 holds several engines);
