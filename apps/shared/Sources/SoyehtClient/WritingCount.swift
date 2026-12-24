@@ -37,7 +37,9 @@ struct WritingCountClock: Equatable {
 extension EngineClient {
   /// The engine has another text of the document than the one that was counted.
   func scheduleWritingCount(_ fileId: String) {
-    guard connected, writingDocuments[fileId]?.structure != nil else { return }
+    guard connected, let view = writingDocuments[fileId],
+      view.structure != nil || writingCounts[fileId] != nil
+    else { return }
     let count = writingCounts[fileId] ?? WritingCount()
     writingCounts[fileId] = count
     let now = WritingCount.now
@@ -72,7 +74,9 @@ extension EngineClient {
     count.isAsking = true
     Task {
       do { try await readWritingCount(fileId, count, revision: revision) } catch {
-        if writingCounts[fileId] === count { writingCountFailed(fileId, error) }
+        if writingCounts[fileId] === count, !isWritingCountPutOff(fileId, error) {
+          settleUnrequested(error, kind: "writing_reload", key: fileId)
+        }
       }
       count.isAsking = false
       if writingCounts[fileId] === count, count.clock.isBehind { scheduleWritingCount(fileId) }
@@ -91,17 +95,15 @@ extension EngineClient {
     writingDocuments[fileId] = WritingDocumentView(document: result.document, structure: result)
   }
 
-  private func writingCountFailed(_ fileId: String, _ error: any Error) {
-    if case ClientFailure.remote(let kind, _, _) = error {
-      // Another change came first, and is counted when the engine says so.
-      if kind == ErrorKind.stale_version.rawValue { return }
-      if kind == ErrorKind.writing_limit_exceeded.rawValue {
-        // The page stays as it was, and so does every count after this one until it is shorter:
-        // said once.
-        if writingDocuments[fileId]?.isPastLimits == true { return }
-        writingDocuments[fileId]?.isPastLimits = true
-      }
+  /// Whether a count that failed is no failure to tell: the text changed first, and is counted
+  /// when it is still, or it is past what the engine reads, which the pane says until a count
+  /// succeeds.
+  func isWritingCountPutOff(_ fileId: String, _ error: any Error) -> Bool {
+    guard case ClientFailure.remote(let kind, _, _) = error else { return false }
+    if kind == ErrorKind.writing_limit_exceeded.rawValue {
+      writingDocuments[fileId]?.isPastLimits = true
+      return true
     }
-    settleUnrequested(error, kind: "writing_reload", key: fileId)
+    return kind == ErrorKind.stale_version.rawValue
   }
 }

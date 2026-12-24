@@ -91,23 +91,43 @@
     #expect(pane.client.problem == nil)
   }
 
-  @MainActor @Test func aDocumentThatPassesItsLimitsWhileItIsWrittenSaysSoOnce() async throws {
+  /// The page stays, with the reason under it: no alert, now or after a later pause.
+  @MainActor @Test func aDocumentThatPassesItsLimitsWhileItIsWrittenSaysSoUnderItsPage()
+    async throws
+  {
     let pane = try CountedPane(eachWriteTakes: .zero)
     pane.refusal = .remote(ErrorKind.writing_limit_exceeded.rawValue, "too long")
+    func footnote() -> String? {
+      WritingDisplayText.footnote(
+        pane.client.writingDocuments["file-1"], page: pane.surface.engine.view?.viewport)
+    }
 
-    try pane.surface.type("a")
-    try await until { pane.client.problem != nil }
-    pane.client.problem = nil
-    try pane.surface.type("b")
-    try await until { pane.counts.count == 2 }
-    try await until { pane.client.writingCounts["file-1"]?.isAsking == false }
-
-    #expect(pane.client.problem == nil)
-    #expect(pane.client.writingDocuments["file-1"]?.structure != nil)
+    for (key, count) in [("a", 1), ("b", 2)] {
+      try pane.surface.type(key)
+      try await until {
+        pane.counts.count == count && pane.client.writingCounts["file-1"]?.isAsking == false
+      }
+      #expect(pane.client.problem == nil)
+      #expect(pane.client.writingDocuments["file-1"]?.structure != nil)
+      #expect(footnote() == WritingDisplayText.pastLimits(.text))
+    }
 
     pane.refusal = nil
     try pane.surface.type("c")
     try await until { pane.words == 1 }
-    #expect(pane.client.writingDocuments["file-1"]?.isPastLimits == false)
+    #expect(footnote() == nil)
+  }
+
+  /// An agent goes on writing while a pane opens: its count comes later, and nothing is said.
+  @MainActor @Test func aPaneThatOpensOnAChangingTextIsCountedAfterwards() async throws {
+    let pane = try CountedPane(eachWriteTakes: .zero)
+    let document = try #require(pane.client.writingDocuments["file-1"]?.document)
+    pane.client.writingDocuments["file-1"] = WritingDocumentView(document: document)
+    pane.refusal = .remote(ErrorKind.stale_version.rawValue, "changed")
+
+    #expect(try await pane.client.loadWritingStructure(fileId: "file-1") == nil)
+    #expect(pane.client.problem == nil)
+    pane.refusal = nil
+    try await until { pane.words != nil }
   }
 #endif

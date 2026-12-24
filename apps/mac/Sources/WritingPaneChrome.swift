@@ -21,7 +21,7 @@ import SwiftUI
   }
 
   /// Which lines of the document the pane has, when it does not have all of them.
-  var part: String? { WritingDisplayText.part(file?.viewport) }
+  var part: String? { WritingDisplayText.footnote(writing, page: file?.viewport) }
 
   var loadKey: String { writing?.loadIdentity ?? "missing" }
 

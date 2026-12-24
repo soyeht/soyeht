@@ -284,6 +284,7 @@ struct PhoneWritingLeaf: View {
           Text(part)
             .font(.caption)
             .foregroundStyle(PhonePalette.secondary)
+            .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, minHeight: partHeight, maxHeight: partHeight)
         }
       }
@@ -292,7 +293,8 @@ struct PhoneWritingLeaf: View {
 
   /// Which lines of the document the pane has, when it does not have all of them.
   private var part: String? {
-    leaf.availability == .ready ? WritingDisplayText.part(file?.viewport) : nil
+    leaf.availability == .ready
+      ? WritingDisplayText.footnote(writing, page: file?.viewport) : nil
   }
 
   private var partHeight: Double { WritingChromeMetrics.standard.headerHeight }

@@ -175,7 +175,8 @@ watches the disk, keeps history); the app renders and edits.
     - A pane that is loaded again (chosen again, a new connection) stays on its page.
     - A screenplay past `writingElements` or `writingScenes`, for which the engine gives no
       structure, says so with those limits in place of the page. One that passes them while it is
-      written stays as it is, and the person is told once.
+      written keeps its page, with the same line under it until a count succeeds. Neither is an
+      alert.
     - The count of words, scenes or slides follows the writing (`writing.structure`): it is asked
       for when the text has been still for `x-clientPolicy.writing.countStillMs`, and once in
       `countEveryMs` while it never is, never more often. It goes between two writes, which do not

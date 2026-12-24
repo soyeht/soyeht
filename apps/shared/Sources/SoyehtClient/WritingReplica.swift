@@ -120,25 +120,28 @@ extension EngineClient {
     return result
   }
 
+  /// Reads what a pane shows besides the text: the count, the elements, the scenes, the slides.
+  /// Nil when the document is past what the engine reads, which the pane says in place, and when
+  /// its text went on changing, for which it is asked again once it is still. Neither is a failure.
   @discardableResult
-  public func loadWritingStructure(fileId: String) async throws -> WritingStructureResult {
-    let result: WritingStructureResult
+  public func loadWritingStructure(fileId: String) async throws -> WritingStructureResult? {
     do {
-      result = try await withWritingRevision(fileId) { revision in
+      let result: WritingStructureResult = try await withWritingRevision(fileId) { revision in
         let value = try await self.request(
           .writingStructure, .encoded(WritingStructureParams(fileId: fileId, revision: revision))
         ).decoded(WritingStructureResult.self)
         guard value.document.file.revision == revision else { throw ClientFailure.invalidFrame }
         return value
       }
+      writingDocuments[fileId] = WritingDocumentView(document: result.document, structure: result)
+      return result
     } catch {
-      if case ClientFailure.remote(ErrorKind.writing_limit_exceeded.rawValue, _, _) = error {
-        writingDocuments[fileId]?.isPastLimits = true
-      }
-      throw error
+      guard isWritingCountPutOff(fileId, error) else { throw error }
+      writingCounts[fileId] = writingCounts[fileId] ?? WritingCount()
+      // One that is past its limits is counted again when its text changes.
+      if writingDocuments[fileId]?.isPastLimits != true { scheduleWritingCount(fileId) }
+      return nil
     }
-    writingDocuments[fileId] = WritingDocumentView(document: result.document, structure: result)
-    return result
   }
 
   @discardableResult

@@ -59,6 +59,15 @@ public enum WritingDisplayText {
     return "Lines \(lines(of: page))"
   }
 
+  /// The line under a page: that the document went past what the engine reads while it was
+  /// written, or which part of it the page is.
+  public static func footnote(_ writing: WritingDocumentView?, page: FileReadResult?) -> String? {
+    if let writing, writing.isPastLimits, writing.structure != nil {
+      return pastLimits(writing.document.kind)
+    }
+    return part(page)
+  }
+
   /// What the person is told when an edit names the whole text and the pane has a part of it.
   static func editOfPart(_ page: FileReadResult) -> String {
     "Nothing was changed: only lines \(lines(of: page)) are loaded, not the whole text."

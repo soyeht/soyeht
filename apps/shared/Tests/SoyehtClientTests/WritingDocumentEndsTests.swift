@@ -131,7 +131,8 @@
       }
       return try .encoded(engine.page(from: 0))
     }
-    await #expect(throws: ClientFailure.self) { try await client.loadWritingPane("pane-1") }
+    try await client.loadWritingPane("pane-1")
+    #expect(client.problem == nil)
     #expect(client.writingDocuments["file-1"]?.isPastLimits == true)
     #expect(client.writingDocuments["file-1"]?.structure == nil)
     #expect(
