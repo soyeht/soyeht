@@ -34,14 +34,13 @@ pub(super) fn prepare(core: &mut Core, task: &Task) -> Result<()> {
     let Some(wanted) = request(core, &task.workspace_id, &task.task_id)? else {
         return Ok(());
     };
-    let job = Step::Worktree.job(task);
     let retries = &core.supervisor_retry.dispatch_retries;
-    let (due, last) = retries.last(&job, core.now_ms());
+    let (due, last) = retries.last(Step::Worktree, task, core.now_ms());
     if due {
         let claimed = task.clone();
         let reserved = wanted.reserved.clone();
         core.spawn_background(
-            job,
+            Step::Worktree.job(task),
             move || wanted.prepare(),
             move |core, prepared| match record(core, &claimed, reserved, prepared)? {
                 Some(checkpoint) => {

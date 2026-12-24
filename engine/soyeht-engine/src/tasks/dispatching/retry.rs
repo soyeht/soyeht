@@ -25,22 +25,54 @@ use uuid::Uuid;
 
 #[derive(Default)]
 pub(crate) struct DispatchRetries {
-    /// The dispatches that wait to try again, by their job, each with its last failure.
-    waiting: BTreeMap<String, (Pending, RpcError)>,
+    /// The dispatches that wait to try again, by workspace and task.
+    pub(super) waiting: BTreeMap<(String, String), Waiting>,
     /// How many tasks each pane lost, one after the other, because it could not start for them. It
     /// ends the loop of the pane (`looping::end_after_lost_tasks`).
     pub(super) lost: BTreeMap<String, u32>,
 }
 
+/// A dispatch that waits to try again: which step, for which claim of its task, and the last failure.
+pub(super) struct Waiting {
+    step: Step,
+    attempt: u32,
+    pending: Pending,
+    error: RpcError,
+}
+
+impl Waiting {
+    fn is_for(&self, step: Step, task: &Task) -> bool {
+        self.step == step && self.attempt == task.current_attempt
+    }
+}
+
 impl DispatchRetries {
-    /// Whether the job may try now, and how its last try ended.
-    pub(super) fn last(&self, job: &str, now: i64) -> (bool, Result<()>) {
+    /// Whether `step` of `task` may be tried now, and how its last try for this claim ended.
+    pub(super) fn last(&self, step: Step, task: &Task, now: i64) -> (bool, Result<()>) {
         self.waiting
-            .get(job)
-            .map_or((true, Ok(())), |(pending, error)| {
-                let failed = Error::RecordedRpc(error.clone());
-                (pending.is_due(now), Err(failed))
+            .get(&key(task))
+            .filter(|waiting| waiting.is_for(step, task))
+            .map_or((true, Ok(())), |waiting| {
+                let failed = Error::RecordedRpc(waiting.error.clone());
+                (waiting.pending.is_due(now), Err(failed))
             })
+    }
+
+    /// The claim `claimed` waits for `step` no more. What the task waits after since then stays.
+    fn done(&mut self, step: Step, claimed: &Task) {
+        let key = key(claimed);
+        if self
+            .waiting
+            .get(&key)
+            .is_some_and(|waiting| waiting.is_for(step, claimed))
+        {
+            self.waiting.remove(&key);
+        }
+    }
+
+    /// The dispatch of the task ended, so nothing waits to be tried for it.
+    pub(super) fn ended(&mut self, workspace: &str, task_id: &str) {
+        self.waiting.remove(&(workspace.into(), task_id.into()));
     }
 
     /// The pane started, closed or had its loop set again: what it lost before does not count any
@@ -57,8 +89,12 @@ impl DispatchRetries {
     }
 }
 
+fn key(task: &Task) -> (String, String) {
+    (task.workspace_id.clone(), task.task_id.clone())
+}
+
 /// What a dispatch needs before its first prompt, each made by a job of its own.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum Step {
     /// The worktree of the task (`worktree_step`).
     Worktree,
@@ -113,27 +149,27 @@ pub(super) fn started(core: &mut Core, pane: &str) {
 pub(super) fn failure(core: &Core, workspace: &str, task_id: &str) -> Result<()> {
     let task = api::task(&core.store, workspace, task_id)?;
     let retries = &core.supervisor_retry.dispatch_retries;
-    retries.last(&Step::Pane.job(&task), core.now_ms()).1
+    retries.last(Step::Pane, &task, core.now_ms()).1
 }
 
 /// The step succeeded for the claim `claimed`.
 pub(super) fn succeeded(core: &mut Core, step: Step, claimed: &Task) {
     let retries = &mut core.supervisor_retry.dispatch_retries;
-    retries.waiting.remove(&step.job(claimed));
+    retries.done(step, claimed);
 }
 
 /// Settles one failed try of `step` for the claim `claimed`, and gives back the failure as a client
 /// is told of it. A failure that every pane shares (storage, the supervisor), or one after the
-/// dispatch went on, is the job's own and comes back as the error.
+/// dispatch went on, is the job's own and comes back as the error; after the last, nothing waits.
 pub(super) fn failed(
     core: &mut Core,
     step: Step,
     claimed: &Task,
     error: Error,
 ) -> Result<RpcError> {
-    let job = step.job(claimed);
     let (workspace, task_id) = (&claimed.workspace_id, &claimed.task_id);
     let Some(checkpoint) = step.waiting(core, workspace, task_id)? else {
+        core.supervisor_retry.dispatch_retries.done(step, claimed);
         return Err(error);
     };
     if errors::agent_poll_failure_is_global(&error) {
@@ -146,23 +182,35 @@ pub(super) fn failed(
         && task.current_attempt == claimed.current_attempt;
     let Some(pane) = task.owner_pane_id.clone().filter(|_| same) else {
         // The task was taken back: nobody waits for this step any more.
-        core.supervisor_retry.dispatch_retries.waiting.remove(&job);
+        core.supervisor_retry.dispatch_retries.done(step, claimed);
         return Ok(error);
     };
     let now = core.now_ms();
     let retries = &mut core.supervisor_retry.dispatch_retries;
     let (_, what, failed) = step.names();
-    let first = !retries.waiting.contains_key(&job);
-    let (pending, last) = retries
+    let (due, last) = retries.last(step, claimed, now);
+    let first = last.is_ok();
+    if first {
+        let waiting = Waiting {
+            step,
+            attempt: claimed.current_attempt,
+            pending: Pending::new(now),
+            error: error.clone(),
+        };
+        retries.waiting.insert(key(claimed), waiting);
+    }
+    // A repeat of the request may try before its time: that is not one of the tries.
+    let more = retries
         .waiting
-        .entry(job.clone())
-        .or_insert_with(|| (Pending::new(now), error.clone()));
-    last.clone_from(&error);
-    if !pending.is_due(now) {
-        // A repeat of the request tried before its time: that is not one of the tries.
+        .get_mut(&key(claimed))
+        .is_some_and(|waiting| {
+            waiting.error.clone_from(&error);
+            !due || waiting.pending.failed(now)
+        });
+    if !due {
         return Ok(error);
     }
-    if pending.failed(now) && !hopeless {
+    if more && !hopeless {
         if first {
             let text = format!(
                 "The {what} of this task {failed}: {}. It is tried again.",
@@ -172,7 +220,6 @@ pub(super) fn failed(
         }
         return Ok(error);
     }
-    retries.waiting.remove(&job);
     let reason = format!("returned: its {what} {failed}: {}", error.message);
     release(core, &pane, &reason)?;
     unowned::end(core, workspace, task_id, &pane, checkpoint)?;

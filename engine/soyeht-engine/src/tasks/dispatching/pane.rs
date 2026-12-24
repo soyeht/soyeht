@@ -22,17 +22,16 @@ use std::sync::Arc;
 /// and takes the dispatch from where it is then. A dispatch whose last try failed is answered with
 /// that failure, whether or not it tries again now (`retry`).
 pub(super) fn read_harness(core: &mut Core, task: &Task, id: &str) -> Result<()> {
-    let job = Step::Pane.job(task);
     let (due, last) = core
         .supervisor_retry
         .dispatch_retries
-        .last(&job, core.now_ms());
+        .last(Step::Pane, task, core.now_ms());
     if due {
         let claimed = task.clone();
         let (directory, id) = (core.directory.clone(), id.to_owned());
         let hooks = Arc::clone(&core.hooks);
         core.spawn_background(
-            job,
+            Step::Pane.job(task),
             move || {
                 hooks.before_disk_work(method::TASK_NEXT);
                 registry::prepare(&directory, &id)
