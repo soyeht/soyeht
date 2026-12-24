@@ -36,7 +36,7 @@ with the explanation â€œin a terminal, the conversation belongs to the harnessâ€
    (ACP has no client system-prompt field; that is why it is sent as a prompt.)
 6. The switch is done when the new agent takes the package: at its first output,
    its first request or its answer, whichever comes first (contract 04, R16; ADR
-   0223). The old process is retired then. The answer to the package is the first
+   0226). The old process is retired then. The answer to the package is the first
    turn of the pane on the new harness: the person sees it as it is written, answers
    its questions and can stop it. An error, the end of the process or 90 seconds
    without any of these signs leaves the pane on the old harness.
