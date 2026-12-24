@@ -71,14 +71,14 @@ impl DatabaseProbe {
 
     /// Makes the store refuse to write a move, or lets it again.
     pub fn refuse_move_writes(&self, refuse: bool) -> Result<()> {
-        self.refuse_inserts("test_refuse_moves", "moves", "1", refuse)
+        self.refuse_inserts("refuse_moves", "moves", "1", refuse)
     }
 
     /// Makes the store refuse the idempotency receipt of a client's request, or lets it again.
     /// The receipts of the engine's own writes are still taken.
     pub fn refuse_client_receipts(&self, refuse: bool) -> Result<()> {
         let of_a_client = "NEW.scope NOT LIKE 'engine-%'";
-        self.refuse_inserts("test_refuse_receipts", "idempotency", of_a_client, refuse)
+        self.refuse_inserts("refuse_receipts", "idempotency", of_a_client, refuse)
     }
 
     fn refuse_inserts(&self, trigger: &str, table: &str, when: &str, refuse: bool) -> Result<()> {
