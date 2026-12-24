@@ -8,10 +8,8 @@ use crate::{
     model::{Symbol, cut, range, string},
 };
 use serde_json::Value;
-use soyeht_protocol::FileSymbolKind;
+use soyeht_protocol::{FileSymbolKind, limits};
 
-/// The longest name of a symbol, in characters: its `maxLength` in the contract.
-const NAME_CHARS: usize = 512;
 /// The kinds the protocol defines are numbered from 1 to this one.
 pub(crate) const LAST_KIND: u64 = 26;
 
@@ -61,7 +59,7 @@ fn symbol(value: &Value) -> Result<Option<Symbol>> {
         None => return Err(Error::InvalidPayload("symbol selection range")),
     };
     Ok(Some(Symbol {
-        name: cut(name, NAME_CHARS),
+        name: cut(name, limits::FILE_SYMBOL_NAME_CHARS),
         kind: kind(value.get("kind").and_then(Value::as_u64)),
         range: whole,
         selection_range,
@@ -150,8 +148,9 @@ mod tests {
     #[test]
     fn a_long_name_is_cut_and_a_blank_one_leaves_what_is_inside_it() {
         let blank = nested(" ", 1, json!([nested("inside", 2, json!([]))]));
-        let long = nested(&"é".repeat(NAME_CHARS + 1), 3, json!([]));
-        let cut = format!("{}…", "é".repeat(NAME_CHARS - 1));
+        let limit = limits::FILE_SYMBOL_NAME_CHARS;
+        let long = nested(&"é".repeat(limit + 1), 3, json!([]));
+        let cut = format!("{}…", "é".repeat(limit - 1));
         assert_eq!(names(&json!([blank, long])), ["inside", &cut]);
     }
 
