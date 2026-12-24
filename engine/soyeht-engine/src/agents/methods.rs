@@ -667,7 +667,7 @@ impl Core {
                 let result = json!({"active":active});
                 if !state.report_draft(active, now_ms) {
                     // Nothing a client sees changes: no event, and nothing to store.
-                    self.keep_draft_deadline(pane, state.draft_until_ms)?;
+                    super::draft::keep_deadline(self, pane, state.draft_until_ms)?;
                     return Ok(result);
                 }
                 changes.events.push(queued(pane, &state, now_ms, None)?);

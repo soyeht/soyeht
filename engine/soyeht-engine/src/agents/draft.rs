@@ -75,43 +75,41 @@ pub(crate) fn expire(core: &mut Core) -> Result<()> {
         .map(|(pane, _)| pane.clone())
         .collect();
     for pane in expired {
-        let ended = core.end_draft_hold(&pane);
+        let ended = end_hold(core, &pane);
         core.settle_agent_poll(&pane, ended)?;
     }
     Ok(())
 }
 
-impl Core {
-    /// Keeps the deadline of a hold that clients already see, or of none: nothing to store.
-    pub(super) fn keep_draft_deadline(&mut self, pane: &str, until_ms: i64) -> Result<()> {
-        let running = errors::invariant(self.agents.get_mut(pane), "Agent runtime disappeared")?;
-        running.state.draft_until_ms = until_ms;
-        Ok(())
-    }
+/// Keeps the deadline of a hold that clients already see, or of none: nothing to store.
+pub(super) fn keep_deadline(core: &mut Core, pane: &str, until_ms: i64) -> Result<()> {
+    let running = errors::invariant(core.agents.get_mut(pane), "Agent runtime disappeared")?;
+    running.state.draft_until_ms = until_ms;
+    Ok(())
+}
 
-    fn end_draft_hold(&mut self, pane: &str) -> Result<()> {
-        let mut state = self.agent_state(pane)?;
-        let runs = self.ptyd.is_some()
-            && !self.capture_restore_pending(pane)
-            && self.pane(pane)?.stored.instance_id.is_some();
-        if runs {
-            // The prompt the draft held starts in the same commit, whose event says both.
-            return self.start_next_prompt(pane, state);
-        }
-        state.expire_draft(self.now_ms());
-        self.commit_draft_ended(pane, state)
+fn end_hold(core: &mut Core, pane: &str) -> Result<()> {
+    let mut state = core.agent_state(pane)?;
+    let runs = core.ptyd.is_some()
+        && !core.capture_restore_pending(pane)
+        && core.pane(pane)?.stored.instance_id.is_some();
+    if runs {
+        // The prompt the draft held starts in the same commit, whose event says both.
+        return core.start_next_prompt(pane, state);
     }
+    state.expire_draft(core.now_ms());
+    commit_ended(core, pane, state)
+}
 
-    /// Stores and publishes the end of a hold that no prompt's start announces.
-    pub(super) fn commit_draft_ended(&mut self, pane: &str, state: State) -> Result<()> {
-        let mut changes = Changes::default();
-        changes
-            .events
-            .push(super::methods::queued(pane, &state, self.now_ms(), None)?);
-        let saved = self.pane(pane)?.stored.clone();
-        self.commit_agent(saved, state, changes, None, json!({}))?;
-        Ok(())
-    }
+/// Stores and publishes the end of a hold that no prompt's start announces.
+pub(super) fn commit_ended(core: &mut Core, pane: &str, state: State) -> Result<()> {
+    let mut changes = Changes::default();
+    changes
+        .events
+        .push(super::methods::queued(pane, &state, core.now_ms(), None)?);
+    let saved = core.pane(pane)?.stored.clone();
+    core.commit_agent(saved, state, changes, None, json!({}))?;
+    Ok(())
 }
 
 #[cfg(test)]

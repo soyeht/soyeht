@@ -636,7 +636,7 @@ impl Core {
         }
         let Some(prompt) = next else {
             if hold_ended {
-                self.commit_draft_ended(pane, state)?;
+                super::draft::commit_ended(self, pane, state)?;
             }
             return Ok(());
         };
