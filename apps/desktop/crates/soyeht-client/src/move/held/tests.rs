@@ -1,43 +1,19 @@
 use super::*;
 use crate::{
-    Error, Event, Result,
-    attachments::Upload,
+    Event,
     testing::{pane_json, workspace_json},
 };
 use serde_json::{Value, json};
-use soyeht_protocol::{MoveManifest, MoveState, MoveUpdatedEvent, Request};
+use soyeht_protocol::MoveState;
 use std::{sync::mpsc::RecvTimeoutError, time::Duration};
 
 use super::super::{
+    alone::tests::assert_offers,
     carrier::Checked,
     mover::tests::mover_in,
     outcome::{Arrival, Cause, Outcome, Refused},
-    tests::script::locked,
+    tests::script::{Rig, locked},
 };
-
-/// An engine no request reaches, which offered what it holds; none when it has not said.
-struct Unreached(Option<Vec<Value>>);
-
-impl Machine for Unreached {
-    fn call(&self, _: &Request) -> Result<Value> {
-        Err(Error::Disconnected)
-    }
-    fn upload(&self, _: &Request, _: &Upload) -> Result<Value> {
-        Err(Error::Disconnected)
-    }
-    fn download(&self, _: &Request) -> Result<(Value, Vec<u8>)> {
-        Err(Error::Disconnected)
-    }
-    fn capabilities(&self) -> Option<Vec<Value>> {
-        self.0.clone()
-    }
-    fn next_update(&self, _: &str, _: Duration) -> Option<MoveUpdatedEvent> {
-        None
-    }
-    fn prepared_manifest(&self, _: &str) -> Option<MoveManifest> {
-        None
-    }
-}
 
 fn computer(id: &str, offers: impl Into<Option<bool>>) -> Computer {
     let capabilities = offers.into().map(|offers| {
@@ -54,7 +30,7 @@ fn computer(id: &str, offers: impl Into<Option<bool>>) -> Computer {
         },
         name: format!("Computer {id}"),
         listed: format!("Computer {id}"),
-        machine: Arc::new(Unreached(capabilities)),
+        machine: Arc::new(Unreachable(capabilities)),
     }
 }
 
@@ -442,7 +418,6 @@ fn a_paused_sheet_says_what_stays_open_when_an_end_does_not_answer_or_left_the_w
 
 #[test]
 fn a_pause_with_nobody_to_ask_offers_what_the_vector_says() {
-    use crate::r#move::alone::tests::word;
     for case in crate::testing::vector("move")["alone"]["pauses"]
         .as_array()
         .unwrap()
@@ -460,8 +435,7 @@ fn a_pause_with_nobody_to_ask_offers_what_the_vector_says() {
             other => panic!("unknown pause {other}"),
         };
         ends(&mut held, Outcome::Paused(pause));
-        let words: Vec<_> = offered(&held).iter().map(|action| word(*action)).collect();
-        assert_eq!(json!(words), case["offers"], "{case}");
+        assert_offers(offered(&held), case);
     }
 }
 
@@ -647,40 +621,15 @@ fn record_move(moved_to: &str) -> MoveRecord {
     record_of(moved_to).move_record("p").unwrap()
 }
 
-/// A source that committed the move `m1`, and that takes its release.
-struct Committed;
-
-impl Machine for Committed {
-    fn call(&self, request: &Request) -> Result<Value> {
-        Ok(match request {
-            Request::MoveCancel(cancel) => {
-                assert_eq!(cancel.force, Some(true));
-                json!({"moveId": "m1", "state": "released"})
-            }
-            _ => json!({"moves": [{"moveId": "m1", "side": "source", "state": "committed"}]}),
-        })
-    }
-    fn upload(&self, _: &Request, _: &Upload) -> Result<Value> {
-        Err(Error::Disconnected)
-    }
-    fn download(&self, _: &Request) -> Result<(Value, Vec<u8>)> {
-        Err(Error::Disconnected)
-    }
-    fn capabilities(&self) -> Option<Vec<Value>> {
-        None
-    }
-    fn next_update(&self, _: &str, _: Duration) -> Option<MoveUpdatedEvent> {
-        None
-    }
-    fn prepared_manifest(&self, _: &str) -> Option<MoveManifest> {
-        None
-    }
-}
-
 #[test]
 fn with_nobody_to_ask_the_carrier_asks_the_source_alone() {
+    let mut scenario = crate::testing::vector("move")["carrier"]["scenario"].clone();
+    scenario["moveId"] = json!("m1");
+    // The lease of the source has ended.
+    scenario["leaseMs"] = json!(0);
+    let rig = Rig::new(&scenario, &json!({"start": {"source": "committed"}}));
     let mut away = without_e1();
-    away.source.as_mut().unwrap().machine = Arc::new(Committed);
+    away.source.as_mut().unwrap().machine = Arc::new(rig.source);
     let (tell, told) = std::sync::mpsc::channel();
     let deliver = move |update| tell.send(update).unwrap();
     let mut held = Held::releasing(&record_of("e1"), &away, "p", deliver).unwrap();
@@ -701,4 +650,11 @@ fn with_nobody_to_ask_the_carrier_asks_the_source_alone() {
         try_again: false,
     };
     assert_eq!(ended(), forced);
+    let sent = locked(&rig.world.sent);
+    let releases: Vec<_> = sent
+        .iter()
+        .filter(|(label, _)| label == "source move.cancel")
+        .map(|(_, params)| &params["force"])
+        .collect();
+    assert_eq!(releases, [&json!(true)]);
 }

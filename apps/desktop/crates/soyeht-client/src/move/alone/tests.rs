@@ -5,13 +5,17 @@ use super::*;
 use crate::testing::vector;
 use serde_json::json;
 
-/// The word the vector has for what a person is offered.
-pub(in super::super) fn word(action: Action) -> &'static str {
-    match action {
-        Action::Finish => "finish",
-        Action::CancelMove => "cancel",
-        Action::Force => "force",
-    }
+/// Asserts that a person is offered what the vector's `case` says.
+pub(in super::super) fn assert_offers(offered: &[Action], case: &Value) {
+    let words: Vec<_> = offered
+        .iter()
+        .map(|action| match action {
+            Action::Finish => "finish",
+            Action::CancelMove => "cancel",
+            Action::Force => "force",
+        })
+        .collect();
+    assert_eq!(json!(words), case["offers"], "{case}");
 }
 
 #[test]
@@ -24,8 +28,7 @@ fn a_move_offers_what_the_vector_says_for_every_state_and_reach() {
         let state = serde_json::from_value(case["state"].clone()).unwrap();
         let flag = |key: &str| case[key].as_bool().unwrap();
         let offered = offers(&side, &state, flag("reaches"), flag("answers"));
-        let words: Vec<_> = offered.iter().map(|action| word(*action)).collect();
-        assert_eq!(json!(words), case["offers"], "{case}");
+        assert_offers(offered, case);
     }
 }
 

@@ -112,7 +112,7 @@ impl Computers {
             peer: peer.clone(),
             name: peer.name.clone(),
             listed: peer.name.clone(),
-            machine: Arc::new(Unreachable),
+            machine: Arc::new(Unreachable(None)),
         });
         (computers, self.others.len())
     }
@@ -274,11 +274,10 @@ impl Held {
         pane_id: &str,
         deliver: impl Fn(Update) + Send + Sync + 'static,
     ) -> Option<Self> {
-        let record = state.move_record(pane_id)?;
+        let (pane, record) = (state.pane(pane_id)?, state.move_record(pane_id)?);
         if computers.reaches(&record).is_some() {
             return None;
         }
-        let pane = state.pane(pane_id)?;
         let (computers, index) = computers.with_unreachable(&record.peer);
         let place = (pane, index);
         let mut held = Self::over(state, &computers, place, &record.move_id, deliver)?;
