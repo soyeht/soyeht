@@ -162,6 +162,7 @@ struct MoveSheetModelTests {
     }
     #expect(kept == moveId, "the move the answers name is the one that was held")
     #expect(pause == .nowhere && model.paused?.actions == [.finish, .cancelMove, .force])
+    #expect(model.paused?.lines.first?.hasPrefix("The session left laptop") == true)
   }
 
   @Test("a sheet over an open move asks the computers nothing and does what the banner asked")

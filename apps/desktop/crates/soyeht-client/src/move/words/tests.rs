@@ -70,6 +70,17 @@ fn a_reason_this_build_does_not_know_says_the_general_sentence() {
 }
 
 #[test]
+fn a_source_with_no_name_is_this_computer() {
+    let finding: MoveFinding =
+        serde_json::from_value(serde_json::json!({"reason": "push_failed"})).unwrap();
+    let text = refusal(&finding, Names::default());
+    assert!(
+        text.contains("Check that this computer can reach the origin"),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_size_and_a_limit_are_written_as_the_person_reads_them() {
     let finding: MoveFinding = serde_json::from_value(serde_json::json!({
         "reason": "too_large", "size": "109051904", "limit": "100663296"

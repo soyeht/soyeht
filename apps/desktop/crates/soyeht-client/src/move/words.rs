@@ -57,11 +57,21 @@ fn capitalized(sentence: &str) -> String {
 /// What a sentence of a move names: the other computer, the source as this window calls it
 /// (`MOVE_THIS_COMPUTER` when it does not know the name), and the agent's harness as the person
 /// knows it. A computer's name is shown and never trusted (contract 22).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct Names<'a> {
     pub machine: &'a str,
     pub source: &'a str,
     pub harness: &'a str,
+}
+
+impl Default for Names<'_> {
+    fn default() -> Self {
+        Self {
+            machine: "",
+            source: MOVE_THIS_COMPUTER,
+            harness: "",
+        }
+    }
 }
 
 /// What a refusal says, in words (section 7), with what it names filled in.

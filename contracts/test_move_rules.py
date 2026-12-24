@@ -116,8 +116,9 @@ class MoveRulesTests(unittest.TestCase):
     def test_the_rules_both_carriers_share_are_the_contracts(self):
         self.assertEqual(
             SCHEMA["x-clientPolicy"]["move"],
-            {"partsInFlight": 2, "partRetries": 3, "progressMs": 250, "forceReleaseAfterMs": 120000,
-             "commitWaitMs": 30000, "retryPauseMs": 1000, "updateWaitMs": 1000},
+            {"partsInFlight": 2, "partRetries": 3, "partPauseMs": 500, "progressMs": 250,
+             "forceReleaseAfterMs": 120000, "commitWaitMs": 30000, "retryPauseMs": 1000,
+             "updateWaitMs": 1000},
         )
 
     def test_the_carriers_cases_name_the_methods_states_and_reasons_the_schema_has(self):

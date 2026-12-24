@@ -179,7 +179,6 @@ struct MoveSheetTests {
 
   @Test("a commit the carrier waits for is told, and a pause says the source still commits")
   func waitingForTheCommit() throws {
-    let ends = MoveEnds(source: "Laptop")
     var sheet = newSheet()
     ready(&sheet, 0, checked())
     sheet.begin()
@@ -190,12 +189,12 @@ struct MoveSheetTests {
     sheet.apply(.report(index: 0, .reached(.target)))
     #expect(sheet.waiting == nil)
     sheet.apply(.ended(index: 0, .paused(.committing)))
-    let page = try #require(sheet.paused(ends, now: Date()))
+    let page = try #require(sheet.paused(MoveEnds(), now: Date()))
     #expect(
       page.lines.first?.hasPrefix("Laptop is still finishing the move to Linux box") == true)
     #expect(page.actions == [.cancelMove])
     sheet.apply(.ended(index: 0, .paused(.cancellingHere)))
-    let here = try #require(sheet.paused(ends, now: Date()))
+    let here = try #require(sheet.paused(MoveEnds(), now: Date()))
     #expect(here.lines.first?.hasPrefix("Laptop did not answer the cancel") == true)
     #expect(here.actions == [.cancelMove])
   }

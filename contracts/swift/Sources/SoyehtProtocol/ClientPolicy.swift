@@ -497,6 +497,8 @@ public enum ClientPolicy {
     public static let permissionFullAccessKind = "full_access"
     public static let movePartsInFlight = 2
     public static let movePartRetries = 3
+    public static let movePartPauseMs = 500
+    public static let movePartPauseSeconds: Double = 0.5
     public static let moveProgressMs = 250
     public static let moveProgressSeconds: Double = 0.25
     public static let moveForceReleaseAfterMs = 120000

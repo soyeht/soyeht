@@ -227,6 +227,7 @@ export const clientPolicy = {
   "move": {
     "partsInFlight": 2,
     "partRetries": 3,
+    "partPauseMs": 500,
     "progressMs": 250,
     "forceReleaseAfterMs": 120000,
     "commitWaitMs": 30000,

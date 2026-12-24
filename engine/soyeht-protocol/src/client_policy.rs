@@ -525,6 +525,7 @@ pub const RACE_CANCEL_REASON: &str = "Another harness was kept.";
 pub const PERMISSION_FULL_ACCESS_KIND: &str = "full_access";
 pub const MOVE_PARTS_IN_FLIGHT: u64 = 2;
 pub const MOVE_PART_RETRIES: u64 = 3;
+pub const MOVE_PART_PAUSE_MS: u64 = 500;
 pub const MOVE_PROGRESS_MS: u64 = 250;
 pub const MOVE_FORCE_RELEASE_AFTER_MS: u64 = 120000;
 pub const MOVE_COMMIT_WAIT_MS: u64 = 30000;

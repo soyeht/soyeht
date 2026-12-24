@@ -142,8 +142,9 @@ struct MoveWordsTests {
       var sheet = moving(found)
       let pause = try #require(pauses[found["at"].string ?? ""])
       sheet.apply(.ended(index: 0, .paused(pause)))
-      let ends = MoveEnds(source: found["source"].string ?? ClientPolicy.moveThisComputer)
-      #expect(sheet.paused(ends, now: Date())?.lines == [found["text"].string])
+      let page = try #require(sheet.paused(MoveEnds(), now: Date()))
+      let text = try #require(found["text"].string)
+      #expect(page.lines == [text])
     }
   }
 }

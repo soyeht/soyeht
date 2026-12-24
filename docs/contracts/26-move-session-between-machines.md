@@ -659,7 +659,7 @@ cancel first, and then asks the source again for `x-clientPolicy.move.commitWait
 answer changes by itself. While it waits the sheet says which end it waits for: `moveWaitingSource`
 ("Waiting for {source} to finish the move.") for the source, `moveWaitingTarget` ("Waiting for
 {machine} to finish.", filled with the target's name) for a target that answers `pane_busy`. When
-the source is still busy after that, the pause says this computer is still finishing the move
+the source is still busy after that, the pause says the source is still finishing the move
 (`movePausedCommitting`), the target is already cancelled, and "Cancel the move" asks the source
 again; a target still busy after the wait leaves the pause that says the cancel is not done there
 yet (`movePausedCancelling`).
@@ -669,7 +669,7 @@ with "Try again", which would begin another move of the same session:
 
 - When the person cancels, the source is asked where the move is for `requestTimeoutMs` at most,
   counted from the first ask, and not until it answers. After that, or when the person gives up the
-  wait, the pause says that this computer did not answer (`movePausedCancellingHere`) and "Cancel the
+  wait, the pause says that the source did not answer (`movePausedCancellingHere`) and "Cancel the
   move" asks it again. "Finish" waits for the source until the person gives up.
 - A source that answers and then does not answer its own `move.cancel` (after `partRetries` tries)
   leaves the same pause.
@@ -943,7 +943,8 @@ the usage detail's span: "5m", "1h 30m"), `moveUnfinished`, `moveFinish`, `moveC
 `moveWaitingTarget`; and those of a move that waits with an end missing: `movePausedSourceAway`,
 `movePausedComputerGone`, `moveNotInWindow`, `moveReleaseQuestion`, `moveReleaseKeep` and
 `moveReleaseIn`), and `x-clientPolicy.move` holds the rules both carriers share:
-`partsInFlight` (2), `partRetries` (3), `progressMs` (250), `forceReleaseAfterMs` (120000: the
+`partsInFlight` (2), `partRetries` (3), `partPauseMs` (500: how long a part that failed waits before it is
+asked for again), `progressMs` (250), `forceReleaseAfterMs` (120000: the
 wait before the person may force a release, when there is a computer to try), `commitWaitMs` (30000: how long a cancel waits for a
 source that is still `committing`), `retryPauseMs` (1000: how long the carrier waits before it asks an
 engine again that did not answer or was busy) and `updateWaitMs` (1000: how long it waits for an event of

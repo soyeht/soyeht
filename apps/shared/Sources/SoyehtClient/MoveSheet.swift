@@ -473,7 +473,7 @@ public struct MoveSheet: Sendable {
   func paused(_ ends: MoveEnds, now: Date) -> MovePausedPage? {
     guard case .ended(.paused(_, let pause)) = stage else { return nil }
     let (text, actions) = Self.said(pause)
-    let why = MoveWords.fill(text, [("source", ends.source), ("machine", chosenName)])
+    let why = MoveWords.fill(text, [("source", source), ("machine", chosenName)])
     let stays = [staysOpen(ends)].compactMap { $0 }
     if ends.reaches { return MovePausedPage(lines: [why] + stays, actions: actions) }
     switch pause {
