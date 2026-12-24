@@ -21,15 +21,14 @@ struct TerminalHistory {
 
   private var held: [Stretch] = []
   /// All of the replay is here.
-  private var isWhole = false
+  private(set) var isWhole = false
 
   /// The replay starts over.
   mutating func forget() { self = TerminalHistory() }
 
-  /// Keeps `bytes` when they belong to a replay that waits. False when they do not: what the program
-  /// writes after it is fed, for its bell to ring when it rings, and `takeWhole` goes before it.
+  /// Keeps `bytes` when they belong to a replay that waits, or come after it. False when they do not.
   mutating func hold(_ bytes: Data) -> Bool {
-    guard !held.isEmpty, !isWhole else { return false }
+    guard !held.isEmpty else { return false }
     held[held.count - 1].bytes.append(bytes)
     return true
   }
@@ -37,13 +36,9 @@ struct TerminalHistory {
   /// What is received next was written at `grid`, or, with nil, at the size the view has: the
   /// replay is over.
   mutating func written(at grid: TerminalGrid?, view: TerminalGrid) {
-    guard let grid else {
-      isWhole = !held.isEmpty
-      return
-    }
-    guard !held.isEmpty || grid != view else { return }
-    isWhole = false
-    held.append(Stretch(grid: grid, bytes: Data()))
+    guard !held.isEmpty || (grid ?? view) != view else { return }
+    held.append(Stretch(grid: grid ?? view, bytes: Data()))
+    isWhole = grid == nil
   }
 
   /// The replay that waits, if all of it is here, for `draw`.
@@ -64,5 +59,37 @@ struct TerminalHistory {
       feed(stretch.bytes)
     }
     terminal.resize(cols: cols, rows: rows)
+  }
+}
+
+/// The turns of the hidden tabs whose programs write after a replay. Their histories are drawn then,
+/// for a bell to ring when it rings, one for each display frame: with many of them after a
+/// connection, the person waits for one at most.
+@MainActor final class TerminalHistoryTurns {
+  private let scheduleFrame: TerminalOutputCoalescer.FrameTimer
+  private var waiting: [@MainActor () -> Void] = []
+  private var isScheduled = false
+
+  init(
+    scheduleFrame: @escaping TerminalOutputCoalescer.FrameTimer = TerminalOutputCoalescer
+      .sleepOneFrame
+  ) {
+    self.scheduleFrame = scheduleFrame
+  }
+
+  func ask(_ draw: @escaping @MainActor () -> Void) {
+    waiting.append(draw)
+    scheduleNext()
+  }
+
+  private func scheduleNext() {
+    guard !isScheduled, !waiting.isEmpty else { return }
+    isScheduled = true
+    scheduleFrame(ClientPolicy.terminalOutputFlushMs) { [weak self] in
+      guard let self else { return }
+      isScheduled = false
+      waiting.removeFirst()()
+      scheduleNext()
+    }
   }
 }

@@ -92,8 +92,21 @@ byte stream every client reads.
      all of the replay.
    - From the first stretch of another size than the view's on, a client keeps the replay, and draws it
      in one step once all of it has come and the pane is on screen. So no frame shows a size the view
-     does not have, and a tab that is not shown costs no layout until it is. A program in such a tab
-     that writes again has its history drawn then, for its bell to ring when it rings.
+     does not have, and a tab that is not shown costs no layout until it is.
+   - A program in a tab that is not shown can write after the replay. In the Windows and Linux app,
+     and on Android, which have no terminal bell, what it writes waits with the history. On the Mac the
+     history is drawn then, for a bell to ring when it rings: one tab in each display frame
+     (`TerminalHistoryTurns`), so with many of them after a reconnect the main thread is held for
+     one replay at most. Tests prove both with 30 tabs. A tab that is shown draws each of its own
+     panes that waited, one after the other, before its first frame.
+   - What waits is at most a replay (2 MiB) for each terminal, and in the Windows and Linux app a
+     quarter more, since the oldest output is dropped past a whole tail. With 50 tabs that all have a
+     whole tail with output of another size, that is 100 MiB on the Mac and 125 MiB in the other app at
+     worst, until each tab is shown. A replay that needs no other size is drawn at once and keeps nothing.
+   - A client could drop it, end the subscription and ask the engine again when the tab is shown. It
+     would keep no memory, and would pay with a request and up to 2 MiB more to receive before the
+     tab shows anything, and on the Mac with the bells of the tabs it left. It is not done: this
+     memory is for a reconnect only, and the first look at a tab gives it back.
 6. **The shell is never resized for a reader.** A list is what was, not a request.
 
 ## What this does not do

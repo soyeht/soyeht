@@ -150,17 +150,32 @@
     #expect(reader.shown(3) == ["twelve wid", "e!", "now"])
   }
 
-  @MainActor @Test func aProgramThatWritesAgainIsDrawnAfterItsHistory() throws {
-    let reader = try Reader(cols: 10, rows: 4)
+  /// Hidden tabs whose programs write after a connection draw one for each frame, so the longest
+  /// block of the main thread is one replay.
+  @MainActor @Test func hiddenTabsWhoseProgramsWriteDrawOneInEachFrame() throws {
+    var frames: [@MainActor () -> Void] = []
+    let turns = TerminalHistoryTurns { _, action in frames.append(action) }
+    let readers = try (0..<30).map { _ in try Reader(cols: 10, rows: 4) }
     var replay = SentReplay()
     replay.output = Data("old\r\n".utf8)
     replay.sizes = [StreamSize(fromOffset: "0", cols: 20, rows: 4)]
-    try reader.start(replay)
-    try reader.send(replay.output, at: 0)
-    try reader.finish(at: replay.output.count)
-    try reader.send(Data("new".utf8), at: replay.output.count)
-    reader.surface.flushOutput()
-    #expect(reader.shown(2) == ["old", "new"])
+    for reader in readers {
+      reader.surface.historyTurns = turns
+      try reader.start(replay)
+      try reader.send(replay.output, at: 0)
+      try reader.finish(at: replay.output.count)
+    }
+    #expect(frames.isEmpty)
+    for reader in readers {
+      try reader.send(Data("n".utf8), at: replay.output.count)
+      try reader.send(Data("ew".utf8), at: replay.output.count + 1)
+    }
+    for drawn in 0...readers.count {
+      #expect(readers.filter { $0.shown(2) == ["old", "new"] }.count == drawn)
+      #expect(readers.filter { $0.shown(2) == ["", ""] }.count == readers.count - drawn)
+      #expect(frames.count == (drawn < readers.count ? 1 : 0))
+      if !frames.isEmpty { frames.removeFirst()() }
+    }
   }
 
   /// The size a history is drawn at is not asked of the engine.

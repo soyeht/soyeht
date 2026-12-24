@@ -6,46 +6,77 @@
 
 use super::TerminalScreen;
 
+use soyeht_protocol::limits::TAIL_BYTES;
+
+/// How far what waits may pass a whole tail before its oldest output is dropped.
+const SLACK_BYTES: usize = TAIL_BYTES / 4;
+
 /// Output written at one size (rows, columns).
 struct Stretch {
     size: (u16, u16),
     bytes: Vec<u8>,
 }
 
-/// What of a replay is not drawn yet.
+/// A replay that is not drawn yet, and what the program wrote after it.
 #[derive(Default)]
 pub(super) struct Held {
     stretches: Vec<Stretch>,
+    bytes: usize,
     /// All of the replay is here.
     whole: bool,
+}
+
+impl Held {
+    fn begin(&mut self, size: (u16, u16)) {
+        self.stretches.push(Stretch {
+            size,
+            bytes: Vec::new(),
+        });
+    }
+
+    /// Drops the oldest output past a whole tail, up to the end of a line: a replay asked for now
+    /// would not have it either.
+    fn drop_oldest(&mut self) {
+        let mut extra = self.bytes.saturating_sub(TAIL_BYTES);
+        while let Some(oldest) = self.stretches.first_mut() {
+            if oldest.bytes.len() <= extra {
+                extra -= oldest.bytes.len();
+                self.stretches.remove(0);
+                continue;
+            }
+            let line_end = oldest.bytes[extra..].iter().position(|byte| *byte == b'\n');
+            oldest
+                .bytes
+                .drain(..line_end.map_or(extra, |at| extra + at + 1));
+            break;
+        }
+        self.bytes = self.stretches.iter().map(|kept| kept.bytes.len()).sum();
+    }
 }
 
 impl TerminalScreen {
     /// What is fed next was written for a terminal of `size` (rows, columns), or, with `None`, for the
     /// size this screen has: the replay is over.
     pub fn written_at(&mut self, size: Option<(u16, u16)>) {
-        let Some((rows, cols)) = size else {
-            self.held.whole = !self.held.stretches.is_empty();
-            return;
-        };
-        let size = Self::fitted(rows, cols);
-        if !self.held.stretches.is_empty() || size != self.size() {
-            self.held.whole = false;
-            self.held.stretches.push(Stretch {
-                size,
-                bytes: Vec::new(),
-            });
+        let own = self.size();
+        let size_or_own = size.map_or(own, |(rows, cols)| Self::fitted(rows, cols));
+        if !self.held.stretches.is_empty() || size_or_own != own {
+            self.held.begin(size_or_own);
+            self.held.whole = size.is_none();
         }
     }
 
-    /// Keeps `bytes` when they belong to a replay that waits. False when they do not. What the
-    /// program writes after it is fed, for its bell to ring when it rings, and the replay before it.
+    /// Keeps `bytes` when they belong to a replay that waits, or come after it. False when they do
+    /// not.
     pub(super) fn hold(&mut self, bytes: &[u8]) -> bool {
-        self.draw_whole_replay();
         let Some(stretch) = self.held.stretches.last_mut() else {
             return false;
         };
         stretch.bytes.extend_from_slice(bytes);
+        self.held.bytes += bytes.len();
+        if self.held.bytes > TAIL_BYTES + SLACK_BYTES {
+            self.held.drop_oldest();
+        }
         true
     }
 
@@ -150,15 +181,41 @@ mod tests {
         assert!(screen.contents().contains("now"));
     }
 
+    /// The panes of tabs that are not shown, after a connection: their programs write, and none of
+    /// their histories is laid out. A tab that is shown lays out its own.
     #[test]
-    fn a_program_that_writes_again_is_drawn_after_its_history() {
+    fn many_hidden_panes_that_write_draw_nothing_until_one_is_shown() {
+        let mut screens: Vec<_> = (0..30).map(|_| TerminalScreen::new(4, 10)).collect();
+        for screen in &mut screens {
+            screen.written_at(Some((4, 20)));
+            screen.feed(b"old\r\n");
+            screen.written_at(None);
+            screen.feed(b"new");
+        }
+        let blank = |screen: &TerminalScreen| screen.contents().trim().is_empty();
+        assert!(screens.iter().all(blank));
+        screens[7].draw_whole_replay();
+        let shown = screens[7].contents();
+        assert_eq!(shown.lines().take(2).collect::<Vec<_>>(), ["old", "new"]);
+        assert_eq!(screens.iter().filter(|screen| !blank(screen)).count(), 1);
+    }
+
+    #[test]
+    fn a_hidden_pane_that_writes_without_end_keeps_its_newest_tail() {
         let mut screen = TerminalScreen::new(4, 10);
         screen.written_at(Some((4, 20)));
         screen.feed(b"old\r\n");
         screen.written_at(None);
-        screen.feed(b"new");
-        let contents = screen.contents();
-        assert_eq!(contents.lines().take(2).collect::<Vec<_>>(), ["old", "new"]);
+        let line = "line\r\n".repeat(1000);
+        for _ in 0..2 * TAIL_BYTES / line.len() {
+            screen.feed(line.as_bytes());
+            assert!(screen.held.bytes <= TAIL_BYTES + SLACK_BYTES);
+        }
+        assert!(screen.held.bytes >= TAIL_BYTES - line.len());
+        assert!(screen.held.stretches[0].bytes.starts_with(b"line"));
+        screen.feed(b"end");
+        screen.draw_whole_replay();
+        assert!(screen.contents().ends_with("end"));
     }
 
     #[test]

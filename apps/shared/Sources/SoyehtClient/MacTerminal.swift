@@ -102,9 +102,20 @@ public enum PaneInteriorFont {
 
     func receive(_ bytes: Data, reset: Bool) {
       if reset { history.forget() }
-      if history.hold(bytes) { return }
-      drawHistory()
-      output.enqueue(bytes, reset: reset)
+      if history.hold(bytes) { askForTurn() } else { output.enqueue(bytes, reset: reset) }
+    }
+
+    /// Where a surface that is not shown waits to draw a replay after which its program wrote.
+    var historyTurns = TerminalHistoryTurns()
+    private var hasAskedForTurn = false
+
+    private func askForTurn() {
+      guard history.isWhole, !hasAskedForTurn else { return }
+      hasAskedForTurn = true
+      historyTurns.ask { [weak self] in
+        self?.hasAskedForTurn = false
+        self?.drawHistory()
+      }
     }
 
     /// A replay with output that was written at another size than the view has.
@@ -174,12 +185,15 @@ public enum PaneInteriorFont {
   @MainActor
   final class MacTerminalViewRegistry {
     private var surfaces: [String: TerminalSurface] = [:]
+    /// Shared by the surfaces: one of them draws at a time.
+    private let historyTurns = TerminalHistoryTurns()
 
     func surface(
       for paneId: String, make: () -> TerminalSurface
     ) -> (view: TerminalSurface, isNew: Bool) {
       if let surface = surfaces[paneId] { return (surface, false) }
       let surface = make()
+      surface.historyTurns = historyTurns
       surfaces[paneId] = surface
       return (surface, true)
     }
