@@ -143,7 +143,8 @@ Raw terminal panes continue to exist and do not use this path.
 
 DECIDED (Caio, 2026-09-10): the engine queues it. If the user sends text during
 a turn, the engine stores it and sends it when `idle` arrives. The pane shows
-“1 queued”. With ⌘. the user cancels the current turn, and the queue is sent next.
+“1 queued”. With ⌘. the user cancels the current turn, and the queue waits for the
+person (see “Steer” in the addendum).
 (Only some harnesses support mid-turn “steering”; standard ACP does not promise
 this, so we do not depend on it.)
 
@@ -380,9 +381,11 @@ is about to begin (`cancelling: false`) interrupts nothing, and a cancel with no
 nothing, so the next message the person sends runs at once, as it does in the plain CLI. A
 `pane.cancel` that arrives after a prompt was queued and before its turn begins cancels that prompt:
 it is not sent to the agent, it is recorded and ends as a cancelled turn does (`pane.turn_ended` with
-the reason `cancelled`), the answer says `cancelling: true`, and the messages behind it are held. A
-prompt that waits for the person (a paused queue, one a draft holds, a pane that needs sign-in) is
-not about to begin, and the engine's own continuation package is not cancelled this way. When the
+the reason `cancelled`), the answer says `cancelling: true`, and the messages behind it are held. So
+a `pane.cancel` meant for a turn that has just ended by itself takes the next queued message, which
+stays in the transcript as cancelled. A prompt that waits for the person (a paused queue, one a draft
+holds, a pane that needs sign-in or whose agent stopped) is not about to begin, and the engine's own
+continuation package is not cancelled this way. When the
 person removes the last waiting message of a paused queue, the engine gives the queue back
 (`pane.queue.resumed`), so an interruption never leaves an empty queue paused.
 A harness switch the person asks for holds the queue while the new session starts and gives it

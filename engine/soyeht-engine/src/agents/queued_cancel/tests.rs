@@ -75,7 +75,8 @@ impl Office {
     }
 
     fn cancel(&mut self) -> Value {
-        let params = json!({"paneId":PANE,"idempotencyKey":"cancel"});
+        let key = uuid::Uuid::new_v4().to_string();
+        let params = json!({"paneId":PANE,"idempotencyKey":key});
         self.core
             .agent_method(&self.connection, method::PANE_CANCEL, &params)
             .unwrap()
@@ -149,9 +150,16 @@ impl Office {
 }
 
 /// The turn of the first message begins, is cancelled and is confirmed by the agent; and the same
-/// messages cancelled before it begins. Both leave the same, which `check` looks at.
-fn same_as_a_cancelled_turn(messages: &[&str], check: impl FnOnce(&Seen)) {
+/// messages cancelled before it begins. Both leave the same, which `check` looks at. The first
+/// `automatic` messages are not the person's.
+fn same_as_a_cancelled_turn(messages: &[&str], automatic: usize, check: impl FnOnce(&Seen)) {
+    let mark = |state: &mut State, _: &mut StoredPane| {
+        for prompt in state.queue.iter_mut().take(automatic) {
+            prompt.origin = PromptOrigin::Automatic;
+        }
+    };
     let mut running = Office::new(messages);
+    running.change(mark);
     let since = running.now();
     running.core.advance_pass(PANE).unwrap();
     assert!(running.sent.lock().unwrap().contains("session/prompt"));
@@ -159,8 +167,10 @@ fn same_as_a_cancelled_turn(messages: &[&str], check: impl FnOnce(&Seen)) {
     running.agent_confirms();
 
     let mut waiting = Office::new(messages);
+    waiting.change(mark);
     let from = waiting.now();
-    let next = waiting.core.agent_state(PANE).unwrap().queue[0].clone();
+    let state = waiting.core.agent_state(PANE).unwrap();
+    let next = &state.queue[state.next_index(false).unwrap()];
     let answer = waiting.cancel();
     assert_eq!(
         answer,
@@ -179,7 +189,7 @@ fn same_as_a_cancelled_turn(messages: &[&str], check: impl FnOnce(&Seen)) {
 
 #[test]
 fn a_prompt_cancelled_before_its_turn_ends_as_a_cancelled_turn_and_never_reaches_the_agent() {
-    same_as_a_cancelled_turn(&["first"], |seen| {
+    same_as_a_cancelled_turn(&["first"], 0, |seen| {
         let said = [
             (TranscriptRole::User, "first".to_owned()),
             (TranscriptRole::System, CANCELLED_NOTICE.to_owned()),
@@ -192,10 +202,35 @@ fn a_prompt_cancelled_before_its_turn_ends_as_a_cancelled_turn_and_never_reaches
 
 #[test]
 fn a_prompt_behind_the_cancelled_one_is_held_until_the_person_resumes_the_queue() {
-    same_as_a_cancelled_turn(&["first", "second"], |seen| {
+    same_as_a_cancelled_turn(&["first", "second"], 0, |seen| {
         assert_eq!(seen.waiting, ["second"]);
         assert!(seen.paused);
     });
+}
+
+#[test]
+fn the_prompt_the_queue_sends_next_is_the_one_cancelled() {
+    same_as_a_cancelled_turn(&["automatic", "the person's"], 1, |seen| {
+        assert_eq!(seen.transcript[0].1, "the person's");
+        assert_eq!(seen.waiting, ["automatic"]);
+    });
+    same_as_a_cancelled_turn(&["automatic"], 1, |seen| {
+        assert_eq!(seen.transcript[0].1, "automatic");
+    });
+}
+
+#[test]
+fn a_second_cancel_right_after_the_first_takes_nothing_more() {
+    let mut office = Office::new(&["first", "second"]);
+    assert_eq!(office.cancel()["cancelling"], true);
+    let before = office.seen();
+    let since = office.now();
+
+    assert_eq!(office.cancel()["cancelling"], false);
+
+    assert_eq!(office.seen(), before);
+    assert_eq!(office.told(since), []);
+    office.end();
 }
 
 #[test]
@@ -205,7 +240,7 @@ fn a_cancel_with_no_turn_and_nothing_about_to_start_changes_nothing() {
         &'static [&'static str],
         fn(&mut State, &mut StoredPane),
     );
-    let cases: [Case; 5] = [
+    let cases: [Case; 6] = [
         ("nothing queued", &[], |_, _| ()),
         ("held by an earlier cancel", &["waits"], |state, _| {
             state.queue_paused = true;
@@ -216,6 +251,10 @@ fn a_cancel_with_no_turn_and_nothing_about_to_start_changes_nothing() {
         }),
         ("waits for sign-in", &["waits"], |state, _| {
             state.phase = Phase::NeedsLogin;
+        }),
+        ("the agent stopped", &["waits"], |state, saved| {
+            state.phase = Phase::Faulted;
+            saved.pane.state = PaneState::Dead;
         }),
         ("the engine's package", &["waits"], |state, _| {
             state.queue[0].prompt_id = format!("{}one", continuation::PROMPT_PREFIX);
