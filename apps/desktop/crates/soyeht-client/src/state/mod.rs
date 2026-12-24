@@ -64,6 +64,8 @@ pub struct State {
     pub(crate) panes: Vec<Pane>,
     selected_workspace: Option<String>,
     focused_pane: Option<String>,
+    /// The pane last focused in each workspace (`returns`).
+    left_panes: HashMap<String, String>,
     screens: HashMap<String, TerminalScreen>,
     gaps: HashSet<String>,
     pub(crate) agents: HashMap<String, AgentView>,
@@ -148,6 +150,7 @@ impl Default for State {
             panes: Vec::new(),
             selected_workspace: None,
             focused_pane: None,
+            left_panes: HashMap::new(),
             screens: HashMap::new(),
             gaps: HashSet::new(),
             agents: HashMap::new(),
@@ -462,9 +465,11 @@ impl State {
             self.check_layout(workspace);
             self.confirm_layout(workspace);
         }
+        let neighbour = self.neighbour_of_a_workspace_gone(&snapshot.workspaces);
         self.workspaces = snapshot.workspaces;
         self.replace_restarted(&snapshot.panes);
         self.panes = snapshot.panes;
+        self.forget_unlisted_returns();
         self.adopt_unseen();
         self.forget_requests();
         self.screens.retain(|id, _| {
@@ -514,6 +519,10 @@ impl State {
                 &pane_exists,
             )
         });
+        if let Some(workspace_id) = neighbour {
+            self.selected_workspace = Some(workspace_id);
+            self.focused_pane = None;
+        }
         self.repair_selection();
         effects
     }
@@ -535,8 +544,9 @@ impl State {
         if self.focused_pane.is_none()
             && let Some(workspace_id) = self.selected_workspace.clone()
         {
-            self.focused_pane = self.default_focus(&workspace_id);
+            self.focused_pane = self.pane_to_return_to(&workspace_id);
         }
+        self.remember_focus();
         self.settle_agent_windows();
     }
 
@@ -664,6 +674,7 @@ mod layout_draft;
 mod moves;
 pub use moves::{Arrival as MoveArrival, Record as MoveRecord, Unfinished};
 pub mod problem;
+mod returns;
 mod trust;
 mod unseen;
 pub use unseen::InView;

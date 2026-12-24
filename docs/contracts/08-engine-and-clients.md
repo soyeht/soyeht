@@ -456,6 +456,10 @@ for queries). Paginated lists: `{items, nextCursor?}` with `limit`.
 **Workspaces**: `workspace.list`, `workspace.create {name, path}`,
 `workspace.rename {workspaceId, name}`, `workspace.close`, `workspace.focus`
 (focus is **per client**, not global: tapping on iPhone does not move the Mac keyboard).
+Each client also keeps, in memory only, the workspace its window is on and the pane last left in
+each workspace: going back to a workspace selects that pane, and when the workspace on screen goes,
+whoever closed it, the window moves to the one after it, else the one before it
+(`contracts/vectors/workspace-return.json`).
 
 **Panes**: `pane.create {workspaceId, mode: "terminal"|"agent"|"editor", harness?,
 model?, effort?, permission?, cwd|worktree?, taskId?, name?}` →

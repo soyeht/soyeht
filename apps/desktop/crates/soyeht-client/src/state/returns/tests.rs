@@ -1,0 +1,139 @@
+use crate::{
+    Event, Snapshot, State,
+    testing::{cases, event, pane, strings, text, workspace},
+};
+use serde_json::{Value, json};
+use soyeht_protocol::EventName;
+
+/// A client that has the workspaces and panes of the case and shows its first workspace.
+fn connected(case: &Value) -> State {
+    let mut state = State::default();
+    state.apply(Event::Connected(Snapshot {
+        workspaces: strings(&case["workspaces"])
+            .iter()
+            .map(|id| workspace(id))
+            .collect(),
+        panes: case["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|held| {
+                pane(
+                    text(&held["id"]),
+                    text(&held["workspace"]),
+                    text(&held["mode"]),
+                )
+            })
+            .collect(),
+        ..Snapshot::default()
+    }));
+    state
+}
+
+fn close(state: &mut State, pane_id: &str) {
+    let workspace_id = state.pane(pane_id).unwrap().workspace_id.clone();
+    state.apply(event(
+        EventName::PaneClosed,
+        json!({"paneId": pane_id, "workspaceId": workspace_id}),
+    ));
+}
+
+fn carry_out(state: &mut State, step: &Value, name: &str) {
+    if let Some(pane_id) = step["focus"].as_str() {
+        state.focus_pane(pane_id);
+    } else if let Some(workspace_id) = step["show"].as_str() {
+        state.select_workspace(workspace_id);
+    } else if let Some(pane_id) = step["close"].as_str() {
+        close(state, pane_id);
+    } else if let Some(pane_id) = step["move"].as_str() {
+        let mut moved = state.pane(pane_id).unwrap().clone();
+        moved.workspace_id = text(&step["to"]).to_owned();
+        state.apply(event(EventName::PaneUpdated, json!({"pane": moved})));
+    } else if let Some(workspace_id) = step["closeWorkspace"].as_str() {
+        let held: Vec<String> = state
+            .panes_of(workspace_id)
+            .map(|pane| pane.pane_id.clone())
+            .collect();
+        for pane_id in held {
+            close(state, &pane_id);
+        }
+        state.apply(event(
+            EventName::WorkspaceClosed,
+            json!({"workspaceId": workspace_id}),
+        ));
+    } else if let Some(workspace_id) = step["reconnectWithout"].as_str() {
+        let snapshot = Snapshot {
+            workspaces: state
+                .workspaces()
+                .iter()
+                .filter(|held| held.workspace_id != workspace_id)
+                .cloned()
+                .collect(),
+            panes: state
+                .panes()
+                .iter()
+                .filter(|held| held.workspace_id != workspace_id)
+                .cloned()
+                .collect(),
+            ..Snapshot::default()
+        };
+        state.apply(Event::Connected(snapshot));
+    } else {
+        panic!("{name}: a step that does nothing: {step}");
+    }
+}
+
+#[test]
+fn coming_back_to_a_workspace_focuses_the_pane_left_as_the_vector_says() {
+    for case in cases("workspace-return", "cases") {
+        let name = text(&case["name"]);
+        let mut state = connected(&case);
+        for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
+            carry_out(&mut state, step, name);
+            // A `null` says there is none; a step without the key does not say.
+            if let Some(selected) = step.get("selected") {
+                assert_eq!(
+                    state.focused_pane().map(|pane| pane.pane_id.as_str()),
+                    selected.as_str(),
+                    "{name}, step {index}"
+                );
+            }
+            if let Some(shown) = step.get("shown") {
+                assert_eq!(
+                    state.selected_workspace_id().as_deref(),
+                    shown.as_str(),
+                    "{name}, step {index}"
+                );
+            }
+            if !step["remembered"].is_null() {
+                let mut remembered: Vec<String> = state.left_panes.keys().cloned().collect();
+                remembered.sort();
+                assert_eq!(
+                    remembered,
+                    strings(&step["remembered"]),
+                    "{name}, step {index}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_snapshot_forgets_what_it_no_longer_lists() {
+    let case = json!({
+        "workspaces": ["a", "b"],
+        "panes": [
+            {"id": "a1", "workspace": "a", "mode": "terminal"},
+            {"id": "b1", "workspace": "b", "mode": "terminal"}
+        ]
+    });
+    let mut state = connected(&case);
+    state.select_workspace("b");
+    assert_eq!(state.left_panes.len(), 2);
+    state.apply(Event::Connected(Snapshot {
+        workspaces: vec![workspace("b")],
+        panes: vec![pane("b1", "b", "terminal")],
+        ..Snapshot::default()
+    }));
+    assert_eq!(state.left_panes.keys().collect::<Vec<_>>(), ["b"]);
+}

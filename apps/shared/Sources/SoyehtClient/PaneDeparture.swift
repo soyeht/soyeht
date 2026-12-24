@@ -26,7 +26,13 @@ extension EngineClient {
   /// The one way a pane enters the replica: a pane closed since the last snapshot is refused.
   @discardableResult func upsertPane(_ pane: Pane) -> Bool {
     guard !closedPaneIds.contains(pane.paneId) else { return false }
+    let arrived = !paneStore.allUntracked.contains { $0.paneId == pane.paneId }
     paneStore.upsert(pane)
+    // A pane can be selected before the engine's event about it arrives.
+    if arrived, pane.paneId == selectedPaneId {
+      workspaceReturns.selected(pane)
+      showWorkspace(pane.workspaceId)
+    }
     paneSizes.holderChanged(pane.paneId)
     return true
   }
@@ -61,6 +67,7 @@ extension EngineClient {
     editorWorkspace.missingFolders.remove(workspaceId)
     projectTrust.forget(workspaceId)
     avatars.forget(workspaceId)
+    workspaceReturns.forget(workspaceId: workspaceId)
   }
   /// Forgets a pane and everything this client kept for it. When it was selected, the selection
   /// moves to another pane of the same workspace before any other workspace's.
@@ -73,6 +80,7 @@ extension EngineClient {
     let closing = pane(paneId)
     let workspaceId = closing?.workspaceId
     paneStore.remove(paneId)
+    workspaceReturns.forget(paneId: paneId)
     // The last tab closing leaves the empty editor place, which has no file to explain.
     if let closing, closing.mode == .editor,
       !panes.contains(where: { $0.mode == .editor && $0.workspaceId == closing.workspaceId })
@@ -93,7 +101,12 @@ extension EngineClient {
     discardWritingPane(paneId)
     discardWebPane(paneId)
     guard selectedPaneId == paneId else { return }
-    select((panes.first { $0.workspaceId == workspaceId } ?? panes.first)?.paneId)
+    // The window stays where it is. A selection that must go to another workspace lands on the
+    // pane left there, not on one the person never chose.
+    let next =
+      panes.first { $0.workspaceId == workspaceId }
+      ?? panes.first.flatMap { paneToReturnTo(in: $0.workspaceId) }
+    moveSelection(to: next?.paneId)
   }
 
   /// Settles the failure of a load nobody asked for. A failure that says the connection failed (a

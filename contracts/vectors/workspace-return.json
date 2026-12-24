@@ -1,0 +1,182 @@
+{
+  "description": "Coming back to a workspace selects the pane the person left there, shared by the Mac and iOS client (EngineClient.selectWorkspace, WorkspaceReturns) and the Windows and Linux client (soyeht_client::State::select_workspace). Each client keeps one entry per workspace, in memory only, and an entry goes when its workspace or pane goes. When the pane left is gone (closed, or moved to another workspace), or the workspace was not visited, the client's own default applies; the cases are built so that both defaults agree (the first pane of a workspace is its first terminal). `panes` are listed in the order the client holds them and the window opens on the first workspace. Each step is one of: `focus` (the person selects that pane), `show` (the person selects that workspace), `close` (the engine closes that pane), `move` with `to` (the engine moves that pane to that workspace), `closeWorkspace` (the engine closes each pane of the workspace, then the workspace, as it does for a close asked by any client), `reconnectWithout` (the client connects again and the snapshot no longer lists that workspace or its panes). After the step, `selected` is the pane selected (null: none), `shown` is the workspace the window is on (null: none) and `remembered` is the workspaces that hold an entry. When the workspace the window is on goes, the window moves to the one after it, else the one before it, at the pane left there.",
+  "cases": [
+    {
+      "name": "coming back selects the pane that was left",
+      "workspaces": ["a", "b"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "a2", "workspace": "a", "mode": "agent" },
+        { "id": "b1", "workspace": "b", "mode": "terminal" }
+      ],
+      "steps": [
+        { "focus": "a2", "selected": "a2" },
+        { "show": "b", "selected": "b1" },
+        { "show": "a", "selected": "a2" }
+      ]
+    },
+    {
+      "name": "two workspaces each remember their own pane",
+      "workspaces": ["a", "b"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "a2", "workspace": "a", "mode": "agent" },
+        { "id": "b1", "workspace": "b", "mode": "terminal" },
+        { "id": "b2", "workspace": "b", "mode": "agent" }
+      ],
+      "steps": [
+        { "focus": "a2" },
+        { "show": "b", "selected": "b1" },
+        { "focus": "b2" },
+        { "show": "a", "selected": "a2" },
+        { "show": "b", "selected": "b2" }
+      ]
+    },
+    {
+      "name": "selecting the workspace already shown keeps the pane",
+      "workspaces": ["a"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "a2", "workspace": "a", "mode": "agent" }
+      ],
+      "steps": [
+        { "focus": "a2" },
+        { "show": "a", "selected": "a2" }
+      ]
+    },
+    {
+      "name": "the pane that was left has closed",
+      "workspaces": ["a", "b"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "a2", "workspace": "a", "mode": "agent" },
+        { "id": "a3", "workspace": "a", "mode": "agent" },
+        { "id": "b1", "workspace": "b", "mode": "terminal" }
+      ],
+      "steps": [
+        { "focus": "a3" },
+        { "show": "b", "selected": "b1" },
+        { "close": "a3", "selected": "b1", "remembered": ["b"] },
+        { "show": "a", "selected": "a1" }
+      ]
+    },
+    {
+      "name": "the pane that was left moved to another workspace",
+      "workspaces": ["a", "b"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "a2", "workspace": "a", "mode": "agent" },
+        { "id": "b1", "workspace": "b", "mode": "terminal" }
+      ],
+      "steps": [
+        { "focus": "a2" },
+        { "show": "b", "selected": "b1" },
+        { "move": "a2", "to": "b", "selected": "b1" },
+        { "show": "a", "selected": "a1" },
+        { "show": "b", "selected": "b1" }
+      ]
+    },
+    {
+      "name": "a workspace never visited opens on the default",
+      "workspaces": ["a", "b", "c"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "a2", "workspace": "a", "mode": "agent" },
+        { "id": "b1", "workspace": "b", "mode": "terminal" },
+        { "id": "c1", "workspace": "c", "mode": "terminal" },
+        { "id": "c2", "workspace": "c", "mode": "agent" }
+      ],
+      "steps": [
+        { "focus": "a2", "remembered": ["a"] },
+        { "show": "c", "selected": "c1", "remembered": ["a", "c"] }
+      ]
+    },
+    {
+      "name": "a removed workspace is forgotten",
+      "workspaces": ["a", "b"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "a2", "workspace": "a", "mode": "agent" },
+        { "id": "b1", "workspace": "b", "mode": "terminal" }
+      ],
+      "steps": [
+        { "focus": "a2" },
+        { "show": "b", "remembered": ["a", "b"] },
+        { "closeWorkspace": "a", "shown": "b", "selected": "b1", "remembered": ["b"] }
+      ]
+    },
+    {
+      "name": "the workspace on screen is closed from outside and the one after it is next",
+      "workspaces": ["a", "b", "c"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "b1", "workspace": "b", "mode": "terminal" },
+        { "id": "c1", "workspace": "c", "mode": "terminal" },
+        { "id": "c2", "workspace": "c", "mode": "agent" }
+      ],
+      "steps": [
+        { "show": "c", "shown": "c" },
+        { "focus": "c2" },
+        { "show": "b", "shown": "b", "selected": "b1" },
+        { "closeWorkspace": "b", "shown": "c", "selected": "c2" }
+      ]
+    },
+    {
+      "name": "the last workspace of the strip is closed from outside and the one before it is next",
+      "workspaces": ["a", "b"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "a2", "workspace": "a", "mode": "agent" },
+        { "id": "b1", "workspace": "b", "mode": "terminal" }
+      ],
+      "steps": [
+        { "focus": "a2" },
+        { "show": "b", "shown": "b", "selected": "b1" },
+        { "closeWorkspace": "b", "shown": "a", "selected": "a2", "remembered": ["a"] }
+      ]
+    },
+    {
+      "name": "the only workspace is closed from outside",
+      "workspaces": ["a"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "a2", "workspace": "a", "mode": "agent" }
+      ],
+      "steps": [
+        { "focus": "a2", "shown": "a" },
+        { "closeWorkspace": "a", "shown": null, "selected": null, "remembered": [] }
+      ]
+    },
+    {
+      "name": "the workspace on screen is gone after a reconnect",
+      "workspaces": ["a", "b", "c"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "b1", "workspace": "b", "mode": "terminal" },
+        { "id": "c1", "workspace": "c", "mode": "terminal" },
+        { "id": "c2", "workspace": "c", "mode": "agent" }
+      ],
+      "steps": [
+        { "show": "c" },
+        { "focus": "c2" },
+        { "show": "b", "shown": "b", "selected": "b1" },
+        { "reconnectWithout": "b", "shown": "c", "selected": "c2" }
+      ]
+    },
+    {
+      "name": "closing the last pane of the shown workspace keeps what another one remembers",
+      "workspaces": ["a", "b"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "a2", "workspace": "a", "mode": "agent" },
+        { "id": "b1", "workspace": "b", "mode": "terminal" }
+      ],
+      "steps": [
+        { "focus": "a2" },
+        { "show": "b", "selected": "b1" },
+        { "close": "b1", "shown": "b", "remembered": ["a"] },
+        { "show": "a", "selected": "a2" }
+      ]
+    }
+  ]
+}
