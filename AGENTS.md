@@ -395,6 +395,10 @@ sharing one is a follow-up.) More than 400 needs a line in the PR body that says
 PR, the post-merge gate from the squash commit message, as for `Verification change:`.
 `agent_precheck.py` shows the number, the removed tests and the waived weakenings before a
 push (give it the body with `--pr-text FILE`, so it reads the lines too).
+After a merge the length check reports and never fails, whatever made the function long, because two landings
+can do it together. Every function of main over 120 lines, with the landings that made it longer, is printed by
+each post-merge run, each pass of the watch and each fast plan until it is split (`post_merge_lengths.py`,
+ADR 0092).
 
 ## The Core lock
 
@@ -591,8 +595,9 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   The hosted check runs the tier in two halves: `--pr-text skip` once per push to a pull request into main
   (one into another branch waits until its base is main), in parallel parts that
   `hosted_gate.py plan` makes from the step list (`LINUX_PARTS`; every other area takes the one Mac, which
-  also repeats the engine's clippy and unit tests for a path of `MACOS_ENGINE` in `gate_plan.py`: new engine
-  code with a macOS `cfg` goes there) and that the job `merge-gate` sums up, and
+  also repeats the engine's two clippy steps, `engine:build` and the unit tests for a path of `MACOS_ENGINE` in
+  `gate_plan.py`: new engine code that names a system or processor in a `cfg`, reads `env::consts` or uses
+  `libc` goes there, and a test finds it) and that the job `merge-gate` sums up, and
   `--pr-text only` (the three `pr_text_steps`, the only ones that get the `--event-file`) again on every edit of
   the title or body, in minutes and without cancelling the gate. The newest `check-all` of the head
   commit is the verdict, once it is newer than the newest `pr-text` (ADR 0092, amendment of 2026-12-22, has
@@ -602,7 +607,9 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   watches by step id and needs `Verification change: removes step <id> because <reason>` in the PR body.
 - Two guards keep a green step honest: a step that names one Rust test passes only when exactly
   that test ran (`require_one_rust_test.py`), and the e2e steps fail when the run made macOS ask
-  for a privacy permission on behalf of the engine's executables (`tcc_guard.py`).
+  for a privacy permission on behalf of the engine's executables (`tcc_guard.py`). The second one checks
+  something only where the suites run on a Mac: the local gate, the full gate without `--remote` and the
+  Mac-only run below. On Linux (the hosted check, the remote host) it has nothing to read, and passes.
 - A contributor without the vocabulary sets `SOYEHT_SKIP_FORBIDDEN_TERMS=1`: `forbidden_terms.py` then
   skips the vocabulary scan with a loud banner, still rejects AI attribution in commit messages, and
   `check_all.sh` repeats the reminder at the end. Supplied `FORBIDDEN_TERMS` always win, and
@@ -640,7 +647,8 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   (`$SOYEHT_MAIN_HEALTH_DIR`, else `.cache/main-health` of the main checkout; one place, `gate_base.main_health_dir`). It reads
   the `Verification change:` and `Test growth allowance:` lines from the squash commit message, as
   the pre-merge gate reads them from the PR body, so the merge must keep those lines in the commit body. When it
-  is red it reruns the failing step once (a pass is recorded as flaky and blames no commit, and
+  is red it reruns the failing step once (never `e2e:tcc-check`, which cannot be judged without the suites: main
+  stays red with no culprit until a person looks; a pass is recorded as flaky and blames no commit, and
   the steps the failed run never reached still run), then finds the culprit commit by running only the failing step on the commits since the last
   green main (`last_green.json`: a `pass`, or a `needs-measurement` run, where every step passed
   and only the editor measurement on the VM is missing). A probe first runs the steps its step
@@ -674,7 +682,10 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   the flaky steps that are `chronic` (2 or more flakes in the last 10 runs, from `flakes.json`): fix
   them, never skip them. With
   `--remote HOST --remote-root PATH` the engine, desktop, e2e and timing steps run on a Linux host
-  through `scripts/remote_gate.sh` (`docs/dev-local.md`). The plan prints a warning while
+  through `scripts/remote_gate.sh` (`docs/dev-local.md`). `post_merge.py --mac` is the Mac-only run for what
+  that leaves unchecked on macOS (the e2e suites with the TCC guard, the engine's clippy, build and tests): the
+  coordinator runs it once a day and on demand, agents do not. It writes `mac.json` in the health directory,
+  names the failing steps and the log, and never causes a revert. The plan prints a warning while
   `latest.json` says main is red, and a note while it says flaky or `host`. The editor measurement on the VM is collected separately,
   when the editor hash changes. Run `--tier full` yourself before a merge when you want
   certainty.
