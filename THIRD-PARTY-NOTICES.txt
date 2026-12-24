@@ -12,9 +12,9 @@ apps/desktop/ and apps/android/, the Package.resolved files of the Swift package
 apps/android/app/build.gradle.kts and scripts/third_party/. Do not edit it:
     uv run python scripts/third_party_notices.py generate
 
-1. Components (957)
+1. Components (956)
 
-Rust crates (876)
+Rust crates (875)
   accesskit 0.24.1  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
       https://github.com/AccessKit/accesskit
@@ -2361,9 +2361,6 @@ Rust crates (876)
   tree-sitter-language 0.1.8  (MIT)  [engine]
       https://github.com/tree-sitter/tree-sitter
       Copyright (c) 2018 Max Brunsfeld
-  tree-sitter-md 0.5.3  (MIT)  [engine]
-      https://github.com/tree-sitter-grammars/tree-sitter-markdown
-      Copyright (c) MDeiml (named by the package metadata)
   tree-sitter-python 0.25.0  (MIT)  [engine]
       https://github.com/tree-sitter/tree-sitter-python
       Copyright (c) 2016 Max Brunsfeld
@@ -7011,11 +7008,11 @@ Used by: accesskit 0.24.1, accesskit_atspi_common 0.18.1, accesskit_consumer 0.3
     0.7.19, toml 0.5.11, toml_datetime 1.1.2+spec-1.1.0, toml_edit 0.25.16+spec-1.1.0, toml_parser
     1.1.4+spec-1.1.0, tracing 0.1.44, tracing-attributes 0.1.31, tracing-core 0.1.36, transpose
     0.2.3, tree-sitter 0.27.0, tree-sitter-bash 0.25.1, tree-sitter-json 0.24.8,
-    tree-sitter-language 0.1.8, tree-sitter-md 0.5.3, tree-sitter-python 0.25.0, tree-sitter-rust
-    0.24.2, tree-sitter-swift 0.7.3, tree-sitter-typescript 0.23.2, ttf-parser 0.25.1, tungstenite
-    0.30.0, typed-path 0.13.0, typeid 1.0.3, typenum 1.20.1, unarray 0.1.4, unicase 2.10.0,
-    unicode-bidi 0.3.18, unicode-bidi-mirroring 0.4.0, unicode-ccc 0.4.0, unicode-ident 1.0.24,
-    unicode-ident 1.0.26, unicode-ident 1.0.27, unicode-properties 0.1.4, unicode-script 0.5.8,
+    tree-sitter-language 0.1.8, tree-sitter-python 0.25.0, tree-sitter-rust 0.24.2,
+    tree-sitter-swift 0.7.3, tree-sitter-typescript 0.23.2, ttf-parser 0.25.1, tungstenite 0.30.0,
+    typed-path 0.13.0, typeid 1.0.3, typenum 1.20.1, unarray 0.1.4, unicase 2.10.0, unicode-bidi
+    0.3.18, unicode-bidi-mirroring 0.4.0, unicode-ccc 0.4.0, unicode-ident 1.0.24, unicode-ident
+    1.0.26, unicode-ident 1.0.27, unicode-properties 0.1.4, unicode-script 0.5.8,
     unicode-segmentation 1.13.3, unicode-vo 0.1.0, unicode-width 0.2.2, unicode-width 0.2.3,
     unicode-xid 0.2.6, url 2.5.8, usvg 0.46.0, utf8_iter 1.0.4, utf8_iter 1.1.0, utf_types 1.0.0,
     uuid 1.26.1, uuid 1.27.0, uuid 1.29.0, value-bag 1.14.1, value-bag-serde1 1.14.1,
