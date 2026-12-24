@@ -2,16 +2,22 @@ import SoyehtTheme
 
 public enum MacSheetKind: String, CaseIterable, Equatable, Sendable {
   case pairing
+  case pairRequest
   case writingCreate
   case ideaEditor
   case editorHistory
   case editorConflict
   case editorReferences
   case editorDiff
+  case editorPalette
   case reviewComment
   case captureDeletion
+  case question
   case projectTrust
   case moveSession
+  case needsYou
+  case newTask
+  case crashNotice
   case addMachine
   case harnessEditor
   case avatarSettings
@@ -52,13 +58,13 @@ public struct MacSheetLayoutMetrics: Equatable, Sendable {
   }
 
   public static let standard = MacSheetLayoutMetrics(
-    windowInset: 12,
+    windowInset: Double(DesignTokens.Layout.coverWindowInset),
     compactPreferencesWidth: 700,
     compactNavigationRowHeight: 40,
     compactNavigationIconWidth: 18)
 }
 
-/// One inventory and one fit rule for every fixed-size Mac sheet-like surface.
+/// One inventory and one fit rule for every fixed-size Mac sheet and cover of the window.
 public struct MacSheetLayoutPolicy: Equatable, Sendable {
   public var metrics: MacSheetLayoutMetrics
 
@@ -86,16 +92,20 @@ public struct MacSheetLayoutPolicy: Equatable, Sendable {
   public func preferredSize(for kind: MacSheetKind) -> (width: Double, height: Double?) {
     switch kind {
     case .pairing: (520, 720)
+    case .pairRequest: (Double(DesignTokens.Layout.pairRequestWidth), nil)
     case .writingCreate: (430, nil)
     case .ideaEditor: (520, nil)
     case .editorHistory: (820, 560)
     case .editorConflict: (920, 580)
     case .editorReferences: (560, 420)
     case .editorDiff: (980, 620)
+    case .editorPalette: (Double(DesignTokens.Layout.editorPaletteWidth), nil)
     case .reviewComment: (480, nil)
-    case .captureDeletion: (420, nil)
-    case .projectTrust: (420, nil)
+    case .captureDeletion, .projectTrust, .question: (420, nil)
     case .moveSession: (DesignTokens.Layout.taskSheetWidth, nil)
+    case .needsYou: (Double(DesignTokens.Layout.needsYouPickerWidth), nil)
+    case .newTask: (Double(DesignTokens.Layout.newTaskSheetWidth), nil)
+    case .crashNotice: (Double(DesignTokens.Layout.crashNoticeWidth), nil)
     case .addMachine: (460, nil)
     case .harnessEditor: (560, nil)
     case .avatarSettings: (560, 720)

@@ -79,6 +79,8 @@ pub struct State {
     /// The web panes the engine has said an agent drove since this client started. A snapshot
     /// says nothing of it, so it outlives one.
     pub(crate) agent_driven: HashSet<String>,
+    /// The web panes an agent drives now, each with the site the engine named.
+    pub(crate) agent_driving: HashMap<String, Option<String>>,
     /// The loop of each pane that has one.
     pub(crate) loops: HashMap<String, LoopConfig>,
     /// The tasks of every workspace, in the order they arrived.
@@ -159,6 +161,7 @@ impl Default for State {
             message_flows: crate::message_flow::MessageFlows::default(),
             web_permissions: HashMap::new(),
             agent_driven: HashSet::new(),
+            agent_driving: HashMap::new(),
             loops: HashMap::new(),
             tasks: Vec::new(),
             task_details: HashMap::new(),
@@ -477,6 +480,9 @@ impl State {
         self.workspaces = snapshot.workspaces;
         self.replace_restarted(&snapshot.panes);
         self.panes = snapshot.panes;
+        // An "off" sent while this client was away is lost, and nothing replays what drives on
+        // connect: the next command's "on" sets it again.
+        self.agent_driving.clear();
         self.adopt_unseen();
         self.forget_requests();
         self.screens.retain(|id, _| {

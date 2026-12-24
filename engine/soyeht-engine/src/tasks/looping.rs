@@ -237,19 +237,14 @@ impl Core {
             config.enabled = false;
         }
         let mut state = self.agent_state(pane)?;
-        let prompt = state.enqueue_identified(
+        state.enqueue_identified(
             format!("{LOOP_PROMPT_PREFIX}{}", Uuid::new_v4()),
             config.prompt.clone(),
             PromptOrigin::Automatic,
             self.timestamp(),
         )?;
         let mut events = vec![
-            crate::model::pane_queued(
-                pane,
-                state.queue.len(),
-                vec![prompt.prompt_id.clone()],
-                false,
-            )?,
+            crate::agents::methods::queued(pane, &state, self.now_ms(), None)?,
             (
                 event::LOOP_TICK.into(),
                 json!({"paneId":pane,"round":round,"of":config.max_rounds}),
