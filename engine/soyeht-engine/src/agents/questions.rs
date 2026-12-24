@@ -401,8 +401,7 @@ pub fn receive(
             changes,
         )?;
         if saved.pane.state != PaneState::WaitingForYou {
-            saved.pane.state = PaneState::Working;
-            saved.pane.phrase = "Agent is working".into();
+            super::show_working(&mut saved.pane);
         }
     } else {
         changes.events.push((event.into(), public));
@@ -730,8 +729,7 @@ impl Core {
             .iter()
             .any(|r| r.request_id != request.request_id);
         if !other_open && state.active.is_some() {
-            saved.pane.state = PaneState::Working;
-            saved.pane.phrase = "Agent is working".into();
+            super::show_working(&mut saved.pane);
         }
         Ok(self
             .commit_agent(
