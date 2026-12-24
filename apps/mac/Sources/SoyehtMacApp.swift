@@ -170,7 +170,8 @@ struct SoyehtMacApp: App {
       .task { await appRelocation.removeLeftovers() }
       .task { await crashNotice.start() }
       .modifier(
-        AppQuestions(relocation: appRelocation, engineService: engineService, client: client))
+        AppQuestions(relocation: appRelocation, engineService: engineService, client: client)
+      )
       .uninstallSheet(appUninstall, client: client, machines: machines)
   }
 
