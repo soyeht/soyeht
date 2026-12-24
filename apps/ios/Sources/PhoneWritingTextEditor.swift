@@ -233,7 +233,9 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
     selectedTextRange = textRange(from: kept, to: end)
     scrollRangeToVisible(selectedRange)
   }
+}
 
+extension UITextView {
   /// Scrolls to where a jump put the caret, once its page is laid out.
   func showLanding() {
     Task { [weak self] in
