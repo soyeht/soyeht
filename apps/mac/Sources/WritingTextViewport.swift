@@ -113,7 +113,7 @@ struct WritingTextViewport: WritingScrollViewport {
       let attributed = WritingTextStyle.attributed(
         projection, font: parent.document.font, focus: parent.document.focusMode)
       pageView?.replaceText(with: page, landing: landing, restyles: restyles && page == nil) {
-        textView.textStorage?.setAttributedString(attributed)
+        pageView?.show(attributed)
         textView.setSelectedRange(text.clamped(selection))
       }
       textView.needsDisplay = true

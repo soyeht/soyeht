@@ -129,6 +129,40 @@
     #expect(pane.engine.sent == ["x", "é"])
   }
 
+  /// An agent writes while text is composed. Its page is drawn before the letter is typed, so the
+  /// letter is on the caret's line of the text the document has: at its end when that got shorter.
+  @MainActor
+  @Test(arguments: [
+    (["one, and more", "two"], "one, and more\ntéwo"), (["one", ""], "one\né"),
+  ])
+  func anAgentWritesWhileTextIsComposed(lines: [String], written: String) async throws {
+    let pane = try ComposedPane("one\ntwo", caretAt: 5)
+
+    pane.textView.compose("´")
+    try pane.engine.rewrite(lines)
+    try await pane.settle()
+    #expect(pane.textView.string == "one\nt´wo")
+    pane.press("é")
+
+    #expect(pane.textView.string == written)
+    try await pane.settle()
+    #expect(pane.engine.text == written)
+    #expect(pane.textView.string == written)
+    #expect(pane.client.problem == nil)
+  }
+
+  /// What else reaches the text view meanwhile (a drop, a corrected word) is not done.
+  @MainActor @Test func nothingElseIsEditedWhileTextIsComposed() throws {
+    let pane = try ComposedPane("abc", caretAt: 1)
+
+    pane.textView.compose("´")
+    #expect(
+      !pane.textView.shouldChangeText(in: NSRange(location: 2, length: 1), replacementString: "x"))
+
+    #expect(pane.textView.string == "a´bc")
+    #expect(pane.engine.isSettled && pane.sent.isEmpty)
+  }
+
   /// The page that came meanwhile is drawn when the composition ends, however it does.
   @MainActor @Test func aCompositionThatIsGivenUpWritesNothing() async throws {
     let pane = try ComposedPane("abc", caretAt: 1)

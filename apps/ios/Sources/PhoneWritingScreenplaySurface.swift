@@ -38,7 +38,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
 
   @MainActor
   final class Coordinator: NSObject, UIScrollViewDelegate, UITextViewDelegate,
-    WritingTextCoordinator
+    WritingChangeCoordinator
   {
     var parent: PhoneWritingScreenplaySurface
     var client: EngineClient { parent.client }
@@ -203,10 +203,12 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       if !applying { sendChange() }
     }
 
+    func textViewDidEndEditing(_ textView: UITextView) {
+      if !applying { endEditing() }
+    }
+
     func edit(_ range: NSRange, _ replacement: String) {
       make(parent.file.screenplayTyping(in: text, range: range, replacement: replacement))
-      // A refused change goes off the screen again.
-      if !showsDocument { render(selection: textView.selectedRange) }
       textView.scrollRangeToVisible(textView.selectedRange)
     }
 
@@ -318,7 +320,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       }
     }
 
-    private func render(selection: NSRange) {
+    func render(selection: NSRange) {
       applying = true
       textView.attributedText = PhoneScreenplayStyle.attributed(
         text, structure: parent.structure)

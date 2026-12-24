@@ -15,8 +15,15 @@ enum HostPathText {
   /// or a paste does and typing does not.
   static func files(added new: String, to old: String, from files: () -> [URL]) -> [URL] {
     let (before, after) = (Array(old), Array(new))
-    let same = TextDifference.ends(before, after)
-    let put = after[same.head..<(after.count - same.tail)]
+    var head = 0
+    while head < min(before.count, after.count), before[head] == after[head] { head += 1 }
+    var tail = 0
+    while tail < min(before.count, after.count) - head,
+      before[before.count - 1 - tail] == after[after.count - 1 - tail]
+    {
+      tail += 1
+    }
+    let put = after[head..<(after.count - tail)]
     guard put.count > 1, put.contains("/") else { return [] }
     func count(_ path: String, in text: String) -> Int {
       text.components(separatedBy: path).count
@@ -40,6 +47,9 @@ enum HostPathText {
     /// Runs before text is composed (a dead key, an input method). True: it is not, because the
     /// caret is not on screen and its page is on its way.
     public var onCompose: (() -> Bool)?
+    /// Runs when a composition ends with text, which is out of the text view and not yet in the
+    /// document. The selection of the text view is where it goes: a page that waited is drawn now.
+    public var onCommit: (() -> Void)?
     /// Runs when the composition is over, however it ended.
     public var onComposed: (() -> Void)?
     /// Runs after the selection was copied, on its way to a cut too.
@@ -78,7 +88,10 @@ enum HostPathText {
     open override func unmarkText() {
       // AppKit comes back here while a commit already takes the marked text.
       guard !isComposing, let composed = takeMarkedText() else { return super.unmarkText() }
-      if !composed.isEmpty { type(composed, at: Self.atSelection) }
+      if !composed.isEmpty {
+        onCommit?()
+        type(composed, at: Self.atSelection)
+      }
       onComposed?()
     }
 
@@ -86,6 +99,7 @@ enum HostPathText {
       // AppKit ends a composition by inserting its text, which stays here too.
       if isComposing { return super.insertText(string, replacementRange: replacementRange) }
       let composed = takeMarkedText() != nil
+      if composed { onCommit?() }
       type(string, at: composed ? Self.atSelection : replacementRange)
       if composed { onComposed?() }
     }

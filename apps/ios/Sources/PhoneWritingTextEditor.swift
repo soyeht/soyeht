@@ -26,7 +26,7 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
     context.coordinator.redraw()
   }
 
-  @MainActor final class Coordinator: NSObject, UITextViewDelegate, WritingTextCoordinator {
+  @MainActor final class Coordinator: NSObject, UITextViewDelegate, WritingChangeCoordinator {
     var parent: PhoneWritingTextEditor
     var client: EngineClient { parent.client }
     var file: EditorFileView { parent.view }
@@ -72,7 +72,7 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       if landing != nil { textView.showLanding() }
     }
 
-    private func render(selection: NSRange) {
+    func render(selection: NSRange) {
       rendering = true
       textView.attributedText = NSAttributedString(string: text.source, attributes: attributes())
       textView.selectedRange = text.clamped(selection)
@@ -81,12 +81,11 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
     }
 
     func edit(_ range: NSRange, _ replacement: String) {
-      let change = type(replacement, over: range)
-      if change != nil { parent.onEditingActivity() }
-      // The text view has what it changed itself, and a refused change goes off the screen again.
+      guard let change = type(replacement, over: range) else { return }
+      parent.onEditingActivity()
+      // The text view has what it changed itself.
       guard !showsDocument else { return }
-      let cursor = change.map { NSRange(location: $0.cursor, length: 0) }
-      render(selection: cursor ?? textView.selectedRange)
+      render(selection: NSRange(location: change.cursor, length: 0))
       textView.scrollRangeToVisible(textView.selectedRange)
     }
 
@@ -100,6 +99,8 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
     func textViewDidChange(_ textView: UITextView) {
       if !rendering { sendChange() }
     }
+
+    func textViewDidEndEditing(_ textView: UITextView) { endEditing() }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
       if !rendering { placeCaret() }
@@ -201,6 +202,12 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
     compose(starts) { super.setMarkedText(markedText, selectedRange: selectedRange) }
   }
 
+  override func setAttributedMarkedText(_ markedText: NSAttributedString?, selectedRange: NSRange) {
+    let starts = markedTextRange == nil && markedText?.string.isEmpty == false
+    if starts, onCompose?() == false { return }
+    compose(starts) { super.setAttributedMarkedText(markedText, selectedRange: selectedRange) }
+  }
+
   override func unmarkText() { compose { super.unmarkText() } }
 
   override func insertText(_ text: String) { compose { super.insertText(text) } }
@@ -261,9 +268,16 @@ extension PhoneWritingTextView: WritingTextView {
   }
 }
 
-extension WritingTextCoordinator where TextView == PhoneWritingTextView {
+extension WritingChangeCoordinator where TextView == PhoneWritingTextView {
   /// The phone's panes paint their text view with its text.
   func takePalette() {}
+
+  /// The text view gives the keyboard away. What it still composes is typed, also when UIKit
+  /// ended the composition without a word.
+  func endEditing() {
+    if textView.markedTextRange != nil { textView.unmarkText() }
+    sendChange()
+  }
 
   /// Hears from the text view what its delegate is not told.
   func listen() {

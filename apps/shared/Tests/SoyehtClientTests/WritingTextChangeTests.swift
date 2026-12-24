@@ -48,9 +48,12 @@ import Testing
 
     /// The composition ends with the text it has.
     func unmark() {
-      marked = nil
+      endSilently()
       composed()
     }
+
+    /// The composition ends and nothing says so.
+    func endSilently() { marked = nil }
 
     func replace(_ range: NSRange, with text: String) {
       guard !asks || mayChange(range, text) else { return }
@@ -74,7 +77,7 @@ import Testing
   }
 
   /// A writing pane of the phone, without its look.
-  @MainActor private final class PhonePane: WritingTextCoordinator {
+  @MainActor private final class PhonePane: WritingChangeCoordinator {
     let kind: WritingSurfaceKind
     let engine: TextEngine
     let textView: StandInTextView
@@ -107,23 +110,23 @@ import Testing
 
     func redraw() {
       if let view = engine.view { file = view }
-      if let taken = takePage()?.selection { textView.draw(text.source, text.clamped(taken)) }
+      if let taken = takePage()?.selection { render(selection: taken) }
     }
+
+    func render(selection: NSRange) { textView.draw(text.source, text.clamped(selection)) }
 
     func edit(_ range: NSRange, _ replacement: String) {
       let cursor: Int?
       if kind == .screenplay {
-        // The page of a screenplay is drawn again for each edit.
         let edit = file.screenplayTyping(in: text, range: range, replacement: replacement)
         let made = edit.map { client.type($0, in: &text, caret: caret, of: fileId) } ?? false
         cursor = made ? edit?.cursor : nil
       } else {
         cursor = type(replacement, over: range)?.cursor
       }
-      if kind == .screenplay || !showsDocument {
-        let selection = cursor.map { NSRange(location: $0, length: 0) }
-        textView.draw(text.source, text.clamped(selection ?? textView.shownSelection))
-      }
+      // The page of a screenplay is drawn again for each edit.
+      guard let cursor, kind == .screenplay || !showsDocument else { return }
+      render(selection: NSRange(location: cursor, length: 0))
     }
 
     func settle() async throws {
@@ -197,6 +200,73 @@ import Testing
     #expect(pane.engine.sent == ["x"])
   }
 
+  /// The pane then sends what is on screen when the text view gives the keyboard away.
+  @MainActor @Test(arguments: [WritingSurfaceKind.text, .screenplay])
+  func aCompositionThatEndsWithoutAWordIsNotLeftOnTheScreen(
+    kind: WritingSurfaceKind
+  ) async throws {
+    let pane = try PhonePane("abc", kind, caretAt: 1)
+
+    pane.textView.compose("に")
+    pane.textView.endSilently()
+    #expect(pane.engine.sent.isEmpty)
+    pane.sendChange()
+
+    try await pane.settle()
+    #expect(pane.engine.text == "aにbc")
+    #expect(pane.textView.shownText == "aにbc")
+    #expect(pane.engine.sent == ["に"])
+  }
+
+  /// The agent's page is drawn first, so the letter is on the caret's line of the text the document
+  /// has: at its end when that got shorter. A selection it took the place of is gone from there.
+  @MainActor
+  @Test(arguments: [
+    (["one, and more", "two"], 0, "one, and more\ntéwo"), (["one", ""], 0, "one\né"),
+    (["one, and more", "two"], 1, "one, and more\ntéo"),
+  ])
+  func anAgentWritesWhileAPhoneComposes(
+    lines: [String], selected: Int, written: String
+  ) async throws {
+    for kind in [WritingSurfaceKind.text, .screenplay] {
+      let pane = try PhonePane("one\ntwo", kind, caretAt: 5)
+      pane.textView.shownSelection.length = selected
+
+      pane.textView.compose("´")
+      try pane.engine.rewrite(lines)
+      try await pane.settle()
+      #expect(pane.textView.hasComposition && !pane.text.holds(pane.file))
+      pane.textView.insert("é")
+
+      #expect(pane.textView.shownText == written)
+      #expect(
+        pane.textView.shownSelection.location == (written as NSString).range(of: "é").location + 1)
+      try await pane.settle()
+      #expect(pane.engine.text == written)
+      #expect(pane.engine.sent == ["é"])
+      #expect(pane.client.problem == nil)
+    }
+  }
+
+  /// The caret's line went off the page: the letter waits for the page that has it.
+  @MainActor @Test func aLetterComposedForALineThatLeftThePageIsNotLost() async throws {
+    let pane = try PhonePane(numberedLines(3_000), opened: 2_000)
+    pane.textView.shownSelection.location = try #require(pane.text.utf16Location(ofLine: 10))
+
+    pane.textView.compose("´")
+    pane.client.acceptEditorRead(try pane.engine.page(from: 1_000))
+    pane.redraw()
+    pane.textView.insert("é")
+    #expect(!pane.textView.shownText.contains("é"))
+
+    try await until {
+      pane.redraw()
+      return pane.engine.isSettled && !pane.engine.sent.isEmpty
+    }
+    #expect(pane.engine.text.contains("line 10\néline 11\n"))
+    #expect(pane.engine.sent == ["é"])
+  }
+
   /// A word that was corrected, a candidate that was chosen, dictated text: nobody asked.
   @MainActor @Test(arguments: [WritingSurfaceKind.text, .screenplay])
   func aChangeNobodyAskedAboutIsNotLost(kind: WritingSurfaceKind) async throws {
@@ -248,6 +318,7 @@ import Testing
   ("", "é", 1, NSRange(location: 0, length: 0), "é"),
   // The two share a half of what each is stored as.
   ("a😀b", "a😁b", 3, NSRange(location: 1, length: 2), "😁"),
+  ("😀", "\u{1FA00}", 2, NSRange(location: 0, length: 2), "\u{1FA00}"),
   // An accent on its letter is stored otherwise than the letter with it.
   ("e\u{301}", "\u{e9}", 1, NSRange(location: 0, length: 2), "\u{e9}"),
 ])

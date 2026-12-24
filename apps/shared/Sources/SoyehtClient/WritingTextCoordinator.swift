@@ -13,8 +13,7 @@ import SoyehtProtocol
 }
 
 /// The coordinator of a writing text view. What it does the same way whatever the text looks like
-/// is here: whose place is the caret, which page is drawn, and what is sent when the text view
-/// changes its text by itself.
+/// is here: whose place is the caret, and which page is drawn.
 @MainActor public protocol WritingTextCoordinator: AnyObject {
   associatedtype TextView: WritingTextView
   var textView: TextView { get }
@@ -22,8 +21,7 @@ import SoyehtProtocol
   var text: WritingViewportText { get set }
   var client: EngineClient { get }
   var file: EditorFileView { get }
-  /// Puts `replacement` in place of `range` in the document, and draws it. The document may refuse
-  /// it: a text view that has it already gets the text of the document back.
+  /// Puts `replacement` in place of `range` in the document, which may refuse it, and draws it.
   func edit(_ range: NSRange, _ replacement: String)
   /// Draws the document as the client has it now.
   func redraw()
@@ -41,8 +39,8 @@ extension WritingTextCoordinator {
     caret.away?.line ?? text.line(utf16Offset: textView.shownSelection.location)
   }
 
-  /// The person put the caret where the text view has it. Returns its place in the file. Nil while
-  /// text is composed, which the document does not have: the caret keeps the place it had.
+  /// The person put the caret where the text view has it. Returns its place in the file. Nil
+  /// while text is composed, which the document does not have: the caret keeps the place it had.
   @discardableResult
   public func placeCaret() -> SoyehtProtocol.TextPosition? {
     guard !textView.hasComposition else { return nil }
@@ -89,15 +87,22 @@ extension WritingTextCoordinator {
     range == textView.shownSelection && keeps(replacement)
   }
 
-  /// Makes an edit in the text on screen, and sends it (`EngineClient.type`). Nil when it waits, or
-  /// is not made.
+  /// Makes an edit in the text on screen, and sends it (`EngineClient.type`). Nil when it waits,
+  /// or is not made.
   public func type(_ replacement: String, over range: NSRange) -> (edit: TextEdit, cursor: Int)? {
     guard !waits(range, replacement) else { return nil }
     return client.type(replacement, over: range, in: &text, caret: caret, of: fileId)
   }
+}
 
-  // MARK: A text view that changes its text by itself
+/// The coordinator of a text view that changes its text by itself, as that of the iPhone and the
+/// iPad does. The document hears of a change when it is made.
+@MainActor public protocol WritingChangeCoordinator: WritingTextCoordinator {
+  /// Draws the text of the document.
+  func render(selection: NSRange)
+}
 
+extension WritingChangeCoordinator {
   /// Whether the text view may make the change it asks about. The document hears of it from
   /// `sendChange`. Each step of a composition may be made.
   public func mayChange(_ range: NSRange, _ replacement: String) -> Bool {
@@ -114,17 +119,38 @@ extension WritingTextCoordinator {
   }
 
   /// Sends what the text view has and the document has not, as one edit: a key, a composition that
-  /// ended, or a change it made without asking. Nothing while text is composed.
+  /// ended, or a change it made without asking. Nothing while text is composed. A change that the
+  /// document refuses goes off the screen again.
   public func sendChange() {
     let (shown, selection) = (textView.shownText, textView.shownSelection)
     guard !textView.hasComposition,
       let change = text.change(to: shown, caret: NSMaxRange(selection))
     else { return }
+    if let place = takeWaitingPage(for: change.range) {
+      // Off that page: the text is typed at the caret once its page came.
+      if caret.away == nil {
+        edit(place, change.text)
+      } else if !change.text.isEmpty {
+        _ = keeps(change.text)
+      }
+      return
+    }
     edit(change.range, change.text)
+    if !showsDocument { return render(selection: selection) }
     // A change away from the caret, such as a word that was corrected, leaves it where it was.
     if textView.shownSelection != selection, text.isExactly(shown) {
       textView.shownSelection = selection
     }
+  }
+
+  /// Draws the page that waited for the end of a composition, which does not have the composed
+  /// text, and returns where `range` is in it. Nil when none waited.
+  private func takeWaitingPage(for range: NSRange) -> NSRange? {
+    guard let place = text.take(file, selection: range, caret: caret, in: client) else {
+      return nil
+    }
+    render(selection: place)
+    return place
   }
 }
 
@@ -140,8 +166,9 @@ extension WritingTextCoordinator {
     public var hasComposition: Bool { isComposing || hasMarkedText() }
   }
 
-  /// Takes every change of a writing text view for the document, which draws it: the text view makes
-  /// none itself, but for text that is composed, which it hands over once (`HostFileTextView`).
+  /// Takes every change of a writing text view for the document, which draws it: the text view
+  /// makes none itself, but for text that is composed, which it hands over once
+  /// (`HostFileTextView`).
   @MainActor open class WritingTextDelegate: NSObject, NSTextViewDelegate {
     public override init() { super.init() }
 
@@ -151,7 +178,9 @@ extension WritingTextCoordinator {
     public func textView(
       _ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?
     ) -> Bool {
-      edit(range, replacementString ?? "")
+      // A drop or a corrected word has its place in a text that holds the marked one too, which the
+      // document does not have.
+      if !textView.hasMarkedText() { edit(range, replacementString ?? "") }
       return false
     }
   }
@@ -164,6 +193,7 @@ extension WritingTextCoordinator {
         guard let self else { return false }
         return client.keeps({}, for: caret)
       }
+      textView.onCommit = { [weak self] in self?.redraw() }
       textView.onComposed = { [weak self] in Task { self?.redraw() } }
       textView.onCopy = { [weak self] in self?.copied() }
     }

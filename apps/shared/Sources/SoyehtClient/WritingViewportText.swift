@@ -25,7 +25,7 @@ public struct WritingViewportText: Sendable {
   /// are: the start of the text when the page does not hold them, and `caret` then keeps the
   /// person's place. Nil when the text stays: it is that page already, or the page was read before
   /// the last key and does not have it. A new font or theme is no reason to take the page again.
-  /// The caret lands at `target` when the page holds it (`landing`), also when it is on screen.
+  /// The caret lands at `target` once the page holds it (`landing`), also when the text stays.
   @MainActor public mutating func take(
     _ view: EditorFileView, selection: NSRange, target: EditorNavigationTarget? = nil,
     caret: EditorCaretKeeper, in client: EngineClient
@@ -35,19 +35,37 @@ public struct WritingViewportText: Sendable {
     // A new view has no caret yet: it is where its first page starts.
     if shown == nil { (landed, firstLine) = (target?.id, page.fromLine) }
     let jump = target.flatMap { $0.id != landed && $0.fileId == view.file.fileId ? $0 : nil }
-    let place = jump.flatMap { EditorViewportPaging.landing($0, in: page) }
-    guard !holds(view) || place != nil,
-      caret.drawing(of: view.pageRead, isOnScreen: false) == .draws
-    else { return nil }
+    // Left for the next page, the jump would take the caret from where the person then types.
+    guard !holds(view) else {
+      return jump.flatMap { land($0, in: typedPage(of: page, view), caret) }
+    }
+    guard caret.drawing(of: view.pageRead, isOnScreen: false) == .draws else { return nil }
     (shown, discards) = (Self.identity(view), view.textDiscards)
     let carried = caret.selections(
       in: page, previous: [selection], text: source, from: firstLine, published: nil)
     source = EditorEditing.viewportText(page.lines)
     firstLine = page.fromLine
-    guard let jump, let place else { return carried.first }
+    return jump.flatMap { land($0, in: page, caret) } ?? carried.first
+  }
+
+  @MainActor private mutating func land(
+    _ jump: EditorNavigationTarget, in page: FileReadResult, _ caret: EditorCaretKeeper
+  ) -> NSRange? {
+    guard let place = EditorViewportPaging.landing(jump, in: page) else { return nil }
     (landed, hasLanding) = (jump.id, true)
     caret.landed(on: line(utf16Offset: place.location))
     return place
+  }
+
+  /// `page`, which is on screen, with the text typed over it since.
+  private func typedPage(of page: FileReadResult, _ view: EditorFileView) -> FileReadResult {
+    let texts = source.components(separatedBy: "\n")
+    return FileReadResult(
+      file: view.file, source: page.source, fromLine: firstLine,
+      toLine: firstLine + UInt32(texts.count),
+      lines: texts.enumerated().map {
+        EditorLine(line: firstLine + UInt32($0.offset), text: $0.element, highlights: [])
+      })
   }
 
   /// Whether the text is the page of `view`.
@@ -97,10 +115,11 @@ public struct WritingViewportText: Sendable {
   func change(to shown: String, caret: Int) -> (range: NSRange, text: String)? {
     guard !isExactly(shown) else { return nil }
     let (old, new) = (Array(source.utf16), Array(shown.utf16))
-    var (head, tail) = TextDifference.ends(old, new)
+    var (head, tail) = TextDifference.ends(source, shown)
     // Of equal letters the new one is that before the caret.
-    while tail > 0, new.count - tail < caret, old[head] == new[head] {
-      (head, tail) = (head + 1, tail - 1)
+    while head > 0, new.count - tail > caret, old[old.count - 1 - tail] == new[new.count - 1 - tail]
+    {
+      (head, tail) = (head - 1, tail + 1)
     }
     // A character of two units is not cut in two.
     if head > 0, UTF16.isLeadSurrogate(old[head - 1]) { head -= 1 }

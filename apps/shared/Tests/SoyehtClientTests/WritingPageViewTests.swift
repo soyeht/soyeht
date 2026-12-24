@@ -187,4 +187,122 @@
     print("scroll bar of a 6,000-line screenplay moves at most \(moved * 100) % per page")
     #expect(moved < 0.03)
   }
+
+  // MARK: Drawing what a key changed
+
+  /// Prose as a writing pane draws it: `active` is the line of the caret, where the marks of the
+  /// format show.
+  @MainActor private func prose(_ lines: [String], active: UInt32) -> NSAttributedString {
+    let projection = WritingMarkdownProjection.render(
+      source: lines.joined(separator: "\n"), firstLine: 0, activeLine: active)
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.minimumLineHeight = 31
+    paragraph.maximumLineHeight = 31
+    paragraph.paragraphSpacing = 10
+    let text = NSMutableAttributedString(
+      string: projection.text,
+      attributes: [.font: NSFont.systemFont(ofSize: 17), .paragraphStyle: paragraph])
+    for line in projection.lines {
+      if case .heading = line.kind {
+        text.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: 28), range: line.range)
+      }
+    }
+    for span in projection.spans {
+      text.addAttribute(
+        .font, value: NSFont.boldSystemFont(ofSize: 17),
+        range: NSRange(location: span.location, length: span.length))
+    }
+    return text
+  }
+
+  private func proseLines(_ count: Int) -> [String] {
+    (0..<count).map { line in
+      switch line % 40 {
+      case 0: "# Part \(line / 40)"
+      case let place where place.isMultiple(of: 2):
+        "Rain on the tin roof all night, and **nobody** came to ask what line \(line) meant."
+      default: ""
+      }
+    }
+  }
+
+  /// Counts what each drawing changes in the text.
+  private final class Changes: NSObject, NSTextStorageDelegate {
+    var lengths: [Int] = []
+    func textStorage(
+      _ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions,
+      range: NSRange, changeInLength delta: Int
+    ) { lengths.append(range.length) }
+  }
+
+  @MainActor @Test func aKeyChangesOnlyItsOwnPartOfThePage() throws {
+    let (kept, whole) = (Sheet([]), Sheet([]))
+    let storage = try #require(kept.textView.textStorage)
+    var lines = proseLines(400)
+    let start = prose(lines, active: 200)
+    kept.page.replaceText { kept.page.show(start) }
+    let changes = Changes()
+    storage.delegate = changes
+    let steps: [(line: Int, text: String, most: Int)] = [
+      (200, "# Part of a **night**", 400), (200, "# Part of a **night", 400),
+      (201, "a line where none was", 400), (201, "", 400),
+      // The letters stay and what they look like does not.
+      (202, lines[202], 400),
+      // Every line after it is code from now on.
+      (10, "```", 40_000), (10, "", 40_000),
+    ]
+    for step in steps {
+      lines[step.line] = step.text
+      changes.lengths = []
+      let text = prose(lines, active: UInt32(step.line))
+      kept.page.replaceText { kept.page.show(text) }
+      whole.page.replaceText { whole.textView.textStorage?.setAttributedString(text) }
+      #expect(storage.isEqual(to: text))
+      #expect(changes.lengths.allSatisfy { $0 <= step.most })
+      #expect(kept.textView.frame.height == whole.textView.frame.height)
+    }
+    // The same text again changes nothing.
+    changes.lengths = []
+    let text = prose(lines, active: 10)
+    kept.page.replaceText { kept.page.show(text) }
+    #expect(changes.lengths.isEmpty)
+  }
+
+  /// How long a key in the middle of a full page of prose takes to be drawn: the numbers in the
+  /// pull request. No clock decides here, on a machine that does other work.
+  @MainActor @Test func aKeyIsDrawnInAFullPageOfProse() throws {
+    let clock = ContinuousClock()
+    func measure(_ name: String, _ draw: (Sheet, NSAttributedString) -> Void) throws {
+      let sheet = Sheet([])
+      var lines = proseLines(2_000)
+      let start = prose(lines, active: 1_002)
+      sheet.page.replaceText { draw(sheet, start) }
+      sheet.scroll(to: sheet.page.frame.height / 2)
+      var (styling, drawing): ([Double], [Double]) = ([], [])
+      for key in 0..<200 {
+        lines[1_002] += key.isMultiple(of: 6) ? " " : "x"
+        var text = NSAttributedString()
+        styling.append(clock.measure { text = prose(lines, active: 1_002) } / .milliseconds(1))
+        let caret = NSRange(location: text.length / 2, length: 0)
+        drawing.append(
+          clock.measure {
+            sheet.page.replaceText {
+              draw(sheet, text)
+              sheet.textView.setSelectedRange(caret)
+            }
+          } / .milliseconds(1))
+      }
+      #expect(sheet.textView.string.contains("xxxxx"))
+      func numbers(_ times: [Double]) -> String {
+        let sorted = times.sorted()
+        return String(format: "median %.2f ms, 95th %.2f ms", sorted[100], sorted[190])
+      }
+      let whole = zip(styling, drawing).map { $0 + $1 }
+      print(
+        "a key in 2,000 lines of prose, \(name): render \(numbers(whole)); "
+          + "of it text and layout \(numbers(drawing)), Markdown and styles \(numbers(styling))")
+    }
+    try measure("only the change laid out") { $0.page.show($1) }
+    try measure("the whole page laid out") { $0.textView.textStorage?.setAttributedString($1) }
+  }
 #endif
