@@ -279,4 +279,4 @@ fn call<'scope, 'env, F>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

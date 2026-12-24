@@ -133,6 +133,7 @@ private fun ToolRow(item: ConversationItem) {
             val (mark, word, ink) = when (item.toolState) {
                 ToolState.DONE -> Triple("✓", "done", roles.success)
                 ToolState.FAILED -> Triple("✕", "failed", roles.danger)
+                ToolState.CANCELLED -> Triple("■", "cancelled", roles.secondary)
                 ToolState.RUNNING -> Triple("●", "running", roles.accent)
                 else -> Triple("●", "waiting", roles.accent)
             }
