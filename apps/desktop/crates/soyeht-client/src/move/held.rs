@@ -4,7 +4,7 @@
 //! forward the person's choices, so every rule here runs in a test without a window.
 
 use super::{
-    Action, Choice, Ended, Machine, Mover, Readiness, Sheet, Side, Stage, Update,
+    Action, Choice, Ended, Machine, Mover, Sheet, Side, Stage, Update,
     machine::offers_session_move,
     menu::{self, Entry, Facts},
     words::fill,
@@ -110,6 +110,13 @@ impl Computers {
             .as_ref()
             .filter(|_| open.side == MoveSide::Source)?;
         self.position(&peer.engine_id)
+    }
+
+    /// Whether a move that starts on the source, as its engine last told `state`, waits and could
+    /// be finished or cancelled from this window.
+    pub fn hold_an_open_move(&self, state: &State) -> bool {
+        let open = state.unfinished_moves(&[], self.source_name());
+        open.iter().any(|open| self.holds_other_end(open).is_some())
     }
 }
 
@@ -396,11 +403,7 @@ impl Held {
                 }
             }
             Act::CheckAgain => {
-                for candidate in &mut sheet.candidates {
-                    if candidate.readiness == Readiness::Failed {
-                        candidate.readiness = Readiness::Checking;
-                    }
-                }
+                sheet.check_again();
                 self.check();
             }
             Act::SameRepository => sheet.confirm_same_repository = !sheet.confirm_same_repository,

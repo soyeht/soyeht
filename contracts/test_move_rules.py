@@ -164,6 +164,39 @@ class MoveRulesTests(unittest.TestCase):
                    "move.commit", "move.start", "move.cancel", "move.status"}
         self.assertEqual(sent, carried)
 
+    def test_the_row_and_the_choice_of_the_sheet_are_said_in_the_schemas_words(self):
+        """Contract 26, section 10.2: a reason of the `menu` cases is a shared text filled with a computer
+        of the case, and every reason a pane or a computer can give has a case."""
+        texts = SCHEMA["x-clientPolicy"]["texts"]
+        keys = {"moveNoComputers", "moveUnreachable", "moveRefusalEngineTooOld", "moveRefusalNotAnAgentPane",
+                "moveRefusalAlreadyMoved", "moveRefusalAlreadyMoving"}
+        said = set()
+        cases = VECTOR["menu"]["cases"]
+        self.assertEqual(len(cases), len({case["name"] for case in cases}), "a case name is used twice")
+        for case in cases:
+            name = case["name"]
+            self.assertIn(case["pane"]["mode"], SCHEMA["$defs"]["PaneMode"]["enum"], name)
+            self.assertFalse(case["offered"] and case["reason"], name)
+            if case["reason"] is None:
+                continue
+            computers = [case["source"], *case["others"]]
+            names = [computer["name"] for computer in computers] + [case["pane"]["movedTo"] or ""]
+            found = {
+                key for key in keys for machine in names
+                if texts[key].replace("{machine}", machine) == case["reason"]
+            }
+            self.assertEqual(len(found), 1, f"{name}: {case['reason']}")
+            said |= found
+        self.assertEqual(said, keys)
+        for case in VECTOR["preselected"]["cases"]:
+            ready = set()
+            for step in case["steps"]:
+                if step["does"] == "ready":
+                    ready.add(step["computer"])
+                self.assertIn(step["does"], ("ready", "refused", "failed", "picked", "asksAgain"), case["name"])
+                self.assertIn(step["chosen"], ready | {None}, case["name"])
+                self.assertIn(step["computer"], {None, *range(case["computers"])}, case["name"])
+
     def test_a_part_fits_what_a_client_holds_of_a_response(self):
         """Contract 26, section 8.4: the parts in flight stay inside the response attachments policy."""
         policy = SCHEMA["x-clientPolicy"]
