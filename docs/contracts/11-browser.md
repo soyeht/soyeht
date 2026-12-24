@@ -38,7 +38,9 @@ iPad, "responsive" with width × height and rotate), zoom, find in page,
 screenshot to clipboard or file, and **Pick element** (§4). The status bar
 shows the local server (port and process id) when the page is local, the
 viewport size, console counts (warnings and errors) and the session state.
-Multiple web panes are ordinary panes; there is no tab strip inside the pane.
+In the Mac's address field the local server's name shows only while the whole
+address fits beside it, and an address longer than the field ends in an
+ellipsis. Multiple web panes are ordinary panes; there is no tab strip inside the pane.
 
 ## 4. Pick element → agent (screen 13b)
 Turning "Pick element" on injects a script that highlights the element under
@@ -124,10 +126,19 @@ browser. It is the same engine and claims no other browser (ADR 0109).
 Refs expire at every navigation; a stale ref returns `STALE_REFERENCE` and
 the agent must snapshot again. Every agent action is performed in the
 visible pane, so the user watches it happen; the pane shows an "agent
-driving" badge while a tool runs. Human input in the pane (click, typing,
-address bar) pauses agent driving and the next tool call returns
-`HUMAN_TOOK_OVER` until the user hands control back from the badge
-(contract 05, "your turn").
+driving" badge while a tool runs (on Windows and Linux it stands in the control
+band beside the address, as the page there may be a window of its own over the
+pane). A client that connects while an agent drives a pane shows nothing there until
+the next command starts. Once an agent has used a pane, human input
+in it (click, typing, address bar) pauses agent driving and the next tool call
+returns `HUMAN_TOOK_OVER` until the user hands control back from the badge
+(contract 05, "your turn"). In a pane no agent has used there is nothing to
+hand back: the person's input pauses nothing and no badge shows. A client
+learns of an agent's use from the commands it runs and from `web.agent_driving`
+(§7), so a session or page made after the use still yields to the person; the
+engine keeps no record of it, so a client that has just started knows of none
+until the next one. The engine's own reload (§5b) is no agent's use. Both
+clients pass `contracts/vectors/web-control.json`.
 
 ### 5b. A project file as a page (ADR 0166, section 9)
 `web.open` takes `path` in place of `url`: a path relative to the workspace folder. Exactly one of

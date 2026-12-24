@@ -52,6 +52,16 @@ watches the disk, keeps history); the app renders and edits.
 9b. In-file find and replace (`Cmd+F`, `Cmd+Option+F`, `Cmd+G`,
     `Cmd+Shift+G`, Escape) over the whole file with case, whole-word and
     regex toggles, a match count, and Replace All as one undo step (ADR 0073).
+9c. The view follows the caret after typing, deleting, pasting and Vim motions (in a visual
+    selection, the end being moved; with several carets, the first). Without soft wrap (the
+    default, ADR 0074) a long line scrolls sideways; with View > Soft Wrap (`Cmd+Option+Z`) it
+    wraps at the width of the text area; either way within what the project panel and the
+    Markdown preview leave of the pane. Go to Line and Go to Symbol count lines in the whole
+    file: the page that holds the line is read when the loaded one does not, and the view
+    scrolls to it. A page a command asks for (a line, a symbol, a find jump, undo, redo,
+    Replace All) is never overtaken by one that only follows the scroll position, which is
+    dropped until the jump has landed; between two of a kind the later wins, and a key or a
+    change that overtook one asks it again, as for the reload after a save, a change or a write.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
@@ -124,6 +134,12 @@ collaboration, extensions.
   `editor.tabs_updated`, `project.entry_renamed`, `project.tree_changed`.
   `file.open` and `pane.create` with `mode: "editor"` (`soyeht pane create --editor`) take a
   `path` relative to the workspace or an absolute path inside it; a path outside is refused.
+  A `project.entry.delete` that takes long is answered after a few seconds with `stale_version`,
+  whose message says that the entry is still being deleted, and goes on. While it runs, a
+  watched folder inside it that loses entries is in a `project.tree_changed`, and a create, rename or other delete
+  that touches the entry is refused as `stale_version`. When it ends, the folder that held the
+  entry is in a `project.tree_changed` and the tabs of the files removed close (`pane.closed`,
+  `editor.tabs_updated`); when it fails, neither happens for the entry, which is still there (ADR 0097).
 - 07 (persistence): unsaved drafts and per-file version history in the
   database, capped per file (for example 200 versions or 50 MiB) with a
   clear button.
