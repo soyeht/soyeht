@@ -24,6 +24,14 @@ impl Pane {
         Log::open(&self.0).unwrap()
     }
 
+    /// A log with ten bytes, written at 80 columns.
+    fn begun(&self) -> Log {
+        let mut log = self.open();
+        log.note_size(size(0, 80));
+        write(&mut log, 10);
+        log
+    }
+
     fn file(&self) -> PathBuf {
         self.0.join(FILE)
     }
@@ -82,9 +90,7 @@ fn output_from_before_the_first_size_is_given_none() {
 #[test]
 fn a_window_dragged_with_no_output_leaves_one_line() {
     let pane = Pane::new();
-    let mut log = pane.open();
-    log.note_size(size(0, 80));
-    write(&mut log, 10);
+    let mut log = pane.begun();
     for cols in 100..600 {
         assert!(log.note_size(size(10, cols)));
     }
@@ -109,9 +115,7 @@ fn a_window_dragged_with_no_output_leaves_one_line() {
 #[test]
 fn a_size_is_written_from_where_it_took_effect_whenever_it_is_told() {
     let pane = Pane::new();
-    let mut log = pane.open();
-    log.note_size(size(0, 80));
-    write(&mut log, 10);
+    let mut log = pane.begun();
     assert!(log.note_size(size(4, 119)));
     // Two sizes with nothing between them: the second is what the output had.
     assert!(log.note_size(size(4, 56)));

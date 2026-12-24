@@ -450,13 +450,8 @@ fn execute_confirm_input(state: &mut State, operation_key: &str) -> Result<Respo
     Ok(Response::Ok)
 }
 
-fn execute_resize(
-    state: &State,
-    instance_id: &str,
-    (cols, rows): (u16, u16),
-    tell_position: bool,
-) -> Result<Response> {
-    let Some(live) = state.live.get(instance_id) else {
+fn execute_resize(state: &State, id: &str, size: (u16, u16), tell: bool) -> Result<Response> {
+    let Some(live) = state.live.get(id) else {
         return Ok(error(wire_kind::NOT_FOUND, "process not found"));
     };
     let Some(resizer) = &live.resizer else {
@@ -472,8 +467,8 @@ fn execute_resize(
     // bytes to the host's signal pipe and returns. The host takes the size a moment later, so there
     // some output after this position can still be of the old size.
     let output = lock(&live.output, "output")?;
-    resizer.resize(cols, rows)?;
-    Ok(if tell_position {
+    resizer.resize(size.0, size.1)?;
+    Ok(if tell {
         Response::Resized {
             end_seq: output.retention.end_seq(),
         }
