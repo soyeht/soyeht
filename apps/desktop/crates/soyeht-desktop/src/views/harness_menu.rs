@@ -19,7 +19,7 @@ use crate::{
 use gpui::{AnyElement, ClickEvent, Context, Div, IntoElement, div, prelude::*, px};
 use soyeht_client::{
     HarnessList,
-    harness_picker::{self, Group, LOAD_FAILED, MORE_TITLE},
+    harness_picker::{self, Group, MORE_TITLE},
 };
 use soyeht_protocol::{HarnessInfo, client_policy};
 use std::rc::Rc;
@@ -98,17 +98,34 @@ impl Workbench {
     }
 }
 
-/// The list could not be read: the Mac's words and its retry.
-pub(super) fn load_failed(
+/// What stands in place of harnesses the engine has not listed: that they load, or that they
+/// could not be read, with the retry. None once it listed them, when an empty list means none.
+pub(super) fn not_listed(
+    list: HarnessList,
     palette: &'static Palette,
     key: &'static str,
     cx: &mut Context<Workbench>,
-) -> Div {
+) -> Option<Div> {
+    match list {
+        HarnessList::Loading => Some(menus::note(palette, client_policy::HARNESSES_LOADING)),
+        HarnessList::Failed => Some(load_failed(palette, key, cx)),
+        HarnessList::Arrived => None,
+    }
+}
+
+/// The list could not be read: the words and the retry of the Mac.
+fn load_failed(palette: &'static Palette, key: &'static str, cx: &mut Context<Workbench>) -> Div {
     warning_row(palette)
-        .child(div().flex_1().min_w_0().child(LOAD_FAILED))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(client_policy::HARNESSES_LOAD_FAILED),
+        )
         .child(
             role_button(palette, key.into(), Role::Secondary)
-                .child("Retry")
+                .child(client_policy::RETRY)
+                .debug_selector(|| "harness-load-retry".to_owned())
                 .own_press()
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.retry_harnesses(cx))),
         )
@@ -129,7 +146,7 @@ fn empty_note(
         .iter()
         .all(|harness| Some(harness.id.as_str()) == picker.excluding)
     {
-        "No agents available. Rescan after installing or configuring an agent.".to_owned()
+        harness_picker::none_available()
     } else if let Some(running) = state
         .harnesses()
         .iter()

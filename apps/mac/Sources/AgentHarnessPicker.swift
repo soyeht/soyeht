@@ -86,8 +86,8 @@ struct AgentHarnessPicker: View {
         .frame(maxWidth: .infinity, minHeight: 220, alignment: .top)
       } else if contentState == .emptyCatalogue {
         ContentUnavailableView(
-          "No agents available", systemImage: "cpu",
-          description: Text("Rescan after installing or configuring an agent.")
+          ClientPolicy.harnessesNoneAvailable, systemImage: "cpu",
+          description: Text(ClientPolicy.harnessesNoneAvailableHint)
         )
         .frame(maxWidth: .infinity, minHeight: 220)
       } else if contentState == .noMatches {

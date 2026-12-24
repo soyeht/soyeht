@@ -121,14 +121,14 @@ struct PreferencesHarnesses: View {
 
   private func environmentIssueText(_ issue: HarnessEnvironmentIssue) -> String {
     switch issue {
-    case .missing_shell: return "No login shell is configured; using the app environment."
-    case .unsupported_shell: return "The configured login shell is not supported."
-    case .unavailable_shell: return "The configured login shell could not be started."
-    case .probe_failed: return "The login-shell environment could not be read."
-    case .probe_timed_out: return "Reading the login-shell environment timed out."
-    case .output_too_large: return "The login shell produced too much startup output."
-    case .invalid_output: return "The login shell returned an invalid environment."
-    case .unknown: return "The login-shell environment has a problem this version does not know."
+    case .missing_shell: return ClientPolicy.harnessEnvironmentMissingShell
+    case .unsupported_shell: return ClientPolicy.harnessEnvironmentUnsupportedShell
+    case .unavailable_shell: return ClientPolicy.harnessEnvironmentUnavailableShell
+    case .probe_failed: return ClientPolicy.harnessEnvironmentProbeFailed
+    case .probe_timed_out: return ClientPolicy.harnessEnvironmentProbeTimedOut
+    case .output_too_large: return ClientPolicy.harnessEnvironmentOutputTooLarge
+    case .invalid_output: return ClientPolicy.harnessEnvironmentInvalidOutput
+    case .unknown: return ClientPolicy.harnessEnvironmentUnknown
     }
   }
 

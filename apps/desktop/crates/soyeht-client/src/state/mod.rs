@@ -105,7 +105,7 @@ pub struct State {
     pub(crate) harnesses_loaded: bool,
     /// What became of the last read of the harnesses, and the engine's trouble with the
     /// machine's environment in the last one that arrived.
-    pub(crate) harness_read: crate::account_events::HarnessRead,
+    pub(crate) harness_reads: crate::account_events::HarnessReads,
     pub(crate) harness_environment_issue: Option<HarnessEnvironmentIssue>,
     pub(crate) catalogues: HashMap<String, Catalogue>,
     /// Why the models of a harness could not be read, until they are.
@@ -178,7 +178,7 @@ impl Default for State {
             avatar_face: avatar_face::FaceReplica::default(),
             harnesses: Vec::new(),
             harnesses_loaded: false,
-            harness_read: Default::default(),
+            harness_reads: Default::default(),
             harness_environment_issue: None,
             catalogues: HashMap::new(),
             catalogue_failures: HashMap::new(),

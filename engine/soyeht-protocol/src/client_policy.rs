@@ -70,7 +70,26 @@ pub const HARNESS_SWITCH_HANDOVER: &str = "This starts a new agent session. Rece
 pub const HARNESSES_LOADING: &str = "Loading agents…";
 pub const HARNESSES_NONE: &str = "No other agents";
 pub const HARNESSES_RESCAN: &str = "Check agents again";
+pub const HARNESSES_LOAD_FAILED: &str = "Could not load the agent list. The engine may be busy.";
+pub const HARNESSES_NONE_AVAILABLE: &str = "No agents available";
+pub const HARNESSES_NONE_AVAILABLE_HINT: &str = "Rescan after installing or configuring an agent.";
+pub const HARNESS_ENVIRONMENT_MISSING_SHELL: &str =
+    "No login shell is configured; using the app environment.";
+pub const HARNESS_ENVIRONMENT_UNSUPPORTED_SHELL: &str =
+    "The configured login shell is not supported.";
+pub const HARNESS_ENVIRONMENT_UNAVAILABLE_SHELL: &str =
+    "The configured login shell could not be started.";
+pub const HARNESS_ENVIRONMENT_PROBE_FAILED: &str = "The login-shell environment could not be read.";
+pub const HARNESS_ENVIRONMENT_PROBE_TIMED_OUT: &str =
+    "Reading the login-shell environment timed out.";
+pub const HARNESS_ENVIRONMENT_OUTPUT_TOO_LARGE: &str =
+    "The login shell produced too much startup output.";
+pub const HARNESS_ENVIRONMENT_INVALID_OUTPUT: &str =
+    "The login shell returned an invalid environment.";
+pub const HARNESS_ENVIRONMENT_UNKNOWN: &str =
+    "The login-shell environment has a problem this version does not know.";
 pub const CANCEL: &str = "Cancel";
+pub const RETRY: &str = "Retry";
 pub const TASK_MOVE_REASON: &str = "Moved on the workspace board";
 pub const EDITOR_NO_FILE: &str = "The engine has no file for this editor tab.";
 pub const EDITOR_FILE_NOT_TEXT: &str = "Binary file, can't be shown.";

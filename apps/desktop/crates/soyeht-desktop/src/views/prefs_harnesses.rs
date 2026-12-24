@@ -5,7 +5,7 @@
 
 use super::{
     form_fields::row_label,
-    harness_menu::load_failed,
+    harness_menu::not_listed,
     menus,
     preferences::{flat_row, hairline_button, page},
     switch_popover::warning_row,
@@ -25,7 +25,6 @@ use gpui::{
     rgb,
 };
 use soyeht_client::{
-    HarnessList,
     catalogue::{self, Catalogue},
     harness_picker::{self, Group},
 };
@@ -69,16 +68,11 @@ impl Workbench {
             })
             .collect();
         let list = if rows.is_empty() {
-            column().child(match self.state.harness_list(None) {
-                HarnessList::Failed => load_failed(palette, "retry-harnesses", cx),
-                HarnessList::Arrived => menus::note(
-                    palette,
-                    "No agents available. Rescan after installing or configuring an agent.",
-                ),
-                HarnessList::Loading => {
-                    menus::note(palette, soyeht_protocol::client_policy::HARNESSES_LOADING)
-                }
-            })
+            let list = self.state.harness_list(None);
+            column().child(
+                not_listed(list, palette, "retry-harnesses", cx)
+                    .unwrap_or_else(|| menus::note(palette, harness_picker::none_available())),
+            )
         } else {
             column().gap(px(space::X10)).children(rows)
         };

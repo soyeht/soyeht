@@ -5,38 +5,34 @@
 
 use soyeht_protocol::{
     HarnessEnvironmentIssue, HarnessInfo, HarnessSetupReason, HarnessSetupState, ModelInfo,
-    ProbeResult,
+    ProbeResult, client_policy,
 };
 
 /// The title of the collapsed entry.
 pub const MORE_TITLE: &str = "More agents";
 
-/// What a list that could not be read says, as the Mac types it
-/// (`BackgroundLoad.harnesses.failureText`).
-pub const LOAD_FAILED: &str = "Could not load the agent list. The engine may be busy.";
+/// What a list the engine holds nothing in says, in one line: the two sentences the Mac shows as
+/// its title and description.
+pub fn none_available() -> String {
+    format!(
+        "{}. {}",
+        client_policy::HARNESSES_NONE_AVAILABLE,
+        client_policy::HARNESSES_NONE_AVAILABLE_HINT
+    )
+}
 
-/// What the engine's trouble with the machine's environment says, as the Mac types it
-/// (`PreferencesHarnesses.environmentIssueText`).
+/// What the engine's trouble with the machine's environment says.
 pub fn environment_issue_text(issue: &HarnessEnvironmentIssue) -> &'static str {
+    use HarnessEnvironmentIssue as Issue;
     match issue {
-        HarnessEnvironmentIssue::MissingShell => {
-            "No login shell is configured; using the app environment."
-        }
-        HarnessEnvironmentIssue::UnsupportedShell => "The configured login shell is not supported.",
-        HarnessEnvironmentIssue::UnavailableShell => {
-            "The configured login shell could not be started."
-        }
-        HarnessEnvironmentIssue::ProbeFailed => "The login-shell environment could not be read.",
-        HarnessEnvironmentIssue::ProbeTimedOut => "Reading the login-shell environment timed out.",
-        HarnessEnvironmentIssue::OutputTooLarge => {
-            "The login shell produced too much startup output."
-        }
-        HarnessEnvironmentIssue::InvalidOutput => {
-            "The login shell returned an invalid environment."
-        }
-        HarnessEnvironmentIssue::Unknown => {
-            "The login-shell environment has a problem this version does not know."
-        }
+        Issue::MissingShell => client_policy::HARNESS_ENVIRONMENT_MISSING_SHELL,
+        Issue::UnsupportedShell => client_policy::HARNESS_ENVIRONMENT_UNSUPPORTED_SHELL,
+        Issue::UnavailableShell => client_policy::HARNESS_ENVIRONMENT_UNAVAILABLE_SHELL,
+        Issue::ProbeFailed => client_policy::HARNESS_ENVIRONMENT_PROBE_FAILED,
+        Issue::ProbeTimedOut => client_policy::HARNESS_ENVIRONMENT_PROBE_TIMED_OUT,
+        Issue::OutputTooLarge => client_policy::HARNESS_ENVIRONMENT_OUTPUT_TOO_LARGE,
+        Issue::InvalidOutput => client_policy::HARNESS_ENVIRONMENT_INVALID_OUTPUT,
+        Issue::Unknown => client_policy::HARNESS_ENVIRONMENT_UNKNOWN,
     }
 }
 
