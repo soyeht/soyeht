@@ -129,11 +129,12 @@ extension WritingChangeCoordinator {
     if let place = takeWaitingPage(for: change.range) {
       if caret.away == nil {
         edit(place, change.text)
-      } else if !change.text.isEmpty {
+      } else if change.range.length == 0 {
         // Off that page: the text is typed at the caret once its page came.
         _ = keeps(change.text)
       } else {
-        // What was deleted is not selected when that page comes, so the person is told instead.
+        // What it takes the place of is not selected when that page comes: typed at the caret it
+        // would be there twice, so the person is told instead.
         caret.bringBack()
         client.tell(ClientFailure.editorCommand(ClientPolicy.editorKeysNotTyped))
       }

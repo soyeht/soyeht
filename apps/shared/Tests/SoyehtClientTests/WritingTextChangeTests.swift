@@ -267,20 +267,40 @@ import Testing
     #expect(pane.engine.sent == ["é"])
   }
 
-  /// Text composed over a selection and given up takes the selection away. When that left the page
-  /// nothing is deleted, which the person is told, and the caret's page comes back.
-  @MainActor @Test func aDeletionForALineThatLeftThePageIsToldAndNotMade() async throws {
-    let pane = try composesOffThePage(selects: true)
-    pane.textView.compose("")
-
+  /// Nothing was written to a line that left the page, which the person is told, and the caret's
+  /// page comes back.
+  @MainActor private func isToldAndNotMade(_ pane: PhonePane) async throws {
     #expect(pane.client.problem == ClientPolicy.editorKeysNotTyped)
     try await until {
       pane.redraw()
       return pane.caret.away == nil
     }
-    #expect(pane.engine.sent.isEmpty)
+    #expect(pane.engine.isSettled && pane.engine.sent.isEmpty)
+    #expect(pane.engine.text == numberedLines(3_000))
     #expect(pane.textView.shownText.hasPrefix("line 1\n"))
+  }
+
+  /// Text composed over a selection takes its place, or takes it away when it is given up.
+  @MainActor @Test(arguments: ["", "é"])
+  func aChangeOfALineThatLeftThePageIsToldAndNotMade(composed: String) async throws {
+    let pane = try composesOffThePage(selects: true)
+    pane.textView.compose(composed)
+    if !composed.isEmpty { pane.textView.unmark() }
+    try await isToldAndNotMade(pane)
     #expect(pane.textView.shownSelection.location == pane.text.utf16Location(ofLine: 10))
+  }
+
+  /// A mark typed onto a letter changes that letter. Sent for a line that left the page it would
+  /// write the letter a second time.
+  @MainActor @Test func aMarkPutOnALetterOfALineThatLeftThePageDoublesNoLetter() async throws {
+    let pane = try PhonePane(numberedLines(3_000), opened: 2_000)
+    let line = try #require(pane.text.range(fromLine: 10, throughLine: 10))
+    pane.textView.shownSelection = NSRange(location: line.location + 4, length: 0)
+    pane.textView.compose("\u{301}")
+    pane.client.acceptEditorRead(try pane.engine.page(from: 1_000))
+    pane.redraw()
+    pane.textView.unmark()
+    try await isToldAndNotMade(pane)
   }
 
   /// A word that was corrected, a candidate that was chosen, dictated text: nobody asked.
