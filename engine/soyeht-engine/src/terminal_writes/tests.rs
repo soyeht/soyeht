@@ -99,11 +99,15 @@ impl Rig {
 
     /// Runs the ticks' part until `done`.
     fn run_until(&mut self, done: impl Fn(&mut Core) -> bool) {
+        self.step_until(|core| advance(core).unwrap(), done);
+    }
+
+    fn step_until(&mut self, step: fn(&mut Core), done: impl Fn(&mut Core) -> bool) {
         let limit = Instant::now() + Duration::from_secs(30);
         while !done(&mut self.core) {
             assert!(Instant::now() < limit, "the writes never ended");
             self.core.apply_background();
-            advance(&mut self.core).unwrap();
+            step(&mut self.core);
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -214,13 +218,7 @@ fn a_pane_that_closed_has_its_output_written_until_its_time_is_over() {
 
     // It is let go of though another pane's turn found it with nothing left to write.
     rig.disk.set(|state| state.holds = false);
-    let limit = Instant::now() + Duration::from_secs(30);
-    while !all_written(&mut rig.core) {
-        assert!(Instant::now() < limit, "the write never ended");
-        rig.core.apply_background();
-        start_next(&mut rig.core);
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    rig.step_until(start_next, all_written);
     assert_eq!(writes(&mut rig.core).closed.len(), 1);
     advance(&mut rig.core).unwrap();
     assert!(writes(&mut rig.core).closed.is_empty());
@@ -251,5 +249,40 @@ async fn an_engine_that_stops_writes_what_waits_and_waits_no_longer_than_it_may(
             .unwrap()
     );
     assert_written(&rig.root, "shell-pane", 2);
+    remove_after(core, rig.root);
+}
+
+/// A job that ends in every turn and starts again, which raises the signal every time.
+fn end_in_every_turn(core: &mut Core, turned: Arc<tokio::sync::Notify>) -> Result<()> {
+    turned.notify_one();
+    core.posts().post("test.again".into(), move |core| {
+        end_in_every_turn(core, turned)
+    });
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_that_stops_gives_up_on_time_while_other_jobs_keep_ending() {
+    let mut rig = Rig::new(&["shell"]);
+    rig.print("shell-pane", 0..1);
+    let turned = Arc::new(tokio::sync::Notify::new());
+    end_in_every_turn(&mut rig.core, Arc::clone(&turned)).unwrap();
+    let core = Arc::new(Mutex::new(rig.core));
+    // Every turn takes some of the pretended time.
+    let clock = tokio::spawn(async move {
+        loop {
+            turned.notified().await;
+            tokio::time::advance(Duration::from_millis(50)).await;
+        }
+    });
+    let start = tokio::time::Instant::now();
+    tokio::time::timeout(STOP_WAIT * 5, finish_before_exit(&core))
+        .await
+        .expect("it waited for as long as jobs ended");
+    assert!(start.elapsed() < STOP_WAIT + Duration::from_millis(200));
+    clock.abort();
+    let written = core_lock::with(&core, "test", |core| Ok(all_written(core))).await;
+    assert!(!written.unwrap());
+    rig.disk.set(|state| state.holds = false);
     remove_after(core, rig.root);
 }

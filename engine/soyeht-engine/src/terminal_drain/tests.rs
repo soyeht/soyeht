@@ -94,14 +94,18 @@ fn core_refusing(recording: bool, refusals: u32) -> Fixture {
 /// applied: the supervisor sees the acknowledgement before the job that sent it ends, and
 /// only an ended job lets the next flush start.
 fn wait_for_acknowledgements(core: &mut Core, id: &str, seen: &Mutex<Vec<u64>>, count: usize) {
+    apply_until(core, "the output was never acknowledged", |core| {
+        seen.lock().unwrap().len() >= count && !core.background.is_active(&flush_job(id))
+    });
+}
+
+/// Applies finished jobs until `done`.
+fn apply_until(core: &mut Core, otherwise: &str, done: impl Fn(&mut Core) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(30);
-    while seen.lock().unwrap().len() < count || core.background.is_active(&flush_job(id)) {
-        assert!(
-            Instant::now() < deadline,
-            "the output was never acknowledged"
-        );
+    while !done(core) {
+        assert!(Instant::now() < deadline, "{otherwise}");
         core.apply_background();
-        std::thread::sleep(Duration::from_millis(2));
+        std::thread::sleep(Duration::from_millis(1));
     }
 }
 
@@ -113,12 +117,9 @@ fn drain_and_apply(core: &mut Core, id: &str) {
 
 /// Applies finished jobs until the read of pane `id` has been applied.
 fn apply_read(core: &mut Core, id: &str) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while core.background.is_active(&drain_job(id)) {
-        assert!(Instant::now() < deadline, "the read was never applied");
-        core.apply_background();
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    apply_until(core, "the read was never applied", |core| {
+        !core.background.is_active(&drain_job(id))
+    });
 }
 
 #[test]
@@ -274,12 +275,9 @@ fn a_pane_whose_memory_waits_for_the_disk_is_not_read_until_it_has_room() {
     assert_eq!(reads(), 0, "it was read past the bound");
 
     terminal_writes::owe(&mut core, &id);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !core.panes[&id].screen.has_room() {
-        assert!(Instant::now() < deadline, "the output was never written");
-        core.apply_background();
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    apply_until(&mut core, "the output was never written", |core| {
+        core.panes[&id].screen.has_room()
+    });
     tick_the_terminal_path(&mut core, &id, 1);
     assert_eq!(reads(), 1);
     crate::test_paths::remove_after(core, root);
@@ -378,22 +376,14 @@ fn a_drain_that_finds_the_link_gone_drops_it() {
 #[test]
 fn output_written_during_a_flush_is_acknowledged_without_more_output() {
     let (mut core, acknowledged, root, id) = core_with_output(true);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let apply_until = |core: &mut Core, done: &dyn Fn(&mut Core) -> bool| {
-        while !done(core) {
-            assert!(Instant::now() < deadline, "it never came to it");
-            core.apply_background();
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    };
     // The first flush job waits here, at its acknowledgement.
     let held = acknowledged.lock().unwrap();
     drain_and_apply(&mut core, &id);
-    apply_until(&mut core, &|core| {
+    apply_until(&mut core, "no flush ever ran", |core| {
         core.background.is_active(&flush_job(&id))
     });
     drain_and_apply(&mut core, &id);
-    apply_until(&mut core, &|core| {
+    apply_until(&mut core, "the rest was never written", |core| {
         let screen = &mut core.panes.get_mut(&id).unwrap().screen;
         screen.next_offset() == 11 && !screen.recorder().unwrap().has_waiting()
     });
