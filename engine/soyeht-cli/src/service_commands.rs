@@ -202,6 +202,8 @@ fn render_text(args: &[&str]) -> Result<Value> {
         files: Vec::new(),
         after: None,
         user: None,
+        // A disposable service (what this command is for) belongs to no app.
+        app: None,
     };
     let mut options = options.iter();
     while let Some(flag) = options.next() {
