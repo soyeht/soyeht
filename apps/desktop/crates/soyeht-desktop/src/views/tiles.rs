@@ -47,25 +47,66 @@ pub(crate) fn sizing(project_panel: bool) -> Sizing {
     sizing
 }
 
+/// What the stage of one frame draws, decided once (`Workbench::set_stage`): it is drawn from this,
+/// and the state is told of this.
+pub(super) struct OnStage {
+    /// The form that starts an agent covers the stage.
+    form: bool,
+    /// The panes: those of the place, or the zoomed one. None where there is none to draw.
+    panes: Option<Node>,
+    /// The panes are the zoomed one alone.
+    alone: bool,
+}
+
+impl OnStage {
+    fn alone(&self) -> Option<&str> {
+        match &self.panes {
+            Some(Node::V0(leaf)) if self.alone => Some(&leaf.pane_id),
+            _ => None,
+        }
+    }
+}
+
 impl Workbench {
-    /// The tree the stage draws: the focused pane alone while the zoom is on (ADR 0184), else
-    /// `tree`. The zoom follows the focus; the place and the workspace end it
-    /// (`Stage::settle_zoom`, each frame).
-    fn zoomed_tree(&mut self, tree: Node, focused: Option<&str>) -> Node {
-        let zoom = &mut self.stage.zoom;
-        zoom.focus_changed(focused);
-        zoom.shown(focused)
-            .and_then(|pane_id| zoomed(&tree, pane_id))
-            .unwrap_or(tree)
+    /// Decides what this frame's stage draws, and tells the state: what ends in a pane that is
+    /// drawn is seen (contract 24, section 2).
+    pub(super) fn set_stage(&mut self) -> OnStage {
+        let form = self.start_shown() && super::connection_hint(&self.state.connection).is_none();
+        let place = self.destination;
+        let panes = self
+            .state
+            .selected_workspace()
+            .filter(|_| !form && place.is_pane_grid())
+            .and_then(|workspace| {
+                self.state
+                    .layout(&workspace.workspace_id, |pane| place.shows(&pane.mode))
+            });
+        // The focused pane alone while the zoom is on (ADR 0184), unless it is not among the panes
+        // (it waits for its place). The zoom follows the focus; the place and the workspace end it
+        // (`Stage::settle_zoom`, each frame).
+        let focused = self.state.focused_pane().map(|pane| pane.pane_id.as_str());
+        self.stage.zoom.focus_changed(focused);
+        let zoomed = self
+            .stage
+            .zoom
+            .shown(focused)
+            .and_then(|pane_id| zoomed(panes.as_ref()?, pane_id));
+        let on_stage = OnStage {
+            form,
+            alone: zoomed.is_some(),
+            panes: zoomed.or(panes),
+        };
+        self.state.show(place.in_view(form, on_stage.alone()));
+        on_stage
     }
 
     pub(super) fn tiles(
         &mut self,
+        on_stage: OnStage,
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.start.as_ref().is_some_and(|start| start.shown)
-            && super::connection_hint(&self.state.connection).is_none()
+        if on_stage.form
             && let Some(form) = self.start_form(cx, palette)
         {
             return form;
@@ -108,10 +149,7 @@ impl Workbench {
                 &super::ui::not_available(place.label()),
             );
         }
-        let Some(tree) = self
-            .state
-            .layout(&workspace_id, |pane| place.shows(&pane.mode))
-        else {
+        let Some(tree) = on_stage.panes else {
             if place == crate::destination::Destination::Editor {
                 return self.editor_empty(cx, palette, &workspace_id);
             }
@@ -126,7 +164,6 @@ impl Workbench {
             return empty(palette, Some(place.icon()), message);
         };
         let focused = self.state.focused_pane().map(|pane| pane.pane_id.clone());
-        let tree = self.zoomed_tree(tree, focused.as_deref());
         self.stage.layout_signature = transcript_rows::fingerprint(
             &(
                 &tree,
