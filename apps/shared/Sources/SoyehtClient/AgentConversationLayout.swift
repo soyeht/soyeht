@@ -1,25 +1,22 @@
 import SwiftUI
 
-/// The vertical layout of an agent conversation: the transcript, the rows that wait for the
-/// person, the composer, and any rows under it, in that order.
+/// The vertical layout of an agent conversation: the transcript, the notice that the agent is
+/// silent, the rows that wait for the person, the composer, and any rows under it, in that order.
 ///
 /// The transcript is the elastic part. The composer and the rows under it keep their own height,
 /// whatever the pane is: a pane too short for everything is not allowed to push the composer out.
-/// The rows that wait (a request for permission, a question, a sign-in) take the room the composer
-/// leaves, up to what they need, and scroll inside it when the pane is shorter than that, never
-/// below `waitingMinimum`: the room that keeps the request's buttons in view (the rows stay
-/// scrolled to their end). The transcript gets what is left.
+/// `heights` divides the rest. The rows that wait take what they need and scroll inside less than
+/// that, never below `waitingMinimum`: the room that keeps a request's buttons in view (the rows
+/// stay scrolled to their end). Rows that ask for an answer come before the transcript; the others
+/// (the messages that wait) leave it `messageRoom`, because the message the person sent stays in
+/// sight while the agent works (contract 04, R17). The notice comes after both: it is drawn whole,
+/// in its one-row form, or not at all, and is never cut. Asked for a height, the layout reports at
+/// least what the composer, its rows and the waiting minimum need, which is what the pane's column
+/// keeps for the conversation before it gives any other row up (`AgentPaneFit`).
 ///
-/// That order is for rows that ask for an answer. Rows that are only read (the notice that no
-/// output has arrived, the messages that wait) leave the transcript the room of its newest message
-/// (`transcriptKeeps`), because the message the person sent stays in sight while the agent works
-/// (contract 04, R17). The notice alone is given up whole where only a cut piece of it would fit
-/// (`waitingGivesWay`). Asked for a height, the layout
-/// reports at least what the composer, its rows and the waiting minimum need, which is what the
-/// pane's column keeps for the conversation before it gives any other row up (`AgentPaneFit`).
-///
-/// It expects the transcript first and the waiting rows second, always present (an empty row has
-/// no height), and the rest after them.
+/// It expects the transcript, the notice and the waiting rows first, always present (an empty row
+/// has no height), and the rest after them. The notice is offered no size at all when it is not
+/// drawn, and its smallest form when it is offered no height (`AgentPaneSlotLayout`).
 struct AgentConversationLayout: Layout {
   /// What the waiting rows keep when the pane is short: a button as tall as a finger presses, the
   /// padding of its card under it and the row spacing, so a request's Allow and Deny are inside
@@ -28,78 +25,84 @@ struct AgentConversationLayout: Layout {
     PaneInteriorMetrics.touchTarget + PaneInteriorMetrics.cardPadding
     + PaneInteriorMetrics.rowSpacing
 
-  /// What shows the end of a message at the end of a transcript: its sender, a line of its text,
-  /// the padding of its card and the room under it.
-  static let messageRoom =
-    lineHeight * (PaneInteriorMetrics.captionPointSize + PaneInteriorMetrics.bodyPointSize)
-    + PaneInteriorMetrics.compactSpacing + 2 * PaneInteriorMetrics.cardVerticalPadding
-    + PaneInteriorMetrics.stackSpacing
-  /// The height of a line of text over its point size, rounded up.
-  private static let lineHeight: CGFloat = 1.25
-
-  /// The room the transcript keeps from the waiting rows; none when they ask for an answer.
-  var transcriptKeeps: CGFloat = 0
-  /// Whether the waiting rows are given up whole when their minimum does not fit beside it.
-  var waitingGivesWay = false
+  /// The room the transcript keeps for its newest message; none when it has no message.
+  var messageRoom: CGFloat = 0
+  /// Whether a waiting row asks the person for an answer.
+  var asksForAnswer = true
+  /// Whether the notice holds the only control that stops the turn: it is then never dropped.
+  var noticeStays = false
 
   struct Heights: Equatable {
     var transcript: CGFloat
+    var notice: CGFloat
     var waiting: CGFloat
   }
 
-  /// Divides the room above the composer between the transcript and the waiting rows, which want
-  /// to be `waiting` tall.
-  func split(room: CGFloat, waiting: CGFloat) -> Heights {
-    let floor = min(waiting, Self.waitingMinimum)
-    let left = room - transcriptKeeps
-    if waitingGivesWay && left < floor { return Heights(transcript: max(0, room), waiting: 0) }
-    let given = min(waiting, max(left, floor))
-    return Heights(transcript: max(0, room - given), waiting: given)
+  /// Divides `room`, which is what the composer leaves, between the transcript, the notice (`whole`
+  /// or in one `row`) and the waiting rows.
+  func heights(room: CGFloat, notice: (whole: CGFloat, row: CGFloat), waiting: CGFloat) -> Heights {
+    let kept = (asksForAnswer ? 0 : messageRoom) + (noticeStays ? notice.row : 0)
+    let rows = min(waiting, max(room - kept, min(waiting, Self.waitingMinimum)))
+    let left = room - rows - messageRoom
+    let shown =
+      if notice.whole <= left {
+        notice.whole
+      } else if notice.row <= left || noticeStays {
+        notice.row
+      } else {
+        CGFloat(0)
+      }
+    return Heights(transcript: max(0, room - rows - shown), notice: shown, waiting: rows)
   }
 
-  private func ideal(_ view: LayoutSubview, width: CGFloat) -> CGFloat {
-    view.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+  private func height(_ view: LayoutSubview, width: CGFloat, offered: CGFloat? = nil) -> CGFloat {
+    view.sizeThatFits(ProposedViewSize(width: width, height: offered)).height
   }
 
   private func fixedHeight(_ subviews: Subviews, width: CGFloat) -> CGFloat {
-    subviews.dropFirst(2).reduce(0) { $0 + ideal($1, width: width) }
+    subviews.dropFirst(3).reduce(0) { $0 + height($1, width: width) }
   }
 
-  /// What the waiting rows cannot go below: their own height when it is less than the minimum.
-  private func waitingFloor(_ subviews: Subviews, width: CGFloat) -> CGFloat {
-    min(ideal(subviews[1], width: width), Self.waitingMinimum)
+  /// What the rows above the composer cannot go below: the waiting rows' minimum, or their own
+  /// height when it is less, and as much while the notice is all there is.
+  private func floor(_ subviews: Subviews, width: CGFloat) -> CGFloat {
+    let waiting = min(height(subviews[2], width: width), Self.waitingMinimum)
+    let row = height(subviews[1], width: width, offered: 0)
+    return max(waiting + (noticeStays ? row : 0), row > 0 ? Self.waitingMinimum : 0)
   }
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    guard subviews.count >= 3 else { return proposal.replacingUnspecifiedDimensions() }
+    guard subviews.count >= 4 else { return proposal.replacingUnspecifiedDimensions() }
     let width =
       proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
     let fixed = fixedHeight(subviews, width: width)
-    guard let height = proposal.height else {
-      return CGSize(
-        width: width,
-        height: ideal(subviews[0], width: width) + ideal(subviews[1], width: width) + fixed)
+    guard let offered = proposal.height else {
+      let above = subviews.prefix(3).reduce(0) { $0 + height($1, width: width) }
+      return CGSize(width: width, height: above + fixed)
     }
-    return CGSize(width: width, height: max(height, fixed + waitingFloor(subviews, width: width)))
+    return CGSize(width: width, height: max(offered, fixed + floor(subviews, width: width)))
   }
 
   func placeSubviews(
     in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
   ) {
-    guard subviews.count >= 3 else { return }
+    guard subviews.count >= 4 else { return }
     let width = bounds.width
-    let fixed = fixedHeight(subviews, width: width)
-    let room = max(0, bounds.height - fixed)
-    let heights = split(room: room, waiting: ideal(subviews[1], width: width))
+    let given = heights(
+      room: max(0, bounds.height - fixedHeight(subviews, width: width)),
+      notice: (
+        height(subviews[1], width: width), height(subviews[1], width: width, offered: 0)
+      ),
+      waiting: height(subviews[2], width: width))
+    let above = [given.transcript, given.notice, given.waiting]
     var y = bounds.minY
     for (index, view) in subviews.enumerated() {
-      let height: CGFloat =
-        index == 0
-        ? heights.transcript : index == 1 ? heights.waiting : ideal(view, width: width)
+      let tall = index < above.count ? above[index] : height(view, width: width)
+      let dropped = index == 1 && tall == 0
       view.place(
         at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading,
-        proposal: ProposedViewSize(width: width, height: height))
-      y += height
+        proposal: dropped ? .zero : ProposedViewSize(width: width, height: tall))
+      y += tall
     }
   }
 }

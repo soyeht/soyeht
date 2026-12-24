@@ -220,12 +220,12 @@ extension AgentConversationView where HarnessControl == EmptyView {
   }
 
   public var body: some View {
-    let keepsMessage = !asksForAnswer && !view.messages.isEmpty
-    return AgentConversationLayout(
-      transcriptKeeps: keepsMessage ? AgentConversationLayout.messageRoom : 0,
-      waitingGivesWay: keepsMessage && !hasWaitingItems
+    AgentConversationLayout(
+      messageRoom: view.messages.isEmpty ? 0 : PaneInteriorMetrics.newestMessageRoom,
+      asksForAnswer: asksForAnswer, noticeStays: !composerStops
     ) {
       transcript
+      silence
       attention
       composer
       if showsConfiguration,
@@ -280,32 +280,39 @@ extension AgentConversationView where HarnessControl == EmptyView {
     }
   }
 
-  /// Whether a row waits between the transcript and the composer.
-  private var hasAttention: Bool {
-    pane?.agent?.silentSince != nil || asksForAnswer || hasWaitingItems
-  }
-
-  /// Whether a row there asks the person for an answer, which comes before what is only read.
+  /// Whether a row that waits asks the person for an answer, which comes before what is only read.
   private var asksForAnswer: Bool {
     signIn != .hidden || view.permission != nil || view.elicitation != nil
   }
 
-  /// Whether something of the person's waits there to be sent.
+  /// Whether something of the person's waits to be sent.
   private var hasWaitingItems: Bool {
     AgentQueuePresentation.isShown(items: view.queue) || client.agentWebDrafts[paneId] != nil
   }
 
-  /// What waits for the person or tells of the agent, between the transcript and the composer.
+  /// Whether the composer shows its stop control (`AgentComposerControls.action`).
+  private var composerStops: Bool { pane?.state.isTurnRunning == true && !hidesComposer }
+
+  /// The notice that the agent is silent, as tall as the layout gives it: whole, one row or gone.
+  private var silence: some View {
+    AgentPaneSlotLayout {
+      ZStack {
+        if let silentSince = pane?.agent?.silentSince {
+          noOutput(since: silentSince, state: pane?.state)
+        }
+      }
+    }
+    .clipped()
+  }
+
+  /// What waits for the person, between the transcript and the composer.
   /// These rows are as tall as they are, and a short pane cannot hold them and the composer:
   /// they scroll in the room the composer leaves (`AgentConversationLayout`), and never push the
   /// composer out of the pane.
   @ViewBuilder private var attention: some View {
-    if hasAttention {
+    if asksForAnswer || hasWaitingItems {
       ScrollView {
         VStack(spacing: 0) {
-          if let silentSince = pane?.agent?.silentSince {
-            noOutput(since: silentSince, state: pane?.state)
-          }
           // What the person only reads comes first, and what asks for an answer last: the rows
           // are scrolled to their end in a short pane, so the request's buttons are what shows.
           if AgentQueuePresentation.isShown(items: view.queue) { queue }
@@ -534,25 +541,36 @@ extension AgentConversationView where HarnessControl == EmptyView {
     TimelineView(.periodic(from: .now, by: 1)) { timeline in
       let presentation = AgentSilencePresentation(
         silentSince: since, paneState: state, now: timeline.date)
-      VStack(alignment: .leading, spacing: PaneInteriorMetrics.compactSpacing) {
-        Label(
-          presentation.title,
-          systemImage: presentation.escalated ? "clock.badge.exclamationmark" : "clock"
-        )
-        .font(style.headingFont)
-        .foregroundStyle(presentation.escalated ? style.warning : style.secondary)
-        Text(presentation.detail)
-          .font(style.captionFont).foregroundStyle(style.secondary)
-        HStack {
-          Spacer()
-          Button(AgentSilencePresentation.cancelTurnTitle, role: .destructive) {
-            client.cancelAgent(paneId)
-          }
-          .buttonStyle(PanePillButtonStyle(.destructive, style: style))
-        }
+      let title = Label(
+        presentation.title,
+        systemImage: presentation.escalated ? "clock.badge.exclamationmark" : "clock"
+      )
+      .font(style.headingFont)
+      .foregroundStyle(presentation.escalated ? style.warning : style.secondary)
+      let cancel = Button(AgentSilencePresentation.cancelTurnTitle, role: .destructive) {
+        client.cancelAgent(paneId)
       }
-      .padding(PaneInteriorMetrics.cardPadding)
-      .paneInteriorFill(style.canvas)
+      .buttonStyle(PanePillButtonStyle(.destructive, style: style))
+      ViewThatFits(in: .vertical) {
+        VStack(alignment: .leading, spacing: PaneInteriorMetrics.compactSpacing) {
+          title
+          Text(presentation.detail)
+            .font(style.captionFont).foregroundStyle(style.secondary)
+          HStack {
+            Spacer()
+            cancel
+          }
+        }
+        .padding(PaneInteriorMetrics.cardPadding)
+        .paneInteriorFill(style.canvas)
+        // The one-row form of a pane too short for the card and the newest message.
+        HStack(spacing: PaneInteriorMetrics.compactSpacing) {
+          title.lineLimit(1).truncationMode(.tail)
+          Spacer(minLength: 0)
+          cancel.fixedSize()
+        }
+        .padding(.horizontal, PaneInteriorMetrics.cardPadding)
+      }
       .padding(.horizontal, inset)
       .padding(.bottom, PaneInteriorMetrics.rowSpacing)
       .accessibilityIdentifier("agent-no-output")
@@ -570,12 +588,16 @@ extension AgentConversationView where HarnessControl == EmptyView {
     #endif
   }
 
+  private var hidesComposer: Bool {
+    hidesComposerOfRecord && pane.map(MoveRecord.isOf) == true
+  }
+
   /// The composer, which a record does not have where the host says so: its session moved to
   /// another computer, and the engine refuses what is typed (contract 26, section 5.5). The empty
   /// row keeps its place for the layout, which counts its rows. A host that does not draw the
   /// record keeps the composer.
   @ViewBuilder private var composer: some View {
-    if hidesComposerOfRecord, let pane, MoveRecord.isOf(pane) {
+    if hidesComposer {
       Color.clear.frame(height: 0)
     } else {
       AgentComposer(

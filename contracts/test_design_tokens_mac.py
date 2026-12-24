@@ -60,6 +60,9 @@ ADDED_AFTER_GENERATION = {
     ("paneInterior", "touchTarget"),
     # The side of a small icon-only control on the Mac and iPad pointer (the code block's Copy).
     ("paneInterior", "iconButtonSize"),
+    # What a short agent pane keeps for the newest message while the agent is silent (contract 04,
+    # R17).
+    ("paneInterior", "newestMessageRoom"),
     ("layout", "readinessWidth"),
     ("layout", "readinessRowHeight"),
     # The preview rule: the width of the line between the lines and the preview.

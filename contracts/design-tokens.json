@@ -438,6 +438,7 @@
     "sendButtonSize": 28,
     "touchTarget": 44,
     "iconButtonSize": 28,
+    "newestMessageRoom": 77,
     "pillHorizontalPadding": 16,
     "pillVerticalPadding": 8,
     "bodyPointSize": 14,
