@@ -130,6 +130,22 @@ async fn a_choice_made_on_other_texts_or_on_none_is_refused_and_loses_nothing() 
 }
 
 #[tokio::test]
+async fn a_second_outside_change_puts_the_first_one_in_history() {
+    let mut rig = Rig::in_conflict().await;
+    fs::write(rig.path(), "another\n").unwrap();
+    rig.tick_for(2_000);
+    assert!(rig.conflicted());
+    assert_eq!(rig.history(), [outside(OUTSIDE)]);
+    let shown = rig.shown();
+    rig.keep("draft", &shown).unwrap();
+    rig.tick_for(2_000);
+    assert_eq!(
+        rig.history(),
+        [mine(DRAFT), outside("another\n"), outside(OUTSIDE)]
+    );
+}
+
+#[tokio::test]
 async fn an_agent_may_not_choose() {
     let mut rig = Rig::in_conflict().await;
     let shown = rig.shown();

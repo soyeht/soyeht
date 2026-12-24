@@ -62,6 +62,9 @@ opposite choices the second is told so, and a repeated request is harmless.
 Only a person may choose. A `file.save` without `keep` during a conflict writes
 nothing.
 
+Another outside change during the conflict replaces the disk text of the
+conflict, so the earlier one goes into the history too.
+
 A revision names one version in the history. A text that was not saved under a
 revision of its own, as one that lost a conflict, takes the next free one, so
 the revision of a version is at least that of the file when it was recorded

@@ -288,6 +288,8 @@ impl Core {
         now: i64,
     ) -> Result<()> {
         let base = file.disk_revision;
+        // The text of an earlier outside change is replaced by this one.
+        let earlier = outside_version(&file, self.timestamp());
         file.disk_revision = next_revision(file.disk_revision)?;
         file.conflict_text = Some(disk);
         file.updated_ms = now;
@@ -300,7 +302,7 @@ impl Core {
         self.persist_editor_system(
             "conflict",
             file,
-            &[],
+            earlier.as_slice(),
             json!({}),
             vec![(event::FILE_CONFLICT.into(), event)],
             true,
@@ -339,10 +341,7 @@ impl Core {
 
     /// Refuses a request that only a person makes, with `refusal`, when an agent sent it.
     pub(super) fn require_person(&self, connection: &str, refusal: &str) -> Result<()> {
-        match self.file_author(connection)?.actor.role {
-            Role::HumanLocal | Role::HumanDevice => Ok(()),
-            Role::Agent | Role::Chief => Err(errors::forbidden_role(refusal)),
-        }
+        require_person(&self.file_author(connection)?, refusal)
     }
 
     pub(crate) fn file_author(&self, connection: &str) -> Result<FileAuthor> {
@@ -360,6 +359,14 @@ impl Core {
                 .ok_or_else(|| errors::unauthorized("Bound agent pane is unavailable"))?,
         };
         Ok(FileAuthor { actor, name })
+    }
+}
+
+/// Refuses what only a person does, with `refusal`, when `author` is an agent.
+pub(crate) fn require_person(author: &FileAuthor, refusal: &str) -> Result<()> {
+    match author.actor.role {
+        Role::HumanLocal | Role::HumanDevice => Ok(()),
+        Role::Agent | Role::Chief => Err(errors::forbidden_role(refusal)),
     }
 }
 
