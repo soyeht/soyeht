@@ -218,7 +218,7 @@ fn prepare_or_log(
     match registry::prepare_entry(entry.clone()) {
         Ok(prepared) => {
             FAILED.succeed(id);
-            Some(prepared)
+            Some(prepared.into_parts())
         }
         Err(error) => {
             if FAILED.fail(id, &error.failure_kind()) {
@@ -294,7 +294,7 @@ pub(crate) fn prepare_catalog(
     let prepared = if params["paneId"].as_str().is_some() {
         None
     } else if session_harnesses.contains(harness) {
-        Some(registry::prepare(&directory, harness)?)
+        Some(registry::prepare(&directory, harness)?.into_parts())
     } else {
         // Only a live session can have probed models, so with none there is
         // nothing to match and no reason to read the executable to hash it.
