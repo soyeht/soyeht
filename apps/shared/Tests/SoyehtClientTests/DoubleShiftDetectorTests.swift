@@ -70,9 +70,14 @@ func aShortcutWithShiftNeverOpensIt(step: TimeInterval) {
 @Test func aHeldShiftIsNoTap() {
   #expect(opens(Input.tap(1) + [.wait(0.05)] + Input.tap(0.05)).isEmpty)
   #expect(opens(Input.tap(0.05) + [.wait(0.05)] + Input.tap(1)).isEmpty)
-  // One Shift key held while the other is pressed.
-  let both: [Input] = [.shift(true), .wait(0.05), .otherShift, .wait(0.05), .otherShift]
-  #expect(opens((both + [.wait(0.05), .shift(false), .wait(0.05)]) * 2).isEmpty)
+  // The other Shift key tapped once and twice while one is held, and the whole of it twice.
+  let otherTap: [Input] = [.otherShift, .wait(0.05), .otherShift, .wait(0.05)]
+  let start: [Input] = [.shift(true), .wait(0.05)]
+  for taps in 1...2 {
+    let held = start + otherTap * taps + [.shift(false), .wait(0.05)]
+    #expect(opens(held).isEmpty)
+    #expect(opens(held * 2).isEmpty)
+  }
 }
 
 @Test func twoTapsInsideTheWindowOpenItOnce() {
@@ -89,6 +94,32 @@ func aShortcutWithShiftNeverOpensIt(step: TimeInterval) {
   // The late one is the first of another pair.
   let late = Input.tap(0.05) + [.wait(0.5)] + Input.tap(0.05) + [.wait(0.1)] + Input.tap(0.05)
   #expect(opens(late) == [late.count - 1])
+}
+
+@Test func theWindowIncludesItsLastMoment() {
+  /// Two taps: the length of the first, when the second goes down and when it comes up.
+  func pair(_ up: TimeInterval, _ down: TimeInterval, _ end: TimeInterval) -> Bool {
+    var detector = DoubleShiftDetector(window: 0.35)
+    _ = detector.modifiersChanged(shift: true, others: false, at: 0)
+    _ = detector.modifiersChanged(shift: false, others: false, at: up)
+    _ = detector.modifiersChanged(shift: true, others: false, at: down)
+    return detector.modifiersChanged(shift: false, others: false, at: end)
+  }
+  #expect(pair(0.1, 0.35, 0.4))
+  #expect(!pair(0.1, (0.35).nextUp, 0.4))
+  #expect(pair(0.35, 0.35, 0.4), "and a tap may last as long")
+  #expect(!pair((0.35).nextUp, (0.35).nextUp, 0.4))
+}
+
+/// Command went down here and came up over Spotlight: its release is never seen.
+@Test func aModifierReleasedElsewhereDoesNotSpoilTheNextPair() {
+  var detector = DoubleShiftDetector(window: 0.35)
+  func change(_ shift: Bool, _ others: Bool = false, at time: TimeInterval) -> Bool {
+    detector.modifiersChanged(shift: shift, others: others, at: time)
+  }
+  #expect(!change(false, true, at: 0))
+  #expect(!change(true, at: 5) && !change(false, at: 5.05) && !change(true, at: 5.1))
+  #expect(change(false, at: 5.15))
 }
 
 @Test func somethingTypedBetweenTwoTapsEndsThePair() {
@@ -176,5 +207,117 @@ private func * (inputs: [Input], times: Int) -> [Input] {
         #expect(try !event(.flagsChanged, flags))
       }
     }
+  }
+
+  /// Feeds a detector events a moment apart.
+  @MainActor private final class Events {
+    var detector = DoubleShiftDetector(window: 0.35)
+    var time = 100.0
+
+    func flags(_ held: NSEvent.ModifierFlags) throws -> Bool {
+      time += 0.02
+      let event = NSEvent.keyEvent(
+        with: .flagsChanged, location: .zero, modifierFlags: held, timestamp: time, windowNumber: 0,
+        context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56
+      )
+      return detector.receive(try #require(event))
+    }
+
+    /// Whether a tap opens Search Everywhere, with `lock` on all the while.
+    func tap(lock: NSEvent.ModifierFlags = []) throws -> Bool {
+      let down = try flags(lock.union(.shift))
+      return try flags(lock) || down
+    }
+
+    func click(_ type: NSEvent.EventType) throws {
+      let event = NSEvent.mouseEvent(
+        with: type, location: .zero, modifierFlags: .shift, timestamp: time, windowNumber: 0,
+        context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+      #expect(DoubleShiftDetector.events.contains(.init(type: type)))
+      let opened = detector.receive(try #require(event))
+      #expect(!opened)
+    }
+
+    func scroll(momentum: CGMomentumScrollPhase) throws {
+      let made = CGEvent(
+        scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -4, wheel2: 0, wheel3: 0
+      )
+      made?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+      made?.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
+      let event = try #require(made.flatMap(NSEvent.init(cgEvent:)))
+      #expect(DoubleShiftDetector.events.contains(.init(type: event.type)))
+      #expect(event.momentumPhase.isEmpty == (momentum == .none))
+      let opened = detector.receive(event)
+      #expect(!opened)
+    }
+  }
+
+  @MainActor
+  @Test(arguments: [
+    NSEvent.EventType.leftMouseDown, .rightMouseDown, .otherMouseDown,
+  ])
+  func aClickEndsAPair(button: NSEvent.EventType) throws {
+    let events = Events()
+    // Two Shift-clicks, then a click between two taps.
+    for _ in 0..<2 {
+      #expect(try !events.flags(.shift))
+      try events.click(button)
+      #expect(try !events.flags([]))
+    }
+    #expect(try !events.tap())
+    try events.click(button)
+    #expect(try !events.tap())
+    #expect(try events.tap(), "with nothing between them")
+  }
+
+  @MainActor @Test func aScrollEndsAPairAndWhatGoesOnByItselfDoesNot() throws {
+    let events = Events()
+    // Shift held for two quick scrolls to the side.
+    for _ in 0..<2 {
+      #expect(try !events.flags(.shift))
+      try events.scroll(momentum: .none)
+      #expect(try !events.flags([]))
+    }
+    #expect(try !events.tap())
+    try events.scroll(momentum: .begin)
+    #expect(try events.tap())
+  }
+
+  @MainActor @Test(arguments: [NSEvent.ModifierFlags.option, .control, .function, .command])
+  func anyOtherModifierEndsAPair(modifier: NSEvent.ModifierFlags) throws {
+    let events = Events()
+    #expect(try !events.tap())
+    #expect(try !events.flags(modifier))
+    #expect(try !events.flags([]))
+    #expect(try !events.tap())
+    #expect(try events.tap(), "with nothing between them")
+    #expect(try !events.tap(lock: modifier))
+    #expect(try !events.tap(lock: modifier), "held all the while")
+  }
+
+  @MainActor @Test func capsLockIsNoModifierThatIsHeld() throws {
+    let events = Events()
+    #expect(try !events.tap(lock: .capsLock))
+    #expect(try events.tap(lock: .capsLock))
+    // Its key pressed between two taps is a key like any other.
+    #expect(try !events.tap())
+    #expect(try !events.flags(.capsLock))
+    #expect(try !events.tap(lock: .capsLock))
+  }
+
+  /// Command-Shift-Tab: both came up in the application it went to.
+  @MainActor @Test func theApplicationComesBackWithNothingCounted() throws {
+    let events = Events()
+    #expect(try !events.flags(.shift))
+    #expect(try !events.flags([.shift, .command]))
+    events.detector.applicationActivated(holding: [])
+    #expect(try !events.tap())
+    #expect(try events.tap())
+    // It comes back by the same keys, still held: letting them go is no tap.
+    events.detector.applicationActivated(holding: [.shift, .command])
+    #expect(try !events.flags(.shift))
+    #expect(try !events.flags([]))
+    #expect(try !events.tap())
+    #expect(try events.tap())
   }
 #endif

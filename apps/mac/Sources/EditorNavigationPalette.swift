@@ -451,6 +451,7 @@ struct EditorDoubleShiftMonitor: NSViewRepresentable {
   @MainActor final class Coordinator {
     private let action: @MainActor () -> Void
     private var monitor: Any?
+    private var activation: (any NSObjectProtocol)?
     private var detector = DoubleShiftDetector()
 
     init(action: @escaping @MainActor () -> Void) { self.action = action }
@@ -462,11 +463,19 @@ struct EditorDoubleShiftMonitor: NSViewRepresentable {
         if let self, detector.receive(event) { action() }
         return event
       }
+      activation = NotificationCenter.default.addObserver(
+        forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.detector.applicationActivated(holding: NSEvent.modifierFlags)
+        }
+      }
     }
 
     func stop() {
       if let monitor { NSEvent.removeMonitor(monitor) }
-      monitor = nil
+      if let activation { NotificationCenter.default.removeObserver(activation) }
+      (monitor, activation) = (nil, nil)
     }
   }
 }

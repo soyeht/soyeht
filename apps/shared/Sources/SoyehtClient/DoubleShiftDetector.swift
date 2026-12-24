@@ -9,7 +9,7 @@ public struct DoubleShiftDetector: Sendable {
     case down(since: TimeInterval, first: TimeInterval?)
     /// One tap, which went down then.
     case tapped(TimeInterval)
-    /// Something else was pressed: nothing counts until every modifier is up.
+    /// Shift is down and something else was pressed: nothing counts until it is up.
     case spoiled
   }
 
@@ -22,7 +22,7 @@ public struct DoubleShiftDetector: Sendable {
   /// The modifiers held are now these. True when that ends the second tap.
   public mutating func modifiersChanged(shift: Bool, others: Bool, at time: TimeInterval) -> Bool {
     guard !others else {
-      state = .spoiled
+      start(over: shift)
       return false
     }
     guard shift else {
@@ -43,7 +43,18 @@ public struct DoubleShiftDetector: Sendable {
     return false
   }
 
-  /// A key or a button of the mouse, down or up.
+  /// Counts from nothing, with Shift held or not.
+  private mutating func start(over shift: Bool) { state = shift ? .spoiled : .waiting }
+
+  /// A tap is going on or was made: other input ends it.
+  private var isCounting: Bool {
+    switch state {
+    case .waiting, .spoiled: false
+    case .down, .tapped: true
+    }
+  }
+
+  /// A key down or up, a button of the mouse down, or a scroll.
   public mutating func otherInput() {
     switch state {
     case .waiting, .spoiled: break
@@ -64,17 +75,27 @@ public struct DoubleShiftDetector: Sendable {
     /// The events `receive` has to see.
     public static let events: NSEvent.EventTypeMask = [
       .flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown,
+      .scrollWheel,
     ]
+
+    /// The application is active again, with these modifiers held. One that went down here may have come
+    /// up in another application, which saw it.
+    public mutating func applicationActivated(holding flags: NSEvent.ModifierFlags) {
+      start(over: flags.contains(.shift))
+    }
 
     /// True when `event` ends the second tap.
     public mutating func receive(_ event: NSEvent) -> Bool {
       guard event.type == .flagsChanged else {
-        otherInput()
+        // This runs for each key and each scroll of the application. What goes on scrolling by itself
+        // after a flick is nothing the person does.
+        if isCounting, event.type != .scrollWheel || event.momentumPhase.isEmpty { otherInput() }
         return false
       }
       let held = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+      // Caps Lock is on, not held. Its key, pressed, is a change of the modifiers like any other.
       return modifiersChanged(
-        shift: held.contains(.shift), others: !held.subtracting(.shift).isEmpty,
+        shift: held.contains(.shift), others: !held.subtracting([.shift, .capsLock]).isEmpty,
         at: event.timestamp)
     }
   }
