@@ -76,6 +76,10 @@ import SoyehtProtocol
       .editorReviewAccept, .editorReviewReject, .writingFormat, .writingVariantSelect,
       .writingVariantRemove:
       commands.append((method, params["baseRevision"].string ?? "", lines))
+      if method == .fileSearch, dirty {
+        throw ClientFailure.remote(
+          ErrorKind.stale_version.rawValue, "Project replacement includes a dirty file")
+      }
       return .object([:])
     case .fileSave:
       dirty = false

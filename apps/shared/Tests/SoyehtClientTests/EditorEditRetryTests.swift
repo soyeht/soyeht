@@ -115,6 +115,50 @@ func aCommandThatChangesTheTextSendsWhatIsHeldFirst(method: RequestMethod) async
   #expect(command.base == named[method] ?? engine.document.revision)
 }
 
+/// The engine writes no file with unsaved text in it: a person whose edits were held hears that in
+/// its words, as one whose edits were not, and the edits are in the file's draft.
+@MainActor @Test func aReplacementInTheProjectSaysThatTheFileHasUnsavedText() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  let client = engine.client
+  try await engine.open()
+  client.disconnect()
+  engine.type("!", line: 0, column: 3)
+  let replace = {
+    @MainActor in
+    _ = try await client.searchEditorFiles(
+      workspaceId: "workspace-1", query: "one", replacement: "two")
+  }
+  // Without a connection nothing is asked, and the edits stay.
+  await #expect { try await replace() } throws: {
+    $0.localizedDescription == ClientFailure.disconnected.localizedDescription
+  }
+  #expect(engine.commands.isEmpty)
+  #expect(engine.shown == ["one!"])
+  #expect(client.hasUnacknowledgedEdits("file-1"))
+
+  try await engine.connect()
+  engine.type("?", line: 0, column: 4)
+  await #expect { try await replace() } throws: {
+    $0.localizedDescription == "Project replacement includes a dirty file"
+  }
+  #expect(engine.lines == ["one!?"])
+  #expect(!client.hasUnacknowledgedEdits("file-1"))
+  #expect(engine.view?.takesEdits == true)
+  #expect(client.problem == nil)
+}
+
+/// The key is on its way when the command comes: the substitution reads the text with it.
+@MainActor @Test func aSubstitutionWaitsForTheKeyThatIsOnItsWay() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  engine.type("!", line: 0, column: 3)
+  #expect(engine.writes.isEmpty)
+  _ = try await engine.client.substituteEditorFile(
+    fileId: "file-1", pattern: "one!", replacement: "two", everyMatch: true)
+  #expect(engine.lines == ["two"])
+  #expect(engine.writes.map(\.base) == ["1", "2"])
+}
+
 /// The stand-in gives most of these an answer that cannot be read, which is after what is asked.
 @MainActor private func run(
   _ method: RequestMethod, on client: EngineClient, shown: String
