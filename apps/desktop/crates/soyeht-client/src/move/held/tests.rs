@@ -9,6 +9,7 @@ use soyeht_protocol::{MoveManifest, MoveUpdatedEvent, Request};
 use std::time::Duration;
 
 use super::super::{
+    Readiness,
     carrier::Checked,
     outcome::{Arrival, Cause, Outcome, Refused},
 };
