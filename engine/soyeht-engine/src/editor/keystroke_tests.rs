@@ -7,13 +7,19 @@ use crate::dispatch::Outcome;
 use serde_json::json;
 use soyeht_store::test_support::commits_made_here;
 
-#[tokio::test]
-async fn keystrokes_answer_directly_under_the_lock_without_offloading() {
+/// An engine with a Rust file open in a folder nobody has trusted: its language server never starts.
+async fn with_an_open_rust_file() -> (EditorFixture, String) {
     let mut fixture = EditorFixture::new(&[("src/lib.rs", "fn main() {}\n")]).await;
     let file_id = fixture.open("src/lib.rs", false)["file"]["fileId"]
         .as_str()
         .unwrap()
         .to_owned();
+    (fixture, file_id)
+}
+
+#[tokio::test]
+async fn keystrokes_answer_directly_under_the_lock_without_offloading() {
+    let (mut fixture, file_id) = with_an_open_rust_file().await;
     for (column, key) in "typed".chars().enumerate() {
         let revision = fixture.read(&file_id)["file"]["revision"]
             .as_str()
@@ -52,12 +58,7 @@ async fn keystrokes_answer_directly_under_the_lock_without_offloading() {
 
 #[tokio::test]
 async fn a_key_in_a_file_no_language_server_runs_for_makes_one_commit() {
-    // Nobody has trusted this folder, so its Rust server never starts.
-    let mut fixture = EditorFixture::new(&[("src/lib.rs", "fn main() {}\n")]).await;
-    let file_id = fixture.open("src/lib.rs", false)["file"]["fileId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let (mut fixture, file_id) = with_an_open_rust_file().await;
     let status = fixture.call("lsp.status", json!({}));
     assert_eq!(status["servers"][0]["state"], "restricted");
 
