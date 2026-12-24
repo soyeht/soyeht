@@ -75,7 +75,10 @@ impl Rig {
         );
         let (core, connection) = (&mut self.core, &self.connection);
         match name {
-            method::PANE_CLOSE => core.close_agent(connection, &params),
+            method::PANE_CLOSE => {
+                let user = Some((connection.as_str(), name, &params));
+                core.close_agent(PANE, "closed", user)
+            }
             method::PANE_PROMPT => match super::prompt(core, connection, &params, Vec::new())? {
                 crate::dispatch::Outcome::Reply(value) => Ok(value),
                 _ => panic!("a message without files is answered at once"),
