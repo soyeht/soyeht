@@ -184,18 +184,13 @@
     }
 
     @Test func everySharedCaseOfARemovalAsksOrRefusesAsItSays() throws {
-      let states: [String: MachineStatus.State] = [
-        "connecting": .connecting, "connected": .connected, "notReachable": .notReachable,
-        "needsPerson": .needsPerson, "changed": .changed, "sameEngine": .sameEngine,
-        "revoked": .revoked,
-      ]
       let answers: [String: MachineRemoval] = [
         "ask": .asks, "askWithWarning": .asksAboutTheMove, "refuse": .refuses,
       ]
       let cases = ContractVector.cases(try ContractVector.load("machine-remove"), "cases")
       #expect(cases.count >= 9)
       for item in cases {
-        let state = try #require(states[item["machine"].string ?? ""])
+        let state = try ContractVector.machineState(item["machine"].string ?? "")
         let shown = MachineRemoval.of(state, moveOpen: try #require(item["moveOpen"].bool))
         #expect(shown == answers[item["expected"].string ?? ""], "\(item["name"].string ?? "")")
       }

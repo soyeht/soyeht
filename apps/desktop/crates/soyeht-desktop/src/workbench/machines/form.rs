@@ -322,14 +322,13 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_machine_that_can_decide_nothing_any_more_is_asked_about_as_any_other(
-        cx: &mut TestAppContext,
-    ) {
+    fn a_machine_that_revoked_this_computer_is_asked_about_as_any(cx: &mut TestAppContext) {
         let (workbench, id) = moving_from_box(cx);
-        workbench.update(cx, |this, cx| {
+        let rule = workbench.update(cx, |this, cx| {
             testing::tell(this, ends(Reason::Revoked), cx);
-            assert_eq!(removal(this, &id), RemovalRule::Ask);
+            removal(this, &id)
         });
+        assert_eq!(rule, RemovalRule::Ask);
     }
 
     #[gpui::test]

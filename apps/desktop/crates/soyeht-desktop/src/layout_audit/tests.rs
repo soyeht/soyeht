@@ -15,7 +15,7 @@ use crate::{
 };
 use gpui::Context;
 use serde_json::{Value, json};
-use soyeht_client::{Event, keep_awake::text};
+use soyeht_client::{Event, keep_awake::text, machines::MachineId};
 use soyeht_protocol::client_policy::{MACHINE_REMOVE_MOVE_AWAY, MACHINE_REMOVE_MOVE_OPEN};
 
 const VECTORS: &str = include_str!("../../../../../../contracts/vectors/layout-overlap.json");
@@ -433,16 +433,29 @@ fn begins(lines: &[String], sentence: &str) -> bool {
         .any(|line| sentence.starts_with(line.as_str()) && line.len() > 9)
 }
 
+/// The other machine in view, whose agent has begun a move that waits for the person when
+/// `paused`. The sheet is hidden while the move runs, so that the list can be opened.
+fn moving_from_the_other(
+    wb: &mut Workbench,
+    paused: bool,
+    cx: &mut Context<Workbench>,
+) -> MachineId {
+    to_the_other(wb, cx);
+    testing::tell(wb, vec![Event::Connected(testing::snapshot("agent"))], cx);
+    open_over(wb, "t", true, cx);
+    if paused {
+        pause(wb);
+    }
+    move_ui::act(wb, move_ui::Act::Close, cx);
+    wb.machines.in_view().clone()
+}
+
 /// The first press of "Remove this machine" on one that is away, while a move that starts there is
 /// open, says under the button what is left open.
 fn a_machine_that_is_away_is_asked_about_with_the_move_it_leaves() -> Result<(), String> {
     let mut window = settled_moves_window()?;
     window.update(|wb, _, cx| {
-        to_the_other(wb, cx);
-        let studio = wb.machines.in_view().clone();
-        testing::tell(wb, vec![Event::Connected(testing::snapshot("agent"))], cx);
-        open_over(wb, "t", true, cx);
-        move_ui::act(wb, move_ui::Act::Close, cx);
+        let studio = moving_from_the_other(wb, false, cx);
         testing::tell(wb, vec![Event::Disconnected("lost".into())], cx);
         wb.toggle_menu(Menu::Machines, cx);
         machines::form::remove(wb, &studio, 1, cx);
@@ -463,15 +476,7 @@ fn a_machine_a_move_starts_from_is_not_removed() -> Result<(), String> {
         let mut window = settled_moves_window()?;
         let (mut kept, mut gone) = (false, false);
         window.update(|wb, _, cx| {
-            to_the_other(wb, cx);
-            let studio = wb.machines.in_view().clone();
-            testing::tell(wb, vec![Event::Connected(testing::snapshot("agent"))], cx);
-            open_over(wb, "t", true, cx);
-            if paused {
-                pause(wb);
-            }
-            // The sheet is hidden while the move runs, so that the list can be opened.
-            move_ui::act(wb, move_ui::Act::Close, cx);
+            let studio = moving_from_the_other(wb, paused, cx);
             if !in_view {
                 to_the_other(wb, cx);
             }
