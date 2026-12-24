@@ -41,7 +41,7 @@
       }
       let file = try engine.page(from: 0).file
       let words = engine.text.split(whereSeparator: \.isWhitespace).count
-      counts.append((WritingCount.now, words))
+      counts.append((WritingCounts.now, words))
       while isHeld { try await Task.sleep(for: .milliseconds(5)) }
       if let refusal { throw refusal }
       return try .encoded(Self.structure(file, words: words))
@@ -105,7 +105,7 @@
     for (key, count) in [("a", 1), ("b", 2)] {
       try pane.surface.type(key)
       try await until {
-        pane.counts.count == count && pane.client.writingCounts["file-1"]?.isAsking == false
+        pane.counts.count == count && !pane.client.writingCounts.isAsking("file-1")
       }
       #expect(pane.client.problem == nil)
       #expect(pane.client.writingDocuments["file-1"]?.structure != nil)

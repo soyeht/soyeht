@@ -172,7 +172,7 @@ public final class EngineClient {
   @ObservationIgnored var editorPageTurns: [String: UInt64] = [:]
   /// How many pages a command of the person is waiting for, by file.
   @ObservationIgnored var editorCommandReads: [String: Int] = [:]
-  @ObservationIgnored var writingCounts: [String: WritingCount] = [:]
+  @ObservationIgnored lazy var writingCounts = WritingCounts(self)
   @ObservationIgnored let socket: String
   @ObservationIgnored let credential: DeviceCredential?
   @ObservationIgnored let webHost: (any WebHostPort)?
@@ -261,7 +261,7 @@ public final class EngineClient {
     editorRefreshGeneration.removeAll()
     editorPageTurns.removeAll()
     editorCommandReads.removeAll()
-    stopWritingCounts()
+    writingCounts.stop()
     for replica in replicas { replica.cancelInFlight() }
     for task in webHostTasks.values { task.cancel() }
     webHostTasks.removeAll()

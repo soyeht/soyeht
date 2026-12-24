@@ -25,85 +25,103 @@ struct WritingCountClock: Equatable {
   var isBehind: Bool { waitingSince != nil }
 }
 
-/// The count of one open document.
-@MainActor final class WritingCount {
-  var clock = WritingCountClock()
-  var wait: Task<Void, Never>?
-  var isAsking = false
+/// Counts the open documents, each when its clock says so.
+@MainActor final class WritingCounts {
+  private final class Count {
+    var clock = WritingCountClock()
+    var wait: Task<Void, Never>?
+    var isAsking = false
+  }
+
+  private weak var client: EngineClient?
+  private var counts: [String: Count] = [:]
+
+  init(_ client: EngineClient) { self.client = client }
 
   static var now: Int { Int(ProcessInfo.processInfo.systemUptime * 1000) }
-}
 
-extension EngineClient {
+  func isAsking(_ fileId: String) -> Bool { counts[fileId]?.isAsking == true }
+
   /// The engine has another text of the document than the one that was counted.
-  func scheduleWritingCount(_ fileId: String) {
-    guard connected, let view = writingDocuments[fileId],
-      view.structure != nil || writingCounts[fileId] != nil
+  func textChanged(_ fileId: String) {
+    guard let client, client.connected, let view = client.writingDocuments[fileId],
+      view.structure != nil || counts[fileId] != nil
     else { return }
-    let count = writingCounts[fileId] ?? WritingCount()
-    writingCounts[fileId] = count
-    let now = WritingCount.now
+    let count = counts[fileId] ?? Count()
+    counts[fileId] = count
+    let now = Self.now
     let due = count.clock.changed(at: now)
     count.wait?.cancel()
     // The answer asks again.
     guard !count.isAsking else { return }
-    guard due > now else { return askWritingCount(fileId, count) }
-    count.wait = Task { [weak self] in
+    guard due > now else { return ask(fileId, count) }
+    count.wait = Task { [weak self, weak client] in
       do { try await Task.sleep(for: .milliseconds(due - now)) } catch { return }
-      await self?.settleEditorWrites(fileId)
+      await client?.settleEditorWrites(fileId)
       guard !Task.isCancelled, let self, !count.isAsking else { return }
-      self.askWritingCount(fileId, count)
+      ask(fileId, count)
     }
   }
 
-  func stopWritingCount(_ fileId: String) {
-    writingCounts.removeValue(forKey: fileId)?.wait?.cancel()
-  }
+  func stop(_ fileId: String) { counts.removeValue(forKey: fileId)?.wait?.cancel() }
 
-  func stopWritingCounts() { for fileId in writingCounts.keys { stopWritingCount(fileId) } }
+  func stop() { for fileId in counts.keys { stop(fileId) } }
 
   /// Called between two writes. A count is of one revision, so one that is due goes to the engine
   /// before the next write does. Nothing waits for its answer.
-  func letWritingCountGoFirst(_ fileId: String) async {
-    if writingCounts[fileId]?.isAsking == true { await Task.yield() }
+  func goFirst(_ fileId: String) async { if isAsking(fileId) { await Task.yield() } }
+
+  /// Whether the read of a pane that opens has no structure to give yet, which is no failure: the
+  /// text changed first, and is counted once it is still, or it is past what the engine reads.
+  func puts(off fileId: String, _ error: any Error) -> Bool {
+    guard !isFailure(fileId, error) else { return false }
+    counts[fileId] = counts[fileId] ?? Count()
+    // One that is past its limits is counted again when its text changes.
+    if client?.writingDocuments[fileId]?.isPastLimits != true { textChanged(fileId) }
+    return true
   }
 
-  private func askWritingCount(_ fileId: String, _ count: WritingCount) {
-    guard connected, let revision = writingDocuments[fileId]?.document.file.revision else { return }
-    count.clock.asked(at: WritingCount.now)
-    count.isAsking = true
-    Task {
-      do { try await readWritingCount(fileId, count, revision: revision) } catch {
-        if writingCounts[fileId] === count, !isWritingCountPutOff(fileId, error) {
-          settleUnrequested(error, kind: "writing_reload", key: fileId)
-        }
-      }
-      count.isAsking = false
-      if writingCounts[fileId] === count, count.clock.isBehind { scheduleWritingCount(fileId) }
-    }
-  }
-
-  private func readWritingCount(
-    _ fileId: String, _ count: WritingCount, revision: String
-  ) async throws {
-    let result = try await request(
-      .writingStructure, .encoded(WritingStructureParams(fileId: fileId, revision: revision))
-    ).decoded(WritingStructureResult.self)
-    guard result.document.file.revision == revision, writingCounts[fileId] === count,
-      writingDocuments[fileId]?.document.file.revision == revision
+  private func ask(_ fileId: String, _ count: Count) {
+    guard let client, client.connected,
+      let revision = client.writingDocuments[fileId]?.document.file.revision
     else { return }
-    writingDocuments[fileId] = WritingDocumentView(document: result.document, structure: result)
+    count.clock.asked(at: Self.now)
+    count.isAsking = true
+    Task { [weak self] in
+      let failure: (any Error)?
+      do {
+        let result = try await client.request(
+          .writingStructure, .encoded(WritingStructureParams(fileId: fileId, revision: revision))
+        ).decoded(WritingStructureResult.self)
+        self?.take(result, of: count, revision: revision)
+        failure = nil
+      } catch { failure = error }
+      count.isAsking = false
+      guard let self, counts[fileId] === count else { return }
+      if let failure, isFailure(fileId, failure) {
+        client.settleUnrequested(failure, kind: "writing_reload", key: fileId)
+      }
+      if count.clock.isBehind { textChanged(fileId) }
+    }
   }
 
-  /// Whether a count that failed is no failure to tell: the text changed first, and is counted
-  /// when it is still, or it is past what the engine reads, which the pane says until a count
-  /// succeeds.
-  func isWritingCountPutOff(_ fileId: String, _ error: any Error) -> Bool {
-    guard case ClientFailure.remote(let kind, _, _) = error else { return false }
+  private func take(_ result: WritingStructureResult, of count: Count, revision: String) {
+    let fileId = result.document.file.fileId
+    guard let client, result.document.file.revision == revision, counts[fileId] === count,
+      client.writingDocuments[fileId]?.document.file.revision == revision
+    else { return }
+    client.writingDocuments[fileId] = WritingDocumentView(
+      document: result.document, structure: result)
+  }
+
+  /// A text that changed before it was counted is no failure, and neither is one past what the
+  /// engine reads, which the pane says until a count succeeds.
+  private func isFailure(_ fileId: String, _ error: any Error) -> Bool {
+    guard case ClientFailure.remote(let kind, _, _) = error else { return true }
     if kind == ErrorKind.writing_limit_exceeded.rawValue {
-      writingDocuments[fileId]?.isPastLimits = true
-      return true
+      client?.writingDocuments[fileId]?.isPastLimits = true
+      return false
     }
-    return kind == ErrorKind.stale_version.rawValue
+    return kind != ErrorKind.stale_version.rawValue
   }
 }

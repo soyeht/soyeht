@@ -48,14 +48,14 @@ extension EngineClient {
       file.file.revision = event.revision
       editorFiles[event.fileId] = file
     }
-    scheduleWritingCount(event.fileId)
+    writingCounts.textChanged(event.fileId)
   }
 
   func discardWritingPane(_ paneId: String) {
     let fileIds = writingDocuments.values.lazy.filter {
       $0.document.file.paneId == paneId
     }.map(\.document.file.fileId)
-    for fileId in fileIds { stopWritingCount(fileId) }
+    for fileId in fileIds { writingCounts.stop(fileId) }
     writingDocuments = writingDocuments.filter { $0.value.document.file.paneId != paneId }
   }
 
@@ -136,10 +136,7 @@ extension EngineClient {
       writingDocuments[fileId] = WritingDocumentView(document: result.document, structure: result)
       return result
     } catch {
-      guard isWritingCountPutOff(fileId, error) else { throw error }
-      writingCounts[fileId] = writingCounts[fileId] ?? WritingCount()
-      // One that is past its limits is counted again when its text changes.
-      if writingDocuments[fileId]?.isPastLimits != true { scheduleWritingCount(fileId) }
+      guard writingCounts.puts(off: fileId, error) else { throw error }
       return nil
     }
   }
@@ -369,6 +366,6 @@ extension EngineClient {
     let changed = view.document.file.revision != file.revision
     view.document.file = file
     writingDocuments[file.fileId] = view
-    if changed { scheduleWritingCount(file.fileId) }
+    if changed { writingCounts.textChanged(file.fileId) }
   }
 }

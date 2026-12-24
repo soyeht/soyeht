@@ -190,7 +190,7 @@ extension EngineClient {
           $0.changedLines = result.changedLines
           $0.textRevision = nil
         }
-        await letWritingCountGoFirst(fileId)
+        await writingCounts.goFirst(fileId)
       } catch {
         guard editorWriteQueues[fileId]?.next?.key == batch.key else { return }
         // Only an answer of the engine refuses an edit; anything else leaves it to be sent again.
