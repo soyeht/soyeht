@@ -159,7 +159,7 @@ public struct AgentACPTickerSource: AgentTickerSource {
       named(tool, root: root).trimmingCharacters(in: .whitespacesAndNewlines)
       .split(whereSeparator: \.isNewline).first ?? ""
     let words = line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    return NeedsYouInbox.clipped(words, to: ClientPolicy.capsTickerSubjectChars)
+    return NeedsYouPolicy.clipped(words, to: ClientPolicy.capsTickerSubjectChars)
   }
 
   /// The file name of the call's first location when its kind works on files (or it has no
