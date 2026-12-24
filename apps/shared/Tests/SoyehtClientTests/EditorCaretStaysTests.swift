@@ -498,6 +498,22 @@
     #expect(surface.engine.text == numberedLines(100) + "A")
   }
 
+  /// The caret is far from the text on screen, and its line goes: the end of the file is its
+  /// place, not the same column of the last line.
+  @MainActor @Test func aCaretWhoseLineIsGoneIsAtTheEndOfTheFile() async throws {
+    let surface = try await CaretSurface(numberedLines(9_000))
+    surface.scroll(to: 8_900)
+    try await surface.settle()
+    try surface.click(line: 8_950, column: 0)
+    surface.scroll(to: 0)
+    try await surface.settle()
+    try surface.engine.truncate(to: 5_000)
+    try await surface.settle(revision: 2)
+    surface.type("A")
+    try await surface.settle(revision: 3)
+    #expect(surface.engine.text == numberedLines(5_000) + "A")
+  }
+
   // MARK: The writing panes of the Mac, the iPhone and the iPad
 
   @MainActor @Test func aWritingPaneKeepsTheCaretOnTheLineReturnAddedAtTheEnd() async throws {
