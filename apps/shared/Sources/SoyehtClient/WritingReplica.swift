@@ -330,9 +330,7 @@ extension EngineClient {
       await settleEditorWrites(fileId)
     }
     do { return try await operation(try writingRevision(fileId)) } catch {
-      guard case ClientFailure.remote(ErrorKind.stale_version.rawValue, _, _) = error else {
-        throw error
-      }
+      guard error.isStaleVersion else { throw error }
       return try await operation(try await refreshWritingRevision(fileId))
     }
   }

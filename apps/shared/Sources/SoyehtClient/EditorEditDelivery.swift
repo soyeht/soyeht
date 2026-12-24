@@ -59,6 +59,16 @@ enum EditorAwaitedPage: Equatable, Sendable {
   case failed(String)
 }
 
+extension Error {
+  /// The engine refused a request because the text it names has changed.
+  var isStaleVersion: Bool {
+    guard case .remote(ErrorKind.stale_version.rawValue, _, _)? = self as? ClientFailure else {
+      return false
+    }
+    return true
+  }
+}
+
 extension EditorFileView {
   public var headerStatus: EditorHeaderStatus {
     if file.conflicted { return .conflict }
@@ -98,7 +108,7 @@ extension EngineClient {
     if editorWriteQueues[fileId]?.halt != .refused {
       editorWriteQueues[fileId]?.halt = connected ? nil : .unanswered
     }
-    if editorWriteQueues[fileId]?.isFull == true { pauseFull(fileId, view.file) }
+    if editorWriteQueues[fileId]?.isFull == true { pauseFull(fileId) }
     if editorWriteQueues[fileId]?.halt == nil {
       startEditorWriteTask(fileId)
     } else {
@@ -107,14 +117,10 @@ extension EngineClient {
   }
 
   /// As much waits as the client keeps: the keystroke that reached it is kept, and no more are
-  /// taken until the edits are sent (`upsertEditor` ends the pause). A writing pane has no line
-  /// for it, so there the person is told.
-  private func pauseFull(_ fileId: String, _ file: FileDocument) {
+  /// taken until the edits are sent (`upsertEditor` ends the pause).
+  private func pauseFull(_ fileId: String) {
     guard editorFiles[fileId]?.refusal == nil else { return }
     updateEditor(fileId) { $0.refusal = .full }
-    if isWriting(file), let text = editorFiles[fileId].flatMap(editorPauseText) {
-      tell(ClientFailure.editorCommand(text))
-    }
   }
 
   /// Why typing is paused, and what ends it; nil while it is not. As much waiting as the client
@@ -233,8 +239,8 @@ extension EngineClient {
     }
   }
 
-  /// A document of the writing pane, which shows neither a conflict nor a refusal: there the
-  /// draft goes on over a conflict, as the next keystroke always made it.
+  /// A document of the writing pane, which shows no conflict: there the draft goes on over it, as
+  /// the next keystroke always made it.
   private func isWriting(_ file: FileDocument) -> Bool { pane(file.paneId)?.mode == .writing }
 
   private func sendEditorWrite(
@@ -272,12 +278,13 @@ extension EngineClient {
   }
 
   /// The engine will not take the edits. In an editor pane they stay, and so does the text, until
-  /// the person discards them. A writing pane has nowhere to say it: it tells the person, gives
+  /// the person discards them. In a writing pane so do those typed on a text that changed, which
+  /// can be all that was typed without a connection. Of another refusal it tells the person, gives
   /// the edits up and reads the engine's text. That can be of the revision the view shows, so the
   /// discard is counted: the view draws it again, and takes no key until then
   /// (`EngineClient.mayType`).
   private func refuse(_ fileId: String, _ refusal: EditorEditRefusal, _ error: any Error) {
-    guard let file = editorFiles[fileId]?.file, !isWriting(file) else {
+    guard let file = editorFiles[fileId]?.file, !isWriting(file) || error.isStaleVersion else {
       editorWriteQueues[fileId] = nil
       updateEditor(fileId) {
         $0.textDiscards += 1
@@ -346,6 +353,13 @@ extension EngineClient {
   public func askToDiscardRefusedEdits(in fileId: String) {
     guard editorFiles[fileId]?.refusal?.offersDiscard == true else { return }
     updateEditor(fileId) { $0.asksToDiscard = true }
+  }
+
+  /// What a pane offers while the engine refuses what was typed in `view`: to ask that question.
+  /// Nil when there is nothing to discard.
+  public func discardOffer(in view: EditorFileView?) -> (() -> Void)? {
+    guard let view, view.refusal?.offersDiscard == true else { return nil }
+    return { [weak self] in self?.askToDiscardRefusedEdits(in: view.file.fileId) }
   }
 
   /// The answer to that question, the only way to a discard: anything but the button that

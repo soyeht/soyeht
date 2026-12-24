@@ -16,6 +16,9 @@
     private(set) var revision = 1
     /// What every write is answered with, when the engine does not take it.
     var refusal: ClientFailure?
+    /// The pane of the file, from the next connection on.
+    var mode = PaneMode.editor
+    private var refusesOlderText = false
     /// Runs before a read is answered, which waits for it and fails when it throws.
     var beforeRead: ((FileReadParams) async throws -> Void)?
     private(set) var reads = 0
@@ -52,7 +55,7 @@
       client.panes = [
         Pane(
           paneId: "pane-1", workspaceId: "workspace-1", name: "wide.md", cwd: "/repo",
-          mode: .editor, state: .idle, source: .protocol, confidence: 1, phrase: "", generation: 1,
+          mode: mode, state: .idle, source: .protocol, confidence: 1, phrase: "", generation: 1,
           cols: 80, rows: 24, record: false)
       ]
       client.connectionActor = Actor(role: .human_local, client: "test")
@@ -62,6 +65,14 @@
 
     /// Another program leaves only the first `count` lines.
     func truncate(to count: Int) throws { try rewrite(Array(lines.prefix(count))) }
+
+    /// Another program writes the file while the client is away: it hears of it when its next write
+    /// is refused.
+    func rewriteUnseen(_ lines: [String]) {
+      self.lines = lines
+      revision += 1
+      refusesOlderText = true
+    }
 
     /// Another program writes the file, and the engine says that it changed.
     func rewrite(_ lines: [String]) throws {
@@ -100,6 +111,9 @@
       case .fileWrite:
         let write = try params.decoded(FileWriteParams.self)
         if let refusal { throw refusal }
+        if refusesOlderText, write.baseRevision != "\(revision)" {
+          throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "File revision changed")
+        }
         #expect(write.baseRevision == "\(revision)")
         for edit in write.edits.reversed() { apply(edit) }
         revision += 1

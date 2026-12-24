@@ -21,7 +21,10 @@ import SwiftUI
   }
 
   /// The line under the page (`WritingDisplayText.footnote`).
-  var footnote: String? { WritingDisplayText.footnote(file?.viewport, of: writing) }
+  var footnote: String? {
+    WritingDisplayText.footnote(
+      file?.viewport, of: writing, paused: file.flatMap(client.editorPauseText))
+  }
 
   /// What the pane says in place of a document that no structure will come for.
   var pastLimits: String? {
@@ -109,11 +112,13 @@ private struct WritingPaneLifecycle: ViewModifier {
         chrome.closeQuestion = nil
         if answer == .confirm { context.close(answered: asked) }
       }
+      .editorDiscardSheet(client: context.client, view: context.file)
   }
 }
 
 extension View {
-  /// Loads the pane's document when it appears or changes, and shows its close question.
+  /// Loads the pane's document when it appears or changes, and shows its questions: before a close
+  /// and before a discard.
   func writingPaneLifecycle(
     _ context: WritingPaneContext, chrome: WritingChromeModel,
     loadsOnlyWithoutViewport: Bool = false
@@ -139,6 +144,8 @@ struct WritingPaneChrome<Ready, Header: View, Surface: View>: View {
   var clipsPage = false
   /// The line under the page.
   var footnote: String?
+  /// What the button under that line does; there is none without it.
+  var discard: (() -> Void)?
   /// What the placeholder says when no plan will come.
   var pastLimits: String?
   let resolve: (CGSize) -> WritingResolvedPane<Ready>?
@@ -165,7 +172,15 @@ struct WritingPaneChrome<Ready, Header: View, Surface: View>: View {
           .scrollDisabled(resolved.plan.overflowAxes.isEmpty)
           .frame(width: size.width, height: size.height)
           if let footnote {
-            note(footnote).writingFootnote(height: $footnoteHeight)
+            VStack(spacing: PaneLayoutContentMetrics.paneStackSpacing) {
+              note(footnote)
+              if let discard {
+                Button(ClientPolicy.editorEditsDiscard, action: discard)
+                  .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
+                  .buttonStyle(.paneSecondary)
+              }
+            }
+            .writingFootnote(height: $footnoteHeight)
           }
         }
         .background(MacTheme.face)

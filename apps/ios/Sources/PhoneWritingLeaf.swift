@@ -51,6 +51,16 @@ struct PhoneWritingLeaf: View {
     } message: {
       Text("Unsaved changes will be lost.")
     }
+    // Only its two buttons close it, and each of them is an answer.
+    .alert(
+      ClientPolicy.editorDiscardQuestion,
+      isPresented: Binding(get: { file?.asksToDiscard == true }, set: { _ in })
+    ) {
+      Button(ClientPolicy.editorEditsDiscard, role: .destructive) { answerDiscard(true) }
+      Button(ClientPolicy.editorDiscardKeep, role: .cancel) { answerDiscard(false) }
+    } message: {
+      Text(ClientPolicy.editorDiscardNote)
+    }
     .sheet(isPresented: $showingIdeaBoard) {
       if let writing, let structure = writing.structure {
         PhoneWritingIdeaBoard(
@@ -282,18 +292,32 @@ struct PhoneWritingLeaf: View {
       VStack(spacing: 0) {
         documentContent
         if let footnote {
-          Text(footnote)
-            .font(.caption)
-            .foregroundStyle(PhonePalette.secondary)
-            .writingFootnote(height: $footnoteHeight)
+          VStack(spacing: DesignTokens.Space.x8) {
+            Text(footnote)
+              .font(.caption)
+              .foregroundStyle(PhonePalette.secondary)
+            if let discard = client.discardOffer(in: file) {
+              Button(ClientPolicy.editorEditsDiscard, action: discard)
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.bordered)
+            }
+          }
+          .writingFootnote(height: $footnoteHeight)
         }
       }
     }
   }
 
+  private func answerDiscard(_ discards: Bool) {
+    guard let file else { return }
+    client.answerDiscardQuestion(in: file.file.fileId, discards: discards)
+  }
+
   /// The line under the document (`WritingDisplayText.footnote`).
   private var footnote: String? {
-    leaf.availability == .ready ? WritingDisplayText.footnote(file?.viewport, of: writing) : nil
+    guard leaf.availability == .ready else { return nil }
+    return WritingDisplayText.footnote(
+      file?.viewport, of: writing, paused: file.flatMap(client.editorPauseText))
   }
 
   /// The room for the document, above the line under it.

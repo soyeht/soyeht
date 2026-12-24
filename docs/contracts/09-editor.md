@@ -166,8 +166,12 @@ watches the disk, keeps history); the app renders and edits.
       file closes it without them.
     - A pane that the engine or another client closes takes its unsent edits with it, and the
       client says so, with the file.
-    - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
-      over a conflict, and an edit the engine refuses is told and dropped, with what was typed
+    - The pane of a writing document shows no conflict: its draft goes on over it. An edit refused
+      with `stale_version` pauses it as it does an editor pane: the text stays, to be selected and
+      copied, and the line under the page says why and offers to load the current text, which asks
+      once. The same line says when as much waits as the client keeps. The Windows and Linux app
+      does not do this yet: there the refused edit is told and dropped.
+      An edit refused for any other reason is told and dropped, with what was typed
       after it. The pane then shows the text the engine has, also when the refusal left the file
       at the same revision (`disk_full`), and takes no key until that text is on screen: a key
       typed on the refused one would go to the wrong place. When that text cannot be

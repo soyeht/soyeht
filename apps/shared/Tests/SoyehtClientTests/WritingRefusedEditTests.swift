@@ -1,4 +1,5 @@
 #if os(macOS)
+  import AppKit
   import SoyehtProtocol
   import Testing
 
@@ -6,21 +7,44 @@
 
   // A writing pane gives up an edit the engine refuses and shows the engine's text. Left on screen,
   // the refused letter hides that it is not in the file, and moves the place of every key after it.
+  // Text typed on a file that changed meanwhile can be an hour of work: it stays, and typing pauses.
+
+  /// "abc" is in the file.
+  @MainActor private func writingPane(_ kind: WritingSurfaceKind) async throws -> WritingSurface {
+    let pane = try WritingSurface("", kind)
+    pane.engine.mode = .writing
+    pane.engine.client.disconnect()
+    try await pane.engine.connect()
+    try pane.type("abc")
+    try await pane.settle()
+    pane.engine.client.problem = nil
+    return pane
+  }
 
   /// "abc" is in the file, and the engine refuses the next key.
   @MainActor private func paneRefusing(
     _ error: ErrorKind, _ kind: WritingSurfaceKind = .text
   ) async throws -> WritingSurface {
-    let pane = try WritingSurface("", kind)
-    pane.engine.client.disconnect()
-    try await pane.engine.connect()
-    pane.engine.client.panes[0].mode = .writing
-    try pane.type("abc")
-    try await pane.settle()
-    pane.engine.client.problem = nil
+    let pane = try await writingPane(kind)
     pane.engine.refusal = .remote(error.rawValue, "no")
     try pane.type("d")
     return pane
+  }
+
+  /// "abc" is in the file, " and more" was typed after the connection ended, and another program
+  /// wrote the file before the next one.
+  @MainActor private func paneWithTextTypedOnAnotherFile(
+    _ kind: WritingSurfaceKind
+  ) async throws -> (pane: WritingSurface, client: EngineClient) {
+    let pane = try await writingPane(kind)
+    let client = pane.engine.client
+    client.disconnect()
+    try pane.type(" and more")
+    pane.engine.rewriteUnseen(["theirs"])
+    try await pane.engine.connect()
+    try await until { pane.engine.view?.refusal != nil }
+    try pane.draw()
+    return (pane, client)
   }
 
   /// The page read again is of the revision the view shows already. So it is after every refusal
@@ -59,17 +83,55 @@
     #expect(pane.engine.text == "abce")
   }
 
-  /// The text changed elsewhere: the page read again is of another revision.
-  @MainActor @Test func aRefusalThatMovesTheRevisionShowsTheNewText() async throws {
-    let pane = try await paneRefusing(.stale_version)
-    try await until { pane.engine.client.problem != nil }
-    pane.engine.refusal = nil
-    try pane.engine.truncate(to: 1)
+  /// Text typed without a connection on a file another program wrote meanwhile stays on screen, to
+  /// be copied, and only the button that discards it loads the file's.
+  @MainActor @Test(arguments: WritingSurfaceKind.allCases)
+  func whatWasTypedOnAFileThatChangedStaysUntilItIsDiscarded(kind: WritingSurfaceKind) async throws
+  {
+    let (pane, client) = try await paneWithTextTypedOnAnotherFile(kind)
+    #expect(pane.source == "abc and more")
+    #expect(pane.engine.text == "theirs")
+    #expect(client.problem == nil, "the pane says it, not an alert")
+    let said = "\(ClientPolicy.editorEditsStale) \(ClientPolicy.editorEditsPaused)"
+    let paused = try #require(pane.engine.view.flatMap(client.editorPauseText))
+    #expect(WritingDisplayText.footnote(nil, of: nil, paused: paused) == said)
+
+    // A close asks first, and names the file that loses them.
+    #expect(client.closeConfirmation(forPane: "pane-1")?.losingEditsIn == ["file-1"])
+
+    // A reload, as of a pane that is chosen again, takes nothing away.
+    client.scheduleEditorReload("file-1")
+    try await until { client.editorRefreshTasks["file-1"] == nil }
+    try pane.draw()
+    #expect(pane.source == "abc and more")
+
+    client.discardOffer(in: pane.engine.view)?()
+    #expect(pane.engine.view?.asksToDiscard == true)
+    client.answerDiscardQuestion(in: "file-1", discards: false)
+    #expect(pane.engine.view?.takesEdits == false)
+    client.discardOffer(in: pane.engine.view)?()
+    #expect(pane.engine.view?.asksToDiscard == true)
+    client.answerDiscardQuestion(in: "file-1", discards: true)
+    try await until { pane.engine.view?.takesEdits == true }
     try await pane.settle()
-    #expect(pane.source == "abc")
-    try pane.type("e")
+    #expect(pane.source == "theirs")
+    try pane.type("!")
     try await pane.settle()
-    #expect(pane.engine.text == "abce")
+    #expect(pane.engine.text.contains("!") && pane.engine.text == pane.source)
+  }
+
+  /// The text view of the Mac is only read then, and still gives what is selected in it.
+  @MainActor @Test func aPausedTextIsSelectedAndCopied() async throws {
+    let (pane, _) = try await paneWithTextTypedOnAnotherFile(.text)
+    let textView = HostFileTextView(usingTextLayoutManager: false)
+    textView.string = pane.source
+    textView.takeEdits(as: try #require(pane.engine.view))
+    #expect(!textView.isEditable && textView.isSelectable)
+    textView.setSelectedRange(NSRange(location: 3, length: 9))
+    let copied = NSPasteboard.withUniqueName()
+    defer { copied.releaseGlobally() }
+    #expect(textView.writeSelection(to: copied, type: .string))
+    #expect(copied.string(forType: .string) == " and more")
   }
 
   /// The engine does not have the file any more, so no page takes the refused letter away.
