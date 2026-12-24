@@ -385,7 +385,8 @@ struct WorkspaceWindow: View {
   private func presentSplit(_ paneId: String, _ axis: PaneSplitAxis) {
     zoom.leave()
     guard let anchor = client.panes.first(where: { $0.paneId == paneId }) else { return }
-    guard PaneSplitPolicy.kind(splitting: anchor) != .chooser else {
+    let place = navigation.destination
+    guard PaneSplitPolicy.kind(splitting: anchor, in: place) != .chooser else {
       presentSplitChooser(anchor, axis)
       return
     }
@@ -394,9 +395,10 @@ struct WorkspaceWindow: View {
       do {
         try await client.split(
           paneId, axis: axis == .columns ? .horizontal : .vertical,
-          sizing: MacPaneLayoutMetrics.sizing)
+          sizing: MacPaneLayoutMetrics.sizing, in: place)
       } catch {
-        client.problem = "Couldn't split the pane. The layout was not changed."
+        let reason = error.localizedDescription
+        client.problem = "Couldn't split the pane. The layout was not changed: \(reason)"
       }
     }
   }
