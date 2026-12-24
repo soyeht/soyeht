@@ -73,7 +73,7 @@ public enum WebControlBadge: Equatable, Sendable {
     if personHasControl {
       self = .yourTurn
     } else if agentActive {
-      let host = domain ?? address.flatMap { URL(string: $0)?.host }
+      let host = domain ?? address.flatMap(ProjectPageOrigin.host(of:))
       self = .agentDriving(
         ClientPolicy.webAgentDriving.replacingOccurrences(
           of: "{host}", with: host ?? ClientPolicy.webAgentDrivingNoHost))

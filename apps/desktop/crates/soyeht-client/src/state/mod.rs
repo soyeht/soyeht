@@ -472,7 +472,8 @@ impl State {
         self.workspaces = snapshot.workspaces;
         self.replace_restarted(&snapshot.panes);
         self.panes = snapshot.panes;
-        // The engine says again what drives: an "off" sent while this client was away is lost.
+        // An "off" sent while this client was away is lost, and nothing replays what drives on
+        // connect: the next command's "on" sets it again.
         self.agent_driving.clear();
         self.adopt_unseen();
         self.forget_requests();
