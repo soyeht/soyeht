@@ -10,7 +10,8 @@ use super::{
         prelude::*,
         ui::pressable,
     },
-    CHOICES_KEY, ConflictKeys, focus_choices, keyboard_button, keys_of, return_to_text, step_focus,
+    CHOICES_KEY, ConflictKeys, focus_choices, keyboard_button, keys_of, plain_key, return_to_text,
+    step_focus,
 };
 use crate::theme::{Palette, control, editor, fonts, space};
 use gpui::{
@@ -59,9 +60,10 @@ fn step_disk(
 /// The view of the disk text of the pane's file, while it is open.
 pub(in crate::views) fn disk_view(
     this: &mut Workbench,
-    (palette, pane_id): (&'static Palette, &str),
     cx: &mut Context<Workbench>,
+    pane_id: &str,
 ) -> Option<AnyElement> {
+    let palette = this.theme.palette();
     let file = this.state.editors.file_of_pane_mut(pane_id)?;
     let view = file.disk_view()?;
     // The page it lacks is asked for as it is drawn.
@@ -145,7 +147,7 @@ pub(in crate::views) fn disk_view(
             .min_w_0()
             .min_h_0()
             .on_key_down(cx.listener(move |this, event, window, cx| {
-                view_key(this, (&pane, event), window, cx);
+                view_key(this, (&pane, event), (window, cx));
             }))
             .child(header)
             .children(earlier)
@@ -244,19 +246,17 @@ fn disk_line(first: u32, index: usize, text: &str, palette: &Palette) -> Div {
 fn view_key(
     this: &mut Workbench,
     (pane_id, event): (&str, &KeyDownEvent),
-    window: &mut Window,
-    cx: &mut Context<Workbench>,
+    (window, cx): (&mut Window, &mut Context<Workbench>),
 ) {
-    let modifiers = event.keystroke.modifiers;
-    if modifiers.control || modifiers.alt || modifiers.platform {
+    let Some(key) = plain_key(event) else {
         return;
-    }
-    let key = event.keystroke.key.as_str();
+    };
+    let modifiers = event.keystroke.modifiers;
     let keys = keys_of(this, pane_id, cx);
     match key {
         "escape" => close_disk(this, pane_id, cx),
         CHOICES_KEY => {
-            focus_choices(this, pane_id, window, cx);
+            focus_choices(this, (pane_id, window), cx);
         }
         "up" | "down" | "pageup" | "pagedown" => scroll(&keys, key),
         "tab" => {

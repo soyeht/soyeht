@@ -261,19 +261,13 @@ fn conflict_key(
     window: &mut Window,
     cx: &mut Context<Workbench>,
 ) {
-    let modifiers = event.keystroke.modifiers;
-    if modifiers.control || modifiers.alt || modifiers.platform {
+    let Some(key) = plain_key(event) else {
         return;
-    }
-    match event.keystroke.key.as_str() {
-        key @ ("tab" | "left" | "right") => {
-            let back = key == "left" || (key == "tab" && modifiers.shift);
-            let view = conflict_of(this, pane_id);
-            let keys = this
-                .panes
-                .get(pane_id)
-                .and_then(|ui| ui.conflict_keys.as_ref());
-            let Some((view, keys)) = view.zip(keys) else {
+    };
+    match key {
+        "tab" | "left" | "right" => {
+            let back = key == "left" || (key == "tab" && event.keystroke.modifiers.shift);
+            let Some((view, keys)) = drawn_conflict(this, pane_id) else {
                 return;
             };
             step_focus(&keys.banner_buttons(&view), back, window, cx);
@@ -294,19 +288,26 @@ fn comparing(this: &Workbench, pane_id: &str) -> bool {
     conflict_of(this, pane_id).is_some_and(|view| view.comparing)
 }
 
+/// The key of `event`, when it is not a shortcut of the window.
+fn plain_key(event: &KeyDownEvent) -> Option<&str> {
+    let modifiers = event.keystroke.modifiers;
+    let shortcut = modifiers.control || modifiers.alt || modifiers.platform;
+    (!shortcut).then_some(event.keystroke.key.as_str())
+}
+
+/// The pane's conflict and the handles of its buttons, once it has both.
+fn drawn_conflict(this: &Workbench, pane_id: &str) -> Option<(ConflictView, ConflictKeys)> {
+    let keys = this.panes.get(pane_id)?.conflict_keys.clone()?;
+    Some((conflict_of(this, pane_id)?, keys))
+}
+
 /// Puts the keyboard on the first choice of the pane's banner. Returns whether there is one.
 fn focus_choices(
-    this: &mut Workbench,
-    pane_id: &str,
-    window: &mut Window,
+    this: &Workbench,
+    (pane_id, window): (&str, &mut Window),
     cx: &mut Context<Workbench>,
 ) -> bool {
-    let view = conflict_of(this, pane_id);
-    let keys = this
-        .panes
-        .get(pane_id)
-        .and_then(|ui| ui.conflict_keys.as_ref());
-    let Some((view, keys)) = view.zip(keys) else {
+    let Some((view, keys)) = drawn_conflict(this, pane_id) else {
         return false;
     };
     let Some(choice) = keys.first_choice(&view) else {
@@ -332,7 +333,7 @@ pub(crate) fn focus_conflict_choices(
     let Some(pane_id) = this.text_with_keyboard(window, cx) else {
         return false;
     };
-    focus_choices(this, &pane_id, window, cx)
+    focus_choices(this, (&pane_id, window), cx)
 }
 
 /// Called at the start of each frame: the keyboard is not left on something of a conflict that is

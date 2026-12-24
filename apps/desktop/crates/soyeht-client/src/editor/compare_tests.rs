@@ -205,9 +205,8 @@ fn a_choice_names_the_disk_text_on_screen_and_none_is_made_without_one() {
     state.apply(answer(&first, 2, true, &["theirs"]));
     let read = view(&state).unwrap();
     assert!(read.comparing && !read.unread);
-    let effects = choose(&mut state, FileConflictChoice::Draft);
     assert_eq!(
-        sent(&effects),
+        sent(&choose(&mut state, FileConflictChoice::Draft)),
         [keep_of(FileConflictChoice::Draft, "2", "1")]
     );
     assert!(disk(&state).is_none(), "the person is done reading");

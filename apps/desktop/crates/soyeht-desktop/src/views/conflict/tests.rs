@@ -50,6 +50,17 @@ fn written_in_conflict(revision: u64) -> Event {
     })
 }
 
+/// The engine says the disk text is the file's now, as after a choice made on another client.
+pub(super) fn taken_elsewhere() -> Event {
+    Event::Notification {
+        name: EventName::FileChangedOnDisk,
+        params: json!({
+            "eventId": "1", "at": "now", "fileId": "f", "diskRevision": "2",
+            "changedLines": [0]
+        }),
+    }
+}
+
 pub(super) fn tell(workbench: &Entity<Workbench>, cx: &mut VisualTestContext, events: Vec<Event>) {
     cx.update(|_, cx| workbench.update(cx, |this, cx| testing::tell(this, events, cx)));
     redraw(cx);
@@ -277,14 +288,7 @@ fn the_disk_version_is_confirmed_from_the_keyboard_but_not_by_a_double_click(
 fn a_choice_made_elsewhere_gives_the_keyboard_back_to_the_text(cx: &mut TestAppContext) {
     in_both_panes(cx, |mode, workbench, cx| {
         press(cx, "f6");
-        let told = Event::Notification {
-            name: EventName::FileChangedOnDisk,
-            params: json!({
-                "eventId": "1", "at": "now", "fileId": "f", "diskRevision": "2",
-                "changedLines": [0]
-            }),
-        };
-        tell(workbench, cx, vec![told]);
+        tell(workbench, cx, vec![taken_elsewhere()]);
         assert_eq!(view(workbench, cx), None, "{mode}");
         assert!(cx.debug_bounds("conflict-banner").is_none(), "{mode}");
         assert!(text_has_keyboard(workbench, cx), "{mode}");

@@ -131,7 +131,7 @@ impl Workbench {
             .editors
             .file_of_pane(&pane_id)
             .and_then(EditorFile::why_not_editable);
-        let content = match (disk_view(self, (palette, &pane_id), cx), unfit) {
+        let content = match (disk_view(self, cx, &pane_id), unfit) {
             (Some(disk), _) => disk,
             (None, None) if self.writing_kind(&pane_id) == Some(WritingKind::Presentation) => {
                 self.presentation_content((palette, &pane_id), cx)

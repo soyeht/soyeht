@@ -171,7 +171,7 @@ impl Workbench {
             (!hidden).then(|| self.project_panel(cx, palette, Some(&pane.pane_id), &workspace));
         let pane_id = pane.pane_id.clone();
         let conflict = conflict_banner(self, (palette, &pane_id), cx);
-        let disk = disk_view(self, (palette, &pane_id), cx);
+        let disk = disk_view(self, cx, &pane_id);
         // While the disk text stands in place of the draft, nothing of the draft is beside it.
         let comparing = disk.is_some();
         let finding = finding.filter(|_| !comparing);

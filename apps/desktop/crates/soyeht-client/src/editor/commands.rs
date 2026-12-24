@@ -493,9 +493,9 @@ mod tests {
         assert_eq!((params.line, params.column), (Some(8), None));
     }
 
-    #[test]
-    fn the_disk_text_of_a_conflict_is_read_from_the_disk_source() {
-        let command = EditorCommand::ReadDisk(PageRequest {
+    /// The parameters that the page read `command` makes of lines 40 to 140 is sent with.
+    fn read_params(command: fn(PageRequest) -> EditorCommand) -> FileReadParams {
+        let command = command(PageRequest {
             file_id: "f".into(),
             from_line: 40,
             lines: 100,
@@ -505,23 +505,19 @@ mod tests {
             panic!("no read");
         };
         assert_eq!((params.from_line, params.line_count), (40, 100));
-        assert_eq!(params.source, Some(EditorContentSource::Disk));
         assert!(command.is_background() && params.revision.is_none());
+        params
+    }
+
+    #[test]
+    fn the_disk_text_of_a_conflict_is_read_from_the_disk_source() {
+        let params = read_params(EditorCommand::ReadDisk);
+        assert_eq!(params.source, Some(EditorContentSource::Disk));
     }
 
     #[test]
     fn a_page_is_read_without_pinning_a_revision() {
-        let command = EditorCommand::Read(PageRequest {
-            file_id: "f".into(),
-            from_line: 40,
-            lines: 100,
-            attempt: 0,
-        });
-        let Some(Request::FileRead(params)) = request(&command, &author()) else {
-            panic!("no read");
-        };
-        assert_eq!((params.from_line, params.line_count), (40, 100));
-        assert!(params.revision.is_none() && params.source.is_none());
+        assert!(read_params(EditorCommand::Read).source.is_none());
     }
 
     #[test]
