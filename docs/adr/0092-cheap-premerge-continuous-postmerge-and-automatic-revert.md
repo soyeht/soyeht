@@ -417,3 +417,47 @@ runs under `recheck` (an older version wrote it) is a candidate.
 
 A control that fails twice is counted in `flakes.json` too: it is the same evidence. The cost is at most
 two more runs of one step, only when a commit is about to be named.
+
+## Amendment (2026-12-24): the hosted Macs verify Swift code before the merge
+
+The whole Swift tests, the dictation tests and the two app builds were steps of the full tier only. An
+author who wanted them before the merge waited for the one build line of the owner's Mac, behind every other
+change, or learned of a failure from main.
+
+The hosted check now runs them for the pull request that changes Swift code, on two Macs: `gate mac` (the engine
+programs and `swift test` of `apps/shared`) and `gate mac-apps` (the format check, the watch build, the dictation
+tests, the Mac and the iPhone app, unsigned). They are parts of `merge-gate` like the others, so a change
+whose Swift test fails there does not get a green `check-all`.
+
+- One table says what a path selects: `APPLE_AREAS` in `gate_plan.py`, read by the local gate of both tiers and
+  by the hosted one. `hosted_gate.py` adds the `full` steps of the areas `FULL_ON_MAC` that the plan selected,
+  and takes out the fast steps that stand in for them. No path is named a second time.
+- The area `swift` was too coarse for that, so three of its steps have an area of their own: `swift_client`
+  (the client against the engine, which an engine change selects), `swift_format` and `watch_app`. The local
+  fast gate is narrower for it: a change of the engine alone no longer runs the watch build, the format check or
+  `swift build`, and the watch build runs only for what the watch app links. `test_gate_plan_apple.py` holds the
+  table to `Package.swift`, the Xcode project and the paths the Swift tests read.
+- The local fast gate has no new step.
+- A hosted Mac never runs the editor measurement (a VM of the owner) or the Android app (its toolchains are not
+  on the runner). A signed app and the owner's hosts are in no step of the gate. The log of the job `plan`
+  names, in every run, each step of the full tier that the run leaves out and why.
+
+What an event does to the Mac parts:
+
+| Event | Base is main | Base is another branch |
+| --- | --- | --- |
+| open, push, reopen | the parts of the change, as part of the gate | the Mac parts alone, and only for Swift code |
+| change of base | the gate runs, against the new base | the Mac parts alone, against the new base |
+| edit of the title or body | starts and cancels nothing | starts and cancels nothing |
+
+A pull request into another branch still has no gate: its Mac parts are a job that neither `merge-gate` nor
+`check-all` waits for or reads. They cost one short Linux job for each push, one or two Mac jobs when Swift
+code changed, and a second run when the base becomes main.
+
+A red gate prints one line for each part. A part that a runner never took has no runner and no step, and its
+conclusion is `cancelled`; a test that failed gives `failure`, in the step `Gate`. The first asks for
+`gh run rerun RUN --failed`, the second for a fix. What GitHub concludes when it gives up on a queued job by
+itself has not been seen yet.
+
+The first part that fails still stops the others, so a red Linux part can hide the result of a Mac one. That
+is a choice to look at again with a week of numbers.
