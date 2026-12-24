@@ -5,11 +5,11 @@ use super::refusal::{self, Refusal};
 use crate::{Error, Result, commands::key, event::Event, rpc::Rpc};
 use serde_json::Value;
 use soyeht_protocol::{
-    EditorTabsListParams, EditorTabsListResult, FileAuthor, FileFindDirection, FileFindParams,
-    FileFindQuery, FileFindResult, FileOpenParams, FileOpenResult, FileReadParams, FileReadResult,
-    FileSaveParams, FileUndoParams, FileUndoResult, FileWriteParams, FileWriteResult,
-    ProjectTreeListParams, ProjectTreeListResult, ProjectTreeWatchParams, Request, TextEdit,
-    TextPosition,
+    EditorTabsListParams, EditorTabsListResult, ErrorKind, FileAuthor, FileConflictChoice,
+    FileDocument, FileFindDirection, FileFindParams, FileFindQuery, FileFindResult, FileOpenParams,
+    FileOpenResult, FileReadParams, FileReadResult, FileSaveParams, FileSaveResult, FileUndoParams,
+    FileUndoResult, FileWriteParams, FileWriteResult, ProjectTreeListParams, ProjectTreeListResult,
+    ProjectTreeWatchParams, Request, TextEdit, TextPosition,
     client_policy::{EDITOR_SAVE_ATTEMPTS, EDITOR_SAVE_RETRY_MS},
 };
 use std::time::Duration;
@@ -51,6 +51,13 @@ pub enum EditorCommand {
     },
     /// Read the page until the engine has saved the file.
     Save(PageRequest),
+    /// The person's choice between the two texts of a conflict, made on the version
+    /// `disk_revision` of the disk that was on screen.
+    Keep {
+        file_id: String,
+        keep: FileConflictChoice,
+        disk_revision: String,
+    },
     Tabs {
         workspace_id: String,
         /// Which ask for the workspace's tabs this is, numbered by the replica
@@ -120,6 +127,8 @@ pub enum Failure {
     /// An open that failed for a reason other than a refusal as text: it is the problem banner's,
     /// and an earlier refusal of the workspace no longer describes what the person tried.
     OpenFailed(String),
+    /// A choice of a conflict that was not made: `stale` when the disk changed again first.
+    Choice { file_id: String, stale: bool },
     /// A file the engine refused to open as text: its pane says why (`refusal`).
     Refused {
         workspace_id: String,
@@ -139,6 +148,12 @@ pub enum EditorEvent {
     Replayed {
         file_id: String,
         result: Box<FileUndoResult>,
+    },
+    /// The engine took a choice of a conflict: `file` is what it made of the file.
+    Kept {
+        file_id: String,
+        keep: FileConflictChoice,
+        file: Box<FileDocument>,
     },
     Tabs(EditorTabsListResult),
     Listed(Box<ProjectTreeListResult>),
@@ -209,6 +224,15 @@ fn request(command: &EditorCommand, author: &FileAuthor) -> Option<Request> {
             }
         }
         EditorCommand::Save(_) => return None,
+        EditorCommand::Keep {
+            file_id,
+            keep,
+            disk_revision,
+        } => Request::FileSave(FileSaveParams {
+            file_id: file_id.clone(),
+            keep: Some(keep.clone()),
+            disk_revision: Some(disk_revision.clone()),
+        }),
         EditorCommand::Tabs { workspace_id, .. } => Request::EditorTabsList(EditorTabsListParams {
             workspace_id: workspace_id.clone(),
         }),
@@ -280,6 +304,11 @@ fn outcome(command: &EditorCommand, result: Value) -> Result<Option<Event>> {
             file_id: file_id.clone(),
             result: Box::new(serde_json::from_value(result)?),
         },
+        EditorCommand::Keep { file_id, keep, .. } => EditorEvent::Kept {
+            file_id: file_id.clone(),
+            keep: keep.clone(),
+            file: Box::new(serde_json::from_value::<FileSaveResult>(result)?.file),
+        },
         EditorCommand::Tabs { .. } => EditorEvent::Tabs(serde_json::from_value(result)?),
         EditorCommand::List { .. } => {
             EditorEvent::Listed(Box::new(serde_json::from_value(result)?))
@@ -294,23 +323,29 @@ fn outcome(command: &EditorCommand, result: Value) -> Result<Option<Event>> {
     Ok(Some(Event::Editor(event)))
 }
 
-/// What the replica learns when an open of a file fails because the engine refused it as text:
-/// the editor says why, and the problem banner stays closed.
+/// What the replica learns when `command` fails in a way its pane says itself, so that the
+/// problem banner stays closed: an open the engine refused because the file is not text, and a
+/// choice of a conflict made after the disk changed again.
 pub(crate) fn refused(command: &EditorCommand, error: &Error) -> Option<Event> {
-    let EditorCommand::Open {
-        workspace_id, path, ..
-    } = command
-    else {
-        return None;
-    };
-    let text = refusal::of_error(error)?;
-    Some(Event::Editor(EditorEvent::Failed(Failure::Refused {
-        workspace_id: workspace_id.clone(),
-        refusal: Refusal {
-            path: path.clone(),
-            text,
+    let failure = match command {
+        EditorCommand::Open {
+            workspace_id, path, ..
+        } => Failure::Refused {
+            workspace_id: workspace_id.clone(),
+            refusal: Refusal {
+                path: path.clone(),
+                text: refusal::of_error(error)?,
+            },
         },
-    })))
+        EditorCommand::Keep { file_id, .. } if matches!(error, Error::Remote(refusal) if refusal.data.kind == ErrorKind::StaleVersion) => {
+            Failure::Choice {
+                file_id: file_id.clone(),
+                stale: true,
+            }
+        }
+        _ => return None,
+    };
+    Some(Event::Editor(EditorEvent::Failed(failure)))
 }
 
 /// What the replica learns when `command` fails for `reason`, so that it does not wait for an
@@ -338,6 +373,10 @@ pub(crate) fn failure(command: &EditorCommand, reason: &str) -> Option<Event> {
             reason: reason.to_owned(),
         },
         EditorCommand::Open { workspace_id, .. } => Failure::OpenFailed(workspace_id.clone()),
+        EditorCommand::Keep { file_id, .. } => Failure::Choice {
+            file_id: file_id.clone(),
+            stale: false,
+        },
         EditorCommand::Tabs {
             workspace_id,
             attempt,
@@ -438,6 +477,52 @@ mod tests {
             attempt: 0,
         };
         assert!(request(&EditorCommand::Save(page), &author()).is_none());
+    }
+
+    #[test]
+    fn a_choice_is_one_save_that_names_the_version_it_was_made_on() {
+        let command = EditorCommand::Keep {
+            file_id: "f".into(),
+            keep: FileConflictChoice::Disk,
+            disk_revision: "7".into(),
+        };
+        let Some(Request::FileSave(params)) = request(&command, &author()) else {
+            panic!("no save");
+        };
+        assert_eq!(params.keep, Some(FileConflictChoice::Disk));
+        assert_eq!(params.disk_revision.as_deref(), Some("7"));
+        assert!(
+            !command.is_background(),
+            "it goes after the writes before it"
+        );
+    }
+
+    #[test]
+    fn a_refused_choice_says_whether_the_disk_changed_again() {
+        let command = EditorCommand::Keep {
+            file_id: "f".into(),
+            keep: FileConflictChoice::Draft,
+            disk_revision: "7".into(),
+        };
+        let remote = |kind: ErrorKind| {
+            Error::Remote(
+                serde_json::from_value(serde_json::json!({
+                    "code": -32000, "message": "refused", "data": {"kind": kind}
+                }))
+                .unwrap(),
+            )
+        };
+        let Some(Event::Editor(EditorEvent::Failed(Failure::Choice { stale: true, .. }))) =
+            refused(&command, &remote(ErrorKind::StaleVersion))
+        else {
+            panic!("a changed disk is said in the pane, not on the problem line");
+        };
+        assert!(refused(&command, &Error::Disconnected).is_none());
+        let Some(Event::Editor(EditorEvent::Failed(Failure::Choice { stale: false, .. }))) =
+            failure(&command, "away")
+        else {
+            panic!("no failure");
+        };
     }
 
     #[test]

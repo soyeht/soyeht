@@ -25,7 +25,7 @@ mod workspace_close;
 
 pub use commands::{EditorCommand, EditorEvent, Failure};
 use file::Action;
-pub use file::EditorFile;
+pub use file::{CHOICE_STALE, CHOICE_UNCONFIRMED, ConflictView, EditorFile};
 pub use load::PaneLoad;
 pub use trees::ProjectTrees;
 pub use viewport::PAGE_LINES;
@@ -401,6 +401,15 @@ impl Editors {
                 .get_mut(&file_id)
                 .map(|file| file.replayed(*result))
                 .unwrap_or_default(),
+            EditorEvent::Kept {
+                file_id,
+                keep,
+                file,
+            } => self
+                .files
+                .get_mut(&file_id)
+                .map(|held| held.kept(&keep, *file))
+                .unwrap_or_default(),
             EditorEvent::Tabs(listed) => self.set_tabs(listed.workspace_id, listed.tabs, panes),
             EditorEvent::Listed(listing) => self.trees.listed(&listing),
             EditorEvent::Found {
@@ -446,6 +455,11 @@ impl Editors {
                 .files
                 .get_mut(&file_id)
                 .map(EditorFile::edit_failed)
+                .unwrap_or_default(),
+            Failure::Choice { file_id, stale } => self
+                .files
+                .get_mut(&file_id)
+                .map(|file| file.choice_failed(stale))
                 .unwrap_or_default(),
             Failure::Read {
                 file_id, attempt, ..
@@ -522,6 +536,7 @@ impl Editors {
                     Some(file) => {
                         file.doc.disk_revision = event.disk_revision;
                         file.changed_lines = event.changed_lines;
+                        file.conflict_ended();
                         file.reload()
                     }
                     None => Vec::new(),
@@ -568,7 +583,7 @@ impl Editors {
                 let event: ProjectEntryRenamedEvent = serde_json::from_value(params)?;
                 for doc in event.files {
                     if let Some(file) = self.files.get_mut(&doc.file_id) {
-                        file.doc = doc;
+                        file.adopt_doc(doc);
                     }
                 }
                 Vec::new()
@@ -684,6 +699,8 @@ impl Editors {
     }
 }
 
+#[cfg(test)]
+mod conflict_tests;
 #[cfg(test)]
 mod jump_tests;
 #[cfg(test)]

@@ -6,7 +6,7 @@
 //! `writing_flow` says.
 
 use super::{
-    editor::{conflict_banner, save_failure_banner},
+    editor::save_failure_banner,
     menus,
     pane::{Action, notice_body},
     prelude::*,
@@ -117,7 +117,7 @@ impl Workbench {
                 PaneLoad::Loading | PaneLoad::Ready => notice_body(palette, LOADING),
             };
         }
-        let (lines, conflicted) = (file.lines.max(1), file.doc.conflicted);
+        let lines = file.lines.max(1);
         let save_failure = file.save_status.text();
         // A document is edited whole: the lines the page does not hold yet are read, and the
         // words of a text that settled are counted.
@@ -140,7 +140,7 @@ impl Workbench {
         column()
             .flex_1()
             .min_h_0()
-            .children(conflicted.then(|| conflict_banner(palette)))
+            .children(self.conflict_banner(&pane_id, palette, cx))
             .children(save_failure.map(|text| save_failure_banner(text, &pane_id, palette, cx)))
             .child(content)
             .into_any_element()

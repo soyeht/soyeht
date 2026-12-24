@@ -4,11 +4,15 @@
 
 use super::{
     cards::{Role, button},
+    conflict::keyboard_button,
     editor::strip,
-    ui::{grow, id, pressable},
+    ui::{OwnPress, grow, id},
 };
 use crate::{theme::Palette, workbench::Workbench};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, div};
+use gpui::{
+    AnyElement, ClickEvent, Context, FocusHandle, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, div,
+};
 use soyeht_client::pane_close::Closing;
 
 /// The question a pane waits on, in a line under its header (`PaneUi::question`), with its
@@ -24,23 +28,22 @@ pub(super) fn question_line(
         true => format!("new-conversation-{pane_id}"),
         false => owner.clone(),
     };
-    close_question_strip(
-        &key,
-        &question,
-        palette,
-        cx,
-        move |this, yes, cx| match starting_over {
+    close_question_strip(&key, &question, None, palette, cx, move |this, yes, cx| {
+        match starting_over {
             true => this.answer_start_over(&owner, yes, cx),
             false => this.answer_close(&owner, yes, cx),
-        },
-    )
+        }
+    })
 }
 
 /// The line that asks `closing` and takes Cancel or the close word for an answer; `answer`
 /// gets whether to close. `key` tells its buttons from those of other questions on the screen.
+/// With `keyed`, the handles and the test names of the two answers, the keyboard reaches them
+/// too, and the second press of a double click on whatever asked is not a yes.
 pub(super) fn close_question_strip(
     key: &str,
     closing: &Closing,
+    keyed: Option<[(FocusHandle, &'static str); 2]>,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
     answer: impl Fn(&mut Workbench, bool, &mut Context<Workbench>) + Clone + 'static,
@@ -59,12 +62,19 @@ pub(super) fn close_question_strip(
         (true, Role::Destructive, confirm_title.as_str()),
     ] {
         let answer = answer.clone();
-        answers.push(pressable(
-            button(id(text, key), role, text, palette),
-            true,
-            cx,
-            move |this, cx| answer(this, close, cx),
-        ));
+        let mut control = button(id(text, key), role, text, palette);
+        if let Some(keyed) = &keyed {
+            let (handle, selector) = &keyed[usize::from(close)];
+            control = keyboard_button(control, (handle, selector), palette);
+        }
+        let once = close && keyed.is_some();
+        answers.push(control.own_press().on_click(cx.listener(
+            move |this, event: &ClickEvent, _, cx| {
+                if !(once && event.click_count() > 1) {
+                    answer(this, close, cx);
+                }
+            },
+        )));
     }
     strip(palette)
         .child(grow().child(SharedString::from(format!("{title} {message}"))))

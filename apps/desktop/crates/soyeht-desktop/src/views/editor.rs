@@ -144,7 +144,6 @@ impl Workbench {
         self.run_effects(sync);
         self.reveal_active_file(pane);
         let file = self.state.editors.file_of_pane(&pane.pane_id);
-        let conflicted = file.is_some_and(|file| file.doc.conflicted);
         let save_failure = file.and_then(|file| file.save_status.text());
         let loaded = file.is_some_and(|file| file.page.is_some());
         let status = file.map(|file| {
@@ -170,6 +169,7 @@ impl Workbench {
         let panel =
             (!hidden).then(|| self.project_panel(cx, palette, Some(&pane.pane_id), &workspace));
         let pane_id = pane.pane_id.clone();
+        let conflict = self.conflict_banner(&pane_id, palette, cx);
         let refused = self.state.editors.refusal(&workspace).is_some();
         let text = if let Some(refusal) = self.state.editors.refusal(&workspace) {
             refusal_state(refusal, palette).into_any_element()
@@ -210,7 +210,7 @@ impl Workbench {
                     .min_h_0()
                     .child(area_probe(cx.entity(), pane_id.clone()))
                     .child(tabs)
-                    .children(conflicted.then(|| conflict_banner(palette)))
+                    .children(conflict)
                     .children(
                         save_failure.map(|text| save_failure_banner(text, &pane_id, palette, cx)),
                     )
@@ -365,14 +365,6 @@ fn face_row(palette: &Palette) -> Div {
         .bg(rgb(palette.face))
         .rounded(px(radius::CONTROL))
         .overflow_hidden()
-}
-
-/// The line under the tabs when the file changed on disk while it had edits of its own.
-pub(super) fn conflict_banner(palette: &Palette) -> AnyElement {
-    strip(palette)
-        .child(icon(Icon::Alert, glyph::CHEVRON, palette.danger()))
-        .child("The file changed on disk while this draft was open.")
-        .into_any_element()
 }
 
 /// The line under the tabs when the engine could not save the file: why, and a button that

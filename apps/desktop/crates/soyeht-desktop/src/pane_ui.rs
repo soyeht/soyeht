@@ -8,11 +8,11 @@ use crate::{
     composer_field::{ComposerEvent, ComposerField, new_field},
     editor_ui::EditorUi,
     loop_form::LoopForm,
-    views::Replies,
+    views::{ConflictKeys, Replies},
     workbench::Workbench,
     writing_ui::WritingUi,
 };
-use gpui::{Context, Entity, ScrollHandle};
+use gpui::{Context, Entity, FocusHandle, ScrollHandle};
 use soyeht_client::{
     State,
     agent::{disclosure::Disclosures, window::TranscriptWindow},
@@ -59,6 +59,8 @@ pub(crate) struct PaneUi {
     pub terminal: crate::terminal_input::TerminalUi,
     /// What a text pane keeps: the field that holds the text and its scroll.
     pub writing: WritingUi,
+    /// The keyboard handles of the choices of a conflict, made when its banner is first drawn.
+    pub conflict_keys: Option<ConflictKeys>,
     /// Closing the pane waits for the person's answer to this question.
     pub closing: Option<Closing>,
     /// Starting the pane's conversation over waits for the person's answer.
@@ -121,6 +123,16 @@ impl PaneUis {
 
     pub fn get_mut(&mut self, pane_id: &str) -> Option<&mut PaneUi> {
         self.0.get_mut(pane_id)
+    }
+
+    /// The pane whose conflict has the button of `handle`.
+    pub fn with_conflict_key(&self, handle: &FocusHandle) -> Option<&str> {
+        self.0.iter().find_map(|(pane_id, ui)| {
+            ui.conflict_keys
+                .as_ref()
+                .is_some_and(|keys| keys.has(handle))
+                .then_some(pane_id.as_str())
+        })
     }
 
     pub fn thought_is_open(&self, pane_id: &str, message_id: &str) -> bool {
@@ -357,6 +369,7 @@ mod tests {
             editor: EditorUi::default(),
             terminal: Default::default(),
             writing: WritingUi::default(),
+            conflict_keys: None,
             closing: Some(Closing::Immediately),
             starting_over: true,
             web: WebUi::default(),

@@ -88,9 +88,11 @@ impl Action {
 }
 
 impl EditorFile {
-    /// Does `action`, or keeps it until the caret that is on its way has landed.
+    /// Does `action`, or keeps it until the caret that is on its way has landed, or until the
+    /// choice of a conflict that is on its way is answered: the text it would edit may be
+    /// replaced by it.
     pub fn act(&mut self, action: Action) -> Vec<Effect> {
-        if self.is_landing() || !self.held.is_empty() {
+        if self.is_landing() || self.choice.sending || !self.held.is_empty() {
             self.hold(action);
             return Vec::new();
         }
@@ -147,7 +149,7 @@ impl EditorFile {
     pub(super) fn release(&mut self) -> Vec<Effect> {
         let mut effects = Vec::new();
         let mut released = false;
-        while !self.is_landing() {
+        while !self.is_landing() && !self.choice.sending {
             let Some(action) = self.held.pop_front() else {
                 break;
             };
