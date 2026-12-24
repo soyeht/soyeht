@@ -94,6 +94,52 @@ fn a_commit_cut_short_by_a_restart_is_prepared_again_and_can_be_asked_again() {
 }
 
 #[test]
+fn a_commit_whose_read_does_not_start_is_prepared_again_and_a_repeat_is_a_new_attempt() {
+    let rig = Rig::new();
+    let fault = rig.path.join("test-fail-move-commit-start");
+    let work = dirty_clone(&rig, "move-states-no-read");
+    let mut client = rig.subscribed_client();
+    let (_, pane) = agent_over(&rig, &mut client, &work, "no-read");
+    prepare(&mut client, &pane, "move-no-read");
+    updated(&mut client, "move-no-read", "prepared");
+    fs::write(&fault, "").unwrap();
+    let asked = json!({"moveId":"move-no-read","idempotencyKey":"commit-no-read"});
+    // The same request twice: neither is answered `committing`.
+    for _ in 0..2 {
+        let error = call_error(&mut client, "move.commit", asked.clone());
+        assert_eq!(error["data"]["kind"], "internal", "{error}");
+        let row = status(&mut client, "move-no-read");
+        assert_eq!(row["state"], "prepared", "{row}");
+        assert_eq!(row["reason"], "commit_failed", "{row}");
+        assert_eq!(client.pane(&pane)["move"]["state"], "prepared");
+    }
+    // Once the read can start, that request starts it.
+    fs::remove_file(&fault).unwrap();
+    let answer = client.call("move.commit", asked.clone());
+    assert_eq!(answer["state"], "committing");
+    updated(&mut client, "move-no-read", "committed");
+    assert_eq!(client.call("move.commit", asked)["state"], "committing");
+
+    // And a move whose read did not start is released at once, with no restart.
+    let other = dirty_clone(&rig, "move-states-no-read-cancel");
+    let (_, pane) = agent_over(&rig, &mut client, &other, "no-read-cancel");
+    prepare(&mut client, &pane, "move-given-up");
+    updated(&mut client, "move-given-up", "prepared");
+    fs::write(&fault, "").unwrap();
+    call_error(
+        &mut client,
+        "move.commit",
+        json!({"moveId":"move-given-up","idempotencyKey":"commit-given-up"}),
+    );
+    let cancelled = client.call(
+        "move.cancel",
+        json!({"moveId":"move-given-up","idempotencyKey":"cancel-given-up"}),
+    );
+    assert_eq!(cancelled["state"], "released");
+    client.wait_state(&pane, "idle");
+}
+
+#[test]
 fn a_cancel_while_the_packing_runs_releases_the_pane_and_leaves_nothing_on_the_disk() {
     let rig = Rig::new();
     fs::write(rig.path.join("test-move-pack-delay-ms"), "1500").unwrap();

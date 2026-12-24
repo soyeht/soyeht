@@ -107,6 +107,12 @@ pub trait Hooks: Send + Sync {
         std::time::Duration::ZERO
     }
 
+    /// Whether starting the second read of a move's commit fails, as a worker pool that takes no
+    /// more work does. `false` is the shipped engine's.
+    fn fail_move_commit_start(&self) -> bool {
+        false
+    }
+
     /// How long the packing of a move waits before it reads the folder, so a test can act while a
     /// move is `preparing` (contract 26, section 8.2). `Duration::ZERO` is the shipped engine's.
     fn move_pack_delay(&self) -> std::time::Duration {
