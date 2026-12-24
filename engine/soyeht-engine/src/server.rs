@@ -633,9 +633,10 @@ fn send_attachment_response(
 }
 
 #[cfg(test)]
+mod catalog_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::AsyncWriteExt;
 
     /// The close that waits for the answer to `device.revoke`, with `outcome` as the result of that
     /// request: whether the frame sent is the one that closes the connection.
@@ -704,69 +705,6 @@ mod tests {
         );
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].request_id, 3);
-    }
-
-    #[tokio::test]
-    async fn a_blocked_catalog_worker_does_not_hold_the_next_rpc_on_the_same_socket() {
-        let directory =
-            std::env::temp_dir().join(format!("soyeht-catalog-{}", uuid::Uuid::new_v4()));
-        let mut state = Core::open(&directory).unwrap();
-        let (outbox, mut replies) = outbox::channel();
-        let connection = state.connect(true, false, outbox.clone()).unwrap();
-        state
-            .dispatch(
-                &connection,
-                serde_json::json!({
-                    "jsonrpc":"2.0", "id":0, "method":"hello",
-                    "params":{"client":"catalog-test","clientVersion":"1","protocolVersion":1}
-                }),
-            )
-            .unwrap();
-        let core = Arc::new(std::sync::Mutex::new(state));
-        let (catalog_tx, mut catalog_rx) = mpsc::channel(CATALOG_QUEUE_CAPACITY);
-        // Keep the receiver alive without running the catalogue worker.
-        let (server, mut client) = soyeht_platform::local::asynchronous::pair().unwrap();
-        let (mut reader, _) = transport::local(server);
-        let task = tokio::spawn({
-            let core = Arc::clone(&core);
-            let connection = connection.clone();
-            async move { read_requests(core, &catalog_tx, &connection, &outbox, &mut reader).await }
-        });
-        for (id, method) in [(1, "harness.list"), (2, "engine.status")] {
-            let mut bytes = Vec::new();
-            Frame::Json(
-                serde_json::to_vec(&serde_json::json!({
-                    "jsonrpc":"2.0", "id":id, "method":method, "params":{}
-                }))
-                .unwrap(),
-            )
-            .write_to(&mut bytes)
-            .unwrap();
-            client.write_all(&bytes).await.unwrap();
-        }
-        let queued = tokio::time::timeout(Duration::from_secs(1), catalog_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(queued.method, "harness.list");
-        let response = tokio::time::timeout(Duration::from_secs(1), async {
-            loop {
-                let packet = replies.next().await.unwrap().unwrap();
-                if let Frame::Json(bytes) = packet.frame {
-                    let value: Value = serde_json::from_slice(&bytes).unwrap();
-                    if value["id"] == 2 {
-                        break value;
-                    }
-                }
-            }
-        })
-        .await
-        .unwrap();
-        assert!(response["result"]["generation"].is_number());
-        task.abort();
-        // The aborted task still owns a handle to the core until it has been dropped.
-        let _ = task.await;
-        crate::test_paths::remove_after(core, directory);
     }
 
     #[tokio::test]
