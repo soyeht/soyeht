@@ -414,6 +414,15 @@ extension View {
       .foregroundStyle(MacTheme.secondary)
   }
 
+  /// Takes the view out of the keyboard focus order.
+  @ViewBuilder func skippingKeyboardFocus(_ skips: Bool) -> some View {
+    if skips {
+      focusable(false)
+    } else {
+      self
+    }
+  }
+
   func macSheetSurface(_ kind: MacSheetKind) -> some View {
     modifier(MacSheetSurfaceModifier(kind: kind))
   }

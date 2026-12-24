@@ -53,16 +53,16 @@ fn large_files(pair: &Pair) {
     ] {
         fs::write(work.join(name), content).unwrap();
     }
-    let off = ["-c", "filter.lfs.process=", "-c", "filter.lfs.clean="];
-    let mut add = off.to_vec();
-    add.extend([
-        "add",
-        ".gitattributes",
-        ".lfsconfig",
-        "big.bin",
-        "other.dat",
-    ]);
-    git(work, &add);
+    git(
+        work,
+        &[
+            "add",
+            ".gitattributes",
+            ".lfsconfig",
+            "big.bin",
+            "other.dat",
+        ],
+    );
     git(work, &["commit", "-m", "large files"]);
     git(work, &["push", "origin", "HEAD:main"]);
     git(&pair.clone, &["fetch", "origin"]);

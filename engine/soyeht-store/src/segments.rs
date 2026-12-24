@@ -10,14 +10,15 @@ use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
-/// Makes the disk flush of a segment slow, as it is on a busy machine, so a test can show
-/// what waits for it. Compiled only with `test-support`.
+/// Makes the disk flush of a segment wait or fail, as on a busy machine or a broken disk, so a
+/// test can show what waits for it. Compiled only with `test-support`.
 #[cfg(feature = "test-support")]
 pub mod slow_disk {
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::time::Duration;
+    use std::path::PathBuf;
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-    static PAUSE_MS: AtomicU64 = AtomicU64::new(0);
+    static HOLD: OnceLock<PathBuf> = OnceLock::new();
     static FAILING: AtomicBool = AtomicBool::new(false);
 
     /// Makes every flush fail, as a disk that refuses a write does.
@@ -29,18 +30,16 @@ pub mod slow_disk {
         FAILING.load(Ordering::Relaxed)
     }
 
-    pub fn set(pause: Duration) {
-        PAUSE_MS.store(
-            u64::try_from(pause.as_millis()).unwrap_or(u64::MAX),
-            Ordering::Relaxed,
-        );
+    /// From now on the disk does not answer while the file `marker` exists.
+    pub fn hold_while(marker: PathBuf) {
+        // A program has one data directory and so one marker.
+        HOLD.get_or_init(|| marker);
     }
 
-    /// Pauses for the time set, as a slow disk would.
-    pub fn wait() {
-        let pause = PAUSE_MS.load(Ordering::Relaxed);
-        if pause > 0 {
-            std::thread::sleep(Duration::from_millis(pause));
+    /// Waits while the disk is held; `what` is what waits for it (`Held::reached`).
+    pub fn wait(what: &str) {
+        if let Some(marker) = HOLD.get() {
+            soyeht_platform::testing::wait_while_held(marker, what);
         }
     }
 }
@@ -51,7 +50,7 @@ pub mod slow_disk {
 fn flush_to_disk(file: &File, path: &Path) -> io::Result<()> {
     #[cfg(feature = "test-support")]
     {
-        slow_disk::wait();
+        slow_disk::wait("flush");
         if slow_disk::failing() {
             return Err(io::Error::other("the disk refused the flush"));
         }
@@ -65,7 +64,7 @@ fn flush_to_disk(file: &File, path: &Path) -> io::Result<()> {
 /// Flushes the entries of a directory (created and removed segments).
 fn flush_directory(directory: &Path) -> io::Result<()> {
     #[cfg(feature = "test-support")]
-    slow_disk::wait();
+    slow_disk::wait("flush");
     sync_directory(directory)?;
     #[cfg(feature = "test-support")]
     crate::test_support::segment_flushed(directory);

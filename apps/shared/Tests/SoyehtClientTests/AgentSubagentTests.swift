@@ -65,7 +65,7 @@ func shape(_ entries: [AgentTranscriptEntry]) -> [String] {
 }
 
 @Test func subagentRowsStartClosedAndToggleIndependently() {
-  var disclosure = AgentSubagentDisclosure()
+  var disclosure = AgentRowDisclosure()
   #expect(!disclosure.isExpanded("alpha"))
   disclosure.toggle("alpha")
   #expect(disclosure.isExpanded("alpha"))

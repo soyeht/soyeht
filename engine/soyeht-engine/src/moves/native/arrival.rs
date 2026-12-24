@@ -76,9 +76,10 @@ impl VersionCheck {
         let Some(source) = self.source.as_deref() else {
             return false;
         };
-        let Ok((launch, digest)) = registry::prepare(&self.directory, &self.harness) else {
+        let Ok(prepared) = registry::prepare(&self.directory, &self.harness) else {
             return false;
         };
+        let (launch, digest) = prepared.into_parts();
         self.known
             .iter()
             .filter(|known| known.launch == launch && known.digest == digest)

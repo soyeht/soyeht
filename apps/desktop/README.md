@@ -142,6 +142,11 @@ agent works.
   agents. Every popup menu fits the window (`popup_fit`): it opens on the side of its button that
   has the room, is never taller than that room (the Mac's popover height at most, the harness
   lists up to a window's height), scrolls inside, and closes on Escape.
+- "Terminal" in the "+" menu opens a plain shell. The folded row under it, "Terminal with an
+  agent", lists the harnesses a terminal can run (`soyeht_client::new_terminal`, which passes
+  `contracts/vectors/new-pane-terminal.json`), and picking one opens a terminal that runs it. One
+  that stops being offered while the list is open stays there, marked as unavailable with the
+  reason, and opens nothing. A terminal pane's header names the harness the engine finds running in it.
 - The transcript carries the Mac's cards: messages queued behind a running turn (with remove and
   resume), the notice when a turn goes quiet, the sign-in card, the answer form for an agent's
   question, subagent cards, and "Load earlier messages" for older history.
@@ -254,10 +259,11 @@ agent works.
   browser, with an address line and back, forward and reload; the profile (cookies, local storage)
   is kept under the engine's data directory, so a sign-in lasts. The window is the engine's web
   host: an agent's `web_snapshot`, `web_screenshot`, `web_read`, `web_navigate`, `web_scroll` and
-  `web_wait` reach the page (`soyeht_client::web_host`); a person's input in the pane stops an
-  agent until "Hand back to the agent". Left out: click, type, press, hover, select, evaluate,
-  console and network for agents, a `<select>` list, a context menu, pop-up windows and file
-  choosers and text composition shown inside the page. Dictation is listed with a notice.
+  `web_wait` reach the page (`soyeht_client::web_host`); once an agent has used the pane, a
+  person's input in it stops agents until "Hand back to the agent". Left out: click, type, press,
+  hover, select, evaluate, console and network for agents, a `<select>` list, a context menu,
+  pop-up windows and file choosers and text composition shown inside the page. Dictation is
+  listed with a notice.
 - Web panes (Windows, ADR 0124): the page is Microsoft Edge WebView2 (the runtime Windows 11 ships;
   a machine without it says so in the pane), a window of its own over the pane that follows the
   window and is cut to what of the pane is on screen, and hidden under menus and popovers, while
