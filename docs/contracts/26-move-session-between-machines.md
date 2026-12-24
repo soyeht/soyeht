@@ -613,8 +613,9 @@ under the folder stops answering where no deadline reaches, counts as running: t
 `committing`, `move.cancel` is refused with `pane_busy`, and the next start of the engine gives it
 back.
 
-While the read runs, "Cancel the move" ends at the pause `movePausedCommitting`, however often it is
-pressed, and changes nothing on the source.
+While the read runs, "Cancel the move" changes nothing on the source, however often it is pressed.
+When the other computer has cancelled its part and the source still answers `pane_busy` after the
+carrier's wait, it ends at the pause `movePausedCommitting`; section 8.3 has the other ends.
 
 Target: `receiving` → `received` → `arrived` → `started`, or `cancelled`.
 
