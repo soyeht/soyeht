@@ -4,7 +4,7 @@
 
 use super::{
     cards::{Role, button},
-    conflict::conflict_banner,
+    conflict::{conflict_banner, disk_view},
     editor_preview::beside_lines,
     pane::Action,
     prelude::*,
@@ -171,8 +171,14 @@ impl Workbench {
             (!hidden).then(|| self.project_panel(cx, palette, Some(&pane.pane_id), &workspace));
         let pane_id = pane.pane_id.clone();
         let conflict = conflict_banner(self, (palette, &pane_id), cx);
+        let disk = disk_view(self, (palette, &pane_id), cx);
+        // While the disk text stands in place of the draft, nothing of the draft is beside it.
+        let comparing = disk.is_some();
+        let finding = finding.filter(|_| !comparing);
         let refused = self.state.editors.refusal(&workspace).is_some();
-        let text = if let Some(refusal) = self.state.editors.refusal(&workspace) {
+        let text = if let Some(disk) = disk {
+            disk
+        } else if let Some(refusal) = self.state.editors.refusal(&workspace) {
             refusal_state(refusal, palette).into_any_element()
         } else if loaded {
             self.editor_text(cx, palette, &pane_id, focused)
@@ -194,7 +200,7 @@ impl Workbench {
         // A Markdown file has its preview beside the lines, set off by a line, when the room
         // holds both; a file the engine refused as text has none, as on the Mac.
         let fits = pane_floors::preview_fits(self.panes.of(&pane_id).editor.area_width);
-        let preview = (loaded && !refused && fits)
+        let preview = (loaded && !refused && !comparing && fits)
             .then(|| self.editor_preview(&pane_id, palette))
             .flatten();
         let text = match preview {

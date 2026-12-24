@@ -60,6 +60,10 @@ impl EditorFile {
         after: &str,
         selection: (usize, usize),
     ) -> Result<Vec<Effect>, &'static str> {
+        // The disk text stands in place of the field: nothing reaches the draft behind it.
+        if self.compare.is_some() {
+            return Ok(Vec::new());
+        }
         if let Some(reason) = self.why_not_editable() {
             return Err(reason);
         }
@@ -110,8 +114,9 @@ impl EditorFile {
 
     /// Formats the part of the text the engine is told of, once the edits before it have arrived.
     pub fn format(&mut self, range: TextRange, kind: WritingFormatKind) -> Vec<Effect> {
-        // Nothing is formatted while the choice may replace the text the range is of.
-        if self.text_may_be_replaced() {
+        // Nothing is formatted while the choice may replace the text the range is of, or while
+        // the disk text is shown in its place.
+        if self.compare.is_some() || self.text_may_be_replaced() {
             return Vec::new();
         }
         if self.has_unsent() {

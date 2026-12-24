@@ -14,7 +14,7 @@ use soyeht_protocol::{
 };
 
 /// The engine says the file changed on disk, to version `disk`, while the draft was open.
-fn conflict(disk: u64) -> Event {
+pub(super) fn conflict(disk: u64) -> Event {
     event(
         EventName::FileConflict,
         json!({
@@ -25,7 +25,7 @@ fn conflict(disk: u64) -> Event {
 }
 
 /// The engine says the disk text is the file's now.
-fn changed_on_disk(disk: u64) -> Event {
+pub(super) fn changed_on_disk(disk: u64) -> Event {
     event(
         EventName::FileChangedOnDisk,
         json!({"fileId": "main", "diskRevision": disk.to_string(), "changedLines": [0]}),
@@ -102,29 +102,29 @@ fn read_from(effects: &[Effect]) -> Vec<u32> {
 }
 
 /// One editor pane with a draft, `mine`, and a conflict with version 2 of the disk.
-fn in_conflict() -> State {
+pub(super) fn in_conflict() -> State {
     let mut state = open(&["mine"], 1);
     state.editors.note_capabilities(&capabilities());
     state.apply(conflict(2));
     state
 }
 
-fn file(state: &mut State) -> &mut EditorFile {
+pub(super) fn file(state: &mut State) -> &mut EditorFile {
     state.editors.file_of_pane_mut("e1").unwrap()
 }
 
-fn view(state: &State) -> Option<ConflictView> {
+pub(super) fn view(state: &State) -> Option<ConflictView> {
     state.editors.file_of_pane("e1").unwrap().conflict()
 }
 
 /// Chooses as the person does, on the version of the disk that is on screen.
-fn choose(state: &mut State, keep: FileConflictChoice) -> Vec<Effect> {
+pub(super) fn choose(state: &mut State, keep: FileConflictChoice) -> Vec<Effect> {
     let shown = view(state).unwrap().shown;
     file(state).choose(keep, shown)
 }
 
 /// The save a choice sends: on version `disk` of the disk and the draft of `revision`.
-fn keep_of(keep: FileConflictChoice, disk: &str, revision: &str) -> EditorCommand {
+pub(super) fn keep_of(keep: FileConflictChoice, disk: &str, revision: &str) -> EditorCommand {
     EditorCommand::Keep {
         file_id: "main".into(),
         keep,
@@ -266,7 +266,7 @@ fn a_choice_that_got_no_answer_leaves_the_banner_to_be_chosen_again() {
 }
 
 /// A new connection to an engine that takes a choice and lists `file`.
-fn connect_again(state: &mut State, mut file: Value) -> Vec<Effect> {
+pub(super) fn connect_again(state: &mut State, mut file: Value) -> Vec<Effect> {
     file["diskRevision"] = json!("2");
     let pane = crate::testing::pane("e1", "w", "editor");
     let mut snapshot = super::tests::snapshot(vec![pane], vec![file]);

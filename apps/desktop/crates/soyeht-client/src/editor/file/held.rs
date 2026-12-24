@@ -103,6 +103,10 @@ impl EditorFile {
     /// choice of a conflict that is on its way is answered: the text it would edit may be
     /// replaced by it.
     pub fn act(&mut self, action: Action) -> Vec<Effect> {
+        // The disk text is shown, read-only: nothing done now reaches the draft behind it.
+        if self.compare.is_some() && action != Action::Save {
+            return Vec::new();
+        }
         if self.awaits_disk_text() {
             if action.changes_text() {
                 self.dropped_keys = self.dropped_keys.saturating_add(1);

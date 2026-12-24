@@ -19,7 +19,7 @@ use soyeht_client::{
 };
 use soyeht_protocol::{EngineCapability, EventName, FileConflictChoice, WritingKind};
 
-const PANES: [&str; 2] = ["editor", "writing"];
+pub(super) const PANES: [&str; 2] = ["editor", "writing"];
 
 /// The file of the pane `t`, at `revision`: in conflict with version 2 of the disk, or not.
 fn doc(revision: u64, conflicted: bool) -> Value {
@@ -50,7 +50,7 @@ fn written_in_conflict(revision: u64) -> Event {
     })
 }
 
-fn tell(workbench: &Entity<Workbench>, cx: &mut VisualTestContext, events: Vec<Event>) {
+pub(super) fn tell(workbench: &Entity<Workbench>, cx: &mut VisualTestContext, events: Vec<Event>) {
     cx.update(|_, cx| workbench.update(cx, |this, cx| testing::tell(this, events, cx)));
     redraw(cx);
 }
@@ -64,7 +64,7 @@ fn redraw(cx: &mut VisualTestContext) {
 }
 
 /// A window whose one pane, of `mode`, shows the draft `mine` in conflict, with the keyboard.
-fn in_conflict<'a>(
+pub(super) fn in_conflict<'a>(
     cx: &'a mut TestAppContext,
     mode: &str,
 ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
@@ -73,7 +73,7 @@ fn in_conflict<'a>(
 }
 
 /// As [`in_conflict`], with an engine that lists `capabilities`.
-fn in_conflict_with<'a>(
+pub(super) fn in_conflict_with<'a>(
     cx: &'a mut TestAppContext,
     mode: &str,
     capabilities: Vec<Value>,
@@ -96,7 +96,7 @@ fn in_conflict_with<'a>(
 }
 
 /// Runs `check` on a conflict in the editor pane, and again in the writing pane.
-fn in_both_panes(
+pub(super) fn in_both_panes(
     cx: &mut TestAppContext,
     check: impl Fn(&str, &Entity<Workbench>, &mut VisualTestContext),
 ) {
@@ -106,7 +106,10 @@ fn in_both_panes(
     }
 }
 
-fn view(workbench: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<ConflictView> {
+pub(super) fn view(
+    workbench: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+) -> Option<ConflictView> {
     cx.update(|_, cx| {
         let file = workbench.read(cx).state.editors.file_of_pane("t");
         file.unwrap().conflict()
@@ -114,7 +117,7 @@ fn view(workbench: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<Con
 }
 
 /// The lines of the page, joined.
-fn text(workbench: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+pub(super) fn text(workbench: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     cx.update(|_, cx| {
         let file = workbench.read(cx).state.editors.file_of_pane("t").unwrap();
         let lines = &file.page.as_ref().unwrap().lines;
@@ -128,7 +131,7 @@ fn text(workbench: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
 
 /// Whether the keyboard is with the pane's text: the window for an editor, the field for a
 /// document.
-fn text_has_keyboard(workbench: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn text_has_keyboard(workbench: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, cx| {
         let this = workbench.read(cx);
         let field = this.panes.get("t").and_then(|ui| ui.writing.field.as_ref());
@@ -139,13 +142,13 @@ fn text_has_keyboard(workbench: &Entity<Workbench>, cx: &mut VisualTestContext) 
     })
 }
 
-fn press(cx: &mut VisualTestContext, keys: &str) {
+pub(super) fn press(cx: &mut VisualTestContext, keys: &str) {
     cx.simulate_keystrokes(keys);
     redraw(cx);
 }
 
 /// Enter pressed and released, which is what presses the button that has the keyboard.
-fn enter(cx: &mut VisualTestContext) {
+pub(super) fn enter(cx: &mut VisualTestContext) {
     cx.simulate_keystrokes("enter");
     cx.simulate_event(KeyUpEvent {
         keystroke: Keystroke::parse("enter").unwrap(),
@@ -154,7 +157,7 @@ fn enter(cx: &mut VisualTestContext) {
 }
 
 /// The press number `count` of a run of clicks on what carries `selector`.
-fn click(cx: &mut VisualTestContext, selector: &'static str, count: usize) {
+pub(super) fn click(cx: &mut VisualTestContext, selector: &'static str, count: usize) {
     let position = cx.debug_bounds(selector).expect(selector).center();
     cx.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
@@ -326,7 +329,10 @@ fn an_engine_that_takes_no_choice_gets_a_banner_with_no_buttons(cx: &mut TestApp
         for part in ["conflict-keep-draft", "conflict-use-disk"] {
             assert!(cx.debug_bounds(part).is_none(), "{mode}: {part}");
         }
+        // F6 goes to the one button there is, which loses nothing.
         press(cx, "f6");
-        assert!(text_has_keyboard(&workbench, cx), "{mode}");
+        assert!(!text_has_keyboard(&workbench, cx), "{mode}");
+        enter(cx);
+        assert!(!view(&workbench, cx).unwrap().sending, "{mode}");
     }
 }

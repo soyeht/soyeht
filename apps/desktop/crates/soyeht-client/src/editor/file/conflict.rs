@@ -50,6 +50,11 @@ pub struct ConflictView {
     pub asked: Option<String>,
     /// A choice is on its way, so none can be made.
     pub sending: bool,
+    /// The disk text is shown in place of the draft (`EditorFile::disk_view`).
+    pub comparing: bool,
+    /// The disk text is shown and has not been read, so none can be made: there is no text of
+    /// the disk on screen for a choice to name.
+    pub unread: bool,
     /// Why the last choice was not made.
     pub trouble: Option<&'static str>,
 }
@@ -73,6 +78,8 @@ impl EditorFile {
                 .clone()
                 .filter(|asked| *asked == self.doc.disk_revision),
             sending: self.choice.sending,
+            comparing: self.compare.is_some(),
+            unread: self.disk_unread(),
             trouble: self.choice.trouble,
         })
     }
@@ -112,6 +119,7 @@ impl EditorFile {
         self.choice.asked = None;
         self.choice.trouble = None;
         self.choice.refused = false;
+        self.compare = None;
     }
 
     /// The file was read: a choice refused before is spoken of only while the conflict is still
@@ -124,7 +132,7 @@ impl EditorFile {
     }
 
     fn can_choose(&self) -> bool {
-        self.choice_offered && self.doc.conflicted && !self.choice.sending
+        self.choice_offered && self.doc.conflicted && !self.choice.sending && !self.disk_unread()
     }
 
     /// "Use the disk version" asks once more before it is made, about the version `shown`.
@@ -146,6 +154,8 @@ impl EditorFile {
         if !self.can_choose() {
             return Vec::new();
         }
+        // The person is done reading: the view goes back to the text.
+        self.compare = None;
         self.choice = Choice {
             sending: true,
             ..Choice::default()

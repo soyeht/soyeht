@@ -5,6 +5,7 @@
 //! the queue is not empty: a page read then would not have the keystrokes yet. What was asked in
 //! the meantime waits and is done when the queue is empty.
 
+mod compare;
 mod conflict;
 mod held;
 mod retype;
@@ -29,6 +30,7 @@ use soyeht_protocol::{
 };
 use std::collections::VecDeque;
 
+pub use compare::DiskView;
 pub use conflict::{ConflictView, Shown};
 pub use held::Action;
 
@@ -81,6 +83,8 @@ pub struct EditorFile {
     choice_offered: bool,
     /// The page on screen is from before a lost connection, and the file moved on since.
     page_behind: bool,
+    /// The read-only view of the disk text of a conflict, while it is open (`file/compare.rs`).
+    compare: Option<compare::Compare>,
     pub search: Search,
     queue: VecDeque<Vec<TextEdit>>,
     in_flight: bool,
@@ -127,6 +131,7 @@ impl EditorFile {
             choice: conflict::Choice::default(),
             choice_offered,
             page_behind: false,
+            compare: None,
             search: Search::default(),
             queue: VecDeque::new(),
             in_flight: false,
@@ -155,6 +160,7 @@ impl EditorFile {
         self.deferred.clear();
         self.abandon_choice();
         self.drop_left_over_page();
+        self.restart_compare();
         self.lines = doc.line_count;
         // A new connection takes the engine's word outright: it may count from lower than
         // before, as after its database was restored.
@@ -221,8 +227,9 @@ impl EditorFile {
     pub fn selected_text(&self) -> Option<String> {
         let page = self.page.as_ref()?;
         let range = self.selection.range();
-        // The selection is the one the jump left, not the one it is going to.
-        (!self.selection.is_empty() && !self.is_landing())
+        // The selection is the one the jump left, not the one it is going to. While the disk
+        // text is shown, the selection of the draft is not in view.
+        (self.compare.is_none() && !self.selection.is_empty() && !self.is_landing())
             .then(|| page.between(&range.start, &range.end))
     }
 

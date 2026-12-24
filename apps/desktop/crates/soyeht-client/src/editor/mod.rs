@@ -23,9 +23,9 @@ mod trees;
 mod viewport;
 mod workspace_close;
 
-pub use commands::{EditorCommand, EditorEvent, Failure};
+pub use commands::{EditorCommand, EditorEvent, Failure, PageRequest};
 use file::Action;
-pub use file::{ConflictView, EditorFile, Shown};
+pub use file::{ConflictView, DiskView, EditorFile, Shown};
 pub use load::PaneLoad;
 pub use trees::ProjectTrees;
 pub use viewport::PAGE_LINES;
@@ -408,6 +408,11 @@ impl Editors {
                     .or_insert_with(|| EditorFile::new(read.file.clone(), offered))
                     .install(&read, PAGE_LINES)
             }
+            EditorEvent::Disk { request, result } => self
+                .files
+                .get_mut(&request.file_id)
+                .map(|file| file.disk_read(&request, &result))
+                .unwrap_or_default(),
             EditorEvent::Written { file_id, result } => self
                 .files
                 .get_mut(&file_id)
@@ -473,6 +478,12 @@ impl Editors {
                 .get_mut(&file_id)
                 .map(EditorFile::edit_failed)
                 .unwrap_or_default(),
+            Failure::Disk { request, reason } => {
+                if let Some(file) = self.files.get_mut(&request.file_id) {
+                    file.disk_failed(&request, reason);
+                }
+                Vec::new()
+            }
             Failure::Choice { file_id, stale } => self
                 .files
                 .get_mut(&file_id)
@@ -722,6 +733,8 @@ impl Editors {
     }
 }
 
+#[cfg(test)]
+mod compare_tests;
 #[cfg(test)]
 mod conflict_tests;
 #[cfg(test)]
