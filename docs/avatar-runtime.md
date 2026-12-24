@@ -288,13 +288,35 @@ step (the worst pair is 4.5).
 `PhoneAvatarStage` give it the flat surface of the palette). An actor (`AvatarStageEngine`) owns
 the runtime and the renderer; the package is read, once, and the first frame drawn off the main
 actor, and the main actor only assigns the finished picture. Frames are paced by completion: the
-next one starts when the last has been drawn, no sooner than 1/30 s after it started (1/60 s while
-speaking; `AvatarStageSettings` holds these intervals, the largest picture and the logger, which the
-host passes in: the target has no log of its own). The loop runs while at least one view of the model is on screen, in a scene that is not
-in the background, and (on the Mac) in a window that is not covered or minimised; there is one loop
-however many views show the model. With Reduce Motion on, one still picture is drawn per state and
-nothing is drawn between changes of state. A package that did not load leaves a failure the views
-show by its kind (`failureText`, no path) and the log records.
+next one starts when the last has been drawn, no sooner than the interval of the pace below after
+it started (`AvatarStageSettings` holds the intervals, the largest picture and the logger, which
+the host passes in: the target has no log of its own). There is one loop however many views show
+the model. A package that did not load leaves a failure the views show by its kind (`failureText`,
+no path) and the log records.
+
+**When a face moves** (`AvatarPace` and `AvatarSight` on the Apple clients). A view only reports
+what it knows: whether the stage is on screen (its window neither covered nor minimised, the app
+not hidden, its pane in the tree that is shown and given some room; on iPhone and iPad its scene
+the active one, on the other systems not in the background), whether the app is the active one,
+and whether Reduce Motion is on. The rule then says, first row that holds:
+
+| the face | it moves |
+| --- | --- |
+| not on screen, in any state | not at all: no frame, no loop and no timer (the voice goes on) |
+| with Reduce Motion, or held still by its host | one picture per state, then no loop |
+| speaking | every 1/60 s, whether the app is active or not |
+| listening or thinking | every 1/30 s, whether the app is active or not |
+| idle, for 1.5 s after a change of state | every 1/30 s: the head goes to its place, the mouth closes |
+| idle, the app active | 10 pictures a second (`AvatarPace.idlePerSecond`) |
+| idle, the app not active | one picture at rest, then no loop |
+
+A picture that stays (Reduce Motion, rest) is never of a blink, and at rest the face looks ahead
+with its mouth at rest. A stage that somebody sees again draws first the face of that moment: the
+runtime goes through the last second of the audio before the picture is drawn, so nothing on
+screen moves towards where it should already be. A change of state ends the wait between two
+steps, so a face at 10 pictures a second starts to speak at once. At 10 a second a blink is a step
+of closed lids and a step of half-closed ones, 0.2 s as at 30, without the half-closed drawing
+that comes first at 30. The Windows and Linux app does not follow this table yet.
 
 **Which frames are drawn** (`AvatarRedraw` on the Apple clients, `Redraw` of `soyeht-avatar-raster`
 on Windows and Linux; the cases are `contracts/vectors/avatar-redraw.json`, which both pass). The

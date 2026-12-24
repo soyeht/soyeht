@@ -78,29 +78,25 @@ struct AvatarFramePacer: Equatable, Sendable {
 public struct AvatarStageSettings: Sendable {
   /// The side, in pixels, of the largest picture the stage draws.
   public let maxSide: Int
-  /// The time one frame has while the avatar is not speaking, in seconds.
-  public let idleInterval: Double
+  /// The time one frame has while the avatar is not speaking, in seconds. The pace of a face
+  /// that listens or thinks; a face that waits goes slower (`AvatarPace`).
+  public let interval: Double
   /// The time one frame has while the avatar speaks, in seconds. Shorter: the mouth moves fast.
   public let speakingInterval: Double
-  /// How long the stage waits between two looks for a change of state with Reduce Motion on.
-  public let stillInterval: Double
   public let logger: Logger
 
   public static let standardMaxSide = 512
-  public static let standardIdleInterval = 1.0 / 30
+  public static let standardInterval = 1.0 / 30
   public static let standardSpeakingInterval = 1.0 / 60
-  public static let standardStillInterval = 0.25
 
   public init(
-    logger: Logger, maxSide: Int = standardMaxSide, idleInterval: Double = standardIdleInterval,
-    speakingInterval: Double = standardSpeakingInterval,
-    stillInterval: Double = standardStillInterval
+    logger: Logger, maxSide: Int = standardMaxSide, interval: Double = standardInterval,
+    speakingInterval: Double = standardSpeakingInterval
   ) {
     self.logger = logger
     self.maxSide = maxSide
-    self.idleInterval = idleInterval
+    self.interval = interval
     self.speakingInterval = speakingInterval
-    self.stillInterval = stillInterval
   }
 }
 
@@ -129,6 +125,8 @@ struct AvatarStagePicture: @unchecked Sendable {
   /// A `CGImage` is immutable once made, and the actor keeps no reference to it.
   let image: CGImage
   let size: CGSize
+  /// What was drawn.
+  let frame: AvatarFrame
 }
 
 /// Owns one avatar's runtime and renderer, so that the frames and the load run off the main
@@ -209,19 +207,60 @@ actor AvatarStageEngine {
     }
   }
 
-  /// The face of a state with no motion in it (Reduce Motion): the runtime is stepped to where it
-  /// would be a second after the state began, and one picture is drawn.
+  /// The face of a state with no motion in it (Reduce Motion, a face at rest): the runtime is
+  /// stepped to where it would be a second after the state began, and one picture is drawn. It
+  /// may stay for hours, so it is never of a blink, and a face that waits looks ahead with its
+  /// mouth at rest.
   func stillFrame(state: AvatarState) -> AvatarStagePicture? {
     var frame = runtime.step(dt: 0.1, state: state, audio: nil)
     for _ in 1..<10 { frame = runtime.step(dt: 0.1, state: state, audio: nil) }
+    frame.acting.eye.lid = .open
+    if state == .idle {
+      frame.acting.eye.gaze = .center
+      frame.mouth = .rest
+      frame.weights = AvatarMorphWeights(
+        visemes: Array(repeating: 0, count: AvatarMorphWeights.visemeCount))
+    }
+    // The picture on screen is not one the rule of the moving face saw.
+    redraw = AvatarRedraw()
+    return draw(frame)
+  }
+
+  /// The picture of this moment for a stage nobody has seen since its last one: the runtime goes
+  /// through the last second of the audio at once, so that nothing on screen moves towards where
+  /// it should already be.
+  func currentFrame(state: AvatarState, audio: AvatarAudio?) -> AvatarStagePicture? {
+    let step = 1.0 / 60
+    var frame = runtime.step(dt: step, state: state, audio: audio.map { $0.earlier(by: 1) })
+    for left in (0..<59).reversed() {
+      frame = runtime.step(
+        dt: step, state: state, audio: audio.map { $0.earlier(by: Double(left) * step) })
+    }
+    redraw = AvatarRedraw()
+    // Drawn whatever the rule says; it is told, so that the next step is compared with this one.
+    _ = redraw.needsPicture(frame, dt: 0)
     return draw(frame)
   }
 
   private func draw(_ frame: AvatarFrame) -> AvatarStagePicture? {
     renderer.render(frame).cgImage.map {
       AvatarStagePicture(
-        image: $0, size: CGSize(width: renderer.outputWidth, height: renderer.outputHeight))
+        image: $0, size: CGSize(width: renderer.outputWidth, height: renderer.outputHeight),
+        frame: frame)
     }
+  }
+}
+
+/// The time a stage's loop keeps: the system's, or a test's that it moves by hand.
+struct AvatarStageClock: Sendable {
+  /// The time since the clock was taken.
+  let now: @Sendable () -> Duration
+  let sleep: @Sendable (Duration) async throws -> Void
+
+  init(_ clock: some Clock<Duration>) {
+    let origin = clock.now
+    now = { origin.duration(to: clock.now) }
+    sleep = { try await clock.sleep(for: $0) }
   }
 }
 
@@ -230,14 +269,20 @@ actor AvatarStageEngine {
 /// mouth speaks) through `voice`, read at every frame: without one the mouth holds the expression
 /// of the state and the head lives.
 ///
-/// Frames are paced by completion, not by a timer: the next frame starts when the last one has
-/// been drawn and shown, no sooner than 1/30 s after it started (1/60 s while speaking). The loop
-/// runs while at least one view of the model is on screen and its scene is active, and there is
-/// one loop however many views show the model.
+/// Frames are paced by completion: the next frame starts when the last one has been drawn and
+/// shown, no sooner than the interval of the pace (`AvatarPace`) after it started. There is a loop
+/// only while somebody can see the model and it has something to move, and one loop however many
+/// views show the model.
 @MainActor @Observable
 public final class AvatarStageModel {
   /// What the avatar is doing: it listens, thinks, speaks or waits.
-  public var state = AvatarState.idle
+  public var state = AvatarState.idle {
+    didSet {
+      guard state != oldValue else { return }
+      sinceChange = 0
+      wake()
+    }
+  }
 
   /// What the stage hears of the avatar's voice now, or nil when nothing plays. Read once per
   /// frame, so the host gives a function of its own state, not a value to keep up to date.
@@ -250,10 +295,14 @@ public final class AvatarStageModel {
   /// Why the package did not load, when it did not.
   private(set) var failure: AvatarPackageErrorKind?
   /// Reduce Motion is on: one still picture per state, no loop of frames.
-  var reducesMotion = false
+  var reducesMotion = false {
+    didSet { if reducesMotion != oldValue { wake() } }
+  }
   /// The host holds the face still (a watch that cannot reach its phone): one picture of the
   /// state, as with Reduce Motion, and the frames start again when it lets go.
-  public var holdsStill = false
+  public var holdsStill = false {
+    didSet { if holdsStill != oldValue { wake() } }
+  }
 
   /// What a view shows in place of the avatar when the package did not load: the kind of the
   /// refusal and no path. `nil` while it is loading or drawn.
@@ -268,11 +317,24 @@ public final class AvatarStageModel {
 
   private let source: Source
   private let settings: AvatarStageSettings
+  private let clock: AvatarStageClock
   private var loading: Task<AvatarStageEngine, any Error>?
   /// How many times the package was read (once, whatever the views do).
   private(set) var loadsStarted = 0
-  private var viewing = Set<UUID>()
+  /// The views that show the model to somebody, and whether each says the app is active.
+  private var viewers: [UUID: Bool] = [:]
   private var loop: Task<Void, Never>?
+  /// The wait between two steps, which a change of anything the pace reads cuts short.
+  private var nap: Task<Void, any Error>?
+  /// The seconds of steps since the state changed.
+  private var sinceChange = Double.infinity
+  /// Nobody has seen the model since its last picture, or it has none: the next one is made as
+  /// of now.
+  private var unseen = true
+  /// The state the picture on screen was made still for, or nil when it was not.
+  private var stillState: AvatarState?
+  /// What the picture on screen drew.
+  @ObservationIgnored private(set) var shownFrame: AvatarFrame?
 
   /// A stage for the package in `folder` (an `avatar.json` and the PNG files it lists). It is read
   /// when the first view appears, off the main actor; a package that breaks a load rule leaves
@@ -280,20 +342,42 @@ public final class AvatarStageModel {
   public init(folder: URL, settings: AvatarStageSettings) {
     source = .folder(folder)
     self.settings = settings
+    clock = AvatarStageClock(ContinuousClock())
   }
 
-  init(loaded: AvatarLoadedPackage, seed: UInt64, settings: AvatarStageSettings) {
+  init(
+    loaded: AvatarLoadedPackage, seed: UInt64, settings: AvatarStageSettings,
+    clock: AvatarStageClock = AvatarStageClock(ContinuousClock())
+  ) {
     source = .loaded(loaded, seed: seed)
     self.settings = settings
+    self.clock = clock
   }
 
-  /// A view says whether it shows the model now (on screen, in a scene that is not in the
-  /// background, and not covered). The loop runs while any view does.
-  func setViewing(_ viewer: UUID, _ showing: Bool) {
-    if showing { viewing.insert(viewer) } else { viewing.remove(viewer) }
-    if viewing.isEmpty {
+  /// A view says what it knows of the person's sight of the model: whether it shows it now
+  /// (`AvatarSight.onScreen`), and whether the app is the active one.
+  func setViewing(_ viewer: UUID, _ showing: Bool, appActive: Bool = true) {
+    viewers[viewer] = showing ? appActive : nil
+    wake()
+  }
+
+  private var sight: AvatarSight {
+    AvatarSight(onScreen: !viewers.isEmpty, appActive: viewers.values.contains(true))
+  }
+
+  private var pace: AvatarPace {
+    AvatarPace.of(
+      state: state, sight: sight, reducesMotion: reducesMotion, holdsStill: holdsStill,
+      sinceChange: sinceChange)
+  }
+
+  /// Something the pace reads changed: the loop takes it now, not at the end of its wait.
+  private func wake() {
+    nap?.cancel()
+    if pace == .none {
       loop?.cancel()
       loop = nil
+      unseen = true
     } else if loop == nil {
       loop = Task { await self.run() }
     }
@@ -334,36 +418,55 @@ public final class AvatarStageModel {
       }
       return
     }
-    let clock = ContinuousClock()
-    var last = clock.now
-    var stillState: AvatarState?
+    var last = clock.now()
     while !Task.isCancelled {
-      let started = clock.now
+      let started = clock.now()
+      sinceChange += Self.seconds(started - last)
+      let dt = Self.seconds(started - last)
+      last = started
       let state = state
-      let interval = state == .speaking ? settings.speakingInterval : settings.idleInterval
+      let pace = pace
       let picture: AvatarStagePicture?
-      if reducesMotion || holdsStill {
+      if pace == .still {
+        unseen = false
         if stillState != state || image == nil {
-          stillState = state
           picture = await engine.stillFrame(state: state)
         } else {
           picture = nil
         }
+        stillState = state
+      } else if unseen {
+        unseen = false
+        stillState = nil
+        // A change nobody saw is not one to move through.
+        sinceChange = .infinity
+        picture = await engine.currentFrame(state: state, audio: voice?()?.audio)
       } else {
         stillState = nil
         picture = await engine.frame(
-          dt: Self.seconds(started - last), state: state, audio: voice?()?.audio,
-          allowed: interval)
+          dt: dt, state: state, audio: voice?()?.audio,
+          allowed: pace == .speaking ? settings.speakingInterval : settings.interval)
       }
-      last = started
+      guard !Task.isCancelled else { return }
       if let picture {
         image = picture.image
         pictureSize = picture.size
+        shownFrame = picture.frame
       }
-      let wait =
-        reducesMotion || holdsStill
-        ? settings.stillInterval : max(interval - Self.seconds(clock.now - started), 0)
-      do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+      // The pace of now, which is another one when something changed while the frame was made.
+      guard let interval = self.pace.interval(settings) else {
+        if stillState == self.state {
+          // Nothing moves: no loop and no timer until something changes.
+          loop = nil
+          return
+        }
+        continue
+      }
+      let wait = max(interval - Self.seconds(clock.now() - started), 0)
+      let nap = Task { [clock] in try await clock.sleep(.seconds(wait)) }
+      self.nap = nap
+      // A wait that was cut short is how a change wakes the loop: nothing failed.
+      _ = await nap.result
     }
   }
 
@@ -374,22 +477,38 @@ public final class AvatarStageModel {
 
 /// The avatar's picture, drawn at the largest size that fits and kept in its proportions. It
 /// carries no colour of its own: the view that hosts it gives the background and the look of a
-/// failed load (`AvatarStageModel.failureText`). It runs the model's frames while it is on screen
-/// in a scene that is not in the background and `visible` (the Mac view says when its window is
-/// covered), and says what the avatar is doing to VoiceOver.
+/// failed load (`AvatarStageModel.failureText`). It tells the model what it knows of the person's
+/// sight of it (the host's `visible` and `appActive`, the room it was given, its scene) and says
+/// what the avatar is doing to VoiceOver.
 public struct AvatarStageView: View {
   let model: AvatarStageModel
   let visible: Bool
+  let appActive: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var scenePhase
   @State private var viewer = UUID()
+  /// The room the view was given; until it is measured it is taken to have some.
+  @State private var size = CGSize(width: 1, height: 1)
 
-  public init(model: AvatarStageModel, visible: Bool = true) {
+  /// `visible` is what the host knows of its window and pane, `appActive` whether the app is the
+  /// one the person works in (a host whose visible stage is always in the active app leaves it).
+  public init(model: AvatarStageModel, visible: Bool = true, appActive: Bool = true) {
     self.model = model
     self.visible = visible
+    self.appActive = appActive
   }
 
-  private var showing: Bool { visible && scenePhase != .background }
+  private var sight: AvatarSight {
+    AvatarSight(
+      onScreen: AvatarSight.onScreen(
+        visible: visible, size: size, scene: scenePhase,
+        inactiveSceneHides: AvatarSight.inactiveSceneHides),
+      appActive: appActive)
+  }
+
+  private func report(_ sight: AvatarSight) {
+    model.setViewing(viewer, sight.onScreen, appActive: sight.appActive)
+  }
 
   public var body: some View {
     Group {
@@ -404,12 +523,17 @@ public struct AvatarStageView: View {
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(model.failureText ?? "Avatar, \(model.state.rawValue)")
+    .onGeometryChange(for: CGSize.self) {
+      $0.size
+    } action: {
+      size = $0
+    }
     .onAppear {
       model.reducesMotion = reduceMotion
-      model.setViewing(viewer, showing)
+      report(sight)
     }
     .onDisappear { model.setViewing(viewer, false) }
-    .onChange(of: showing) { _, now in model.setViewing(viewer, now) }
+    .onChange(of: sight) { _, now in report(now) }
     .onChange(of: reduceMotion) { _, reduced in model.reducesMotion = reduced }
   }
 }
