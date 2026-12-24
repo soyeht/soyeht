@@ -12,8 +12,6 @@ public struct PhoneWritingChromePlan: Equatable, Sendable {
   public var headerHeight: Double
   public var minimumActionTarget: Double
 
-  public var menuActions: [WritingChromeAction] { menuGroups.flatMap { $0 } }
-
   public init(
     menuGroups: [[WritingChromeAction]], selectionActions: [WritingChromeAction],
     splitKinds: [PaneLayoutKind], headerHeight: Double,

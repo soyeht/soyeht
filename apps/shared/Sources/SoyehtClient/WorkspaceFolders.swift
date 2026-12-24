@@ -120,18 +120,6 @@ public struct WorkspaceFolderBrowser: Hashable, Sendable {
     return next
   }
 
-  /// The folder above this one, or `nil` at the root.
-  public func leaving() -> WorkspaceFolderBrowser? {
-    guard !relativePath.isEmpty else { return nil }
-    var next = self
-    if let slash = relativePath.lastIndex(of: "/") {
-      next.relativePath = String(relativePath[..<slash])
-    } else {
-      next.relativePath = ""
-    }
-    return next
-  }
-
   /// The folders of a listing in name order, without the ones the project ignores.
   public static func folders(in listing: ProjectTreeListResult) -> [ProjectEntry] {
     listing.entries
