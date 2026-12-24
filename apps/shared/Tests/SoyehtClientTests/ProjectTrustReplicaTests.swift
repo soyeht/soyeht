@@ -322,17 +322,48 @@ private func notice(
   #expect(await !client.setProjectTrust(workspaceId: "a", to: .trusted))
 
   // Nothing is claimed about the folder: the engine may have taken the answer.
-  #expect(client.projectTrustSheet(selected: "a") == notice(ClientPolicy.projectTrustFailed))
+  #expect(
+    client.projectTrustSheet(selected: "a")
+      == notice(
+        ClientPolicy.projectTrustFailed, reason: ClientFailure.disconnected.localizedDescription))
   client.closeProjectTrustSheet(selected: "a")
   client.projectTrust.load([entry("a", .undecided)])
   #expect(client.projectTrustSheet(selected: "a") == nil)
 }
 
-@MainActor @Test func anyOtherFailureSaysTheChoiceWasNotSaved() async {
-  let client = undecidedClient(
-    failing: .remote(ErrorKind.internal_error.rawValue, "database is locked"))
-  await client.setProjectTrust(workspaceId: "a", to: .trusted)
-  #expect(client.projectTrustSheet(selected: "a") == notice(ClientPolicy.projectTrustFailed))
+/// Whatever an answer fails with, the question gives way to a sheet that says why and closes.
+@MainActor
+@Test(
+  arguments: [
+    ClientFailure.remote(ErrorKind.internal_error.rawValue, "database is locked"),
+    ClientFailure.requestTimeout("project.trust.set"),
+    ClientFailure.requestLineFull("project.trust.set"),
+    ClientFailure.disconnected, CancellationError(), URLError(.timedOut),
+  ] as [any Error & Sendable])
+func everyFailedAnswerFreesTheQuestionAndSaysWhy(_ failure: any Error & Sendable) async {
+  let client = undecidedClient(failing: refusal)
+  client.requestStub = { _, _ in throw failure }
+
+  #expect(await !client.setProjectTrust(workspaceId: "a", to: .trusted))
+
+  #expect(
+    client.projectTrustSheet(selected: "a")
+      == notice(ClientPolicy.projectTrustFailed, reason: failure.localizedDescription))
+  #expect(client.problem == nil, "nothing waits behind the sheet")
+  client.closeProjectTrustSheet(selected: "a")
+  #expect(client.projectTrustSheet(selected: "a") == nil)
+}
+
+/// Putting a question off lasts as long as the app runs: the engine still has the folder
+/// undecided, so the next launch asks.
+@MainActor @Test func aFailedAnswerIsAskedAgainAtTheNextLaunch() async {
+  let first = undecidedClient(failing: refusal)
+  await first.setProjectTrust(workspaceId: "a", to: .trusted)
+  first.closeProjectTrustSheet(selected: "a")
+  #expect(first.projectTrustSheet(selected: "a") == nil)
+
+  let next = undecidedClient(failing: refusal)
+  #expect(next.projectTrustSheet(selected: "a") == .question(workspaceId: "a"))
 }
 
 @MainActor @Test func closingAWorkspaceDropsWhatItsSheetHadToSay() async {

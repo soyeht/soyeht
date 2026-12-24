@@ -6,7 +6,7 @@ public struct ProjectTrustNotice: Equatable, Sendable {
   public let workspaceId: String
   /// One sentence: what did not happen and, for a refusal, what the folder is.
   public let message: String
-  /// The engine's own words for why it refused; `nil` for any other failure.
+  /// Why, in the engine's words or the client's; `nil` when the failure has none.
   public let reason: String?
 }
 
@@ -39,23 +39,21 @@ public enum ProjectTrustPresentation {
 
   /// What the sheet says about an answer that failed with `error`, for a folder that is `trust`.
   /// A refusal for the role (`forbidden_role`) is the engine saying it cannot tell this app from
-  /// another program, so nothing was recorded and the folder stays as it was; the engine's own
-  /// words say why, so that an answer that is never kept is not a mystery. After any other
-  /// failure the engine may have taken the answer, so nothing is claimed about the folder.
+  /// another program, so nothing was recorded and the folder stays as it was. After any other
+  /// failure the engine may have taken the answer, so nothing is claimed about the folder. Both
+  /// say why, so that an answer that is never kept is not a mystery.
   static func notice(
     workspaceId: String, trust: ProjectTrust?, error: Error
   ) -> ProjectTrustNotice {
-    guard case ClientFailure.remote(let kind, let words, _) = error,
-      kind == ErrorKind.forbidden_role.rawValue
-    else {
-      return ProjectTrustNotice(
-        workspaceId: workspaceId, message: ClientPolicy.projectTrustFailed, reason: nil)
+    var message = ClientPolicy.projectTrustFailed
+    if case ClientFailure.remote(ErrorKind.forbidden_role.rawValue, _, _) = error {
+      message =
+        trust == .trusted
+        ? ClientPolicy.projectTrustRefusedTrusted : ClientPolicy.projectTrustRefusedRestricted
     }
+    let words = error.localizedDescription
     return ProjectTrustNotice(
-      workspaceId: workspaceId,
-      message: trust == .trusted
-        ? ClientPolicy.projectTrustRefusedTrusted : ClientPolicy.projectTrustRefusedRestricted,
-      reason: words.isEmpty ? nil : words)
+      workspaceId: workspaceId, message: message, reason: words.isEmpty ? nil : words)
   }
 
   /// The help line of the editor's language marker. A restricted server, or one running with

@@ -43,8 +43,6 @@ extension EngineClient {
       projectTrust.apply(result)
       projectTrust.recorded(folder: folder)
       return true
-    } catch is CancellationError {
-      return false
     } catch {
       projectTrust.notRecorded(
         ProjectTrustPresentation.notice(

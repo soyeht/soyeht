@@ -77,8 +77,13 @@ transaction, then every language server of that folder follows the new answer (s
   again when the app starts again, and at once when the person opens it from the restricted marker or the
   trust marker of the workspace. The Windows and Linux app keeps the question up, with its close button,
   and reports the failure (the engine's sentence for a refusal).
-- On the Mac no sheet prevents Quit, this one or any other: one rule, installed where the app is
-  assembled (`SheetsNeverPreventQuit`), because AppKit refuses Quit without a word while a sheet is attached.
+- On the Mac no question holds Quit, this one or any other, because AppKit refuses Quit without a
+  word while a sheet or an alert holds it. There is one presenting path (`SheetQuit.swift`):
+  `appSheet` presents every sheet, `questionsNeverHoldQuit` at the root of the window covers every
+  `.alert` and `.confirmationDialog`, and a file panel run app-modally uses `runModalLettingQuit`.
+  `scripts/check_mac_questions.py` fails on any other way. Both tell SwiftUI through its own
+  modifiers (macOS 15.4). On 15.0 to 15.3 the window holds the rule (`SheetsNeverPreventQuit`).
+  A question left unanswered at Quit is not answered, and is asked again at the next launch.
 - `lsp.status` says what a server is doing: `state: "restricted"` with a `detail` naming the reason when it
   did not start, and `safeMode: true` when it runs with the code-running features off. The editor shows both.
 
