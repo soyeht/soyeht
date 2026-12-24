@@ -1,7 +1,9 @@
 //! The views the audit renders, and the sizes it renders them at.
 
 use super::{Render, capture::Frame};
-use crate::{fixture, open_menu::Menu, theme::ThemeName, workbench::Workbench};
+use crate::{
+    fixture, open_menu::Menu, tasks_ui::NewChoice, theme::ThemeName, workbench::Workbench,
+};
 use gpui::Context;
 use serde_json::{Value, json};
 use soyeht_client::{Event, keep_awake::Event as KeepAwakeEvent, login_start::Registration};
@@ -385,10 +387,16 @@ fn new_terminal_scenes() -> Vec<Scene> {
     scenes
 }
 
+/// Reads of the harness list a scene may have sent by the time it is drawn: opening a menu or a
+/// panel asks for the list, and only the answer to the newest read is taken.
+const READS_OF_A_SCENE: usize = 4;
+
 /// A list of harnesses that could not be read, as the window holds it.
 fn fail_the_harness_list(wb: &mut Workbench) {
-    wb.state.apply(Event::Harnesses(Vec::new(), None));
-    wb.state.apply(Event::HarnessesFailed);
+    for _ in 0..READS_OF_A_SCENE {
+        wb.state.apply(Event::Harnesses(Vec::new(), None));
+        wb.state.apply(Event::HarnessesFailed);
+    }
 }
 
 /// What the lists of harnesses say when they could not be read, and when the engine had trouble
@@ -421,10 +429,34 @@ fn harness_list_scenes() -> Vec<Scene> {
         .opened("settings:agents")
         .prepared(|wb, _, _| {
             let harnesses = wb.state.harnesses().to_vec();
-            let issue = HarnessEnvironmentIssue::ProbeTimedOut;
-            wb.state.apply(Event::Harnesses(harnesses, Some(issue)));
+            for _ in 0..READS_OF_A_SCENE {
+                let issue = HarnessEnvironmentIssue::ProbeTimedOut;
+                wb.state
+                    .apply(Event::Harnesses(harnesses.clone(), Some(issue)));
+            }
         })
         .showing(&["Reading the login-shell environment timed out."]),
+        Scene::new(
+            "the agents to race on that could not be read",
+            false,
+            "ws-ci",
+        )
+        .prepared(|wb, _, cx| {
+            wb.toggle_menu(Menu::Race("claude".into()), cx);
+            fail_the_harness_list(wb);
+        })
+        .showing(&["Could not load", "Retry"]),
+        Scene::new(
+            "the runners of a task that could not be read",
+            false,
+            "ws-ci",
+        )
+        .opened("new-task")
+        .prepared(|wb, _, cx| {
+            wb.edit_new_task(cx, |form| form.choice = Some(NewChoice::Runner));
+            fail_the_harness_list(wb);
+        })
+        .showing(&["Could not load", "Retry"]),
     ]
 }
 
