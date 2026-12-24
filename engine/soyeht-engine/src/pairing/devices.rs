@@ -177,7 +177,9 @@ fn device_revoke(core: &mut Core, connection: &str, method: &str, params: &Value
     let mut device: Device = StorePort::device(&core.store, id)
         .map_err(errors::storage)?
         .ok_or_else(|| errors::not_found("Device not found"))?;
-    device.revoked = true;
+    // Asked again (to close its panes, for instance), a revocation is answered and changes nothing:
+    // the day its node stays refused runs from the first, and nobody is told twice.
+    let again = std::mem::replace(&mut device.revoked, true);
     let revoked = model::to_value(&DeviceRevokeResult {
         device_id: revoke.device_id.clone(),
     })?;
@@ -186,6 +188,9 @@ fn device_revoke(core: &mut Core, connection: &str, method: &str, params: &Value
     })?;
     let result = core
         .mutate(connection, method, params, |tx| {
+            if again {
+                return Ok((revoked, vec![]));
+            }
             tx.revoke_device(id, &device)?;
             // The node of a revoked device stays refused for a day (ADR 0164).
             soyeht_store::pairing_nodes::mark_revoked(tx, id, now)?;
