@@ -333,7 +333,7 @@
     try await engine.answerFind(line: 19_998)
     _ = try await jump.value
     #expect(engine.shownFrom == 19_498)
-    #expect(try engine.textAtTarget().hasPrefix("line"))
+    #expect(try engine.textAtTarget().hasPrefix("line 19998\n"))
   }
 
   @MainActor @Test func aKeyTypedDuringAFindJumpStaysOnScreen() async throws {
@@ -360,6 +360,30 @@
     try engine.answer(read, from: 1_500)
     try await load.value
     #expect(engine.shownFrom == 0)
+  }
+
+  @MainActor @Test func closingAFileLeavesNoCounterBehind() async throws {
+    let engine = HeldEngine()
+    let (load, read) = try await engine.scrollInFlight(to: 1_500)
+    engine.client.invalidateEditorRefresh("file-1")
+    engine.client.discardEditorPane("pane-1")
+    #expect(engine.client.editorPageTurns["file-1"] == nil)
+    #expect(engine.client.editorRefreshGeneration["file-1"] == nil)
+    try engine.answer(read, from: 1_500)
+    try await load.value
+  }
+
+  /// The scroll dropped for a command is asked in a task of its own: the file may be closed
+  /// by the time that task runs, and there is then nothing to tell the person.
+  @MainActor @Test func aScrollAskedAgainForAFileClosedMeanwhileSaysNothing() async throws {
+    let engine = HeldEngine()
+    engine.client.editorCommandReads["file-1"] = 1
+    engine.client.editorDroppedScrolls["file-1"] = 1_500
+    engine.client.endEditorCommandRead("file-1", drew: false)
+    engine.client.discardEditorPane("pane-1")
+    await engine.settle()
+    #expect(engine.reads == 0)
+    #expect(engine.client.problem == nil)
   }
 
   /// `:%s` reads the loaded page once after its write, not once more from the write's reload.

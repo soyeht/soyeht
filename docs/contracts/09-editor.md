@@ -62,10 +62,13 @@ watches the disk, keeps history); the app renders and edits.
     Replace All) is never overtaken by one that only follows the scroll position, which is
     dropped until the jump has landed; between two of a kind the later wins, and a key or a
     change that overtook one asks it again, as for the reload after a save, a change or a write.
-9d. Start and end of the file. `Cmd+Up` and `Cmd+Down`, their `Shift` forms and Vim's `gg` and
-    `G` mean the whole file, not the part loaded: the page that holds that end is read, and only
-    that page. A selection is held by one page (`limits.editorViewportLines` lines), so a
-    `Shift` move across more than that selects from the page's edge.
+9d. Start and end of the file. `Cmd+Up` and `Cmd+Down`, their `Shift` forms and, in normal
+    mode, Vim's `gg` and `G` mean the whole file, not the part loaded: the page that holds that
+    end is read, and only that page. Vim's visual `G` and the operator forms (`dG`, `yG`, `cG`)
+    stop at the text held. A `Shift` move keeps the end of the selection that the text view's own
+    move would keep. A selection is held by one page (`limits.editorViewportLines` lines): it is
+    read with the last full page of the file (the first, going up), and when the other end lies
+    farther than that, the status line says how many lines were selected.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
