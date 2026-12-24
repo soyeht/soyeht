@@ -282,10 +282,12 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     coordinator.parent.viewportRegistry?.detach(scrollView, paneId: coordinator.parent.paneId)
   }
 
-  @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
+  @MainActor final class Coordinator: NSObject, WritingTextCoordinator {
     var parent: WritingPresentationViewport
-    private let textView = WritingImagePasteTextView()
-    private var text = WritingViewportText()
+    var client: EngineClient { parent.client }
+    var file: EditorFileView { parent.view }
+    let textView = WritingImagePasteTextView()
+    var text = WritingViewportText()
     private var renderedTheme: TerminalColorTheme?
     private var applying = false
 
@@ -294,21 +296,12 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     func makeScrollView() -> NSScrollView {
       let scroll = NSScrollView.writingScrollView(holding: textView)
       configure()
-      textView.onClick = { [weak self] in self?.text.placed() }
-      textView.onCopy = { [weak self] in
-        guard let self else { return }
-        parent.client.didCopy(
-          textView.selectedRange(), of: text, in: parent.view.file.fileId)
-      }
+      listen()
       return scroll
     }
 
     func update() {
-      guard let viewport = parent.view.viewport else { return }
-      textView.follow(parent.view)
-      let taken = text.take(
-        parent.view, selection: textView.selectedRange(),
-        target: parent.client.editorNavigationTarget)
+      guard let (viewport, taken) = takePage() else { return }
       if taken != nil || renderedTheme != SoyehtThemeStore.shared.activeTheme {
         renderedTheme = SoyehtThemeStore.shared.activeTheme
         render(selection: taken ?? textView.selectedRange())
@@ -325,9 +318,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-      if !applying { text.selected(textView.selectedRange()) }
-      guard !applying, let position = text.position(utf16Offset: textView.selectedRange().location)
-      else { return }
+      guard !applying, let position = text.selected(textView.selectedRange()) else { return }
       parent.activeLine = position.line
     }
 

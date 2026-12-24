@@ -207,14 +207,25 @@
   }
 
   /// An edit on the page on screen, far from the caret, that waits for the choice of a conflict.
-  @MainActor private func holdAnEdit(in client: EngineClient) {
+  @MainActor private func holdAnEdit(on surface: CaretSurface) {
+    // Without the conflict the first page read would send the edit.
+    surface.engine.conflicted = true
     let place = TextPosition(line: 6_001, column: 0)
     var queue = EditorWriteQueue(base: "1", seenDiskRevision: "1")
     queue.append(
       [TextEdit(range: TextRange(start: place, end: place), text: "held")], base: "1",
       seenDiskRevision: "1")
     queue.halt = .conflict
-    client.editorWriteQueues["file-1"] = queue
+    surface.engine.client.editorWriteQueues["file-1"] = queue
+  }
+
+  /// A key asks for the caret's page, and the connection ends while that is read.
+  @MainActor private func loseTheConnectionInTheRead(of surface: CaretSurface) async throws {
+    let client = surface.engine.client
+    surface.engine.beforeRead = { _ in client.disconnect() }
+    surface.type("A")
+    try await until { !client.connected }
+    await letRun()
   }
 
   @MainActor private func letRun() async { for _ in 0..<200 { await Task.yield() } }
@@ -300,7 +311,7 @@
   @MainActor @Test func heldEditsAreNotSentAgainForEveryKeyThatHasNoPage() async throws {
     let surface = try await scrolledAway()
     let client = surface.engine.client
-    holdAnEdit(in: client)
+    holdAnEdit(on: surface)
     surface.type("A")
     try await until { client.problem != nil }
     #expect(client.problem == ClientPolicy.editorKeysNotTyped)
@@ -309,6 +320,7 @@
     surface.type("BC")
     await letRun()
     #expect(surface.engine.reads == reads)
+    #expect(surface.engine.revision == 1)
     #expect(client.problem == nil)
     // Once they are gone from here, a key asks for its page again.
     client.editorWriteQueues["file-1"] = nil
@@ -320,29 +332,22 @@
   @MainActor @Test func aConnectionThatEndsWhileThePageIsReadRaisesNoAlert() async throws {
     let surface = try await scrolledAway()
     let client = surface.engine.client
-    surface.engine.beforeRead = { _ in client.disconnect() }
-    surface.type("A")
-    try await until { !client.connected }
-    await letRun()
+    try await loseTheConnectionInTheRead(of: surface)
     #expect(client.problem == nil)
     #expect(client.editorWriteQueues.isEmpty)
     #expect(surface.engine.revision == 1)
   }
 
   /// The first keys are lost with the connection, when nothing can be said. The next connection
-  /// finds the file changed on disk, so the edits stay held and the caret's page has no room.
+  /// finds the conflict still there, so the edit stays held and the caret's page has no room.
   @MainActor @Test func keysLostAfterTheConnectionIsBackAreTold() async throws {
     let surface = try await scrolledAway()
     let client = surface.engine.client
-    holdAnEdit(in: client)
-    surface.engine.beforeRead = { _ in client.disconnect() }
-    surface.type("A")
-    try await until { !client.connected }
-    await letRun()
+    holdAnEdit(on: surface)
+    try await loseTheConnectionInTheRead(of: surface)
     #expect(client.problem == nil)
 
     surface.engine.beforeRead = nil
-    surface.engine.conflicted = true
     try await surface.engine.connect()
     await client.settleEditorWrites("file-1")
     #expect(client.editorWriteQueues["file-1"]?.halt == .conflict)
@@ -401,8 +406,49 @@
     }
   }
 
+  /// The click comes before what the last key started has run. The caret stays where the click
+  /// put it, and the message still owed for the keys is not taken for one about later keys.
+  @MainActor @Test func aClickRightAfterALostKeyDoesNotSilenceTheNextOne() async throws {
+    let surface = try await scrolledAway()
+    let client = surface.engine.client
+    for _ in 0...EditorCaretKeeper.keyLimit { _ = surface.caret.holds {} }
+    try surface.click(line: 6_001, column: 0)
+    try await until { client.problem != nil }
+    client.problem = nil
+
+    surface.scroll(to: 3)
+    try await surface.settle()
+    #expect(surface.caret.away?.line == 6_001)
+    surface.engine.beforeRead = { _ in throw ClientFailure.timeout }
+    surface.type("B")
+    try await until { client.problem != nil }
+    #expect(client.problem == ClientPolicy.editorKeysNotTyped)
+    #expect(surface.engine.revision == 1)
+  }
+
+  /// Shift+Command+Down selects from the caret, which the text view shows elsewhere.
+  @MainActor @Test func aSelectionToTheEndStartsAtACaretThatIsOffScreen() async throws {
+    let surface = try await CaretSurface(numberedLines(5_000))
+    surface.scroll(to: 3_190)
+    try await surface.settle()
+    try surface.click(line: 3_200, column: 2)
+    surface.scroll(to: 3)
+    try await surface.settle()
+    #expect(surface.caret.away?.line == 3_200)
+    surface.selectToEnd()
+    // The end of the file comes on screen first, and then the selection up to it.
+    try await until {
+      surface.draw()
+      return surface.selection.last == [4_999, 9] && surface.selection.first != [4_999, 9]
+    }
+    #expect(surface.selection == [[3_200, 2], [4_999, 9]])
+  }
+
   @Test func onlyCommandsThatStartFromTheCaretWaitForIt() {
-    for command in ["moveUp:", "deleteBackward:", "insertNewline:", "moveToEndOfLine:"] {
+    for command in [
+      "moveUp:", "deleteBackward:", "insertNewline:", "moveToEndOfLine:",
+      "moveToBeginningOfDocumentAndModifySelection:", "moveToEndOfDocumentAndModifySelection:",
+    ] {
       #expect(EditorCaretKeeper.startsFromCaret(command))
     }
     for command in ["scrollPageDown:", "moveToEndOfDocument:", "cancelOperation:"] {

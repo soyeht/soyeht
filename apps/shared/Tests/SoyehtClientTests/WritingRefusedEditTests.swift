@@ -62,8 +62,8 @@
   /// The text changed elsewhere: the page read again is of another revision.
   @MainActor @Test func aRefusalThatMovesTheRevisionShowsTheNewText() async throws {
     let pane = try await paneRefusing(.stale_version)
-    pane.engine.refusal = nil
     try await until { pane.engine.client.problem != nil }
+    pane.engine.refusal = nil
     try pane.engine.truncate(to: 1)
     try await pane.settle()
     #expect(pane.source == "abc")

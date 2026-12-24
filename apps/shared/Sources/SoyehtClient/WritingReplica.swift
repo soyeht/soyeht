@@ -224,8 +224,7 @@ extension EngineClient {
     fileId: String, lineId: String, variantId: String
   ) async throws -> WritingVariantResult {
     let key = UUID().uuidString
-    let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
-      revision in
+    let result = try await withWritingRevision(fileId, changesText: true) { revision in
       try await self.mutation(
         .writingVariantSelect,
         WritingVariantSelectParams(
@@ -241,8 +240,7 @@ extension EngineClient {
     fileId: String, lineId: String, variantId: String
   ) async throws -> WritingVariantResult {
     let key = UUID().uuidString
-    let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
-      revision in
+    let result = try await withWritingRevision(fileId, changesText: true) { revision in
       try await self.mutation(
         .writingVariantRemove,
         WritingVariantRemoveParams(
@@ -405,5 +403,172 @@ extension EngineClient {
       writingDocuments[fileId]?.document.file.revision == revision
     else { return }
     writingDocuments[fileId] = WritingDocumentView(document: result.document, structure: result)
+  }
+}
+
+// How a writing pane edits its text. Every surface, on each client, goes through these two: the
+// text then knows which page it was edited over.
+extension EngineClient {
+  /// Replaces `range` of `text`, sends the edit and returns it with the offset just after the
+  /// replacement. Nil, and nothing is sent, when it changes nothing (Backspace at the start),
+  /// when `text` refuses it (`WritingViewportText.replace`), or while `text` still has an edit
+  /// the engine refused.
+  public func type(
+    _ replacement: String, over range: NSRange, in text: inout WritingViewportText,
+    of fileId: String
+  ) -> (edit: TextEdit, cursor: Int)? {
+    guard range.length > 0 || !replacement.isEmpty, mayType(in: text, over: range, of: fileId),
+      let change = text.replace(range, with: replacement)
+    else { return nil }
+    send(change.edit, madeIn: &text, of: fileId)
+    return change
+  }
+
+  /// Makes and sends an edit of a screenplay. False, and nothing is sent, while `text` still has
+  /// an edit the engine refused.
+  public func type(
+    _ edit: ScreenplayTypingEdit, in text: inout WritingViewportText, of fileId: String
+  ) -> Bool {
+    guard mayType(in: text, over: edit.range, of: fileId) else { return false }
+    text.source = edit.source
+    send(edit.wireEdit, madeIn: &text, of: fileId)
+    return true
+  }
+
+  /// False while `text` still has an edit the engine refused, until the page without it is drawn:
+  /// a key would go to a place that is off by that edit. False too for an edit of all the text
+  /// while the document has more, and until what an Undo or a Redo left is on screen.
+  private func mayType(
+    in text: WritingViewportText, over range: NSRange, of fileId: String
+  ) -> Bool {
+    guard !holdsKeyForHistory(text, of: fileId) else { return false }
+    guard let view = editorFiles[fileId], view.textDiscards != text.discards else {
+      return !refusesPart(range, of: text, in: fileId)
+    }
+    answerRefusedKey(fileId)
+    return false
+  }
+
+  /// The page is noted first: without a connection the edit makes a newer one, which has it.
+  private func send(
+    _ edit: TextEdit, madeIn text: inout WritingViewportText, of fileId: String
+  ) {
+    text.edited(over: editorFiles[fileId]?.pageRead)
+    enqueueEditorEdits(fileId: fileId, edits: [edit])
+  }
+
+  // MARK: The ends of the document (`WritingEndCommand`)
+
+  /// Does `command` when the page on screen does not reach that end of the document, and says
+  /// whether it did: the page of that end is read and the caret lands there
+  /// (`WritingViewportText.take`). A selection cannot go past the page, so the person is told.
+  /// False when the text view does the command itself.
+  public func does(_ command: WritingEndCommand, in fileId: String) -> Bool {
+    guard let page = editorFiles[fileId]?.viewport, !command.end.isHeld(by: page) else {
+      return false
+    }
+    if command.extendsSelection {
+      tell(ClientFailure.editorCommand(WritingDisplayText.selectionPastPart(page)))
+    } else {
+      perform { try await command.end.reach(fileId, in: self, extending: nil) }
+    }
+    return true
+  }
+
+  /// Whether an edit of `range` would take the text of the page for the text of the document, as
+  /// after Select All, and leave the lines that are not loaded. The person is told.
+  func refusesPart(_ range: NSRange, of text: WritingViewportText, in fileId: String) -> Bool {
+    guard let page = part(covering: range, of: text, in: fileId) else { return false }
+    tell(ClientFailure.editorCommand(WritingDisplayText.editOfPart(page)))
+    return true
+  }
+
+  /// The person copied `range`. Says which lines that was when it is all of the page and the
+  /// document has more, as after Select All.
+  public func didCopy(_ range: NSRange, of text: WritingViewportText, in fileId: String) {
+    guard let page = part(covering: range, of: text, in: fileId) else { return }
+    tell(ClientFailure.editorCommand(WritingDisplayText.copyOfPart(page)))
+  }
+
+  /// The page on screen, when `range` is all its text and the document has more.
+  private func part(
+    covering range: NSRange, of text: WritingViewportText, in fileId: String
+  ) -> FileReadResult? {
+    guard range.length > 0, range.length == text.source.utf16.count,
+      let page = editorFiles[fileId]?.viewport, page.isPart
+    else { return nil }
+    return page
+  }
+
+  // MARK: Undo and Redo, the engine's history of the file (contract 09, item 9f)
+
+  /// Undoes or redoes in the file of a writing pane, as `replayEditorHistory` does, and tells the
+  /// person when it cannot. The caret then lands where the change was (`WritingViewportText.take`).
+  /// `nothingToReplay` runs when the engine's history has no such step. Nil when nothing was
+  /// asked: an Undo or a Redo is on its way, or there is no connection.
+  @discardableResult
+  public func replayWritingHistory(
+    _ fileId: String, _ direction: EditorHistoryDirection,
+    nothingToReplay: (@MainActor () -> Void)? = nil
+  ) -> Task<Void, Never>? {
+    guard writingHistoryHolds[fileId] != .asked, editorFiles[fileId] != nil else { return nil }
+    // A request would wait for a connection, and change the text when nobody expects it.
+    guard connected else {
+      tell(ClientFailure.disconnected)
+      return nil
+    }
+    writingHistoryHolds[fileId] = .asked
+    return Task {
+      if await replayHeldWritingHistory(fileId, direction) == false { nothingToReplay?() }
+    }
+  }
+
+  /// Whether the engine changed the text; nil when it was not asked or did not say.
+  private func replayHeldWritingHistory(
+    _ fileId: String, _ direction: EditorHistoryDirection
+  ) async -> Bool? {
+    let discards = editorFiles[fileId]?.textDiscards
+    sendAgainWhatWasUnanswered(fileId)
+    await settleEditorWrites(fileId)
+    // The engine refused what was typed while it was on its way, and the person was told. An
+    // Undo now would take back the words before it, which are still on screen.
+    guard editorFiles[fileId]?.textDiscards == discards else {
+      writingHistoryHolds[fileId] = nil
+      return nil
+    }
+    let before = editorFiles[fileId]?.file.revision
+    var applied: Bool?
+    do {
+      applied = try await replayEditorHistory(fileId, direction: direction).applied
+    } catch {
+      tell(error)
+    }
+    let view = editorFiles[fileId]
+    writingHistoryHolds[fileId] =
+      view?.file.revision == before
+      ? nil : view.flatMap { UInt64($0.file.revision) }.map(WritingHistoryHold.awaitsPage)
+    // The request put off the reload that the last key was owed, or the new page did not come.
+    if view?.viewport?.file.revision != view?.file.revision { scheduleEditorReload(fileId) }
+    return applied
+  }
+
+  /// Whether a key of a writing pane that shows `text` is not taken: an Undo or a Redo is on its
+  /// way, or what it left is not on screen yet.
+  func holdsKeyForHistory(_ text: WritingViewportText, of fileId: String) -> Bool {
+    guard let hold = writingHistoryHolds[fileId], let view = editorFiles[fileId] else {
+      return false
+    }
+    if case .awaitsPage(let revision) = hold, text.revision >= revision {
+      writingHistoryHolds[fileId] = nil
+      return false
+    }
+    if !connected {
+      tell(ClientFailure.disconnected)
+    } else if hold != .asked, editorRefreshTasks[fileId] == nil,
+      view.viewport?.file.revision != view.file.revision
+    {
+      scheduleEditorReload(fileId)
+    }
+    return true
   }
 }

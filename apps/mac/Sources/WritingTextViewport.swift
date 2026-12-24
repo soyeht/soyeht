@@ -13,10 +13,12 @@ struct WritingTextViewport: WritingScrollViewport {
   let onEditingActivity: () -> Void
   let onFormatShortcut: (WritingFormatKind, SoyehtProtocol.TextRange) -> Void
 
-  @MainActor final class Coordinator: NSObject, NSTextViewDelegate, WritingViewportCoordinator {
+  @MainActor final class Coordinator: NSObject, WritingTextCoordinator, WritingViewportCoordinator {
     var parent: WritingTextViewport
-    private let textView = WritingImagePasteTextView()
-    private var text = WritingViewportText()
+    var client: EngineClient { parent.client }
+    var file: EditorFileView { parent.view }
+    let textView = WritingImagePasteTextView()
+    var text = WritingViewportText()
     private var renderedFont: WritingFont?
     private var renderedTheme: TerminalColorTheme?
     private var rendering = false
@@ -32,12 +34,7 @@ struct WritingTextViewport: WritingScrollViewport {
         name: NSView.boundsDidChangeNotification, object: scroll.contentView)
       scrollView = scroll
       configureTextView()
-      textView.onClick = { [weak self] in self?.text.placed() }
-      textView.onCopy = { [weak self] in
-        guard let self else { return }
-        parent.client.didCopy(
-          textView.selectedRange(), of: text, in: parent.view.file.fileId)
-      }
+      listen()
       textView.writingFormatShortcutHandler = { [weak self] kind in
         self?.applyFormatShortcut(kind)
       }
@@ -45,11 +42,7 @@ struct WritingTextViewport: WritingScrollViewport {
     }
 
     func update(_ scrollView: NSScrollView) {
-      guard parent.view.viewport != nil else { return }
-      textView.follow(parent.view)
-      let taken = text.take(
-        parent.view, selection: textView.selectedRange(),
-        target: parent.client.editorNavigationTarget)
+      guard let (_, taken) = takePage() else { return }
       if taken != nil || renderedFont != parent.document.font
         || renderedTheme != SoyehtThemeStore.shared.activeTheme
       {
@@ -66,8 +59,7 @@ struct WritingTextViewport: WritingScrollViewport {
     func textViewDidChangeSelection(_ notification: Notification) {
       guard !rendering else { return }
       let range = textView.selectedRange()
-      text.selected(range)
-      guard let start = text.position(utf16Offset: range.location),
+      guard let start = text.selected(range),
         let end = text.position(utf16Offset: NSMaxRange(range))
       else { return }
       parent.selection = SoyehtProtocol.TextRange(start: start, end: end)

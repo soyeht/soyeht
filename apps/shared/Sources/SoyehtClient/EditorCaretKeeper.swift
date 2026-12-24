@@ -153,6 +153,8 @@ import SoyehtProtocol
     let request = asked
     asking = request
     Task {
+      // The caret was put elsewhere before this began: a jump would take it back from there.
+      guard asking == request else { return }
       let came = await client?.bringEditorCaret(fileId, to: caret) == true
       guard asking == request else { return }
       asking = nil
@@ -165,10 +167,13 @@ import SoyehtProtocol
     tell()
   }
 
-  /// Said after the render that may have found the keys without a page. What could not be said is
-  /// not told: the next keys that are lost say it.
+  /// Decided here and said after the render that may have found the keys without a page: the
+  /// caret can be back by then. Without a connection nothing is said, and nothing counts as told:
+  /// no alert is shown then, and the status bar says that the caret has no place.
   private func tell() {
-    Task { if !told, client?.tellEditorKeysNotTyped() == true { told = true } }
+    guard !told, let client, client.connected else { return }
+    told = true
+    Task { client.tell(ClientFailure.editorCommand(ClientPolicy.editorKeysNotTyped)) }
   }
 
   /// After the render that brought the caret, which must end before its text is edited.
@@ -192,64 +197,4 @@ import SoyehtProtocol
   public nonisolated static func startsFromCaret(_ command: String) -> Bool {
     !command.hasPrefix("scroll") && !free.contains(command)
   }
-}
-
-extension EngineClient {
-  /// Whether an editor pane asks for another page. Without a connection none comes, and while the
-  /// engine refuses what was typed the page with that text stays.
-  public func readsEditorPages(_ fileId: String) -> Bool {
-    connected && editorFiles[fileId]?.takesEdits == true
-  }
-
-  /// Reads the page that holds the caret's line. False when it could not be read, or when a later
-  /// request for another page won.
-  func bringEditorCaret(_ fileId: String, to caret: TextPosition) async -> Bool {
-    do {
-      try await goToEditorLine(fileId, line: caret.line, column: caret.column)
-    } catch {
-      ClientDiagnostics.reportOnce("editor_caret_page_failed", key: fileId, error: error)
-      return false
-    }
-    return editorPage(fileId, holds: caret)
-  }
-
-  /// Whether typed text waits here with nothing sending it.
-  func holdsEditorEdits(_ fileId: String) -> Bool {
-    hasUnacknowledgedEdits(fileId) && editorWriteTasks[fileId] == nil
-  }
-
-  /// Whether the page the client holds has the line of `caret`, or the last one of a file that got
-  /// shorter than that.
-  func editorPage(_ fileId: String, holds caret: TextPosition?) -> Bool {
-    guard let caret, let page = editorFiles[fileId]?.viewport else { return false }
-    return page.holds(min(caret.line, max(page.file.lineCount, 1) - 1))
-  }
-
-  /// Drops the jump to `place`, which the person moved the caret away from before it landed.
-  func forgetEditorTarget(_ fileId: String, at place: TextPosition) {
-    guard let target = editorNavigationTarget, target.fileId == fileId,
-      (target.position.line, target.position.column) == (place.line, place.column)
-    else { return }
-    editorNavigationTarget = nil
-  }
-
-  /// Says that keys were lost. False without a connection: no alert is shown then, and the status
-  /// bar says that the caret has no place.
-  func tellEditorKeysNotTyped() -> Bool {
-    guard connected else { return false }
-    tell(ClientFailure.editorCommand(ClientPolicy.editorKeysNotTyped))
-    return true
-  }
-
-  /// What an editor pane says of the connection while there is none: also that a key has no place,
-  /// when the caret is not on the page the pane has. A pane that takes no edits says why itself.
-  public func editorConnectionNotice(_ view: EditorFileView, caret: TextPosition?) -> String? {
-    guard !connected, view.takesEdits, let caret, view.viewport?.holds(caret.line) == false
-    else { return editorConnectionNotice }
-    return ClientPolicy.editorNotConnectedCaretAway
-  }
-}
-
-extension FileReadResult {
-  fileprivate func holds(_ line: UInt32) -> Bool { line >= fromLine && line < toLine }
 }
