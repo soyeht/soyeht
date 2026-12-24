@@ -56,16 +56,11 @@ struct PaneKeysHost: ViewModifier {
       .environment(\.paneFocusTarget, focusTarget)
   }
 
-  /// The other pane a focus key moves to now; none while the menu items are disabled.
   private func focusTarget(_ move: PaneFocusMove) -> String? {
-    guard menu.isEnabled, let workspaceId,
-      let paneId = client.paneToFocus(
-        move, workspaceId: workspaceId,
-        viewport: PaneLayoutSize(width: viewport.width, height: viewport.height),
-        sizing: MacPaneLayoutMetrics.sizing),
-      paneId != client.selectedPaneId
-    else { return nil }
-    return paneId
+    client.paneFocusTarget(
+      move, workspaceId: workspaceId,
+      viewport: PaneLayoutSize(width: viewport.width, height: viewport.height),
+      sizing: MacPaneLayoutMetrics.sizing, enabled: menu.isEnabled)
   }
 }
 

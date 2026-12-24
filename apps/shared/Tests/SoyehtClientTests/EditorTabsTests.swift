@@ -121,16 +121,19 @@ import Testing
     client.upsertPane(tabPane(name))
     client.upsertEditor(tabFile(name, revision: "1"))
   }
-  /// Shift+Command+] or [ in the window: the editor first, then the Pane menu.
-  func press(forward: Bool) -> String? {
-    let target = client.paneToFocus(
+  func otherPane(forward: Bool, menu: Bool) -> String? {
+    client.paneFocusTarget(
       forward ? .next : .previous, workspaceId: "workspace-1",
-      viewport: PaneLayoutSize(width: 1_600, height: 900), sizing: PaneLayoutFixture.sizing)
-    let leaves = target != nil && target != client.selectedPaneId
+      viewport: PaneLayoutSize(width: 1_600, height: 900), sizing: PaneLayoutFixture.sizing,
+      enabled: menu)
+  }
+  /// Shift+Command+] or [ in the window: the editor first, then the Pane menu when it is on.
+  func press(forward: Bool, menu: Bool = true) -> String? {
+    let target = otherPane(forward: forward, menu: menu)
     let inEditor = client.selectedPaneId != "pane-shell"
     if !inEditor
       || !client.cycleEditorTab(
-        in: "workspace-1", forward: forward, anotherPaneTakesKey: leaves)
+        in: "workspace-1", forward: forward, anotherPaneTakesKey: target != nil)
     {
       client.select(target)
     }
@@ -142,6 +145,16 @@ import Testing
   #expect(press(forward: false) == "pane-b")
   #expect(press(forward: false) == "pane-a")
   #expect(press(forward: false) == "pane-shell")
+
+  // With the Pane menu off nothing else takes the key, so the files go around.
+  client.activateEditorTab("pane-b")
+  #expect(otherPane(forward: true, menu: false) == nil)
+  #expect(press(forward: true, menu: false) == "pane-a")
+  // The same with no pane but the editor.
+  client.removePane("pane-shell")
+  client.activateEditorTab("pane-b")
+  #expect(otherPane(forward: true, menu: true) == nil)
+  #expect(press(forward: true) == "pane-a")
 }
 
 @MainActor @Test func aRenameEventMovesTheOpenFile() throws {
