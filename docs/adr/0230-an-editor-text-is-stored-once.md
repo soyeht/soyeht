@@ -139,8 +139,8 @@ in the list and cannot be read.
   connected at a start, so it is state and not only an event, and it is **stored**, in a column of
   `editor_files` that comes with schema N: a restart before any client read it does not make the loss silent.
   The commit that lets the draft go sets it. The first change, save or revert that a person asks for after
-  that clears it, in its own commit: it carries the revision of a file that was read with the field. An
-  agent's write, a change on the disk, and a tab closed and opened again keep it.
+  that clears it, in the commit of that request: it carries the revision of a file that was read with the
+  field. An agent's write, a change on the disk, and a tab closed and opened again keep it.
 - **`file_version_unreadable`**, an error kind, the answer of `file.read` with a version and of `file.revert`.
   The other versions are not concerned, and asking again does not help.
 
