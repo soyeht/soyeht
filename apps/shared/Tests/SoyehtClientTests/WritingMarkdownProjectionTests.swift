@@ -54,35 +54,43 @@ import Testing
 /// as reading all of it again, and is no more than the lines that are drawn otherwise.
 @Test func aKeptPageOfMarkdownChangesAsIfAllOfItWereReadAgain() {
   let start = "# One\n\n**two** words\n| a | b |\n| --- | --- |\n| c | d |\nlast"
-  let steps: [(name: String, source: String, active: UInt32, lines: Int)] = [
-    ("the first page", start, 0, 7),
-    ("nothing", start, 0, 0),
-    ("the caret goes a line down", start, 1, 2),
-    ("a letter", start.replacingOccurrences(of: "words", with: "wordsx"), 1, 1),
-    ("an accent of its own", start.replacingOccurrences(of: "words", with: "wor\u{301}ds"), 1, 1),
-    ("the same as one letter", start.replacingOccurrences(of: "words", with: "wo\u{155}ds"), 1, 1),
-    ("a block of code begins", start.replacingOccurrences(of: "\n\n", with: "\n```\n"), 1, 6),
-    ("and ends", start, 1, 6),
-    ("the table loses its line", start.replacingOccurrences(of: "| --- | --- |", with: "x"), 1, 3),
-    ("the last line goes", String(start.dropLast(5)), 1, 3),
-    ("a line break at the end", String(start.dropLast(4)), 1, 2),
-    ("a line at the top", "new\n" + start, 1, 8),
-    ("line breaks of two signs", "one\r\ntwo\r\nthree", 1, 3),
-    ("a key among them", "one\r\ntwo!\r\nthree", 1, 1),
-    ("no text", "", 0, 1),
+  func with(_ old: String, _ new: String) -> String {
+    start.replacingOccurrences(of: old, with: new)
+  }
+  let steps: [(name: String, source: String, first: UInt32, active: UInt32, lines: Int)] = [
+    ("the first page", start, 0, 0, 7),
+    ("nothing", start, 0, 0, 0),
+    ("the caret goes a line down", start, 0, 1, 2),
+    ("the page is of other lines of the document", start, 10, 12, 2),
+    ("and of the first ones again", start, 0, 1, 2),
+    ("a letter", with("words", "wordsx"), 0, 1, 1),
+    ("an accent of its own", with("words", "wor\u{301}ds"), 0, 1, 1),
+    ("the same as one letter", with("words", "wo\u{155}ds"), 0, 1, 1),
+    ("a block of code begins", with("\n\n", "\n```\n"), 0, 1, 6),
+    ("and ends", start, 0, 1, 6),
+    ("the table loses its line", with("| --- | --- |", "x"), 0, 1, 3),
+    ("the last line goes", String(start.dropLast(5)), 0, 1, 3),
+    ("a line break at the end", String(start.dropLast(4)), 0, 1, 2),
+    ("a line at the top", "new\n" + start, 0, 1, 8),
+    ("line breaks of two signs", "one\r\ntwo\r\nthree", 0, 1, 3),
+    ("a key among them", "one\r\ntwo!\r\nthree", 0, 1, 1),
+    ("no text", "", 0, 0, 1),
   ]
   var page = WritingMarkdownPage()
   var kept = WritingMarkdownProjection(text: "", lines: [], spans: [])
   for step in steps {
-    let change = page.update(source: step.source, firstLine: 0, activeLine: step.active)
-    let whole = WritingMarkdownProjection.render(source: step.source, activeLine: step.active)
+    let change = page.update(
+      source: step.source, firstLine: step.first, activeLine: step.active)
+    let whole = WritingMarkdownProjection.render(
+      source: step.source, firstLine: step.first, activeLine: step.active)
     #expect(change.projection.lines.count == step.lines, "\(step.name)")
 
     let text = (kept.text as NSString).replacingCharacters(
       in: change.range, with: change.projection.text)
     #expect(text.utf16.elementsEqual(whole.text.utf16), "\(step.name)")
-    let start = change.projection.lines.first.map { Int($0.line) } ?? 0
+    let start = change.projection.lines.first.map { Int($0.line - step.first) } ?? 0
     let changed = whole.lines[start..<(start + step.lines)]
+    #expect(change.projection.lines.map(\.line) == changed.map(\.line), "\(step.name)")
     #expect(change.projection.lines.map(\.kind) == changed.map(\.kind), "\(step.name)")
     #expect(change.projection.lines.map(\.rawSyntax) == changed.map(\.rawSyntax), "\(step.name)")
     #expect(
