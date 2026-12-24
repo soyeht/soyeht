@@ -90,6 +90,9 @@ impl Staging {
 impl Claim {
     /// Writes and flushes the bytes that are not there yet.
     pub(super) fn write(&self, files: &[PreparedAttachment]) -> Result<()> {
+        if self.paths.is_empty() {
+            return Ok(());
+        }
         let _disk = lock(&self.staging.0.disk);
         for (path, bytes) in files.iter().filter_map(PreparedAttachment::sent) {
             if let Err(error) = fs::symlink_metadata(path)

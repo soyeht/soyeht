@@ -25,6 +25,12 @@ pub const PROMPT_QUEUE_COUNT: usize = 64;
 pub const AGENT_MESSAGES_PER_WINDOW: usize = 6;
 pub const AGENT_MESSAGE_WINDOW_SEC: usize = 60;
 pub const AGENT_MESSAGE_BYTES: usize = 60000;
+/// The most messages one terminal pane has open, from every sender together. `agent.message` beyond it is `pane_busy` with the count.
+pub const TERMINAL_MESSAGES_PENDING: usize = 50;
+/// The most of those messages that one sender has. The next is `pane_busy` too, so one sender cannot fill the queue for the others.
+pub const TERMINAL_MESSAGES_PER_SENDER: usize = 10;
+/// How long a message waits for a terminal pane before the engine gives up on it (`expired`), in seconds. A message that ended is kept as long again.
+pub const TERMINAL_MESSAGE_TTL_SEC: usize = 86400;
 /// The longest name (in characters) the engine puts in the header of a message between agents, and the longest it compares when a message names its recipient. A longer name is cut.
 pub const AGENT_NAME_CHARS: usize = 40;
 pub const TRANSCRIPT_PAGE_MESSAGES: usize = 200;

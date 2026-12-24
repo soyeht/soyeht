@@ -8,6 +8,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "blocking_io_rule/segments.rs"]
+mod segments;
+
 /// Crates whose code runs inside the engine process.
 const ENGINE_CRATES: &[&str] = &[
     "soyeht-engine",
@@ -342,13 +345,12 @@ fn calls_to(shipped: &str, name: &str) -> usize {
         .sum()
 }
 
-#[test]
-fn requests_to_the_supervisor_under_the_core_lock_do_not_grow() {
+/// The shipped source of each file of the engine crate, by its path with forward slashes.
+fn shipped_engine_sources() -> Vec<(String, String)> {
     let root = engine_root();
     let mut files = Vec::new();
     rust_files(&root.join("soyeht-engine").join("src"), &mut files);
-    let mut found = Vec::new();
-    let mut stray = Vec::new();
+    let mut sources = Vec::new();
     for file in files {
         let relative = file
             .strip_prefix(&root)
@@ -366,30 +368,45 @@ fn requests_to_the_supervisor_under_the_core_lock_do_not_grow() {
             continue;
         }
         let source = fs::read_to_string(&file).unwrap();
-        let shipped = shipped(&source);
-        let waiting = supervisor_waits(shipped);
-        if waiting > 0 {
-            found.push((relative.clone(), waiting));
-        }
-        if calls_to(shipped, "call_supervisor") > 0
-            && !CALL_SUPERVISOR_FILES.contains(&relative.as_str())
-        {
-            stray.push(relative);
-        }
+        sources.push((relative, shipped(&source).to_owned()));
     }
-    found.sort();
+    sources.sort();
+    sources
+}
+
+/// How many of the calls `count` finds each file has, where it has any.
+fn calls_by_file(count: fn(&str) -> usize) -> Vec<(String, usize)> {
+    shipped_engine_sources()
+        .into_iter()
+        .map(|(file, shipped)| (file, count(&shipped)))
+        .filter(|(_, calls)| *calls > 0)
+        .collect()
+}
+
+/// A table of allowed calls, as [`calls_by_file`] finds them.
+fn allowed_calls(table: &[(&str, usize, &str)]) -> Vec<(String, usize)> {
+    table
+        .iter()
+        .map(|(file, count, _)| ((*file).to_owned(), *count))
+        .collect()
+}
+
+#[test]
+fn requests_to_the_supervisor_under_the_core_lock_do_not_grow() {
+    let stray = calls_by_file(|shipped| calls_to(shipped, "call_supervisor"))
+        .into_iter()
+        .map(|(file, _)| file)
+        .filter(|file| !CALL_SUPERVISOR_FILES.contains(&file.as_str()))
+        .collect::<Vec<_>>();
     assert!(
         stray.is_empty(),
         "call_supervisor waits for the supervisor on the caller's thread; use Supervisor::call \
          off the Core lock (ADR 0117):\n{}",
         stray.join("\n")
     );
-    let allowed = SUPERVISOR_WAITS
-        .iter()
-        .map(|(file, count, _)| ((*file).to_owned(), *count))
-        .collect::<Vec<_>>();
     assert_eq!(
-        found, allowed,
+        calls_by_file(supervisor_waits),
+        allowed_calls(SUPERVISOR_WAITS),
         "a request to the supervisor waits somewhere that is not a known job or offload (ADR 0117, \
          ADR 0126): wait through Supervisor::call off the lock, in an Outcome::Offload or a \
          Core::spawn_background job, settle the answer with Core::settle_supervisor, and add the \
@@ -666,6 +683,11 @@ const FOLDER_WALKS: &[(&str, usize, &str)] = &[
         "Store::list and Store::delete: see CALLS_THAT_WALK",
     ),
     (
+        "soyeht-store/src/backups.rs",
+        1,
+        "Backups::remove_old, one level: see CALLS_THAT_WALK",
+    ),
+    (
         "soyeht-store/src/segments.rs",
         1,
         "one level of a pane's own output folder: empty for a pane being made under the lock, and read \
@@ -673,9 +695,15 @@ const FOLDER_WALKS: &[(&str, usize, &str)] = &[
     ),
 ];
 
-/// The calls of the engine to the functions of `soyeht-skills` that walk, by file: the crate below
+/// The calls of the engine to the functions of the crates below that walk, by file: the crate below
 /// cannot say whether its caller holds the lock.
 const CALLS_THAT_WALK: &[(&str, &str, usize, &str)] = &[
+    (
+        ".remove_old",
+        "soyeht-engine/src/store_backups.rs",
+        1,
+        "job: the removal of the old backups of the database",
+    ),
     (
         ".store.delete",
         "soyeht-engine/src/skills/deletion.rs",

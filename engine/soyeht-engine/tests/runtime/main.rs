@@ -56,6 +56,7 @@ mod attack_web;
 mod attack_wire;
 mod beat_board_and_messages;
 mod cancel_and_agent_auth;
+mod cancelled_tool_calls;
 mod chief_notices;
 mod chief_opens_panes;
 mod device_revoke_command;
@@ -116,6 +117,7 @@ mod rendered_view_say;
 #[cfg(unix)]
 mod rendered_view_served;
 mod report_problem;
+mod rig_logs;
 mod task_attempts;
 mod task_dispatch;
 mod task_dispatch_away;
