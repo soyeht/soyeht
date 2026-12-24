@@ -568,8 +568,8 @@ const FOLDER_WALKS: &[(&str, usize, &str)] = &[
     (
         "soyeht-engine/src/immutable_file.rs",
         1,
-        "under the lock today, one level each: the folder of a prompt's attachment and of a \
-         document's image (ADR 0147, step 5)",
+        "one level each: under the lock today for the folder of a document's image (ADR 0147, \
+         step 5), and in the job of a message for the folder of its file",
     ),
     (
         "soyeht-engine/src/moves/arrival.rs",
