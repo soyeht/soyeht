@@ -9,7 +9,9 @@
 //! seen to send; no program here needs a login.
 
 use super::rendered_view_questions::question_of;
-use super::terminal_sender::{create_terminal_with, exchange, soyeht_command, stderr, tool_names};
+use super::terminal_sender::{
+    create_terminal_with, exchange, soyeht, soyeht_command, stderr, tool_names,
+};
 use super::*;
 use soyeht_protocol::handshake::PANE_BINDING_ENV;
 
@@ -37,13 +39,10 @@ fn start_installed(
     file: &Path,
 ) -> (String, Started) {
     let record = rig.path.join(format!("{program}-launch"));
-    write_script(
+    Rig::write_stand_in(
         file,
         &format!(
-            // The engine runs a harness with `--version` to learn it is there, and that run must
-            // not write over what the start of the pane recorded.
-            "#!/bin/sh\ncase \"$1\" in --version) echo stand-in; exit 0;; esac\n\
-             {{ for a in \"$@\"; do printf '%s\\n' \"$a\"; done; }} > '{0}.args'\n\
+            "{{ for a in \"$@\"; do printf '%s\\n' \"$a\"; done; }} > '{0}.args'\n\
              printf '%s' \"$SOYEHT_PANE_BINDING\" > '{0}.binding'\n\
              printf '%s' \"$GEMINI_CLI_SYSTEM_DEFAULTS_PATH\" > '{0}.env'\n\
              [ -f '{0}.screen' ] && cat '{0}.screen'\n\
@@ -510,6 +509,61 @@ fn antigravity_writes_a_log_of_its_own_that_names_its_conversation_and_it_goes_w
         json!({"paneId":pane,"idempotencyKey":"close-agy"}),
     );
     wait_until("the log of a closed pane was not removed", || !log.exists());
+}
+
+/// `soyeht pane create --shell --harness` opens the terminal with the harness running in it, and
+/// what the engine refuses (a harness it does not have, one whose program is not here) is the
+/// command's error.
+#[cfg(unix)]
+#[test]
+fn the_command_line_opens_a_terminal_that_runs_the_harness() {
+    let rig = Rig::with_own_search_path();
+    // The stand-in ends as a program the shell found by the harness's name, which is what the
+    // engine reads the foreground of a terminal by.
+    let native = rig.path.join("native-claude");
+    fs::create_dir_all(&native).unwrap();
+    symlink("/bin/sh", native.join("claude")).unwrap();
+    Rig::write_stand_in(
+        &rig.path.join("bin").join("claude"),
+        &format!(
+            "PATH='{}':$PATH exec claude -c 'echo ready; while IFS= read -r line; do :; done'\n",
+            native.display()
+        ),
+    );
+    let folder = rig.path.to_str().unwrap();
+    let create = |harness: &str| {
+        let args = [
+            "pane",
+            "create",
+            "--shell",
+            "--harness",
+            harness,
+            "--cwd",
+            folder,
+        ];
+        soyeht(&rig, None, &args)
+    };
+    for (harness, refusal) in [
+        ("registry.nothing", "Harness is not configured"),
+        ("registry.codex-acp", "no local terminal command"),
+    ] {
+        let refused = create(harness);
+        assert!(!refused.status.success(), "{harness}");
+        assert!(stderr(&refused).contains(refusal), "{}", stderr(&refused));
+    }
+
+    // The engine looks for the harness of a terminal while an app watches the panes.
+    let mut client = rig.subscribed_client();
+    let said = create("registry.claude-acp");
+    assert!(said.status.success(), "{}", stderr(&said));
+    let pane = serde_json::from_slice::<Value>(&said.stdout).unwrap()["paneId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_until("the pane was not reported as running the harness", || {
+        client.pane(&pane)["terminalHarness"]["id"] == "registry.claude-acp"
+    });
+    assert_eq!(client.pane(&pane)["mode"], "terminal");
 }
 
 #[test]

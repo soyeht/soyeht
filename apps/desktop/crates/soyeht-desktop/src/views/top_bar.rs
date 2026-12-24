@@ -6,7 +6,7 @@ use super::{
     harness_menu::{Pick, Picker},
     keep_awake,
     machines::status_dot,
-    menus,
+    menus, terminal_harness,
     top_bar_popup::{inbox_button, popup_button, with_body},
     ui::{
         ChromeBold, HoverFill, OwnPress, Typeface, chrome_text, edge_fades, folder_row,
@@ -568,6 +568,9 @@ impl Workbench {
         rows.push(menus::heading(palette, "Open a pane").into_any_element());
         for (id, label, open) in open_pane_entries() {
             rows.push(menus::on_pick(menus::item(palette, id, label), cx, open));
+            if id == "terminal" {
+                rows.extend(terminal_harness::menu_rows(self, palette, cx));
+            }
         }
         rows.extend(self.harness_rows(Picker::default(), palette, &pick, cx));
         // The avatar of the workspace, from an engine that has avatars: a workspace with none has no
