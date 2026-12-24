@@ -118,7 +118,7 @@ impl TerminalScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{cases, texts};
+    use crate::testing::{cases, rows, texts};
     use serde_json::Value;
 
     fn cells(value: &Value) -> Option<u16> {
@@ -159,17 +159,15 @@ mod tests {
             }
             assert_eq!(screen.size(), (size("rows"), size("cols")));
             let expected = texts(&case["screen"]);
-            let contents = screen.contents();
-            let shown: Vec<&str> = contents.lines().map(str::trim_end).collect();
-            let shown: Vec<&str> = (0..expected.len())
-                .map(|row| shown.get(row).copied().unwrap_or_default())
-                .collect();
-            assert_eq!(shown, expected, "{}", case["name"]);
+            assert_eq!(
+                rows(&screen)[..expected.len()],
+                expected[..],
+                "{}",
+                case["name"]
+            );
             let above = texts(&case["history"]);
             screen.scroll(i32::from(u16::MAX));
-            let contents = screen.contents();
-            let kept: Vec<&str> = contents.lines().map(str::trim_end).collect();
-            assert_eq!(kept[..above.len()], above[..], "{}", case["name"]);
+            assert_eq!(rows(&screen)[..above.len()], above[..], "{}", case["name"]);
         }
     }
 
@@ -246,7 +244,7 @@ mod tests {
         let mut screen = TerminalScreen::new(4, 10);
         screen.resized_to((4, 30));
         screen.feed(b"twelve wide!\r\n");
-        assert_eq!(screen.contents().lines().next(), Some("twelve wid"));
+        assert_eq!(rows(&screen)[..2], ["twelve wid", "e!"]);
 
         screen.reset();
         screen.written_at(Some((4, 20)));
@@ -260,9 +258,8 @@ mod tests {
         assert_eq!(sizes, [(4, 20), (4, 12)]);
         screen.resize(4, 40);
         screen.draw_whole_replay();
-        let shown = screen.contents();
-        assert_eq!(shown.lines().nth(1).map(str::len), Some(20));
-        assert_eq!(shown.lines().nth(2), Some("twelve wide."));
+        let shown = rows(&screen);
+        assert_eq!((shown[1].len(), shown[2].as_str()), (20, "twelve wide."));
     }
 
     #[test]

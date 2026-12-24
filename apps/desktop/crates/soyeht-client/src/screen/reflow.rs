@@ -356,24 +356,9 @@ fn last_line(lines: &mut Lines, chain_last: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::super::{CellColor, TerminalScreen};
-    use crate::testing::{cases, screen, texts};
+    use crate::testing::{cases, rows, screen, texts};
 
     const PROMPT: &str = "macstudio@ubuntu-vm-1:~/work/proj$ ";
-
-    /// The rows of the view, without the blanks that end them.
-    fn rows(screen: &TerminalScreen) -> Vec<String> {
-        let (rows, _) = screen.size();
-        (0..rows)
-            .map(|row| {
-                let text: String = screen
-                    .row_runs(row)
-                    .iter()
-                    .map(|run| run.text.as_str())
-                    .collect();
-                text.trim_end().to_owned()
-            })
-            .collect()
-    }
 
     fn cursor(screen: &TerminalScreen) -> (u16, u16) {
         let cursor = screen.cursor().expect("the cursor is shown");

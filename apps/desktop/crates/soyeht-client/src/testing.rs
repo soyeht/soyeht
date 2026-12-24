@@ -56,6 +56,15 @@ pub fn screen(rows: u16, cols: u16, output: &str) -> crate::screen::TerminalScre
     screen
 }
 
+/// The rows of the view of `screen`, without the blanks that end them.
+pub fn rows(screen: &crate::screen::TerminalScreen) -> Vec<String> {
+    let (rows, _) = screen.size();
+    let runs = (0..rows).map(|row| screen.row_runs(row));
+    runs.map(|runs| runs.iter().map(|run| run.text.as_str()).collect::<String>())
+        .map(|row| row.trim_end().to_owned())
+        .collect()
+}
+
 /// The listing of the folder `path`, as `project.tree.list` answers: each entry is a name and
 /// whether it is a folder.
 pub fn listing(path: &str, entries: &[(&str, bool)]) -> soyeht_protocol::ProjectTreeListResult {
