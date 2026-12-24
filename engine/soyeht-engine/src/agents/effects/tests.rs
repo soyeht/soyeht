@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
     editor::test_fixture::EditorFixture, hooks::Hooks, offload::Background,
-    supervisor_link::tests::short_directory, test_panes::insert_agent_pane,
+    panes::process_directory, supervisor_link::tests::short_directory,
+    test_panes::insert_agent_pane,
 };
 use soyeht_protocol::{PromptItem, PromptOrigin, PromptStatus};
 use std::{
@@ -97,9 +98,12 @@ impl Hooks for HeldDisk {
     }
 }
 
-/// An agent in a project whose `note.txt` the editor has open, with its disk work held.
+/// An agent in a project whose `note.txt` the editor has open, with its disk work held. The project
+/// is opened through a link on every system, as one under macOS's `/var` or `/tmp` always is.
 struct Asking {
     editor: EditorFixture,
+    /// The pane's folder, which the agent names its files by.
+    folder: std::path::PathBuf,
     file_id: String,
     disk: Arc<HeldDisk>,
     go: mpsc::Sender<()>,
@@ -110,8 +114,11 @@ impl Asking {
     async fn new() -> Self {
         let mut editor = EditorFixture::new(&[("note.txt", "first\n")]).await;
         let opened = editor.open("note.txt", false);
-        let (root, workspace) = (editor.project(), editor.workspace_id.clone());
-        insert_agent_pane(&mut editor.core, &root, "agent", &workspace);
+        let link = editor.root.join("link");
+        soyeht_platform::fs::symlink(editor.project(), &link).unwrap();
+        let folder: std::path::PathBuf = process_directory(link.to_str().unwrap()).unwrap().into();
+        let workspace = editor.workspace_id.clone();
+        insert_agent_pane(&mut editor.core, &folder, "agent", &workspace);
         let stored = &mut editor.core.panes.get_mut("agent").unwrap().stored;
         stored.instance_id = Some("instance".into());
         stored.supervisor_id = Some("supervisor".into());
@@ -129,6 +136,7 @@ impl Asking {
         Self {
             file_id: opened["file"]["fileId"].as_str().unwrap().into(),
             editor,
+            folder,
             disk,
             go,
             asked: Vec::new(),
@@ -188,7 +196,7 @@ impl Asking {
     }
 
     fn note(&self) -> std::path::PathBuf {
-        self.editor.project().join("note.txt")
+        self.folder.join("note.txt")
     }
 
     /// The agent asks `method` with `params`, and the engine looks at what is open.
@@ -590,7 +598,7 @@ async fn an_interrupted_turn_does_not_say_a_write_that_began_was_cancelled() {
 #[tokio::test]
 async fn a_file_the_person_opens_while_its_write_is_out_is_written_once() {
     let mut agent = Asking::new().await;
-    let path = agent.editor.project().join("other.txt");
+    let path = agent.folder.join("other.txt");
     fs::write(&path, "first\n").unwrap();
     agent.ask(file_work::WRITE, json!({"path":path,"content":"second\n"}));
     agent.began(1);
