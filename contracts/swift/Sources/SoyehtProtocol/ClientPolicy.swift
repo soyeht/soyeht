@@ -92,6 +92,12 @@ public enum ClientPolicy {
     public static let terminalNotTakingInput = "The terminal is not taking input. What was typed or pasted after that point was not sent."
     public static let harnessSwitchTitle = "Switch agent"
     public static let harnessSwitchHandover = "This starts a new agent session. Recent messages and pending prompts are handed over as historical data."
+    public static let harnessSwitchStarting = "Starting {agent}…"
+    public static let harnessSwitchStartingDetail = "The conversation is being handed over. You can send a message once it has started."
+    public static let harnessSwitchFailed = "The switch failed."
+    public static let harnessSwitchFailedRestored = "The switch failed. The original agent is still running."
+    public static let signOutQuestion = "Sign out of the agent?"
+    public static let signOutDetail = "The agent restarts and asks for a sign-in again. The conversation is kept."
     public static let harnessesLoading = "Loading agents…"
     public static let harnessesNone = "No other agents"
     public static let harnessesRescan = "Check agents again"
@@ -420,6 +426,8 @@ public enum ClientPolicy {
     public static let voiceProbeTimeoutSeconds: Double = 1.5
     public static let voiceHalfDuplexTailMs = 300
     public static let voiceHalfDuplexTailSeconds: Double = 0.3
+    public static let voiceStartDeadlineMs = 5000
+    public static let voiceStartDeadlineSeconds: Double = 5.0
     public static let voiceWatchdogMs = 3000
     public static let voiceWatchdogSeconds: Double = 3.0
     public static let voiceFirstBufferMs = 10000
