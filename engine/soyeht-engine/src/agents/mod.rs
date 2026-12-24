@@ -31,6 +31,7 @@ pub mod idle;
 pub(crate) mod launch_refresh;
 pub mod lifecycle;
 pub mod mcp;
+pub(crate) mod message_rate;
 pub mod methods;
 pub(crate) mod mode_ceiling;
 pub mod naming;
@@ -76,8 +77,8 @@ use crate::{
 use serde_json::Value;
 use soyeht_acp::Message;
 use soyeht_protocol::{
-    HarnessSetupReason, HarnessSetupState, ProbeCapability, PromptItem, TranscriptMessage,
-    Workspace, event, ndjson::Decoder,
+    HarnessSetupReason, HarnessSetupState, Pane, PaneState, ProbeCapability, PromptItem,
+    TranscriptMessage, Workspace, event, ndjson::Decoder,
 };
 use soyeht_store::{
     agents::{self, AgentModelRefusal, NativeRequest, Outgoing},
@@ -91,6 +92,8 @@ pub struct Running {
     pub state: State,
     pub decoder: Decoder,
     pub(crate) idle: idle::Idle,
+    /// The disk work of its file requests runs, off the lock (see `effects`).
+    files_under_way: bool,
     prompt_files: Option<prompt_files::Read>,
 }
 impl Running {
@@ -99,6 +102,7 @@ impl Running {
             decoder: Decoder::new(state.acknowledged_offset),
             state,
             idle: Default::default(),
+            files_under_way: false,
             prompt_files: None,
         }
     }
@@ -152,6 +156,12 @@ pub struct Changes {
 
 pub fn native_error(error: soyeht_acp::Error) -> errors::Error {
     errors::invalid(error.to_string())
+}
+
+/// The pane runs a turn that waits for nobody.
+fn show_working(pane: &mut Pane) {
+    pane.state = PaneState::Working;
+    pane.phrase = "Agent is working".into();
 }
 
 fn outgoing_messages(
@@ -474,6 +484,10 @@ impl Core {
         // A pane moved to another provider changes what the OpenCode meter follows.
         let model_changed = model_before.as_deref() != crate::usage::opencode_model(&state);
         if let Some(running) = self.agents.get_mut(id) {
+            // A hold that is over takes with it what ending it failed: the next starts afresh.
+            if state.draft_until_ms == 0 {
+                running.idle.draft_end.succeeded();
+            }
             running.state = state;
             running.idle.touch();
         } else {

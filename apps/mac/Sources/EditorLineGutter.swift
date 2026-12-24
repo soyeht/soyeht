@@ -14,6 +14,8 @@ import SoyehtProtocol
   private static let numberFont = MacTheme.monoNSFont(MacTheme.TypeScale.small)
   private static let numberInset = CGFloat(PaneLayoutContentMetrics.editorTextInset)
   private static let rowHeight = EditorTextMetrics.lineHeight
+  private static let textBaseline = EditorGutter.baseline(
+    font: EditorTextMetrics.font, lineHeight: rowHeight)
   /// Rows read before the first visible one, in case a wide glyph wrapped earlier than the
   /// shared layout counts.
   private static let wrapSlackRows = 8
@@ -99,11 +101,9 @@ import SoyehtProtocol
       }
       drawMarkers(diffMarkers[line] ?? [], y: y, height: height)
       drawAgentFacts(line: line, y: y, height: height)
-      let label = "\(UInt64(line) + 1)" as NSString
-      let size = label.size(withAttributes: attributes)
-      label.draw(
-        at: NSPoint(x: bounds.width - size.width - Self.numberInset, y: y + 2),
-        withAttributes: attributes)
+      EditorGutter.drawNumber(
+        "\(UInt64(line) + 1)", trailing: bounds.width - Self.numberInset,
+        baseline: y + Self.textBaseline, attributes: attributes)
     }
   }
 

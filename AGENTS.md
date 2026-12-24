@@ -429,8 +429,9 @@ The tick sleeps until the earliest deadline its subsystems report (`tick_due.rs`
 by an event, so new work in `poll_output` reports when it needs the tick, or starts only from an
 event that raises it (ADR 0147, step 1b); `tests/tick_deadlines.rs` runs the engine with the
 ceiling at a minute to show that none relies on the safety net.
-A walk of a folder or the read of a whole program starts with `disk_walk::refuse_under_lock`, which
-fails on a thread that holds the lock; `disk_walk::Accepted` lists the walks ADR 0079 accepts there.
+The helpers that walk a project folder, hash a program or prepare a harness, listed in ADR 0079
+("Enforcement"), refuse a thread that holds the lock (`disk_walk::refuse_under_lock`); a new helper of
+that kind does too. `disk_walk::Accepted` lists the walks the ADR accepts there.
 `tests/blocking_io_rule.rs` and `tests/core_lock.rs` enforce this; the first counts the callers
 of `pty_request` that have not moved yet, and the count may not grow.
 

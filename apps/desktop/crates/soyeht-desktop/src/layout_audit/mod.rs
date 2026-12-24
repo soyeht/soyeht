@@ -42,7 +42,10 @@ impl Render {
             Arc::new(Assets),
             move || Some(Box::new(for_window.another())),
         );
-        cx.update(|app| fonts::register(app));
+        cx.update(|app| {
+            fonts::register(app);
+            crate::app::bind_keys(app);
+        });
         let extent: Size<Pixels> = size(px(width), px(height));
         let handle = cx
             .open_window(extent, |window, app| {
@@ -151,6 +154,17 @@ impl Render {
         self.handle
             .update(&mut self.cx, |workbench, window, cx| {
                 change(workbench, window, cx)
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    /// Presses `keys`, which go the way the system's go: to what has the keyboard. `true` when something
+    /// took them.
+    fn press(&mut self, keys: &str) -> Result<bool, String> {
+        let keys = gpui::Keystroke::parse(keys).map_err(|error| error.to_string())?;
+        self.cx
+            .update_window(self.handle.into(), |_, window, app| {
+                window.dispatch_keystroke(keys, app)
             })
             .map_err(|error| error.to_string())
     }

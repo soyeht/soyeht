@@ -92,11 +92,12 @@ the first prompt (title, description, must not change, how to verify, existing s
 comments, worktree). The prompt never exceeds the prompt limit: a long description or subitem
 list is cut with a marker, and the newest comments are kept, with a line that says how many
 earlier ones were left out. A dispatch that cannot advance is logged and does not hold back
-the dispatches of other tasks. When the harness of a pane that has to start (or be made) again for its
-task cannot be found or read, the engine tries again a few times at growing intervals: the task gets a
-comment at the first failure, and a repeat of the request is answered with the failure. After the last
-try the task returns to `todo`, its attempt closes as “returned” with the reason, and the pane, if it is
-still there, stays idle. A dispatch made while the engine has no link to the process
+the dispatches of other tasks. When the worktree cannot be created, or the harness of a pane that has to
+start (or be made) again for its task cannot be found or read, the engine tries again a few times at
+growing intervals: the task gets a comment at the first failure, and a repeat of the request is answered
+with the failure. After the last try the task returns to `todo` and its attempt closes as “returned” with
+the reason. A pane that the dispatch made for the task and that never ran closes then; a pane that was
+there before stays open without the task. A dispatch made while the engine has no link to the process
 supervisor (it has just started, or is reconnecting) is accepted like the opening of any pane:
 the task is claimed, and its pane starts when the link is back. Until then the pane shows as
 starting and can be closed. If the task is taken back before the first prompt (the pane is closed,
@@ -239,6 +240,14 @@ different workspace even when the caller supplies its identifier directly.
 `task.blocked {type}`, `task.phrase_changed {phrase}`, `task.attention
 {n}`, `loop.tick`, `loop.stopped {reason}`. The client board is a view of
 these events; it does not calculate state.
+
+**The board's controls (Mac).** Filter (one state), Priority (one priority) and, in the list,
+Group (by state, priority or owner) are a view over the tasks the client already holds: they send
+nothing to the engine and are not remembered. While a filter is on, the surface says how many
+tasks it shows and offers to clear it.
+
+**One "New task" (Mac, Linux/Windows).** The surface draws it once: in the toolbar while the
+workspace has tasks, in the empty state while it has none.
 
 ## 13. Outside v1
 Cross-workspace board; automatic priority; event-driven recurring tasks;
