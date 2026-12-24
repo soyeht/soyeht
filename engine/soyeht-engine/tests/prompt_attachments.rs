@@ -473,7 +473,8 @@ fn assert_refused_until_the_disk_answers(rig: &Rig, file: impl Fn(&str) -> Value
     assert!(said.contains("it was not sent"), "{late}");
     let behind = ask(&mut client, "behind");
     assert_eq!(behind["error"]["data"]["kind"], "pane_busy", "{behind}");
-    assert_eq!(gate.holding(), 1);
+    // The late message was refused so soon that its work may not be at the gate yet.
+    gate.wait_for(1);
     drop(gate);
 
     wait_until("the connection sends files again", || {
