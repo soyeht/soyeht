@@ -11,6 +11,10 @@ mod probe;
 
 static LAUNCH_PATH: cache::Cache = cache::Cache::new();
 
+/// The system's program folders, for when nothing else names one.
+#[cfg(unix)]
+const SYSTEM_FOLDERS: &str = "/usr/bin:/bin";
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LaunchPath {
     pub value: String,
@@ -50,7 +54,7 @@ fn resolve_launch_path() -> LaunchPath {
     match probe::login_shell_path() {
         Ok(value) => LaunchPath { value, issue: None },
         Err(issue) => LaunchPath {
-            value: std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()),
+            value: std::env::var("PATH").unwrap_or_else(|_| SYSTEM_FOLDERS.into()),
             issue: Some(issue),
         },
     }
@@ -113,7 +117,7 @@ fn absolute_entries(path: &OsStr) -> OsString {
 
 #[cfg(unix)]
 fn system_folders() -> OsString {
-    "/usr/bin:/bin".into()
+    SYSTEM_FOLDERS.into()
 }
 
 #[cfg(windows)]

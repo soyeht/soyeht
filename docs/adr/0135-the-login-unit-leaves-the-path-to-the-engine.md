@@ -60,8 +60,8 @@ What follows from it:
 **Only absolute entries, for what the engine starts by itself.** A shell's startup files can leave
 an empty entry in `PATH` (`"$UNSET:$PATH"`, a trailing `:`) or a `.`, and both name the folder a
 program runs in. For the engine's git that is a repository someone else may have written: with the
-person's own `filter.lfs.*`, a `git-lfs` at its root would run when the editor, a task review or a
-move reads a changed file, and an `ssh` there when a move pushes. So `launch_search_path()` drops
+person's own `filter.lfs.*`, a `git-lfs` at its root would run when a task review or a move reads a
+changed file (the editor's reads start no filter), and an `ssh` there when a move pushes. So `launch_search_path()` drops
 every empty and relative entry, on every system, and when none is left takes the system's program
 folder, because an empty `PATH` is again the current folder. What the person starts, a harness or
 a terminal (`launch_environment()`), keeps their `PATH` as it is, as their own terminal does: it

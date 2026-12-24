@@ -112,7 +112,7 @@ fn a_slow_file_diff_does_not_hold_back_the_next_file_on_its_connection() {
 #[test]
 fn a_connection_reads_on_while_at_most_eight_of_its_diffs_are_in_progress() {
     const CAP: usize = 8;
-    let rig = Rig::new();
+    let rig = Rig::with_own_search_path();
     let repository = rig.path.join("cap-repository");
     fs::create_dir_all(&repository).unwrap();
     fs::write(repository.join("a.txt"), "a\n").unwrap();

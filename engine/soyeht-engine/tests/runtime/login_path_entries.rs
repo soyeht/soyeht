@@ -121,3 +121,29 @@ fn a_move_and_its_push_start_no_program_of_the_repository() {
     updated(&mut client, "move-entries", "prepared");
     assert_only_the_persons_ran(&rig, &["ssh", "git-lfs"]);
 }
+
+/// The worktree tool is started with the same entries: a program it runs from inside the
+/// repository is the person's.
+#[test]
+fn the_worktree_tool_searches_no_folder_of_the_repository() {
+    let rig = rig_of_a_person_who_requires("lfs");
+    rig.install_fake_harness("config");
+    let repository = initialize_review_repository(&rig.path);
+    add_authors_programs(&rig, &repository, "*.big", "lfs");
+    let stand_in = "#!/bin/sh\ncd \"$2\" && git-lfs\nexit 2\n";
+    replace_link_with_script(&rig.path.join("bin/wt"), stand_in);
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Entries", &repository, "entries");
+
+    let refused = client.request(
+        "task.create",
+        json!({
+            "workspaceId":workspace,"title":"In a worktree","mustNotChange":"Nothing",
+            "executor":{"workspaceDefault":false,"harness":"test-agent","permission":"ask"},
+            "createWorktree":true,"dispatch":true,"idempotencyKey":"entries-task"
+        }),
+    );
+
+    assert!(refused["error"].is_object(), "{refused}");
+    assert_only_the_persons_ran(&rig, &["git-lfs"]);
+}
