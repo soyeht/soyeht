@@ -150,6 +150,37 @@
     #expect(try stage.key(heldBy: 0) == [0])
   }
 
+  @MainActor @Test func aWebPaneWatchesTheTrackpadsGesturesAsWellAsPressesKeysAndScrolls() {
+    for type: NSEvent.EventTypeMask in [
+      .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel, .magnify,
+      .smartMagnify, .swipe,
+    ] {
+      #expect(WebPagePersonInput.watched.contains(type))
+    }
+    #expect(!WebPagePersonInput.watched.contains(.mouseMoved))
+  }
+
+  @MainActor @Test func anEditFromTheMenuBarIsThePagesThatHoldsTheKeyboard() throws {
+    let stage = try Stage(tab: nil)
+    try #require(stage.window.makeFirstResponder(stage.pages[1]))
+    @MainActor func takers(_ action: Selector?, keyWindow: NSWindow?) -> [Int] {
+      (0..<2).filter {
+        WebPagePersonInput.takes(
+          menuAction: action, page: stage.pages[$0], keyWindow: keyWindow)
+      }
+    }
+    for action in [
+      #selector(NSText.paste(_:)), #selector(NSText.cut(_:)), #selector(NSText.delete(_:)),
+      Selector(("undo:")), #selector(NSApplication.orderFrontCharacterPalette(_:)),
+    ] {
+      #expect(takers(action, keyWindow: stage.window) == [1], "\(action)")
+    }
+    #expect(takers(#selector(NSText.copy(_:)), keyWindow: stage.window) == [])
+    #expect(takers(nil, keyWindow: stage.window) == [])
+    // Chosen while another window is in front, the item acts there.
+    #expect(takers(#selector(NSText.paste(_:)), keyWindow: nil) == [])
+  }
+
   @MainActor @Test func touchingAnotherPaneLeavesAPaneHandedBackWithTheAgent() throws {
     var handoffs = [WebControlHandoff(), WebControlHandoff()]
     for pane in 0..<2 { handoffs[pane].noteAgentDriving() }
