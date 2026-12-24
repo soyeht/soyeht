@@ -1,3 +1,4 @@
+import Observation
 import SoyehtProtocol
 
 /// A question the app asks in its own flat sheet (ADR 0191), never in a system alert: the words
@@ -188,6 +189,42 @@ public struct QuestionPresentation: Equatable, Identifiable, Sendable {
     Self(
       id: id, title: title, message: message, confirmTitle: confirmTitle,
       dismissTitle: ClientPolicy.cancel, isDestructive: true)
+  }
+}
+
+/// The question sheets on screen. A window presents one at a time, and one asked for while
+/// another leaves has no certain order, so a message raised then waits until that one has gone.
+@MainActor @Observable public final class QuestionTurns {
+  public static let shared = QuestionTurns()
+
+  /// Held by a sheet's view for as long as it lives. A sheet torn down with what presented it
+  /// may never report that it went; it stops counting when this is released.
+  public final class Sheet {
+    public init() {}
+  }
+
+  private struct Shown {
+    weak var sheet: Sheet?
+    let question: QuestionPresentation.ID
+  }
+
+  private var shown: [ObjectIdentifier: Shown] = [:]
+
+  public init() {}
+
+  public func appeared(_ sheet: Sheet, asking question: QuestionPresentation) {
+    shown[ObjectIdentifier(sheet)] = Shown(sheet: sheet, question: question.id)
+  }
+
+  public func disappeared(_ sheet: Sheet) { shown[ObjectIdentifier(sheet)] = nil }
+
+  /// `message`, once no other question is on screen. What raised it keeps it until it is
+  /// answered, so waiting never loses it.
+  public func turn(of message: QuestionPresentation?) -> QuestionPresentation? {
+    guard let message,
+      !shown.values.contains(where: { $0.sheet != nil && $0.question != message.id })
+    else { return nil }
+    return message
   }
 }
 
