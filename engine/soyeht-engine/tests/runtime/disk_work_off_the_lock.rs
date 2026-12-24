@@ -61,11 +61,6 @@ fn assert_prints(client: &mut Client, pane: &str, watcher: &mut Client) {
         json!({"paneId":pane,"bytes":STANDARD.encode("echo printed-$((40+2))\n"),
             "idempotencyKey":Uuid::new_v4().to_string()}),
     );
-    read_printed(watcher);
-}
-
-/// Reads what the engine sends `watcher` until what the shell was asked to print is in it.
-fn read_printed(watcher: &mut Client) {
     let deadline = Instant::now() + assertion_timeout();
     let mut shown = Vec::new();
     while !String::from_utf8_lossy(&shown).contains("printed-42") {
@@ -101,7 +96,9 @@ fn reply_after_the_others(rig: &Rig, asker: &mut Client, method: &str, params: V
 fn a_terminal_whose_history_waits_for_the_disk_holds_back_nobody() {
     let rig = Rig::new();
     let (mut asker, mut other) = (rig.client(), rig.client());
-    let (_, slow) = asker.create(&rig);
+    let folder = rig.path.join("slow");
+    fs::create_dir(&folder).unwrap();
+    let (_, slow) = asker.create_in(&folder, "slow-pane");
     let (_, shell) = other.create(&rig);
     let (mut slow_watcher, mut watcher) = (rig.client(), rig.client());
     slow_watcher.tail(&slow);
@@ -113,9 +110,16 @@ fn a_terminal_whose_history_waits_for_the_disk_holds_back_nobody() {
     other.call("engine.status", json!({}));
     assert_prints(&mut other, &shell, &mut watcher);
     assert_prints(&mut asker, &slow, &mut slow_watcher);
-    let mut late = rig.client();
-    late.tail(&slow);
-    read_printed(&mut late);
+    let (_, replay) = rig.client().tail(&slow);
+    let shown = replay.iter().flat_map(|frame| match frame {
+        Frame::Terminal { bytes, .. } => bytes.as_slice(),
+        _ => &[],
+    });
+    let shown = shown.copied().collect::<Vec<_>>();
+    let printed = String::from_utf8_lossy(&shown)
+        .matches("printed-42")
+        .count();
+    assert_eq!(printed, 2, "the replay lacks what is not written yet");
     assert_eq!(gate.holding(), 1, "the write left the gate by itself");
 }
 
