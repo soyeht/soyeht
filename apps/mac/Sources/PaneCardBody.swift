@@ -87,7 +87,9 @@ struct PaneCardBody: View {
       MacTerminal(client: client, paneId: pane.paneId)
         .environment(
           \.terminalKeyboardInputEnabled,
-          terminalKeyboardInputEnabled && client.selectedPaneId == pane.paneId)
+          terminalKeyboardInputEnabled && client.selectedPaneId == pane.paneId
+        )
+        .modifier(PaneShownReport(client: client, paneId: pane.paneId, isVisible: isVisible))
       if let gap = client.gapText(for: pane.paneId) {
         Label(gap, systemImage: TerminalStatePresentation.recordedGap.systemImage)
           .font(MacTheme.ui(MacTheme.TypeScale.control))

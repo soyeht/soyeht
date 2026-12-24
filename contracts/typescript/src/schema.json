@@ -19473,6 +19473,7 @@
       "machineSshUnusable": "SSH on this computer could not start: its configuration has an error, or the program is missing.",
       "machineVersion": "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both.",
       "machineUnreachable": "This machine cannot be reached. Soyeht keeps trying.",
+      "machineAway": "Its workspaces and panes open here once it is connected.",
       "machineNotSoyeht": "This machine answered with something that is not Soyeht.",
       "machineEngineChanged": "The Soyeht on this machine is not the one this app knew: it was set up again, or another machine answered. Nothing kept for the old one is used until you confirm.",
       "machineEngineChangedConfirm": "Use this machine",

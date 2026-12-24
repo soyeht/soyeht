@@ -68,6 +68,21 @@ impl Workbench {
             return;
         };
         registry.sync(self.web_panes());
+        self.tell_pages_of_agents();
+    }
+
+    /// Each page learns whether an agent has driven its pane, however young the page is.
+    fn tell_pages_of_agents(&self) {
+        let Some(registry) = &self.web else {
+            return;
+        };
+        for pane in self.web_panes() {
+            if self.state.agent_has_driven(&pane.pane_id)
+                && let Some(page) = registry.get(&pane.pane_id)
+            {
+                page.control().note_agent_driving();
+            }
+        }
     }
 
     /// The web panes of the machine in view.
@@ -80,7 +95,12 @@ impl Workbench {
 
     fn web_signal(&mut self, signal: &Signal, cx: &mut Context<Self>) {
         match signal {
-            Signal::Created(_) => cx.notify(),
+            Signal::Created(_) => {
+                if self.machines.in_view_is_local() {
+                    self.tell_pages_of_agents();
+                }
+                cx.notify();
+            }
             Signal::Frame(pane_id) => {
                 if let Some(surface) = self
                     .panes
