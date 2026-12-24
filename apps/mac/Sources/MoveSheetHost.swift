@@ -40,7 +40,7 @@ struct MoveSheetHost: ViewModifier {
   func body(content: Content) -> some View {
     content
       .onChange(of: entry, initial: true) { _, entry in menu.reportMove(entry, by: owner) }
-      .onDisappear { menu.reportMove(nil, by: owner) }
+      .onDisappear { menu.moveReportEnded(by: owner) }
       .overlay(alignment: .top) {
         if let banner = unfinished {
           MoveUnfinishedBanner(banner: banner) { reopen(banner.move, $0) }

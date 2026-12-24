@@ -7,16 +7,16 @@ import Testing
 /// The model of the sheet over the scripted engines of the move vector: what the person's choices
 /// make the carriers ask, and what the carriers' answers leave on the sheet.
 
-/// A model over the one computer of a rig.
+/// A model over the computer of a rig, and the ones `before` it in the list.
 @MainActor
 private func model(
-  over rig: MoveRig, open: (index: Int, moveId: String)? = nil
+  over rig: MoveRig, open: (index: Int, moveId: String)? = nil, before: [MoveComputer] = []
 ) -> MoveSheetModel {
   MoveSheetModel(
     paneId: "pane-1", harness: "Claude Code",
     source: MoveParty(
       machine: rig.source, peer: MovePeer(engineId: "engine-laptop", name: "laptop")),
-    computers: [
+    computers: before + [
       MoveComputer(
         engineId: "engine-server", name: "server",
         party: MoveParty(
@@ -95,6 +95,35 @@ struct MoveSheetModelTests {
     model.checkAgain()
     try await waitUntil { model.sheet.chosen == 0 }
     #expect(asked(rig) == 1)
+  }
+
+  @Test("a computer that never answers holds the choice until its request times out")
+  func aSilentComputerIsWaitedForAsLongAsItsRequest() async throws {
+    let rig = try scriptedRig("{\"target\": {\"withProject\": true}}")
+    let (client, gate) = (EngineClient(socket: ""), MoveGate())
+    client.requestStub = { method, _ in
+      await gate.hold()
+      throw ClientFailure.requestTimeout(method.rawValue)
+    }
+    let silent = MoveComputer(
+      engineId: "engine-silent", name: "silent",
+      party: MoveParty(
+        machine: EngineMoveMachine(client: client),
+        peer: MovePeer(engineId: "engine-silent", name: "silent")), offersMove: nil)
+    let model = model(over: rig, before: [silent])
+    model.check()
+    await gate.untilHeld()
+    try await waitUntil {
+      if case .ready = model.sheet.candidates[1].readiness { true } else { false }
+    }
+    #expect(model.sheet.chosen == nil && !model.sheet.canMove, "the first may still answer")
+    await gate.release()
+    try await waitUntil { model.sheet.chosen == 1 }
+    #expect(model.sheet.canMove)
+    guard case .failed = model.sheet.candidates[0].readiness else {
+      Issue.record("\(model.sheet.candidates[0].readiness)")
+      return
+    }
   }
 
   @Test("a computer that did not answer is asked again on its own button")

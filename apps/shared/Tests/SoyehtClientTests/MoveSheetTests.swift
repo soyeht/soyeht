@@ -296,6 +296,7 @@ struct MoveSheetTests {
   func everyChoice() throws {
     for found in ContractVector.cases(try ContractVector.load("move")["preselected"], "cases") {
       let name = try need(found["name"].string, "name")
+      try ContractVector.expectKeys(found, ["name", "computers", "steps"], name)
       let count = try need(found["computers"].int, name)
       var sheet = MoveSheet(
         paneId: "p", harness: "", computers: (0..<count).map { ("e\($0)", "Computer \($0)") })
