@@ -1,4 +1,5 @@
 use crate::{
+    agents::{self, prompt},
     auth,
     core::Core,
     editor::project_tree,
@@ -179,9 +180,12 @@ impl Core {
             .values()
             .filter(|c| c.actor.as_ref().and_then(|a| a.device_id.as_ref()) == Some(&id))
             .count()
-            >= 8
+            >= limits::DEVICE_CONNECTIONS
         {
-            return Err(errors::unauthorized("Device connection limit reached"));
+            // Only a device that has just proved who it is reads this code.
+            return Err(errors::connection_limit_reached(
+                client_policy::DEVICE_CONNECTION_LIMIT,
+            ));
         }
         Ok((id, engine_proof))
     }
@@ -447,9 +451,8 @@ impl Core {
             method if method_family::HARNESS_CUSTOM.contains(&method) => {
                 self.agent_custom_harness(connection, method, params)?
             }
-            method if crate::agents::methods::handles(method) => {
-                self.agent_method(connection, method, params, attachments.prompt)?
-            }
+            method::PANE_PROMPT => return prompt(self, connection, params, attachments.prompt),
+            m if agents::methods::handles(m) => self.agent_method(connection, m, params)?,
             method if crate::agents::methods::handles_peer(method) => {
                 return self.agent_peer(connection, method, params);
             }
@@ -460,7 +463,7 @@ impl Core {
             }
             method::PANE_COMMANDS_LIST => self.pane_commands_list(params)?,
             method if crate::skills::handles(method) => {
-                self.skills_request(connection, method, params)?
+                return self.skills_request(connection, method, params);
             }
             method::USAGE_LIST => self.usage_list()?,
             method::USAGE_REFRESH => return self.usage_refresh(connection, params),
@@ -485,6 +488,7 @@ impl Core {
             method::FILE_DIFF => return self.file_diff(params),
             method::WRITING_ASSET_READ => return self.writing_asset_read(params),
             method::WRITING_SECTION_LIST => return self.writing_section_list(params),
+            method::WRITING_STRUCTURE => return self.writing_structure(connection, params),
             method::FILE_SEARCH => return self.file_search(connection, params),
             m if project_tree::handles(m) => return self.project_tree(connection, m, params),
             method::PROJECT_FOLDER_CREATE => project_folder::create(self, connection, params)?,

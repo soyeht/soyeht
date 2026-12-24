@@ -6,6 +6,7 @@
 //! machine in view and on no other.
 
 pub(crate) mod form;
+mod press;
 
 use super::Workbench;
 use crate::{
@@ -19,11 +20,14 @@ use crate::{
     writing_ui::Places,
 };
 use gpui::{Context, Task};
+use press::show_dialling;
 use soyeht_client::{
-    Command, Effect, Engine, Error, Event, InView, State,
+    Command, Connection, Effect, Engine, Error, Event, InView, State,
     attention::Cursor,
     file_links::Dialect,
-    machines::{self, Clock, Linger, MachineId, NotAdded, Presence, Route, Set, Target},
+    machines::{
+        self, Clock, EngineInView, Linger, MachineId, NotAdded, Presence, Route, Set, Target,
+    },
     r#move::Held,
 };
 use soyeht_protocol::client_policy::{MACHINE_NOT_SAVED, MACHINE_SAME_ENGINE};
@@ -276,6 +280,17 @@ impl Roster {
         self.presences.get(&self.current)
     }
 
+    /// What a place with nothing to draw may say, `state` being the replica of the machine in view.
+    pub(crate) fn engine_in_view(&self, state: &State) -> EngineInView {
+        let silent = Presence::default();
+        let machine = (!self.in_view_is_local()).then(|| self.presence().unwrap_or(&silent));
+        EngineInView::of(
+            machine,
+            state.connection == Connection::Connected,
+            state.readiness().complete,
+        )
+    }
+
     /// The replica of `id` when it is not the one in view.
     pub(crate) fn parked_state(&self, id: &MachineId) -> Option<&State> {
         self.parked.get(id).map(|parked| &parked.state)
@@ -427,9 +442,7 @@ pub(crate) fn try_again(window: &mut Workbench, id: &MachineId, cx: &mut Context
     if let Some(machine) = window.machines.set.machine(id) {
         machine.engine.try_again();
     }
-    if let Some(presence) = window.machines.presences.get_mut(id) {
-        presence.trying_again();
-    }
+    show_dialling(window, id, cx);
     cx.notify();
 }
 
@@ -455,9 +468,7 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
     if let Some(answered) = answered {
         let replaced = window.machines.set.confirm(id, &answered);
         end_moves_of(window, id, replaced.as_deref());
-        if let Some(presence) = window.machines.presences.get_mut(id) {
-            presence.trying_again();
-        }
+        show_dialling(window, id, cx);
         // What was kept for the old engine is dropped with its replica, in view or parked.
         if let Some(parked) = window.machines.parked.get_mut(id) {
             *parked = Parked::new();
@@ -587,7 +598,7 @@ pub(crate) mod testing {
         }
     }
 
-    fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
+    pub(crate) fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
         serde_json::from_value(value).unwrap()
     }
 
