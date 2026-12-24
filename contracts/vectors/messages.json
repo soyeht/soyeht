@@ -9092,6 +9092,11 @@
     }
   },
   {
+    "name": "FileConflictChoice",
+    "type": "FileConflictChoice",
+    "value": "draft"
+  },
+  {
     "name": "FileDiagnosticsParams",
     "type": "FileDiagnosticsParams",
     "value": {
