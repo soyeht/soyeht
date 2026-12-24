@@ -112,6 +112,27 @@ the new agent may read if desired.
 - `pane.harness_switch_failed` {pane, from, to, reason} — the pane stays on
   the old harness, whose process and session never stopped.
 
+## What the person sees during a switch
+
+The same on the Mac, the iPhone and iPad and the Windows and Linux app. The words are
+`x-clientPolicy` texts and the cases are `contracts/vectors/harness-switch.json`.
+
+- The popover that asked closes when `pane.harness_switch_started` arrives, not on the answer of
+  the request, which comes only when the switch ends. A request the engine does not take starts
+  nothing: the popover stays and says why.
+- From `started` to `done` or `failed` the pane says "Starting <agent>..." above the composer, and
+  its header says "starting". The composer keeps what is typed and sends nothing; the model,
+  effort and permission menus take no press, and a choice made in one that was already open is
+  not sent. `done` does not mean the pane is idle.
+- A switch that started and failed is said in the same place, with the engine's reason, until the
+  person has read it.
+- An open popover of the harness chip keeps its rows' places: an event that would add or remove one
+  (the pane's agent changes, a sign-in completes) closes it, and the model and effort block keeps
+  its height while the models load.
+- A control of the popover that ends something does not act on the second click of a double click,
+  as the click itself counts it, never a timer of the app: a quick click somewhere else is a first
+  click and acts. Signing out is asked first.
+
 ## What other apps do that is already in the prompt
 
 - Git and task facts alongside the conversation

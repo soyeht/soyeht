@@ -57,31 +57,120 @@ public struct WritingMarkdownProjection: Equatable, Sendable {
     self.spans = spans
   }
 
-  public static func render(
+  static func render(
     source: String, firstLine: UInt32 = 0, activeLine: UInt32
   ) -> WritingMarkdownProjection {
-    let sourceLines = source.components(separatedBy: "\n")
-    let tableLines = tableLineIndexes(sourceLines)
-    let display = NSMutableString(string: source)
-    var lines: [WritingMarkdownLine] = []
+    var page = WritingMarkdownPage()
+    return page.update(source: source, firstLine: firstLine, activeLine: activeLine).projection
+  }
+}
+
+/// The lines of a page of Markdown, kept from one key to the next: only those that are not drawn
+/// as before are read and projected again.
+struct WritingMarkdownPage {
+  /// What an update changed: the lines from the first to the last that are drawn otherwise. Their
+  /// projection counts from its own start, and takes the place of `range` in the text before.
+  struct Change {
+    let range: NSRange
+    let projection: WritingMarkdownProjection
+  }
+
+  private struct Line {
+    let source: String
+    let shape: WritingMarkdownLineShape
+    /// With the line break after it.
+    var length = 0
+    var hasBreak = false
+    var kind = WritingMarkdownLineKind.blank
+    var raw = false
+
+    /// Whether `other` is the same source sign for sign: for `==` an accent of its own is the same
+    /// as the letter that has it.
+    func holds(_ other: String) -> Bool { source.utf8.elementsEqual(other.utf8) }
+
+    /// Whether a line with the same source is drawn like this one.
+    func isDrawn(like other: Line) -> Bool {
+      kind == other.kind && raw == other.raw && hasBreak == other.hasBreak
+    }
+  }
+
+  private var lines: [Line] = []
+
+  mutating func update(source: String, firstLine: UInt32, activeLine: UInt32) -> Change {
+    let old = lines
+    let sources = source.components(separatedBy: "\n")
+    let shorter = min(old.count, sources.count)
+    var head = 0
+    while head < shorter, old[head].holds(sources[head]) { head += 1 }
+    var tail = 0
+    while tail < shorter - head,
+      old[old.count - tail - 1].holds(sources[sources.count - tail - 1])
+    { tail += 1 }
+    lines.replaceSubrange(
+      head..<(old.count - tail),
+      with: sources[head..<(sources.count - tail)].map {
+        Line(source: $0, shape: WritingMarkdownProjection.shape(of: $0), length: $0.utf16.count + 1)
+      })
+    classify(firstLine: firstLine, activeLine: activeLine)
+
+    var (first, last) = (0, 0)
+    while first < head, lines[first].isDrawn(like: old[first]) { first += 1 }
+    while last < tail,
+      lines[lines.count - last - 1].isDrawn(like: old[old.count - last - 1])
+    { last += 1 }
+    let before = Self.length(old[..<first])
+    return Change(
+      range: NSRange(location: before, length: Self.length(old[first..<(old.count - last)])),
+      projection: projection(of: first..<(lines.count - last), firstLine: firstLine))
+  }
+
+  /// What a line is depends on the lines around it: a block of code, and the rows of a table.
+  private mutating func classify(firstLine: UInt32, activeLine: UInt32) {
+    let tables = WritingMarkdownProjection.tableLineIndexes(lines.map(\.shape))
+    var inFence = false
+    for index in lines.indices {
+      let own = lines[index].shape.own
+      if own == .codeFence { inFence.toggle() }
+      lines[index].kind =
+        inFence && own != .codeFence
+        ? .code : own ?? (tables.contains(index) ? .table : .paragraph)
+      lines[index].raw = firstLine &+ UInt32(clamping: index) == activeLine
+      lines[index].hasBreak = index + 1 < lines.count
+    }
+  }
+
+  private func projection(of range: Range<Int>, firstLine: UInt32) -> WritingMarkdownProjection {
+    let display = NSMutableString()
+    for line in lines[range] { display.append(line.hasBreak ? line.source + "\n" : line.source) }
+    var projected: [WritingMarkdownLine] = []
     var spans: [WritingMarkdownSpan] = []
     var offset = 0
-    var inFence = false
-    for (index, sourceLine) in sourceLines.enumerated() {
-      let absolute = firstLine &+ UInt32(clamping: index)
-      let raw = absolute == activeLine
-      let classified = classify(sourceLine, table: tableLines.contains(index), inFence: &inFence)
-      let length = sourceLine.utf16.count
-      let range = NSRange(location: offset, length: length)
-      lines.append(
-        WritingMarkdownLine(line: absolute, range: range, kind: classified, rawSyntax: raw))
-      projectLine(
-        sourceLine, kind: classified, globalOffset: offset, raw: raw,
-        display: display, spans: &spans)
-      offset += length + (index + 1 < sourceLines.count ? 1 : 0)
+    for index in range {
+      let line = lines[index]
+      projected.append(
+        WritingMarkdownLine(
+          line: firstLine &+ UInt32(clamping: index),
+          range: NSRange(location: offset, length: line.length - 1), kind: line.kind,
+          rawSyntax: line.raw))
+      WritingMarkdownProjection.projectLine(
+        line.source, kind: line.kind, globalOffset: offset, raw: line.raw, display: display,
+        spans: &spans)
+      offset += line.length
     }
-    return WritingMarkdownProjection(text: display as String, lines: lines, spans: spans)
+    return WritingMarkdownProjection(text: display as String, lines: projected, spans: spans)
   }
+
+  private static func length(_ lines: ArraySlice<Line>) -> Int {
+    lines.reduce(0) { $0 + $1.length } - (lines.last?.hasBreak == false ? 1 : 0)
+  }
+}
+
+/// What a line is by itself.
+private struct WritingMarkdownLineShape {
+  /// Nil for a paragraph, which can be a row of a table.
+  let own: WritingMarkdownLineKind?
+  let hasBar: Bool
+  let separatesTable: Bool
 }
 
 extension WritingMarkdownProjection {
@@ -93,22 +182,20 @@ extension WritingMarkdownProjection {
   fileprivate static let link = try? NSRegularExpression(
     pattern: #"(!?)\[([^\]\n]+)\]\(([^)\n]+)\)"#)
 
-  fileprivate static func classify(
-    _ line: String, table: Bool, inFence: inout Bool
-  ) -> WritingMarkdownLineKind {
+  fileprivate static func shape(of line: String) -> WritingMarkdownLineShape {
+    let hasBar = line.contains("|")
+    return WritingMarkdownLineShape(
+      own: ownKind(of: line), hasBar: hasBar, separatesTable: hasBar && isTableSeparator(line))
+  }
+
+  private static func ownKind(of line: String) -> WritingMarkdownLineKind? {
     let trimmed = line.trimmingCharacters(in: .whitespaces)
-    if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-      inFence.toggle()
-      return .codeFence
-    }
-    if inFence { return .code }
+    if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") { return .codeFence }
     if trimmed.isEmpty { return .blank }
     if let heading = headingPrefix(line) { return .heading(level: heading.level) }
     if trimmed.hasPrefix("![") { return .image }
     if quoteMarker(line) != nil { return .quote }
-    if let list = listMarker(line) { return .listItem(depth: list.depth, ordered: list.ordered) }
-    if table { return .table }
-    return .paragraph
+    return listMarker(line).map { .listItem(depth: $0.depth, ordered: $0.ordered) }
   }
 
   fileprivate static func projectLine(
@@ -260,14 +347,14 @@ extension WritingMarkdownProjection {
     return (NSRange(location: start, length: index - start + 1), depth, true)
   }
 
-  fileprivate static func tableLineIndexes(_ lines: [String]) -> Set<Int> {
+  fileprivate static func tableLineIndexes(_ lines: [WritingMarkdownLineShape]) -> Set<Int> {
     var result: Set<Int> = []
-    for index in lines.indices where isTableSeparator(lines[index]) {
-      guard index > 0, lines[index - 1].contains("|") else { continue }
+    for index in lines.indices where lines[index].separatesTable {
+      guard index > 0, lines[index - 1].hasBar else { continue }
       result.insert(index - 1)
       result.insert(index)
       var body = index + 1
-      while body < lines.count, lines[body].contains("|") {
+      while body < lines.count, lines[body].hasBar {
         result.insert(body)
         body += 1
       }
