@@ -7,7 +7,8 @@
 
   // A writing pane gives up an edit the engine refuses and shows the engine's text. Left on screen,
   // the refused letter hides that it is not in the file, and moves the place of every key after it.
-  // Text typed on a file that changed meanwhile can be an hour of work: it stays, and typing pauses.
+  // Text typed on a file that changed meanwhile can be an hour of work: it stays, and typing
+  // pauses.
 
   /// "abc" is in the file.
   @MainActor private func writingPane(_ kind: WritingSurfaceKind) async throws -> WritingSurface {
