@@ -4,9 +4,9 @@
 use super::{
     disk_work_off_the_lock::{
         Gate, assert_a_closed_workspace_gets_no_pane, assert_a_repeat_makes_one_pane,
-        others_served_during, panes_of, reply_after_the_others,
+        others_served_during, panes_of, reply_after_the_others, session_folders,
     },
-    task_dispatch::chief_of_a_workspace,
+    task_dispatch::{chief_of_a_workspace, wait_dispatched},
     *,
 };
 
@@ -42,6 +42,23 @@ fn signed_out_agent(rig: &Rig) -> (Client, String, String) {
         client.pane(&pane)["phrase"] == "Sign-in required"
     });
     (client, workspace, pane)
+}
+
+/// A task to do in a new workspace, which is returned with it.
+fn task_to_do(rig: &Rig, client: &mut Client) -> (String, Value) {
+    rig.install_fake_harness_with(&[]);
+    let workspace = client.add_workspace(&rig.path, "tasks");
+    let task = client.call(
+        "task.create",
+        json!({"workspaceId":workspace,"title":"Build it","mustNotChange":"Keep the boundary",
+            "idempotencyKey":"the-task"}),
+    );
+    (workspace, task["task"]["taskId"].clone())
+}
+
+fn dispatch(workspace: &str, task: &Value, key: &str) -> Value {
+    json!({"workspaceId":workspace,"taskId":task,"idempotencyKey":key,
+        "preset":{"workspaceDefault":false,"harness":"test-agent"}})
 }
 
 #[test]
@@ -173,4 +190,72 @@ fn a_pane_closed_meanwhile_gets_no_sign_in_terminal() {
 
     assert!(reply["error"].is_object(), "{reply}");
     assert!(panes_of(&mut asker, &workspace).is_empty(), "a terminal");
+}
+
+#[test]
+fn dispatching_a_task_holds_back_nobody_else() {
+    let rig = Rig::new();
+    let mut asker = rig.client();
+    let (workspace, task) = task_to_do(&rig, &mut asker);
+
+    let params = dispatch(&workspace, &task, "dispatch");
+    let reply = reply_after_the_others(&rig, &mut asker, "task.dispatch", params);
+
+    let pane = reply["result"]["paneId"].as_str().expect("a pane");
+    wait_dispatched(&mut asker, &workspace, &task, pane);
+}
+
+/// The pane that takes a task with `task.next` starts again for it.
+#[test]
+fn restarting_a_pane_for_the_task_it_took_holds_back_nobody_else() {
+    let rig = Rig::new();
+    let mut client = rig.client();
+    let (workspace, task) = task_to_do(&rig, &mut client);
+    let (mut client, pane) = rig.open_agent(client, &json!(workspace));
+    let before = client.pane(&pane)["generation"].as_u64();
+
+    others_served_during(&rig, "task.next", || {
+        client.call(
+            "pane.prompt",
+            json!({"paneId":pane,"text":"task-claim","idempotencyKey":"claim"}),
+        )
+    });
+
+    let shown = wait_dispatched(&mut client, &workspace, &task, &pane);
+    assert_eq!(shown["task"]["ownerPaneId"], pane.as_str(), "{shown}");
+    wait_until("the pane starts again for its task", || {
+        let current = client.pane(&pane);
+        current["name"] == "Build it" && current["generation"].as_u64() > before
+    });
+}
+
+/// Three dispatches of one task whose harness is read at the same time, two of them the same
+/// request: one of the two requests gets the task, and the other finds it taken.
+#[test]
+fn a_task_taken_meanwhile_is_dispatched_once() {
+    let rig = Rig::new();
+    let mut clients = [rig.client(), rig.client(), rig.client()];
+    let (workspace, task) = task_to_do(&rig, &mut clients[0]);
+
+    let gate = Gate::close(&rig, "task.dispatch");
+    let requests = [0, 1, 2].map(|client| {
+        let key = ["same", "same", "another"][client];
+        clients[client].send("task.dispatch", dispatch(&workspace, &task, key))
+    });
+    gate.wait_for(3);
+    drop(gate);
+    let replies = [0, 1, 2].map(|client| clients[client].wait(requests[client]));
+
+    assert_eq!(replies[0]["result"], replies[1]["result"], "{replies:?}");
+    let (won, lost) = if replies[2]["error"].is_null() {
+        (&replies[2], &replies[0])
+    } else {
+        (&replies[0], &replies[2])
+    };
+    assert_eq!(lost["error"]["data"]["kind"], "task_has_owner", "{lost}");
+    let pane = won["result"]["paneId"].as_str().expect("a pane");
+    let shown = wait_dispatched(&mut clients[0], &workspace, &task, pane);
+    assert_eq!(shown["attempts"].as_array().unwrap().len(), 1, "{shown}");
+    assert_eq!(panes_of(&mut clients[0], &workspace).len(), 1);
+    assert_eq!(session_folders(&rig), 1);
 }

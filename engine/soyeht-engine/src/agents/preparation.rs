@@ -12,6 +12,7 @@ use crate::{
     offload::Offload,
 };
 use serde_json::Value;
+use soyeht_protocol::method;
 use std::{path::Path, sync::Arc, time::Duration};
 
 /// Longest a harness's program may take to be found and read, and the files it starts with to be
@@ -40,8 +41,10 @@ pub(crate) fn prepare_harness<T: Send + 'static>(
         move |core, prepared| {
             // The same request may have made its change while this one prepared. It is answered
             // before anything, such as the folder of a session, is made for it. A harness switch
-            // looks for its own repeat, which waits for the end of the switch.
+            // and a task dispatch look for their own repeat, which goes on with what the first
+            // left to do.
             if !uses_native_rpc_result(method)
+                && method != method::TASK_DISPATCH
                 && let Some(result) = core.repeated_mutation(&connection, method, &params)?
             {
                 return Ok(Outcome::Reply(result));
