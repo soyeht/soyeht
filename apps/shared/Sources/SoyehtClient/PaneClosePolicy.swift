@@ -158,27 +158,28 @@ extension EngineClient {
   /// all the same: the replica has dropped the unsent edits, reported `problem` and read the
   /// file again, so a pane kept open would show text the engine never took (the Mac's text view
   /// can still hold the typed characters, but they no longer match the file), and a second
-  /// close would lose them just as well. Returns false when the engine refused to close an editor
-  /// tab; for another kind of pane the answer comes later, as `problem`.
+  /// close would lose them just as well. Returns once the engine has answered: false when the pane
+  /// is still there, refused or out of reach, and `problem` says why.
   @discardableResult
   public func closePaneSavingEdits(_ paneId: String) async -> Bool {
     guard let pane = panes.first(where: { $0.paneId == paneId }) else { return true }
-    switch pane.mode {
-    case .editor:
-      do { try await closeEditorTab(paneId) } catch {
-        if !absorbMissingPane(paneId, error) {
-          problem = error.localizedDescription
-          return false
+    do {
+      switch pane.mode {
+      case .editor:
+        try await closeEditorTab(paneId)
+      case .writing:
+        if let fileId = editorFiles.values.first(where: { $0.file.paneId == paneId })?.file.fileId {
+          await flushEditorEdits(fileId: fileId)
         }
+        try await closePane(paneId)
+      case .terminal, .agent, .web:
+        try await closePane(paneId)
       }
-    case .writing:
-      if let fileId = editorFiles.values.first(where: { $0.file.paneId == paneId })?.file.fileId {
-        await flushEditorEdits(fileId: fileId)
-      }
-      closePane(paneId)
-    case .terminal, .agent, .web:
-      closePane(paneId)
+      return true
+    } catch {
+      if absorbMissingPane(paneId, error) { return true }
+      problem = error.localizedDescription
+      return false
     }
-    return true
   }
 }

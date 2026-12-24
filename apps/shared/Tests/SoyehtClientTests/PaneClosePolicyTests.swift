@@ -342,6 +342,18 @@ func closingAPaneAlreadyGoneSaysNothing(mode: PaneMode) async throws {
   #expect(client.problem == nil)
 }
 
+/// The answer is that of the close itself, whatever the pane is: the keyboard goes back by it.
+@MainActor @Test(arguments: [PaneMode.terminal, .agent, .web, .writing, .editor])
+func aRefusedCloseSaysThatThePaneIsStillThere(mode: PaneMode) async throws {
+  let client = try client(asking: mode)
+  client.requestStub = { _, _ in throw ClientFailure.remote("internal_error", "Engine failed") }
+  #expect(await !client.closePaneSavingEdits("p"))
+  #expect(client.problem != nil && client.panes.map(\.paneId) == ["p"])
+
+  client.requestStub = { _, _ in .object([:]) }
+  #expect(await client.closePaneSavingEdits("p"))
+}
+
 @MainActor @Test func aWorkspaceClosedElsewhereIsNeverClosedAgain() throws {
   // The engine publishes a `pane.closed` for each pane, then `workspace.closed`.
   let client = try client(asking: .terminal)

@@ -107,6 +107,8 @@ were in a file of 40 lines in 3 of 3 with no pause, in 1 of 3 after 0.1 s and in
   pairing. The other sheets open from a button of a pane or from the engine; a key pressed in the moment
   before one of those is attached still goes to the pane.
 - **A pane that closes** is there until what was typed is saved and the engine has answered. The close takes
-  the keyboard from it in the same call (`paneCloses`), and keys are for nobody until the pane is gone. An
-  editor tab the engine refuses to close has it back, unless the tab beside it is already shown. A writing pane closed by its own button does not say
-  so yet.
+  the keyboard from it in the same call (`closePane(_:on:)`), and keys are for nobody until the pane is
+  gone. When the close ends with the pane still there, refused or with the engine out of reach, it has the
+  keyboard back, whatever its kind. Two cases do not: an editor tab whose neighbour is already shown, and a
+  workspace, whose panes left the window with the selection. A writing pane closed by its own button does
+  not use this rule yet.

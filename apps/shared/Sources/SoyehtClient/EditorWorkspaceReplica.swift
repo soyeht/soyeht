@@ -110,8 +110,7 @@ extension EngineClient {
       }
     }
     editorWorkspace.history[workspaceId]?.removeAll { $0 == paneId }
-    _ = try await mutation(
-      .paneClose, PaneCloseParams(paneId: paneId, idempotencyKey: UUID().uuidString))
+    try await closePane(paneId)
   }
 
   public func moveEditorTab(workspaceId: String, paneId: String, to index: Int) async throws {

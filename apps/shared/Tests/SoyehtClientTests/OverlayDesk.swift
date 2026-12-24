@@ -24,6 +24,7 @@
     let menu = PaneMenuAvailability()
     let view = UUID()
     let model = Model()
+    let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
     let findBar: EditorFindController
 
     /// The menu's command, which reaches the window as the application's does.
@@ -188,7 +189,6 @@
         styleMask: [.titled, .resizable], backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
       menu.report(PaneWindowFacts(destination: .agents), by: view)
-      let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
       findBar = EditorFindController(client: client, fileId: "a")
       window.contentView = NSHostingView(
         rootView: Room(model: model, menu: menu, client: client, find: findBar).environment(menu))

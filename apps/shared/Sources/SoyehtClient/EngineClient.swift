@@ -668,11 +668,9 @@ public final class EngineClient {
     paneLayouts.synchronize(
       workspaceId: workspace.workspaceId, confirmed: paneLayoutState(for: workspace))
   }
-  public func closePane(_ id: String) {
-    perform(onPane: id) {
-      _ = try await self.mutation(
-        .paneClose, PaneCloseParams(paneId: id, idempotencyKey: UUID().uuidString))
-    }
+  func closePane(_ id: String) async throws {
+    _ = try await mutation(
+      .paneClose, PaneCloseParams(paneId: id, idempotencyKey: UUID().uuidString))
   }
   /// Runs `action` without waiting for it; a failure becomes the visible `problem`.
   public func perform(_ action: @escaping @MainActor () async throws -> Void) {

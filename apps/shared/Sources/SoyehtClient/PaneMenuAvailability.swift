@@ -207,8 +207,17 @@ public final class PaneMenuAvailability {
     if paneId == window.facts?.selectedPaneId { keyboard?.paneCloses() }
   }
 
+  /// Closes `paneId`, whatever its kind. When the close ends with the pane still there, it has the
+  /// keyboard back.
+  public func closePane(_ paneId: String, on client: EngineClient) {
+    paneCloses(paneId)
+    Task {
+      if await !client.closePaneSavingEdits(paneId) { paneStays(paneId) }
+    }
+  }
+
   /// The close was refused. The tab beside it may already be the one that is shown.
-  public func paneStays(_ paneId: String) {
+  func paneStays(_ paneId: String) {
     keyboard?.paneStays(selected: paneId == window.facts?.selectedPaneId)
   }
 

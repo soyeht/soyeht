@@ -110,5 +110,35 @@
       try desk.press("X")
       #expect(other.string.contains("X"))
     }
+
+    /// Of any kind: a terminal has no tab beside it and nothing to save.
+    @Test func aPaneTheEngineRefusesToCloseHasTheKeyboardBack() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let terminal = try #require(desk.terminal)
+      var typed = ""
+      let shell = TerminalHost(
+        client: desk.client, acceptsInput: true,
+        sendInput: { typed += String(decoding: $0, as: UTF8.self) })
+      terminal.terminalDelegate = shell
+      desk.client.upsertPane(PaneLayoutFixture.pane("pane-a", workspace: "w", mode: .terminal))
+      var (asked, answers) = (false, false)
+      desk.client.requestStub = { method, _ in
+        asked = asked || method == .paneClose
+        while !answers { try await Task.sleep(for: .milliseconds(5)) }
+        throw ClientFailure.remote("internal_error", "Engine failed")
+      }
+      desk.select("pane-a")
+      desk.window.makeFirstResponder(terminal)
+      desk.menu.closePane("pane-a", on: desk.client)
+      #expect(desk.window.firstResponder === desk.keyboard, "in the same turn")
+      #expect(await desk.until { asked })
+      try desk.press("x")
+      #expect(typed.isEmpty, "the engine has not answered")
+      answers = true
+      #expect(await desk.until { desk.has(terminal) })
+      try desk.press("y")
+      #expect(typed == "y" && terminal.terminalDelegate === shell)
+    }
   }
 #endif

@@ -298,10 +298,7 @@ struct WorkspaceWindow: View {
     }
   }
   private func closePane(_ paneId: String) {
-    menu.paneCloses(paneId)
-    Task { @MainActor in
-      if await !client.closePaneSavingEdits(paneId) { menu.paneStays(paneId) }
-    }
+    menu.closePane(paneId, on: client)
   }
   /// The close of a workspace that waits for its answer. A workspace with no pane has nothing to
   /// lose and closes at once (`PaneClosePolicy`, shared with the iPhone).

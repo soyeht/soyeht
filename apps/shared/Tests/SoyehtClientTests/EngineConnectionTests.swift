@@ -64,9 +64,9 @@
     #expect(resized.viewport.width == 393)
     #expect(resized.viewport.height == 852)
     #expect(webHost.commands.map(\.command) == [.navigate, .resize])
-    client.closePane(web.paneId)
+    await client.closePaneSavingEdits(web.paneId)
     try await until { !client.panes.contains { $0.paneId == web.paneId } }
-    client.closePane(paneId)
+    await client.closePaneSavingEdits(paneId)
     try await until { client.panes.isEmpty }
   }
 
@@ -241,7 +241,7 @@
       baseRevision: try #require(client.editorFiles[opened.file.fileId]?.file.revision))
     try await until { client.editorFiles[opened.file.fileId]?.file.dirty == false }
     #expect(try String(contentsOf: source, encoding: .utf8) == "let value = 6\n")
-    client.closePane(opened.pane.paneId)
+    await client.closePaneSavingEdits(opened.pane.paneId)
     try await until { !client.panes.contains { $0.paneId == opened.pane.paneId } }
   }
 
@@ -295,7 +295,7 @@
       fileId: fileId, title: "Opening", body: "BOB enters", category: .story, order: 0,
       sceneId: structure.scenes.first?.sceneId)
     #expect(saved.beat?.title == "Opening")
-    client.closePane(created.pane.paneId)
+    await client.closePaneSavingEdits(created.pane.paneId)
     try await until { !client.panes.contains { $0.paneId == created.pane.paneId } }
   }
 #endif
