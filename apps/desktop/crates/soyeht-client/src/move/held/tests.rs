@@ -5,13 +5,15 @@ use crate::{
     testing::{pane_json, vector, workspace_json},
 };
 use serde_json::{Value, json};
-use soyeht_protocol::{MoveManifest, MoveUpdatedEvent, Request};
-use std::time::Duration;
+use soyeht_protocol::{MoveManifest, MoveState, MoveUpdatedEvent, Request};
+use std::{sync::mpsc::RecvTimeoutError, time::Duration};
 
 use super::super::{
     Readiness,
     carrier::Checked,
+    mover::tests::mover_in,
     outcome::{Arrival, Cause, Outcome, Refused},
+    tests::script::locked,
 };
 
 /// An engine no request reaches, which offered what it holds; none when it has not said.
@@ -216,32 +218,14 @@ fn a_second_move_is_not_begun_while_one_is_open_and_shows_the_one_that_is() {
 fn closing_ends_the_sheet_before_move_and_hides_it_behind_the_chip_after() {
     let mut held = held();
     ready(&mut held);
-    assert!(held.press(Act::Close, true));
+    assert!(held.press(Act::Close));
     let mut running = self::held();
     ready(&mut running);
     running.sheet.begin();
-    assert!(!running.press(Act::Close, true));
+    assert!(!running.press(Act::Close));
     assert!(!running.shown);
-    assert!(!running.press(Act::Reopen, true));
+    assert!(!running.press(Act::Reopen));
     assert!(running.shown);
-}
-
-#[test]
-fn a_paused_sheet_is_not_closed_when_the_banner_would_not_find_the_move_again() {
-    let mut paused = held();
-    ready(&mut paused);
-    named(&mut paused);
-    self::paused(&mut paused);
-    assert!(
-        !paused.press(Act::Close, false),
-        "a committed move has no banner"
-    );
-    assert!(!paused.press(Act::Cancel, false));
-    assert!(matches!(
-        paused.sheet.stage,
-        Stage::Ended(Ended::Paused { .. })
-    ));
-    assert!(paused.press(Act::Close, true), "the banner finds it again");
 }
 
 #[test]
@@ -311,7 +295,7 @@ fn refused(reason: &str) -> Outcome {
 fn a_sheet_with_no_mover_does_not_go_to_pushing_with_nothing_to_push_with() {
     let mut held = ended_with(refused("too_large"));
     assert!(held.mover.is_none());
-    held.press(Act::Push, true);
+    held.press(Act::Push);
     assert!(
         matches!(held.sheet.stage, Stage::Ended(_)),
         "{:?}",
@@ -325,7 +309,7 @@ fn try_again_asks_the_computers_afresh_instead_of_returning_with_what_they_said(
         cause: Cause::ChangedSinceCapture,
         try_again: true,
     });
-    assert!(!held.press(Act::Back, true));
+    assert!(!held.press(Act::Back));
     assert_eq!(held.sheet.stage, Stage::Choosing);
     assert_eq!(held.sheet.candidates[0].readiness, Readiness::Checking);
     assert_eq!(held.sheet.chosen, None);
@@ -412,46 +396,80 @@ fn banner_state(side: &str, state: &str, moved_to: &str) -> State {
     )
 }
 
-#[test]
-fn the_banner_finds_a_move_again_before_its_commit_and_while_the_other_end_is_in_the_window() {
-    let all = computers();
-    for state in ["preparing", "prepared"] {
-        assert!(
-            finds_again(&banner_state("source", state, "e1"), &all, "p", "m1"),
-            "{state}"
-        );
-    }
-    let prepared = banner_state("source", "prepared", "e1");
-    assert!(!finds_again(&prepared, &all, "p", "other"));
-    // A move this computer holds the target of, and an end the window does not reach, are not
-    // offered by the banner.
-    let arrived = banner_state("target", "arrived", "e1");
-    assert!(!finds_again(&arrived, &all, "p", "m1"));
-    let unreached = banner_state("source", "prepared", "e9");
-    assert!(!finds_again(&unreached, &all, "p", "m1"));
-    assert!(!finds_again(&prepared, &Computers::default(), "p", "m1"));
-    // A move that committed is not the banner's: the pane is its record, which finds it while its
-    // "Bring it back" has a computer to ask.
-    let committed = banner_state("source", "committed", "e1");
-    assert!(finds_again(&committed, &all, "p", "m1"));
-    assert!(!finds_again(&committed, &Computers::default(), "p", "m1"));
+/// The sheet of a move to `e1`, which waits for the person.
+fn waiting() -> Held {
+    let mut held = held();
+    ready(&mut held);
+    named(&mut held);
+    held.sheet.begin();
+    paused(&mut held);
+    held
 }
 
 #[test]
-fn a_paused_sheet_refuses_close_and_cancel_unless_the_move_is_found_again() {
+fn a_paused_sheet_always_closes_and_cancels_nothing() {
+    for act in [Act::Close, Act::Cancel] {
+        let (mover, told, engines) = mover_in(json!({}));
+        let mut held = waiting();
+        held.mover = Some(mover);
+        assert!(held.press(act));
+        // Its thread ends when every call it was asked for is over, and only then the channel closes.
+        drop(held);
+        let last = told.recv_timeout(Duration::from_secs(20));
+        assert_eq!(last, Err(RecvTimeoutError::Disconnected), "{act:?}");
+        let asked = locked(&engines.log);
+        let asked: Vec<&str> = asked.iter().map(|entry| entry.call.as_str()).collect();
+        assert!(asked.is_empty(), "{act:?} sent {asked:?}");
+    }
+}
+
+#[test]
+fn a_paused_sheet_says_where_the_move_stays_when_nothing_else_would_show_it() {
+    let all = computers();
+    let source = "Computer e0";
+    let mut state = banner_state("source", "committing", "e1");
+    // The banner or the record of a source that answers shows the move.
+    assert_eq!(waiting().stays_open(&state, &all), None);
+    state.apply(Event::Disconnected("lost".into()));
+    let said = waiting().stays_open(&state, &all).unwrap();
+    assert!(
+        said.starts_with(&format!("{source} is not answering.")),
+        "{said}"
+    );
+    let mut running = waiting();
+    running.sheet.begin();
+    assert_eq!(running.stays_open(&state, &all), None, "its carrier runs");
+
+    // The other computer left the window: only a removed one is worth adding again.
+    let others = vec![computer("e2", true)];
+    let away = Computers {
+        others,
+        ..computers()
+    };
+    for (gone, again) in [(Gone::Removed, true), (Gone::Replaced, false)] {
+        let mut held = waiting();
+        assert!(!held.engine_changed("e1", gone));
+        paused(&mut held);
+        let said = held.stays_open(&state, &away).unwrap();
+        assert_eq!(said.contains("add Computer e1 again"), again, "{said}");
+        assert!(said.contains(source), "{said}");
+    }
+}
+
+#[test]
+fn a_hidden_sheet_has_a_chip_on_its_pane_before_the_engine_tells_a_phase() {
     let mut held = held();
     ready(&mut held);
-    assert!(
-        !held.refuses(Act::Close, false),
-        "before Move the sheet closes"
-    );
     held.sheet.begin();
-    paused(&mut held);
-    for act in [Act::Close, Act::Cancel] {
-        assert!(held.refuses(act, false));
-        assert!(!held.refuses(act, true));
-    }
-    assert!(!held.refuses(Act::Reopen, false));
+    assert_eq!(held.chip("p"), None, "the sheet is on screen");
+    held.press(Act::Close);
+    assert_eq!(held.chip("p").as_deref(), Some(MOVE_TITLE));
+    assert_eq!(held.chip("q"), None);
+    held.sheet.apply(Update::Report {
+        index: 0,
+        report: crate::r#move::Report::Phase(soyeht_protocol::MovePhase::Packing),
+    });
+    assert_eq!(held.chip("p"), held.sheet.progress());
 }
 
 #[test]
@@ -459,8 +477,11 @@ fn a_sheet_over_an_engine_that_was_replaced_is_over_with_unless_its_move_has_beg
     // It lists the computer and began nothing: "Move" would name the engine that is gone.
     let mut open = held();
     ready(&mut open);
-    assert!(!open.engine_changed("e2"), "an engine it does not list");
-    assert!(open.engine_changed("e1"));
+    assert!(
+        !open.engine_changed("e2", Gone::Replaced),
+        "an engine it does not list"
+    );
+    assert!(open.engine_changed("e1", Gone::Replaced));
 
     // Paused on that computer: it is cancelled, and never finished on the engine that is there now.
     let began = || {
@@ -472,20 +493,20 @@ fn a_sheet_over_an_engine_that_was_replaced_is_over_with_unless_its_move_has_beg
     };
     let mut held = began();
     paused(&mut held);
-    assert!(!held.engine_changed("e1"));
+    assert!(!held.engine_changed("e1", Gone::Replaced));
     assert!(matches!(held.sheet.stage, Stage::Moving { .. }));
     paused(&mut held);
     assert_eq!(offered(&held), [Action::CancelMove, Action::Force]);
 
     // "Try again" is for the engines as they are: the person opens the sheet again.
     let mut held = began();
-    assert!(!held.engine_changed("e1"));
+    assert!(!held.engine_changed("e1", Gone::Replaced));
     let cancelled = Outcome::Stopped {
         cause: Cause::Cancelled,
         try_again: true,
     };
     assert!(!ends(&mut held, cancelled));
-    assert!(held.press(Act::Back, false));
+    assert!(held.press(Act::Back));
 }
 
 #[test]
@@ -499,7 +520,7 @@ fn a_computer_that_is_no_end_of_the_move_changes_its_engine_and_the_move_keeps_i
         held.sheet.begin();
         named(&mut held);
         assert_eq!(held.sheet.chosen, Some(0));
-        assert!(!held.engine_changed("e3"));
+        assert!(!held.engine_changed("e3", Gone::Replaced));
         held
     };
     let mut held = began();
@@ -508,12 +529,12 @@ fn a_computer_that_is_no_end_of_the_move_changes_its_engine_and_the_move_keeps_i
     // The turn is stopped and the move made again, to the computer that is as it was.
     let mut held = began();
     ends(&mut held, refused("turn_running"));
-    assert!(!held.press(Act::StopAndMove, false));
+    assert!(!held.press(Act::StopAndMove));
     assert!(matches!(held.sheet.stage, Stage::Moving { .. }));
     // "Try again" would ask the engine that is there now by the name of the one that is gone.
     let mut held = began();
     ends(&mut held, refused("no_space"));
-    assert!(held.press(Act::Back, false));
+    assert!(held.press(Act::Back));
 }
 
 fn record_of(moved_to: &str) -> State {
@@ -553,34 +574,4 @@ fn bring_it_back_is_not_offered_where_the_record_is_not_or_its_computer_is_not_r
 
 fn record_move(moved_to: &str) -> MoveRecord {
     record_of(moved_to).move_record("p").unwrap()
-}
-
-#[test]
-fn a_pause_closes_while_the_pane_is_the_record_of_that_move_and_not_otherwise() {
-    let all = computers();
-    let record = record_of("e1");
-    assert!(finds_again(&record, &all, "p", "m1"));
-    assert!(!finds_again(&record, &all, "p", "other"), "another move");
-    assert!(!finds_again(&record, &all, "q", "m1"), "another pane");
-    // A move that is still copying is found again by the banner, and by nothing else.
-    let open = json!([{"moveId": "m2", "side": "source", "state": "prepared", "paneId": "p", "peer": peer("e1")}]);
-    let copying = state_with(
-        "agent",
-        json!({"moveId": "m2", "state": "prepared", "peer": peer("e1")}),
-        open,
-    );
-    assert!(finds_again(&copying, &all, "p", "m2"));
-    let away = Computers {
-        others: Vec::new(),
-        ..computers()
-    };
-    assert!(
-        !finds_again(&copying, &away, "p", "m2"),
-        "the other end is not here"
-    );
-    // The record closes a paused sheet at "Close" and at "Cancel".
-    let mut held = Held::bringing_back(&record, &all, "p", |_| {}).unwrap();
-    paused(&mut held);
-    let finds = finds_again(&record, &all, "p", "m1");
-    assert!(held.press(Act::Close, finds));
 }

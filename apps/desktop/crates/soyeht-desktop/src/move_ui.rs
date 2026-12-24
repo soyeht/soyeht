@@ -35,11 +35,10 @@ fn with_held(
 /// a computer it lists changed its engine or was removed, opens another over the computers as they
 /// are, or none when no other is left.
 pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>) {
-    let finds_again = finds_again(window);
     let machine = window.machines.in_view().clone();
     let mut again = None;
     with_held(window, &machine, cx, |held| {
-        let over = held.press(act, finds_again);
+        let over = held.press(act);
         if over && matches!(act, Act::Back | Act::StopAndMove) {
             again = Some(held.sheet.pane_id.clone());
         }
@@ -50,26 +49,13 @@ pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>)
     }
 }
 
-/// Whether the person can find the window's move again once its sheet is closed.
-fn finds_again(window: &Workbench) -> bool {
-    window.moving.as_ref().is_some_and(|held| {
-        held.move_id().is_some_and(|id| {
-            soyeht_client::r#move::finds_again(
-                &window.state,
-                &window.computers,
-                &held.sheet.pane_id,
-                id,
-            )
-        })
-    })
-}
-
-/// Whether the sheet refuses `act` now, for its X to be drawn dimmed as the press ignores it.
-pub(crate) fn refuses(window: &Workbench, act: Act) -> bool {
-    window
-        .moving
-        .as_ref()
-        .is_some_and(|held| held.refuses(act, finds_again(window)))
+/// Whether the sheet is on screen with no other sheet over it: the keys are its own then, and none
+/// reaches a pane under it.
+pub(crate) fn has_keys(window: &Workbench) -> bool {
+    window.moving.as_ref().is_some_and(|held| held.shown)
+        && !window.state.pairing.shown()
+        && window.machines.adding().is_none()
+        && !crate::avatar_settings_ui::shown(window)
 }
 
 /// The row "Move to..." of the pane's menu: whether it works, and why not.
@@ -125,6 +111,17 @@ pub(crate) fn bring_back(window: &mut Workbench, pane_id: &str, cx: &mut Context
     });
 }
 
+/// What the carrier of the move of `machine` tells. A move the person closed the sheet of is not there
+/// any more, and nothing brings its sheet back: its pane shows the move from what the engines say.
+pub(crate) fn hear(
+    window: &mut Workbench,
+    machine: &MachineId,
+    update: Update,
+    cx: &mut Context<Workbench>,
+) {
+    with_held(window, machine, cx, |held| held.told(update));
+}
+
 /// Holds the move `made` makes in the window, unless one is open (which is shown), and hears its
 /// carrier. `true` when a move began.
 fn begin_held(
@@ -149,9 +146,7 @@ fn begin_held(
         window.move_updates = Some(cx.spawn(async move |window, cx| {
             while let Ok(update) = updates.recv().await {
                 if window
-                    .update(cx, |window, cx| {
-                        with_held(window, &machine, cx, |held| held.told(update));
-                    })
+                    .update(cx, |window, cx| hear(window, &machine, update, cx))
                     .is_err()
                 {
                     break;

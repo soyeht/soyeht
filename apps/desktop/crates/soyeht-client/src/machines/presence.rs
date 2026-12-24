@@ -4,7 +4,7 @@
 //! window shows it beside the machine's name without owning any rule of it.
 
 use super::{Held, Reason, RouteEnd, Target, linger_command, scrub};
-use crate::{event::Event, file_links::Dialect};
+use crate::{event::Event, file_links::Dialect, r#move::Gone};
 use soyeht_protocol::client_policy as policy;
 use std::time::{Duration, Instant};
 
@@ -207,6 +207,15 @@ impl Presence {
         }
     }
 
+    /// How the machine leaves the window when the person removes it now: one where another engine
+    /// answers would not bring the old one back by being added again.
+    pub fn removed(&self) -> Gone {
+        match self.changed_to() {
+            Some(_) => Gone::Replaced,
+            None => Gone::Removed,
+        }
+    }
+
     /// The command the person runs once, beside the words: a sign-in or a host key is settled in a
     /// terminal with the target's own `ssh` command, and a machine whose services are not
     /// registered is told the command that registers them.
@@ -331,10 +340,12 @@ mod tests {
         assert_eq!(presence.words(), Some(policy::MACHINE_ENGINE_CHANGED));
         assert_eq!(presence.changed_to(), Some("b"));
         assert!(presence.offers_try_again());
+        assert_eq!(presence.removed(), Gone::Replaced);
         presence.apply(&Event::Held(Held::SameEngine));
         presence.apply(&Event::Disconnected("held".into()));
         assert_eq!(presence.words(), Some(policy::MACHINE_SAME_ENGINE));
         assert_eq!(presence.changed_to(), None);
+        assert_eq!(presence.removed(), Gone::Removed);
     }
 
     #[test]
