@@ -214,7 +214,7 @@ impl Core {
             .as_ref()
             .map(|feedback| feedback.task_id().to_owned());
         let mut state = self.agent_state(&pane_id)?;
-        let prompt = state.enqueue_feedback(
+        state.enqueue_feedback(
             format!("task-feedback:editor:{comment_id}"),
             text,
             self.timestamp(),
@@ -222,11 +222,11 @@ impl Core {
         let mut events = task_feedback
             .as_ref()
             .map_or_else(Vec::new, |feedback| feedback.events());
-        events.push(model::pane_queued(
+        events.push(crate::agents::methods::queued(
             &pane_id,
-            state.queue.len(),
-            vec![prompt.prompt_id.clone()],
-            false,
+            &state,
+            self.now_ms(),
+            None,
         )?);
         let result = review_comment_result(comment_id, task_id, true)?;
         let saved = self.pane(&pane_id)?.stored.clone();
