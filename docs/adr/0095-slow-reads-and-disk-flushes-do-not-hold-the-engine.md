@@ -95,6 +95,13 @@ No choice of calls makes a file system promise not to wait, so no file work stay
   from the supervisor, at the same offsets. It is lost where it was not before in one case: the engine and
   the supervisor are both killed, and the machine is not. Output past the supervisor's 8 MiB is a declared gap.
 
+**Measured.** 20 shells, one printing 20 lines a second for 10 minutes, the old and the new engine side by
+side with their `sessions` folders on the same busy spinning disk: the old one logged 212 slow holds and waits,
+the longest hold 11.3 s, with 42 to 56 s of every minute after the first spent on segment files under the lock;
+the new one logged none, and spent none. On an SSD neither had a slow hold. The price is processor time: about
+0.7 % of one core for a pane that prints all the time (SSD, 2.3 % before and 3.0 % after), because a write is
+a job of its own with a second pass through the lock.
+
 **Not moved.** Agent panes still write and flush under the lock (`Screen::append_flushed`: two places in
 `agents/recovery.rs`, one in `agents/switching/commit.rs`), and the synchronous reads of
 `Screen::read`. `tests/blocking_io_rule.rs` lists the writes by file; the list may not grow. The flushes
