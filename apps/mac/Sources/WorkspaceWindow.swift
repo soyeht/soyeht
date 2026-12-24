@@ -609,18 +609,9 @@ struct WorkspaceWindow: View {
     }.padding(32).frame(maxWidth: .infinity).foregroundStyle(
       MacTheme.ink
     )
-    .confirmationDialog(
-      PairingCopy.revokeQuestion,
-      isPresented: Binding(
-        get: { deviceToRevoke != nil }, set: { if !$0 { deviceToRevoke = nil } })
-    ) {
-      Button("Revoke", role: .destructive) {
-        if let id = deviceToRevoke { client.revokeDevice(id) }
-        deviceToRevoke = nil
-      }
-      Button("Cancel", role: .cancel) { deviceToRevoke = nil }
-    } message: {
-      Text("Connections will close. Access will require pairing again.")
+    .questionSheet(deviceToRevoke == nil ? nil : .revokingDevice) { answer in
+      if answer == .confirm, let id = deviceToRevoke { client.revokeDevice(id) }
+      deviceToRevoke = nil
     }
   }
 
