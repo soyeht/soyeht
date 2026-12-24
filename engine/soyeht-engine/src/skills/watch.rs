@@ -353,6 +353,14 @@ mod tests {
         watches.settled(now + QUIET_MS, |_| true)
     }
 
+    /// The folders read by the end of the burst that begins at `now`, when a real event stream
+    /// may go live at any moment of it, from its own thread. A stream that does asks for one more
+    /// read, which prolongs the burst, so no quiet period ends it; its longest length does.
+    fn read_while_a_stream_starts(watches: &mut Watches, now: i64) -> Vec<(Key, PathBuf)> {
+        assert!(watches.settled(now, |_| true).is_empty());
+        watches.settled(now + BURST_LIMIT_MS, |_| true)
+    }
+
     /// A watched folder whose first read is already done.
     fn followed(root: &Path, polling_only: bool) -> Watches {
         let mut watches = Watches::default();
@@ -360,11 +368,13 @@ mod tests {
             watches.poll_only();
         }
         watches.show("connection", WORKSPACE, root, &[]);
-        assert_eq!(settle(&mut watches, 0).len(), 1, "the catch-up read");
+        let read = read_while_a_stream_starts(&mut watches, 0);
+        assert_eq!(read.len(), 1, "the catch-up read");
         watches
     }
 
-    /// An existing watched folder fed by the returned channel.
+    /// An existing watched folder fed by the returned channel, and by no stream of the system:
+    /// one that started meanwhile would take the channel's place.
     fn injected() -> (
         PathBuf,
         Watches,
@@ -372,7 +382,7 @@ mod tests {
     ) {
         let root = temp_folder();
         std::fs::create_dir_all(&root).unwrap();
-        let mut watches = followed(&root, false);
+        let mut watches = followed(&root, true);
         let events = watches.inject_events(Some(WORKSPACE));
         (root, watches, events)
     }
@@ -417,11 +427,9 @@ mod tests {
         let mut watches = Watches::default();
         // The caller listed the folder (empty), then the stream started.
         watches.show("connection", WORKSPACE, &root, &[]);
-        let folders = watches.settled(0, |_| true);
-        assert!(folders.is_empty());
         // No event ever arrives for the skill written in between, yet the
         // catch-up read finds it.
-        let folders = watches.settled(QUIET_MS, |_| true);
+        let folders = read_while_a_stream_starts(&mut watches, 0);
         assert_eq!(folders, [(workspace_key(), root.clone())]);
         assert!(watches.record(Some(WORKSPACE), &[skill("early")]));
         std::fs::remove_dir_all(&root).unwrap();
@@ -469,17 +477,19 @@ mod tests {
             [(workspace_key(), root.clone())]
         );
         assert!(watches.workspaces[WORKSPACE].0.events.is_none());
-        assert_eq!(
-            settle(&mut watches, 1_000 + PROBE_INTERVAL_MS),
-            [(workspace_key(), root.clone())]
-        );
         // The probe asks for a new stream on its own thread. Whether the system's file-event
         // service answers is not this rule (a busy machine may take minutes or refuse), and a
         // stream that arrives is taken by `a_slow_event_stream_start_..._caught_up`.
-        let folder = &watches.workspaces[WORKSPACE].0;
+        watches.folder_mut(Some(WORKSPACE)).unwrap().polling_only = false;
+        let probe = 1_000 + PROBE_INTERVAL_MS;
+        assert!(watches.settled(probe, |_| true).is_empty());
         assert!(
-            folder.starting.is_some() || folder.events.is_some(),
-            "the stream was asked for again"
+            watches.workspaces[WORKSPACE].0.starting.is_some(),
+            "the stream was asked for again, and only a later turn takes it"
+        );
+        assert_eq!(
+            watches.settled(probe + BURST_LIMIT_MS, |_| true),
+            [(workspace_key(), root.clone())]
         );
         std::fs::remove_dir_all(&root).unwrap();
     }
