@@ -471,5 +471,9 @@ conclusion is `cancelled`; a test that failed gives `failure`, in the step `Gate
 on 2026-12-24, after 15 minutes, with that conclusion and the annotation "The job was not acquired by Runner
 of type hosted even after multiple attempts".
 
+**Two proofs, side by side.** The local full tier stays, and the Mac Studio line is a full alternative to the hosted Macs, not a fallback: a
+change lands on whichever proof arrives first. On 2026-12-24 GitHub dropped 8 of the 11 Mac jobs that measured this change, for want of a runner, while its
+status page, read once that afternoon, showed no incident. A good week is therefore no reason to remove the local path.
+
 The first part that fails still stops the others, so a red Linux part can hide the result of a Mac one. That
 is a choice to look at again with a week of numbers.

@@ -601,8 +601,9 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   are `full` steps. Of these, the hosted check runs the Swift ones before the merge, for a change of Swift
   code: the whole `swift test` of both packages and the app builds of the areas the plan selects, on two Macs
   (`gate mac`, `gate mac-apps`; `FULL_ON_MAC` in `hosted_gate.py`), also for a pull request into another
-  branch than main. So push, wait for them with `gh pr checks <number> --watch`, and fix what they show; a
-  build line of one's own Mac is not needed for it. A change to the gate scripts (`check_all.sh`,
+  branch than main. So push, wait for them with `gh pr checks <number> --watch`, and fix what they show.
+  The Mac Studio line stays a full alternative, not a fallback: a change lands on whichever proof arrives
+  first, because GitHub sometimes has no Mac to give for hours (ADR 0092). A change to the gate scripts (`check_all.sh`,
   `gate_*`, `hosted_gate`, `post_merge*`, `main_watch*`, `remote_gate*`, `e2e*`, the app build scripts) runs
   the full tier instead, and the log says why; a change to their unit tests alone
   (`scripts/test_*.py`) does not. A file that another directory reads (an `include_str!`, a

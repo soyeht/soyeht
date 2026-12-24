@@ -46,6 +46,10 @@ iPhone app builds, unsigned. A pull request into another branch than main gets t
 compared with that branch; nothing reads them as a verdict, and they run again when its base becomes main. An
 edit of the title or body never starts or stops them; a new push, a change of base, a merge or a close stops them.
 
+The local full tier stays, and the Mac Studio line is a full alternative to the hosted Macs, not a fallback: a
+change lands on whichever proof arrives first.
+GitHub sometimes has no Mac to give for hours (ADR 0092, amendment of 2026-12-24).
+
 ```sh
 gh pr checks NUMBER --watch                                   # waits; `gate mac` and `gate mac-apps` are the two
 uv run python scripts/hosted_gate.py parts --run RUN          # one line per part: failed, stopped, or never ran
