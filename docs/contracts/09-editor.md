@@ -168,6 +168,9 @@ watches the disk, keeps history); the app renders and edits.
       file closes it without them.
     - A pane that the engine or another client closes takes its unsent edits with it, and the
       client says so, with the file.
+    - While the engine lacks text typed in the preview tab of a workspace, a file opened there as
+      a preview opens as a permanent tab, so that no preview takes the place of that text. A tab
+      the client does not know to be permanent counts as the preview.
     - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
       over a conflict, and an edit the engine refuses is told and dropped.
 15. Reload when the file changes on disk (engine watcher): the view follows

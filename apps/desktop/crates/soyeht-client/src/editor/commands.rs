@@ -37,6 +37,9 @@ pub enum EditorCommand {
     },
     /// Read the lines of a page.
     Read(PageRequest),
+    /// Reads the engine's text for a discard the person answered for; `ask` names that answer,
+    /// so that no other page is taken for its.
+    Current { page: PageRequest, ask: u64 },
     /// Make edits to the revision `base`: the engine refuses them when the file moved on.
     Write {
         file_id: String,
@@ -48,6 +51,8 @@ pub enum EditorCommand {
         send: u64,
         /// The text is shown in a writing document's field, which has no line for a refusal.
         writing: bool,
+        /// A try before this one already failed in a way that would come again, and was said.
+        told: bool,
         /// How long to wait before it is sent: a write that got no answer is not sent again at
         /// once.
         after: Duration,
@@ -91,14 +96,14 @@ impl EditorCommand {
     /// Whether the pane of the file says what `error` did to a write: the edits are kept and sent
     /// again, or an editor pane's line says why the engine refused them.
     pub(crate) fn failure_is_shown_by_the_pane(&self, error: &Error) -> bool {
-        let Self::Write { writing, .. } = self else {
+        let Self::Write { writing, told, .. } = self else {
             return false;
         };
         match Unsent::of(error) {
             Unsent::Disconnected | Unsent::Late => true,
             Unsent::Refused(_) => !writing,
             Unsent::Recurring => {
-                matches!(error, Error::Io(_) | Error::TerminalNotTakingInput)
+                *told || matches!(error, Error::Io(_) | Error::TerminalNotTakingInput)
             }
         }
     }
@@ -135,6 +140,12 @@ pub enum Failure {
         why: Unsent,
         /// What the engine or the client said of it.
         reason: String,
+    },
+    /// The read a discard waited for did not come.
+    Current {
+        file_id: String,
+        from_line: u32,
+        ask: u64,
     },
     /// An undo or redo that did not come through: the page is read again.
     Replay(String),
@@ -218,6 +229,11 @@ impl Unsent {
 pub enum EditorEvent {
     Opened(Box<FileOpenResult>),
     Page(Box<FileReadResult>),
+    /// The page a discard asked for.
+    Current {
+        ask: u64,
+        read: Box<FileReadResult>,
+    },
     Written {
         file_id: String,
         /// The idempotency key of the write.
@@ -268,7 +284,9 @@ fn request(command: &EditorCommand, author: &FileAuthor) -> Option<Request> {
             preview: preview.then_some(true),
             idempotency_key: key(),
         }),
-        EditorCommand::Read(page) => Request::FileRead(read(page)),
+        EditorCommand::Read(page) | EditorCommand::Current { page, .. } => {
+            Request::FileRead(read(page))
+        }
         EditorCommand::Write {
             file_id,
             base,
@@ -362,6 +380,10 @@ fn outcome(command: &EditorCommand, result: Value) -> Result<Option<Event>> {
         EditorCommand::Read(_) | EditorCommand::Save(_) => {
             EditorEvent::Page(Box::new(serde_json::from_value(result)?))
         }
+        EditorCommand::Current { ask, .. } => EditorEvent::Current {
+            ask: *ask,
+            read: Box::new(serde_json::from_value(result)?),
+        },
         EditorCommand::Write { file_id, key, .. } => EditorEvent::Written {
             file_id: file_id.clone(),
             key: key.clone(),
@@ -416,6 +438,11 @@ pub(crate) fn failure(command: &EditorCommand, error: &Error) -> Option<Event> {
             reason,
         },
         EditorCommand::Replay { file_id, .. } => Failure::Replay(file_id.clone()),
+        EditorCommand::Current { page, ask } => Failure::Current {
+            file_id: page.file_id.clone(),
+            from_line: page.from_line,
+            ask: *ask,
+        },
         EditorCommand::Read(PageRequest {
             file_id,
             from_line,
@@ -536,13 +563,14 @@ mod tests {
 
     #[test]
     fn a_failed_write_is_told_to_the_replica() {
-        let command = EditorCommand::Write {
+        let mut command = EditorCommand::Write {
             file_id: "f".into(),
             base: "3".into(),
             edits: Vec::new(),
             key: "k".into(),
             send: 4,
             writing: false,
+            told: false,
             after: Duration::ZERO,
         };
         let Some(Event::Editor(EditorEvent::Failed(Failure::Write {
@@ -571,5 +599,11 @@ mod tests {
             )
             .is_none()
         );
+        let unreadable = Error::NotOffered("no");
+        assert!(!command.failure_is_shown_by_the_pane(&unreadable));
+        if let EditorCommand::Write { told, .. } = &mut command {
+            *told = true;
+        }
+        assert!(command.failure_is_shown_by_the_pane(&unreadable));
     }
 }

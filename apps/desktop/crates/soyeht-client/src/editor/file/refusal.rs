@@ -2,10 +2,14 @@
 //! copied, and typing is paused until the person sends it again or gives it up, as on the Mac.
 //! The pane of a writing document has nowhere to say it: there the edit is told and dropped.
 
-use super::{Deferred, EditorFile};
-use crate::{Effect, editor::Because};
-use soyeht_protocol::client_policy::{
-    EDITOR_EDITS_PAUSED, EDITOR_EDITS_PAUSED_RETRY, EDITOR_EDITS_STALE,
+use super::{Deferred, EditorFile, send};
+use crate::{
+    Effect,
+    editor::{Because, PAGE_LINES, at_least, commands::EditorCommand},
+};
+use soyeht_protocol::{
+    FileReadResult,
+    client_policy::{EDITOR_EDITS_PAUSED, EDITOR_EDITS_PAUSED_RETRY, EDITOR_EDITS_STALE},
 };
 
 #[derive(Debug, Clone)]
@@ -14,8 +18,9 @@ pub(super) struct Refusal {
     /// False when the text the edits were typed on is gone: sent again, they are refused again.
     retry: bool,
     asked: bool,
-    /// The current text is being read, for the discard the person answered for.
-    loading: bool,
+    /// The current text is being read, for the discard the person answered for: the number of
+    /// that read.
+    loading: Option<u64>,
     load_failed: bool,
 }
 
@@ -58,7 +63,7 @@ impl EditorFile {
             text: format!("{reason} {advice}"),
             retry,
             asked: false,
-            loading: false,
+            loading: None,
             load_failed: false,
         });
         self.pending = None;
@@ -97,34 +102,71 @@ impl EditorFile {
             return Vec::new();
         }
         refusal.load_failed = offline;
-        refusal.loading = !offline;
+        refusal.loading = None;
         if offline {
             return Vec::new();
         }
         let start = self.start();
-        self.reading = None;
-        self.read(start)
+        self.read_current(start)
     }
 
-    /// A page of the engine's text is here: when it is the one a discard waited for, what was
-    /// refused is given up, and the page takes its place.
-    pub(super) fn discard_on_arrival(&mut self) {
-        if self.is_loading_to_discard() {
-            self.refusal = None;
-            self.deferred.clear();
-            self.queue.discard();
-            self.backoff.reset();
+    fn read_current(&mut self, from_line: u32) -> Vec<Effect> {
+        self.discard_asks += 1;
+        let ask = self.discard_asks;
+        if let Some(refusal) = self.refusal.as_mut() {
+            refusal.loading = Some(ask);
         }
+        vec![send(EditorCommand::Current {
+            page: self.request(from_line),
+            ask,
+        })]
     }
 
-    pub(super) fn is_loading_to_discard(&self) -> bool {
-        self.refusal.as_ref().is_some_and(|refusal| refusal.loading)
+    fn waits_for(&self, ask: u64) -> bool {
+        self.refusal
+            .as_ref()
+            .is_some_and(|refusal| refusal.loading == Some(ask))
+    }
+
+    /// The engine's text, read for the discard numbered `ask`: what was refused is given up, and
+    /// the page takes its place. A page of an older text than the file is known to be at gives
+    /// nothing up.
+    pub(in crate::editor) fn current(&mut self, ask: u64, read: &FileReadResult) -> Vec<Effect> {
+        if !self.waits_for(ask) {
+            return Vec::new();
+        }
+        if !at_least(&read.file.revision, &self.doc.revision) {
+            self.discard_not_loaded();
+            return Vec::new();
+        }
+        self.refusal = None;
+        self.deferred.clear();
+        self.queue.discard();
+        self.backoff.reset();
+        self.install(read, PAGE_LINES)
+    }
+
+    /// The read numbered `ask`, of the page at `from_line`, did not come. A file that got shorter
+    /// than that line refuses it: its start is read.
+    pub(in crate::editor) fn current_failed(&mut self, ask: u64, from_line: u32) -> Vec<Effect> {
+        if !self.waits_for(ask) {
+            return Vec::new();
+        }
+        if from_line > 0 {
+            return self.read_current(0);
+        }
+        self.discard_not_loaded();
+        Vec::new()
     }
 
     /// The read a discard waited for did not come.
     pub(super) fn discard_not_loaded(&mut self) {
-        if let Some(refusal) = self.refusal.as_mut().filter(|refusal| refusal.loading) {
-            refusal.loading = false;
+        if let Some(refusal) = self
+            .refusal
+            .as_mut()
+            .filter(|refusal| refusal.loading.is_some())
+        {
+            refusal.loading = None;
             refusal.load_failed = true;
         }
     }

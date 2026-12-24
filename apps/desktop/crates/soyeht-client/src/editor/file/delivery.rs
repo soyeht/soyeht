@@ -46,6 +46,7 @@ impl EditorFile {
             key: out.key,
             send: out.send,
             writing: self.writing,
+            told: self.backoff.is_waiting(),
             after,
         })]
     }
@@ -113,6 +114,10 @@ impl EditorFile {
             self.doc = result.file;
         }
         self.changed_lines = result.changed_lines;
+        // The engine took after all what it had refused, and nothing is left to decide.
+        if !self.has_unsent() {
+            self.refusal = None;
+        }
         let mut effects = self.flush();
         if !self.has_unsent() {
             self.lines = self.doc.line_count;

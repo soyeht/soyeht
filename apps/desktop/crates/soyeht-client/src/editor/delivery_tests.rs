@@ -1,9 +1,11 @@
 //! Typed text while the engine cannot be reached, or does not answer (contract 09, item 14a).
 
 use super::{
-    Because, EditorCommand, Unsent,
+    Because, EditorCommand, EditorEvent, Failure, Unsent,
     selection::Motion,
-    tests::{doc, open, page_text, read, sent, snapshot, type_text, written},
+    tests::{
+        current, current_reads, doc, open, page_text, read, sent, snapshot, type_text, written,
+    },
 };
 use crate::{
     Effect, Event, State,
@@ -161,7 +163,13 @@ fn a_write_with_no_answer_is_sent_again_shortly_and_its_late_failure_is_not_the_
 fn an_answer_that_would_come_again_is_tried_after_a_growing_wait() {
     let mut state = ab();
     let first = writes(&type_text(&mut state, "x")).remove(0);
-    let again = writes(&fail_write(&mut state, "main", Unsent::Recurring)).remove(0);
+    let retried = fail_write(&mut state, "main", Unsent::Recurring);
+    // The tries after the first say nothing new on the window's line.
+    assert!(matches!(
+        sent(&retried).as_slice(),
+        [EditorCommand::Write { told: true, .. }]
+    ));
+    let again = writes(&retried).remove(0);
     let later = writes(&fail_write(&mut state, "main", Unsent::Recurring)).remove(0);
     assert!(Duration::ZERO < again.after && again.after < later.after);
     assert_eq!((later.key, later.text), (first.key, first.text));
@@ -278,30 +286,133 @@ fn only_an_answered_question_discards_and_only_once_the_current_text_is_here() {
 
     // The text cannot be loaded without a connection, or when the read fails.
     disconnect(&mut state);
-    file_mut(&mut state).ask_discard();
-    assert!(file_mut(&mut state).answer_discard(true).is_empty());
+    assert!(discard(&mut state).is_empty());
     assert!(paused(&state).unwrap().2);
     connect(&mut state);
-    file_mut(&mut state).ask_discard();
-    assert_eq!(reads(&file_mut(&mut state).answer_discard(true)), 1);
-    file_mut(&mut state).read_failed(0);
+    let (ask, from) = discard(&mut state)[0];
+    state.apply(failed_current(ask, from));
     assert!(paused(&state).unwrap().2);
     assert!(unsent(&state));
     // Nor when the connection ends before the text is here.
-    file_mut(&mut state).ask_discard();
-    file_mut(&mut state).answer_discard(true);
+    discard(&mut state);
     disconnect(&mut state);
     assert!(paused(&state).unwrap().2);
     connect(&mut state);
     assert!(unsent(&state));
 
-    file_mut(&mut state).ask_discard();
-    file_mut(&mut state).answer_discard(true);
-    state.apply(read("main", "e1", 1, 0, &["ab"], 1));
+    let (ask, _) = discard(&mut state)[0];
+    state.apply(current(ask, read("main", "e1", 1, 0, &["ab"], 1)));
     assert_eq!(paused(&state), None);
     assert!(!unsent(&state));
     assert_eq!(page_text(&state), ["ab"]);
     assert_eq!(writes(&type_text(&mut state, "z")).len(), 1);
+}
+
+/// Answers the question with yes, and says which reads that asked for.
+fn discard(state: &mut State) -> Vec<(u64, u32)> {
+    file_mut(state).ask_discard();
+    current_reads(&file_mut(state).answer_discard(true))
+}
+
+fn failed_current(ask: u64, from_line: u32) -> Event {
+    Event::Editor(EditorEvent::Failed(Failure::Current {
+        file_id: "main".into(),
+        from_line,
+        ask,
+    }))
+}
+
+#[test]
+fn only_the_page_a_discard_asked_for_discards() {
+    let mut state = refused_x();
+    let (first, _) = discard(&mut state)[0];
+    // A page read before the keystroke, and the answer to no discard that stands, change nothing.
+    state.apply(read("main", "e1", 1, 0, &["ab"], 1));
+    let (second, _) = discard(&mut state)[0];
+    state.apply(current(first, read("main", "e1", 1, 0, &["ab"], 1)));
+    assert_eq!(page_text(&state), ["xab"]);
+    assert!(unsent(&state));
+
+    // Nor does a page of an older text than the file is known to be at.
+    saved_at(&mut state, 3);
+    state.apply(current(second, read("main", "e1", 2, 0, &["old"], 1)));
+    assert_eq!(page_text(&state), ["xab"]);
+    assert!(paused(&state).unwrap().2);
+
+    // A file that got shorter than the page on screen is read from its start.
+    let (third, _) = discard(&mut state)[0];
+    let again = current_reads(&state.apply(failed_current(third, 7)));
+    assert_eq!(again, [(third + 1, 0)]);
+    state.apply(current(third + 1, read("main", "e1", 3, 0, &["new"], 1)));
+    assert_eq!(page_text(&state), ["new"]);
+    assert!(!unsent(&state));
+}
+
+#[test]
+fn a_late_answer_that_takes_what_was_refused_ends_the_pause() {
+    let mut state = ab();
+    let key = writes(&type_text(&mut state, "x")).remove(0).key;
+    fail_write(&mut state, "main", Unsent::Late);
+    refuse(&mut state, Because::Other);
+    let mut late = written("main", "e1", 2, 1);
+    if let Event::Editor(EditorEvent::Written { key: of, .. }) = &mut late {
+        *of = key;
+    }
+    state.apply(late);
+    assert_eq!(paused(&state), None);
+    assert!(!unsent(&state));
+}
+
+/// Whether the file `b.rs`, clicked once in the project panel, opens as a preview.
+fn opens_as_preview(state: &mut State) -> bool {
+    let effects = state.editor_open("w", "src/b.rs", true);
+    match sent(&effects).as_slice() {
+        [EditorCommand::Open { preview, .. }] => *preview,
+        other => panic!("one open: {other:?}"),
+    }
+}
+
+#[test]
+fn no_preview_takes_the_place_of_text_still_on_its_way() {
+    let mut state = ab();
+    assert!(opens_as_preview(&mut state));
+    type_text(&mut state, "x");
+    assert!(!opens_as_preview(&mut state));
+    // Nor while it waits after no answer.
+    fail_write(&mut state, "main", Unsent::Late);
+    assert!(!opens_as_preview(&mut state));
+    answer(&mut state, written("main", "e1", 2, 1));
+    assert!(opens_as_preview(&mut state));
+}
+
+/// The engine's list of tabs: the one of `e1`, a preview at `revision` or permanent.
+fn listed(state: &mut State, preview: Option<&str>) {
+    let tab = json!({
+        "paneId": "e1", "fileId": "main", "path": "src/main.rs",
+        "preview": preview.is_some(), "previewRevision": preview
+    });
+    let tabs = serde_json::from_value(json!({"workspaceId": "w", "tabs": [tab]})).unwrap();
+    state.apply(Event::Editor(EditorEvent::Tabs(tabs)));
+}
+
+#[test]
+fn only_text_of_the_preview_tab_keeps_the_next_file_from_taking_its_place() {
+    // A permanent tab, and a preview the engine made permanent by an edit of an earlier revision.
+    for (preview, takes_place) in [(None, true), (Some("0"), true), (Some("1"), false)] {
+        let mut state = ab();
+        listed(&mut state, preview);
+        type_text(&mut state, "x");
+        assert_eq!(opens_as_preview(&mut state), takes_place, "{preview:?}");
+    }
+}
+
+#[test]
+fn no_preview_takes_the_place_of_refused_text() {
+    let mut state = refused_x();
+    assert!(!opens_as_preview(&mut state));
+    file_mut(&mut state).try_again();
+    answer(&mut state, written("main", "e1", 2, 1));
+    assert!(opens_as_preview(&mut state));
 }
 
 #[test]

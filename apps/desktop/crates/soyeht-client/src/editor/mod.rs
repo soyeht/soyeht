@@ -393,6 +393,11 @@ impl Editors {
                     .or_insert_with(|| EditorFile::new(read.file.clone()))
                     .install(&read, PAGE_LINES)
             }
+            EditorEvent::Current { ask, read } => self
+                .files
+                .get_mut(&read.file.file_id)
+                .map(|file| file.current(ask, &read))
+                .unwrap_or_default(),
             EditorEvent::Written {
                 file_id,
                 key,
@@ -465,6 +470,15 @@ impl Editors {
                 }
                 effects
             }
+            Failure::Current {
+                file_id,
+                from_line,
+                ask,
+            } => self
+                .files
+                .get_mut(&file_id)
+                .map(|file| file.current_failed(ask, from_line))
+                .unwrap_or_default(),
             Failure::Replay(file_id) => self
                 .files
                 .get_mut(&file_id)

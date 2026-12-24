@@ -103,6 +103,25 @@ pub(super) fn writes(effects: &[Effect]) -> Vec<(String, Vec<TextEdit>)> {
         .collect()
 }
 
+/// The reads a discard asked for: each one's number and first line.
+pub(super) fn current_reads(effects: &[Effect]) -> Vec<(u64, u32)> {
+    sent(effects)
+        .into_iter()
+        .filter_map(|command| match command {
+            super::EditorCommand::Current { page, ask } => Some((ask, page.from_line)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The answer to the read numbered `ask`, `page` being an event of `read`.
+pub(super) fn current(ask: u64, page: Event) -> Event {
+    let Event::Editor(super::EditorEvent::Page(read)) = page else {
+        panic!("a page: {page:?}");
+    };
+    Event::Editor(super::EditorEvent::Current { ask, read })
+}
+
 /// A state with one editor pane `e1` showing `src/main.rs`, whose page has been read.
 pub(super) fn type_text(state: &mut State, text: &str) -> Vec<Effect> {
     text.chars()

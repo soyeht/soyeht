@@ -474,6 +474,8 @@ impl Command {
         ) || matches!(self, Self::KeepAwake(power) if power.failure_is_shown_in_place())
             || matches!(self, Self::Writing(writing) if writing.failure_is_shown_in_place())
             || matches!(self, Self::Editor(editor) if crate::editor::commands::refused(editor, error).is_some())
+            // The pane's line says that nothing was discarded.
+            || matches!(self, Self::Editor(crate::editor::EditorCommand::Current { .. }))
             || matches!(self, Self::Editor(write @ crate::editor::EditorCommand::Write { .. })
                 if write.failure_is_shown_by_the_pane(error))
     }

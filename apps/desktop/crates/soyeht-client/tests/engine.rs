@@ -751,6 +751,7 @@ fn a_write_sent_again_waits_without_holding_back_what_is_sent_after_it() {
             key: "k".into(),
             send: 2,
             writing: false,
+            told: false,
             after,
         })
     };

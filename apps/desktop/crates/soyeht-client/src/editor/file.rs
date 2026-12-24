@@ -78,6 +78,8 @@ pub struct EditorFile {
     queue: WriteQueue,
     /// What the engine refused, while the person has not sent it again or given it up.
     refusal: Option<refusal::Refusal>,
+    /// How many times the engine's text was asked for, for a discard.
+    discard_asks: u64,
     /// The connection is gone: nothing is sent until the next one.
     offline: bool,
     /// The text is shown in a field (`retype.rs`), where a conflict does not hold the edits.
@@ -128,6 +130,7 @@ impl EditorFile {
             search: Search::default(),
             queue: WriteQueue::default(),
             refusal: None,
+            discard_asks: 0,
             offline: false,
             writing: false,
             backoff: Backoff::default(),
@@ -254,7 +257,6 @@ impl EditorFile {
         if self.reading == Some(result.from_line) {
             self.reading = None;
         }
-        self.discard_on_arrival();
         // A page read before the latest edit describes an older file.
         if self.has_unsent() || !at_least(&result.file.revision, &self.doc.revision) {
             return self.reload();
@@ -422,13 +424,6 @@ impl EditorFile {
         let ours = self.reading == Some(failed);
         if ours {
             self.reading = None;
-        }
-        if ours && self.is_loading_to_discard() {
-            // A file that got shorter than the page's first line refuses it: its start is read.
-            if failed > 0 {
-                return self.read(0);
-            }
-            self.discard_not_loaded();
         }
         // The caret never lands when the page it waits for fails, or when no read is left that
         // could bring it: what waited for it has no place to go.

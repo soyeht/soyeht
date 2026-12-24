@@ -115,8 +115,8 @@ fn a_refused_write_does_not_keep_the_pane_because_the_text_is_read_again() {
     assert!(!refused.contains(&close), "{refused:?}");
     let file = state.editors.file_of_pane_mut("e1").unwrap();
     file.ask_discard();
-    file.answer_discard(true);
-    let discarded = state.apply(read("a", "e1", 1, 0, &["a"], 1));
+    let (ask, _) = current_reads(&file.answer_discard(true))[0];
+    let discarded = state.apply(current(ask, read("a", "e1", 1, 0, &["a"], 1)));
     assert!(!discarded.contains(&close), "{discarded:?}");
     assert_eq!(page(&state), "a");
 }

@@ -1,7 +1,7 @@
 //! Closing a workspace closes every document in it, so what was typed there reaches the engine
 //! first, as it does for one pane (`EditorFile::close`).
 
-use super::Editors;
+use super::{EditorFile, Editors};
 use crate::{Command, Effect};
 
 impl Editors {
@@ -37,6 +37,25 @@ impl Editors {
                 close(workspace_id)
             })
             .collect()
+    }
+
+    /// Whether the engine lacks text typed in the workspace's preview tab. A tab that is not
+    /// known to be permanent counts as the preview.
+    pub(crate) fn lacks_text_of_preview(&self, workspace_id: &str) -> bool {
+        let permanent = |file: &EditorFile| {
+            self.tabs
+                .get(workspace_id)
+                .into_iter()
+                .flatten()
+                .filter(|tab| tab.pane_id == file.doc.pane_id)
+                .any(|tab| {
+                    !tab.preview
+                        || tab.preview_revision.as_deref() != Some(file.doc.revision.as_str())
+                })
+        };
+        self.files.values().any(|file| {
+            file.doc.workspace_id == workspace_id && file.is_settling() && !permanent(file)
+        })
     }
 
     fn is_settling(&self, workspace_id: &str) -> bool {
