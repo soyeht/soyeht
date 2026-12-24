@@ -2,13 +2,11 @@
 
 use super::{attack_paths::agent_file_request, task_dispatch::wait_dispatched, *};
 
-#[cfg(unix)]
 #[test]
 fn an_agent_writes_in_the_worktree_of_its_task_when_the_tool_spells_it_through_a_link() {
     writes_and_is_cleaned("linked");
 }
 
-#[cfg(unix)]
 #[test]
 fn an_agent_writes_in_the_worktree_of_its_task_when_the_tool_spells_it_with_dots() {
     writes_and_is_cleaned("dotted");
@@ -16,7 +14,6 @@ fn an_agent_writes_in_the_worktree_of_its_task_when_the_tool_spells_it_with_dots
 
 /// An agent's file is reached without following a link, so a pane whose folder is spelled through
 /// one could read and write nothing. The worktree is also still the tool's own when it is removed.
-#[cfg(unix)]
 fn writes_and_is_cleaned(spelling: &str) {
     let rig = Rig::new();
     rig.install_fake_harness("config");

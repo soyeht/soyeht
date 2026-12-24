@@ -16,10 +16,7 @@ use crate::{
 use serde_json::Value;
 use soyeht_protocol::{MoveWorktreeCleanParams, MoveWorktreeCleanResult, method};
 use soyeht_store::moves::{self, MoveRow};
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::PathBuf, time::Duration};
 
 /// A list, a process scan and a removal, plus a wait behind other users of `wt`.
 const CLEAN_TIMEOUT: Duration = Duration::from_secs(300);
@@ -218,6 +215,7 @@ fn keep_or_forget(core: &mut Core, move_id: &str, removal: Result<Removal>) -> R
 mod tests {
     use super::*;
     use crate::tasks::worktree::PreparedWorktree;
+    use std::path::Path;
     use std::sync::{Arc, Mutex};
 
     /// What a worktree program was asked, and what it answers to a lookup.
