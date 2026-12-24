@@ -214,8 +214,9 @@ watches the disk, keeps history); the app renders and edits.
       question. A keystroke, an edit the engine takes, or a new connection starts that over.
     - A pane that the engine or another client closes takes its unsent edits with it, and the
       client says so, with the file.
-    - While the engine lacks text typed in a document of a workspace, a file opened there as a
-      preview opens as a permanent tab, so that no preview takes the place of that text.
+    - While the engine lacks text typed in the preview tab of a workspace, a file opened there as a
+      preview opens as a permanent tab, so that no preview takes the place of that text. A tab the
+      client does not know to be permanent counts as the preview.
     - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
       over a conflict, and an edit the engine refuses and that has no sure place is told and
       dropped.

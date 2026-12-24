@@ -204,6 +204,39 @@ private func textEdit() -> TextEdit {
   #expect(sent.closed)
 }
 
+/// No file of the workspace gets an answer the client can use: the first close sends them all, and
+/// the next asks for them all.
+@MainActor @Test func theSecondCloseOfAWorkspaceNamesEveryFileWithoutAnAnswer() async throws {
+  let client = EngineClient(socket: "/tmp/pane-close-unanswered.sock")
+  client.upsertWorkspace(workspace("repo"))
+  connect(client)
+  var methods: [RequestMethod] = []
+  client.requestStub = { method, _ in
+    methods.append(method)
+    if method == .fileWrite { throw ClientFailure.invalidFrame }
+    return .object([:])
+  }
+  for (fileId, paneId) in [("f", "p"), ("g", "q")] {
+    var document = file(path: "/repo/\(fileId).txt")
+    (document.fileId, document.paneId) = (fileId, paneId)
+    client.upsertPane(pane(paneId, mode: .editor))
+    client.editorFiles[fileId] = EditorFileView(file: document)
+    client.enqueueEditorEdits(fileId: fileId, edits: [textEdit()])
+    await client.settleEditorWrites(fileId)
+  }
+  #expect(client.closeConfirmation(forWorkspace: "w")?.losingEditsIn == [])
+
+  #expect(await !client.closeWorkspaceReportingFailure("w"))
+  #expect(client.problem?.hasSuffix(ClientPolicy.editorEditsCloseAgain) == true)
+  #expect(!methods.contains(.workspaceClose))
+
+  let question = try #require(client.closeConfirmation(forWorkspace: "w"))
+  #expect(question.losingEditsIn == ["f", "g"])
+  #expect(question.message.hasPrefix("f.txt, g.txt: \(ClientPolicy.editorEditsLostOnClose)"))
+  #expect(await client.closeWorkspaceReportingFailure("w", answered: question))
+  #expect(methods.last == .workspaceClose)
+}
+
 /// Without a connection the edit is only here: the workspace stays with it.
 @MainActor @Test func aWorkspaceWhoseEditsAreOnlyHereStays() async throws {
   let kept = try await requestsWhenTheWorkspaceCloses(editedFileIn: "w", connected: false)

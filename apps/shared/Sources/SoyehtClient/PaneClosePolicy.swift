@@ -164,9 +164,14 @@ extension EngineClient {
     _ workspaceId: String, answered question: CloseConfirmation? = nil
   ) async -> Bool {
     do {
+      // Every file is tried, so that the question of the next close names all that stay.
+      var stopped: (any Error)?
       for file in filesWithUnsentEdits where file.workspaceId == workspaceId {
-        try await settleEditorWritesBeforeClosing(file.fileId, answered: question)
+        do { try await settleEditorWritesBeforeClosing(file.fileId, answered: question) } catch {
+          stopped = stopped ?? error
+        }
       }
+      if let stopped { throw stopped }
       try await closeWorkspace(workspaceId)
       return true
     } catch {
