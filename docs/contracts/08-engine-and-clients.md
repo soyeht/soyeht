@@ -270,13 +270,12 @@ the device name's length). The Mac writes neither, and a device with none is not
 and `openPanes`, which keep running; with `--close-panes` it closes them with `pane.close` and answers
 `closedPanes` too. An unknown id is an error that changes nothing. A pane that could not be closed, or
 a list that could not be read, is said in `incomplete` with a failing exit status: the device is revoked
-by then, and running the command again finishes the rest. A second run revokes nothing again: it lists
-the panes still open and, with `--close-panes`, closes them. Two edges. A request the engine had
-already begun and finishes later (a task review that was reading the repository) may open its pane
-after the list was read, and a second run has it; one it had not begun is not applied (§2.2). A command
-run inside one of the panes it closes ends with that pane. It has no power of its own: who may revoke is
-the engine's rule (§2.2), and where only the signed app may (a Mac) it prints the engine's refusal and
-changes nothing.
+by then, and a second run finishes the rest: it lists the panes still open and, with `--close-panes`,
+closes them. Two edges. A request the engine had already begun before the revocation and finishes later
+(a task review that was reading the repository) may open its pane after the list was read, and a second
+run has it. A command run inside one of the panes it closes ends with that pane. It has no power of its
+own: who may revoke is the engine's rule (§2.2), and where only the signed app may (a Mac) it prints
+the engine's refusal and changes nothing.
 
 **The desktop client's pairing view (ADR 0164, slice 5).** The Windows and Linux app draws the place
 "iPhone or iPad" of the rail: the paired devices, each with Revoke (after "Revoke this device's
@@ -427,8 +426,13 @@ supervisor replaces with a new secret each time it starts (after its singleton l
 binds the socket) and removes when it stops. A client connects first, reads the file second, and
 refuses a file that is not owner-only. The engine's own socket (`engine.sock`) does not ask: the
 apps and the command line reach it with the kernel's word for who the peer is. A connection that
-fails the proof is dropped without a reply; the supervisor logs `local.proof_refused`. A socket with
-no secret file beside it is a supervisor from before the proof, not an absent one.
+fails the proof is dropped without a reply, and only then does the supervisor log
+`local.proof_refused`: the first at once, then one line at the end of each minute that had any, with
+their `count` and the `seconds` since the line before. The 2 s are for the whole exchange, however
+its bytes arrive. The limit of 256 is that of section 2.5: a client that would have proved the
+secret is dropped when 256 newer connections arrive during its own exchange, and must connect
+again. A socket with no secret file beside it is a supervisor from before the proof, not an absent
+one.
 
 ## 3. State snapshot and events without loss (R05)
 - **State change and event originate in the same database transaction.** Every
