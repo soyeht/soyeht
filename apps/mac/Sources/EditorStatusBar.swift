@@ -27,6 +27,11 @@ struct EditorStatusBar: View {
         "Ln \(identifier: UInt64(selectedPosition?.line ?? view.viewport?.fromLine ?? 0) + 1), Col \(identifier: UInt64(selectedPosition?.column ?? 0) + 1)"
       )
       .font(MacTheme.ui(MacTheme.TypeScale.small))
+      if let notice = view.selectionNotice {
+        Text(notice.text).font(MacTheme.ui(MacTheme.TypeScale.small)).lineLimit(1)
+          .help(notice.text)
+          .accessibilityIdentifier("editor-selection-notice")
+      }
       Spacer(minLength: 0)
       if let blame = selectedBlame {
         Text("\(blame.author) · \(blame.summary)")
