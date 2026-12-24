@@ -217,8 +217,8 @@ fn what_waited_for_the_answer_is_not_typed_into_the_disk_text() {
     choose(&mut state, FileConflictChoice::Disk);
     state.editors.insert("e1", "!");
     state.apply(kept(FileConflictChoice::Disk));
-    arrives_untouched(&mut state);
     assert_eq!(file(&mut state).dropped_keys, 1);
+    arrives_untouched(&mut state);
 }
 
 #[test]
