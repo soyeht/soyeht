@@ -16,10 +16,7 @@ pub mod screenplay;
 
 pub use commands::{Command, Failure, Opened, WritingEvent};
 
-use crate::{
-    Effect,
-    editor::{EditorFile, Editors},
-};
+use crate::{Effect, editor::Editors};
 use soyeht_protocol::{
     ScreenplayElementKind, WritingDocument, WritingSection, WritingSectionEntry,
     WritingSectionListResult, WritingSlide, WritingStructureResult,
@@ -332,29 +329,12 @@ impl Writings {
         }
     }
 
-    /// The counts to ask for now (`counting`).
+    /// The counts to ask for now (`counting`). Between two writes they go before the next one: a
+    /// count is of one revision, and nothing waits for its answer.
     pub fn counts_due(&mut self, editors: &Editors, now: Instant) -> Vec<Effect> {
-        self.counts(editors, now, |_| true)
-    }
-
-    /// The counts to ask for between two writes, before the next one goes: a count is of one
-    /// revision, and nothing waits for its answer.
-    pub(crate) fn counts_between_writes(&mut self, editors: &Editors, now: Instant) -> Vec<Effect> {
-        self.counts(editors, now, EditorFile::has_unsent)
-    }
-
-    fn counts(
-        &mut self,
-        editors: &Editors,
-        now: Instant,
-        includes: impl Fn(&EditorFile) -> bool,
-    ) -> Vec<Effect> {
         let mut effects = Vec::new();
         for document in self.documents.values_mut() {
-            let Some(file) = editors
-                .file(&document.doc.file.file_id)
-                .filter(|file| includes(file))
-            else {
+            let Some(file) = editors.file(&document.doc.file.file_id) else {
                 continue;
             };
             let revision = &file.doc.revision;
@@ -388,6 +368,11 @@ impl Writings {
         }
         self.wake = Some(next);
         Some(next - now)
+    }
+
+    /// The window looks now. It may do so a little early, and then waits for what is left.
+    pub fn woke(&mut self) {
+        self.wake = None;
     }
 }
 

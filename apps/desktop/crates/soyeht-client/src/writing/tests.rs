@@ -383,34 +383,73 @@ fn a_document_is_counted_when_it_opens_and_once_its_text_is_still() {
 }
 
 #[test]
-fn a_count_that_is_late_goes_before_the_next_write() {
+fn one_count_waits_for_the_answer_to_another() {
     let mut state = open(&["one"]);
-    // Counted long ago: the first change is not held back by the last count.
-    let Some(long_ago) = Instant::now().checked_sub(Duration::from_secs(60)) else {
-        return;
-    };
-    state.writing_tick(long_ago);
+    let opened = Instant::now();
+    assert_eq!(counts(&state.writing_tick(opened)), ["1"]);
+    state.writing_retype("p1", "one a", (5, 5)).unwrap();
+    state.apply(written(2, 1));
+    state.writing_tick(opened);
+    let later = opened + Duration::from_millis(WRITING_COUNT_EVERY_MS);
+    assert!(state.writing_tick(later).is_empty());
+    assert_eq!(state.writings.until_next_count(opened), None);
+    state.apply(structure(1, 1));
+    assert_eq!(counts(&state.writing_tick(later)), ["2"]);
+}
+
+/// Three keys wait to be written, and the engine has just taken the first of them.
+fn typing_faster_than_the_engine(now: Instant) -> State {
+    let mut state = open(&["one"]);
+    state.writing_tick(now);
+    state.apply(structure(1, 1));
+    for text in ["one a", "one ab", "one abc"] {
+        state
+            .writing_retype("p1", text, (text.len(), text.len()))
+            .unwrap();
+    }
+    state.apply(written(2, 1));
+    state
+}
+
+#[test]
+fn a_count_that_is_late_does_not_wait_for_the_edits_on_their_way() {
+    let every = Duration::from_millis(WRITING_COUNT_EVERY_MS);
+    let opened = Instant::now();
+    let mut state = typing_faster_than_the_engine(opened);
+    let first = opened + every;
+    assert!(state.writing_tick(first).is_empty(), "the pause may come");
+    state.apply(written(3, 1));
+    assert_eq!(counts(&state.writing_tick(first + every)), ["3"]);
+}
+
+#[test]
+fn a_count_that_is_not_late_waits_for_the_edits_on_their_way() {
+    let opened = Instant::now();
+    let mut state = typing_faster_than_the_engine(opened);
+    let first = opened + Duration::from_millis(WRITING_COUNT_EVERY_MS);
+    state.writing_tick(first);
+    let still = first + Duration::from_millis(WRITING_COUNT_STILL_MS);
+    assert!(state.writing_tick(still).is_empty());
+    assert_eq!(state.writings.until_next_count(still), None);
+}
+
+#[test]
+fn a_window_that_looks_early_waits_for_what_is_left() {
+    let now = Instant::now();
+    let mut state = open(&["one"]);
+    state.writing_tick(now);
     state.apply(structure(1, 1));
     state.writing_retype("p1", "one a", (5, 5)).unwrap();
-    state.writing_retype("p1", "one ab", (6, 6)).unwrap();
-    state.writing_retype("p1", "one abc", (7, 7)).unwrap();
-    // Not late: the write goes alone.
-    let effects = state.apply(written(2, 1));
-    assert!(counts(&effects).is_empty());
-    assert_eq!(effects.len(), 1);
-    std::thread::sleep(Duration::from_millis(WRITING_COUNT_EVERY_MS));
-    let effects = state.apply(written(3, 1));
-    assert_eq!(counts(&effects), ["3"]);
-    assert!(
-        matches!(
-            effects.as_slice(),
-            [
-                Effect::Send(Command::Writing(_)),
-                Effect::Send(Command::Editor(_))
-            ]
-        ),
-        "{effects:?}"
-    );
+    state.apply(written(2, 1));
+    state.writing_tick(now);
+    let wait = state.writings.until_next_count(now).unwrap();
+
+    let left = Duration::from_millis(1);
+    let early = now + wait - left;
+    state.writings.woke();
+    assert!(state.writing_tick(early).is_empty());
+    assert_eq!(state.writings.until_next_count(early), Some(left));
+    assert_eq!(counts(&state.writing_tick(early + left)), ["2"]);
 }
 
 #[test]

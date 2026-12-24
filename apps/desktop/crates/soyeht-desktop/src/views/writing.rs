@@ -24,7 +24,7 @@ use soyeht_client::{
     writing::rules::{self, Counted, SelectionAction},
 };
 use soyeht_protocol::{Pane, WritingKind};
-use std::time::Instant;
+use std::time::Duration;
 
 /// The icon of a button of the selection toolbar.
 fn glyph(action: SelectionAction) -> Icon {
@@ -147,16 +147,25 @@ impl Workbench {
     }
 
     /// Asks for the counts that are due, and looks again when the next one is.
-    fn count_writings(&mut self, cx: &mut Context<Self>) {
-        let now = Instant::now();
+    pub(crate) fn count_writings(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
         let due = self.state.writing_tick(now);
         self.run_effects(due);
-        let Some(wait) = self.state.writings.until_next_count(now) else {
-            return;
-        };
+        if let Some(wait) = self.state.writings.until_next_count(now) {
+            Self::count_writings_in(wait, cx);
+        }
+    }
+
+    /// The time is measured on waking: a timer that wakes early (the system's own may, on
+    /// Windows) waits again.
+    fn count_writings_in(wait: Duration, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
-            if this.update(cx, |this, cx| this.count_writings(cx)).is_err() {
+            let counted = this.update(cx, |this, cx| {
+                this.state.writings.woke();
+                this.count_writings(cx);
+            });
+            if counted.is_err() {
                 // The window closed meanwhile; there is nothing to count for.
             }
         })
@@ -352,3 +361,6 @@ impl Workbench {
 
 /// What stands where the text would be while its document is on its way.
 const LOADING: &str = "Loading the document";
+
+#[cfg(test)]
+mod count_tests;

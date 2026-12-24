@@ -185,15 +185,6 @@ impl State {
         self.writings.counts_due(&self.editors, now)
     }
 
-    /// `writes` with the counts that are due before them.
-    pub(super) fn counts_first(&mut self, writes: Vec<Effect>) -> Vec<Effect> {
-        let mut effects = self
-            .writings
-            .counts_between_writes(&self.editors, Instant::now());
-        effects.extend(writes);
-        effects
-    }
-
     /// The person typed in the text field of a writing pane: `text` is what it holds and
     /// `selection` the bytes it has selected (anchor and head).
     pub fn writing_retype(

@@ -427,10 +427,7 @@ impl State {
                 self.preferences = preferences;
                 Vec::new()
             }
-            Event::Editor(event) => {
-                let effects = self.editor_event(event);
-                self.counts_first(effects)
-            }
+            Event::Editor(event) => self.editor_event(event),
             Event::Writing(event) => self.writing_event(event),
             Event::Pairing(event) => {
                 self.pairing.apply(event);
