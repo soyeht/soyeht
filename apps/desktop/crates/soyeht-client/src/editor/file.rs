@@ -29,7 +29,7 @@ use soyeht_protocol::{
 };
 use std::collections::VecDeque;
 
-pub use conflict::{CHOICE_STALE, ConflictView, Shown};
+pub use conflict::{ConflictView, Shown};
 pub use held::Action;
 
 /// What waits for the edits on their way to the engine.

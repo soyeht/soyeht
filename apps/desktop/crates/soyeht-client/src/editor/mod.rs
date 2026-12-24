@@ -25,7 +25,7 @@ mod workspace_close;
 
 pub use commands::{EditorCommand, EditorEvent, Failure};
 use file::Action;
-pub use file::{CHOICE_STALE, ConflictView, EditorFile, Shown};
+pub use file::{ConflictView, EditorFile, Shown};
 pub use load::PaneLoad;
 pub use trees::ProjectTrees;
 pub use viewport::PAGE_LINES;
@@ -551,8 +551,14 @@ impl Editors {
                 let event: FileChangedOnDiskEvent = serde_json::from_value(params)?;
                 match self.files.get_mut(&event.file_id) {
                     Some(file) => {
+                        // With no line changed on the same version of the disk, a conflict
+                        // ended with the draft kept: the marks on screen are still true.
+                        if event.disk_revision != file.doc.disk_revision
+                            || !event.changed_lines.is_empty()
+                        {
+                            file.changed_lines = event.changed_lines;
+                        }
                         file.doc.disk_revision = event.disk_revision;
-                        file.changed_lines = event.changed_lines;
                         file.conflict_ended();
                         file.reload()
                     }

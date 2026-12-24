@@ -7,11 +7,10 @@
 
 use super::{Deferred, EditorFile, send};
 use crate::{Effect, editor::at_least, editor::commands::EditorCommand};
-use soyeht_protocol::{FileConflictChoice, FileDocument, client_policy::EDITOR_CONFLICT_NOT_TAKEN};
-
-/// What the pane says when what the person chose on is not what the engine has any more: the
-/// draft or the file on disk changed before the choice arrived.
-pub const CHOICE_STALE: &str = "The draft or the file on disk changed. Choose again.";
+use soyeht_protocol::{
+    FileConflictChoice, FileDocument,
+    client_policy::{EDITOR_CONFLICT_CHANGED, EDITOR_CONFLICT_NOT_TAKEN},
+};
 
 /// Where the person is in the choice, beside the file's `conflicted`.
 #[derive(Debug, Clone, Default)]
@@ -194,12 +193,12 @@ impl EditorFile {
     pub(crate) fn choice_failed(&mut self, stale: bool) -> Vec<Effect> {
         self.choice = Choice {
             // A conflict that ended meanwhile has nothing left to say.
-            trouble: (stale && self.doc.conflicted).then_some(CHOICE_STALE),
+            trouble: (stale && self.doc.conflicted).then_some(EDITOR_CONFLICT_CHANGED),
             ..Choice::default()
         };
-        let mut effects = if stale { self.reload() } else { Vec::new() };
-        effects.extend(self.release());
-        effects
+        // What was typed meanwhile waits for the text the engine has now: typed into the old
+        // one, it would be refused.
+        if stale { self.reread() } else { self.release() }
     }
 
     /// The choice that waited for edits which are lost is not made: the draft lacks them.

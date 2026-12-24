@@ -1,14 +1,14 @@
 //! The person's choice between the two texts of a conflict, against the events the engine sends.
 
 use super::{
-    CHOICE_STALE, ConflictView, EditorCommand, EditorEvent, EditorFile, Failure,
+    ConflictView, EditorCommand, EditorEvent, EditorFile, Failure,
     tests::{doc, open, page_text, read, saved, sent, writes, written},
 };
 use crate::{Effect, Event, State, testing::event};
 use serde_json::{Value, json};
 use soyeht_protocol::{
     EngineCapability, EventName, FileConflictChoice, FileDocument,
-    client_policy::EDITOR_CONFLICT_NOT_TAKEN,
+    client_policy::{EDITOR_CONFLICT_CHANGED, EDITOR_CONFLICT_NOT_TAKEN},
 };
 
 /// The engine says the file changed on disk, to version `disk`, while the draft was open.
@@ -172,7 +172,7 @@ fn a_refused_choice_reads_the_file_again_and_the_conflict_stays_with_its_new_sta
     choose(&mut state, FileConflictChoice::Disk);
     let effects = state.apply(failed(true));
     let shown = view(&state).unwrap();
-    assert_eq!(shown.trouble, Some(CHOICE_STALE));
+    assert_eq!(shown.trouble, Some(EDITOR_CONFLICT_CHANGED));
     assert!(!shown.sending && shown.asked.is_none());
     assert_eq!(reads(&effects), 1, "{effects:?}");
     assert_eq!(page_text(&state), ["mine"]);
@@ -403,4 +403,89 @@ fn what_was_said_of_typing_during_a_choice_does_not_outlive_it() {
     state.report("writing_edit_refused", EditorFile::CHOOSING);
     state.apply(failed(true));
     assert_eq!(state.problem(), None);
+}
+
+#[test]
+fn the_other_window_sees_only_the_banner_go_when_the_draft_is_kept() {
+    let (mut here, mut there) = (in_conflict(), in_conflict());
+    // The other window has its question open, a mark on a line and a keystroke on its way.
+    file(&mut there).ask_for_disk("2");
+    file(&mut there).changed_lines = vec![3];
+    let typed = there.editors.insert("e1", "!");
+    assert_eq!(writes(&typed).len(), 1);
+    let before = file(&mut there).selection.clone();
+    assert!(file(&mut there).take_reveal(), "typing showed the caret");
+
+    choose(&mut here, FileConflictChoice::Draft);
+    // The engine tells both: the same version of the disk and no changed line.
+    let told = || {
+        event(
+            EventName::FileChangedOnDisk,
+            json!({"fileId": "main", "diskRevision": "2", "changedLines": []}),
+        )
+    };
+    here.apply(told());
+    here.apply(kept(FileConflictChoice::Draft));
+    assert_eq!(view(&here), None);
+    let effects = there.apply(told());
+    assert_eq!(view(&there), None);
+    assert!(
+        sent(&effects).is_empty(),
+        "the read waits for the keystroke"
+    );
+    assert_eq!(file(&mut there).changed_lines, [3], "the marks stay");
+    let effects = there.apply(written("main", "e1", 2, 1));
+    assert_eq!(reads(&effects), 1);
+    let effects = there.apply(read("main", "e1", 2, 0, &["!mine"], 1));
+    assert!(
+        sent(&effects).is_empty(),
+        "no choice and no write of its own"
+    );
+    assert_eq!(page_text(&there), ["!mine"]);
+    assert_eq!(file(&mut there).selection, before);
+    assert!(!file(&mut there).take_reveal(), "the view does not jump");
+    assert_eq!(there.problem(), None);
+}
+
+/// The file read again while still in conflict: the draft of `revision`, version `disk`.
+fn read_conflicted(revision: u64, disk: u64, text: &str) -> Event {
+    let mut answer = read("main", "e1", revision, 0, &[text], 1);
+    if let Event::Editor(EditorEvent::Page(result)) = &mut answer {
+        result.file.conflicted = true;
+        result.file.disk_revision = disk.to_string();
+    }
+    answer
+}
+
+#[test]
+fn three_refusals_in_a_row_show_one_notice_and_name_the_newest_texts() {
+    let mut state = in_conflict();
+    for disk in 2..5_u64 {
+        let revision = disk - 1;
+        let effects = choose(&mut state, FileConflictChoice::Draft);
+        let (on_disk, draft) = (disk.to_string(), revision.to_string());
+        assert_eq!(
+            sent(&effects),
+            [keep_of(FileConflictChoice::Draft, &on_disk, &draft)]
+        );
+        assert_eq!(reads(&state.apply(failed(true))), 1);
+        // Another device typed, and the disk changed with it.
+        state.apply(read_conflicted(revision + 1, disk + 1, "theirs"));
+        let shown = view(&state).unwrap();
+        assert_eq!(shown.trouble, Some(EDITOR_CONFLICT_CHANGED));
+        assert!(!shown.sending && shown.asked.is_none());
+        assert_eq!(state.problem(), None, "the banner says it, once");
+    }
+}
+
+#[test]
+fn what_is_typed_during_a_refused_choice_goes_into_the_text_read_again() {
+    let mut state = in_conflict();
+    choose(&mut state, FileConflictChoice::Draft);
+    state.editors.insert("e1", "!");
+    let effects = state.apply(failed(true));
+    assert!(writes(&effects).is_empty(), "not into the old draft");
+    let effects = state.apply(read_conflicted(2, 2, "more"));
+    assert_eq!(page_text(&state), ["!more"]);
+    assert_eq!(writes(&effects)[0].0, "2");
 }
