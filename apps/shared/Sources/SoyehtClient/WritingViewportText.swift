@@ -25,27 +25,27 @@ public struct WritingViewportText: Sendable {
   /// are: the start of the text when the page does not hold them, and `caret` then keeps the
   /// person's place. Nil when the text stays: it is that page already, or the page was read before
   /// the last key and does not have it. A new font or theme is no reason to take the page again.
-  /// The caret lands at `target` when the page holds it (`landing`).
+  /// The caret lands at `target` when the page holds it (`landing`), also when it is on screen.
   @MainActor public mutating func take(
     _ view: EditorFileView, selection: NSRange, target: EditorNavigationTarget? = nil,
     caret: EditorCaretKeeper, in client: EngineClient
   ) -> NSRange? {
     guard let page = view.viewport else { return nil }
     caret.follow(view.file.fileId, in: client)
-    guard !holds(view), caret.drawing(of: view.pageRead, isOnScreen: false) == .draws else {
-      return nil
-    }
     // A new view has no caret yet: it is where its first page starts.
     if shown == nil { (landed, firstLine) = (target?.id, page.fromLine) }
+    let jump = target.flatMap { $0.id != landed && $0.fileId == view.file.fileId ? $0 : nil }
+    let place = jump.flatMap { EditorViewportPaging.landing($0, in: page) }
+    guard !holds(view) || place != nil,
+      caret.drawing(of: view.pageRead, isOnScreen: false) == .draws
+    else { return nil }
     (shown, discards) = (Self.identity(view), view.textDiscards)
     let carried = caret.selections(
       in: page, previous: [selection], text: source, from: firstLine, published: nil)
     source = EditorEditing.viewportText(page.lines)
     firstLine = page.fromLine
-    guard let target, target.id != landed, target.fileId == view.file.fileId,
-      let place = EditorViewportPaging.landing(target, in: page)
-    else { return carried.first }
-    (landed, hasLanding) = (target.id, true)
+    guard let jump, let place else { return carried.first }
+    (landed, hasLanding) = (jump.id, true)
     caret.landed(on: line(utf16Offset: place.location))
     return place
   }

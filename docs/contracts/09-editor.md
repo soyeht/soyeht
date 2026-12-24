@@ -182,6 +182,8 @@ watches the disk, keeps history); the app renders and edits.
       count with the average height of the page that is, so it moves a little when a page comes,
       and never because of a key. A page does not replace text that is being composed. The other
       writing panes (presentations, the iPhone and the iPad) show the page of the caret.
+      A scene of the list, and a slide on the Mac, is a jump as in 9c: the caret goes to its first
+      line, so it is the page of the caret that is read.
     - A writing pane has no status bar: without a connection, a key for a caret that is not on
       the page is not typed, and the client says so at each key.
     - A pane that is loaded again (chosen again, a new connection) stays on its page.
