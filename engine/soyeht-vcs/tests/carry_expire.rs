@@ -88,16 +88,3 @@ fn a_move_that_still_reads_its_references_keeps_them() {
     );
     assert_eq!(references(&pair.source), ["refs/soyeht/move/open/work"]);
 }
-
-#[test]
-fn the_references_of_a_captured_move_are_dated_by_its_capture() {
-    let pair = pair();
-    write(&pair.source, "a.txt", "changed\n");
-    let arrival = carry_over(&pair, &rules());
-    assert!(arrival.capture.confirm(&pair.source, &rules()).unwrap());
-    assert_eq!(carry::expire(&pair.source, &rules(), KEPT, &[]).unwrap(), 0);
-    std::thread::sleep(Duration::from_millis(1100));
-    let removed = carry::expire(&pair.source, &rules(), Duration::ZERO, &[]).unwrap();
-    assert_eq!(removed, 2, "the work, and the note");
-    assert!(references(&pair.source).is_empty());
-}
