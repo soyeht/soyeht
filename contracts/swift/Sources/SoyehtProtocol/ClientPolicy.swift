@@ -400,6 +400,8 @@ public enum ClientPolicy {
     public static let voiceProbeTimeoutSeconds: Double = 1.5
     public static let voiceHalfDuplexTailMs = 300
     public static let voiceHalfDuplexTailSeconds: Double = 0.3
+    public static let voiceStartDeadlineMs = 5000
+    public static let voiceStartDeadlineSeconds: Double = 5.0
     public static let voiceWatchdogMs = 3000
     public static let voiceWatchdogSeconds: Double = 3.0
     public static let voiceFirstBufferMs = 10000
