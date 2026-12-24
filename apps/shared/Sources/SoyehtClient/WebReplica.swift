@@ -59,6 +59,30 @@ public struct WebControlHandoff: Sendable {
   }
 }
 
+/// What a web pane says of who is driving it: `soyeht_client::web_host::Badge`, with the `badges`
+/// of `contracts/vectors/web-control.json`.
+public enum WebControlBadge: Equatable, Sendable {
+  case nothing
+  /// The person took the pane from an agent: the hand-back button.
+  case yourTurn
+  /// An agent drives the pane, in these words.
+  case agentDriving(String)
+
+  /// The site named is the one the engine said, else the one of the page's address.
+  public init(personHasControl: Bool, agentActive: Bool, domain: String?, address: String?) {
+    if personHasControl {
+      self = .yourTurn
+    } else if agentActive {
+      let host = domain ?? address.flatMap(ProjectPageOrigin.host(of:))
+      self = .agentDriving(
+        ClientPolicy.webAgentDriving.replacingOccurrences(
+          of: "{host}", with: host ?? ClientPolicy.webAgentDrivingNoHost))
+    } else {
+      self = .nothing
+    }
+  }
+}
+
 @MainActor
 public protocol WebHostPort: AnyObject {
   func execute(_ command: WebCommandParams) async throws -> WebHostOutput

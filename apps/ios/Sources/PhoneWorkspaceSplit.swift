@@ -9,8 +9,9 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
   let client: EngineClient
   /// A pane a tapped notification asked for; shown once the Mac state has it.
   @Binding var requestedPaneId: String?
-  /// Shown in the sidebar while the Mac state is not synchronized.
-  @ViewBuilder let status: () -> Status
+  /// Shown in the sidebar while the Mac state is not synchronized, and in place of the pane once
+  /// the computer refused this device.
+  @ViewBuilder let status: (PairedDeviceStatus) -> Status
   @ViewBuilder let options: () -> Options
 
   @Environment(\.horizontalSizeClass) private var sizeClass
@@ -27,9 +28,10 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
   var body: some View {
     let sections = sections
     let order = PaneSidebarOrder(sections)
+    let screens = PairedDeviceScreens(client, selection: selection)
     NavigationSplitView(columnVisibility: $columns) {
       Group {
-        if client.connected { sidebar(sections) } else { status() }
+        if let waiting = screens.home { status(waiting) } else { sidebar(sections) }
       }
       .phoneHomeColumn()
       .toolbar {
@@ -39,13 +41,19 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
         }
       }
     } detail: {
-      if let selection {
-        detail(of: selection)
+      switch screens.detail {
+      case .pane(let paneId):
+        detail(of: paneId)
           .toolbar {
-            reviewTrustButton(selection)
-            closePaneButton(selection)
+            reviewTrustButton(paneId)
+            closePaneButton(paneId)
           }
-      } else {
+      case .status(let refused):
+        status(refused)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(PhonePalette.canvas.ignoresSafeArea())
+          .foregroundStyle(PhonePalette.ink)
+      case .choosePane:
         ContentUnavailableView(
           "Choose a pane", systemImage: "sidebar.left",
           description: Text("Pick a pane in the sidebar to drive it here.")
