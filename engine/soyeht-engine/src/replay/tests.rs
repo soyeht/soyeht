@@ -1,7 +1,12 @@
 use super::*;
-use crate::{core::Core, outbox, test_panes::insert_terminal_pane, test_paths::remove_after};
+use crate::{
+    core::Core,
+    outbox,
+    test_panes::{human_client, insert_terminal_pane},
+    test_paths::remove_after,
+};
 use serde_json::Value;
-use soyeht_protocol::{Actor, Role, event, frame::Frame};
+use soyeht_protocol::{event, frame::Frame};
 use std::time::{Duration, Instant};
 
 const PANE_BYTES: usize = 3 * 1024 * 1024;
@@ -40,14 +45,7 @@ impl Rig {
                 id
             })
             .collect();
-        let (outbox, queue) = outbox::channel();
-        let connection = core.connect(true, false, outbox).unwrap();
-        core.clients.get_mut(&connection).unwrap().actor = Some(Actor {
-            role: Role::HumanDevice,
-            client: "test".into(),
-            device_id: None,
-            pane_id: None,
-        });
+        let (connection, queue) = human_client(&mut core);
         Self {
             core,
             root,

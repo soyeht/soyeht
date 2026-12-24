@@ -4,11 +4,11 @@ use super::*;
 use crate::{
     core::Core,
     outbox,
-    test_panes::{self, Answering, insert_terminal_pane, notifications, pty_spawn},
+    test_panes::{self, Answering, human_client, insert_terminal_pane, notifications, pty_spawn},
     test_paths::Folder,
 };
 use serde_json::{Value, json};
-use soyeht_protocol::{Actor, Role, method};
+use soyeht_protocol::method;
 use soyeht_ptyd::wire::{Instance, Response};
 use std::sync::Mutex;
 
@@ -37,14 +37,7 @@ impl Rig {
             })
         })));
         let pane = insert_terminal_pane(&mut core, &directory, "shell", false);
-        let (outbox, told) = outbox::channel();
-        let reader = core.connect(true, false, outbox).unwrap();
-        core.clients.get_mut(&reader).unwrap().actor = Some(Actor {
-            role: Role::HumanDevice,
-            client: "test".into(),
-            device_id: None,
-            pane_id: None,
-        });
+        let (reader, told) = human_client(&mut core);
         Self {
             core,
             pane,
