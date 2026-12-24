@@ -44,9 +44,9 @@ public final class WritingHistoryUndoManager: UndoManager {
     /// (ADR 0184).
     public var nothingToRedo: (@MainActor () -> Void)?
 
-    @objc public func undo(_ sender: Any?) { replay(.undo) }
+    @objc func undo(_ sender: Any?) { replay(.undo) }
 
-    @objc public func redo(_ sender: Any?) { replay(.redo) }
+    @objc func redo(_ sender: Any?) { replay(.redo) }
 
     open override func validateUserInterfaceItem(
       _ item: NSValidatedUserInterfaceItem
