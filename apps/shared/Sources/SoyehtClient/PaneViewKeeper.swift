@@ -7,7 +7,7 @@
 @MainActor public final class PaneViewKeeper {
   private var kept: [String: (view: AnyObject, places: Int)] = [:]
 
-  public init() {}
+  init() {}
 
   /// The view of the pane for one more place of the tree, which says `left` when it goes.
   public func view<View: AnyObject>(for paneId: String, make: () -> View) -> View {

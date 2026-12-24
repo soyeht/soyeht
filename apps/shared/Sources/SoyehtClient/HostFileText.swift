@@ -46,6 +46,19 @@ enum HostPathText {
     /// False behind another tab: a text nobody sees takes no key, even one that still has the
     /// keyboard, for it would go into a file.
     public var takesKeys: Bool { keyboard.state.shown }
+    /// Tells the person that a key was not taken. A test counts instead.
+    var beep: () -> Void = { NSSound.beep() }
+
+    /// Whether a key press is refused, which is heard.
+    public func refusesKey() -> Bool {
+      if !takesKeys { beep() }
+      return !takesKeys
+    }
+
+    /// The items of the Edit menu that change the text reach it without a key press.
+    open override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+      takesKeys && super.validateUserInterfaceItem(item)
+    }
 
     open override var acceptsFirstResponder: Bool { takesKeys && super.acceptsFirstResponder }
 
@@ -68,7 +81,7 @@ enum HostPathText {
     /// AppKit's text view gives the keyboard away at Return and Tab while it is read-only: a copy
     /// would then reach nothing. Here they do nothing.
     open override func keyDown(with event: NSEvent) {
-      guard takesKeys else { return }
+      if refusesKey() { return }
       if !isEditable, !event.modifierFlags.contains(.control),
         let key = event.charactersIgnoringModifiers, Self.keysThatLeave.contains(key)
       {

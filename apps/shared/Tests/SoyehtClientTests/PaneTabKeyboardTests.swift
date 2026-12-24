@@ -168,21 +168,68 @@
     defer { tabs.window.close() }
     try await tabs.drawn()
     let agent = TabKind.agent.paneId
-    #expect(tabs.window.makeFirstResponder(try #require(tabs.composer)))
+    let composer = try #require(tabs.composer)
+    #expect(tabs.window.makeFirstResponder(composer))
     try tabs.window.type("a")
     #expect(tabs.client.drafts.text(for: agent) == "a")
 
     tabs.client.select(other.paneId)
-    try await tabs.drawn()
     #expect(tabs.hasKeyboard(other))
+    try tabs.window.type("k")
+    try await tabs.drawn()
     try tabs.window.type("x")
-    #expect(tabs.text(other)?.string.contains("x") == true)
+    #expect(tabs.text(other)?.string.contains("kx") == true)
     #expect(tabs.client.drafts.text(for: agent) == "a")
 
+    // The composer has the keyboard back, with the cursor after the draft.
     tabs.client.select(agent)
     try await tabs.drawn()
+    try await waitUntil {
+      (tabs.window.firstResponder as? NSTextView)?.selectedRange()
+        == NSRange(location: 1, length: 0)
+    }
     try tabs.window.type("y")
     #expect(tabs.text(other)?.string.contains("y") == false)
+    #expect(tabs.client.drafts.text(for: agent) == "ay")
+  }
+
+  /// The Replace field of an editor that goes behind a tab, where Return would change the file. An
+  /// agent whose composer never had the keyboard does not take it.
+  @MainActor @Test(arguments: [TabKind.agent, .terminal, .writing])
+  func aFieldOfATabThatGoesBehindTakesNoKey(_ other: TabKind) async throws {
+    let tabs = TabWindow(.editor, other)
+    defer { tabs.window.close() }
+    try await tabs.drawn()
+    #expect(tabs.window.makeFirstResponder(tabs.field))
+    try tabs.window.type("a")
+    tabs.client.select(other.paneId)
+    try tabs.window.type("k")
+    try await tabs.drawn()
+    try tabs.window.type("x")
+    #expect(tabs.field.stringValue == "a")
+  }
+
+  /// A click in a field of the pane beside selects that pane and leaves the keyboard in the field.
+  @MainActor @Test func aFieldThatIsClickedKeepsTheKeyboardWhenItsPaneIsSelected() async throws {
+    let tabs = TabWindow(.writing, .editor, beside: true)
+    defer { tabs.window.close() }
+    try await tabs.drawn()
+    let field = tabs.field
+    #expect(tabs.window.makeFirstResponder(field))
+    let click = try #require(
+      NSEvent.mouseEvent(
+        with: .leftMouseDown,
+        location: field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: tabs.window.windowNumber, context: nil,
+        eventNumber: 1, clickCount: 1, pressure: 1))
+    for kind in [TabKind.writing, .editor] {
+      try #require(tabs.text(kind)).keyboard.lastEvent = { click }
+    }
+    tabs.client.select(TabKind.editor.paneId)
+    try tabs.window.type("k")
+    try await tabs.drawn()
+    try tabs.window.type("x")
+    #expect(field.currentEditor()?.string == "kx")
   }
 
   /// The palette opens over the panes and closes, by Escape, while its field may still be there.
@@ -207,9 +254,15 @@
     try await tabs.drawn()
     let text = try #require(tabs.text(hidden))
     let before = text.string
+    var beeps = 0
+    text.beep = { beeps += 1 }
     #expect(!text.acceptsFirstResponder)
+    #expect(
+      !text.validateUserInterfaceItem(
+        NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")))
     text.keyDown(with: try tabs.window.press("k"))
     tabs.window.makeFirstResponder(text)
+    #expect(beeps == 1)
     try tabs.window.type("k")
     #expect(text.string == before)
   }

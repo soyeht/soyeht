@@ -44,8 +44,9 @@ watches the disk, keeps history); the app renders and edits.
     click: from when its pane is selected (the pane keys, a tab, a workspace the person returns
     to) and from when it is drawn, by the same rule as a terminal. It gives the keyboard up with
     the selection. The keyboard is always of what a pane shows: a change of tab, by key or by
-    click, moves it in the same step, so the next key goes to the tab that is shown, and a text
-    behind another tab refuses every key. While an overlay of the window has the keyboard it
+    click, moves it in the same step, so the next key goes to the tab that is shown. What had it
+    in the pane left, a field too, gives it up. A text behind another tab refuses every key press
+    with a beep, and the Edit menu does not change it. While an overlay of the window has the keyboard it
     takes none, and has it back once the overlay closes if it had it. A click in a field of the
     pane (find, the name of a file) leaves it there.
 
