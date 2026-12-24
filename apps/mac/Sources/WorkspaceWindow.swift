@@ -624,8 +624,8 @@ struct WorkspaceWindow: View {
   }
 
   private func closePairing() {
-    // Before the sheet leaves the screen: a call that fails from here on is the window's to say.
-    client.pairingFailure.close()
+    // Before the sheet leaves the screen, while it can still be told apart from one that stays.
+    client.closePairingSheet()
     showPairing = false
   }
 

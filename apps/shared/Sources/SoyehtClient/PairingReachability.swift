@@ -52,10 +52,12 @@ extension EngineClient {
   }
 
   /// Asks for a pairing window. A later call supersedes this one, whose answer is then dropped.
-  public func beginPairing() {
+  /// The task ends once the answer was applied or dropped.
+  @discardableResult
+  public func beginPairing() -> Task<Void, Never> {
     pairingStarts += 1
     let start = pairingStarts
-    pairingStart.run(in: self, saying: ClientPolicy.pairingUnavailable) {
+    return pairingStart.run(in: self, saying: ClientPolicy.pairingUnavailable) {
       do {
         let code = try await self.mutation(
           .devicePairStart,
@@ -76,11 +78,16 @@ extension EngineClient {
         .deviceRevoke, DeviceRevokeParams(deviceId: id, idempotencyKey: UUID().uuidString))
     }
   }
+  /// The pairing sheet is closing: a call that fails from here on is the window's to say.
+  public func closePairingSheet() {
+    pairingStart.close()
+    pairingFailure.close()
+  }
+
   /// The pairing sheet closed: its code and what it said go.
   public func clearPairCode() {
     pairCode = nil
-    pairingStart.close()
-    pairingFailure.close()
+    closePairingSheet()
   }
   public func decidePairing(
     _ request: PairPrompt, approve: Bool, from sheet: SheetFailure? = nil

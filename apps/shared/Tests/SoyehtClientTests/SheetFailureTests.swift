@@ -73,17 +73,19 @@ private actor Held {
   #expect(client.pairingSheetCode == .code)
 }
 
-@MainActor @Test func aFailureAfterThePairingSheetClosedIsSaidByTheWindow() async {
+/// Also while the sheet is still animating out after its Close button, before it has gone.
+@MainActor @Test(arguments: [false, true])
+func aFailureAfterThePairingSheetClosedIsSaidByTheWindow(_ stillClosing: Bool) async {
   let client = refusedClient()
   let held = Held()
   client.requestStub = { _, _ in
     await held.wait()
     throw refusal
   }
-  client.beginPairing()
-  client.clearPairCode()
+  let start = client.beginPairing()
+  if stillClosing { client.closePairingSheet() } else { client.clearPairCode() }
   await held.release()
-  await settle { client.problem != nil }
+  await start.value
 
   #expect(client.problem == "\(ClientPolicy.pairingUnavailable) \(notSigned)")
   #expect(client.pairingStart.notice == nil)
@@ -115,23 +117,21 @@ func aSupersededPairingStartIsDropped(_ firstFails: Bool) async throws {
     DevicePairStartResult(
       code: "late", expiresAt: "2026-12-23T12:00:00Z", uri: "soyeht-next://pair?host=b.example"))
   var asked = 0
-  var answered = false
   client.requestStub = { _, _ in
     asked += 1
     if asked > 1 { return answer }
     await held.wait()
-    answered = true
     if firstFails { throw refusal }
     return late
   }
-  client.beginPairing()
+  let first = client.beginPairing()
   await settle { asked == 1 }
   client.clearPairCode()
   client.beginPairing()
   await settle { client.pairCode != nil }
 
   await held.release()
-  await settle { answered }
+  await first.value
 
   #expect(client.pairCode?.code == "code")
   #expect(client.pairingSheetCode == .code)
