@@ -712,8 +712,8 @@ impl Store {
         tx.execute(
             "DELETE FROM events WHERE id<=?1 OR created_unix<?2",
             params![
-                current.saturating_sub(10_000) as i64,
-                Utc::now().timestamp() - 7 * 86400
+                current.saturating_sub(soyeht_protocol::limits::EVENT_COUNT as u64) as i64,
+                Utc::now().timestamp() - soyeht_protocol::limits::EVENT_DAYS as i64 * 86400
             ],
         )?;
         let day_ago = Utc::now().timestamp() - 86400;

@@ -300,6 +300,16 @@ fn role_lists_are_closed_and_the_lead_cannot_complete() {
 }
 
 #[test]
+fn a_resize_takes_sides_up_to_the_contracts_extent() {
+    let properties = &web_resize_schema()["properties"];
+    for side in ["width", "height"] {
+        assert_eq!(properties[side]["minimum"], 1);
+        assert_eq!(properties[side]["maximum"], 16_384);
+        assert_eq!(properties[side]["maximum"], limits::WEB_EXTENT_MAX);
+    }
+}
+
+#[test]
 fn every_advertised_tool_builds_protocol_valid_parameters() {
     let mut agent = Service::new(
         FakeEngine {
