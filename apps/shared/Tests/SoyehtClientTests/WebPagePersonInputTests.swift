@@ -170,8 +170,9 @@
       }
     }
     for action in [
-      #selector(NSText.paste(_:)), #selector(NSText.cut(_:)), #selector(NSText.delete(_:)),
-      Selector(("undo:")), #selector(NSApplication.orderFrontCharacterPalette(_:)),
+      #selector(NSText.paste(_:)), #selector(NSTextView.pasteAsPlainText(_:)),
+      #selector(NSText.cut(_:)), #selector(NSText.delete(_:)),
+      #selector(NSApplication.orderFrontCharacterPalette(_:)), Selector(("startDictation:")),
     ] {
       #expect(takers(action, keyWindow: stage.window) == [1], "\(action)")
     }

@@ -43,10 +43,15 @@ address fits beside it, and an address longer than the field ends in an
 ellipsis. Multiple web panes are ordinary panes; there is no tab strip inside the pane.
 
 A click or scroll is a person's input in a pane only when it reaches that pane's own page while the
-page is on screen: a page behind another tab or covered takes none. A key is the pane's whenever its
-page holds the keyboard, drawn or not, and a page that leaves the screen gives the keyboard up, so
-what is typed next does not reach it. A paste or a cut is the person's input, and so is the text an
-input method commits. On the Mac so are the trackpad's gestures and an edit chosen in the menu bar.
+page is on screen: a page behind another tab or covered takes none. On Linux and the Mac a key is
+the pane's whenever its page holds the keyboard, drawn or not, and a page that leaves the screen
+gives the keyboard up, so what is typed next does not reach it; a paste or a cut is the person's
+input, and so is the text an input method commits, and on the Mac so are the trackpad's gestures and
+Paste, Cut, Delete, the emoji picker and dictation chosen in the menu bar. On Windows the page's
+window takes the input itself and the program hears only when the page takes the keyboard by itself
+and of keys held with Ctrl or Alt or that type no character: in a page that already holds the
+keyboard, plain typing, a click, a scroll, a paste from its menu and committed text are not counted
+yet.
 
 In the Web place, which shows web panes alone, the header's split opens another web pane beside the
 one it is on, private if that one is and at its address (blank for a project's file, §5b). A split

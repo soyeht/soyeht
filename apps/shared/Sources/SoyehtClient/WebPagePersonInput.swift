@@ -16,12 +16,12 @@
     ]
 
     /// The menu items that change what holds the keyboard, or open what types into it. Chosen in
-    /// the menu bar they are no event of the window.
+    /// the menu bar they are no event of the window. Undo and Redo are not here: the app's own
+    /// menu items send them, and carry an action of their own.
     @MainActor private static let edits: Set<Selector> = [
       #selector(NSText.paste(_:)), #selector(NSTextView.pasteAsPlainText(_:)),
-      #selector(NSText.cut(_:)), #selector(NSText.delete(_:)), Selector(("undo:")),
-      Selector(("redo:")), #selector(NSApplication.orderFrontCharacterPalette(_:)),
-      Selector(("startDictation:")),
+      #selector(NSText.cut(_:)), #selector(NSText.delete(_:)),
+      #selector(NSApplication.orderFrontCharacterPalette(_:)), Selector(("startDictation:")),
     ]
 
     @MainActor public static func takes(_ event: NSEvent, page: NSView, onScreen: Bool) -> Bool {

@@ -187,10 +187,10 @@ impl WebSurface {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // Before a paste or a cut changes the page, not when the key comes back up.
+        self.page.control().note_person();
         let keystroke = &event.keystroke;
         if self.edit(keystroke, cx) {
-            // A paste or a cut changes the page as a typed key does.
-            self.page.control().note_person();
             cx.stop_propagation();
             return;
         }
@@ -200,6 +200,7 @@ impl WebSurface {
     }
 
     fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.page.control().note_person();
         if self.key(&event.keystroke, false) {
             cx.stop_propagation();
         }
@@ -207,7 +208,6 @@ impl WebSurface {
 
     /// A key the page reads as a key of a keyboard. False when the key has no name for the page.
     fn key(&self, keystroke: &Keystroke, pressed: bool) -> bool {
-        self.page.control().note_person();
         let Some(keysym) = keysym_for_key(&keystroke.key, keystroke.key_char.as_deref()) else {
             return false;
         };
