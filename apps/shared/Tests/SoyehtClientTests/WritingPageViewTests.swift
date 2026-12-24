@@ -191,11 +191,8 @@
 
   // MARK: Drawing what a key changed
 
-  /// Prose as a writing pane draws it: `active` is the line of the caret, where the marks of the
-  /// format show.
-  @MainActor private func prose(_ lines: [String], active: UInt32) -> NSAttributedString {
-    let projection = WritingMarkdownProjection.render(
-      source: lines.joined(separator: "\n"), firstLine: 0, activeLine: active)
+  /// Prose with looks like those a writing pane gives it.
+  @MainActor private func prose(_ projection: WritingMarkdownProjection) -> NSAttributedString {
     let paragraph = NSMutableParagraphStyle()
     paragraph.minimumLineHeight = 31
     paragraph.maximumLineHeight = 31
@@ -218,6 +215,25 @@
         range: NSRange(location: span.location, length: span.length))
     }
     return text
+  }
+
+  extension Sheet {
+    /// Draws the prose of `lines` as a writing pane does: `active` is the line of the caret, where
+    /// the marks of the format show.
+    fileprivate func draw(_ lines: [String], active: UInt32) {
+      page.replaceText {
+        page.show(
+          lines.joined(separator: "\n"), firstLine: 0, activeLine: active
+        ) { prose($0) }
+      }
+    }
+
+    /// The same with all of the text put in at once.
+    fileprivate func drawWhole(_ lines: [String], active: UInt32) {
+      let projection = WritingMarkdownProjection.render(
+        source: lines.joined(separator: "\n"), activeLine: active)
+      page.replaceText { textView.textStorage?.setAttributedString(prose(projection)) }
+    }
   }
 
   private func proseLines(_ count: Int) -> [String] {
@@ -253,9 +269,9 @@
   @MainActor @Test func aKeyChangesOnlyItsOwnPartOfThePage() throws {
     let (kept, whole) = (Sheet([]), Sheet([]))
     let storage = try #require(kept.textView.textStorage)
+    let expected = try #require(whole.textView.textStorage)
     var lines = proseLines(400)
-    let start = prose(lines, active: 200)
-    kept.page.replaceText { kept.page.show(start) }
+    kept.draw(lines, active: 200)
     let changes = DrawnRanges()
     storage.delegate = changes
     let steps: [(line: Int, text: String, most: Int)] = [
@@ -269,18 +285,29 @@
     for step in steps {
       lines[step.line] = step.text
       changes.ranges = []
-      let text = prose(lines, active: UInt32(step.line))
-      kept.page.replaceText { kept.page.show(text) }
-      whole.page.replaceText { whole.textView.textStorage?.setAttributedString(text) }
-      #expect(storage.isEqual(to: text))
+      kept.draw(lines, active: UInt32(step.line))
+      whole.drawWhole(lines, active: UInt32(step.line))
+      // Not the text as it was given: AppKit gives a sign that a font lacks another one.
+      #expect(storage.isEqual(to: expected))
       #expect(changes.ranges.allSatisfy { $0.put.length <= step.most })
       #expect(kept.textView.frame.height == whole.textView.frame.height)
     }
     // The same text again changes nothing.
     changes.ranges = []
-    let text = prose(lines, active: 10)
-    kept.page.replaceText { kept.page.show(text) }
+    kept.draw(lines, active: 10)
     #expect(changes.ranges.isEmpty)
+    // What the text view got from elsewhere does not stay.
+    kept.textView.string = "another text"
+    kept.draw(lines, active: 10)
+    #expect(storage.isEqual(to: expected))
+    // Nor do the looks of another font.
+    let source = lines.joined(separator: "\n")
+    kept.page.replaceText {
+      kept.page.show(source, firstLine: 0, activeLine: 10, anew: true) { look($0.text) }
+    }
+    let projection = WritingMarkdownProjection.render(source: source, activeLine: 10)
+    whole.page.replaceText { expected.setAttributedString(look(projection.text)) }
+    #expect(storage.isEqual(to: expected))
   }
 
   /// A text of one look, and of another in `bold`.
@@ -305,10 +332,12 @@
     for texts in differences { changes.append((look(texts.old), look(texts.new))) }
     for change in changes {
       let (kept, whole) = (Sheet([]), Sheet([]))
-      kept.page.replaceText { kept.page.show(change.old) }
+      kept.page.replaceText { kept.page.put(change.old, inPlaceOf: NSRange()) }
       let edits = DrawnRanges()
       kept.textView.textStorage?.delegate = edits
-      kept.page.replaceText { kept.page.show(change.new) }
+      kept.page.replaceText {
+        kept.page.put(change.new, inPlaceOf: NSRange(location: 0, length: change.old.length))
+      }
       #expect(edits.ranges.isEmpty == change.old.isEqual(to: change.new))
       for edit in edits.ranges {
         #expect(isWhole(edit.put, in: change.new.string), "\(change.new.string) \(edit)")
@@ -328,40 +357,23 @@
   @MainActor
   @Test(
     .enabled(if: ProcessInfo.processInfo.environment["SOYEHT_MEASURE_DRAWING"] != nil))
-  func aKeyIsDrawnInAFullPageOfProse() throws {
+  func aKeyIsDrawnInAFullPageOfProse() {
     let clock = ContinuousClock()
-    func measure(_ name: String, _ draw: (Sheet, NSAttributedString) -> Void) throws {
+    func measure(_ name: String, _ draw: (Sheet, [String]) -> Void) {
       let sheet = Sheet([])
       var lines = proseLines(2_000)
-      let start = prose(lines, active: 1_002)
-      sheet.page.replaceText { draw(sheet, start) }
+      draw(sheet, lines)
       sheet.scroll(to: sheet.page.frame.height / 2)
-      var (styling, drawing): ([Double], [Double]) = ([], [])
-      for key in 0..<200 {
+      let times: [Double] = (0..<200).map { key in
         lines[1_002] += key.isMultiple(of: 6) ? " " : "x"
-        var text = NSAttributedString()
-        styling.append(clock.measure { text = prose(lines, active: 1_002) } / .milliseconds(1))
-        let caret = NSRange(location: text.length / 2, length: 0)
-        drawing.append(
-          clock.measure {
-            sheet.page.replaceText {
-              draw(sheet, text)
-              sheet.textView.setSelectedRange(caret)
-            }
-          } / .milliseconds(1))
-      }
+        return clock.measure { draw(sheet, lines) } / .milliseconds(1)
+      }.sorted()
       #expect(sheet.textView.string.contains("xxxxx"))
-      func numbers(_ times: [Double]) -> String {
-        let sorted = times.sorted()
-        return String(format: "median %.2f ms, 95th %.2f ms", sorted[100], sorted[190])
-      }
-      let whole = zip(styling, drawing).map { $0 + $1 }
-      print(
-        "a key in 2,000 lines of prose, \(name): render \(numbers(whole)); "
-          + "of it text and layout \(numbers(drawing)), Markdown and styles \(numbers(styling))")
+      let numbers = String(format: "median %.2f ms, 95th %.2f ms", times[100], times[190])
+      print("a key in 2,000 lines of prose, \(name): \(numbers)")
     }
-    try measure("only the change laid out") { $0.page.show($1) }
-    try measure("the whole page laid out") { $0.textView.textStorage?.setAttributedString($1) }
+    measure("only the change drawn") { $0.draw($1, active: 1_002) }
+    measure("the whole page drawn") { $0.drawWhole($1, active: 1_002) }
   }
 
   // MARK: Text being composed
