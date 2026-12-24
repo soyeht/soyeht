@@ -169,21 +169,14 @@
   /// The words before the refused one are still on screen: they are not what the person just
   /// typed, and stay.
   @MainActor @Test func anUndoAfterWhatTheEngineRefusedOnItsWayAsksNothing() async throws {
-    let pane = try WritingSurface("", .text)
-    pane.engine.client.disconnect()
-    try await pane.engine.connect()
-    pane.engine.client.panes[0].mode = .writing
-    try pane.type("abc")
-    try await pane.settle()
-    pane.engine.refusal = .remote(ErrorKind.disk_full.rawValue, "The disk is full")
-    try pane.type("d")
+    let pane = try await paneRefusing(.disk_full)
 
     try await pane.replay(.undo)
     try await pane.settle()
 
     #expect(pane.engine.replays.isEmpty)
     #expect(pane.source == "abc")
-    #expect(pane.engine.client.problem == "The disk is full")
+    #expect(pane.engine.client.problem == "no")
   }
 
   @MainActor @Test func redoWithNothingToRedoChangesNothingAndSaysSo() async throws {
