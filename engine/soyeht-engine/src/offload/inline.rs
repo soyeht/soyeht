@@ -23,8 +23,8 @@ impl Offload {
         self.run_inline_after(core, |_| {})
     }
 
-    /// [`Offload::run_inline`] with `before` run ahead of each wait, for a test that first ends
-    /// what the wait is for.
+    /// [`Offload::run_inline`] with `before` run ahead of every wait, the first one included, for
+    /// a test that first ends what the wait is for.
     pub(crate) fn run_inline_after(
         self,
         core: &mut Core,
