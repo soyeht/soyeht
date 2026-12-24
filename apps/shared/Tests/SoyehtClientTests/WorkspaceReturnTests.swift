@@ -162,6 +162,19 @@ private func said(_ step: JsonValue, _ key: String) -> JsonValue? {
   #expect(client.selectedPaneId == "a4")
 }
 
+/// A tab of a stack of panes is a selection like any pane: the stack shows it on the return.
+@MainActor @Test func comingBackToAWorkspaceShowsTheTabLeftInItsStack() {
+  let client = twoWorkspaces()
+  let rect = PaneLayoutRect(size: PaneLayoutSize(width: 0, height: 0))
+  let stack = PaneLayoutTabGroup(paneIds: ["a1", "a2"], stripRect: rect, paneRect: rect)
+  client.select("a2")
+
+  client.selectWorkspace("b")
+  client.selectWorkspace("a")
+
+  #expect(stack.shownPaneId(selected: client.selectedPaneId) == "a2")
+}
+
 /// The Mac's close of the workspace on screen moves at once; the engine's answer changes nothing.
 @MainActor @Test func leavingAWorkspaceOnlyMovesAWindowThatIsOnIt() {
   let client = twoWorkspaces()
