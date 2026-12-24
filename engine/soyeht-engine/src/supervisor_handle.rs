@@ -22,8 +22,10 @@
 use crate::{
     core::Core,
     errors::{self, Error, Result},
+    model::StoredPane,
     offload::Done,
     ports::{SupervisorPort, call_supervisor},
+    terminal_sizes::{TerminalSizes, resize_request},
 };
 use soyeht_ptyd::{
     client::{Client, IO_TIMEOUT},
@@ -388,11 +390,27 @@ impl Core {
         settled.map(Some)
     }
 
+    /// What keeps the sizes the supervisor gave to terminals.
+    pub(crate) fn terminal_sizes(&mut self) -> TerminalSizes<'_> {
+        TerminalSizes {
+            panes: &mut self.panes,
+            clients: &self.clients,
+        }
+    }
+
+    /// Tells the supervisor the size of pane `id`, without waiting for it.
+    pub(crate) fn send_size(&mut self, id: &str, saved: &StoredPane) {
+        let running = self.panes.get(id);
+        if let Some(request) = running.and_then(|running| resize_request(saved, running)) {
+            self.send_later(request);
+        }
+    }
+
     /// Settles the answer of sends nobody waits for: a failure is logged under
     /// `engine.supervisor_follow_up_failed`, once per change of kind.
     pub(crate) fn settle_follow_ups(&mut self, used: &Supervisor, sent: Result<FollowUps>) {
         let result = sent.and_then(|sent| {
-            self.note_sizes(sent.sizes);
+            self.terminal_sizes().note_taken(sent.sizes);
             sent.result
         });
         let settled = self.settle_supervisor(used, result);

@@ -2,15 +2,14 @@
 //! of size, kept with the pane's screen, and told to the clients that follow the stream.
 
 use crate::{
-    core::Core,
     errors::{self, Result},
-    model::{self, RunningPane, StoredPane},
+    model::{self, Connected, RunningPane, StoredPane},
     supervisor_handle::Resized,
 };
 use soyeht_protocol::{StreamResizedEvent, StreamSize, event, frame::Frame};
 use soyeht_ptyd::wire::{Request, Spawn};
 use soyeht_store::segments::Size;
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 /// `size` as a client reads it.
 pub(crate) fn on_the_wire(size: Size) -> StreamSize {
@@ -21,35 +20,38 @@ pub(crate) fn on_the_wire(size: Size) -> StreamSize {
     }
 }
 
-impl Core {
-    /// Tells the supervisor the size of pane `id`, without waiting for it.
-    pub(crate) fn send_size(&mut self, id: &str, saved: &StoredPane) {
-        let (Some(instance_id), Some(running)) = (saved.instance_id.clone(), self.panes.get(id))
-        else {
-            return;
-        };
-        let read = running.screen.next_offset();
-        self.send_later(Request::Resize {
-            instance_id,
-            cols: saved.pane.cols as u16,
-            rows: saved.pane.rows as u16,
-            read_through: Some(read.saturating_sub(saved.sequence_base)),
-        });
-    }
+/// What gives the process of `saved` the size of its pane, and asks from where its output has it.
+/// None without a process.
+pub(crate) fn resize_request(saved: &StoredPane, running: &RunningPane) -> Option<Request> {
+    let read = running.screen.next_offset();
+    Some(Request::Resize {
+        instance_id: saved.instance_id.clone()?,
+        cols: saved.pane.cols as u16,
+        rows: saved.pane.rows as u16,
+        read_through: Some(read.saturating_sub(saved.sequence_base)),
+    })
+}
 
+/// The panes whose screens keep the sizes, and the clients that are told of them.
+pub(crate) struct TerminalSizes<'a> {
+    pub(crate) panes: &'a mut BTreeMap<String, RunningPane>,
+    pub(crate) clients: &'a BTreeMap<String, Connected>,
+}
+
+impl TerminalSizes<'_> {
     /// Notes the size the process of pane `id` was started at. What a process wrote before the
     /// engine knew of its sizes is of no known size.
-    pub(crate) fn note_start_size(&mut self, id: &str, saved: &StoredPane, spawn: &Spawn) {
+    pub(crate) fn note_start(&mut self, id: &str, saved: &StoredPane, spawn: &Spawn) {
         let from = saved.sequence_base;
         let unread = |running: &RunningPane| running.screen.next_offset() == from;
         if self.panes.get(id).is_some_and(unread) {
             let (cols, rows) = (spawn.cols, spawn.rows);
-            self.note_size(id, Size { from, cols, rows });
+            self.note(id, Size { from, cols, rows });
         }
     }
 
     /// Notes the sizes the supervisor gave to terminals.
-    pub(crate) fn note_sizes(&mut self, sizes: Vec<Resized>) {
+    pub(crate) fn note_taken(&mut self, sizes: Vec<Resized>) {
         for resized in sizes {
             let taken = self.panes.iter().find(|(_, running)| {
                 running.stored.instance_id.as_ref() == Some(&resized.instance_id)
@@ -67,20 +69,20 @@ impl Core {
                 cols: resized.cols,
                 rows: resized.rows,
             };
-            self.note_size(&id, size);
+            self.note(&id, size);
         }
     }
 
-    fn note_size(&mut self, id: &str, size: Size) {
+    fn note(&mut self, id: &str, size: Size) {
         let Some(running) = self.panes.get_mut(id) else {
             return;
         };
         if running.screen.note_size(size) {
-            errors::log_if_failed("engine.terminal_size_not_told", self.tell_size(id, size));
+            errors::log_if_failed("engine.terminal_size_not_told", self.tell(id, size));
         }
     }
 
-    fn tell_size(&self, id: &str, size: Size) -> Result<()> {
+    fn tell(&self, id: &str, size: Size) -> Result<()> {
         for client in self.clients.values() {
             let Some(subscription) = client.streams.get(id) else {
                 continue;

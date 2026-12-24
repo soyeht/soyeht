@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::{
+    core::Core,
     outbox,
     test_panes::{self, Answering, insert_terminal_pane, notifications, pty_spawn},
     test_paths::Folder,
@@ -116,7 +117,9 @@ fn a_replay_says_the_size_each_stretch_was_written_at() {
     // The process starts at 80 columns, and the pane is 120 wide from its tenth byte on.
     *rig.position.lock().unwrap() = Some(10);
     let saved = rig.core.panes[&rig.pane].stored.clone();
-    rig.core.note_start_size(&rig.pane, &saved, &instance.spawn);
+    rig.core
+        .terminal_sizes()
+        .note_start(&rig.pane, &saved, &instance.spawn);
     rig.core.send_size(&rig.pane, &saved);
     rig.core.apply_background();
     rig.write("0123456789prompt");
