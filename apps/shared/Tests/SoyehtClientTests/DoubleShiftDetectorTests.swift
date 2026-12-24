@@ -95,6 +95,7 @@ func aShortcutWithShiftNeverOpensIt(step: TimeInterval) {
   let tap = Input.tap(0.02)
   #expect(opens(tap + Input.letter(0.01) + tap).isEmpty)
   #expect(opens(tap + [.command(true), .wait(0.01), .command(false)] + tap).isEmpty)
+  #expect(opens([.command(true)] + tap + tap + [.command(false)]).isEmpty, "Command held")
 }
 
 private func * (inputs: [Input], times: Int) -> [Input] {
@@ -103,6 +104,43 @@ private func * (inputs: [Input], times: Int) -> [Input] {
 
 #if os(macOS)
   import AppKit
+
+  /// As the window's monitor does: the detector reads each event, and the event goes on to what has the
+  /// keyboard. Search Everywhere would take the keyboard as it opens.
+  @MainActor @Test func everyLetterOfASentenceWithCapitalsReachesTheText() throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let (text, palette) = (NSTextView(), NSTextView())
+    for view in [text, palette] { window.contentView?.addSubview(view) }
+    window.makeFirstResponder(text)
+    var (detector, time) = (DoubleShiftDetector(), 100.0)
+    func send(
+      _ type: NSEvent.EventType, _ key: String, _ flags: NSEvent.ModifierFlags, code: UInt16
+    ) throws {
+      time += 0.03
+      let event = try #require(
+        NSEvent.keyEvent(
+          with: type, location: .zero, modifierFlags: flags, timestamp: time,
+          windowNumber: window.windowNumber, context: nil, characters: key,
+          charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+      if detector.receive(event) { window.makeFirstResponder(palette) }
+      window.sendEvent(event)
+    }
+    let codes: [Character: UInt16] = ["A": 0, "b": 11, "C": 8, "d": 2, "e": 14, " ": 49]
+    for letter in "A b C d e" {
+      let flags: NSEvent.ModifierFlags = letter.isUppercase ? .shift : []
+      let code = try #require(codes[letter])
+      if letter.isUppercase { try send(.flagsChanged, "", .shift, code: 56) }
+      try send(.keyDown, String(letter), flags, code: code)
+      try send(.keyUp, String(letter), flags, code: code)
+      if letter.isUppercase { try send(.flagsChanged, "", [], code: 56) }
+    }
+    #expect(text.string == "A b C d e")
+    #expect(palette.string.isEmpty && window.firstResponder === text)
+  }
 
   /// The window's events, as its monitor hands them on.
   @MainActor @Test func theWindowsEventsAreReadAsTheyCome() throws {
