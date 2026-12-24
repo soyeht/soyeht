@@ -17,7 +17,8 @@ public struct WritingDocumentView: Sendable {
 
 extension EngineClient {
   /// What a writing pane keys its load on: its document and the connection. The snapshot of a new
-  /// connection holds neither the page nor why a save failed, so the pane reads its document again.
+  /// connection holds no structure of a writing document (its scenes and slides), so the pane reads
+  /// its document again.
   public func writingLoadKey(_ paneId: String) -> String {
     let view = writingDocuments.values.first { $0.document.file.paneId == paneId }
     return "\(view?.loadIdentity ?? paneId):\(connectionRevision)"
