@@ -177,19 +177,16 @@ extension EngineClient {
         guard case ClientFailure.requestLineFull = error else {
           // No answer in time: whoever waits for the edits is not held for another one. A failure
           // of any other kind is told once, and the next keystroke or connection tries again; a
-          // pane that is full takes no keystroke, so there it goes on by itself too.
+          // pane that is full takes no keystroke until the last edit is taken, so there it goes
+          // on by itself too.
           halt(fileId, .unanswered)
           let passes = (error as? ClientFailure)?.canRetry == true
           if !passes, editorWriteQueues[fileId]?.failureTold == false {
             editorWriteQueues[fileId]?.failureTold = true
             tell(error)
           }
-          if passes {
-            retryEditorWrites(fileId, after: Self.editorRetryWait)
-          } else if editorWriteQueues[fileId]?.isFull == true,
-            let wait = editorWriteQueues[fileId]?.fullBackoff.next()
-          {
-            retryEditorWrites(fileId, after: wait)
+          if passes || editorFiles[fileId]?.refusal == .full {
+            retryEditorWrites(fileId, afterNoAnswer: passes)
           }
           return
         }
@@ -201,10 +198,10 @@ extension EngineClient {
 
   private static let editorRetryWait = Duration.milliseconds(ClientPolicy.editorSaveRetryMs)
 
-  /// One try waits for each file, whatever else asks for one meanwhile.
-  private func retryEditorWrites(_ fileId: String, after wait: Duration) {
-    guard editorWriteQueues[fileId]?.retryWaits == false else { return }
-    editorWriteQueues[fileId]?.retryWaits = true
+  private func retryEditorWrites(_ fileId: String, afterNoAnswer: Bool) {
+    guard let wait = editorWriteQueues[fileId]?.takeRetry(afterNoAnswer: afterNoAnswer) else {
+      return
+    }
     Task { [weak self] in
       do { try await Task.sleep(for: wait) } catch { return }
       self?.editorWriteQueues[fileId]?.retryWaits = false
@@ -404,6 +401,8 @@ extension EngineClient {
     let why =
       if !connected {
         ClientPolicy.editorEditsCloseOffline
+      } else if editorWriteQueues[fileId]?.halt == .conflict {
+        ClientPolicy.editorEditsCloseConflict
       } else if view.refusal?.offersDiscard == true {
         ClientPolicy.editorEditsCloseHeld
       } else {

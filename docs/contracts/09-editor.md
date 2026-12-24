@@ -104,7 +104,9 @@ watches the disk, keeps history); the app renders and edits.
       the edits once for each press.
     - Only an answer of the engine is a refusal: after a connection that ends, or an answer that
       does not come in time, the edits are sent again. An answer the client cannot read is told
-      once, and the next keystroke, a save, or the close of the pane sends the edits again.
+      once, and the next keystroke, a save, a command that changes the text (format, revert, a
+      review), or the close of the pane sends the edits again. Such a command runs only once the
+      engine has every edit.
     - The client keeps up to `x-clientPolicy.caps.editorUnsentBytes` (4 MiB) of typed text and
       edits for each file. The keystroke that reaches it is kept, and typing is paused: the
       text can be selected and copied, and typing comes back by itself once the edits are sent.

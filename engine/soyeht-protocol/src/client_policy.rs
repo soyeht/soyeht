@@ -101,6 +101,7 @@ pub const EDITOR_EDITS_CLOSE_OFFLINE: &str = "The last changes are not in the fi
 pub const EDITOR_EDITS_CLOSE_HELD: &str = "The last changes are not in the file yet, so it stays open. Close it again once they are sent, or discard them first.";
 pub const EDITOR_EDITS_CLOSE_AGAIN: &str =
     "The last changes are not in the file yet, so it stays open. Close it again to try once more.";
+pub const EDITOR_EDITS_CLOSE_CONFLICT: &str = "The last changes are not in the file yet, so it stays open. Choose which version to keep first.";
 pub const EDITOR_DISCARD_QUESTION: &str = "Discard your last changes?";
 pub const EDITOR_DISCARD_NOTE: &str =
     "They are not in the file and cannot be brought back. Copy what you need first.";

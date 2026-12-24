@@ -401,6 +401,7 @@ extension EngineClient {
   public func revertEditorFile(
     _ fileId: String, versionId: String, baseRevision: String
   ) async throws -> FileRevertResult {
+    try await settleEditorWritesFully(fileId)
     let result = try await mutation(
       .fileRevert,
       FileRevertParams(
@@ -495,13 +496,15 @@ extension EngineClient {
   }
 
   @discardableResult
-  public func formatEditorFile(fileId: String, baseRevision: String) async throws
-    -> FileFormatResult
-  {
+  public func formatEditorFile(_ fileId: String) async throws -> FileFormatResult {
+    try await settleEditorWritesFully(fileId)
+    guard let revision = editorFiles[fileId]?.file.revision else {
+      throw ClientFailure.invalidSnapshot
+    }
     let result = try await mutation(
       .fileFormat,
       FileFormatParams(
-        fileId: fileId, baseRevision: baseRevision, idempotencyKey: UUID().uuidString)
+        fileId: fileId, baseRevision: revision, idempotencyKey: UUID().uuidString)
     ).decoded(FileFormatResult.self)
     upsertEditor(result.file)
     try await refreshEditorFile(fileId)
@@ -631,6 +634,7 @@ extension EngineClient {
   private func resolveEditorReview(
     method: RequestMethod, fileId: String, hunkId: String, baseRevision: String
   ) async throws -> EditorReviewResult {
+    try await settleEditorWritesFully(fileId)
     let result = try await mutation(
       method,
       EditorReviewParams(
