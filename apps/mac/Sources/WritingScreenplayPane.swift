@@ -47,8 +47,8 @@ struct WritingScreenplayPane: View {
           client: client, pane: pane, document: writing.document, structure: structure,
           showScreenplay: { showingBeatBoard = false }
         )
-        .paneShell()
         .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.card))
+        .paneShell()
       } else {
         WritingPaneChrome(
           chrome: chrome, clipsPage: true, part: context.part,
@@ -216,8 +216,8 @@ struct WritingScreenplayPane: View {
         .allowsHitTesting(true)
       }
     }
-    .neoRaised(radius: MacTheme.Radius.control, elevation: .panel)
     .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.control))
+    .floatingHairline(in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
     .onHover { inside in
       if !inside { hoveredLine = nil }
     }
@@ -245,8 +245,7 @@ struct WritingScreenplayPane: View {
               .foregroundStyle(MacTheme.ink)
               .padding(.horizontal, PaneLayoutContentMetrics.screenplayInlineElementMenuInset)
               .frame(height: PaneLayoutContentMetrics.screenplayInlineElementMenuHeight)
-              .background(MacTheme.face, in: Capsule())
-              .neoRaised(radius: MacTheme.Radius.pill)
+              .background(MacTheme.well, in: Capsule())
               .accessibilityLabel("Use SmartType suggestion \(suggestion)")
           }
         }
@@ -271,15 +270,14 @@ struct WritingScreenplayPane: View {
         Spacer(minLength: 0)
         Image(systemName: "chevron.down")
       }
-      .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .bold))
+      .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .bold))
       .foregroundStyle(MacTheme.ink)
       .padding(.horizontal, PaneLayoutContentMetrics.screenplayInlineElementMenuInset)
       .frame(
         width: PaneLayoutContentMetrics.screenplayInlineElementMenuWidth,
         height: PaneLayoutContentMetrics.screenplayInlineElementMenuHeight
       )
-      .background(MacTheme.face, in: Capsule())
-      .neoRaised(radius: MacTheme.Radius.pill)
+      .background(MacTheme.well, in: Capsule())
     }
     .buttonStyle(.plain)
     .focusable(false)
@@ -291,7 +289,7 @@ struct WritingScreenplayPane: View {
             requestEdit(kind: kind)
           } label: {
             Text(WritingDisplayText.screenplayElementName(kind))
-              .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .semibold))
+              .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
               .foregroundStyle(MacTheme.ink)
               .frame(
                 maxWidth: .infinity,
@@ -366,11 +364,11 @@ private struct ScreenplaySceneRail: View {
             .foregroundStyle(MacTheme.ink).lineLimit(2)
           Spacer(minLength: 2)
           Text("p. \(identifier: page(for: scene))")
-            .font(MacTheme.chrome(MacTheme.TypeScale.micro)).foregroundStyle(MacTheme.muted)
+            .font(MacTheme.ui(MacTheme.TypeScale.micro)).foregroundStyle(MacTheme.muted)
         }
         if let summary = summary(for: scene) {
           Text(summary)
-            .font(MacTheme.chrome(MacTheme.TypeScale.small))
+            .font(MacTheme.ui(MacTheme.TypeScale.small))
             .foregroundStyle(MacTheme.secondary).lineLimit(2)
         }
         if !scene.linkedBeatIds.isEmpty {
@@ -378,7 +376,7 @@ private struct ScreenplaySceneRail: View {
             "\(scene.linkedBeatIds.count) \(scene.linkedBeatIds.count == 1 ? "idea" : "ideas")",
             systemImage: "link"
           )
-          .font(MacTheme.chrome(MacTheme.TypeScale.micro, weight: .bold))
+          .font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .bold))
           .foregroundStyle(MacTheme.accent)
         }
       }
@@ -420,7 +418,7 @@ private struct ScreenplayVariantControl: View {
     VStack(alignment: .trailing, spacing: MacTheme.Space.x6) {
       if let selected {
         Text("✨ \(selected.author.name) wrote \(variants.alternates.count) versions")
-          .font(MacTheme.chrome(MacTheme.TypeScale.micro, weight: .bold))
+          .font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .bold))
           .foregroundStyle(MacTheme.face)
           .padding(.horizontal, MacTheme.Space.x8).frame(height: 24)
           .background(MacTheme.ink, in: Capsule())
@@ -439,7 +437,7 @@ private struct ScreenplayVariantControl: View {
           .disabled(variants.alternates.count <= 1)
       }
       .padding(.horizontal, MacTheme.Space.x8).frame(height: 34)
-      .background(MacTheme.face, in: Capsule()).neoRaised(radius: MacTheme.Radius.pill)
+      .background(MacTheme.well, in: Capsule())
     }
   }
 

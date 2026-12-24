@@ -179,9 +179,12 @@ impl Core {
             .values()
             .filter(|c| c.actor.as_ref().and_then(|a| a.device_id.as_ref()) == Some(&id))
             .count()
-            >= 8
+            >= limits::DEVICE_CONNECTIONS
         {
-            return Err(errors::unauthorized("Device connection limit reached"));
+            // Only a device that has just proved who it is reads this code.
+            return Err(errors::connection_limit_reached(
+                client_policy::DEVICE_CONNECTION_LIMIT,
+            ));
         }
         Ok((id, engine_proof))
     }
