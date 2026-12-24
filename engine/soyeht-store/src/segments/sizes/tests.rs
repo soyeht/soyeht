@@ -163,6 +163,35 @@ fn a_line_cut_short_is_left_out_and_the_next_one_is_whole() {
 }
 
 #[test]
+fn a_line_with_a_size_no_terminal_is_given_ends_what_is_read() {
+    let pane = Pane::new();
+    let sizes = pane.written();
+    let past = limits::PANE_MAX_CELLS + 1;
+    for line in ["10 0 24".into(), "10 119 0".into(), format!("10 {past} 24")] {
+        fs::write(pane.file(), format!("0 80 24\n{line}\n20 56 24\n")).unwrap();
+        assert_eq!(pane.open().sizes_since(0), sizes[..1], "{line}");
+    }
+}
+
+/// A pane of 32 MiB that is resized all day has one short file, and what it reads again is the same.
+#[test]
+fn a_pane_that_changes_size_without_end_keeps_a_short_file() {
+    let pane = Pane::new();
+    let mut log = pane.open();
+    for change in 0..20 * MOST_LINES {
+        let end = log.next_offset();
+        log.note_size(size(end, 80 + (change % 9) as u16));
+        write(&mut log, 1);
+        assert!(pane.lines().len() <= MOST_LINES);
+    }
+    assert_eq!(pane.open().sizes_since(0), log.sizes_since(0));
+    // A file longer than any the log writes is not taken in.
+    let long = "0 80 24\n".repeat(MOST_LINES * LINE_BYTES);
+    fs::write(pane.file(), long).unwrap();
+    assert_eq!(pane.open().sizes_since(0), []);
+}
+
+#[test]
 fn no_file_an_empty_one_and_one_that_is_not_text_are_history_of_no_known_size() {
     let pane = Pane::new();
     pane.written();

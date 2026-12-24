@@ -154,8 +154,9 @@ pub enum Request {
         instance_id: String,
         cols: u16,
         rows: u16,
-        /// The output the engine has read to. An engine that says it is answered with `Resized`,
-        /// and by an older supervisor, which ignores it, with `Ok` (ADR 0224).
+        /// The output the engine has read to, which asks for `Resized`. The supervisor reads only
+        /// that it is there. The position is what the engine falls back on: a supervisor from
+        /// before it ignores the field and answers `Ok` (ADR 0224).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         read_through: Option<u64>,
     },
