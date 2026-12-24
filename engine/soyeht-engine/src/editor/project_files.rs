@@ -60,6 +60,7 @@ pub fn language(path: &Path) -> EditorLanguage {
 }
 
 pub(crate) fn enumerate_project_files(root: &Path) -> io::Result<Vec<ProjectFile>> {
+    crate::disk_walk::refuse_under_lock("the listing of a project's files")?;
     let root = soyeht_platform::fs::canonicalize(root)?;
     let mut builder = ignore::WalkBuilder::new(&root);
     builder

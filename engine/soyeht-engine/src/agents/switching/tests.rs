@@ -203,6 +203,21 @@ fn expire_a_switch(core: &mut Core, paused_before: bool) {
     core.advance_harness_switches().unwrap();
 }
 
+/// Its listeners are a harness's own, so the list of local servers leaves them out.
+#[test]
+fn the_candidate_of_a_switch_is_one_of_the_agents_programs() {
+    let (mut core, _directory) = crate::test_panes::core_with_agent(&[]);
+    arm_switch(&mut core, Instant::now() + SWITCH_TIMEOUT);
+    assert!(core.agent_program_pids().is_empty());
+    let candidate = candidate_with(
+        core.panes["agent"].stored.clone(),
+        core.agents.agent("agent").state.clone(),
+        CandidatePhase::Opening,
+    );
+    core.agents.switch_mut("agent").unwrap().candidate = Some(candidate);
+    assert_eq!(core.agent_program_pids(), [7].into());
+}
+
 #[test]
 fn a_queue_paused_before_a_switch_stays_paused_when_the_switch_fails() {
     let (mut core, _directory) = crate::test_panes::core_with_agent(&[]);

@@ -58,6 +58,7 @@ mod beat_board_and_messages;
 mod cancel_and_agent_auth;
 mod chief_notices;
 mod chief_opens_panes;
+mod device_revoke_command;
 // Its harness is a `#!/bin/sh` stub, and it reads what a shell prints.
 #[cfg(unix)]
 mod disk_work_off_the_lock;

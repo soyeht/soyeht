@@ -73,11 +73,14 @@ impl Rig {
                 .iter()
                 .map(|(key, value)| (key.clone(), value.clone())),
         );
-        if name == method::PANE_CLOSE {
-            self.core.close_agent(&self.connection, &params)
-        } else {
-            self.core
-                .agent_method(&self.connection, name, &params, Vec::new())
+        let (core, connection) = (&mut self.core, &self.connection);
+        match name {
+            method::PANE_CLOSE => core.close_agent(connection, &params),
+            method::PANE_PROMPT => match super::prompt(core, connection, &params, Vec::new())? {
+                crate::dispatch::Outcome::Reply(value) => Ok(value),
+                _ => panic!("a message without files is answered at once"),
+            },
+            _ => core.agent_method(connection, name, &params),
         }
     }
 

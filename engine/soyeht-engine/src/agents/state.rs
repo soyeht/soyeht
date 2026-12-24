@@ -175,6 +175,8 @@ pub struct State {
     pub active_output_observed: bool,
     #[serde(default)]
     pub active_silent_since_ms: Option<i64>,
+    /// Until when a person's unsent draft holds automatic work (`draft.rs`): not zero from the
+    /// begin to the end of a hold that clients were told of. Renewals are not stored.
     pub draft_until_ms: i64,
     pub cancel_at_ms: Option<i64>,
     /// The turn being cancelled is cancelled by the engine because the agent raised its mode
@@ -583,6 +585,30 @@ impl State {
         !self.queue.is_empty() && (!self.queue_paused || self.move_prompt_waits())
     }
 
+    /// The place in the queue of the prompt to take next, `held` while a draft holds the queue.
+    fn next_index(&self, held: bool) -> Option<usize> {
+        if self
+            .queue
+            .iter()
+            .any(|p| super::continuation::is_package(&p.prompt_id))
+        {
+            // The package is the first prompt of its session: nothing runs before it, so a
+            // draft that holds it holds the person's prompts too, until the draft is sent.
+            (!held).then_some(0)
+        } else {
+            self.queue
+                .iter()
+                .position(|p| p.origin == PromptOrigin::Human)
+                .or_else(|| (!held && !self.queue.is_empty()).then_some(0))
+        }
+    }
+
+    /// The end of a draft hold that keeps everything queued waiting.
+    pub(crate) fn held_until(&self, now_ms: i64) -> Option<i64> {
+        (self.draft_until_ms > now_ms && self.queued_work() && self.next_index(true).is_none())
+            .then_some(self.draft_until_ms)
+    }
+
     /// The driver also checks open requests before taking a prompt. Human
     /// messages take priority; draft presence holds only automatic work.
     pub fn take_next(
@@ -601,22 +627,9 @@ impl State {
         {
             return Ok(None);
         }
-        let held = self.draft_until_ms > now_ms;
-        let index = if self
-            .queue
-            .iter()
-            .any(|p| super::continuation::is_package(&p.prompt_id))
-        {
-            // The package is the first prompt of its session: nothing runs before it, so a
-            // draft that holds it holds the person's prompts too, until the draft is sent.
-            (!held).then_some(0)
-        } else {
-            self.queue
-                .iter()
-                .position(|p| p.origin == PromptOrigin::Human)
-                .or_else(|| (!held && !self.queue.is_empty()).then_some(0))
+        let Some(index) = self.next_index(self.draft_until_ms > now_ms) else {
+            return Ok(None);
         };
-        let Some(index) = index else { return Ok(None) };
         self.changed_queue()?;
         let mut prompt = self
             .queue
