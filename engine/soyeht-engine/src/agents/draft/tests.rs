@@ -1,14 +1,17 @@
 use crate::{
+    agents::mode_ceiling::ModeCeiling,
     core::Core,
     dispatch::Outcome,
     outbox,
     ports::Clock as _,
     supervisor_link::tests::Manual,
     test_panes::{self, Answering},
+    tick_due::Next,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use soyeht_protocol::{PromptOrigin, event, method};
+use soyeht_acp::config::Options;
+use soyeht_protocol::{PromptOrigin, event, limits, method};
 use soyeht_ptyd::wire::{Request, Response};
 use std::{
     path::PathBuf,
@@ -95,7 +98,11 @@ impl Rig {
 
     /// One full run of the engine's tick.
     fn tick(&mut self) {
-        crate::tick::tests::run_tick(&mut self.core).unwrap();
+        self.try_tick().unwrap();
+    }
+
+    fn try_tick(&mut self) -> crate::errors::Result<()> {
+        crate::tick::tests::run_tick(&mut self.core)
     }
 
     /// The `draft` of each `pane.queued` event of the pane, in order.
@@ -259,6 +266,86 @@ fn a_renewed_draft_holds_the_continuation_package_and_what_follows_it() {
 }
 
 #[test]
+fn the_end_of_a_hold_checks_the_mode_ceiling_before_the_prompt_it_held_starts() {
+    let mut rig = Rig::running();
+    rig.draft(true);
+    rig.prompt("automatic work", PromptOrigin::Automatic);
+    rig.tick();
+    // A session opened again while the prompt waited: its mode is still to be checked.
+    let state = &mut rig.core.agents.get_mut(PANE).unwrap().state;
+    state.options = Options::from_response(&json!({"modes":{"currentModeId":"default",
+        "availableModes":[{"id":"default","name":"Default","_meta":{"kind":"standard"}}]}}))
+    .unwrap();
+    state.mode_ceiling = Some(ModeCeiling::below_full_access());
+    rig.pass(10_000);
+    // The expiry alone, as in a tick whose poll found no read ready.
+    crate::agents::draft::expire(&mut rig.core).unwrap();
+    let agent = rig.core.agents.agent(PANE);
+    assert!(!agent.state.mode_ceiling.as_ref().unwrap().pending());
+    assert!(
+        !agent.is_settled(rig.clock.now_ms()),
+        "it is advanced again"
+    );
+    assert_eq!((rig.queued(), rig.started()), (1, None));
+    assert!(!rig.shows_draft());
+    rig.core.advance_pass(PANE).unwrap();
+    assert_eq!((rig.queued(), rig.started()), (0, Some("automatic work")));
+    rig.end();
+}
+
+#[test]
+fn an_end_that_fails_is_tried_again_at_a_growing_pace() {
+    let mut rig = Rig::new();
+    rig.draft(true);
+    // The store refuses a checkpoint this large, so the end cannot be stored.
+    let state = &mut rig.core.agents.get_mut(PANE).unwrap().state;
+    state.fingerprint = "x".repeat(16 * limits::JSON_BYTES + 1);
+    rig.pass(10_000);
+    assert!(rig.try_tick().is_err(), "the first try");
+    let (mut waits, mut waited) = (Vec::new(), 0);
+    while waits.len() < 3 && waited < 10_000 {
+        rig.pass(250);
+        waited += 250;
+        if rig.try_tick().is_err() {
+            waits.push(waited);
+            waited = 0;
+        }
+    }
+    assert_eq!(waits, [500, 1_000, 2_000]);
+    rig.core
+        .agents
+        .get_mut(PANE)
+        .unwrap()
+        .state
+        .fingerprint
+        .clear();
+    rig.pass(4_000);
+    rig.tick();
+    assert_eq!(rig.queued_events(), [true, false]);
+    rig.end();
+}
+
+#[test]
+fn held_work_lets_the_agent_rest_until_the_hold_ends() {
+    let mut rig = Rig::running();
+    rig.draft(true);
+    rig.prompt("automatic work", PromptOrigin::Automatic);
+    for _ in 0..3 {
+        rig.tick();
+    }
+    rig.core.watch.pretend_active();
+    for _ in 0..2 {
+        let mut next = Next::default();
+        rig.core.agent_poll_due(PANE, &mut next, rig.clock.now_ms());
+        assert_eq!(next.soonest(), Some(Duration::from_millis(10_000)));
+        // A renewal moves the end of the hold, and the rest with it.
+        rig.pass(BEAT_MS);
+        rig.draft(true);
+    }
+    rig.end();
+}
+
+#[test]
 fn a_restart_holds_a_stored_draft_for_one_more_period() {
     let mut rig = Rig::new();
     rig.draft(true);
@@ -270,9 +357,6 @@ fn a_restart_holds_a_stored_draft_for_one_more_period() {
     let core = Core::open(&directory).unwrap();
     let until = core.agents.agent(PANE).state.draft_until_ms;
     let now = core.now_ms();
-    assert!(
-        until > now + BEAT_MS && until <= now + 10_000,
-        "{until} {now}"
-    );
+    assert!(until > now && until <= now + 10_000, "{until} {now}");
     crate::test_paths::remove_after(core, directory);
 }

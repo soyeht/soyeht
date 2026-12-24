@@ -8,13 +8,17 @@
 //! [`State::draft_until_ms`] is not zero from the begin to the end of a hold that clients were
 //! told of, which is how the end of one whose reports stopped is found.
 
-use super::{Changes, state::State};
+use super::{
+    Changes,
+    state::{Phase, State},
+};
 use crate::{
     core::Core,
     errors::{self, Result},
     tick_due::Next,
 };
 use serde_json::json;
+use soyeht_platform::log::{self, Failure as _};
 
 /// How long one report holds the queue.
 const HOLD_MS: i64 = 10_000;
@@ -49,7 +53,8 @@ impl State {
     }
 }
 
-/// The deadline of each hold, by pane.
+/// When the end of each hold must be seen to, by pane: at its deadline, or later while ending it
+/// fails.
 fn holds(core: &Core) -> impl Iterator<Item = (&String, i64)> {
     core.agents
         .iter()
@@ -57,7 +62,10 @@ fn holds(core: &Core) -> impl Iterator<Item = (&String, i64)> {
             agent.state.draft_until_ms != 0
                 && core.panes.get(*pane).is_some_and(|p| !p.stored.closed)
         })
-        .map(|(pane, agent)| (pane, agent.state.draft_until_ms))
+        .map(|(pane, agent)| {
+            let until = agent.state.draft_until_ms;
+            (pane, until.max(agent.idle.draft_end.due_ms()))
+        })
 }
 
 /// The tick must run when a hold runs out.
@@ -74,31 +82,59 @@ pub(crate) fn expire(core: &mut Core) -> Result<()> {
         .filter(|(_, until)| *until <= now)
         .map(|(pane, _)| pane.clone())
         .collect();
+    let mut result = Ok(());
     for pane in expired {
-        let ended = end_hold(core, &pane);
-        core.settle_agent_poll(&pane, ended)?;
+        result = result.and(expire_hold(core, &pane));
     }
-    Ok(())
+    result
+}
+
+/// Ends one hold that ran out. A failure is tried again at a growing pace, and logged once for
+/// each kind.
+fn expire_hold(core: &mut Core, pane: &str) -> Result<()> {
+    let ended = end_hold(core, pane);
+    let now = core.now_ms();
+    if let Some(agent) = core.agents.get_mut(pane) {
+        match &ended {
+            Ok(()) => agent.idle.draft_end.succeeded(),
+            Err(error) => {
+                if agent.idle.draft_end.failed(now, &error.failure_kind()) {
+                    log::failure("engine.draft_end_failed", error);
+                }
+            }
+        }
+    }
+    // A process that is gone is recovered and a failure of this pane alone stops it, as in its
+    // poll.
+    core.settle_agent_poll(pane, ended)
 }
 
 /// Keeps the deadline of a hold that clients already see, or of none: nothing to store.
 pub(super) fn keep_deadline(core: &mut Core, pane: &str, until_ms: i64) -> Result<()> {
     let running = errors::invariant(core.agents.get_mut(pane), "Agent runtime disappeared")?;
+    running
+        .idle
+        .move_rest(running.state.draft_until_ms, until_ms);
     running.state.draft_until_ms = until_ms;
     Ok(())
 }
 
 fn end_hold(core: &mut Core, pane: &str) -> Result<()> {
-    let mut state = core.agent_state(pane)?;
     let runs = core.ptyd.is_some()
         && !core.capture_restore_pending(pane)
-        && core.pane(pane)?.stored.instance_id.is_some();
+        && core.pane(pane)?.stored.instance_id.is_some()
+        && core.agents.require(pane)?.state.phase != Phase::Faulted;
     if runs {
-        // The prompt the draft held starts in the same commit, whose event says both.
-        return core.start_next_prompt(pane, state);
+        // The pass every queued prompt starts from, with what comes ahead of a start, such as
+        // the mode ceiling. A prompt it starts says in its event that the hold ended.
+        core.advance_pass(pane)?;
     }
-    state.expire_draft(core.now_ms());
-    commit_ended(core, pane, state)
+    let mut state = core.agent_state(pane)?;
+    // There was no pass, or it went to something that comes first.
+    if state.expire_draft(core.now_ms()) {
+        commit_ended(core, pane, state)?;
+    }
+    Ok(())
 }
 
 /// Stores and publishes the end of a hold that no prompt's start announces.

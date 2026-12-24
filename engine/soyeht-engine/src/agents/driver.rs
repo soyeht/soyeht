@@ -473,6 +473,11 @@ impl Core {
         if self.agents.require(pane)?.is_settled(self.now_ms()) {
             return Ok(());
         }
+        self.advance_pass(pane)
+    }
+
+    /// What an agent that is not at rest does next: the only way to the start of a queued prompt.
+    pub(super) fn advance_pass(&mut self, pane: &str) -> Result<()> {
         let revision = self.agents.require(pane)?.idle.revision();
         if !self.check_agent_deadlines(pane)? {
             return Ok(());
@@ -611,7 +616,7 @@ impl Core {
     }
 
     /// Sends the next queued prompt, and shows the pane as working while one is active.
-    pub(super) fn start_next_prompt(&mut self, pane: &str, mut state: State) -> Result<()> {
+    fn start_next_prompt(&mut self, pane: &str, mut state: State) -> Result<()> {
         let mut saved = self.pane(pane)?.stored.clone();
         // The hold of a draft whose reports stopped ends with this pass.
         let hold_ended = state.expire_draft(self.now_ms());
