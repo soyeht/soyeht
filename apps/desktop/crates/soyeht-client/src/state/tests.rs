@@ -426,6 +426,26 @@ fn a_web_pane_follows_its_page_and_other_panes_do_not() {
 }
 
 #[test]
+fn the_panes_an_agent_has_driven_are_kept_across_a_snapshot_and_forgotten_with_the_pane() {
+    let panes = || snapshot(&["w"], &[("web1", "w", "web"), ("web2", "w", "web")]);
+    let (mut state, _) = connected(panes());
+    let driving = |pane: &str, on: bool| {
+        notification(
+            EventName::WebAgentDriving,
+            json!({"paneId": pane, "on": on}),
+        )
+    };
+    state.apply(driving("web2", false));
+    assert!(!state.agent_has_driven("web2"));
+    state.apply(driving("web1", true));
+    state.apply(driving("web1", false));
+    state.apply(Event::Connected(panes()));
+    assert!(state.agent_has_driven("web1") && !state.agent_has_driven("web2"));
+    state.remove_pane("web1");
+    assert!(!state.agent_has_driven("web1"));
+}
+
+#[test]
 fn an_effect_that_only_asks_the_engine_is_its_requests_and_the_others_are_not() {
     assert_eq!(
         Effect::LoadTranscript {

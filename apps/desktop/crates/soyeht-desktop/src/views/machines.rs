@@ -20,7 +20,9 @@ use gpui::{
     Anchor, AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, div, px, rgb,
 };
-use soyeht_protocol::client_policy::{MACHINE_ENGINE_CHANGED_CONFIRM, TRY_AGAIN};
+use soyeht_protocol::client_policy::{
+    MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING, MACHINE_REMOVE_MOVE_OPEN, TRY_AGAIN,
+};
 
 /// The dot that marks something not as it should be: a connection that is not up.
 pub(super) fn status_dot(palette: &Palette) -> Div {
@@ -78,13 +80,19 @@ fn machine_rows(
     palette: &Palette,
 ) -> Vec<AnyElement> {
     let mut rows = Vec::new();
-    for row in window.machines.rows() {
-        let title = format!(
-            "{}{}",
-            row.name,
-            if row.in_view { " \u{b7} in view" } else { "" }
-        );
-        rows.push(menus::heading(palette, &title).into_any_element());
+    for row in window.machines.rows(Some(&window.state)) {
+        let heading =
+            menus::heading(palette, &title_of(&row)).id(id("machine-heading", row.id.as_str()));
+        if row.in_view {
+            rows.push(heading.into_any_element());
+        } else {
+            // A machine with no workspace can be brought into view too, to read what it says.
+            let machine = row.id.clone();
+            let show = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
+                machines::switch(this, &machine, cx)
+            };
+            rows.push(menus::on_pick(heading.cursor_pointer(), cx, show));
+        }
         for (workspace_id, name) in workspaces_of(window, &row) {
             let machine = row.id.clone();
             let chosen = row.in_view
@@ -102,9 +110,32 @@ fn machine_rows(
                 open,
             ));
         }
-        rows.extend(machine_notes(&row, cx, palette));
+        rows.extend(machine_notes(&row, window, cx));
     }
+    rows.push(add_row(cx, palette));
     rows
+}
+
+/// The row that opens the sheet that adds a machine, in the machine list and in the "+" menu.
+pub(super) fn add_row(cx: &mut Context<Workbench>, palette: &Palette) -> AnyElement {
+    let item = menus::item(palette, "add-machine", "Add a machine\u{2026}");
+    menus::on_pick(item, cx, machines::form::open)
+}
+
+/// What a machine's heading says: its name, the name it gave itself when that differs, whether it
+/// is in view and how many requests wait on it.
+fn title_of(row: &Row<'_>) -> String {
+    let mut title = row.name.clone();
+    if let Some(named) = row.presence.named().filter(|named| named.name != row.name) {
+        title.push_str(&format!(" ({})", named.name));
+    }
+    if row.in_view {
+        title.push_str(" \u{b7} in view");
+    }
+    if row.waiting > 0 {
+        title.push_str(&format!(" \u{b7} {} waiting", row.waiting));
+    }
+    title
 }
 
 /// The workspaces the list shows for a machine: those of the one in view, and what a machine
@@ -127,7 +158,8 @@ fn workspaces_of(window: &Workbench, row: &Row<'_>) -> Vec<(String, String)> {
 }
 
 /// What the person is told of a machine that is not usable, and what they can do about it.
-fn machine_notes(row: &Row<'_>, cx: &mut Context<Workbench>, palette: &Palette) -> Vec<AnyElement> {
+fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> Vec<AnyElement> {
+    let palette = wb.theme.palette();
     let mut notes = Vec::new();
     if let Some(words) = row.presence.words() {
         notes.push(menus::note(palette, words).into_any_element());
@@ -138,12 +170,38 @@ fn machine_notes(row: &Row<'_>, cx: &mut Context<Workbench>, palette: &Palette) 
     if let Some(command) = row.presence.command(row.target.as_ref()) {
         notes.push(command_line(palette, &command).into_any_element());
     }
-    if row.presence.waits_for_person() {
+    if row.presence.offers_try_again() {
         let machine = row.id.clone();
         let again = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
             machines::try_again(this, &machine, cx)
         };
         notes.push(pick(palette, "again", row, TRY_AGAIN, None, cx, again));
+    }
+    if let Some(linger) = row.linger() {
+        notes.push(menus::note(palette, MACHINE_LINGER_WARNING).into_any_element());
+        notes.push(command_line(palette, &linger.command).into_any_element());
+        let machine = row.id.clone();
+        let check = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
+            machines::check_again(this, &machine, cx)
+        };
+        notes.push(pick(palette, "linger", row, "Check again", None, cx, check));
+    }
+    if row.target.is_some() {
+        let machine = row.id.clone();
+        let remove = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
+            machines::form::remove(this, &machine, cx)
+        };
+        let pressed = wb.menus.is_armed(row.id.as_str());
+        let refused = pressed && machines::form::is_moving_from(wb, &row.id);
+        let text = if pressed && !refused {
+            "Press again to remove"
+        } else {
+            "Remove this machine"
+        };
+        notes.push(pick(palette, "remove", row, text, None, cx, remove));
+        if refused {
+            notes.push(menus::note(palette, MACHINE_REMOVE_MOVE_OPEN).into_any_element());
+        }
     }
     if row.presence.changed_to().is_some() {
         let machine = row.id.clone();

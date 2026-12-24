@@ -1,6 +1,7 @@
 use crate::{
     auth,
     core::Core,
+    editor::project_tree,
     errors::{self, Result},
     model::{self, Connected},
     moves,
@@ -75,7 +76,7 @@ pub(crate) fn log_refused_handshake(connection: &str, params: &Value, error: &er
     refused_handshake_record(connection, params, error).emit();
 }
 
-fn uses_native_rpc_result(method: &str) -> bool {
+pub(crate) fn uses_native_rpc_result(method: &str) -> bool {
     matches!(
         method,
         method::PANE_CONFIG_SET | method::PANE_HARNESS_SWITCH
@@ -320,11 +321,7 @@ impl Core {
     }
 
     fn authenticated_scope(&self, connection: &str, method: &str) -> Result<String> {
-        let client = self
-            .clients
-            .get(connection)
-            .filter(|c| !c.outbox.is_closed())
-            .ok_or_else(|| errors::unauthorized("Connection closed"))?;
+        let client = self.open_client(connection)?;
         let actor = client
             .actor
             .as_ref()
@@ -439,11 +436,10 @@ impl Core {
             method::PANE_EXPERIMENT_EXPORT => self.export_experiment(connection, params)?,
             method::PANE_EXPERIMENT_HOOK => return self.pane_experiment_hook(connection, params),
             method::PANE_INPUT => return self.pane_input(connection, params),
-            method::PANE_VIEW_READ => return rendered_view::read(self, params),
-            method::PANE_VIEW_BIND => rendered_view::bind(self, connection, params)?,
-            method::PANE_VIEW_ASK => rendered_view::ask(self, connection, params)?,
-            method::PANE_VIEW_ANSWER => return rendered_view::answer(self, connection, params),
-            method::PANE_HARNESS_SWITCH => self.agent_harness_switch(connection, params)?,
+            m if rendered_view::handles(m) => {
+                return rendered_view::request(self, connection, m, params);
+            }
+            method::PANE_HARNESS_SWITCH => return self.pane_switch(connection, request_id, params),
             method::PANE_ROLE_SET => self.pane_role_set(connection, params)?,
             method::PANE_AUTH_START | method::PANE_AUTH_CANCEL | method::PANE_AUTH_LOGOUT => {
                 return self.agent_auth(connection, method, params);
@@ -490,7 +486,7 @@ impl Core {
             method::WRITING_ASSET_READ => return self.writing_asset_read(params),
             method::WRITING_SECTION_LIST => return self.writing_section_list(params),
             method::FILE_SEARCH => return self.file_search(connection, params),
-            method::PROJECT_TREE_WATCH => return self.project_tree_watch(connection, params),
+            m if project_tree::handles(m) => return self.project_tree(connection, m, params),
             method::PROJECT_FOLDER_CREATE => project_folder::create(self, connection, params)?,
             method::PROJECT_ENTRY_RENAME | method::PROJECT_ENTRY_DELETE => {
                 return self.project_entry_request(connection, method, params, None);
@@ -575,6 +571,7 @@ impl Core {
         let mut params = request.get("params").cloned().unwrap_or(json!({}));
         soyeht_protocol::validate::parameters(method, &params)
             .map_err(|error| errors::invalid(error.to_string()))?;
+        self.open_client(connection)?;
         if method == method::HELLO {
             return crate::pairing_gate::hello_request(self, connection, &request["id"], params);
         }
@@ -715,6 +712,7 @@ impl Core {
             EngineCapability::SubscriptionUsage,
             EngineCapability::Avatars,
             EngineCapability::SessionMove,
+            EngineCapability::ViewSay,
         ];
         if self.push.enabled() {
             offered.push(EngineCapability::Push);

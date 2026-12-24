@@ -10,7 +10,7 @@ const CLAUDE: &str = "registry.claude-acp";
 const CODEX: &str = "registry.codex-acp";
 const GEMINI: &str = "registry.gemini";
 
-fn asked(harness: &str, tool: &str) -> Value {
+pub(super) fn asked(harness: &str, tool: &str) -> Value {
     json!({"harness": harness, "event": "asked", "tool": tool, "summary": "touch ./probe-file"})
 }
 
@@ -72,7 +72,7 @@ fn tell_ask(rig: &mut Rig, hook: &str, told: Value) {
 
 /// The hook of the pane's harness (Claude Code) tells it asks about `tool`, its dialog is on the
 /// screen and every wait is over.
-fn ask_about(rig: &mut Rig, hook: &str, tool: &str) -> Value {
+pub(super) fn ask_about(rig: &mut Rig, hook: &str, tool: &str) -> Value {
     draw(rig, CLAUDE, "touch ./probe-file");
     let told = rig
         .call_as(hook, "pane.view.ask", asked(CLAUDE, tool))
@@ -96,12 +96,12 @@ fn settled(harness: &str) -> Value {
 }
 
 /// The last item of a whole read.
-fn last_item(rig: &mut Rig) -> Value {
+pub(super) fn last_item(rig: &mut Rig) -> Value {
     let page = rig.read(None).unwrap();
     page["items"].as_array().unwrap().last().unwrap().clone()
 }
 
-fn id_of(item: &Value) -> String {
+pub(super) fn id_of(item: &Value) -> String {
     item["localId"].as_str().unwrap().to_owned()
 }
 
@@ -121,7 +121,7 @@ fn answer(rig: &mut Rig, item: &str, option: &str) -> Result<Value> {
     )
 }
 
-fn kind_of(result: Result<Value>) -> ErrorKind {
+pub(super) fn kind_of(result: Result<Value>) -> ErrorKind {
     errors::kind(&result.unwrap_err())
 }
 

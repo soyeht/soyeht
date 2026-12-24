@@ -56,22 +56,25 @@ struct AgentSettledRows: View, Equatable {
   let style: AgentConversationStyle
   let row: (AgentTranscriptEntry) -> AnyView
   private let keys: [[TranscriptRowKey]]
+  /// The rows the person opened: a row that is opened or closed is drawn again.
+  private let open: [AgentRowDisclosure]
 
   init(
     entries: [AgentTranscriptEntry], snapshot: TranscriptSnapshot, style: AgentConversationStyle,
-    row: @escaping (AgentTranscriptEntry) -> AnyView
+    open: [AgentRowDisclosure], row: @escaping (AgentTranscriptEntry) -> AnyView
   ) {
     self.entries = entries
     workspaceId = snapshot.workspaceId
     workspaceRoot = snapshot.workspaceRoot
     self.style = style
     self.row = row
+    self.open = open
     keys = entries.map(snapshot.key)
   }
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.style == rhs.style && lhs.workspaceId == rhs.workspaceId
-      && lhs.workspaceRoot == rhs.workspaceRoot && lhs.keys == rhs.keys
+      && lhs.workspaceRoot == rhs.workspaceRoot && lhs.keys == rhs.keys && lhs.open == rhs.open
   }
 
   var body: some View {
@@ -155,13 +158,16 @@ extension AgentConversationView where HarnessControl == EmptyView {
   private let showsConfiguration: Bool
   private let style: AgentConversationStyle
   private let onExplicitRemoteAction: () -> Void
+  private let hidesComposerOfRecord: Bool
   private let harnessControl: HarnessControl
-  @State private var viewer = AgentPaneViewer()
   @State private var follow = AgentConversationFollow()
   @State private var bottomVisibleId: String?
   /// Whether the transcript follows its newest line (`AgentTranscriptPin`).
-  @State private var pin = AgentTranscriptPin()
-  @State private var subagents = AgentSubagentDisclosure()
+  @State private var pin: AgentTranscriptPin
+  /// Counts what this view sent: each takes the transcript to its end.
+  @State private var sends = 0
+  @State private var subagents = AgentRowDisclosure()
+  @State private var thoughts = AgentRowDisclosure()
   @FocusState private var promptFocused: Bool
   @State private var placeCaretAtEnd = false
 
@@ -170,6 +176,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
     showsConfiguration: Bool = true,
     style: AgentConversationStyle = .standard,
     onExplicitRemoteAction: @escaping () -> Void = {},
+    hidesComposerOfRecord: Bool = false,
     @ViewBuilder harnessControl: () -> HarnessControl
   ) {
     self.client = client
@@ -178,7 +185,10 @@ extension AgentConversationView where HarnessControl == EmptyView {
     self.showsConfiguration = showsConfiguration
     self.style = style
     self.onExplicitRemoteAction = onExplicitRemoteAction
+    self.hidesComposerOfRecord = hidesComposerOfRecord
     self.harnessControl = harnessControl()
+    _pin = State(
+      initialValue: client.agentPanes.model(paneId)?.openingPin ?? AgentTranscriptPin())
   }
 
   private var pane: Pane? { client.pane(paneId) }
@@ -241,13 +251,9 @@ extension AgentConversationView where HarnessControl == EmptyView {
         do { try await Task.sleep(for: .milliseconds(ClientPolicy.draftBeatMs)) } catch { return }
       }
     }
-    .onChange(of: isVisible, initial: true) { _, shown in
-      client.agentPaneShown(viewer, paneId, shown)
-      #if os(macOS)
-        restoreKeyboard(shown)
-      #endif
-    }
+    .modifier(PaneShownReport(client: client, paneId: paneId, isVisible: isVisible))
     #if os(macOS)
+      .onChange(of: isVisible, initial: true) { _, shown in restoreKeyboard(shown) }
       .onChange(of: client.selectedPaneId == paneId && isVisible, initial: true) { _, selected in
         if InitialComposerFocus.shared.claim(selectedAndShown: selected) {
           Task { @MainActor in promptFocused = true }
@@ -261,12 +267,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
         client.drafts.caret(for: paneId).place(at: prompt.count, in: prompt)
       }
     #endif
-    .onChange(of: paneId) { old, new in
-      client.agentPaneShown(viewer, old, false)
-      client.agentPaneShown(viewer, new, isVisible)
-    }
     .onDisappear {
-      client.agentPaneShown(viewer, paneId, false)
       #if os(macOS)
         client.drafts.keepFocus(promptFocused, for: paneId)
         client.drafts.caret(for: paneId).reset()
@@ -348,25 +349,32 @@ extension AgentConversationView where HarnessControl == EmptyView {
           // changed, so a streamed chunk evaluates the newest row and not the whole transcript.
           AgentSettledRows(
             entries: Array(entries.dropLast()), snapshot: snapshot, style: style,
-            row: { transcriptEntry($0, in: snapshot) })
-          if let newest = entries.last { transcriptEntry(newest, in: snapshot).id(newest.id) }
+            open: [subagents, thoughts], row: { transcriptEntry($0, in: snapshot) })
+          ForEach(entries.suffix(1)) { transcriptEntry($0, in: snapshot) }
           AgentSubagentWaitingStatus(entries: entries, style: style)
-          // The end of the content, padding included: a scroll to it leaves the last line whole
-          // above the composer, with the same room under it as above the first row.
-          Color.clear.frame(height: PaneInteriorMetrics.cardVerticalPadding)
-            .id(AgentConversationFollow.bottomAnchor)
+          AgentTranscriptEnd()
         }.scrollTargetLayout()
           .padding(.horizontal, inset)
           .padding(.top, PaneInteriorMetrics.cardVerticalPadding)
       }
-      .defaultScrollAnchor(view.scroll.place == .bottom ? .bottom : nil)
+      .liesAtBottom(opensAtEnd: view.scroll.place == .bottom)
       .scrollPosition(id: $bottomVisibleId, anchor: .bottom)
-      .onChange(of: bottomVisibleId) { _, id in
-        if !view.scroll.isRestoring { view.scroll.record(bottomVisibleId: id) }
-      }
+      .onChange(of: bottomVisibleId) { _, _ in recordPlace() }
+      .onChange(of: pin.isPinned) { _, _ in recordPlace() }
       .task { await restoreScroll(proxy) }
       .onDisappear { view.scroll.isRestoring = true }
-      .keepsAtBottom(proxy, pin: $pin)
+      .keepsAtBottom(
+        proxy, pin: $pin,
+        content: TranscriptContent(
+          revision: view.latestRevision, rows: view.messages.count, open: [subagents, thoughts])
+      )
+      // VoiceOver's and a switch's scroll, which no input of the pointer or keyboard tells.
+      .accessibilityScrollAction { page(toward: $0, proxy) }
+      .onChange(of: sends) { _, _ in
+        // The person's message may reach the transcript together with the reply's first rows.
+        pin.repin()
+        proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
+      }
       .onChange(of: newestRow) { _, _ in
         // What the person sent is shown even from higher up; what the agent adds only to
         // someone who is following it.
@@ -374,9 +382,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
         guard follow.messagesChanged(isVisible: isVisible, staysAtBottom: pin.isPinned) else {
           return
         }
-        withAnimation(.easeOut(duration: 0.18)) {
-          proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
-        }
+        proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
       }
       .onChange(of: view.harnessSwitch?.phase) { _, phase in
         // The conversation was handed to another harness and its rows are replaced: the person
@@ -390,9 +396,32 @@ extension AgentConversationView where HarnessControl == EmptyView {
         guard follow.scrollsOnReveal(key) else { return }
         await Task.yield()
         guard !Task.isCancelled else { return }
+        pin.repin()
         proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
         follow.revealed()
       }
+    }
+  }
+
+  private func page(toward edge: Edge, _ proxy: ScrollViewProxy) {
+    guard edge == .top || edge == .bottom else { return }
+    switch AgentTranscriptScroll.page(groupedEntries, from: bottomVisibleId, up: edge == .top) {
+    case .bottom:
+      pin.repin()
+      proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
+    case .row(let id):
+      pin.release()
+      proxy.scrollTo(id, anchor: .bottom)
+    }
+  }
+
+  /// A pinned transcript is left at its end, whatever row the viewport reports there.
+  private func recordPlace() {
+    guard !view.scroll.isRestoring else { return }
+    if #available(macOS 15, iOS 18, *), pin.isPinned {
+      view.scroll.record(bottomVisibleId: AgentConversationFollow.bottomAnchor)
+    } else {
+      view.scroll.record(bottomVisibleId: bottomVisibleId)
     }
   }
 
@@ -401,6 +430,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
   /// next ones, once rows have been laid out, land closer.
   private func restoreScroll(_ proxy: ScrollViewProxy) async {
     view.scroll.isRestoring = true
+    pin = .opened(on: view.scroll, rowIds: groupedEntries.map(\.id))
     for _ in 0..<AgentTranscriptScroll.restorePasses {
       // Sleep throws only when the view goes away, which ends the restore.
       do { try await Task.sleep(for: .milliseconds(AgentTranscriptScroll.restorePassMs)) } catch {
@@ -408,7 +438,9 @@ extension AgentConversationView where HarnessControl == EmptyView {
       }
       let rows = groupedEntries.map(\.id)
       switch view.scroll.restoration(rowIds: rows) {
-      case .bottom: proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
+      case .bottom:
+        pin.repin()
+        proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
       case .row(let id): proxy.scrollTo(id, anchor: .bottom)
       }
     }
@@ -425,7 +457,8 @@ extension AgentConversationView where HarnessControl == EmptyView {
       AnyView(
         AgentTranscriptRow(
           message: message, revision: snapshot.view.revision(of: message.localId),
-          workspaceId: snapshot.workspaceId, workspaceRoot: snapshot.workspaceRoot, style: style
+          workspaceId: snapshot.workspaceId, workspaceRoot: snapshot.workspaceRoot, style: style,
+          thoughts: $thoughts
         ).equatable())
     case .subagent(let group):
       AnyView(
@@ -526,13 +559,21 @@ extension AgentConversationView where HarnessControl == EmptyView {
     #endif
   }
 
-  private var composer: some View {
-    AgentComposer(
-      client: client, paneId: paneId, style: style, prompt: promptBinding, attachments: attachments,
-      focus: $promptFocused, harnessControl: harnessControl, connected: client.connected,
-      submit: submit
-    )
-    .padding(.horizontal, inset).padding(.vertical, PaneInteriorMetrics.cardVerticalPadding)
+  /// The composer, which a record does not have where the host says so: its session moved to
+  /// another computer, and the engine refuses what is typed (contract 26, section 5.5). The empty
+  /// row keeps its place for the layout, which counts its rows. A host that does not draw the
+  /// record keeps the composer.
+  @ViewBuilder private var composer: some View {
+    if hidesComposerOfRecord, let pane, MoveRecord.isOf(pane) {
+      Color.clear.frame(height: 0)
+    } else {
+      AgentComposer(
+        client: client, paneId: paneId, style: style, prompt: promptBinding,
+        attachments: attachments, focus: $promptFocused, harnessControl: harnessControl,
+        connected: client.connected, submit: submit
+      )
+      .padding(.horizontal, inset).padding(.vertical, PaneInteriorMetrics.cardVerticalPadding)
+    }
   }
 
   private func configuration(_ options: [ConfigOption]) -> some View {
@@ -587,7 +628,10 @@ extension AgentConversationView where HarnessControl == EmptyView {
     let catalog = client.slashCatalog(paneId: paneId)
     let sent = client.drafts.submit(
       paneId, to: client, expanding: catalog.prompt(for:), beforeSend: onExplicitRemoteAction)
-    if sent { promptFocused = true }
+    if sent {
+      sends += 1
+      promptFocused = true
+    }
   }
 
   private func configValue(_ value: ConfigValue) -> String {

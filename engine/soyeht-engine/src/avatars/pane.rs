@@ -6,9 +6,10 @@ use crate::{
     agents::{
         Changes,
         configuration::requested_option,
+        registry::PreparedHarness,
         state::{HarnessSwitchCheckpoint, Phase, State},
     },
-    panes::Extras,
+    panes::{Extras, Prepared},
 };
 use soyeht_protocol::{
     ConfigValue, PaneCloseParams, PaneCreateParams, PaneHarnessSwitchParams, PaneMode,
@@ -75,6 +76,7 @@ pub(super) struct Assignment<'a> {
     pub(super) binding: AvatarBinding,
     /// The binding the workspace had, when it had one.
     pub(super) before: Option<AvatarBinding>,
+    pub(super) harness: PreparedHarness,
 }
 
 /// Binds the avatar and starts its pane in one change: the pane is an agent of the binding's
@@ -90,7 +92,7 @@ pub(super) fn start(
     assignment: Assignment<'_>,
 ) -> Result<Outcome> {
     let create = create_request(assignment.request, &assignment.avatar.name);
-    core.check_agent_pane(connection, &create)?;
+    core.check_agent_pane(connection, &create, &assignment.harness)?;
     let carried = queued_prompts(core, &assignment.binding.workspace_id);
     close_open(core, connection, &assignment.binding.workspace_id)?;
     let binding = assignment.binding;
@@ -124,6 +126,7 @@ pub(super) fn start(
         connection,
         (method::AVATAR_ASSIGN, params),
         &create,
+        Prepared::Agent(assignment.harness),
         Some(extras),
     )
 }
@@ -201,6 +204,7 @@ pub(super) fn update(
         avatar,
         mut binding,
         before,
+        harness,
     } = assignment;
     if switches {
         let switch = PaneHarnessSwitchParams {
@@ -211,7 +215,7 @@ pub(super) fn update(
             acknowledged_package: request.acknowledged_package.clone(),
             idempotency_key: Uuid::new_v4().to_string(),
         };
-        core.agent_harness_switch(connection, &model::to_value(&switch)?)?;
+        core.agent_harness_switch(connection, &model::to_value(&switch)?, harness)?;
         if let Some(before) = &before {
             binding.harness.clone_from(&before.harness);
             binding.model.clone_from(&before.model);

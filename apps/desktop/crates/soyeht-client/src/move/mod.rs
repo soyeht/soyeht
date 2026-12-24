@@ -39,7 +39,7 @@ pub(crate) mod words;
 
 pub use carrier::{Carrier, Checked, Choice, Control, End, Party};
 pub use held::{Act, Computer, Computers, Held, begin, finds_again, pane_entry};
-pub use machine::{Inbox, Machine, Time, Unreached, Wall, offers_session_move};
+pub use machine::{Inbox, Machine, Time, Wall};
 pub use mover::{Mover, Side, Update};
 pub use outcome::{Arrival, Cause, Outcome, Pause, Refused, Report};
 pub use sheet::{Action, Candidate, Ended, Project, Readiness, Sheet, Stage};

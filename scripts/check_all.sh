@@ -3,7 +3,7 @@
 # no step list of their own (scripts/test_gate_workflows.py enforces it).
 #
 #   check_all.sh [--tier fast|full] [--only STEP_ID[,STEP_ID...]] [--pr-text only|skip]
-#                [--list] [scanner arguments]
+#                [--merged] [--list] [scanner arguments]
 #
 # Every step is one `step AREA TIERS ID command...` line (ADR 0089):
 #   AREA   always | gate_scripts | engine | protocol_vectors | desktop | swift | swift_vectors | dictation
@@ -30,7 +30,10 @@
 # (test_gate_list.py checks that). A change to the scripts that run the gate upgrades a
 # fast run to the full tier. `--pr-text only` runs the steps whose result depends on the text of
 # the pull request (`pr_text_steps`) and `--pr-text skip` every other step of the tier, so that the
-# hosted check judges an edited title or body without a build (ADR 0092, amendment). Exit codes: 64 bad usage, 70 unknown tier in a step,
+# hosted check judges an edited title or body without a build (ADR 0092, amendment). `--merged` says that the
+# commit has landed: `hardening:function-length` reports and does not fail (scripts/post_merge_lengths.py). The
+# post-merge run passes it, and a fast run refuses it. Never give it by hand before a merge: a full run would
+# pass with a function that the gate must refuse. Exit codes: 64 bad usage, 70 unknown tier in a step,
 # 71 unknown area in a step, 78 --only names no step.
 set -euo pipefail
 
@@ -42,6 +45,7 @@ only=""
 pr_text=""
 list=0
 base=""
+merged=""
 gate_args=()
 while (($#)); do
     case "$1" in
@@ -51,12 +55,14 @@ while (($#)); do
         --pr-text) pr_text="${2:?--pr-text needs only or skip}"; shift 2 ;;
         --pr-text=*) pr_text="${1#--pr-text=}"; : "${pr_text:?--pr-text needs only or skip}"; shift ;;
         --list) list=1; shift ;;
+        --merged) merged=1; shift ;;
         --base) base="${2:?--base needs a commit}"; gate_args+=("$1" "$2"); shift 2 ;;
         --base=*) base="${1#--base=}"; gate_args+=("$1"); shift ;;
         *) gate_args+=("$1"); shift ;;
     esac
 done
 case "$tier" in fast | full) ;; *) echo "check_all: --tier must be fast or full" >&2; exit 64 ;; esac
+if [[ -n "$merged" && "$tier" == fast ]]; then echo "check_all: --merged is for the full tier, after the merge" >&2; exit 64; fi
 # The steps that read the pull request's title or body. They alone receive the scanner arguments
 # (`"$@"`, with the `--event-file`); every other step gets at most the base (test_gate_list.py).
 pr_text_steps="forbidden-terms:scan hardening:verification-not-weakened hardening:test-growth"
@@ -315,6 +321,7 @@ step always both growth-gate:unit uv run python -m unittest discover -s scripts 
 step gate_scripts both gate-list:unit uv run python -m unittest discover -s scripts -p 'test_gate_list.py'
 step gate_scripts both gate-workflows:unit uv run python -m unittest discover -s scripts -p 'test_gate_workflows.py'
 step always both gate-plan:unit uv run python -m unittest discover -s scripts -p 'test_gate_plan.py'
+step always both gate-plan-macos:unit uv run python -m unittest discover -s scripts -p 'test_gate_plan_macos.py'
 # Reads the sources of every client for the shared vector files, so any change can break it.
 step always both gate-vectors:unit uv run python -m unittest discover -s scripts -p 'test_gate_vectors.py'
 step gate_scripts both hosted-gate:unit uv run python -m unittest discover -s scripts -p 'test_hosted_gate.py'
@@ -328,20 +335,24 @@ step gate_scripts both post-merge-load:unit uv run python -m unittest discover -
 step gate_scripts both post-merge-waiver:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_waiver.py'
 step gate_scripts both post-merge-prerequisites:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_prerequisites.py'
 step gate_scripts both post-merge-control:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_control.py'
+step gate_scripts both post-merge-lengths:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_lengths.py'
+step gate_scripts both post-merge-mac:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_mac.py'
 step gate_scripts both e2e-swift-client:unit uv run python -m unittest discover -s scripts -p 'test_e2e_swift_client.py'
 # Reads every Rust and Swift test for one that starts the engine programs without an empty home.
 step always both e2e-package-fetch:unit uv run python -m unittest discover -s scripts -p 'test_e2e_package_fetch.py'
 step gate_scripts both e2e-real-harnesses:unit uv run python -m unittest discover -s scripts -p 'test_e2e_real_harnesses.py'
 step gate_scripts both main-watch:unit uv run python -m unittest discover -s scripts -p 'test_main_watch.py'
+step gate_scripts both main-watch-baseline:unit uv run python -m unittest discover -s scripts -p 'test_main_watch_baseline.py'
 step always both require-one-rust-test:unit uv run python -m unittest discover -s scripts -p 'test_require_one_rust_test.py'
 # Without --base, the ratchets compare with the merge-base of origin/main and
 # HEAD and stop the gate when it cannot be resolved.
 step always both hardening:no-sql-outside-store uv run python scripts/hardening_gate.py check-no-sql-outside-store ${base:+--base "$base"}
 step always both hardening:no-panic-in-production uv run python scripts/hardening_gate.py check-no-panic-in-production ${base:+--base "$base"}
 step always both hardening:verification-not-weakened uv run python scripts/hardening_gate.py check-verification-not-weakened "$@"
-step always both hardening:function-length uv run python scripts/hardening_gate.py check-function-length ${base:+--base "$base"}
+step always both hardening:function-length uv run python scripts/hardening_gate.py check-function-length ${merged:+--report} ${base:+--base "$base"}
 step always both hardening:test-growth uv run python scripts/growth_gate.py "$@"
 step gate_scripts both quality:unit uv run python -m unittest discover -s scripts -p 'test_check_quality.py'
+step gate_scripts both quality-ratchet:unit uv run python -m unittest discover -s scripts -p 'test_quality_ratchet.py'
 step always both pane-interior:unit uv run python -m unittest discover -s scripts -p 'test_check_pane_interior.py'
 step always both floating-surfaces:unit uv run python -m unittest discover -s scripts -p 'test_check_floating_surfaces.py'
 step always both floating-surfaces:check uv run python scripts/check_floating_surfaces.py
