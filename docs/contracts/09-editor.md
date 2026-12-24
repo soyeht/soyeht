@@ -137,6 +137,12 @@ collaboration, extensions.
   `editor.tabs_updated`, `project.entry_renamed`, `project.tree_changed`.
   `file.open` and `pane.create` with `mode: "editor"` (`soyeht pane create --editor`) take a
   `path` relative to the workspace or an absolute path inside it; a path outside is refused.
+  A `project.entry.delete` that takes long is answered after a few seconds with `stale_version`,
+  whose message says that the entry is still being deleted, and goes on. While it runs, a
+  watched folder inside it that loses entries is in a `project.tree_changed`, and a create, rename or other delete
+  that touches the entry is refused as `stale_version`. When it ends, the folder that held the
+  entry is in a `project.tree_changed` and the tabs of the files removed close (`pane.closed`,
+  `editor.tabs_updated`); when it fails, neither happens for the entry, which is still there (ADR 0097).
 - 07 (persistence): unsaved drafts and per-file version history in the
   database, capped per file (for example 200 versions or 50 MiB) with a
   clear button.

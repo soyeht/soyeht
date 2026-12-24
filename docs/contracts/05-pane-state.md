@@ -43,8 +43,8 @@ Rules already in effect, drawn from others' mistakes (issues):
 
 **Built:** the engine reads the reports, ties them to the harness in front and shows the state, on every system;
 it has run on Linux only, and with a stand-in for the harness. The answer Claude Code waits for before it reports is
-ADR 0211, which says where that stands. **Not built:** a terminal pane in the needs-you list (contract 24, section
-1.1), and what a message does with the state (contract 29).
+ADR 0211, which says where that stands. The needs-you list of the Mac, and of the Windows and Linux app, lists the
+pane by this state (contract 24, section 1.1). **Not built:** what a message does with the state (contract 29).
 
 Some harness programs write their own state into the terminal's output, as an operating-system
 command numbered 7501: `ESC ] 7501 ; key=value:key=value... ` ended by BEL or `ESC \`. It needs no hook,
@@ -190,6 +190,13 @@ Codex, OpenCode or Cursor Agent (not any other program, and not a harness in WSL
 processes are not the pane's). The pane then carries `terminalHarness` with `id` (the registry id the apps know it by),
 `name` and, when its install path carries one, `version`. It is absent while the foreground is a shell or anything else,
 and `pane.updated` carries every change of it.
+
+**Starting one.** A person starts a terminal that runs a harness with `pane.create {mode: "terminal", harness}`,
+which gives it its hooks (contract 28, section 3); without `harness` the pane is a plain shell, which is the default
+everywhere. The apps offer the harnesses of `contracts/vectors/new-pane-terminal.json`: exactly the ones `harness.list`
+marks with `startsInTerminal`. A chosen one that stops being offered creates nothing. `soyeht pane create --shell
+--harness ID` passes the id as it is, and the engine refuses one it does not know, has no terminal hooks for or finds
+no program of.
 
 **What the supervisor reports.** `Foreground` (the `foreground` feature of the supervisor's welcome; an engine sends it only to a supervisor that lists it, and a supervisor that does not leaves every terminal without a harness) lists, for terminals the engine names, the programs
 in their foreground, each with its pid, executable path and `argv`. On macOS and Linux it is the leader of the terminal's

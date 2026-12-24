@@ -362,9 +362,7 @@ pub(super) fn wait_lsp_ready(client: &mut Client, workspace: &str, generation: u
 
 /// The language server processes the supervisor holds open.
 pub(super) fn open_language_instances(rig: &Rig) -> Vec<Value> {
-    let registry: Value =
-        serde_json::from_slice(&fs::read(rig.path.join("ptyd-registry.json")).unwrap()).unwrap();
-    registry["instances"]
+    process_registry(rig)["instances"]
         .as_object()
         .unwrap()
         .values()

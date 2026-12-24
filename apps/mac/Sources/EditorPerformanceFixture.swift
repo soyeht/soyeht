@@ -43,6 +43,7 @@
       case invalidFocus
       case invalidSampleEvents(sample: Int)
       case finalTextMismatch
+      case pageNotAtLeftEdge(x: CGFloat)
       case invalidFixtureGeometry(
         documentHeight: CGFloat, viewportHeight: CGFloat,
         documentMatches: Bool, windowSize: NSSize)
@@ -281,6 +282,12 @@
             documentHeight: documentHeight, viewportHeight: viewportHeight,
             documentMatches: documentMatches, windowSize: windowSize)
         }
+        // The page followed the caret past its right edge, and the screenshot that proves text
+        // and gutter needs the starts of the lines: the caret goes back to the start of line 1.
+        EditorTextLayout.select([NSRange(location: 0, length: 0)], in: textView)
+        window.displayIfNeeded()
+        let left = scrollView.contentView.bounds.minX
+        guard left == 0 else { throw Failure.pageNotAtLeftEdge(x: left) }
       }
 
       private static func character(for sample: Int) -> String {
