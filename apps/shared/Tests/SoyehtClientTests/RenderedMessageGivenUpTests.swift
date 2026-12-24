@@ -205,6 +205,16 @@ extension PhoneMessageTests {
     #expect(AgentPromptDrafts.shared.text(for: "p") == "next", "\(name)")
   }
 
+  /// The next page shows the message: the field is emptied, the notice goes, and the view is left.
+  private func expectTakenOut(
+    _ client: EngineClient, _ engine: PhoneEngine, _ owner: RenderedViewOwner
+  ) async {
+    await readAgain(client, engine)
+    #expect(client.renderedViews.message(of: "p") == nil)
+    #expect(AgentPromptDrafts.shared.text(for: "p") == "")
+    client.hideRenderedView("p", owner: owner)
+  }
+
   /// The same words sent twice in a row: the record of the first one, which the view takes in
   /// while the second waits, does not stand for the second.
   @Test func aWaitingMessageIsNotTakenForTheSameWordsSaidWhileItWaited() async throws {
@@ -217,10 +227,7 @@ extension PhoneMessageTests {
     await readAgain(client, engine)
     expectKept(client, "the first one's record")
     engine.items.append(typed("second", seq: 3))
-    await readAgain(client, engine)
-    #expect(client.renderedViews.message(of: "p") == nil)
-    #expect(AgentPromptDrafts.shared.text(for: "p") == "")
-    client.hideRenderedView("p", owner: owner)
+    await expectTakenOut(client, engine, owner)
   }
 
   /// The same words said long ago come back with another conversation, or with a record read
@@ -257,10 +264,7 @@ extension PhoneMessageTests {
   @Test func theFirstMessageOfARecordLeavesTheFieldWhenItShows() async throws {
     let (engine, client, owner) = try await leftInTheLine([])
     engine.items = [typed("sent", seq: 1)]
-    await readAgain(client, engine)
-    #expect(client.renderedViews.message(of: "p") == nil)
-    #expect(AgentPromptDrafts.shared.text(for: "p") == "")
-    client.hideRenderedView("p", owner: owner)
+    await expectTakenOut(client, engine, owner)
   }
 
   /// The field changed with no notice of it: what the person wrote is not emptied.
