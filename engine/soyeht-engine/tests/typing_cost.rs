@@ -129,6 +129,18 @@ fn log_len(rig: &Rig) -> usize {
     fs::metadata(rig.path.join("engine.log")).map_or(0, |meta| usize::try_from(meta.len()).unwrap())
 }
 
+/// Waits until nothing is left to do for what was typed so far: the supervisor has been told to
+/// forget every input, which the engine does after it has recorded their outcomes. It lets them
+/// linger for seconds first, so this is also the end of what the shell's start caused.
+fn wait_for_outcomes(rig: &Rig) {
+    let log = rig.path.join("engine.log");
+    wait_until("the outcome of what was typed was not recorded", || {
+        let requests = read_window(&log, 0, log_len(rig)).requests;
+        let count = |kind| requests.get(kind).map_or(0, Vec::len);
+        count("input") > 0 && count("confirm_input") == count("input")
+    });
+}
+
 /// Types `keys` letters one request each into an idle shell, `gap` after the echo of each, and
 /// returns what the log says of that and how long each echo took.
 fn type_keys(rig: &Rig, keys: usize, gap: Duration) -> Typed {
@@ -216,7 +228,7 @@ fn an_idle_shell_makes_no_commit_and_only_reads_its_output() {
     let rig = Rig::with_environment(&[MEASURE]);
     let (mut client, mut watcher, _, pane, pane_ref) = watched_shell(&rig);
     wait_for_shell(&mut client, &mut watcher, &pane, pane_ref);
-    std::thread::sleep(SETTLE);
+    wait_for_outcomes(&rig);
     let start = log_len(&rig);
     std::thread::sleep(Duration::from_secs(5));
     let window = read_window(&rig.path.join("engine.log"), start, log_len(&rig));
