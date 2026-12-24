@@ -187,46 +187,4 @@
     print("scroll bar of a 6,000-line screenplay moves at most \(moved * 100) % per page")
     #expect(moved < 0.03)
   }
-
-  // MARK: Text being composed
-
-  /// What AppKit asks of a delegate that makes every edit itself, as the writing panes do.
-  @MainActor private final class Refusing: NSObject, NSTextViewDelegate {
-    var asked: [(range: NSRange, text: String?)] = []
-    func textView(
-      _ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?
-    ) -> Bool {
-      asked.append((range, replacementString))
-      return false
-    }
-  }
-
-  @MainActor @Test func theEndOfACompositionIsTold() {
-    let textView = HostFileTextView(usingTextLayoutManager: false)
-    textView.string = "abc"
-    let delegate = Refusing()
-    textView.delegate = delegate
-    var composed = 0
-    textView.onComposed = { composed += 1 }
-    textView.setSelectedRange(NSRange(location: 1, length: 0))
-    let none = NSRange(location: NSNotFound, length: 0)
-    textView.setMarkedText(
-      "´", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
-    print("composing: marked \(textView.hasMarkedText()) \(textView.string) \(delegate.asked)")
-    let marked = textView.hasMarkedText()
-    textView.insertText("é", replacementRange: none)
-    print("composed: marked \(textView.hasMarkedText()) \(textView.string) \(delegate.asked)")
-    #expect(!textView.hasMarkedText())
-    #expect(composed == (marked ? 1 : 0))
-  }
-
-  @MainActor @Test func noTextIsComposedWhereTheCaretIsNot() {
-    let textView = HostFileTextView(usingTextLayoutManager: false)
-    textView.onCompose = { true }
-    textView.setMarkedText(
-      "´", selectedRange: NSRange(location: 1, length: 0),
-      replacementRange: NSRange(location: NSNotFound, length: 0))
-    #expect(!textView.hasMarkedText())
-    #expect(textView.string.isEmpty)
-  }
 #endif

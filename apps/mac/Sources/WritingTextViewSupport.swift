@@ -72,6 +72,8 @@ extension NSTextView {
     isRichText = false
     importsGraphics = false
     allowsUndo = true
+    // A prediction is drawn as composed text, which can end up in the document.
+    inlinePredictionType = .no
     usesFindPanel = true
     if checksSpelling { isContinuousSpellCheckingEnabled = true }
     drawsBackground = true
@@ -101,95 +103,8 @@ extension NSTextView {
   }
 }
 
-/// Takes every change of a writing text view for the document, which draws it: the text view makes
-/// none itself.
-@MainActor class WritingTextDelegate: NSObject, NSTextViewDelegate {
-  /// Puts `replacement` in place of `range` in the document.
-  func edit(_ range: NSRange, _ replacement: String) {}
-
-  func textView(
-    _ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?
-  ) -> Bool {
-    edit(range, replacementString ?? "")
-    return false
-  }
-}
-
-/// The coordinator of a writing text view. What it does the same way whatever the text looks like
-/// is here: whose place is the caret, and which page is drawn.
-@MainActor protocol WritingTextCoordinator: WritingTextDelegate {
-  associatedtype TextView: HostFileTextView
-  var textView: TextView { get }
-  var caret: EditorCaretKeeper { get }
-  var text: WritingViewportText { get set }
-  var client: EngineClient { get }
-  var file: EditorFileView { get }
-  /// Draws the document as the client has it now.
-  func redraw()
-}
-
 extension WritingTextCoordinator {
-  var fileId: String { file.file.fileId }
-
-  /// The line of the caret, also while that is not on screen.
-  var caretLine: UInt32 {
-    caret.away?.line ?? text.line(utf16Offset: textView.selectedRange().location)
-  }
-
-  /// Hears from the text view what its delegate is not told.
-  func listen() {
-    textView.onClick = { [weak self] in _ = self?.placeCaret() }
-    textView.onCompose = { [weak self] in
-      guard let self else { return false }
-      return client.keeps({}, for: caret)
-    }
-    textView.onComposed = { [weak self] in Task { self?.redraw() } }
-    textView.onCopy = { [weak self] in
-      guard let self else { return }
-      client.didCopy(textView.selectedRange(), of: text, in: fileId)
-    }
-  }
-
-  /// The person put the caret where the text view has it. Returns its place in the file.
-  @discardableResult
-  func placeCaret() -> SoyehtProtocol.TextPosition? {
-    text.place(caret, at: textView.selectedRange())
-  }
-
-  /// Takes the page the client holds (`WritingViewportText.take`), before it is drawn: the
-  /// selection to draw it with, or nil when the text on screen stays, and where a jump landed.
-  /// Nil without a page, and while text is composed, which is not in the page: the end of the
-  /// composition draws it.
-  func takePage() -> (page: FileReadResult, selection: NSRange?, landing: NSRange?)? {
-    guard let page = file.viewport, !textView.hasMarkedText() else { return nil }
-    textView.follow(file)
-    let taken = text.take(
-      file, selection: textView.selectedRange(), target: client.editorNavigationTarget,
-      caret: caret, in: client)
-    return (page, taken, text.landing() ? taken : nil)
-  }
-
-  /// Whether an edit whose place is the caret waits for the page that holds it. It is then done
-  /// on the selection of that page.
-  func waits(_ range: NSRange, _ replacement: String) -> Bool {
-    guard range == textView.selectedRange() else { return false }
-    return client.keeps(
-      { [weak self] in if let self { edit(textView.selectedRange(), replacement) } }, for: caret)
-  }
-
-  /// Makes an edit in the text on screen, and sends it (`EngineClient.type`). Nil when it waits, or
-  /// is not made.
-  func type(_ replacement: String, over range: NSRange) -> (edit: TextEdit, cursor: Int)? {
-    guard !waits(range, replacement) else { return nil }
-    return client.type(replacement, over: range, in: &text, caret: caret, of: fileId)
-  }
-
-  /// Reads the next page as `pageView` is scrolled.
-  func turnPages(with pager: EditorPager, on pageView: WritingPageView) {
-    pager.shown = { [weak self, weak pageView] in
-      self.flatMap { pageView?.shown(of: $0.file, as: $0.text) }
-    }
-  }
+  func takePalette() { textView.applyWritingPalette() }
 }
 
 extension WritingTextCoordinator where TextView == WritingImagePasteTextView {
@@ -218,14 +133,6 @@ extension EngineClient {
       return true
     }
     return WritingEndCommand(selector: command).map { does($0, in: file.file.fileId) } ?? false
-  }
-}
-
-extension HostFileTextView {
-  /// What every update takes: the palette, and whether the file takes edits.
-  func follow(_ file: EditorFileView) {
-    applyWritingPalette()
-    takeEdits(as: file)
   }
 }
 
