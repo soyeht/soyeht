@@ -580,7 +580,12 @@ impl Core {
             .store
             .agent_open_requests(pane)
             .map_err(errors::storage)?;
+        // A file request whose work runs, or waits behind it, is answered by that work.
+        let files_under_way = self.agents.require(pane)?.files_under_way;
         for request in &open {
+            if files_under_way && request.method.starts_with("fs/") {
+                continue;
+            }
             let selected = questions::automatic(state, request, &self.pane(pane)?.stored.pane.cwd)?;
             let expired = request.expires_ms <= self.now_ms();
             if !expired && selected.is_none() {

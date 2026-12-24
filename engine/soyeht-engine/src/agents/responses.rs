@@ -685,7 +685,8 @@ pub(crate) fn prompt_response(
             TurnStopReason::Error
         }
     };
-    super::questions::decide_open_as_system(store, &saved.pane.pane_id, state, changes, timestamp)?;
+    let pane = &saved.pane.pane_id;
+    super::questions::decide_open_of_ended_turn(store, pane, state, changes, timestamp)?;
     transcript::complete(store, &saved.pane.pane_id, state, changes)?;
     let for_ceiling = std::mem::take(&mut state.cancelled_for_ceiling);
     if cancel_requested && reason == TurnStopReason::Cancelled {

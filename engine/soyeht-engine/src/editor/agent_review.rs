@@ -1,8 +1,14 @@
-use super::persistence::{next_revision, stored_version};
+use super::{
+    disk_effects::job_key,
+    persistence::{next_revision, stored_version},
+    save_failure::ReadOnly,
+    service::{FileSystemPort, read_disk_from, resolve_in},
+};
 use crate::{
     core::Core,
     errors::{self, Result},
     model,
+    ports::StorePort,
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{
@@ -14,7 +20,10 @@ use soyeht_store::{
     database::Change,
     editor::{EditorAgentReview, EditorFile, StoredFileVersion, document},
 };
-use std::path::Path;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -37,20 +46,62 @@ impl AgentWriteChange {
     }
 }
 
+/// The write of an agent to a file the editor has open: what its work off the lock needs, copied
+/// under it, and what the editor's file is compared with once the text is on the disk.
+pub(crate) struct AgentWrite {
+    files: Arc<dyn FileSystemPort>,
+    workspace_root: PathBuf,
+    file_id: String,
+    relative_path: String,
+    /// The revisions of the file and of its disk text when the write was decided.
+    revisions: (u64, u64),
+    /// The text the editor knows the disk to hold.
+    known: SharedText,
+    content: SharedText,
+    pane_id: String,
+    author: FileAuthor,
+}
+
+impl AgentWrite {
+    /// The key of the disk jobs of the file: one runs at a time.
+    pub(crate) fn job_key(&self) -> String {
+        job_key(&self.file_id)
+    }
+
+    /// Puts the text on the disk if the disk still holds what the editor knew. A write that began
+    /// before the engine stopped (`recovering`) is only looked for.
+    pub(crate) fn run(&self, recovering: bool) -> Result<()> {
+        let path = resolve_in(&*self.files, &self.workspace_root, &self.relative_path)?.canonical;
+        let written = if recovering {
+            read_disk_from(&*self.files, &path)? == self.content
+        } else {
+            self.files
+                .write_text_if_unchanged(&path, &self.known, &self.content, ReadOnly::Replace)
+                .map_err(errors::io)?
+        };
+        if written {
+            return Ok(());
+        }
+        Err(errors::stale_version(
+            "Agent write found a concurrent disk change",
+        ))
+    }
+}
+
 pub(crate) struct PreparedAgentWrite {
-    pub(crate) current_disk: SharedText,
     pub(crate) change: AgentWriteChange,
     pub(crate) events: Vec<(String, Value)>,
 }
 
 impl Core {
+    /// The write of `content` to `path`, if the editor has that file open. It is refused here,
+    /// before a byte is written, when the editor could not record it.
     pub(crate) fn prepare_agent_write(
-        &mut self,
+        &self,
         pane_id: &str,
         path: &Path,
         content: &str,
-        recovering: bool,
-    ) -> Result<Option<PreparedAgentWrite>> {
+    ) -> Result<Option<AgentWrite>> {
         let pane = self
             .panes
             .get(pane_id)
@@ -70,60 +121,75 @@ impl Core {
         if !self.editor.is_open(&file.file_id) {
             return Ok(None);
         }
-        self.agent_write_change(pane_id, file, content, recovering)
-    }
-
-    fn agent_write_change(
-        &self,
-        pane_id: &str,
-        mut file: EditorFile,
-        content: &str,
-        recovering: bool,
-    ) -> Result<Option<PreparedAgentWrite>> {
         if file.draft_text.is_some() || file.conflict_text.is_some() {
             return Err(errors::stale_version(
                 "Agent write requires a clean editor file",
             ));
         }
-        let workspace = model::workspace(&self.store, &file.workspace_id)?;
-        let actual = self
-            .editor
-            .current_disk(Path::new(&workspace.path), &file)?;
-        if actual != file.disk_text && !(recovering && actual == content) {
-            return Err(errors::stale_version(
-                "Agent write found a concurrent disk change",
-            ));
-        }
-        if actual == content && file.disk_text == content {
-            return Ok(None);
-        }
-        let author = self.agent_file_author(pane_id)?;
+        self.review_baseline(&file, pane_id)?;
+        Ok(Some(AgentWrite {
+            files: Arc::clone(&self.editor.files),
+            workspace_root: root.to_owned(),
+            revisions: (file.revision, file.disk_revision),
+            file_id: file.file_id,
+            relative_path: file.relative_path,
+            known: file.disk_text,
+            content: content.into(),
+            pane_id: pane_id.into(),
+            author: self.agent_file_author(pane_id)?,
+        }))
+    }
+
+    /// The text the agent's review of `file` starts from.
+    fn review_baseline(&self, file: &EditorFile, pane_id: &str) -> Result<String> {
         let previous = self
             .store
             .editor_agent_review(&file.file_id)
             .map_err(errors::storage)?;
-        let baseline = review_baseline(previous.as_ref(), &file, pane_id)?;
+        review_baseline(previous.as_ref(), file, pane_id)
+    }
+
+    /// What the editor records of `write`, whose text is on the disk. `None` when there is nothing
+    /// to record with it.
+    pub(crate) fn agent_write_change(
+        &mut self,
+        write: &AgentWrite,
+    ) -> Result<Option<PreparedAgentWrite>> {
+        let current = if self.editor.is_open(&write.file_id) {
+            Some(self.editor.stored(&write.file_id)?.clone())
+        } else {
+            // Its tab closed meanwhile: the stored row is the file.
+            let stored = self.store.editor_file(&write.file_id);
+            stored.map_err(errors::storage)?
+        };
+        let Some(mut file) = current.filter(|file| file.disk_text != write.content) else {
+            return Ok(None);
+        };
+        if (file.revision, file.disk_revision) != write.revisions {
+            // Somebody typed in it meanwhile. That text does not have the agent's, so it is judged
+            // as a draft whose file changed on the disk: both are kept, and the person chooses.
+            self.apply_disk_change(file, write.content.clone(), self.now_ms())?;
+            return Ok(None);
+        }
+        let baseline = self.review_baseline(&file, &write.pane_id)?;
         file.revision = next_revision(file.revision)?;
         file.disk_revision = next_revision(file.disk_revision)?;
-        let written = SharedText::from(content);
-        file.disk_text = written.clone();
-        file.draft_text = None;
-        file.draft_author = None;
-        file.conflict_text = None;
+        file.disk_text = write.content.clone();
         file.updated_ms = self.now_ms();
-        let diff = self.vcs.review(content, &baseline)?;
+        let diff = self.vcs.review(&write.content, &baseline)?;
+        let author = &write.author;
         let review = (!diff.hunks.is_empty()).then(|| EditorAgentReview {
             file_id: file.file_id.clone(),
             revision: file.revision,
-            pane_id: pane_id.into(),
+            pane_id: write.pane_id.clone(),
             author: author.clone(),
             baseline_text: baseline,
             updated_ms: self.now_ms(),
         });
-        let version = stored_version(&file, written, author.clone(), self.timestamp());
-        let events = agent_write_events(&file, pane_id, &author, diff.hunks)?;
+        let text = write.content.clone();
+        let version = stored_version(&file, text, author.clone(), self.timestamp());
+        let events = agent_write_events(&file, &write.pane_id, author, diff.hunks)?;
         Ok(Some(PreparedAgentWrite {
-            current_disk: actual,
             change: AgentWriteChange {
                 file,
                 version,
@@ -138,22 +204,23 @@ impl Core {
         self.track_language_file(&write.file);
     }
 
-    pub(crate) fn write_prepared_agent_file(
-        &self,
-        write: &AgentWriteChange,
-        expected: &str,
-        content: &str,
-    ) -> Result<()> {
-        let workspace = model::workspace(&self.store, &write.file.workspace_id)?;
-        if !self
-            .editor
-            .save_disk(Path::new(&workspace.path), &write.file, expected, content)?
-        {
-            return Err(errors::stale_version(
-                "Agent write lost a concurrent disk race",
-            ));
-        }
-        Ok(())
+    /// Records the write of an agent that no longer waits for its answer.
+    pub(crate) fn save_agent_write(&mut self, write: PreparedAgentWrite) -> Result<()> {
+        let PreparedAgentWrite { change, events } = write;
+        let key = Uuid::new_v4().to_string();
+        let mutation = StorePort::mutate(
+            &mut self.store,
+            "engine-editor",
+            &key,
+            "agent-write",
+            |tx| {
+                change.persist(tx)?;
+                Ok((json!({}), events))
+            },
+        )
+        .map_err(errors::storage)?;
+        self.install_agent_write(change);
+        self.publish(&mutation.events)
     }
 
     pub fn editor_review(
