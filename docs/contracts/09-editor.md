@@ -102,8 +102,9 @@ watches the disk, keeps history); the app renders and edits.
       does not come in time, the edits are sent again. An answer the client cannot read is told
       once, and the next keystroke sends the edits again.
     - The client keeps up to `x-clientPolicy.caps.editorUnsentBytes` (4 MiB) of typed text and
-      edits for each file. The keystroke that reaches it is kept, and typing is paused, with a
-      line that says so, until the edits are sent; nothing is discarded.
+      edits for each file. The keystroke that reaches it is kept, and typing is paused: the
+      text can be selected and copied, and a line says that typing comes back by itself once the
+      edits are sent. Nothing was refused, so there is nothing to try again or to discard.
     - A pane with text the engine never got does not close without a connection: the client says
       that its last changes are not in the file yet, and to close it again when it is connected
       and has sent them. When its edits wait for a choice or were refused the client asks first,

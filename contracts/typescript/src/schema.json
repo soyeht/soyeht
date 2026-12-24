@@ -19335,7 +19335,7 @@
       "editorEditsHeld": "Your last changes are not in the file yet.",
       "editorEditsLostOnClose": "Its last changes are not saved and will be lost.",
       "editorEditsLostWithPane": "An editor tab was closed before its last changes were saved:",
-      "editorEditsFull": "Too much text is waiting for the connection. Typing is paused until it is sent.",
+      "editorEditsFull": "Too much text is waiting for the connection. Typing comes back by itself once your changes are sent.",
       "editorEditsCloseOffline": "The last changes are not in the file yet, so it stays open. Close it again when Soyeht is connected and has sent them.",
       "editorEditsCloseHeld": "The last changes are not in the file yet, so it stays open. Close it again once they are sent, or discard them first.",
       "editorDiscardQuestion": "Discard your last changes?",

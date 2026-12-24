@@ -1,3 +1,4 @@
+import SoyehtProtocol
 import Testing
 
 @testable import SoyehtClient
@@ -122,6 +123,53 @@ import Testing
 
     press("\u{7F}", 51, [.command, .shift])
     #expect(discards == 1)
+  }
+
+  /// What Command-C puts on the clipboard, on one of the test's own.
+  @MainActor private final class CopyingTextView: EditorKeyCommandTextView {
+    let clipboard = NSPasteboard.withUniqueName()
+    override func copy(_ sender: Any?) {
+      clipboard.clearContents()
+      _ = writeSelection(to: clipboard, type: .string)
+    }
+  }
+
+  /// A pane that has as much waiting as the client keeps takes no keystroke, and gives its text.
+  @MainActor @Test func commandCCopiesAllTheTextOfAPaneThatIsFull() {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    let textView = CopyingTextView(frame: window.contentView!.bounds)
+    defer { textView.clipboard.releaseGlobally() }
+    window.contentView!.addSubview(textView)
+    textView.string = "typed and not sent"
+    let menu = NSMenu()
+    for (title, action, key) in [
+      ("Copy", #selector(NSText.copy(_:)), "c"),
+      ("Select All", #selector(NSText.selectAll(_:)), "a"),
+    ] {
+      menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = textView
+    }
+    var view = EditorFileView(
+      file: FileDocument(
+        fileId: "f", paneId: "p", workspaceId: "w", path: "a.txt", language: .plain_text,
+        revision: "1", diskRevision: "1", lineCount: 1, byteCount: "1", dirty: true,
+        conflicted: false, watching: true))
+    view.refusal = .full
+    textView.isEditable = view.takesEdits
+    #expect(!textView.isEditable && window.makeFirstResponder(textView))
+
+    func press(_ key: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+      deliver(
+        keyDown(key, key: key, keyCode: code, flags: flags, window: window), in: window, menu: menu)
+    }
+    press("\r", 36)
+    press("x", 7)
+    #expect(window.firstResponder === textView)
+    press("a", 0, .command)
+    press("c", 8, .command)
+    #expect(textView.clipboard.string(forType: .string) == "typed and not sent")
+    #expect(textView.string == "typed and not sent")
   }
 
   /// With the find field focused, the menu item catches the same key and nothing is typed.

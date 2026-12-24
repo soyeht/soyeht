@@ -94,8 +94,7 @@ pub const EDITOR_EDITS_HELD: &str = "Your last changes are not in the file yet."
 pub const EDITOR_EDITS_LOST_ON_CLOSE: &str = "Its last changes are not saved and will be lost.";
 pub const EDITOR_EDITS_LOST_WITH_PANE: &str =
     "An editor tab was closed before its last changes were saved:";
-pub const EDITOR_EDITS_FULL: &str =
-    "Too much text is waiting for the connection. Typing is paused until it is sent.";
+pub const EDITOR_EDITS_FULL: &str = "Too much text is waiting for the connection. Typing comes back by itself once your changes are sent.";
 pub const EDITOR_EDITS_CLOSE_OFFLINE: &str = "The last changes are not in the file yet, so it stays open. Close it again when Soyeht is connected and has sent them.";
 pub const EDITOR_EDITS_CLOSE_HELD: &str = "The last changes are not in the file yet, so it stays open. Close it again once they are sent, or discard them first.";
 pub const EDITOR_DISCARD_QUESTION: &str = "Discard your last changes?";
