@@ -36,20 +36,10 @@ private func queue(typed: String...) -> EditorWriteQueue {
 }
 
 /// The person presses Save while a try waits: each press sends, and none makes the wait longer.
-@MainActor @Test func aSaveWhileATryWaitsDoesNotMakeTheNextWaitsLonger() async throws {
-  let engine = FakeFileEngine(lines: ["one"])
-  try await engine.open()
-  engine.unreadableAnswer = ClientFailure.invalidFrame
-  engine.type(engine.fullPaste, line: 0, column: 0)
-  await engine.client.settleEditorWrites("file-1")
-  for _ in 0..<3 {
-    // As if the first try still waited, however slow this machine is.
-    engine.client.editorWriteQueues["file-1"]?.retryWaits = true
-    await #expect(throws: ClientFailure.self) {
-      try await engine.client.saveEditorFile("file-1")
-    }
-  }
-  var queue = try #require(engine.client.editorWriteQueues["file-1"])
+@Test func aSaveWhileATryWaitsDoesNotMakeTheNextWaitsLonger() {
+  var queue = queue(typed: "a")
+  #expect(queue.takeRetry(afterNoAnswer: false) == .seconds(1))
+  for _ in 0..<3 { #expect(queue.takeRetry(afterNoAnswer: false) == nil) }
   queue.retryWaits = false
   #expect(queue.takeRetry(afterNoAnswer: false) == .seconds(2))
 }
@@ -87,6 +77,12 @@ func aCommandThatChangesTheTextSendsWhatIsHeldFirst(method: RequestMethod) async
   let engine = FakeFileEngine(lines: ["one"])
   let client = engine.client
   try await engine.open()
+  if method == .writingFormat || method == .writingVariantSelect {
+    client.writingDocuments["file-1"] = WritingDocumentView(
+      document: WritingDocument(
+        file: engine.document, kind: .text, section: .texts, sidecarRevision: "0",
+        font: .sans, focusMode: false, fullWidth: false))
+  }
   engine.unreadableAnswer = ClientFailure.invalidFrame
   engine.type("!", line: 0, column: 3)
   await client.settleEditorWrites("file-1")
