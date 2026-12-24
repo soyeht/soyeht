@@ -4573,7 +4573,8 @@ public struct ConfigOptionUpdate: Codable, Sendable {
     public var `seq`: Decimal
     public var `localId`: Id
     public var `options`: [ConfigOption]
-    public init(`eventId`: Decimal, `at`: String, `actor`: Actor? = nil, `paneId`: Id, `kind`: ConfigOptionUpdateKind, `generation`: UInt32, `seq`: Decimal, `localId`: Id, `options`: [ConfigOption]) {
+    public var `text`: String?
+    public init(`eventId`: Decimal, `at`: String, `actor`: Actor? = nil, `paneId`: Id, `kind`: ConfigOptionUpdateKind, `generation`: UInt32, `seq`: Decimal, `localId`: Id, `options`: [ConfigOption], `text`: String? = nil) {
         self.`eventId` = `eventId`
         self.`at` = `at`
         self.`actor` = `actor`
@@ -4583,6 +4584,7 @@ public struct ConfigOptionUpdate: Codable, Sendable {
         self.`seq` = `seq`
         self.`localId` = `localId`
         self.`options` = `options`
+        self.`text` = `text`
     }
 }
 

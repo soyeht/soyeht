@@ -3622,6 +3622,8 @@ pub struct ConfigOptionUpdate {
     pub local_id: Id,
     #[serde(rename = "options")]
     pub options: Vec<ConfigOption>,
+    #[serde(rename = "text", skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]

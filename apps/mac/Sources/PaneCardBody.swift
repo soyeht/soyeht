@@ -11,7 +11,7 @@ struct PaneCardBody: View {
 
   var body: some View {
     if pane.mode == .web {
-      WebPaneSurface(client: client, host: webHost, pane: pane)
+      WebPaneSurface(client: client, host: webHost, pane: pane, isVisible: isVisible)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else if pane.mode == .agent {
       agentBody
@@ -37,7 +37,7 @@ struct PaneCardBody: View {
         // A moved session says where it went or came from; the agent that stopped is not news.
         if let card = MoveSheetEntry.record(for: pane.paneId, in: client) {
           MoveRecordCardView(card: card) {
-            NotificationCenter.default.post(name: .bringSoyehtPaneBack, object: pane.paneId)
+            NotificationCenter.default.post(name: .answerSoyehtMoveRecord, object: pane.paneId)
           }
         } else if let notice = AgentPaneStatusPresentation.endedNotice(
           state: pane.state, phrase: pane.phrase)
