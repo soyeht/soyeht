@@ -1,6 +1,9 @@
 pub(super) mod file_work;
 
-use super::{Changes, filesystem};
+use super::{
+    Changes,
+    filesystem::{self, Folder},
+};
 use crate::{
     core::Core,
     editor::agent_review::{AgentWrite, PreparedAgentWrite},
@@ -12,7 +15,10 @@ use serde_json::{Value, json};
 use soyeht_acp::{Message, RpcError};
 use soyeht_protocol::{ErrorKind, error_code};
 use soyeht_store::agents::{self, NativeRequest};
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use uuid::Uuid;
 
 /// What a file request is to do.
@@ -56,7 +62,7 @@ pub fn finish(
     changes.outgoing.push(native);
 }
 
-/// The answer to a write the engine refuses because of where it is, not because it failed: the
+/// The answer to a request the engine refuses because of where it is, not because it failed: the
 /// generated code of `invalid_params`, as the path is not one an agent may give. (`-32002`, the
 /// code of `unauthorized`, is what an adapter reads as "session not found".)
 fn write_refused(message: impl Into<String>) -> RpcError {
@@ -71,12 +77,22 @@ fn write_refused(message: impl Into<String>) -> RpcError {
     )
 }
 
-/// The answer to a write that failed: the refusal of a path keeps its code, the rest are failures.
-/// Each refusal is logged, wherever the path was refused.
+/// The answer to a write that failed.
 fn write_failure(error: &errors::Error) -> RpcError {
+    file_failure("engine.agent_write_refused", error)
+}
+
+/// The answer to a read that failed.
+fn read_failure(error: &errors::Error) -> RpcError {
+    file_failure("engine.agent_read_refused", error)
+}
+
+/// The refusal of a path keeps its code, the rest are failures. Each refusal is logged as `refused`,
+/// wherever the path was refused.
+fn file_failure(refused: &str, error: &errors::Error) -> RpcError {
     if let Some(reason) = filesystem::refusal_reason(error) {
         // The kind only, so that an agent that probes for the folder shows in the log.
-        soyeht_platform::log::event("engine.agent_write_refused", &[("reason", reason)]);
+        soyeht_platform::log::event(refused, &[("reason", reason)]);
         write_refused(error.to_string())
     } else {
         failure(error.to_string())
@@ -92,7 +108,7 @@ pub fn failure(message: impl Into<String>) -> RpcError {
 }
 
 /// The lines a read asked for, from its first one, counted from 1.
-fn decide_read(root: &Path, path: &Path, params: &Value) -> Decided {
+fn decide_read(folder: &Arc<Folder>, path: &Path, params: &Value) -> Decided {
     let positive = |name: &str, otherwise: usize, refusal: &str| {
         params.get(name).map_or(Ok(otherwise), |value| {
             value
@@ -103,7 +119,7 @@ fn decide_read(root: &Path, path: &Path, params: &Value) -> Decided {
         })
     };
     Ok(Step::Read(Work::Read {
-        root: root.to_owned(),
+        folder: Arc::clone(folder),
         path: path.to_owned(),
         from: positive("line", 1, "Line must be a positive integer")? - 1,
         lines: positive("limit", usize::MAX, "Line limit must be a positive integer")?,
@@ -129,7 +145,8 @@ impl Core {
             .filter(|r| r.method.starts_with("fs/"))
             .take(4)
         {
-            match self.decide_file_request(pane, &request)? {
+            let folder = self.agent_folder(pane)?;
+            match self.decide_file_request(pane, &folder, &request)? {
                 Err(error) => self.answer_file_request(&request, Err(error), None)?,
                 Ok(Step::Read(work)) => reads.push(FileEffect { request, work }),
                 Ok(Step::Find(lookup)) if reads.is_empty() => {
@@ -145,7 +162,23 @@ impl Core {
         self.start_file_work(pane, key, since_ms, reads)
     }
 
-    fn decide_file_request(&self, pane: &str, request: &NativeRequest) -> Result<Decided> {
+    /// The folder that the files of the agent are held to: one and the same until the pane is given
+    /// another, as that of a task is.
+    fn agent_folder(&mut self, pane: &str) -> Result<Arc<Folder>> {
+        let spelled = PathBuf::from(&self.pane(pane)?.stored.pane.cwd);
+        let agent = errors::invariant(self.agents.get_mut(pane), "Agent runtime disappeared")?;
+        let kept = agent.folder.take().filter(|kept| kept.spelled == spelled);
+        let folder = kept.unwrap_or_else(|| Arc::new(Folder::new(spelled)));
+        agent.folder = Some(Arc::clone(&folder));
+        Ok(folder)
+    }
+
+    fn decide_file_request(
+        &self,
+        pane: &str,
+        folder: &Arc<Folder>,
+        request: &NativeRequest,
+    ) -> Result<Decided> {
         let saved = &self.pane(pane)?.stored.pane;
         let session = request.params["sessionId"].as_str();
         if request.generation != saved.generation || !self.agent_state(pane)?.owns_session(session)
@@ -155,10 +188,10 @@ impl Core {
         let Some(path) = request.params["path"].as_str() else {
             return Ok(Err(failure("Absolute file path is required")));
         };
-        let (root, path) = (Path::new(&saved.cwd), Path::new(path));
+        let path = Path::new(path);
         Ok(match request.method.as_str() {
-            "fs/read_text_file" => decide_read(root, path, &request.params),
-            file_work::WRITE => self.decide_file_write(pane, root, path, request),
+            "fs/read_text_file" => decide_read(folder, path, &request.params),
+            file_work::WRITE => self.decide_file_write(pane, folder, path, request),
             _ => Err(RpcError {
                 code: -32601,
                 message: "Unknown filesystem method".into(),
@@ -170,7 +203,7 @@ impl Core {
     fn decide_file_write(
         &self,
         pane: &str,
-        root: &Path,
+        folder: &Arc<Folder>,
         path: &Path,
         request: &NativeRequest,
     ) -> Decided {
@@ -178,14 +211,14 @@ impl Core {
             .as_str()
             .ok_or_else(|| failure("Text content is required"))?;
         // By its name, before the disk is asked where it leads, which is judged too.
-        let editor = if filesystem::is_repository_control(root, path) {
+        let editor = if filesystem::is_repository_control(&folder.spelled, path) {
             Err(filesystem::control_refusal())
         } else {
             self.editor_lookup(pane)
         }
         .map_err(|error| write_failure(&error))?;
         Ok(Step::Find(Lookup {
-            root: root.to_owned(),
+            folder: Arc::clone(folder),
             path: path.to_owned(),
             content: content.to_owned(),
             editor,
@@ -244,8 +277,8 @@ impl Core {
             return Ok(());
         }
         let decided = found.and_then(|found| {
-            let edit = found.in_editor.as_ref().map(|file| {
-                self.prepare_agent_write(pane, file, &found.content)
+            let edit = found.in_editor.as_ref().map(|relative| {
+                self.prepare_agent_write(pane, &found.file, relative, &found.content)
                     .map_err(|error| write_failure(&error))
             });
             Ok((edit.transpose()?.flatten(), found))
@@ -266,8 +299,7 @@ impl Core {
         }
         let work = edit.map_or_else(
             || Work::Write {
-                root: found.root,
-                path: found.path,
+                file: found.file,
                 content: found.content,
             },
             Work::Edit,

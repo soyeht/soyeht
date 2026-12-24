@@ -115,7 +115,7 @@ is done, and a read is up to 1 MiB.
   request that is out and for those behind it, and may read the file before it writes it again.
   Nothing else is read or written for it until the work ends, and a write that ends then is still
   recorded as its own. The two jobs of a write share the 60 s, and so does the wait for another job on
-  the same file. A write that had not begun by then is not made.
+  the same file. A write that had not begun when the agent was told is not made.
 - *What the agent is told is what happened.* A write whose thread could not be started is answered as one
   that never ran, and is not looked for on the disk. A write that is on the disk but that the editor cannot
   record is told as done, and logged (`engine.agent_write_unrecorded`). It has no review: the editor's row

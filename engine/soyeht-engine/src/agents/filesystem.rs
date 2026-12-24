@@ -7,6 +7,7 @@ use std::{
     fs::File,
     io::{self, Read, Write},
     path::{Component, Path, PathBuf},
+    sync::OnceLock,
 };
 use uuid::Uuid;
 
@@ -94,66 +95,116 @@ pub(crate) fn control_refusal() -> Error {
 /// What a write is told whose path led to another file when it was decided.
 const MOVED_REFUSAL: &str = "The path leads to another place than when the write was decided";
 
-/// Why a write was refused for where it goes, as the log says it. `None` for any other failure.
+/// How the refusal begins when the folder of an agent is no longer the place it was.
+const FOLDER_MOVED: &str = "The folder of this agent now leads to another place";
+
+/// Why a path was refused for where it leads, as the log says it. `None` for any other failure.
 pub(crate) fn refusal_reason(error: &Error) -> Option<&'static str> {
     match error {
         Error::InvalidParams(message) if message == CONTROL_REFUSAL => Some("git_folder"),
         Error::InvalidParams(message) if message == MOVED_REFUSAL => Some("moved"),
+        Error::InvalidParams(message) if message.starts_with(FOLDER_MOVED) => Some("folder_moved"),
         _ => None,
     }
 }
 
-/// The file that `path` really names, or `None` when that is not inside `root`, the pane's folder.
-/// `root` is canonical since the pane was made, and is not resolved again: a link in its place is
-/// another folder. The file itself may be missing, its folder not.
-fn real_path(root: &Path, path: &Path) -> Result<Option<PathBuf>> {
+/// A file of an agent where it really is: canonical, and inside the agent's folder.
+#[derive(Clone)]
+pub(crate) struct Located {
+    /// The agent's folder, canonical too.
+    pub(crate) root: PathBuf,
+    pub(crate) path: PathBuf,
+    /// Whether there was something at `path`: a new file has only its folder.
+    pub(crate) exists: bool,
+}
+
+/// Where `path` really is, asked of the disk.
+fn resolve(path: &Path) -> io::Result<PathBuf> {
     crate::disk_walk::refuse_under_lock("the lookup of an agent's file")?;
+    soyeht_platform::fs::canonicalize(path)
+}
+
+/// The folder of a pane, which its agent's files are held to.
+pub(crate) struct Folder {
+    /// As the pane has it. It may go through a link: a pane of a task has the path that the
+    /// worktree tool gave.
+    pub(crate) spelled: PathBuf,
+    /// Where it was when a file of the agent was first looked up. It is not stored, so a folder that
+    /// became another place before that, in this run of the engine, is not noticed.
+    first: OnceLock<PathBuf>,
+}
+
+impl Folder {
+    pub(crate) fn new(spelled: impl Into<PathBuf>) -> Self {
+        Self {
+            spelled: spelled.into(),
+            first: OnceLock::new(),
+        }
+    }
+
+    /// Where the folder is. A link put in its place later does not take the agent to another one.
+    fn real(&self) -> Result<PathBuf> {
+        let now = resolve(&self.spelled).map_err(errors::workspace_root)?;
+        if *self.first.get_or_init(|| now.clone()) == now {
+            return Ok(now);
+        }
+        Err(errors::invalid(format!(
+            "{FOLDER_MOVED}, {}. Its files are reached again when the pane is closed and opened again",
+            self.spelled.display()
+        )))
+    }
+}
+
+/// The file that `path` really names, or `None` when that is not inside `root`, a canonical folder
+/// which was named by `spelled`.
+fn real_file(root: PathBuf, spelled: &Path, path: &Path) -> Result<Option<Located>> {
     if !path.is_absolute() {
         return Err(invalid("Agent file path must be absolute"));
     }
-    let real = match soyeht_platform::fs::canonicalize(path) {
+    let real = match resolve(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
                 return Err(invalid("a file inside the worktree is required"));
             };
-            soyeht_platform::fs::canonicalize(folder).map(|folder| folder.join(name))
+            resolve(parent).map(|parent| (parent.join(name), false))
         }
-        real => real,
+        real => real.map(|path| (path, true)),
     };
     match real {
-        Ok(real) => Ok(real.starts_with(root).then_some(real)),
-        Err(error) if path.starts_with(root) => Err(error.into()),
+        Ok((path, exists)) if path.starts_with(&root) => Ok(Some(Located { root, path, exists })),
+        Err(error) if path.starts_with(spelled) => Err(error.into()),
         // ignored: A path outside the folder is told the same whether it exists or not.
-        Err(_) => Ok(None),
+        Ok(_) | Err(_) => Ok(None),
     }
 }
 
 /// The file that `path` names, by whatever spelling: a project is often opened through a link, and
 /// its agent may know it by that name. The refusal says which folder the agent has.
-pub(crate) fn locate(root: &Path, path: &Path) -> Result<PathBuf> {
-    real_path(root, path)?.ok_or_else(|| {
+pub(crate) fn locate(folder: &Folder, path: &Path) -> Result<Located> {
+    real_file(folder.real()?, &folder.spelled, path)?.ok_or_else(|| {
         errors::invalid(format!(
             "The path does not lead into the folder of this agent, {}",
-            root.display()
+            folder.spelled.display()
         ))
     })
 }
 
 /// [`locate`], for a file to be written.
-pub(crate) fn locate_to_write(root: &Path, path: &Path) -> Result<PathBuf> {
-    let real = locate(root, path)?;
-    if is_repository_control(root, &real) {
+pub(crate) fn locate_to_write(folder: &Folder, path: &Path) -> Result<Located> {
+    let file = locate(folder, path)?;
+    if is_repository_control(&file.root, &file.path) {
         return Err(control_refusal());
     }
-    Ok(real)
+    Ok(file)
 }
 
-/// Refuses a write to `located`, which [`locate_to_write`] gave, if a part of it became a link
-/// since: what was decided for the first place is not written to the second.
-pub(crate) fn require_unmoved(root: &Path, located: &Path) -> Result<()> {
-    match real_path(root, located)? {
-        Some(real) if real == located => Ok(()),
-        Some(real) if is_repository_control(root, &real) => Err(control_refusal()),
+/// Refuses a write to `file` if a part of its path became a link since it was located: what was
+/// decided for the first place is not written to the second.
+pub(crate) fn require_unmoved(file: &Located) -> Result<()> {
+    let root = resolve(&file.root).map_err(errors::workspace_root)?;
+    match real_file(root, &file.root, &file.path)? {
+        Some(now) if is_repository_control(&now.root, &now.path) => Err(control_refusal()),
+        Some(now) if now.path == file.path => Ok(()),
         _ => Err(invalid(MOVED_REFUSAL)),
     }
 }
@@ -337,14 +388,33 @@ mod tests {
         assert_no_temporary_left(&root);
     }
 
+    /// Whatever found the file, the look right before the write refuses this one.
+    #[test]
+    fn a_file_located_in_the_control_folder_is_refused_right_before_its_write() {
+        let (_fixture, root, _) = fixture();
+        fs::create_dir(root.join(".git")).unwrap();
+        fs::write(root.join(".git/config"), "[core]\n").unwrap();
+        let refused = require_unmoved(&Located {
+            path: root.join(".git/config"),
+            root,
+            exists: true,
+        });
+        assert_eq!(refusal_reason(&refused.unwrap_err()), Some("git_folder"));
+    }
+
     #[test]
     fn where_a_path_leads_is_not_asked_under_the_lock() {
         let (_fixture, root, _) = fixture();
         let _held = soyeht_process::forbid("Core");
         let file = root.join("note.txt");
+        let located = Located {
+            root: root.clone(),
+            path: file.clone(),
+            exists: false,
+        };
         for refused in [
-            locate(&root, &file).err(),
-            require_unmoved(&root, &file).err(),
+            locate(&Folder::new(&root), &file).err(),
+            require_unmoved(&located).err(),
         ] {
             let refused = std::error::Error::source(&refused.unwrap())
                 .unwrap()

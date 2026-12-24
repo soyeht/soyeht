@@ -1,15 +1,16 @@
 //! The disk work of an agent's file requests. It runs off the Core lock (ADR 0079) on what was
 //! copied under it, and a write is one whole replacement of the file or nothing.
 
-use super::{failure, filesystem, write_failure};
-use crate::editor::{
-    ResolvedPath,
-    agent_review::{AgentWrite, EditorLookup},
+use super::{
+    failure,
+    filesystem::{self, Folder, Located},
+    read_failure, write_failure,
 };
+use crate::editor::agent_review::{AgentWrite, EditorLookup};
 use serde_json::{Value, json};
 use soyeht_acp::{Message, RpcError};
 use soyeht_store::agents::NativeRequest;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 pub(in crate::agents) const WRITE: &str = "fs/write_text_file";
 /// The name of the lookup of a write, for `Hooks::before_disk_work`.
@@ -20,29 +21,27 @@ type Answer = std::result::Result<Value, RpcError>;
 /// The first disk work of a write: which file its path names. What is done with that file is
 /// decided under the lock when it is known.
 pub(super) struct Lookup {
-    pub(super) root: PathBuf,
+    pub(super) folder: Arc<Folder>,
     pub(super) path: PathBuf,
     pub(super) content: String,
     pub(super) editor: EditorLookup,
 }
 
-/// The file of a write, with its canonical path.
+/// The file of a write.
 pub(super) struct Found {
-    pub(super) root: PathBuf,
-    pub(super) path: PathBuf,
+    pub(super) file: Located,
     /// The same file as the editor names it, if it is one of the workspace.
-    pub(super) in_editor: Option<ResolvedPath>,
+    pub(super) in_editor: Option<String>,
     pub(super) content: String,
 }
 
 impl Lookup {
     pub(super) fn run(self, request: &NativeRequest) -> std::result::Result<Found, RpcError> {
-        let found = filesystem::locate_to_write(&self.root, &self.path)
-            .and_then(|path| Ok((self.editor.run(&path)?, path)));
+        let found = filesystem::locate_to_write(&self.folder, &self.path)
+            .and_then(|file| Ok((self.editor.run(&file)?, file)));
         match found {
-            Ok((in_editor, path)) => Ok(Found {
-                root: self.root,
-                path,
+            Ok((in_editor, file)) => Ok(Found {
+                file,
                 in_editor,
                 content: self.content,
             }),
@@ -75,17 +74,13 @@ impl UnderWay {
 /// What a file request was decided to do.
 pub(super) enum Work {
     Read {
-        root: PathBuf,
+        folder: Arc<Folder>,
         path: PathBuf,
         from: usize,
         lines: usize,
     },
     /// A file no editor has open.
-    Write {
-        root: PathBuf,
-        path: PathBuf,
-        content: String,
-    },
+    Write { file: Located, content: String },
     /// A file the editor has open: it knows the text the write replaces.
     Edit(AgentWrite),
 }
@@ -115,34 +110,27 @@ impl FileEffect {
         let recovering = write_began(&self.request);
         match &self.work {
             Work::Read {
-                root,
+                folder,
                 path,
                 from,
                 lines,
             } => {
-                let text = filesystem::locate(root, path)
-                    .and_then(|path| filesystem::read(root, &path))
-                    .map_err(|error| failed(&error))?;
+                let text = filesystem::locate(folder, path)
+                    .and_then(|file| filesystem::read(&file.root, &file.path))
+                    .map_err(|error| read_failure(&error))?;
                 let lines = text.split_inclusive('\n').skip(*from).take(*lines);
                 self.within_the_limit(json!({"content":lines.collect::<String>()}))
             }
-            Work::Write {
-                root,
-                path,
-                content,
-            } if recovering => {
-                if filesystem::read(root, path).is_ok_and(|actual| actual == *content) {
+            Work::Write { file, content } if recovering => {
+                if filesystem::read(&file.root, &file.path).is_ok_and(|actual| actual == *content) {
                     return Ok(json!({}));
                 }
                 Err(interrupted())
             }
-            Work::Write {
-                root,
-                path,
-                content,
-            } => filesystem::require_unmoved(root, path)
+            Work::Write { file, content } => filesystem::require_unmoved(file)
                 .and_then(|()| {
-                    filesystem::write_with_key(root, path, content, &self.request.request_id)
+                    let operation = &self.request.request_id;
+                    filesystem::write_with_key(&file.root, &file.path, content, operation)
                 })
                 .map(|()| json!({}))
                 .map_err(|error| write_failure(&error)),
@@ -168,8 +156,4 @@ impl FileEffect {
 /// The answer to a write that began before the engine stopped, when nobody can say how it ended.
 fn interrupted() -> RpcError {
     failure("Interrupted file write could not be reconciled; inspect the file before retrying")
-}
-
-fn failed(error: &crate::errors::Error) -> RpcError {
-    failure(error.to_string())
 }

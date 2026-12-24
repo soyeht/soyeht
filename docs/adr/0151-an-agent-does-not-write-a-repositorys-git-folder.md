@@ -32,16 +32,29 @@ project files could reach code that runs outside every permission it was given.
   and the agent may know it by that name. So the path is resolved first, off the Core lock (ADR 0097), and what
   it leads to is what is checked, against the pane's folder and for a `.git` component. The answer and the line
   in the log are the same as for the name.
-- **The file is opened by the resolved path**, from the root of the disk and with no link followed, so a link
-  that leads out of the folder is refused by every spelling. The path is resolved again right before a write. If it
+- **The resolved path is what is opened**, so a link that leads out of the folder is refused by every
+  spelling. No link is followed on the way (what this does not cover is below). The path is resolved again right before a write. If it
   leads to another place by then, the write is refused with the same code and logged with `reason=moved`.
 - **A path that does not lead into the pane's folder is refused, for a file the editor has open too**, and the
   answer names the folder, so that the agent can correct the path.
 
+- **The folder is resolved too, and has to stay one place.** A pane may be stored with a folder that goes
+  through a link: that of a task has the path the worktree tool gave. The place it leads to at the agent's
+  first file request is kept in memory. When it leads to another one later, reads and writes are refused with
+  the same code and logged with `reason=folder_moved` (`engine.agent_read_refused` for a read). The answer
+  names the folder and says that the pane has to be closed and opened again, which is the way out for a person
+  who moved the project and left a link. A pane that is given another folder starts over.
+
 ## What this does not cover
 
+- A folder that became another place before the agent's first file request since the engine started: the
+  engine takes the place it finds then.
 - Files the agent's own tools write (a shell, an adapter's editor): the engine does not see them.
   Their limits are the adapter's permissions.
+- A folder that becomes a link in the short time between the last look at the path and the write. When the
+  editor does not have the file open, the write fails on Linux and macOS, because each folder is opened from
+  the root of the disk with no link followed. A file the editor has open is written by its path, and on
+  Windows the folders are looked at one after the other: there such a link would be followed.
 - A control folder with another name: `GIT_DIR`, a separate git directory inside the root that a
   `.git` file points to.
 - A hook folder that is tracked in the repository (`.githooks`, `.husky`) which a setting points

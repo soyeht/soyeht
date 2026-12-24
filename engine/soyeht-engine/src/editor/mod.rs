@@ -50,8 +50,8 @@ pub(crate) use project_files::{ProjectFile, checked_wire_path, enumerate_project
 pub use project_watch::Watches as ProjectWatches;
 pub use save_failure::ReadOnly;
 pub(crate) use schedule::{Effect, Failure};
+pub(crate) use service::resolve_in;
 pub use service::{FileSystemPort, Service, SystemFiles};
-pub(crate) use service::{ResolvedPath, resolve_in};
 pub(crate) use tabs::refresh_tabs;
 
 use crate::{core::Core, errors, errors::Result};

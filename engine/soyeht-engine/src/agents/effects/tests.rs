@@ -35,8 +35,9 @@ fn an_agent_write_into_the_git_folder_is_refused_with_its_own_code() {
     let core = Core::open(&directory).unwrap();
     fs::create_dir_all(directory.join(".git/hooks")).unwrap();
     let hook = directory.join(".git/hooks/pre-commit");
+    let folder = Arc::new(Folder::new(&directory));
     let refused = core
-        .decide_file_write("pane", &directory, &hook, &write_request(&hook))
+        .decide_file_write("pane", &folder, &hook, &write_request(&hook))
         .err()
         .unwrap();
     assert_eq!(
@@ -152,15 +153,11 @@ impl Asking {
     /// An agent whose write of "second" has its file found and waits for another job on it.
     async fn with_a_write_that_waits() -> Self {
         let mut agent = Self::new().await;
-        let canonical = soyeht_platform::fs::canonicalize(&agent.note()).unwrap();
-        let relative = "note.txt".into();
-        let note = crate::editor::ResolvedPath {
-            canonical,
-            relative,
-        };
+        let folder = Folder::new(agent.editor.project());
+        let note = filesystem::locate_to_write(&folder, &agent.note()).unwrap();
         let core = &mut agent.editor.core;
-        let write = core.prepare_agent_write("agent", &note, "").unwrap();
-        core.background.busy(&write.unwrap().job_key());
+        let write = core.prepare_agent_write("agent", &note, "note.txt", "");
+        core.background.busy(&write.unwrap().unwrap().job_key());
         agent.write("second\n");
         agent.until("the write waits", |agent| {
             let work = &agent.editor.core.agents.agent("agent").files_under_way;
@@ -175,6 +172,12 @@ impl Asking {
         let core = &mut self.editor.core;
         let mut state = core.agent_state("agent").unwrap();
         core.decide_open_questions("agent", &mut state).unwrap();
+    }
+
+    /// The agent was sent one answer to each of its `count` requests, and no other.
+    fn was_answered_once(&self, count: usize) {
+        let store = &self.editor.core.store;
+        assert_eq!(store.agent_outbox("agent").unwrap().len(), count);
     }
 
     fn told(&self, asked: usize) -> String {
@@ -430,6 +433,26 @@ async fn a_write_waits_for_the_job_of_its_file_and_no_longer_than_for_the_disk()
     agent.editor.core.run_native_files("agent").unwrap();
     agent.settle();
     assert_eq!(fs::read_to_string(agent.note()).unwrap(), "first\n");
+    assert!(agent.told(0).contains("Nothing was read"));
+    agent.was_answered_once(1);
+}
+
+/// The job of that file may never end. The write is given up when its agent was told, and what the
+/// agent asks of its other files is done.
+#[tokio::test]
+async fn an_agent_that_was_told_goes_on_while_the_file_it_waited_for_stays_busy() {
+    let mut agent = Asking::with_a_write_that_waits().await;
+    agent.look_after(FILE_WAIT_MS);
+    assert!(agent.told(0).contains("Nothing was read"));
+    let other = agent.editor.project().join("other.txt");
+    fs::write(&other, "other\n").unwrap();
+    agent.ask("fs/read_text_file", json!({"path":other}));
+    agent.editor.core.run_native_files("agent").unwrap();
+    agent.began(1);
+    agent.go.send(()).unwrap();
+    agent.until("the read is answered", |agent| agent.answer(1).is_some());
+    let read = agent.answer(1).unwrap();
+    assert_eq!(read["result"]["content"], "other\n", "{read}");
 }
 
 /// The time of the lookup and that of the write are one wait for the agent.
@@ -456,6 +479,10 @@ async fn a_lookup_that_ends_too_late_writes_nothing() {
     }
     agent.let_go();
     assert_eq!(fs::read_to_string(agent.note()).unwrap(), "first\n");
+    for asked in [0, 1] {
+        assert!(agent.told(asked).contains("Nothing was read or written"));
+    }
+    agent.was_answered_once(2);
 
     agent.disk.lookups.store(false, Ordering::Relaxed);
     agent.write("fourth\n");
@@ -466,6 +493,7 @@ async fn a_lookup_that_ends_too_late_writes_nothing() {
 
 /// The folder of a pane is the real one, and its agent may know the project by the link it is opened
 /// through. The editor has the note open and not the other file; the last one is new.
+#[cfg(unix)]
 #[tokio::test]
 async fn an_agent_names_its_files_by_the_folder_or_by_a_link_to_it() {
     let mut agent = Asking::new().await;
@@ -493,7 +521,72 @@ async fn an_agent_names_its_files_by_the_folder_or_by_a_link_to_it() {
     assert_eq!(stored.disk_text, "by the link\n", "the editor missed it");
 }
 
+/// A pane may have been stored with a link for its folder: that of a task has the path that the
+/// worktree tool gave.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_whose_folder_is_stored_as_a_link_reads_and_writes_in_it() {
+    let mut agent = Asking::new().await;
+    let project = agent.editor.project();
+    let link = agent.editor.root.join("link");
+    soyeht_platform::fs::symlink(&project, &link).unwrap();
+    let pane = agent.editor.core.panes.get_mut("agent").unwrap();
+    pane.stored.pane.cwd = link.to_str().unwrap().into();
+    for (asked, path) in [link.join("note.txt"), project.join("new.txt")]
+        .into_iter()
+        .enumerate()
+    {
+        agent.ask(file_work::WRITE, json!({"path":path,"content":"mine\n"}));
+        agent.began(asked * 2 + 1);
+        agent.let_go();
+        agent.ask("fs/read_text_file", json!({"path":path}));
+        agent.let_go();
+        let read = agent.answer(asked * 2 + 1).unwrap();
+        assert_eq!(read["result"]["content"], "mine\n", "{read}");
+    }
+}
+
+/// The agent was given a place, and a link put there later does not take it to another one. A folder
+/// that the pane is given instead is its own, as that of a task is.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_does_not_follow_its_folder_to_another_place() {
+    let mut agent = Asking::new().await;
+    let (project, note) = (agent.editor.project(), agent.note());
+    let other = agent.editor.root.join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("note.txt"), "other\n").unwrap();
+    let read = |agent: &mut Asking, note: &Path| {
+        let asked = agent.asked.len();
+        agent.ask("fs/read_text_file", json!({"path":note}));
+        agent.let_go();
+        agent.answer(asked).unwrap()
+    };
+    assert_eq!(read(&mut agent, &note)["result"]["content"], "first\n");
+    fs::rename(&project, agent.editor.root.join("moved")).unwrap();
+    soyeht_platform::fs::symlink(&other, &project).unwrap();
+
+    let refused_read = read(&mut agent, &note);
+    agent.write("mine\n");
+    agent.settle();
+    for refused in [refused_read, agent.answer(2).unwrap()] {
+        let code = &refused["error"]["code"];
+        assert_eq!(*code, json!(write_refused("x").code), "{refused}");
+        let told = refused["error"]["message"].as_str().unwrap();
+        assert!(told.contains(project.to_str().unwrap()), "{told}");
+        assert!(told.contains("opened again"), "{told}");
+    }
+    let kept = fs::read_to_string(other.join("note.txt")).unwrap();
+    assert_eq!(kept, "other\n");
+
+    let pane = agent.editor.core.panes.get_mut("agent").unwrap();
+    pane.stored.pane.cwd = other.to_str().unwrap().into();
+    let answer = read(&mut agent, &other.join("note.txt"));
+    assert_eq!(answer["result"]["content"], "other\n", "{answer}");
+}
+
 /// The refusal says which folder the agent has, so that it can name its files by it.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_link_that_leads_out_of_the_folder_is_refused_by_every_spelling() {
     let mut agent = Asking::new().await;
@@ -525,6 +618,7 @@ async fn a_link_that_leads_out_of_the_folder_is_refused_by_every_spelling() {
 
 /// The write was decided for the file its path led to. It is not made in another place, whether the
 /// editor has the file or not.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_write_whose_folder_becomes_a_link_to_another_one_is_refused() {
     for open in [true, false] {

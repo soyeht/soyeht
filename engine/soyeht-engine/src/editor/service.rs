@@ -656,25 +656,20 @@ pub(crate) fn resolve_in(
     contained_path(&root, target)
 }
 
-/// The file at `requested`, an absolute path, if it exists inside `workspace_root`.
+/// The file at `canonical`, which its caller resolved, if that is inside `workspace_root`.
 pub(crate) fn resolve_absolute_if_contained(
     files: &dyn FileSystemPort,
     workspace_root: &Path,
-    requested: &Path,
+    canonical: &Path,
 ) -> Result<Option<ResolvedPath>> {
     crate::disk_walk::refuse_under_lock("the lookup of a file an agent writes")?;
     let root = files
         .canonicalize(workspace_root)
         .map_err(errors::workspace_root)?;
-    let target = match files.canonicalize(requested) {
-        Ok(target) => target,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(errors::io(error)),
-    };
-    if target == root || !target.starts_with(&root) {
+    if canonical == root || !canonical.starts_with(&root) {
         return Ok(None);
     }
-    contained_path(&root, target).map(Some)
+    contained_path(&root, canonical.to_owned()).map(Some)
 }
 
 /// The text of the file at `path`, with the refusals of a file the editor cannot show.
