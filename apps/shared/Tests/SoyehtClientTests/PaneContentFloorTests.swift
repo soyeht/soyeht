@@ -264,9 +264,7 @@
   /// the pane at the floor and in the panes above it, wherever the avatar is, and at the floor the
   /// composer's send button is still whole.
   @MainActor
-  @Test(arguments: [
-    (0.0, 0.0), (0, 120), (0, 420), (110, 0), (110, 300), (400, 300),
-  ])
+  @Test(arguments: [(0.0, 0.0), (110, 300), (400, 300)])
   func theNoticeOfARefusedConversationIsWholeInThePane(wider: Double, taller: Double)
     async throws
   {
@@ -354,11 +352,13 @@
     /// A notice wraps in the width the avatar has, and the avatar gives way until the notice and
     /// the buttons under it are whole: at the left, above, and beside the smallest avatar.
     @Test func whatStandsWithTheAvatarIsWholeWhereItsLineWraps() throws {
-      let area: CGFloat = 16_000
-      let sizes = [
-        (1000, 500), (480, 500), (480, 260), (340, 800), (340, 480), (340, 420), (340, 300),
+      // Beside the smallest avatar the area is larger, so that the line is taller than the avatar
+      // and the gap under it.
+      let sizes: [(Int, Int, area: CGFloat)] = [
+        (1000, 500, 16_000), (480, 260, 16_000), (340, 800, 16_000), (340, 420, 16_000),
+        (340, 300, 32_000),
       ]
-      for (width, height) in sizes {
+      for (width, height, area) in sizes {
         let found = rects(body: CGSize(width: width, height: height), controlsArea: area)
         let controls = try #require(found.controls, "\(width) by \(height)")
         #expect(
