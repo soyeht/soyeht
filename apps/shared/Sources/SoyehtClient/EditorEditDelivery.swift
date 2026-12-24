@@ -129,7 +129,7 @@ extension EngineClient {
 
   /// The person asks for something that needs the edits in the file: on a connection that is up,
   /// what got no answer is sent once more for it.
-  private func sendAgainWhatWasUnanswered(_ fileId: String) {
+  func sendAgainWhatWasUnanswered(_ fileId: String) {
     if connected, editorWriteQueues[fileId]?.halt == .unanswered { releaseEditorWrites(fileId) }
   }
 

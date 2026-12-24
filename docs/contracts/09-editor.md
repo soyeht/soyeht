@@ -52,6 +52,16 @@ watches the disk, keeps history); the app renders and edits.
 9b. In-file find and replace (`Cmd+F`, `Cmd+Option+F`, `Cmd+G`,
     `Cmd+Shift+G`, Escape) over the whole file with case, whole-word and
     regex toggles, a match count, and Replace All as one undo step (ADR 0073).
+9c. The view follows the caret after typing, deleting, pasting and Vim motions (in a visual
+    selection, the end being moved; with several carets, the first). Without soft wrap (the
+    default, ADR 0074) a long line scrolls sideways; with View > Soft Wrap (`Cmd+Option+Z`) it
+    wraps at the width of the text area; either way within what the project panel and the
+    Markdown preview leave of the pane. Go to Line and Go to Symbol count lines in the whole
+    file: the page that holds the line is read when the loaded one does not, and the view
+    scrolls to it. A page a command asks for (a line, a symbol, a find jump, undo, redo,
+    Replace All) is never overtaken by one that only follows the scroll position, which is
+    dropped until the jump has landed; between two of a kind the later wins, and a key or a
+    change that overtook one asks it again, as for the reload after a save, a change or a write.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
@@ -93,7 +103,8 @@ watches the disk, keeps history); the app renders and edits.
       writing document too, and a key or a menu that edits by itself (the Return, Tab and element
       menu of a screenplay) makes no edit. A page the person scrolls to is taken only when it
       holds every edit the engine does not have, so what was refused is always on the page the
-      pane shows. One line in the pane says why and offers to load the current text
+      pane shows; a command that needs another page (9c) sends the edits once more when they had
+      no answer, and says that they are held when that page cannot be shown. One line in the pane says why and offers to load the current text
       (`Cmd+Shift+Delete` in the text), which is the only thing that discards what was typed. It
       asks once first, and Return and Escape keep the text; the discard shows the same lines of
       the current text. When that text cannot be loaded, as without a connection, nothing is
