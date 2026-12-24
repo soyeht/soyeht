@@ -25,6 +25,16 @@ fn chunk(n: u64) -> SharedRecord {
     .into()
 }
 
+/// A log that holds the chunks up to `count`.
+fn log_of(count: u64) -> (Profile, Log) {
+    let directory = Profile::new();
+    let mut log = Log::open(&directory.0).unwrap();
+    for n in 0..count {
+        append_unsynced(&mut log, chunk(n)).unwrap();
+    }
+    (directory, log)
+}
+
 /// Checks that the log holds the chunks up to `count`, whole and in order.
 fn assert_holds(log: &Log, count: u64) {
     assert_eq!(log.next_offset(), count * CHUNK as u64);
@@ -117,11 +127,7 @@ fn a_thread_that_holds_a_lock_may_not_write() {
 /// bytes in both files. The next one, with what arrived meanwhile, writes over them.
 #[test]
 fn a_write_that_failed_across_a_rotation_is_made_again_with_no_gap_and_no_repeat() {
-    let directory = Profile::new();
-    let mut log = Log::open(&directory.0).unwrap();
-    for n in 0..6 {
-        append_unsynced(&mut log, chunk(n)).unwrap();
-    }
+    let (directory, mut log) = log_of(6);
     log.prepare(vec![chunk(6), chunk(7)])
         .unwrap()
         .write()
@@ -151,11 +157,7 @@ fn a_write_that_failed_across_a_rotation_is_made_again_with_no_gap_and_no_repeat
 /// bytes, ends in the first of the two files. An engine that starts then finds what was taken in,
 /// and goes on from there.
 fn a_second_write_that_ends_after(room: usize) {
-    let directory = Profile::new();
-    let mut log = Log::open(&directory.0).unwrap();
-    for n in 0..6 {
-        append_unsynced(&mut log, chunk(n)).unwrap();
-    }
+    let (directory, mut log) = log_of(6);
     let queued = || (6..12).map(chunk).collect::<Vec<_>>();
     for room in [3 * CHUNK, room] {
         full_disk::leave(Some(room));
@@ -186,11 +188,7 @@ fn a_write_made_again_that_ends_inside_a_record_leaves_a_log_that_opens() {
 /// leaves no place for the file the failed write made.
 #[test]
 fn a_smaller_record_after_a_failed_rotation_leaves_a_log_that_opens() {
-    let directory = Profile::new();
-    let mut log = Log::open(&directory.0).unwrap();
-    for n in 0..7 {
-        append_unsynced(&mut log, chunk(n)).unwrap();
-    }
+    let (directory, mut log) = log_of(7);
     log.prepare(vec![chunk(7)]).unwrap().write().unwrap();
     let from = 7 * CHUNK as u64;
     log.append(SharedRecord::Gap { from, to: from + 1 })
