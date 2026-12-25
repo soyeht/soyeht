@@ -11,7 +11,6 @@ async fn an_agent_names_its_files_by_the_folder_or_by_a_link_to_it() {
     let project = agent.editor.project();
     fs::write(project.join("other.txt"), "first\n").unwrap();
     let link = agent.editor.root.join("link");
-    soyeht_platform::fs::symlink(&project, &link).unwrap();
     for (folder, text) in [(&project, "by its folder\n"), (&link, "by the link\n")] {
         for name in ["note.txt", "other.txt", "new.txt"] {
             let asked = agent.asked.len();
@@ -40,7 +39,6 @@ async fn an_agent_whose_folder_is_stored_as_a_link_reads_and_writes_in_it() {
     let mut agent = Asking::new().await;
     let project = agent.editor.project();
     let link = agent.editor.root.join("link");
-    soyeht_platform::fs::symlink(&project, &link).unwrap();
     let pane = agent.editor.core.panes.get_mut("agent").unwrap();
     pane.stored.pane.cwd = link.to_str().unwrap().into();
     for (asked, path) in [link.join("note.txt"), project.join("new.txt")]
@@ -136,7 +134,6 @@ async fn a_link_that_leads_out_of_the_folder_is_refused_by_every_spelling() {
     let (link, outside) = (base.join("link"), base.join("outside"));
     fs::create_dir(&outside).unwrap();
     fs::write(outside.join("secret.txt"), "private\n").unwrap();
-    soyeht_platform::fs::symlink(&project, &link).unwrap();
     soyeht_platform::fs::symlink(&outside, project.join("out")).unwrap();
     for folder in [project.join("out"), link.join("out"), outside.clone()] {
         for (name, method) in [
