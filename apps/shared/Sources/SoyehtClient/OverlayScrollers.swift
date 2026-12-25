@@ -117,8 +117,9 @@ extension View {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+      let changes = newSize != frame.size
       super.setFrameSize(newSize)
-      keepThoseAround()
+      if changes { keepThoseAround() }
     }
 
     /// A writing pane has an AppKit scroll view inside SwiftUI's: each one above gets the style.
@@ -170,8 +171,10 @@ extension View {
     @objc private func preferredStyleChanged() { configureSoon() }
 
     override func setFrameSize(_ newSize: NSSize) {
+      let changes = newSize != frame.size
       super.setFrameSize(newSize)
-      configureNow()
+      // A look walks the window: one that changes nothing waits its turn with the others.
+      if changes { configureNow() } else { configureSoon() }
     }
 
     func contentChanged() {
