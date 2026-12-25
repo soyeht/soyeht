@@ -10,6 +10,8 @@ public enum ProtocolLimits {
     public static let segmentBytes = 524288
     public static let paneRetentionBytes = 33554432
     public static let tailBytes = 2097152
+    /// The most sizes the engine keeps for the output of one terminal pane, and a replay carries (ADR 0224): each one makes the client lay out again all it has drawn so far. Older output has the oldest size kept.
+    public static let terminalSizes = 3
     public static let eventCount = 10000
     public static let eventDays = 7
     public static let deviceConnections = 8
@@ -46,6 +48,7 @@ public enum ProtocolLimits {
     public static let probeTimeoutSec = 10
     public static let noSignalSec = 90
     public static let harnessSwitchTimeoutSec = 90
+    public static let folderListTimeoutSec = 10
     public static let usageRefreshMinIntervalSec = 30
     public static let usageAutoRefreshIntervalSec = 300
     public static let usageStaleAfterSec = 900
@@ -252,7 +255,7 @@ public enum ProtocolLimits {
     public static let renderedViewChoiceLabelChars = 80
     /// The most characters of the one line that says what a tool call or a `permission_request` of the rendered view does (a command, a path). A longer line is cut, and a `permission_request` whose line was cut, or is not one plain line, is shown with no answers and `truncated` set: a person never answers a question about a command they were not shown as it runs.
     public static let renderedViewSummaryChars = 200
-    /// The most columns, and the most rows, a terminal pane is sized to (`pane.resize` and `pane.size.claim`).
+    /// The most columns, and the most rows, a terminal pane is sized to (`pane.create`, `pane.resize` and `pane.size.claim`).
     public static let paneMaxCells = 1000
     /// The most characters of a device's name that `sizedBy` of a pane carries.
     public static let paneSizedByNameChars = 64

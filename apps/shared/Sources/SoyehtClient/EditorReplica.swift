@@ -56,6 +56,8 @@ public struct EditorFileView: Sendable {
     pageRead = held.pageRead
     viewportRequestedLines = held.viewportRequestedLines
     refusal = held.refusal
+    // The snapshot does not say why a save failed, and the pane does not read its page again.
+    if file.dirty { saveStatus = held.saveStatus }
     asksToDiscard = held.asksToDiscard
     textDiscards = held.textDiscards
     awaitedPage = held.awaitedPage
@@ -106,6 +108,8 @@ extension EngineClient {
       dropEditorWrites(fileId, path: editorFiles[fileId]?.file.path)
     }
     editorFiles = replacement
+    writingHistoryHolds = writingHistoryHolds.filter { replacement[$0.key] != nil }
+    writingHistoryAsks = writingHistoryAsks.filter { replacement[$0.key] != nil }
     if let target = editorNavigationTarget, replacement[target.fileId] == nil {
       editorNavigationTarget = nil
     }
@@ -173,6 +177,7 @@ extension EngineClient {
       editorPageTurns[fileId] = nil
       editorCommandReads[fileId] = nil
       editorDroppedScrolls[fileId] = nil
+      (writingHistoryHolds[fileId], writingHistoryAsks[fileId]) = (nil, nil)
       dropEditorWrites(fileId, path: editorFiles[fileId]?.file.path)
     }
     backgroundLoads[.editorPane(paneId: paneId)] = nil
@@ -446,9 +451,11 @@ extension EngineClient {
   /// `line` lies outside the loaded page.
   func reloadEditorPage(_ fileId: String, showing line: UInt32?) async throws {
     guard let loaded = editorFiles[fileId]?.viewport else { return }
+    // A page that ends the document is short for that: the engine did not cut it.
+    let ends = loaded.toLine >= loaded.file.lineCount
     let fromLine = EditorViewportPaging.landingStart(
       line: line ?? loaded.fromLine, loadedFrom: loaded.fromLine, loadedTo: loaded.toLine,
-      askedLines: editorFiles[fileId]?.viewportRequestedLines)
+      askedLines: ends ? nil : editorFiles[fileId]?.viewportRequestedLines)
     try await readEditorLines(fileId, from: fromLine, holding: line)
   }
 
@@ -544,22 +551,6 @@ extension EngineClient {
       line: line, loadedFrom: loaded.fromLine, loadedTo: loaded.toLine,
       askedLines: editorFiles[fileId]?.viewportRequestedLines)
     try await readEditorLines(fileId, from: start ?? landing, holding: line)
-  }
-
-  @discardableResult
-  public func keepEditorDraft(fileId: String, baseRevision: String) async throws
-    -> FileWriteResult
-  {
-    let origin = TextPosition(line: 0, column: 0)
-    let editsWaited = hasUnacknowledgedEdits(fileId)
-    if let kept = try await releaseEditsHeldByConflict(fileId) { return kept }
-    // What was typed over the conflict and got no answer yet is part of the draft: it goes first,
-    // and the keep names the text it made.
-    try await settleEditorWritesFully(fileId)
-    let current = editsWaited ? editorFiles[fileId]?.file.revision : nil
-    return try await writeEditorFile(
-      fileId: fileId, baseRevision: current ?? baseRevision,
-      edits: [TextEdit(range: TextRange(start: origin, end: origin), text: "")])
   }
 
   @discardableResult
@@ -752,6 +743,7 @@ extension EngineClient {
     }
     if view.review?.revision != file.revision { view.review = nil }
     view.file = file
+    if !file.conflicted { view.conflict = nil }
     view.file.dirty = file.dirty || hasUnacknowledgedEdits(file.fileId)
     update(&view)
     if view.refusal == .full, !hasUnacknowledgedEdits(file.fileId) { view.refusal = nil }

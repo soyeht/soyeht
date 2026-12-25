@@ -97,6 +97,7 @@ fn requests_use_the_generated_method_names_and_wire_shapes() {
         workspace_id: "w".into(),
         harness: None,
         cwd: None,
+        size: None,
         ticket: 7,
     });
     assert_eq!(create["method"], "pane.create");
@@ -116,6 +117,7 @@ fn a_pane_is_created_in_the_folder_it_is_asked_for() {
         workspace_id: "w".into(),
         harness: None,
         cwd: Some("/home/ana/notes".into()),
+        size: None,
         ticket: 1,
     });
     assert_eq!(terminal["params"]["cwd"], "/home/ana/notes");
@@ -143,6 +145,7 @@ fn a_pane_is_created_in_the_folder_it_is_asked_for() {
         workspace_id: "w".into(),
         harness: None,
         cwd: None,
+        size: None,
         ticket: 3,
     });
     assert!(default["params"].get("cwd").is_none());
@@ -155,6 +158,7 @@ fn a_terminal_names_the_harness_it_runs_and_a_plain_shell_names_none() {
             workspace_id: "w".into(),
             harness: harness.map(str::to_owned),
             cwd: None,
+            size: Some((30, 90)),
             ticket: 1,
         };
         serde_json::to_value(request(&command).unwrap()).unwrap()["params"].clone()
@@ -163,6 +167,10 @@ fn a_terminal_names_the_harness_it_runs_and_a_plain_shell_names_none() {
     let running = params(Some("registry.claude-acp"));
     assert_eq!(running["mode"], "terminal");
     assert_eq!(running["harness"], "registry.claude-acp");
+    assert_eq!(
+        (running["cols"].as_u64(), running["rows"].as_u64()),
+        (Some(90), Some(30))
+    );
     for unused in ["model", "effort", "permissionMode", "acknowledgedPackage"] {
         assert!(running.get(unused).is_none(), "{unused}");
     }
@@ -413,6 +421,7 @@ fn only_fetches_run_in_the_background_and_only_opening_a_pane_has_a_ticket() {
         workspace_id: "w".into(),
         harness: None,
         cwd: None,
+        size: None,
         ticket: 3,
     };
     assert_eq!(open.ticket(), Some(3));
@@ -425,6 +434,7 @@ fn the_answer_to_opening_a_pane_carries_its_ticket() {
         workspace_id: "w".into(),
         harness: None,
         cwd: None,
+        size: None,
         ticket: 3,
     };
     let event = outcome(&open, serde_json::json!({"paneId": "p9"})).unwrap();

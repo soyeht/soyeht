@@ -11,6 +11,12 @@ import Testing
 #if os(macOS)
   import AppKit
 
+  /// A window never shown is not the key one, which is the only one a pane answers Command keys in.
+  final class KeyWindow: NSWindow {
+    var isKey = true
+    override var isKeyWindow: Bool { isKey }
+  }
+
   /// Delivers a key event in AppKit's order: a Command key event goes to the window's views
   /// and then the main menu as a key equivalent; whatever is left reaches the first responder
   /// as typing.
@@ -42,7 +48,7 @@ import Testing
 
   /// A window that is never shown, with `view` in all of it and the keyboard in `view`.
   @MainActor private func windowWithKeyboard(in view: NSView) -> NSWindow {
-    let window = NSWindow(
+    let window = KeyWindow(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
       backing: .buffered, defer: false)
     view.frame = window.contentView!.bounds

@@ -22,8 +22,11 @@
 use crate::{
     core::Core,
     errors::{self, Error, Result},
+    model::StoredPane,
     offload::Done,
     ports::{SupervisorPort, call_supervisor},
+    terminal_sizes::{TerminalSizes, resize_request},
+    terminal_writes,
 };
 use soyeht_ptyd::{
     client::{Client, IO_TIMEOUT},
@@ -56,6 +59,61 @@ struct Connection {
     /// Set, with the mutex held, by a call that left the stream in an unknown state. Read
     /// without the mutex, so the tick can drop the link while a call is still waiting on it.
     broken: AtomicBool,
+}
+
+/// A size the terminal of a process took, and the position of its output from which it has it.
+pub(crate) struct Resized {
+    pub(crate) instance_id: String,
+    pub(crate) cols: u16,
+    pub(crate) rows: u16,
+    pub(crate) from_seq: u64,
+}
+
+impl Resized {
+    /// The size `request` asks for, from the output the engine had read when it asked.
+    fn asked(request: &Request) -> Option<Self> {
+        let Request::Resize {
+            instance_id,
+            cols,
+            rows,
+            read_through: Some(from_seq),
+        } = request
+        else {
+            return None;
+        };
+        Some(Self {
+            instance_id: instance_id.clone(),
+            cols: *cols,
+            rows: *rows,
+            from_seq: *from_seq,
+        })
+    }
+
+    /// The same size, from where the supervisor says. An older one does not say it (ADR 0224).
+    fn answered(mut self, answer: &Response) -> Self {
+        if let Response::Resized { end_seq } = answer {
+            self.from_seq = *end_seq;
+        }
+        self
+    }
+}
+
+/// What came of a batch of sends nobody waits for.
+pub(crate) struct FollowUps {
+    /// The first refusal, or the loss of the link.
+    pub(crate) result: Result<()>,
+    /// The sizes the supervisor took.
+    pub(crate) sizes: Vec<Resized>,
+}
+
+impl FollowUps {
+    /// Nothing was waiting to be sent.
+    pub(crate) fn none() -> Self {
+        Self {
+            result: Ok(()),
+            sizes: Vec::new(),
+        }
+    }
 }
 
 /// The real link, which lists what its supervisor's welcome said it can do.
@@ -189,19 +247,21 @@ impl Supervisor {
     /// Sends `batch` in order. A request the supervisor refuses does not stop the others; the
     /// first refusal is returned after them. A lost link stops the batch at once, since the
     /// rest cannot be sent.
-    pub(crate) fn call_each(&self, batch: Vec<Request>) -> Result<()> {
-        let mut first = Ok(());
+    pub(crate) fn call_each(&self, batch: Vec<Request>) -> FollowUps {
+        let mut sent = FollowUps::none();
         for request in batch {
-            if let Err(error) = self.call(request) {
-                if errors::supervisor_link_lost(&error) {
-                    return Err(error);
+            let size = Resized::asked(&request);
+            match self.call(request) {
+                Ok(answer) => sent.sizes.extend(size.map(|size| size.answered(&answer))),
+                Err(error) if errors::supervisor_link_lost(&error) => {
+                    sent.result = Err(error);
+                    break;
                 }
-                if first.is_ok() {
-                    first = Err(error);
-                }
+                // The first refusal is the one that is kept.
+                Err(error) => sent.result = sent.result.and(Err(error)),
             }
         }
-        first
+        sent
     }
 
     /// The work of an input: waits for its turn, sends the follow-ups queued for the process
@@ -212,7 +272,7 @@ impl Supervisor {
         turn: &Turn,
         carried: &Carried,
         request: Request,
-    ) -> Option<(Result<()>, Result<Response>)> {
+    ) -> Option<(FollowUps, Result<Response>)> {
         turn.wait();
         let earlier = carried.take()?;
         let earlier = self.call_each(earlier);
@@ -339,9 +399,32 @@ impl Core {
         settled.map(Some)
     }
 
+    /// What keeps the sizes the supervisor gave to terminals.
+    pub(crate) fn terminal_sizes(&mut self) -> TerminalSizes<'_> {
+        TerminalSizes {
+            panes: &mut self.panes,
+            clients: &self.clients,
+        }
+    }
+
+    /// Tells the supervisor the size of pane `id`, without waiting for it.
+    pub(crate) fn send_size(&mut self, id: &str, saved: &StoredPane) {
+        let running = self.panes.get(id);
+        if let Some(request) = running.and_then(|running| resize_request(saved, running)) {
+            self.send_later(request);
+        }
+    }
+
     /// Settles the answer of sends nobody waits for: a failure is logged under
     /// `engine.supervisor_follow_up_failed`, once per change of kind.
-    pub(crate) fn settle_follow_ups(&mut self, used: &Supervisor, result: Result<()>) {
+    pub(crate) fn settle_follow_ups(&mut self, used: &Supervisor, sent: Result<FollowUps>) {
+        let result = sent.and_then(|sent| {
+            // The output of a new size may be written already, and no more of it may come.
+            for id in self.terminal_sizes().note_taken(sent.sizes) {
+                terminal_writes::owe(self, &id);
+            }
+            sent.result
+        });
         let settled = self.settle_supervisor(used, result);
         self.settle_supervisor_call(LATER_FAILED, settled);
     }
@@ -353,12 +436,12 @@ impl Core {
         &mut self,
         used: &Supervisor,
         carried: &Carried,
-        sent: Option<(Result<()>, Result<Response>)>,
+        sent: Option<(FollowUps, Result<Response>)>,
     ) -> Result<Option<usize>> {
         self.requeue_later(carried);
         let (earlier, receipt) =
             sent.ok_or_else(|| errors::internal("Input timed out before its turn"))?;
-        self.settle_follow_ups(used, earlier);
+        self.settle_follow_ups(used, Ok(earlier));
         match self.settle_if_current(used, receipt)? {
             Some(Response::Accepted { bytes }) => Ok(Some(bytes)),
             Some(_) => Err(errors::ptyd_unavailable("Invalid input receipt")),
@@ -373,7 +456,7 @@ impl Core {
         &mut self,
         used: &Supervisor,
         carried: &Carried,
-        sent: Result<Option<(Result<()>, Result<Response>)>>,
+        sent: Result<Option<(FollowUps, Result<Response>)>>,
     ) -> Result<Option<usize>> {
         self.requeue_later(carried);
         self.settle_input(used, carried, sent?)
@@ -542,7 +625,7 @@ impl Core {
             LATER_JOB.into(),
             move || {
                 turn.wait();
-                supervisor.call_each(batch)
+                Ok(supervisor.call_each(batch))
             },
             move |core, sent| {
                 core.settle_follow_ups(&used, sent);

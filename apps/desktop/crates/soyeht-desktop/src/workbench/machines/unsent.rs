@@ -1,8 +1,8 @@
 //! What the replicas of every machine hold that no engine has (`quit_rule`): for a quit, and for
 //! what takes a machine's replica away.
 
-use super::{MachineId, carry_out};
-use crate::workbench::Workbench;
+use super::{MachineId, unseen};
+use crate::{layout_edit::TerminalPlace, workbench::Workbench};
 use soyeht_client::quit_rule::{self, Quit, UnsentFile};
 use soyeht_protocol::client_policy::{MACHINE_CHANGE_UNSENT_LOSS, MACHINE_REMOVE_UNSENT_LOSS};
 
@@ -38,10 +38,12 @@ pub(super) fn send(window: &mut Workbench, id: &MachineId) {
         window.run_effects(effects);
         return;
     }
+    let room = window.stage.room;
     let super::Roster { set, parked, .. } = &mut window.machines;
     if let (Some(parked), Some(machine)) = (parked.get_mut(id), set.machine(id)) {
         let effects = parked.state.editors.send_for_quit();
-        carry_out(&machine.engine, &mut parked.state, effects);
+        let place = TerminalPlace::new(room, &parked.stage, parked.destination);
+        unseen::carry_out(&machine.engine, &mut parked.state, place, effects);
     }
 }
 

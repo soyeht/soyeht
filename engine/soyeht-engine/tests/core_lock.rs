@@ -65,6 +65,14 @@ fn the_write_of_an_agent_holds_back_nobody_else() {
     assert_eq!(told, "fs/write_text_file: {}\nattacker\n");
 }
 
+/// Where the path of the write leads is asked of the disk too, before the write is decided.
+#[test]
+fn the_lookup_of_the_file_an_agent_writes_holds_back_nobody_else() {
+    let told =
+        in_a_quiet_window(|| answer_after_the_others("before\n", "agent.file_lookup", "fs-write"));
+    assert_eq!(told, "fs/write_text_file: {}\nattacker\n");
+}
+
 #[test]
 fn the_read_of_an_agent_holds_back_nobody_else() {
     let told =
@@ -258,6 +266,46 @@ fn reading_the_files_of_the_next_message_holds_back_nobody_else() {
         support::transcript_items(&mut client, &pane)
             .iter()
             .any(|item| item["role"] == "user" && item["text"] == "report-blocks")
+    });
+}
+
+/// The parse of a large text, or of one that is not what its language says, takes seconds. The
+/// file is opened, typed in and read while its first parse is held.
+#[test]
+fn the_parse_of_an_open_file_holds_back_nobody() {
+    let rig = Rig::new();
+    let folder = rig.path.join("parsed");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("main.rs"), "fn main() {}\n").unwrap();
+    let mut client = rig.client();
+    let workspace = client.add_workspace(&folder, "parsed");
+    let page_of = |client: &mut Client, file: &Value| {
+        let params = json!({"fileId":file["fileId"],"fromLine":0,"lineCount":5});
+        client.call("file.read", params)
+    };
+
+    let file = disk_gate::others_served_during(&rig, "editor.syntax", || {
+        let opened = client.open_file(&workspace, "main.rs");
+        let author = json!({"actor":{"role":"human_local","client":"runtime-test"},"name":"you"});
+        let start = json!({"line":0,"column":0});
+        let mut file = opened["file"].clone();
+        for (key, text) in ["\n", ";", "use x"].into_iter().enumerate() {
+            let params = json!({"fileId":file["fileId"],"baseRevision":file["revision"],
+                "author":author,"edits":[{"range":{"start":start,"end":start},"text":text}],
+                "idempotencyKey":format!("key-{key}")});
+            file = client.call("file.write", params)["file"].clone();
+        }
+        let page = page_of(&mut client, &file);
+        assert_eq!(page["lines"][0]["text"], "use x;");
+        assert_eq!(page["lines"][1]["highlights"], json!([]), "no tree yet");
+        file
+    });
+
+    // A client that reads again is given the colors of the text it typed.
+    wait_until("the colors of the last text", || {
+        let page = page_of(&mut client, &file);
+        let kind = |line: usize| page["lines"][line]["highlights"][0]["kind"].clone();
+        kind(0) == "keyword" && kind(1) == "keyword"
     });
 }
 

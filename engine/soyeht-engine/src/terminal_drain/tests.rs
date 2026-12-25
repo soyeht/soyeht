@@ -378,13 +378,22 @@ fn a_drain_that_finds_the_link_gone_drops_it() {
 #[test]
 fn output_written_during_a_flush_is_acknowledged_without_more_output() {
     let (mut core, acknowledged, root, id) = core_with_output(true);
-    // The first flush job waits here, at its acknowledgement.
+    // The first flush job cannot end while this is held: it waits at its acknowledgement, inside
+    // the supervisor, so nothing may ask the supervisor for anything until it is dropped.
     let held = acknowledged.lock().unwrap();
     drain_and_apply(&mut core, &id);
     apply_until(&mut core, "no flush ever ran", |core| {
         core.background.is_active(&flush_job(&id))
     });
-    drain_and_apply(&mut core, &id);
+    // The rest of the burst goes into the screen as a read would put it there.
+    let screen = &mut core.panes.get_mut(&id).unwrap().screen;
+    screen
+        .append_deferred(SharedRecord::Data {
+            offset: 5,
+            bytes: Arc::new(b" world".to_vec()),
+        })
+        .unwrap();
+    terminal_writes::owe(&mut core, &id);
     apply_until(&mut core, "the rest was never written", |core| {
         let screen = &mut core.panes.get_mut(&id).unwrap().screen;
         screen.next_offset() == 11 && !screen.recorder().unwrap().has_waiting()

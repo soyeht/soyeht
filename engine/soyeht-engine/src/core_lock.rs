@@ -15,6 +15,7 @@
 //! starts a new engine (ADR 0159).
 
 use crate::{
+    commit_marks::Mark,
     core::Core,
     errors::{Error, Result},
     hooks::Hooks,
@@ -130,14 +131,38 @@ where
     T: Send + 'static,
     F: FnOnce(&mut Core) -> Result<T> + Send + 'static,
 {
+    with_mark(shared, purpose, operation).await.0
+}
+
+/// [`with`], and the mark the hold ended with, for what is told of it, its error too.
+pub async fn with_mark<T, F>(
+    shared: &Shared,
+    purpose: &'static str,
+    operation: F,
+) -> (Result<T>, Mark)
+where
+    T: Send + 'static,
+    F: FnOnce(&mut Core) -> Result<T> + Send + 'static,
+{
     let shared = Arc::clone(shared);
     let requested = Instant::now();
-    tokio::task::spawn_blocking(move || {
-        let mut core = lock_requested(&shared, purpose, requested)?;
-        operation(&mut core)
+    tokio::task::spawn_blocking(move || match lock_requested(&shared, purpose, requested) {
+        Ok(mut core) => {
+            let result = operation(&mut core);
+            (result, core.marks().now())
+        }
+        // There was no hold, and so no commit.
+        Err(error) => (Err(error), Mark::NONE),
     })
     .await
-    .map_err(Error::Join)?
+    .unwrap_or_else(|error| (Err(Error::Join(error)), Mark::NONE))
+}
+
+impl Drop for CoreGuard<'_> {
+    fn drop(&mut self) {
+        // The lock is still held: a hold that begins after this one counts its commits.
+        self.core.marks().hold_ends();
+    }
 }
 
 impl Deref for CoreGuard<'_> {

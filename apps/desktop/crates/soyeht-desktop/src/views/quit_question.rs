@@ -1,7 +1,7 @@
 //! The question before a quit loses what was typed (contract 09, item 14a), over everything else
 //! of the window. Keeping the app open is the primary answer, which Return and Escape give.
 
-use super::{cards::Role, prelude::*, sheet, trust_prompt::sheet_extent};
+use super::{cards::Role, prelude::*, sheet};
 use crate::workbench::quit;
 use soyeht_client::quit_rule::Quit;
 use soyeht_protocol::client_policy::{QUIT_UNSENT_CONFIRM, QUIT_UNSENT_KEEP, QUIT_UNSENT_QUESTION};
@@ -14,7 +14,6 @@ pub(super) fn quit_question(
         return None;
     };
     let palette = workbench.theme.palette();
-    let extent = sheet_extent((workbench.window.width, workbench.window.height));
     let header = sheet::header(
         palette,
         QUIT_UNSENT_QUESTION,
@@ -30,7 +29,7 @@ pub(super) fn quit_question(
             }))
             .child(text)
     };
-    let buttons = sheet::answers()
+    let buttons = sheet::footer()
         .child(answer(
             "quit-question-quit",
             Role::Destructive,
@@ -43,8 +42,13 @@ pub(super) fn quit_question(
             QUIT_UNSENT_KEEP,
             false,
         ));
-    let card = sheet::panel(palette, "quit-question", extent)
-        .child(header)
-        .child(buttons);
-    Some(sheet::over_window(palette, "quit-question-overlay", card))
+    Some(sheet::over_window(
+        workbench,
+        "quit-question-overlay",
+        |palette, extent| {
+            sheet::panel(palette, "quit-question", extent)
+                .child(header)
+                .child(buttons)
+        },
+    ))
 }

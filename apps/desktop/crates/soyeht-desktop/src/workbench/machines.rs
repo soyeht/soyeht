@@ -6,12 +6,16 @@
 //! machine in view and on no other.
 
 pub(crate) mod form;
+#[cfg(test)]
+mod listing;
 mod press;
+mod unseen;
 pub(crate) mod unsent;
 
 use super::Workbench;
 use crate::{
     destination::Destination,
+    layout_edit::TerminalPlace,
     pairing_ui::PairingUi,
     pane_ui::{PaneUis, ProjectPanels},
     stage::Stage,
@@ -23,14 +27,13 @@ use crate::{
 use gpui::{Context, Task};
 use press::show_dialling;
 use soyeht_client::{
-    Command, Connection, Effect, Engine, Error, Event, InView, State,
+    Command, Connection, Engine, Event, InView, State,
     attention::Cursor,
     file_links::Dialect,
     machines::{
         self, Clock, EngineInView, Linger, MachineId, NotAdded, Presence, Route, Set, Target,
     },
     r#move::Held,
-    state::problem::kind,
 };
 use soyeht_protocol::client_policy::{MACHINE_NOT_SAVED, MACHINE_SAME_ENGINE};
 use std::{
@@ -118,14 +121,16 @@ impl Parked {
         // leaves the view must not keep a sheet open that nothing draws.
         self.state.close_avatar_settings();
         // What is open about a machine's ids (a harness whose status is explained, a skill being
-        // made, an avatar sheet, text being composed, a field waiting for the keyboard) is of the
-        // machine that was in view: it is closed, not carried over to one it does not belong to.
+        // made, an avatar sheet, a folder picker, text being composed, a field waiting for the
+        // keyboard) is of the machine that was in view: it is closed, not carried over to one it
+        // does not belong to.
         let prefs = &mut window.prefs;
         prefs.status_open = None;
         prefs.mode_menu = None;
         prefs.skill_form = None;
         prefs.skill_to_delete = None;
         window.avatar_ui = None;
+        window.folder_choice = None;
         window.preedit = None;
         window.field_request = None;
     }
@@ -387,15 +392,18 @@ fn apply_from(
         window.apply(events, cx);
         return;
     }
+    let room = window.stage.room;
     let Roster { set, parked, .. } = &mut window.machines;
     if let (Some(parked), Some(machine)) = (parked.get_mut(id), set.machine(id)) {
+        let place = TerminalPlace::new(room, &parked.stage, parked.destination);
         let shown = events
             .iter()
             .any(|event| !matches!(event, Event::Terminal(_)));
         for event in events {
             let effects = parked.state.apply(event);
-            carry_out(&machine.engine, &mut parked.state, effects);
+            unseen::carry_out(&machine.engine, &mut parked.state, place, effects);
         }
+        parked.state.draw_one_overdue_history();
         // Only the list of machines and its marks can have changed on screen.
         if shown {
             cx.notify();
@@ -543,42 +551,6 @@ fn machine_task(
     })
 }
 
-/// Does what the replica of a machine that is not in view asks of its engine. What only the window
-/// in front can do (taking the keyboard) waits until the machine is in view.
-fn carry_out(engine: &Engine, state: &mut State, effects: Vec<Effect>) {
-    let mut pending = effects;
-    while !pending.is_empty() {
-        let mut next = Vec::new();
-        for effect in pending {
-            let mut commands = effect.commands();
-            match effect {
-                Effect::Resync => engine.resync(),
-                Effect::StoreLayout {
-                    workspace_id,
-                    layout,
-                } => commands.push(Command::SetLayout {
-                    workspace_id,
-                    layout,
-                }),
-                Effect::Send(command) => commands.push(command),
-                // Its line is there when the machine comes into view.
-                Effect::Lost(paths) => state.report_lost(paths),
-                Effect::Say(text) => state.report(kind::EDITOR_NOT_DONE, text),
-                _ => {}
-            }
-            for command in commands {
-                let failure = command.failure(&Error::Busy);
-                if engine.send_for(state, command).is_err()
-                    && let Some(event) = failure
-                {
-                    next.extend(state.apply(event));
-                }
-            }
-        }
-        pending = next;
-    }
-}
-
 /// Sets of machines, and a window with a second one, for the tests here and of the places a
 /// person clicks.
 #[cfg(test)]
@@ -588,6 +560,8 @@ pub(crate) mod testing {
     use soyeht_client::Snapshot;
     use soyeht_protocol::{EngineCapability, EventName};
     use std::path::PathBuf;
+
+    pub(crate) use super::listing::{empty_listing_snapshot, last_ticket, listing_window};
 
     /// This computer alone, with nothing to reach.
     pub(super) fn replayed() -> Set {
@@ -635,6 +609,12 @@ pub(crate) mod testing {
             }))],
             ..Snapshot::default()
         }
+    }
+
+    /// Lets `time` pass on the clock of the test, with what the window does meanwhile.
+    pub(crate) fn pass(cx: &mut gpui::TestAppContext, time: std::time::Duration) {
+        cx.executor().advance_clock(time);
+        cx.run_until_parked();
     }
 
     /// What the engine of the machine in view tells the window.
