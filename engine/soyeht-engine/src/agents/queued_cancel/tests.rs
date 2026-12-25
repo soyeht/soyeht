@@ -66,11 +66,17 @@ impl Office {
     }
 
     fn change(&mut self, change: impl FnOnce(&mut State, &mut StoredPane)) {
+        self.step(|state, saved, _| change(state, saved));
+    }
+
+    /// A change that also publishes or writes to the transcript.
+    fn step(&mut self, step: impl FnOnce(&mut State, &mut StoredPane, &mut Changes)) {
         let mut saved = self.core.pane(PANE).unwrap().stored.clone();
         let mut state = self.core.agent_state(PANE).unwrap();
-        change(&mut state, &mut saved);
+        let mut changes = Changes::default();
+        step(&mut state, &mut saved, &mut changes);
         self.core
-            .commit_agent(saved, state, Changes::default(), None, json!({}))
+            .commit_agent(saved, state, changes, None, json!({}))
             .unwrap();
     }
 
@@ -223,15 +229,10 @@ fn the_prompt_the_queue_sends_next_is_the_one_cancelled() {
 #[test]
 fn a_prompt_the_transcript_holds_already_gets_no_second_row_when_it_is_cancelled() {
     let mut office = Office::new(&["came back"]);
-    let saved = office.core.pane(PANE).unwrap().stored.clone();
-    let mut state = office.core.agent_state(PANE).unwrap();
-    let mut changes = Changes::default();
-    let prompt = state.queue[0].clone();
-    early_rows::write(&mut state, 1, &prompt, &mut changes).unwrap();
-    office
-        .core
-        .commit_agent(saved, state, changes, None, json!({}))
-        .unwrap();
+    office.step(|state, _, changes| {
+        let prompt = state.queue[0].clone();
+        early_rows::write(state, 1, &prompt, changes).unwrap();
+    });
 
     assert_eq!(office.cancel()["cancelling"], true);
 
