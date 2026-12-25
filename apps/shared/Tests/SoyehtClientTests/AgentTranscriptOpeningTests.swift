@@ -75,7 +75,8 @@
       transcript.report(byPerson: true)
     }
     try await Task.sleep(for: .milliseconds(20))
-    transcript.scroll(to: 3000)
+    if !scrollsAtOnce { transcript.scroll(to: 3000) }
+    #expect(transcript.offset == 3000)
     transcript.report(room: 380)
     try await Task.sleep(for: .milliseconds(20))
     #expect(transcript.offset == 3000)

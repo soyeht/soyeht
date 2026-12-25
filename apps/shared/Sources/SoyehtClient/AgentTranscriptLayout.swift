@@ -149,12 +149,14 @@ import SwiftUI
   /// The trip goes on until `arrive`, for the composer that takes its room, or until the person
   /// scrolls. An `arrive` that came first ends it in the next turn: this is part of a layout.
   func openAtGoal() {
-    guard isOpening, let goal, let drawn, let frame = ruler.frames[goal], !scroller.isOnItsWay,
-      var now = scroller.geometry, now.containerHeight > 0, now.contentHeight >= frame.maxY
+    guard isOpening, let goal, drawn?.ids.contains(goal) == true,
+      let frame = ruler.frames[goal], !scroller.isOnItsWay, var now = scroller.geometry,
+      now.containerHeight > 0, now.contentHeight >= frame.maxY
     else { return }
     isOpening = false
     scroller.move(lowerEdgeTo: frame.maxY)
-    scroller.movesAreReported()
+    // SwiftUI still says this move when it said an earlier place.
+    if reported == nil { scroller.movesAreReported() }
     now.offsetY = scroller.offset ?? now.offsetY
     now.containerWidth = reported?.containerWidth ?? now.containerWidth
     reported = now
@@ -162,7 +164,7 @@ import SwiftUI
     looks = Self.looksPerReport
     guard arrives else { return }
     arrives = false
-    Task { if self.goal == goal { arrive(drawn, isPinned: false) } }
+    Task { if self.goal == goal, let drawn = self.drawn { arrive(drawn, isPinned: false) } }
   }
 
   /// Lays out the end and goes there, wherever the view is: the app takes it there.
