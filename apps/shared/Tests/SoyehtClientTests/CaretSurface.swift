@@ -26,6 +26,7 @@
     private(set) var replays: [RequestMethod] = []
     /// Another program wrote the file while it had a draft.
     var conflicted = false
+    private var changedByOthers = false
 
     init(_ text: String, opened: UInt32 = 200) throws {
       lines = text.components(separatedBy: "\n")
@@ -63,6 +64,13 @@
       client.connectionActor = Actor(role: .human_local, client: "test")
       try client.applyEditorSnapshot(["files": [.encoded(file)]], panes: client.panes)
       try await client.settleConnection(followsEveryTerminal: false)
+    }
+
+    /// Another writer changes the text, and the client has not heard of it.
+    func change(to text: String) {
+      lines = text.components(separatedBy: "\n")
+      revision += 1
+      changedByOthers = true
     }
 
     /// Another program leaves only the first `count` lines.
@@ -106,7 +114,10 @@
         let write = try params.decoded(FileWriteParams.self)
         sent += write.edits.map(\.text)
         if let refusal { throw refusal }
-        #expect(write.baseRevision == "\(revision)")
+        guard write.baseRevision == "\(revision)" else {
+          #expect(changedByOthers)
+          throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "File revision changed")
+        }
         guard write.edits.allSatisfy({ FakeEditHistory.fits($0, in: lines) }) else {
           throw ClientFailure.remote(ErrorKind.invalid_params.rawValue, "outside the document")
         }
@@ -137,6 +148,7 @@
         if cursor != nil { revision += 1 }
         return try .encoded(
           FileUndoResult(file: file, applied: cursor != nil, changedLines: [], cursor: cursor))
+      case .engineStatus: return .object([:])
       default: throw ClientFailure.disconnected
       }
     }
@@ -152,20 +164,32 @@
     private(set) var ranges = [NSRange(location: 0, length: 0)]
     private var start: UInt32 = 0
     private var top: UInt32?
-    private var visibleFrom: UInt32 = 0
+    private(set) var visibleFrom: UInt32 = 0
     private var drawn = ""
     private var drawnContent = ""
     private var drawnTo: UInt32 = 0
     /// Stands for the theme and the diagnostics: another one draws the same page again.
     var look = 0
     private(set) var drawnLook = 0
-    private var landed: String?
     private let pager = EditorPager()
     private var loading: Bool { pager.asking != nil }
 
     init(_ text: String, wraps: Bool = false) async throws {
       engine = try TextEngine(text)
       self.wraps = wraps
+      listen()
+      try await settle()
+    }
+
+    /// A new view of the file, as when its pane is drawn again after another tab or workspace.
+    init(over engine: TextEngine) {
+      (self.engine, wraps) = (engine, false)
+      visibleFrom = kept?.top?.line ?? 0
+      listen()
+      draw()
+    }
+
+    private func listen() {
       pager.shown = { [weak self] in
         self.flatMap { surface in
           surface.engine.view.flatMap {
@@ -173,10 +197,12 @@
           }
         }
       }
-      try await settle()
     }
 
     private var client: EngineClient { engine.client }
+
+    /// Where the last view of the file was.
+    private var kept: EditorPlace? { engine.view.flatMap { client.editorPlaces[$0.file] } }
 
     /// The caret's place in the file, as the status bar shows it.
     var position: [UInt32]? { place(currentPosition) }
@@ -201,24 +227,27 @@
         of: view.pageRead, isOnScreen: drawnContent == content && drawnTo == page.toLine)
       if drawing == .keepsText { return }
       pager.drew(page)
-      let target = client.editorNavigationTarget.flatMap { $0.id == landed ? nil : $0 }
+      let target = client.editorPlaces.jump(client.editorNavigationTarget, in: page.file)
       top =
         wraps
         ? page.fromLine
         : EditorDisplayWindow.top(
           pageFrom: page.fromLine, pageTo: page.toLine, current: top, visibleFrom: visibleFrom,
-          required: [target?.position.line, currentPosition?.line].compactMap { $0 }.min())
+          required: [
+            target?.position.line,
+            text.isEmpty ? kept?.firstSelectedLine : currentPosition?.line,
+          ].compactMap { $0 }.min())
       let shown = EditorDisplayWindow.viewport(page, top: top ?? 0)
       let identity = "\(content):\(shown.fromLine):\(shown.toLine)"
       if identity != drawn {
         ranges = caret.selections(
-          in: shown, previous: ranges, text: text, from: start, published: nil)
+          in: shown, previous: ranges, text: text, from: start, lineMove: view.lineMove)
         (text, start, drawn) = (EditorEditing.viewportText(shown.lines), shown.fromLine, identity)
         (drawnContent, drawnTo, drawnLook) = (content, page.toLine, look)
       }
       if drawing == .draws, let target, let range = EditorViewportPaging.landing(target, in: shown)
       {
-        landed = target.id
+        client.editorPlaces.land(target, in: page.file)
         ranges = [range]
         caret.landed(on: position(range.location)?.line)
         let line = position(target.revealed(in: range).location)?.line ?? 0
@@ -226,11 +255,29 @@
       }
       visibleFrom = min(visibleFrom, page.file.lineCount - 1)
       pager.needsPage()
+      remember()
+    }
+
+    private func remember() {
+      guard let file = engine.view?.file else { return }
+      client.editorPlaces.select(
+        caret.away == nil ? ranges : [], caret: currentPosition, in: file
+      ) { self.position($0) }
+      client.editorPlaces.scroll(
+        to: EditorPlace.Top(
+          y: Double(visibleFrom), left: 0, in: EditorWrapLayout(text: text, columns: nil),
+          fromLine: start, lineHeight: 1), in: file)
     }
 
     private func select(_ range: NSRange) {
       ranges = [range]
       caret.placed(on: position(range.location)?.line)
+      remember()
+    }
+
+    /// Selects `count` characters from the caret on, as a drag does.
+    func extend(by count: Int) {
+      select(NSRange(location: ranges[0].location, length: count))
     }
 
     func scroll(to line: UInt32) {
@@ -313,6 +360,7 @@
       client.enqueueEditorEdits(fileId: "file-1", edits: plan.edits)
       text = EditorEditing.applying(plan.replacements, to: text)
       ranges = plan.selections
+      remember()
     }
 
     /// Draws until every key is written, the reload it is owed is drawn and the view has its page.

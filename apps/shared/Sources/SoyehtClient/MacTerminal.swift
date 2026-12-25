@@ -24,6 +24,8 @@ public enum PaneInteriorFont {
   }
 
   extension EnvironmentValues {
+    /// Whether the window lets its panes have the keyboard. Which of them has it is
+    /// `paneKeyboard`.
     public var terminalKeyboardInputEnabled: Bool {
       get { self[TerminalKeyboardInputEnabledKey.self] }
       set { self[TerminalKeyboardInputEnabledKey.self] = newValue }
@@ -59,9 +61,8 @@ public enum PaneInteriorFont {
   }
 
   @MainActor
-  final class TerminalSurface: TerminalView {
-    private var keyboardInputEnabled = true
-    private var claimedInitialFocus = false
+  final class TerminalSurface: TerminalView, PaneKeyboardView {
+    let keyboard = PaneKeyboard(PaneKeyboard.State(selected: true))
     private var isFed = false
     /// The surface is being fed: what it reports meanwhile is the program's, not the person's.
     var isReceivingOutput: Bool { isFed || history.isDrawing }
@@ -90,7 +91,7 @@ public enum PaneInteriorFont {
       super.viewDidMoveToWindow()
       showHistory()
       scrollerFade.attach()
-      claimInitialFocusIfNeeded()
+      keyboard.moved(self)
     }
 
     /// The display moved: show the scroller while the view is away from the live bottom.
@@ -135,25 +136,11 @@ public enum PaneInteriorFont {
       feed(byteArray: batch.bytes[...])
     }
 
-    func updateKeyboardInputEnabled(_ enabled: Bool) {
-      guard keyboardInputEnabled != enabled else { return }
-      keyboardInputEnabled = enabled
-      guard let window else { return }
-      if enabled {
-        claimedInitialFocus = window.makeFirstResponder(self)
-      } else if window.firstResponder === self {
-        window.makeFirstResponder(nil)
-      }
-    }
+    func updateKeyboard(_ state: PaneKeyboard.State) { keyboard.update(self, state) }
 
-    private func claimInitialFocusIfNeeded() {
-      guard let window else {
-        claimedInitialFocus = false
-        return
-      }
-      guard keyboardInputEnabled, !claimedInitialFocus else { return }
-      claimedInitialFocus = window.makeFirstResponder(self)
-    }
+    /// Whether what is typed goes to the shell.
+    var takesKeys: Bool { keyboard.state.takes }
+
     override func mouseDown(with event: NSEvent) {
       window?.makeFirstResponder(self)
       super.mouseDown(with: event)
@@ -194,7 +181,7 @@ public enum PaneInteriorFont {
     private let client: EngineClient
     private let paneId: String
     private let isShown: Bool
-    @Environment(\.terminalKeyboardInputEnabled) private var keyboardInputEnabled
+    @Environment(\.paneKeyboard) private var keyboard
     @Environment(\.filePathOpenAction) private var openFile
     @Environment(\.webLinkOpenAction) private var openWeb
     /// What the surface keeps for its scroller, whose style is the overlay one: its columns are
@@ -211,7 +198,7 @@ public enum PaneInteriorFont {
     }
     public func makeCoordinator() -> TerminalHost {
       TerminalHost(
-        client: client, paneId: paneId, acceptsInput: keyboardInputEnabled,
+        client: client, paneId: paneId, acceptsInput: keyboard.takes,
         ringBell: { NSSound.beep() },
         openFile: { workspaceId, reference in
           openFile(workspaceId: workspaceId, reference: reference)
@@ -229,7 +216,7 @@ public enum PaneInteriorFont {
       view.linkReporting = .implicit
       view.linkHighlightMode = .hover
       view.setAccessibilityLabel("Terminal pane")
-      view.updateKeyboardInputEnabled(keyboardInputEnabled)
+      view.updateKeyboard(keyboard)
       client.claimTerminalOutput(
         paneId: paneId, owner: view, sizes: { [weak view] in view?.history.written($0) },
         sink: { [weak view] bytes, reset in view?.receive(bytes, reset: reset) })
@@ -238,9 +225,9 @@ public enum PaneInteriorFont {
     }
     public func updateNSView(_ view: TerminalView, context: Context) {
       applyTheme(to: view)
-      context.coordinator.updateAcceptsInput(keyboardInputEnabled)
+      context.coordinator.updateAcceptsInput(keyboard.takes)
       if let surface = view as? TerminalSurface {
-        surface.updateKeyboardInputEnabled(keyboardInputEnabled)
+        surface.updateKeyboard(keyboard)
         surface.isShownByGrid = isShown
       }
       context.coordinator.updateOpenFile { workspaceId, reference in

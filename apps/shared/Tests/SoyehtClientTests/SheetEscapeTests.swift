@@ -21,11 +21,7 @@
   }
 
   @MainActor private func shown(_ content: some View, _ presses: Presses) async -> NSWindow {
-    _ = NSApplication.shared
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
-      backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
+    let window = hiddenWindow(width: 400, height: 300)
     window.contentView = NSHostingView(
       rootView: Watched(presses: presses, content: content).frame(width: 400, height: 300))
     window.contentView?.layoutSubtreeIfNeeded()

@@ -597,7 +597,8 @@ makes the audio of a sentence. The rules of section 2 and 3 are the same; what d
   held loudspeaker and not for a microphone that another pane is opening, and a device's next stream is made after
   its closing ones are closed. A start has `startDeadlineMs`; past it,
   the start is "There is no loudspeaker." or "There is no microphone to listen with.", the turn goes on, and a
-  stream that comes back later is dropped before it plays or records. While the system still holds that call,
+  stream that comes back later is dropped: one made too late is never started, and nothing is taken from or played
+  on one that the system held while it started. While the system still holds that call,
   every new start of either device is refused at once with the same text; a held call is never given up on its
   thread, so the next start works once the system returns it. A stop closes the
   microphone from the thread that asks (`Cutoff` of its `MicSink`), not when the loop hears of it: the loop may

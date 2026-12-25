@@ -118,11 +118,11 @@ import SoyehtClient
   }
 
   @objc func undo(_ sender: Any?) {
-    inputDelegate?.replayHistory(.undo)
+    if takesKeys { inputDelegate?.replayHistory(.undo) }
   }
 
   @objc func redo(_ sender: Any?) {
-    inputDelegate?.replayHistory(.redo)
+    if takesKeys { inputDelegate?.replayHistory(.redo) }
   }
 
   /// Edit > Find menu items reach the engine-backed find bar, never
@@ -149,7 +149,7 @@ import SoyehtClient
     switch item.action {
     case #selector(undo(_:)), #selector(redo(_:)), #selector(performFindPanelAction(_:)),
       #selector(performTextFinderAction(_:)):
-      inputDelegate != nil
+      takesKeys && inputDelegate != nil
     default: super.validateUserInterfaceItem(item)
     }
   }
@@ -182,6 +182,7 @@ import SoyehtClient
       onPerformanceKeyDownStart?()
       defer { onPerformanceKeyDownEnd?() }
     #endif
+    if refusesKey() { return }
     if event.keyCode == 53, inputDelegate?.closeFind() == true { return }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
     guard vimEnabled, isEditable, !flags.contains(.command), !flags.contains(.control),

@@ -15,6 +15,9 @@ use std::{
 };
 use uuid::Uuid;
 
+#[cfg(unix)]
+mod support;
+
 /// A binary built next to the `soyeht` one under test.
 fn sibling_binary(name: &str) -> PathBuf {
     soyeht_platform::testing::sibling_binary(env!("CARGO_BIN_EXE_soyeht"), name)
@@ -398,10 +401,18 @@ fn diagnostics_reports_a_running_engine_and_its_readiness_with_no_path() {
     }
 }
 
+/// With a home of its own and stand-ins for the service manager: if the guard ever broke, this
+/// would uninstall the `dev` profile of the person who runs the tests.
+#[cfg(unix)]
 #[test]
 fn deleting_the_data_of_a_custom_directory_is_refused_and_changes_nothing() {
     let rig = Rig::start();
-    let output = rig.run(&["uninstall", "--delete-data"], None);
+    let home = rig.path.join("home");
+    fs::create_dir(&home).unwrap();
+    let called = rig.path.join("service-manager-called");
+    let tools = support::tools(&rig.path, &format!("*) : > '{}';;", called.display()));
+    let output = support::start_in(&home, &tools, &rig.path, &["uninstall", "--delete-data"]);
+    assert!(!called.exists(), "a service was asked for or changed");
     assert!(!output.status.success());
     let error = String::from_utf8_lossy(&output.stderr);
     // The rig's folder has no "next" in its name, which the guard names first.

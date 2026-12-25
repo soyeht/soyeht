@@ -36,11 +36,13 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
 - **Back.** A form is closed in the rule first and its draft dropped after. Closing gives the keyboard and the
   selection back to what had them, unless another pane was chosen. A field of the overlay that was still
   asking for the keyboard can take it once more as it goes, so it is given back again when the overlay's view
-  has left. When it cannot go back to a text (another pane was chosen, or nothing or a button had it) and
-  the chosen pane is an editor, its text has it, so a file opened from the palette can be typed in at once.
-  With the system's keyboard navigation on, a button of the window can get it when the palette's field
-  goes; that counts as nobody typing. The text says when it is drawn (`paneTextShown`), a moment after the
-  palette closed for a file that was not open, and takes the keyboard only while nobody types.
+  has left. When it cannot go back to a text (another pane was chosen, or nothing or a button had it), the
+  view of the chosen pane has it, so a file opened from the palette can be typed in at once. With the
+  system's keyboard navigation on, a button of the window can get it when the palette's field goes; that
+  counts as nobody typing. When what had it is gone, as a find bar that closed under the overlay, the
+  selected pane has it. Which pane takes the keyboard, and when, is one rule for every kind
+  (`PaneKeyboard`, contract 09, item 6b): this one asks it, and a pane that is drawn only after the palette
+  closed takes the keyboard by it, because it is the selected one.
 - **Escape** closes the top overlay, except while an input method is composing, and except the slide
   show, which reads its own plain keys and ends itself on Escape. Command-W does the
   same: it would otherwise close the tab or the window behind.
@@ -119,7 +121,7 @@ were in a file of 40 lines in 3 of 3 with no pause, in 1 of 3 after 0.1 s and in
   application.
 - **A pane that closes** is there until what was typed is saved and the engine has answered. The close takes
   the keyboard from it in the same call (`closePane(_:on:)`), and keys are for nobody until the pane is
-  gone. It is without the keyboard only while the close is on its way: with the connection down it keeps it,
+  gone (`paneGone`), or until the pane selected next takes the keyboard. It is without the keyboard only while the close is on its way: with the connection down it keeps it,
   and it has it back, whatever its kind, at the first try that fails or is refused. The client goes on
   trying, and keys typed meanwhile go where the person sees them go. Two refused closes do not give it
   back: an editor tab whose neighbour is already shown, and a workspace, whose panes left the window with

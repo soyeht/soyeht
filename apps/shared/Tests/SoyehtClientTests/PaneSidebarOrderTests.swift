@@ -101,6 +101,12 @@ private let order = PaneSidebarOrder(workspaces: [["a1", "a2", "a3"], ["b1", "b2
   #expect(order.pane(inWorkspaceAt: 8, selection: "a2") == nil)
 }
 
+@Test func workspaceJumpGoesBackToThePaneLeftThere() {
+  #expect(order.pane(inWorkspaceAt: 0, selection: "b1", left: "a3") == "a3")
+  #expect(order.pane(inWorkspaceAt: 0, selection: "a2", left: "a3") == "a2")
+  #expect(order.pane(inWorkspaceAt: 0, selection: "b1", left: "gone") == "a1")
+}
+
 @Test func selectionStaysWhileTheDeviceIsNotConnected() {
   // A dropped connection clears the replica: the open pane must come back with the state.
   let cleared = PaneSidebarOrder(workspaces: [])

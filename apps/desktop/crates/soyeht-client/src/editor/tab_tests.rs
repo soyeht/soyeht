@@ -6,7 +6,7 @@ use crate::{
     Command, Effect, Event, State,
     editor::{Because, Unsent},
     layout,
-    testing::{answer, fail_write, pane, pane_json, stored_layout},
+    testing::{answer, fail_write, pane, pane_json, stored_layout, workspace},
 };
 use serde_json::json;
 use soyeht_protocol::{EventName, Pane, WorkspacePaneLayoutAxis};
@@ -204,10 +204,8 @@ fn every_editor_pane_of_a_workspace_shares_one_slot_that_shows_the_active_tab() 
     assert_eq!(shown(&state), ["e1", "t1"]);
 }
 
-#[test]
-fn opening_a_file_adds_its_pane_focuses_it_and_shows_its_page() {
-    let mut state = State::default();
-    state.apply(Event::Connected(snapshot(Vec::new(), Vec::new())));
+/// The engine's answer that opened a file in workspace `w`, in the pane `e9`.
+fn opened_in_e9() -> Event {
     let opened = serde_json::from_value(json!({
         "file": doc("main", "e9", 1, 2, false),
         "pane": serde_json::to_value(pane("e9", "w", "editor")).unwrap(),
@@ -220,11 +218,41 @@ fn opening_a_file_adds_its_pane_focuses_it_and_shows_its_page() {
         }
     }))
     .unwrap();
-    let effects = state.apply(Event::Editor(super::EditorEvent::Opened(Box::new(opened))));
+    Event::Editor(super::EditorEvent::Opened(Box::new(opened)))
+}
+
+#[test]
+fn opening_a_file_adds_its_pane_focuses_it_and_shows_its_page() {
+    let mut state = State::default();
+    state.apply(Event::Connected(snapshot(Vec::new(), Vec::new())));
+    let effects = state.apply(opened_in_e9());
     assert!(effects.contains(&Effect::FocusPane("e9".into())));
     assert!(state.panes().iter().any(|pane| pane.pane_id == "e9"));
     let file = state.editors.file_of_pane("e9").unwrap();
     assert_eq!(file.page.as_ref().unwrap().text(1), "world");
+}
+
+#[test]
+fn a_file_that_opens_after_the_person_went_elsewhere_does_not_pull_the_window() {
+    let mut state = State::default();
+    let mut connected = snapshot(Vec::new(), Vec::new());
+    connected.workspaces.push(workspace("x"));
+    state.apply(Event::Connected(connected));
+    state.select_workspace("x");
+
+    let effects = state.apply(opened_in_e9());
+
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::FocusPane(_)))
+    );
+    assert_eq!(state.selected_workspace_id().as_deref(), Some("x"));
+    state.select_workspace("w");
+    assert_eq!(
+        state.focused_pane().map(|pane| pane.pane_id.as_str()),
+        Some("e9")
+    );
 }
 
 /// What the engine asks of a stored layout (`workspace.layout.set`): the editor panes share one

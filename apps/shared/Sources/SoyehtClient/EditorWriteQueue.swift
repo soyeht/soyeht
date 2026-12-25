@@ -49,17 +49,28 @@ struct EditorWriteQueue {
   var refusalReason: String?
   /// The person was asked, and closes the pane without these edits.
   var closeConfirmed = false
+  /// A close sent these edits, got no answer on a connection that was up, and left the pane.
+  var closeStopped = false
   /// A failure of these edits that nothing else shows was told: the next keystroke does not tell
   /// it again.
   var failureTold = false
   /// A try that nobody asked for is on its way (`takeRetry`).
   var retryWaits = false
+  /// The page the replica had, or read since, without any of `batches`: the text they were typed
+  /// on.
+  var page: FileReadResult?
+  /// Some of the unacknowledged edits waited for a connection. The person did not see the file
+  /// change under them, so they are never put on another text.
+  var waitedForConnection = false
+  /// How many times in a row the unacknowledged edits were put on a newer text.
+  private var placings = 0
   private var backoff = ReconnectBackoff()
   /// What the unacknowledged batches take, counted as they come and go: a keystroke does not
   /// count them again.
   private(set) var unsentBytes = 0
 
-  init(base: String, seenDiskRevision: String) {
+  init(base: String, seenDiskRevision: String, page: FileReadResult? = nil) {
+    self.page = page
     self.base = base
     self.seenDiskRevision = seenDiskRevision
   }
@@ -75,7 +86,7 @@ struct EditorWriteQueue {
   mutating func append(_ edits: [TextEdit], base: String, seenDiskRevision: String) {
     if !hasUnacknowledged { self.base = base }
     self.seenDiskRevision = seenDiskRevision
-    closeConfirmed = false
+    (closeConfirmed, closeStopped) = (false, false)
     if halt != nil, hasUnacknowledged, let last = batches.last, !last.attempted,
       let joined = Self.joined(last.edits, edits)
     {
@@ -105,18 +116,35 @@ struct EditorWriteQueue {
   mutating func acknowledge(revision: String) {
     batches[acknowledged].revision = revision
     unsentBytes -= Batch.bytes(batches[acknowledged].edits)
-    failureTold = false
+    (failureTold, closeStopped) = (false, false)
     backoff.reset()
     acknowledged += 1
+    placings = 0
+    if !hasUnacknowledged { waitedForConnection = false }
     base = revision
+  }
+
+  /// Whether the edits may be put on the text another writer made of theirs: only what was typed
+  /// on the connection that refused it, and not without end while the other goes on writing.
+  var mayBePlaced: Bool { !waitedForConnection && placings < 2 }
+
+  /// Names the unacknowledged edits on `read`, `shift` lines further down, under new keys. The
+  /// acknowledged ones are in it.
+  mutating func place(on read: FileReadResult, movedBy shift: Int) {
+    batches = unacknowledgedEdits.map { Batch(edits: $0.map { $0.moved(by: shift) }) }
+    (acknowledged, shown) = (0, 0)
+    (page, base) = (read, read.file.revision)
+    placings += 1
   }
 
   /// The person saw the disk's version of `file` and keeps their own.
   mutating func chooseDraft(over file: FileDocument) { seenDiskRevision = file.diskRevision }
 
-  /// The next connection will not send these edits by itself: a pane that closes loses them, so
-  /// the person is asked.
-  var needsWordToClose: Bool { hasUnacknowledged && (halt == .conflict || halt == .refused) }
+  /// The next connection will not send these edits by itself, or a close could not on this one: a
+  /// pane that closes loses them, so the person is asked.
+  var needsWordToClose: Bool {
+    hasUnacknowledged && (halt == .conflict || halt == .refused || closeStopped)
+  }
 
   /// A conflict that came after the last keystroke: what was typed before it is no answer to it.
   func meetsUnseenConflict(_ file: FileDocument) -> Bool {
@@ -172,6 +200,16 @@ struct EditorWriteQueue {
   }
 }
 
+extension TextEdit {
+  fileprivate func moved(by lines: Int) -> TextEdit {
+    func moved(_ place: TextPosition) -> TextPosition {
+      TextPosition(line: UInt32(clamping: Int(place.line) + lines), column: place.column)
+    }
+    return TextEdit(
+      range: TextRange(start: moved(range.start), end: moved(range.end)), text: text)
+  }
+}
+
 extension SoyehtProtocol.TextRange {
   fileprivate var isCaret: Bool { start.line == end.line && start.column == end.column }
 }
@@ -202,7 +240,7 @@ extension FileReadResult {
 
   private enum Place { case inside, outside, across }
 
-  private static func lastFirst(_ edits: [TextEdit]) -> [TextEdit] {
+  static func lastFirst(_ edits: [TextEdit]) -> [TextEdit] {
     edits.sorted {
       ($0.range.start.line, $0.range.start.column) > ($1.range.start.line, $1.range.start.column)
     }
