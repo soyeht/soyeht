@@ -115,7 +115,9 @@ struct WritingMarkdownPage {
 
     var (first, last) = (0, 0)
     while first < head, lines[first].isDrawn(like: old[first]) { first += 1 }
-    while last < tail,
+    // Where no line has another source, `head` has them all, those at the end too.
+    let end = head == old.count && head == lines.count ? head - first : tail
+    while last < end,
       lines[lines.count - last - 1].isDrawn(like: old[old.count - last - 1])
     { last += 1 }
     let before = Self.length(old[..<first])
