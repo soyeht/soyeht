@@ -96,8 +96,15 @@ pub(crate) fn cancel_waiting(
     belongs: impl Fn(&str) -> bool,
 ) -> Result<()> {
     // What a harness switch gave the new agent in its package comes back to the queue when that turn
-    // is cancelled (`agents::carried`).
-    state.carried.retain(|prompt| !belongs(&prompt.prompt_id));
+    // is cancelled (`agents::carried`). One that is dropped here does not, so its row is no longer
+    // the row of a prompt that may still run (`agents::early_rows`).
+    state.carried.retain(|prompt| {
+        let stays = !belongs(&prompt.prompt_id);
+        if !stays {
+            state.early_rows.forget(&prompt.prompt_id);
+        }
+        stays
+    });
     let taken: Vec<PromptItem> = state
         .queue
         .iter()

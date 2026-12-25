@@ -1,5 +1,10 @@
 use super::*;
-use crate::{agents::responses, core::Core, model::StoredPane, test_panes};
+use crate::{
+    agents::{early_rows, responses},
+    core::Core,
+    model::StoredPane,
+    test_panes,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::json;
 use soyeht_protocol::{PromptOrigin, event, method};
@@ -87,11 +92,17 @@ impl Office {
     }
 
     fn change(&mut self, change: impl FnOnce(&mut State, &mut StoredPane)) {
+        self.step(|state, saved, _| change(state, saved));
+    }
+
+    /// A change that also publishes or writes to the transcript.
+    fn step(&mut self, step: impl FnOnce(&mut State, &mut StoredPane, &mut Changes)) {
         let mut saved = self.core.pane(PANE).unwrap().stored.clone();
         let mut state = self.core.agent_state(PANE).unwrap();
-        change(&mut state, &mut saved);
+        let mut changes = Changes::default();
+        step(&mut state, &mut saved, &mut changes);
         self.core
-            .commit_agent(saved, state, Changes::default(), None, json!({}))
+            .commit_agent(saved, state, changes, None, json!({}))
             .unwrap();
     }
 
@@ -267,6 +278,68 @@ fn the_prompt_the_queue_sends_next_is_the_one_cancelled() {
     same_as_a_cancelled_turn(&["automatic"], 1, |seen| {
         assert_eq!(seen.transcript[0].1, "automatic");
     });
+}
+
+/// A switch gave the message to its new agent, and it came back with the row it has.
+#[test]
+fn a_prompt_the_transcript_holds_already_gets_no_second_row_when_it_is_cancelled() {
+    let mut office = Office::new(&["came back"]);
+    office.step(|state, _, changes| {
+        let prompt = state.queue[0].clone();
+        early_rows::write(state, 1, &prompt, changes).unwrap();
+    });
+
+    assert_eq!(office.cancel()["cancelling"], true);
+
+    let said = [
+        (TranscriptRole::User, "came back".to_owned()),
+        (TranscriptRole::System, CANCELLED_NOTICE.to_owned()),
+    ];
+    assert_eq!(office.seen().transcript, said);
+    office.end();
+}
+
+/// The transcript has the prompt of a task from before its turn, because it waited for sign-in or a
+/// switch carried it, and the person takes the task away.
+#[test]
+fn a_prompt_stopped_while_it_waits_leaves_no_row_that_a_later_one_takes_for_its_own() {
+    const TASK: &str = "task:one";
+    for by_switch in [false, true] {
+        let mut office = Office::behind(TASK, &[]);
+        office.step(|state, _, changes| {
+            let prompt = state.queue[0].clone();
+            early_rows::write(state, 1, &prompt, changes).unwrap();
+            if by_switch {
+                state.carry(&[TASK.into()]).unwrap();
+            }
+        });
+
+        office.step(|state, saved, changes| {
+            cancel_waiting(state, saved, changes, 0, |id| id == TASK).unwrap();
+        });
+
+        // The same prompt, queued once more, gets its own row from a switch that carries it...
+        office.change(|state, _| {
+            let (text, at) = ("again".to_owned(), "now".to_owned());
+            state
+                .enqueue_identified(TASK.into(), text, PromptOrigin::Automatic, at)
+                .unwrap();
+        });
+        let mut state = office.core.agent_state(PANE).unwrap();
+        let mut changes = Changes::default();
+        state.carry(&[TASK.into()]).unwrap();
+        carried::record(&mut state, 1, &mut changes).unwrap();
+        let written: Vec<_> = changes.messages.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(written, ["again"], "by a switch: {by_switch}");
+        // ... and from its own start.
+        assert_eq!(office.runs().as_deref(), Some("again"));
+        office.turn_ends("end_turn");
+        let mut said = office.seen().transcript;
+        said.retain(|(role, _)| *role == TranscriptRole::User);
+        let said: Vec<_> = said.iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(said, ["package", "again"], "by a switch: {by_switch}");
+        office.end();
+    }
 }
 
 #[test]

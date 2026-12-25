@@ -177,8 +177,8 @@ impl Core {
     /// The methods an agent binding may call: `agent.list`, `agent.message`,
     /// `agent.report_problem` and, for a chief, `agent.pane.open`. A list may wait for a scan of the
     /// terminals (`terminal_foreground`), and so may a message whose recipient may be one of them; a
-    /// pane with a process replies once the supervisor has started it. Each can be an offloaded
-    /// request.
+    /// message from a terminal waits first for a reading of its sender (`sender_line`); a pane with
+    /// a process replies once the supervisor has started it. Each can be an offloaded request.
     pub(crate) fn agent_peer(
         &mut self,
         connection: &str,
@@ -195,6 +195,17 @@ impl Core {
         if method == method::AGENT_PANE_OPEN {
             return super::pane_open::open(self, connection, params);
         }
+        super::sender_line::message(self, connection, params)
+    }
+
+    /// Sends the message of `connection`, whose pane `sender_line` has checked. The terminals are
+    /// scanned first when the recipient may be one of them.
+    pub(super) fn send_agent_message(
+        &mut self,
+        connection: &str,
+        params: &Value,
+    ) -> Result<Outcome> {
+        let method = method::AGENT_MESSAGE;
         let sender = self.agent_sender(connection)?;
         // Parameters that do not parse are for the method to refuse, in its own words.
         let for_terminal = model::typed_params(params)
@@ -204,13 +215,12 @@ impl Core {
                 .agent_peer_method(connection, method, params)
                 .map(Outcome::Reply);
         }
-        let (connection, method) = (connection.to_owned(), method.to_owned());
-        let params = params.clone();
+        let (connection, params) = (connection.to_owned(), params.clone());
         self.after_foreground(move |core| {
             // The same request may have been answered on another connection during the scan.
-            let answer = match core.repeated_mutation(&connection, &method, &params)? {
+            let answer = match core.repeated_mutation(&connection, method, &params)? {
                 Some(answered) => answered,
-                None => core.agent_peer_method(&connection, &method, &params)?,
+                None => core.agent_peer_method(&connection, method, &params)?,
             };
             Ok(Outcome::Reply(answer))
         })

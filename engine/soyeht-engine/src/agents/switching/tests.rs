@@ -10,7 +10,7 @@ use soyeht_protocol::{AvatarBinding, HarnessLaunch, Pane, PaneMode, PaneState};
 use std::fs;
 
 /// The record of a switch of the test agent to "other", with the queue paused or not before it.
-fn checkpoint(previous_queue_paused: bool) -> HarnessSwitchCheckpoint {
+pub(crate) fn checkpoint(previous_queue_paused: bool) -> HarnessSwitchCheckpoint {
     HarnessSwitchCheckpoint {
         user: UserOperation {
             scope: "scope".into(),

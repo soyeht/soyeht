@@ -1,12 +1,12 @@
-//! The log lines between the engine's standard error and its file.
+//! The log lines between a program's standard error and its file.
 //!
 //! One thread reads the pipe ([`Backlog::fill`]) and another writes the file ([`Backlog::drain`]).
 //! The reader waits only for the pipe, never for the disk, so the pipe does not stay full and
-//! nobody who writes to standard error waits for the log: not a thread that holds the Core lock,
-//! not a panic, not a program the engine started. When the disk is slower than the log, lines are
+//! nobody who writes to standard error waits for the log: not a thread that holds the engine's Core
+//! lock, not a panic, not a program this one started. When the disk is slower than the log, lines are
 //! lost and counted.
 
-use soyeht_platform::log::{
+use crate::log::{
     self,
     rotating::{LINE_MAX_BYTES, RotatingFile},
 };
@@ -19,7 +19,7 @@ use std::{
 const READ_CHUNK_BYTES: usize = 16 * 1024;
 /// The most bytes of lines that wait for the disk, beside as many that are being written.
 pub(super) const BACKLOG_BYTES: usize = 1024 * 1024;
-/// A line the engine writes into its own pipe on shutdown. Everything written before it has
+/// A line the program writes into its own pipe on shutdown. Everything written before it has
 /// been copied into the file by the time it is acknowledged. A writer that stopped in
 /// the middle of a line leaves the marker glued to its end, so the marker is recognised at the
 /// end of a line too.
@@ -107,24 +107,28 @@ impl Backlog {
 
     /// Writes the lines into `log` until the pipe ends. Where lines were lost, a line says how
     /// many. `flushed` is called once per [`FLUSH_MARKER`], after every line before it is in
-    /// `log`; the marker itself is not logged.
-    pub(super) fn drain(
-        &self,
-        log: &mut RotatingFile,
-        mut flushed: impl FnMut(),
-    ) -> io::Result<()> {
+    /// `log` or lost; the marker itself is not logged.
+    ///
+    /// Once `log` refuses a line, that one and the rest of what was taken are lost, and `log` is
+    /// opened again for what comes next: a disk that was full gets its log back when it has room.
+    pub(super) fn drain(&self, log: &mut RotatingFile, mut flushed: impl FnMut()) {
+        let mut refused = 0;
         while let Some(taken) = self.take() {
-            log.write_lines(&taken.lines)?;
-            if taken.lost > 0 {
-                let count = taken.lost.to_string();
-                let line = log::record("log.lines_lost", &[("count", &count)]);
-                log.write_lines(format!("{line}\n").as_bytes())?;
+            if refused > 0 && log.reopen().and_then(|()| say_lost(log, refused)).is_ok() {
+                refused = 0;
+            }
+            for line in taken.lines.split_inclusive(|byte| *byte == b'\n') {
+                if refused > 0 || log.write_lines(line).is_err() {
+                    refused += 1;
+                }
+            }
+            if taken.lost > 0 && (refused > 0 || say_lost(log, taken.lost).is_err()) {
+                refused += taken.lost;
             }
             for _ in 0..taken.markers {
                 flushed();
             }
         }
-        Ok(())
     }
 
     /// Waits for lines and takes all of them, so the file is written with the lock released.
@@ -146,6 +150,11 @@ impl Backlog {
     fn lock(&self) -> MutexGuard<'_, Waiting> {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn say_lost(log: &mut RotatingFile, count: u64) -> io::Result<()> {
+    let line = log::record("log.lines_lost", &[("count", &count.to_string())]);
+    log.write_lines(format!("{line}\n").as_bytes())
 }
 
 /// `lines` without the flush markers, and how many there were. Bytes in front of a marker are
