@@ -408,6 +408,7 @@ export const clientPolicy = {
     "pairingCodeInstruction": "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:",
     "pairingCodeMismatch": "If it shows another one, or none, tap Cancel.",
     "pairingCodeRefused": "The code was not accepted. Start again on the computer.",
+    "pairingUnavailable": "This computer cannot pair a phone yet.",
     "deviceRevoked": "The computer no longer accepts this device.",
     "deviceConnectionLimit": "This device has too many connections open to the computer. Soyeht keeps trying.",
     "machineNeedsLogin": "SSH could not sign in to this machine without asking you something. Sign in once in a terminal with the command below, then try again.",

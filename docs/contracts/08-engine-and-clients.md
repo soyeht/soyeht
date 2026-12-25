@@ -310,6 +310,18 @@ the new window's, to scan again. The app never sends `confirmTailnet` to an engi
 refusal under them, in place of a code. `contracts/vectors/pairing-approval.json` and
 `pairing-comparison.json` are passed by the client's tests.
 
+**A failure in the Mac's pairing sheet.** The window's alert is not shown while a sheet is attached, so
+the sheet says the failures of its own calls, at once and in itself. A `device.pair.start` that does not
+succeed is shown as the desktop client shows it, in place of the code and of the instruction to scan:
+`pairingUnavailable`, with the engine's own words under it, and no spinner. That stays until the
+window is asked for again, whatever else the sheet does, and the answer of a request that a later one
+superseded is dropped. A denial or a revocation
+asked from the sheet that does not succeed is said in the engine's words, and the request or the device
+stays. A call that fails after the sheet was closed is told by the window's alert, so an approval, which
+closes the sheet, is never silent. The other sheets of the Mac, iPhone and iPad that wait on the engine
+follow the same rule with one piece (`SheetFailure`). Nothing of what the engine accepts or refuses
+changes.
+
 Only the signed Soyeht app opens the window, decides a request or revokes a device, on every
 system where the engine attests it (ADR 0162, 0163): a shell, the command line, a script or a terminal a paired device opened on
 the local endpoint gets `forbidden_role` and no window opens, so it cannot put an approval prompt

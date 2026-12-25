@@ -271,6 +271,7 @@ pub const PAIRING_CODE_TITLE: &str = "Type this code on your computer";
 pub const PAIRING_CODE_INSTRUCTION: &str = "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:";
 pub const PAIRING_CODE_MISMATCH: &str = "If it shows another one, or none, tap Cancel.";
 pub const PAIRING_CODE_REFUSED: &str = "The code was not accepted. Start again on the computer.";
+pub const PAIRING_UNAVAILABLE: &str = "This computer cannot pair a phone yet.";
 pub const DEVICE_REVOKED: &str = "The computer no longer accepts this device.";
 pub const DEVICE_CONNECTION_LIMIT: &str =
     "This device has too many connections open to the computer. Soyeht keeps trying.";
