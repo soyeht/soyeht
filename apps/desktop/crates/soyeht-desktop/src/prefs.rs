@@ -53,6 +53,7 @@ pub struct SkillForm {
     pub name: Entity<ComposerField>,
     pub description: Entity<ComposerField>,
     pub instructions: Entity<ComposerField>,
+    pub submitting: Option<u64>,
 }
 
 #[derive(Default)]
@@ -260,6 +261,7 @@ impl Workbench {
             name: field(cx),
             description: field(cx),
             instructions: field(cx),
+            submitting: None,
         };
         self.focus_field_when_drawn(&form.name, cx);
         self.prefs.skill_form = Some(form);
@@ -276,6 +278,9 @@ impl Workbench {
         let Some(form) = self.prefs.skill_form.as_ref() else {
             return;
         };
+        if form.submitting.is_some() {
+            return;
+        }
         let read = |field: &Entity<ComposerField>| field.read(cx).draft().text().trim().to_owned();
         let (name, description, instructions) = (
             read(&form.name),
@@ -285,13 +290,34 @@ impl Workbench {
         if name.is_empty() || description.is_empty() {
             return;
         }
-        self.send(Command::CreateSkill {
+        let ticket = self.next_ticket();
+        if self.send(Command::CreateSkill {
             name,
             description,
             instructions,
-        });
-        self.prefs.skill_form = None;
+            ticket,
+        }) && let Some(form) = self.prefs.skill_form.as_mut()
+        {
+            form.submitting = Some(ticket);
+        }
         cx.notify();
+    }
+
+    pub(crate) fn skill_created(&mut self, ticket: u64, cx: &mut Context<Self>) {
+        if self
+            .prefs
+            .skill_form
+            .as_ref()
+            .is_some_and(|form| form.submitting == Some(ticket))
+        {
+            self.cancel_skill(cx);
+        }
+    }
+
+    pub(crate) fn skill_create_failed(&mut self, ticket: u64) {
+        if let Some(form) = self.prefs.skill_form.as_mut() {
+            form.submitting.take_if(|sent| *sent == ticket);
+        }
     }
 
     /// Deletes a skill on the second press, as the Mac asks first.
@@ -394,5 +420,35 @@ mod tests {
         assert!(rows_wrap(page_width(sheet_extent((960.0, 640.0)).0)));
         // The sheet is 880 wide, so a page of 672 points holds the chips under the name.
         assert!(rows_wrap(page_width(sheet_extent((1280.0, 800.0)).0)));
+    }
+
+    #[gpui::test]
+    fn the_skill_form_keeps_its_text_after_a_refusal_and_closes_after_skill_created(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        crate::tasks_ui::tests::assert_ticketed_form(
+            cx,
+            |this, cx| {
+                this.begin_skill(cx);
+                let form = this.prefs.skill_form.as_ref().unwrap();
+                let (name, description, instructions) = (
+                    form.name.clone(),
+                    form.description.clone(),
+                    form.instructions.clone(),
+                );
+                name.update(cx, |field, cx| field.replace("review", cx));
+                description.update(cx, |field, cx| field.replace("Checks diffs", cx));
+                instructions.update(cx, |field, cx| field.replace("Keep every word", cx));
+            },
+            Workbench::create_skill,
+            |this| this.prefs.skill_form.as_ref().map(|form| form.submitting),
+            |this, cx| {
+                let form = this.prefs.skill_form.as_ref().unwrap();
+                assert_eq!(form.name.read(cx).draft().text(), "review");
+                assert_eq!(form.description.read(cx).draft().text(), "Checks diffs");
+                assert_eq!(form.instructions.read(cx).draft().text(), "Keep every word");
+            },
+            |ticket| soyeht_client::Event::SkillCreated { ticket },
+        );
     }
 }

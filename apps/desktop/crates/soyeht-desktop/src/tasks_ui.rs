@@ -9,7 +9,7 @@ use crate::{
 };
 use gpui::{Context, Entity, Window, actions};
 use soyeht_client::{
-    Command,
+    Command, Event,
     commands::NewTask,
     tasks::{self, PRIORITIES},
 };
@@ -46,7 +46,7 @@ pub(crate) struct NewTaskForm {
     pub harness: Option<String>,
     pub dependencies: BTreeSet<String>,
     pub choice: Option<NewChoice>,
-    pub submitting: bool,
+    pub submitting: Option<u64>,
 }
 
 #[derive(Default)]
@@ -59,6 +59,30 @@ pub(crate) struct TasksUi {
     pub attention: bool,
     /// The Dispatch list is open.
     pub dispatch_menu: bool,
+}
+
+impl TasksUi {
+    /// Updates the new-task form for `event`; returns `true` when it closed the form.
+    pub(crate) fn answered(&mut self, event: &Event) -> bool {
+        match event {
+            Event::TaskPane { ticket, .. }
+                if self
+                    .form
+                    .as_ref()
+                    .is_some_and(|form| form.submitting == Some(*ticket)) =>
+            {
+                self.form = None;
+                true
+            }
+            Event::OpenFailed { ticket } => {
+                if let Some(form) = self.form.as_mut() {
+                    form.submitting.take_if(|sent| sent == ticket);
+                }
+                false
+            }
+            _ => false,
+        }
+    }
 }
 
 impl Workbench {
@@ -198,7 +222,7 @@ impl Workbench {
             harness: None,
             dependencies: BTreeSet::new(),
             choice: None,
-            submitting: false,
+            submitting: None,
         };
         self.focus_field_when_drawn(&form.title, cx);
         self.tasks_ui.form = Some(form);
@@ -279,17 +303,16 @@ impl Workbench {
         let Some(workspace_id) = self.tasks_workspace() else {
             return;
         };
-        let Some(form) = self.tasks_ui.form.as_mut() else {
+        let Some(form) = self.tasks_ui.form.as_ref() else {
             return;
         };
         let missing = tasks::missing_required_fields(&title, &description, &must_not_change);
-        if form.submitting
+        if form.submitting.is_some()
             || !missing.is_empty()
             || (!form.workspace_default && form.harness.is_none())
         {
             return;
         }
-        form.submitting = true;
         let executor = TaskExecutor {
             workspace_default: form.workspace_default,
             harness: form.harness.clone().filter(|_| !form.workspace_default),
@@ -318,16 +341,159 @@ impl Workbench {
             task: Box::new(task),
             ticket,
         }) {
-            self.tasks_ui.form = None;
+            if let Some(form) = self.tasks_ui.form.as_mut() {
+                form.submitting = Some(ticket);
+            }
         } else {
             self.state
                 .apply(soyeht_client::Event::OpenFailed { ticket });
-            self.edit_new_task(cx, |form| form.submitting = false);
         }
         cx.notify();
     }
 
     pub(crate) fn priorities() -> &'static [TaskPriority] {
         &PRIORITIES
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::workbench::machines::{self, testing};
+    use gpui::TestAppContext;
+    use serde_json::json;
+    use soyeht_client::machines::MachineId;
+    use soyeht_protocol::Task;
+
+    fn sample_task() -> Task {
+        testing::typed(json!({
+            "taskId": "WS-1",
+            "workspaceId": "w",
+            "title": "Fix",
+            "description": "Keep this",
+            "mustNotChange": "Tests",
+            "state": TaskState::InReview,
+            "priority": TaskPriority::Medium,
+            "dependencies": [],
+            "currentAttempt": 0,
+            "prContract": false,
+            "createdAt": "2026-12-25T00:00:00Z",
+            "createdBy": "you", "version": 1, "phrase": "",
+        }))
+    }
+
+    fn open_and_fill_task(this: &mut Workbench, cx: &mut Context<Workbench>) {
+        this.open_new_task(cx);
+        let form = this.tasks_ui.form.as_ref().unwrap();
+        let typed = [
+            (form.title.clone(), "Fix"),
+            (form.description.clone(), "Keep this"),
+            (form.must_not_change.clone(), "Tests"),
+        ];
+        for (field, text) in typed {
+            field.update(cx, |field, cx| field.replace(text, cx));
+        }
+    }
+
+    pub(crate) fn assert_ticketed_form(
+        cx: &mut TestAppContext,
+        open_and_fill: impl FnOnce(&mut Workbench, &mut Context<Workbench>),
+        submit: impl Fn(&mut Workbench, &mut Context<Workbench>),
+        submitting: impl Fn(&Workbench) -> Option<Option<u64>>,
+        assert_text: impl Fn(&Workbench, &Context<Workbench>),
+        succeeded: impl Fn(u64) -> Event,
+    ) {
+        testing::window(cx, false).update(cx, |this, cx| {
+            open_and_fill(this, cx);
+            submit(this, cx);
+            let ticket = submitting(this).unwrap().unwrap();
+            let sent = this.sent.len();
+            submit(this, cx);
+            assert_eq!(this.sent.len(), sent);
+
+            testing::tell(
+                this,
+                vec![
+                    Event::OpenFailed { ticket: ticket + 1 },
+                    succeeded(ticket + 1),
+                ],
+                cx,
+            );
+            assert_eq!(submitting(this), Some(Some(ticket)));
+
+            testing::tell(
+                this,
+                vec![
+                    Event::OpenFailed { ticket },
+                    Event::Problem {
+                        cause: "invalid_request".into(),
+                        message: "Refused".into(),
+                    },
+                ],
+                cx,
+            );
+            assert_eq!(submitting(this), Some(None));
+            assert_text(this, cx);
+            assert_eq!(this.state.problem(), Some("Refused"));
+
+            submit(this, cx);
+            let second = submitting(this).unwrap().unwrap();
+            assert_ne!(second, ticket);
+            testing::tell(this, vec![succeeded(second)], cx);
+            assert_eq!(submitting(this), None);
+        });
+    }
+
+    #[gpui::test]
+    fn the_new_task_form_keeps_its_text_after_a_refusal_and_closes_after_task_pane(
+        cx: &mut TestAppContext,
+    ) {
+        let task = sample_task();
+        assert_ticketed_form(
+            cx,
+            open_and_fill_task,
+            |this, cx| this.submit_new_task(false, cx),
+            |this| this.tasks_ui.form.as_ref().map(|form| form.submitting),
+            |this, cx| {
+                let form = this.tasks_ui.form.as_ref().unwrap();
+                assert_eq!(form.title.read(cx).draft().text(), "Fix");
+                assert_eq!(form.description.read(cx).draft().text(), "Keep this");
+                assert_eq!(form.must_not_change.read(cx).draft().text(), "Tests");
+            },
+            move |ticket| Event::TaskPane {
+                task: task.clone(),
+                ticket,
+                pane_id: None,
+            },
+        );
+    }
+
+    #[gpui::test]
+    fn a_parked_machines_new_task_form_is_unlocked_and_closed_by_its_answers(
+        cx: &mut TestAppContext,
+    ) {
+        let task = sample_task();
+        testing::window(cx, false).update(cx, |this, cx| {
+            open_and_fill_task(this, cx);
+            let other = this.machines.rows(None)[1].id.clone();
+            let answers: [&dyn Fn(u64) -> Event; 2] =
+                [&|ticket| Event::OpenFailed { ticket }, &|ticket| {
+                    Event::TaskPane {
+                        task: task.clone(),
+                        ticket,
+                        pane_id: None,
+                    }
+                }];
+            let mut after = Vec::new();
+            for answer in answers {
+                this.submit_new_task(false, cx);
+                let ticket = this.tasks_ui.form.as_ref().unwrap().submitting.unwrap();
+                machines::switch(this, &other, cx);
+                testing::tell_local(this, vec![answer(ticket)], cx);
+                machines::switch(this, &MachineId::local(), cx);
+                after.push(this.tasks_ui.form.as_ref().map(|form| form.submitting));
+            }
+            assert_eq!(after, [Some(None), None], "unlocked, then closed");
+        });
     }
 }

@@ -53,7 +53,7 @@ impl Workbench {
                 shortcuts::CREATE_AND_DISPATCH_TASK.label()
             ),
         );
-        let submitting = form.submitting;
+        let submitting = form.submitting.is_some();
         let (priority, worktree, choice) =
             (form.priority.clone(), form.create_worktree, form.choice);
         let dependencies: Vec<String> = form.dependencies.iter().cloned().collect();

@@ -413,6 +413,7 @@ fn apply_from(
             {
                 kept.taken(pane_id, typed, std::time::Instant::now());
             }
+            parked.tasks_ui.answered(&event);
             let effects = parked.state.apply(event);
             unseen::carry_out(&machine.engine, &mut parked.state, place, effects);
         }
