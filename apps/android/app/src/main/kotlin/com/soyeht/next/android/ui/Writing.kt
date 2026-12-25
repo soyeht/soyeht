@@ -49,6 +49,7 @@ class Writing(
     private val session = InkSession(unit)
     private var live = mutableListOf<InkPoint>()
     private var timer: Job? = null
+    private var reading: Job? = null
 
     /** The ink area is open. */
     var active by mutableStateOf(false)
@@ -103,7 +104,14 @@ class Writing(
                 write(TextEdits.deleteWordBefore(read()))
                 waitThenRecognize()
             }
-            InkOutcome.Tapped -> scope.launch { recognizeNow(); end(tapped = true) }
+            InkOutcome.Tapped -> {
+                timer?.cancel()
+                val work = readStrokes()
+                timer = scope.launch {
+                    work?.join()
+                    end(tapped = true)
+                }
+            }
         }
     }
 
@@ -112,20 +120,27 @@ class Writing(
         timer?.cancel()
         timer = scope.launch {
             delay(PAUSE_MILLIS)
-            recognizeNow()
+            readStrokes()?.join()
             delay(IDLE_MILLIS)
             end(tapped = false)
         }
     }
 
-    private suspend fun recognizeNow() {
+    /** Takes the strokes written so far out of the session and reads them after those that came before. The last reading is returned. */
+    private fun readStrokes(): Job? {
         val strokes = session.strokes.toList()
-        if (strokes.isEmpty()) return
-        val field = read()
-        val text = handwriting.recognize(strokes, field.text.substring(0, field.selection.min), area.width.toFloat(), area.height.toFloat())
+        if (strokes.isEmpty()) return reading
         session.clear()
-        if (text != null) write(TextEdits.insert(read(), text))
         drawn += 1
+        reading = scope.launch {
+            handwriting.inTurn {
+                val field = read()
+                val before = field.text.substring(0, field.selection.min)
+                val text = handwriting.recognize(strokes, before, area.width.toFloat(), area.height.toFloat())
+                if (text != null) write(TextEdits.insert(read(), text))
+            }
+        }
+        return reading
     }
 
     private fun end(tapped: Boolean) {
@@ -137,6 +152,18 @@ class Writing(
         refresh.fullRefresh()
         // A tap on an empty ink area is a tap on the field: it takes the keyboard.
         if (tapped) focus()
+    }
+
+    /** The composer leaves the screen: the e-ink panel goes back to its text mode, and what was written is still read. */
+    fun close() {
+        if (!active) return
+        timer?.cancel()
+        // The pen may still be down.
+        if (live.size > 1) session.finish(InkStroke(live.toList()))
+        live = mutableListOf()
+        readStrokes()
+        active = false
+        refresh.textMode()
     }
 }
 

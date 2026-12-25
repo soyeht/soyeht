@@ -358,9 +358,7 @@ extension EngineClient {
       // The text of the file may be another one than the page on screen shows.
       do { try await readAfterConflict(fileId) } catch { problem = error.localizedDescription }
     } catch {
-      guard case ClientFailure.remote(ErrorKind.stale_version.rawValue, _, _) = error else {
-        throw error
-      }
+      guard error.isStaleVersion else { throw error }
       try await readAfterConflict(fileId)
       if editorFiles[fileId]?.file.conflicted == true {
         throw ClientFailure.editorCommand(ClientPolicy.editorConflictChanged)
