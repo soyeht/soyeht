@@ -65,7 +65,7 @@ private struct EditorDiscardSheet: ViewModifier {
       }
       .padding(MacTheme.Space.x18)
       .macSheetSurface(.editorDiscard)
-      .onExitCommand { answer(discards: false) }
+      .closesOnEscape { answer(discards: false) }
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("editor-discard-sheet")
     }

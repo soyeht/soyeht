@@ -39,11 +39,12 @@ extension View {
 /// that window when the person closed it.
 struct UninstallMenuItem: View {
   let uninstall: AppUninstall
+  let menu: PaneMenuAvailability
   let window: String
   @Environment(\.openWindow) private var openWindow
 
   var body: some View {
-    Button(ClientPolicy.uninstallMenu) {
+    WindowCommandItem(menu, ClientPolicy.uninstallMenu, .showsSheet) {
       openWindow(id: window)
       uninstall.ask()
     }

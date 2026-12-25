@@ -14,7 +14,7 @@ const SCRIPT: [&str; 4] = ["INT. ROOM - DAY", "", "ANA", "Hello."];
 /// A screenplay whose elements the engine has told.
 fn screenplay() -> State {
     let mut state = open(&SCRIPT);
-    state.writing_tick();
+    state.writing_tick(Instant::now());
     state.apply(structure_of(
         1,
         3,
