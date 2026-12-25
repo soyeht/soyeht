@@ -234,7 +234,7 @@ extension WatchRelay {
   private func stop(_ workspaceId: String, _ envelope: WatchEnvelope) -> WatchEnvelope? {
     guard let (host, pane) = target(of: workspaceId) else { return unknown(envelope) }
     feeds[workspaceId]?.stop()
-    host.cancelTurn(in: pane)
+    host.stopTurn(in: pane)
     for (id, peer) in peers where peer.selected == workspaceId {
       guard let upTo = peers[id]?.speech.stop(), upTo > 0 else { continue }
       Task { _ = await send(.speechStop(WatchSpeechStop(upTo: upTo)), to: id) }

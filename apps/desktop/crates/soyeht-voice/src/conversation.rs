@@ -434,7 +434,11 @@ impl Conversation {
                 }
                 LoopOutput::CancelReply => {
                     self.gate.cancel(look.messages, look.active_prompt);
-                    steps.push(Step::Cancel);
+                    // Often the turn is over and only the voice still plays: a cancel would then
+                    // take the next waiting message, which nobody asked for.
+                    if look.active_prompt.is_some() {
+                        steps.push(Step::Cancel);
+                    }
                 }
             }
         }

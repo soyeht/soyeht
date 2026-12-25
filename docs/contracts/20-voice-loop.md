@@ -411,9 +411,11 @@ phone draw a stage (`MacAvatarStage`, `PhoneAvatarStage`) and `AvatarPaneControl
   mouth); words and phoneme timings are a later input of the same shape.
 - **History is not spoken.** The pane is followed and its conversation read when the voice starts, and what it holds
   then is skipped (`AvatarSpeechGate.begin`). The loop starts after that read.
-- **Talking over the avatar.** The loop's `onCancelReply` cancels the agent's turn (`pane.cancel`) and the pane
-  drops everything else of that turn, new message ids included, until the agent has left it (`AvatarSpeechGate.cancel`,
-  the section 3 rule). The words that follow go as the next prompt, preceded by one line that says how much of the
+- **Talking over the avatar.** The loop's `onCancelReply` cancels the agent's turn (`pane.cancel`), if one runs:
+  often the turn is over and only the voice still plays, and then stopping the voice is all the person asked for. A
+  `pane.cancel` with no turn takes the next waiting message (contract 04), so none is sent when the pane has no
+  active prompt. The pane drops everything else of the turn it cancelled, new message ids included, until the agent
+  has left it (`AvatarSpeechGate.cancel`, the section 3 rule). The words that follow go as the next prompt, preceded by one line that says how much of the
   reply was heard (`AvatarPaneRule.prompt`); the persona is the agent's, not this line's.
 - **A prompt the engine does not take** (a refusal, a timeout) ends the wait (`replyEnded`) and shows the reason.
 - **The reply feed.** `AvatarReplyDiff` turns a pane's transcript into `AvatarReplyUpdate {id, markdown, final}`: the

@@ -268,6 +268,18 @@ private let twoSentences = "The first sentence is long enough. The second senten
   #expect(bench.link.sentences.count == 2)
 }
 
+@MainActor @Test func stoppingAfterTheTurnEndedSilencesTheWatchAndCancelsNothing() async throws {
+  let bench = Bench()
+  _ = try await bench.hello()
+  bench.say(twoSentences)
+  try await bench.eventually { bench.link.sentences.count == 2 }
+  #expect(try await bench.ask(.stop(WatchSelect(workspaceId: "w"))) == .ack(.accepted))
+  try await bench.eventually {
+    bench.link.sent.contains(.speechStop(WatchSpeechStop(upTo: 2)))
+  }
+  #expect(bench.host.cancels == 0, "a message that waits is not taken")
+}
+
 @MainActor @Test func aQuestionOfTheAgentGoesToTheWatchAndItsAnswerToTheEngine() async throws {
   let bench = Bench()
   _ = try await bench.hello()

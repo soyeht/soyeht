@@ -148,6 +148,36 @@ private let noSpeaker = "There is no speaker to play the voice on."
   #expect(!bench.session.voiceOn)
 }
 
+@MainActor @Test(arguments: [true, false])
+func stoppingTheVoiceCancelsTheTurnOnlyWhileItRuns(running: Bool) async throws {
+  let bench = try await Bench.talkingInATurn()
+  if !running {
+    // The turn is over, its words still play, and a message waits for the next turn.
+    bench.say("The first words are these. And a late sentence.")
+    bench.host.active = nil
+    try await bench.eventually { bench.replies.last?.final == true }
+  }
+  #expect(bench.audio.started && bench.session.state == .speaking)
+  let stops = bench.audio.stoppedPlayback
+  bench.session.interrupt()
+  try await bench.eventually { bench.audio.stoppedPlayback > stops }
+  #expect(bench.host.cancels == (running ? 1 : 0))
+
+  // The next turn is spoken either way.
+  bench.host.active = "p2"
+  bench.say("The answer to the next turn.", id: "m2")
+  try await bench.eventually { bench.audio.played.count == 2 }
+  #expect(await bench.voice.spoken.last == "The answer to the next turn.")
+}
+
+@MainActor @Test func aTurnThatEndsAsItsVoiceIsStoppedIsNotCancelled() async throws {
+  let bench = try await Bench.talkingInATurn()
+  // The loop still takes the agent to be working: no look at the pane comes between these.
+  bench.host.active = nil
+  bench.loop?.onCancelReply?()
+  #expect(bench.host.cancels == 0)
+}
+
 @MainActor @Test func aReplyThatIsCancelledCancelsTheTurnAndNoLateWordOfItIsSpoken() async throws {
   let bench = try await Bench.talkingInATurn()
 

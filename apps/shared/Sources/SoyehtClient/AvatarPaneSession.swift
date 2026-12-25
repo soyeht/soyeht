@@ -25,6 +25,7 @@ struct AvatarReadEpoch: Equatable {
   func readEpoch(of paneId: String) -> AvatarReadEpoch
   /// Sends the person's words as the pane's next prompt; throws when the engine did not take them.
   func submit(_ text: String, to paneId: String) async throws
+  /// Asks the engine to cancel, also when no turn runs: the voice goes through `stopTurn`.
   func cancelTurn(in paneId: String)
   /// Asks for the pane's growing replies to be delivered while `viewer` shows it: a pane nobody
   /// shows brings its text with the reload that follows the turn.
@@ -35,6 +36,12 @@ struct AvatarReadEpoch: Equatable {
 }
 
 extension AvatarPaneHost {
+  /// The person stopped the avatar's voice, and the turn it speaks for if that still runs. Often
+  /// it is over: a cancel would then take the next waiting message, which nobody asked for.
+  func stopTurn(in paneId: String) {
+    if activePrompt(of: paneId) != nil { cancelTurn(in: paneId) }
+  }
+
   func faceCaption(of avatarId: String) -> String { AvatarBuildText.noPicture }
 }
 
@@ -356,7 +363,7 @@ extension AvatarPaneHost {
 
   private func replyCancelled() {
     gate.cancel(over: host.transcript(of: paneId), activePrompt: host.activePrompt(of: paneId))
-    host.cancelTurn(in: paneId)
+    host.stopTurn(in: paneId)
   }
 
   // MARK: What is watched
