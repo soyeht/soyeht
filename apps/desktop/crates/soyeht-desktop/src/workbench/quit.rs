@@ -66,7 +66,9 @@ pub(super) fn after_sends(
                 .await;
         }
         // It fails only once the window is gone, and the app with it.
-        if this.update(cx, then).is_err() {}
+        if this.update(cx, then).is_err() {
+            soyeht_platform::log::event("desktop.quit_wait_window_gone", &[]);
+        }
     })
 }
 
@@ -140,6 +142,7 @@ mod tests {
         editor::{Because, EditorCommand, EditorEvent, Failure, Unsent},
         machines::{Held, MachineId},
     };
+    use soyeht_protocol::EventName;
     use std::cell::RefCell;
 
     thread_local! {
@@ -281,7 +284,14 @@ mod tests {
         };
         assert!(message.contains("main.rs"), "{message}");
         // Another key does nothing, and Escape and Return keep the app open.
+        let held = |window: &mut VisualTestContext| {
+            let unsent = workbench.update(window, |this, _| this.state.editors.unsent());
+            (unsent, rule(window, &workbench))
+        };
+        let before = held(window);
         window.simulate_keystrokes("y");
+        window.run_until_parked();
+        assert_eq!(held(window), before);
         for key in ["escape", "enter"] {
             ask(window, &workbench);
             window.simulate_keystrokes(key);
@@ -368,6 +378,37 @@ mod tests {
         lose_the_connection(cx, &workbench);
         let window = testing::draw(cx, &workbench);
         assert!(!remove_in_view(window, &workbench));
+    }
+
+    #[gpui::test]
+    fn a_machine_that_stays_after_all_treats_what_is_refused_as_ever(cx: &mut TestAppContext) {
+        let workbench = typed(cx, true);
+        workbench.update(cx, |this, _| {
+            // The file is a writing document from here on, with more typed behind the write.
+            this.state.writing_retype("t", "yxab", (1, 1)).unwrap();
+            let id = this.machines.in_view().clone();
+            let set = &this.machines.set;
+            set.replay_engine(&MachineId::local(), ("e-this", "here"), Vec::new());
+            set.replay_engine(&id, ("e-box", "box"), Vec::new());
+        });
+        let window = testing::draw(cx, &workbench);
+        assert!(remove_in_view(window, &workbench), "it waits for the send");
+        // A move opens on it meanwhile, so it stays.
+        workbench.update(window, |this, cx| {
+            let params = json!({"eventId": "1", "at": "now", "moveId": "m", "side": "source",
+                "state": "prepared", "paneId": "t", "peer": {"engineId": "e-this", "name": "here"}});
+            let name = EventName::MoveUpdated;
+            testing::tell(this, vec![Event::Notification { name, params }], cx);
+        });
+        for _ in 0..=u32::try_from(MACHINE_PROBE_MS / STEP_MS).unwrap() {
+            step(window);
+        }
+        workbench.update(window, |this, cx| {
+            assert!(this.machines.has_remote());
+            let refused = not_taken(1, Unsent::Refused(Because::Other));
+            testing::tell(this, vec![refused], cx);
+            assert!(this.state.editors.unsent().is_empty(), "it is not kept");
+        });
     }
 
     #[gpui::test]

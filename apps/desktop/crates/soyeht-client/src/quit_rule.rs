@@ -1,6 +1,6 @@
 //! Quitting while typed text is not in its file (contract 09, item 14b): what the files are
 //! called, what the question says and when it is asked. The cases are
-//! `contracts/vectors/quit-unsent-edits.json`, which the Mac passes too (`QuitRule`).
+//! `contracts/vectors/quit-unsent-edits.json`, which today the Windows and Linux app passes here.
 
 use soyeht_protocol::client_policy::{
     CAPS_QUIT_FILES_NAMED, QUIT_UNSENT_LOSS, UNSENT_EDITS_MORE, UNSENT_EDITS_NAMED,

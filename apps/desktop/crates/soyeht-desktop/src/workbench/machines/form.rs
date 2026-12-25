@@ -167,6 +167,7 @@ pub(crate) fn remove(
 fn forget(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
     // It may have gone, or a move opened on it, while what it held was sent.
     if window.machines.set.target(id).is_none() || removal(window, id) == RemovalRule::Refuse {
+        unsent::removal_off(window);
         cx.notify();
         return;
     }
