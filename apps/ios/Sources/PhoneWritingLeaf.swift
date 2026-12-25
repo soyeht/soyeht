@@ -42,14 +42,8 @@ struct PhoneWritingLeaf: View {
           fileNotices
           // What the banners leave of the planned content, which is all of it most of the time.
           GeometryReader { proxy in
-            Group {
-              if case .failed(let reason) = client.writingPaneLoad(leaf.identity.paneId) {
-                loadFailure(reason)
-              } else {
-                contentView(PaneLayoutSize(width: proxy.size.width, height: proxy.size.height))
-              }
-            }
-            .frame(width: proxy.size.width, height: proxy.size.height)
+            contentView(PaneLayoutSize(width: proxy.size.width, height: proxy.size.height))
+              .frame(width: proxy.size.width, height: proxy.size.height)
           }
         }
         .frame(width: content.size.width, height: content.size.height)
@@ -334,6 +328,8 @@ struct PhoneWritingLeaf: View {
           client.problem = "Could not load the linked agent."
         }
       }
+    } else if case .failed(let reason) = client.writingPaneLoad(leaf.identity.paneId) {
+      loadFailure(reason)
     } else {
       VStack(spacing: 0) {
         documentContent(documentSize(in: size))

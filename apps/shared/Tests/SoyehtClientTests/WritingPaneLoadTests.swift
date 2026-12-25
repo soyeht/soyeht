@@ -71,13 +71,28 @@
     await engine.client.loadShownWritingPane("pane-1")
     #expect(engine.load == .ready)
 
-    // A later read that fails takes nothing away.
+    #expect(engine.client.problem == nil)
+
+    // A later read that fails takes nothing away, so the app says it.
     engine.failure = .remote(ErrorKind.not_found.rawValue, "the file is gone")
     await engine.client.loadShownWritingPane("pane-1")
     #expect(engine.load == .ready)
-    #expect(engine.client.problem == nil)
+    #expect(engine.client.problem?.contains("the file is gone") == true)
 
-    engine.client.discardWritingPane("pane-1")
-    #expect(engine.client.loadFailure(.writingPane(paneId: "pane-1")) == nil)
+    // The app says a lost connection itself.
+    engine.client.problem = nil
+    engine.failure = .disconnected
+    await engine.client.loadShownWritingPane("pane-1")
+    #expect(engine.client.problem == nil)
+  }
+
+  @MainActor @Test(arguments: [true, false])
+  func aFailureIsNotCarriedIntoTheNextConnection(paneStays: Bool) async throws {
+    let engine = try ScreenplayEngine()
+    await engine.client.loadShownWritingPane("pane-1")
+    #expect(engine.client.loadFailure(.writingPane(paneId: "pane-1")) != nil)
+
+    try engine.client.applyWritingSnapshot([:], panes: paneStays ? engine.client.panes : [])
+    #expect(engine.load == .loading)
   }
 #endif

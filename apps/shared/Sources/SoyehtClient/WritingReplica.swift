@@ -41,6 +41,11 @@ extension EngineClient {
       replacement[document.file.fileId] = WritingDocumentView(document: document)
     }
     writingDocuments = replacement
+    // What an earlier connection could not read is asked for again.
+    for case .writingPane(let paneId) in backgroundLoads.keys {
+      backgroundLoads[.writingPane(paneId: paneId)]?.failure = nil
+      if live[paneId] == nil { backgroundLoads[.writingPane(paneId: paneId)] = nil }
+    }
   }
 
   func applyWritingEvent(_ params: JsonValue) throws {
@@ -82,10 +87,18 @@ extension EngineClient {
 
   /// Reads what a pane on screen shows. Nothing here throws, as in `loadEditorPane`: a failure is
   /// the pane's state, and a document that cannot be read never ends the connection that asked.
+  /// A pane that has a page keeps it, so the app says the failure instead, but not that the
+  /// connection is gone, which it says itself.
   public func loadShownWritingPane(_ paneId: String) async {
     let load = BackgroundLoad.writingPane(paneId: paneId)
     backgroundLoads[load, default: BackgroundLoadRecord()].failure = nil
-    await performBackground(load) { [self] in try await loadWritingPane(paneId) }.value
+    await performBackground(load) { [self] in
+      do { try await loadWritingPane(paneId) } catch {
+        let lost = if case ClientFailure.disconnected = error { true } else { false }
+        if !lost, !(error is CancellationError), holdsWritingPage(paneId) { tell(error) }
+        throw error
+      }
+    }.value
   }
 
   /// What a writing pane has to show: ready once it holds what it draws, failed once the last read
@@ -100,6 +113,10 @@ extension EngineClient {
     }
     if let reason = loadFailure(.writingPane(paneId: paneId)) { return .failed(reason) }
     return .loading
+  }
+
+  private func holdsWritingPage(_ paneId: String) -> Bool {
+    editorFiles.values.contains { $0.file.paneId == paneId && $0.viewport != nil }
   }
 
   /// Reads a document again, and throws when it could not: for a step that needs it.
