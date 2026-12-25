@@ -44,7 +44,7 @@ impl Core {
                 .result);
         };
         let result = undo_result(FileUndoResult {
-            file: document(&prepared.file).map_err(errors::storage)?,
+            file: prepared.document()?,
             applied: true,
             changed_lines: prepared.changed_lines.clone(),
             cursor: prepared.cursor.clone(),

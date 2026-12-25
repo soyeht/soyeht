@@ -1,6 +1,7 @@
 use crate::{
     admission::Admission,
     agents::catalog::prepare_catalog,
+    commit_marks::Mark,
     core::Core,
     core_lock::{self, Shared},
     dispatch::Outcome,
@@ -196,14 +197,13 @@ pub(crate) async fn connection(
     writer: transport::Writer,
 ) {
     let local = origin.is_local();
-    let (outbox, receiver) = outbox::channel();
-    let connected = outbox.clone();
-    let id = match core_lock::with(&core, "connect", move |state| {
-        origin.connect(state, connected)
-    })
-    .await
-    {
-        Ok(id) => id,
+    let connecting = core_lock::with(&core, "connect", move |state| {
+        let (outbox, receiver) = outbox::channel_of(state.marks().clone());
+        let id = origin.connect(state, outbox.clone())?;
+        Ok((id, outbox, receiver))
+    });
+    let (id, outbox, receiver) = match connecting.await {
+        Ok(connected) => connected,
         Err(error) => return log::failure("engine.connection_refused", &error),
     };
     let mut write_task = tokio::spawn(crate::frames::write_frames(receiver, writer));
@@ -293,12 +293,13 @@ async fn read_requests(
         let request_id = request["id"].clone();
         let failed_handshake = request["method"] == method::HELLO;
         let connection = id.to_owned();
-        let outcome = core_lock::with(&core, "dispatch", move |state| {
+        let (outcome, mark) = core_lock::with_mark(&core, "dispatch", move |state| {
             core_lock::name_hold(method);
             state.dispatch(&connection, request)
         })
         .await;
-        let outcome = match resolve_offload(&core, outcome, true).await {
+        let (outcome, mark) = resolve_offload(&core, outcome, mark, true).await;
+        let outcome = match outcome {
             Ok(Outcome::Offload(offload)) => {
                 // Its reply goes out when the work is done. The requests behind it do not wait.
                 let Ok(permit) = Arc::clone(&concurrent).acquire_owned().await else {
@@ -312,6 +313,7 @@ async fn read_requests(
                         request_id,
                         operation,
                         offload,
+                        mark,
                     },
                     permit,
                 ));
@@ -354,7 +356,7 @@ async fn read_requests(
         };
         operation.finish(&outcome);
         if let Err(reason) =
-            send_outcome(outbox, method, request_id, failed_handshake, outcome).await
+            send_outcome(outbox, method, request_id, failed_handshake, outcome, mark).await
         {
             return reason;
         }
@@ -367,6 +369,8 @@ struct Concurrent {
     request_id: Value,
     operation: OperationTimer,
     offload: Offload,
+    /// Of the hold that gave the work.
+    mark: Mark,
 }
 
 async fn answer_concurrent(
@@ -375,10 +379,18 @@ async fn answer_concurrent(
     request: Concurrent,
     _permit: OwnedSemaphorePermit,
 ) {
-    let outcome = resolve_offload(&core, Ok(Outcome::Offload(request.offload)), false).await;
+    let offload = Ok(Outcome::Offload(request.offload));
+    let (outcome, mark) = resolve_offload(&core, offload, request.mark, false).await;
     request.operation.finish(&outcome);
-    if let Err(reason) =
-        send_outcome(&outbox, request.method, request.request_id, false, outcome).await
+    if let Err(reason) = send_outcome(
+        &outbox,
+        request.method,
+        request.request_id,
+        false,
+        outcome,
+        mark,
+    )
+    .await
     {
         outbox.close(reason);
     }
@@ -399,25 +411,28 @@ async fn send_outcome(
     request_id: Value,
     failed_handshake: bool,
     outcome: crate::errors::Result<Outcome>,
+    mark: Mark,
 ) -> Result<(), CloseReason> {
     match outcome {
         Ok(Outcome::Reply(result)) => {
             let Ok(frame) = model::response(method, request_id, result) else {
                 return Err(CloseReason::WorkerFailed);
             };
-            queued(outbox, outbox.send_answer(frame, method))?;
+            queued(outbox, outbox.send_answer(frame, method, mark))?;
         }
         Ok(Outcome::Attachment {
             result,
             reference,
             bytes,
         }) => {
-            send_attachment_response(outbox, method, request_id, result, &reference, &bytes)?;
+            let answer = model::response(method, request_id, result)
+                .map_err(|_| CloseReason::WorkerFailed)?;
+            send_attachment_response(outbox, method, answer, &reference, &bytes, mark)?;
         }
         Ok(Outcome::Queued) => (),
         Ok(Outcome::Snapshot { parts, result }) => {
             for part in parts {
-                if outbox.write_page(part).await.is_err() {
+                if outbox.write_page(part, mark).await.is_err() {
                     return Err(outbox
                         .close_reason()
                         .unwrap_or(CloseReason::SnapshotWriteFailed));
@@ -426,7 +441,7 @@ async fn send_outcome(
             let Ok(frame) = model::response(method, request_id, result) else {
                 return Err(CloseReason::WorkerFailed);
             };
-            queued(outbox, outbox.send_answer(frame, method))?;
+            queued(outbox, outbox.send_answer(frame, method, mark))?;
         }
         Ok(Outcome::Offload(_)) | Ok(Outcome::Catalog { .. }) | Err(Error::Join(_)) => {
             return Err(CloseReason::WorkerFailed);
@@ -436,14 +451,14 @@ async fn send_outcome(
                 return Err(CloseReason::WorkerFailed);
             };
             // ignored: best effort: the connection closes as rejected whether or not the error page lands.
-            let _ = outbox.write_page(frame).await;
+            let _ = outbox.write_page(frame, mark).await;
             return Err(CloseReason::HandshakeRejected);
         }
         Err(error) => {
             let Ok(frame) = model::failure(request_id, errors::wire(error)) else {
                 return Err(CloseReason::WorkerFailed);
             };
-            queued(outbox, outbox.send_answer(frame, method))?;
+            queued(outbox, outbox.send_answer(frame, method, mark))?;
         }
     }
     Ok(())
@@ -551,11 +566,12 @@ async fn catalog_result(
 async fn resolve_offload(
     core: &Shared,
     mut outcome: crate::errors::Result<Outcome>,
+    mut mark: Mark,
     in_order: bool,
-) -> crate::errors::Result<Outcome> {
+) -> (crate::errors::Result<Outcome>, Mark) {
     while let Ok(Outcome::Offload(offload)) = outcome {
         if in_order && offload.is_concurrent() {
-            return Ok(Outcome::Offload(offload));
+            return (Ok(Outcome::Offload(offload)), mark);
         }
         let (timeout, work, expire) = offload.into_parts();
         let apply = match tokio::time::timeout(timeout, tokio::task::spawn_blocking(work)).await {
@@ -577,28 +593,27 @@ async fn resolve_offload(
             // ignored: the deadline passed: the offload's own expiry answers the request.
             Err(_) => expire,
         };
-        outcome = core_lock::with(core, "offload_apply", apply).await;
+        (outcome, mark) = core_lock::with_mark(core, "offload_apply", apply).await;
     }
-    outcome
+    (outcome, mark)
 }
 
 fn send_attachment_response(
     outbox: &Outbox,
     method: &str,
-    request_id: Value,
-    result: Value,
+    answer: Frame,
     reference: &AttachmentRef,
     bytes: &[u8],
+    mark: Mark,
 ) -> Result<(), CloseReason> {
     let frames = attachment_frames(reference, bytes).map_err(|_| CloseReason::WorkerFailed)?;
+    let wait = outbox.wait_for(mark);
     for frame in frames {
-        if !outbox.send_ordered(frame) {
+        if !outbox.send_ordered(frame, wait) {
             return Err(outbox.close_reason().unwrap_or(CloseReason::WriterStopped));
         }
     }
-    let frame =
-        model::response(method, request_id, result).map_err(|_| CloseReason::WorkerFailed)?;
-    if !outbox.send_ordered_answer(frame, method) {
+    if !outbox.send_ordered_answer(answer, method, wait) {
         return Err(outbox.close_reason().unwrap_or(CloseReason::WriterStopped));
     }
     Ok(())
@@ -606,6 +621,8 @@ fn send_attachment_response(
 
 #[cfg(test)]
 mod catalog_tests;
+#[cfg(test)]
+mod mark_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -622,6 +639,7 @@ mod tests {
             serde_json::json!(1),
             false,
             outcome,
+            Mark::NONE,
         )
         .await
         .unwrap();
@@ -696,7 +714,9 @@ mod tests {
             },
             |_, result| result.map(|()| Outcome::Queued),
         );
-        let result = resolve_offload(&core, Ok(Outcome::Offload(offload)), false).await;
+        let result = resolve_offload(&core, Ok(Outcome::Offload(offload)), Mark::NONE, false)
+            .await
+            .0;
         assert!(matches!(
             result,
             Err(Error::Internal(message)) if message == "bounded work timed out"

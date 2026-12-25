@@ -26,7 +26,7 @@
     let window = terminalWindow()
     defer { window.close() }
     let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
-    let host = NSHostingView(rootView: MacTerminal(client: client, paneId: "pane-a"))
+    let host = NSHostingView(rootView: MacTerminal(client: client, paneId: "pane-a", isShown: true))
     window.contentView = host
     host.layoutSubtreeIfNeeded()
     try await Task.sleep(for: .milliseconds(100))
@@ -72,7 +72,7 @@
     let window = terminalWindow()
     defer { window.close() }
     let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
-    let host = NSHostingView(rootView: MacTerminal(client: client, paneId: "pane-a"))
+    let host = NSHostingView(rootView: MacTerminal(client: client, paneId: "pane-a", isShown: true))
     let field = NSTextField(frame: NSRect(x: 20, y: 20, width: 300, height: 30))
     window.contentView = host
     host.addSubview(field)
@@ -91,7 +91,7 @@
     let window = terminalWindow()
     defer { window.close() }
     let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
-    let host = NSHostingView(rootView: MacTerminal(client: client, paneId: "pane-a"))
+    let host = NSHostingView(rootView: MacTerminal(client: client, paneId: "pane-a", isShown: true))
     let field = NSTextField(frame: NSRect(x: 20, y: 20, width: 300, height: 30))
     window.contentView = host
     host.addSubview(field)

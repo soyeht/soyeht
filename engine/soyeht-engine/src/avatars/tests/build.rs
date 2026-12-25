@@ -115,6 +115,11 @@ impl StandIn {
     }
 }
 
+/// A program that makes no package.
+pub(crate) fn failing() -> Arc<dyn AvatarBuilder> {
+    Arc::new(StandIn::new(Some("build_failed"), Vec::new()))
+}
+
 impl AvatarBuilder for StandIn {
     fn build(&self, job: &BuildJob, step: &(dyn Fn(Step) + Sync)) -> Built {
         let at = |done| Step {

@@ -1,4 +1,6 @@
+use crate::commit_marks::{Mark, Marks, Wait};
 use soyeht_protocol::{frame::Frame, limits};
+use std::collections::VecDeque;
 use std::sync::{
     Arc, OnceLock,
     atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
@@ -177,6 +179,8 @@ pub struct Packet {
     pub frame: Frame,
     _permit: Option<Permit>,
     sent: Option<oneshot::Sender<()>>,
+    /// The commits this frame tells of: it is not written before they are durable.
+    wait: Wait,
     current: Option<Arc<AtomicBool>>,
     /// The connection closes with this reason once the frame is written.
     close_after_write: Option<CloseReason>,
@@ -202,17 +206,30 @@ impl Packet {
 pub struct Outbox {
     budget: Arc<Budget>,
     page_lock: Arc<tokio::sync::Mutex<()>>,
+    marks: Marks,
     control: mpsc::UnboundedSender<Packet>,
     terminal: mpsc::UnboundedSender<Packet>,
 }
 pub struct Receiver {
     reported_close: bool,
     budget: Arc<Budget>,
+    marks: Marks,
+    /// The first control frame, while it waits for its commits. Those behind it stay in their queue.
+    held: Option<Packet>,
+    /// Answers that wait in the queue of the terminals, whose bytes pass them.
+    held_answers: VecDeque<Packet>,
     control: mpsc::UnboundedReceiver<Packet>,
     terminal: mpsc::UnboundedReceiver<Packet>,
 }
 
+/// A queue of its own, where nothing waits for a commit.
+#[cfg(test)]
 pub fn channel() -> (Outbox, Receiver) {
+    channel_of(Marks::of_a_new_engine())
+}
+
+/// The queue of a connection to the engine whose commits `marks` counts.
+pub fn channel_of(marks: Marks) -> (Outbox, Receiver) {
     let budget = Arc::new(Budget {
         used: AtomicUsize::new(0),
         close_reason: AtomicU8::new(0),
@@ -227,12 +244,16 @@ pub fn channel() -> (Outbox, Receiver) {
         Outbox {
             budget: Arc::clone(&budget),
             page_lock: Arc::new(tokio::sync::Mutex::new(())),
+            marks: marks.clone(),
             control,
             terminal,
         },
         Receiver {
             reported_close: false,
             budget,
+            marks,
+            held: None,
+            held_answers: VecDeque::new(),
             control: control_rx,
             terminal: terminal_rx,
         },
@@ -311,47 +332,58 @@ impl Outbox {
         false
     }
 
+    /// Sends what the engine tells this connection, which waits for the commits made so far, or a
+    /// terminal's bytes, which wait for none.
     pub fn send(&self, frame: Frame) -> bool {
         let control = matches!(frame, Frame::Json(_));
-        self.enqueue(frame, control)
+        let wait = if control {
+            self.wait_for(self.marks.now())
+        } else {
+            Wait::NONE
+        };
+        self.enqueue(frame, control, wait, None, None)
     }
 
-    /// The answer of a request of `method`: like [`Outbox::send`], and the last frame of the
-    /// connection when a close waits for the answer to that method (`close_after_answer`).
-    pub fn send_answer(&self, frame: Frame, method: &str) -> bool {
+    /// What a frame told from a hold that ended with `mark` waits for.
+    pub fn wait_for(&self, mark: Mark) -> Wait {
+        self.marks.wait_for(mark)
+    }
+
+    /// The answer of a request of `method`, whose hold ended with `mark`: like [`Outbox::send`], and
+    /// the last frame of the connection when a close waits for the answer to that method
+    /// (`close_after_answer`).
+    pub fn send_answer(&self, frame: Frame, method: &str, mark: Mark) -> bool {
         let closes = self.take_close_for(method);
-        self.enqueue_with_current(frame, true, None, closes)
+        self.enqueue(frame, true, self.wait_for(mark), None, closes)
     }
 
     /// [`Outbox::send_answer`] for the answer that follows the bytes of an attachment in the
-    /// terminal queue.
-    pub fn send_ordered_answer(&self, frame: Frame, method: &str) -> bool {
+    /// terminal queue. All the parts have one `wait`, so they keep their order.
+    pub fn send_ordered_answer(&self, frame: Frame, method: &str, wait: Wait) -> bool {
         let closes = self.take_close_for(method);
-        self.enqueue_with_current(frame, false, None, closes)
+        self.enqueue(frame, false, wait, None, closes)
     }
 
-    /// Replay completion must follow its bytes in the terminal queue.
-    pub fn send_ordered(&self, frame: Frame) -> bool {
-        self.enqueue(frame, false)
+    /// The bytes of an attachment, and an answer that follows them, in the terminal queue.
+    pub fn send_ordered(&self, frame: Frame, wait: Wait) -> bool {
+        self.enqueue(frame, false, wait, None, None)
     }
 
+    /// The bytes of a terminal and the notices between them, which wait for no commit.
     pub fn send_stream(&self, frame: Frame, current: Arc<AtomicBool>) -> bool {
-        self.enqueue_with_current(frame, false, Some(current), None)
+        self.enqueue(frame, false, Wait::NONE, Some(current), None)
     }
 
-    fn enqueue(&self, frame: Frame, control: bool) -> bool {
-        self.enqueue_with_current(frame, control, None, None)
-    }
-
-    fn enqueue_with_current(
+    fn enqueue(
         &self,
         frame: Frame,
         control: bool,
+        wait: Wait,
         current: Option<Arc<AtomicBool>>,
         close_after_write: Option<CloseReason>,
     ) -> bool {
         if close_after_write.is_some() {
-            return self.queue(frame, control, None, current, close_after_write);
+            return self.queue(frame, control, wait, None, current, close_after_write);
         }
         if self.is_closed() {
             return false;
@@ -376,7 +408,7 @@ impl Outbox {
             budget: Arc::clone(&self.budget),
             size,
         };
-        self.queue(frame, control, Some(permit), current, None)
+        self.queue(frame, control, wait, Some(permit), current, None)
     }
 
     /// Hands a frame to the writer. The last answer has no permit: a queue that is full of frames
@@ -385,11 +417,13 @@ impl Outbox {
         &self,
         frame: Frame,
         control: bool,
+        wait: Wait,
         permit: Option<Permit>,
         current: Option<Arc<AtomicBool>>,
         close_after_write: Option<CloseReason>,
     ) -> bool {
         let packet = Packet {
+            wait,
             current,
             frame,
             _permit: permit,
@@ -409,8 +443,9 @@ impl Outbox {
     }
 
     /// Snapshot pages bypass the live queue budget, one page at a time. Return
-    /// only after the writer confirms that the page reached the transport.
-    pub async fn write_page(&self, frame: Frame) -> crate::errors::Result<()> {
+    /// only after the writer confirms that the page reached the transport. The page was made in a
+    /// hold that ended with `mark`.
+    pub async fn write_page(&self, frame: Frame, mark: Mark) -> crate::errors::Result<()> {
         let _serial = self.page_lock.lock().await;
         if self.is_closed() {
             return Err(crate::errors::Error::ConnectionClosed);
@@ -418,6 +453,7 @@ impl Outbox {
         let (sent, written) = oneshot::channel();
         self.control
             .send(Packet {
+                wait: self.wait_for(mark),
                 current: None,
                 frame,
                 _permit: None,
@@ -460,6 +496,8 @@ impl Receiver {
 
     fn closing_packet(&mut self) -> crate::errors::Result<Option<Packet>> {
         // Free queued bytes and wake blocked snapshot writers before the final error.
+        self.held = None;
+        self.held_answers.clear();
         self.control.close();
         self.terminal.close();
         while self.control.try_recv().is_ok() {}
@@ -477,6 +515,8 @@ impl Receiver {
             )?,
             _permit: None,
             sent: None,
+            // It tells of nothing that is stored.
+            wait: Wait::NONE,
             current: None,
             close_after_write: Some(CloseReason::SlowConsumer),
         }))
@@ -484,15 +524,38 @@ impl Receiver {
 
     pub async fn next(&mut self) -> crate::errors::Result<Option<Packet>> {
         loop {
+            let wait_of = |held: Option<&Packet>| held.map_or(Wait::NONE, |held| held.wait);
+            let control_wait = wait_of(self.held.as_ref());
+            let answer_wait = wait_of(self.held_answers.front());
             let packet = tokio::select! {
                 biased;
                 _ = self.budget.ended() => return self.closing_packet(),
-                Some(packet) = self.control.recv() => packet,
-                Some(packet) = self.terminal.recv() => packet,
+                () = self.marks.durable(control_wait), if self.held.is_some() => self.held.take(),
+                () = self.marks.durable(answer_wait), if !self.held_answers.is_empty() => {
+                    self.held_answers.pop_front()
+                }
+                Some(packet) = self.control.recv(), if self.held.is_none() => {
+                    if packet.wait.is_over() {
+                        Some(packet)
+                    } else {
+                        self.held = Some(packet);
+                        None
+                    }
+                }
+                Some(packet) = self.terminal.recv() => {
+                    if packet.wait.is_over() {
+                        Some(packet)
+                    } else {
+                        self.held_answers.push_back(packet);
+                        None
+                    }
+                }
                 else => return Ok(None),
             };
             // What was queued before a close that waits for its answer is dropped here, unsent.
-            if packet.close_after_write.is_some() || self.budget.last_answer.get().is_none() {
+            if let Some(packet) = packet
+                && (packet.close_after_write.is_some() || self.budget.last_answer.get().is_none())
+            {
                 return Ok(Some(packet));
             }
         }
@@ -549,12 +612,12 @@ mod tests {
         assert!(outbox.is_closed());
         // The answer of a request that ran at the same time is not the one the close waits for,
         // and a close asked for afterwards does not take that one away.
-        assert!(!outbox.send_answer(frame("{}"), method::STATE_SNAPSHOT));
+        assert!(!outbox.send_answer(frame("{}"), method::STATE_SNAPSHOT, Mark::NONE));
         assert!(!outbox.send(terminal(1)));
-        assert!(outbox.write_page(frame("{}")).await.is_err());
+        assert!(outbox.write_page(frame("{}"), Mark::NONE).await.is_err());
         outbox.close(CloseReason::WorkerFailed);
-        assert!(outbox.send_answer(frame("[1]"), method::DEVICE_REVOKE));
-        assert!(!outbox.send_answer(frame("[2]"), method::DEVICE_REVOKE));
+        assert!(outbox.send_answer(frame("[1]"), method::DEVICE_REVOKE, Mark::NONE));
+        assert!(!outbox.send_answer(frame("[2]"), method::DEVICE_REVOKE, Mark::NONE));
         let answer = receiver.next().await.unwrap().unwrap();
         assert_eq!(answer.closes_connection(), Some(CloseReason::DeviceRevoked));
         assert!(matches!(&answer.frame, Frame::Json(bytes) if bytes == b"[1]"));
@@ -580,7 +643,11 @@ mod tests {
     async fn an_answer_that_follows_an_attachment_takes_the_close_too() {
         let (outbox, mut receiver) = channel();
         outbox.close_after_answer(CloseReason::DeviceRevoked, method::DEVICE_REVOKE);
-        assert!(outbox.send_ordered_answer(Frame::Json(b"{}".to_vec()), method::DEVICE_REVOKE));
+        assert!(outbox.send_ordered_answer(
+            Frame::Json(b"{}".to_vec()),
+            method::DEVICE_REVOKE,
+            Wait::NONE
+        ));
         let answer = receiver.next().await.unwrap().unwrap();
         assert_eq!(answer.closes_connection(), Some(CloseReason::DeviceRevoked));
     }
@@ -636,8 +703,11 @@ mod tests {
     async fn snapshot_waits_for_transport_completion_without_spending_live_budget() {
         let (outbox, mut receiver) = channel();
         let writing = outbox.clone();
-        let task =
-            tokio::spawn(async move { writing.write_page(Frame::Json(b"{}".to_vec())).await });
+        let task = tokio::spawn(async move {
+            writing
+                .write_page(Frame::Json(b"{}".to_vec()), Mark::NONE)
+                .await
+        });
         let mut packet = receiver.next().await.unwrap().unwrap();
         assert!(!task.is_finished());
         assert_eq!(outbox.budget.used.load(Ordering::Acquire), 0);

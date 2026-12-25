@@ -10,6 +10,7 @@ use crate::{
 };
 use serde_json::json;
 use soyeht_protocol::Role;
+use soyeht_ptyd::wire::{Gap, Output};
 use soyeht_store::segments::Record;
 use std::{
     fs,
@@ -94,23 +95,47 @@ fn a_pane_with_damaged_history_costs_the_other_panes_nothing() {
     remove_after(core, root);
 }
 
-/// What an agent said was decoded and stored before the damage: the output of its process goes on
-/// after it, at the offsets the supervisor knows.
+/// What the supervisor answers for the output from `from` when it was told to drop the 11 bytes that
+/// were decoded.
+fn dropped(from: u64) -> Output {
+    Output {
+        from_seq: 11,
+        next_seq: 11,
+        end_seq: 11,
+        bytes: String::new(),
+        gap: Some(Gap {
+            from_seq: from,
+            to_seq: 11,
+        }),
+        exited: false,
+    }
+}
+
+/// What an agent said was decoded and stored before the damage. The supervisor was told to drop it, so
+/// what it answers for the end that is not in the files is a gap: the output goes on after it, at the
+/// offsets the supervisor knows. (It would send again what it was not told to drop.)
 #[test]
 fn an_agent_whose_history_ends_before_what_it_decoded_goes_on_from_there() {
     let root = ended_engine(11);
     damage(&root, "agent");
     let mut core = Core::open(&root).unwrap();
+    core.background = crate::offload::Background::inline();
+    assert_eq!(core.panes["agent"].screen.next_offset(), 5);
+    // It has nothing to decode again, and fails only for want of a process: also while the files end
+    // before what was decoded.
+    let refused = core.poll_agent("agent").unwrap_err();
+    assert_eq!(refused.to_string(), "Agent process has no adopted instance");
+    core.append_agent_output("agent", &dropped(5), 5).unwrap();
+    core.apply_background();
     let screen = &core.panes["agent"].screen;
     assert_eq!(screen.next_offset(), 11);
     assert_eq!(
         screen.read(5, 11, 100).unwrap(),
         vec![Record::Gap { from: 5, to: 11 }]
     );
-    // It has nothing to decode again, and fails only for want of a process.
     let refused = core.poll_agent("agent").unwrap_err();
     assert_eq!(refused.to_string(), "Agent process has no adopted instance");
-    // The gap is in the files as soon as something follows it.
+    // The gap is in the files, and the output goes on after it.
     let screen = &mut core.panes.get_mut("agent").unwrap().screen;
     screen.append_data_flushed(11, b"third".to_vec()).unwrap();
     drop(core);
@@ -153,6 +178,8 @@ fn an_engine_with_no_folder_for_history_keeps_the_output_in_memory() {
     fs::remove_dir_all(root.join("sessions")).unwrap();
     fs::write(root.join("sessions"), "a file").unwrap();
     let mut core = Core::open(&root).unwrap();
+    // Nothing of what the agent said is here, and it goes on after it all the same.
+    core.append_agent_output("agent", &dropped(0), 0).unwrap();
     assert_eq!(core.panes["agent"].screen.next_offset(), 11);
     let screen = &mut core.panes.get_mut("one-pane").unwrap().screen;
     assert!(screen.recording && !screen.records());
