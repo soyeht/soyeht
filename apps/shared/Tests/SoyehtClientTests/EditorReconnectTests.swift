@@ -74,9 +74,7 @@ import Testing
 @MainActor @Test func aFailureOnThisSideHoldsTheEditsOnlyUntilTheNextKeystroke() async throws {
   let engine = FakeFileEngine(lines: ["one"])
   try await engine.open()
-  engine.unreadableAnswer = ClientFailure.invalidFrame
-  engine.type("!", line: 0, column: 3)
-  await engine.client.settleEditorWrites("file-1")
+  await engine.typeWithAnUnreadableAnswer()
   #expect(engine.client.problem == ClientFailure.invalidFrame.localizedDescription)
   #expect(engine.view?.headerStatus == .unsaved)
   #expect(engine.view?.takesEdits == true)
@@ -173,8 +171,7 @@ import Testing
   await engine.client.closePaneSavingEdits("pane-1")
   #expect(engine.client.problem == "a.txt: \(ClientPolicy.editorEditsCloseConflict)")
 
-  try await engine.client.keepEditorDraft(
-    fileId: "file-1", baseRevision: engine.document.revision)
+  try await engine.keepDraft(at: engine.document.revision)
   #expect(engine.view?.takesEdits == true)
   #expect(engine.lines == [engine.fullPaste + engine.fullPaste + "one!"])
 }
@@ -211,9 +208,12 @@ import Testing
   engine.client.panes[0].mode = .writing
   engine.client.disconnect()
   engine.type(engine.fullPaste, line: 0, column: 0)
-  // It has no line of its own for the reason, so the person is told.
+  // The line under its page says it, and there is nothing to discard.
   #expect(engine.view?.takesEdits == false)
-  #expect(engine.client.problem == ClientPolicy.editorEditsFull)
+  #expect(engine.pauseText == ClientPolicy.editorEditsFull)
+  let offersDiscard = engine.client.discardOffer(in: engine.view) != nil
+  #expect(!offersDiscard)
+  #expect(engine.client.problem == nil)
   try await engine.connect()
   #expect(engine.view?.takesEdits == true)
   #expect(engine.lines.first?.hasSuffix("xone") == true)
@@ -382,8 +382,7 @@ import Testing
     engine.client.closeConfirmation(forPane: "pane-1")?.message
       == ClientPolicy.editorEditsLostOnClose)
 
-  try await engine.client.keepEditorDraft(
-    fileId: "file-1", baseRevision: engine.document.revision)
+  try await engine.keepDraft(at: engine.document.revision)
 
   #expect(engine.lines == ["one!?"])
   #expect(!engine.conflicted)
@@ -455,20 +454,18 @@ import Testing
   await engine.client.settleEditorWrites("file-1")
   #expect(
     engine.view?.refusal?.text
-      == "Edited file exceeds the editor size limit \(ClientPolicy.editorEditsPausedRetry)")
+      == "Edited file exceeds the editor size limit. \(ClientPolicy.editorEditsPausedRetry)")
   #expect(engine.shown == ["one!"])
   #expect(engine.client.problem == nil)
 }
 
 @MainActor @Test func aFullDiskLeavesTheEditsToBeTriedAgain() async throws {
-  let engine = FakeFileEngine(lines: ["one"])
-  try await engine.open()
-  engine.refusal = .remote(ErrorKind.disk_full.rawValue, "The disk is full")
+  let engine = try await FakeFileEngine.refusing(.disk_full, "The disk is full")
   engine.type("!", line: 0, column: 3)
   engine.type("?", line: 0, column: 4)
   await engine.client.settleEditorWrites("file-1")
   #expect(
-    engine.view?.refusal?.text == "The disk is full \(ClientPolicy.editorEditsPausedRetry)")
+    engine.view?.refusal?.text == "The disk is full. \(ClientPolicy.editorEditsPausedRetry)")
   #expect(engine.view?.refusal?.offersRetry == true)
   #expect(engine.client.filesWithUnsentEdits.map(\.fileId) == ["file-1"])
   #expect(engine.writes.map(\.text) == ["!"])
@@ -498,7 +495,18 @@ import Testing
   #expect(EditorEditRefusal(ClientFailure.invalidFrame) == nil)
   let gone = EditorEditRefusal(ClientFailure.remote(ErrorKind.not_found.rawValue, "No such file"))
   #expect(gone?.offersRetry == false)
-  #expect(gone?.text == "No such file \(ClientPolicy.editorEditsPaused)")
+  #expect(gone?.text == "No such file. \(ClientPolicy.editorEditsPaused)")
+}
+
+/// The person agreed to lose the text: the pane closes, and nothing is said of it.
+@MainActor private func expectACloseWithoutAWord(
+  _ engine: FakeFileEngine, answered question: CloseConfirmation?
+) async {
+  await engine.client.closePaneSavingEdits("pane-1", answered: question)
+  #expect(engine.closes == 1)
+  engine.client.discardEditorPane("pane-1")
+  #expect(engine.client.problem == nil)
+  #expect(!engine.client.hasUnacknowledgedEdits("file-1"))
 }
 
 @MainActor @Test func aPaneWithTextThatIsOnlyHereClosesOnlyWhenThePersonWasAsked() async throws {
@@ -543,18 +551,79 @@ import Testing
   #expect(client.problem == "a.txt: \(ClientPolicy.editorEditsCloseHeld)")
   client.problem = nil
 
-  await client.closePaneSavingEdits("pane-1", answered: question)
-  #expect(engine.closes == 1)
-  client.discardEditorPane("pane-1")
-  #expect(client.problem == nil)
-  #expect(!client.hasUnacknowledgedEdits("file-1"))
+  await expectACloseWithoutAWord(engine, answered: question)
+}
+
+/// Two edits whose answer cannot be read, on a connection that is up, and a close that sent them
+/// once more.
+@MainActor private func engineWithAStoppedClose() async throws -> FakeFileEngine {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  engine.unreadableAnswer = ClientFailure.invalidFrame
+  let keys: [(String, UInt32)] = [("!", 3), ("?", 4)]
+  for (key, column) in keys {
+    engine.type(key, line: 0, column: column)
+    await engine.client.settleEditorWrites("file-1")
+  }
+  try await expectAFirstCloseToStop(engine)
+  return engine
+}
+
+/// The close asks nothing, keeps the pane and says why; the next one asks.
+@MainActor private func expectAFirstCloseToStop(_ engine: FakeFileEngine) async throws {
+  let client = engine.client
+  #expect(client.closeConfirmation(forPane: "pane-1") == nil)
+  await client.closePaneSavingEdits("pane-1")
+  #expect(client.problem == "a.txt: \(ClientPolicy.editorEditsCloseAgain)")
+  client.problem = nil
+  #expect(engine.closes == 0)
+  let question = try #require(client.closeConfirmation(forPane: "pane-1"))
+  #expect(question.title == "Close a.txt?")
+  #expect(question.message == ClientPolicy.editorEditsLostOnClose)
+}
+
+@MainActor @Test func theCloseAfterOneThatGotNoAnswerAsksAndLosesTheTextOnlyOnYes() async throws {
+  let engine = try await engineWithAStoppedClose()
+  let client = engine.client
+  let question = client.closeConfirmation(forPane: "pane-1")
+
+  // The person said no, which does nothing: the text is there, and the next close asks again.
+  await client.closePaneSavingEdits("pane-1")
+  #expect(engine.closes == 0)
+  #expect(engine.shown == ["one!?"])
+  #expect(client.hasUnacknowledgedEdits("file-1"))
+  #expect(client.closeConfirmation(forPane: "pane-1") == question)
+  client.problem = nil
+
+  await expectACloseWithoutAWord(engine, answered: question)
+}
+
+enum NewsForAClose: CaseIterable, Sendable { case keystroke, editTaken, connection }
+
+@MainActor @Test(arguments: NewsForAClose.allCases)
+func aCloseStartsOverAfter(_ news: NewsForAClose) async throws {
+  let engine = try await engineWithAStoppedClose()
+  let client = engine.client
+  switch news {
+  case .keystroke: engine.type(".", line: 0, column: 5)
+  case .editTaken:
+    // The first edit is taken, and the second has no answer again.
+    engine.unreadableAnswer = nil
+    engine.beforeAnswer = (.fileWrite, { engine.unreadableAnswer = ClientFailure.invalidFrame })
+    client.sendAgainWhatWasUnanswered("file-1")
+  case .connection:
+    client.disconnect()
+    #expect(client.closeConfirmation(forPane: "pane-1") == nil)
+    try await engine.connect()
+  }
+  await client.settleEditorWrites("file-1")
+  #expect(client.hasUnacknowledgedEdits("file-1"))
+  #expect(engine.lines == [news == .editTaken ? "one!" : "one"])
+  try await expectAFirstCloseToStop(engine)
 }
 
 @MainActor @Test func aPaneThatClosedMeanwhileTellsThePersonWhatWasLost() async throws {
-  let engine = FakeFileEngine(lines: ["one"])
-  try await engine.open()
-  engine.client.disconnect()
-  engine.type("!", line: 0, column: 3)
+  let engine = try await FakeFileEngine.typedOffline()
   engine.paneOpen = false
   try await engine.connect()
   #expect(engine.client.problem == "\(ClientPolicy.editorEditsLostWithPane) src/a.txt")

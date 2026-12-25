@@ -51,7 +51,7 @@
       relocation = AppRelocation(
         app: source, profile: profile, home: home, carriesPrograms: carriesPrograms,
         mover: box.mover([applications]), relauncher: relauncher, preferences: preferences,
-        quit: { quits.withLock { $0 += 1 } })
+        leave: { start in if await start() { quits.withLock { $0 += 1 } } })
     }
 
     var destination: URL {
@@ -96,7 +96,7 @@
     let source = try box.app(in: try box.folder("Home/Applications/Tools"))
     let relocation = AppRelocation(
       app: source, profile: .prod, home: home, carriesPrograms: true, mover: box.mover([]),
-      relauncher: RecordingRelauncher(), preferences: MemoryPreferences(), quit: {})
+      relauncher: RecordingRelauncher(), preferences: MemoryPreferences(), leave: { _ in })
     #expect(relocation.phase == .notNeeded)
   }
 
@@ -118,6 +118,18 @@
     #expect(next.relocation.phase == .declined)
     #expect(!next.relocation.asksToMove)
     #expect(next.relocation.canMove)
+  }
+
+  @MainActor @Test func aMoveQuestionLeftUnansweredAtQuitIsAskedAgainAtTheNextLaunch() throws {
+    let box = try MoveSandbox()
+    let first = try Launch(box: box)
+    #expect(first.relocation.asksToMove)
+
+    // The app quits under the question: no button was pressed.
+    let next = try Launch(box: box, preferences: first.preferences)
+    #expect(!first.preferences.bool(forKey: AppRelocation.declinedKey))
+    #expect(next.relocation.asksToMove)
+    #expect(!FileManager.default.fileExists(atPath: next.destination.path))
   }
 
   @MainActor @Test func agreeingCopiesTheAppOpensTheNewOneAndQuitsThisOne() async throws {
@@ -181,7 +193,7 @@
     let relocation = AppRelocation(
       app: other, profile: .prod, home: try box.folder("Home"), carriesPrograms: true,
       mover: box.mover([applications]), relauncher: relauncher,
-      preferences: MemoryPreferences(), quit: {})
+      preferences: MemoryPreferences(), leave: { _ in })
     await relocation.move()
     #expect(relocation.phase == .failed(.notThisApp))
     #expect(relauncher.apps.isEmpty)

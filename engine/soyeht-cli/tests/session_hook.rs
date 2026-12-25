@@ -104,17 +104,22 @@ fn a_bind_the_engine_did_not_answer_is_told_again() {
         let bind = |engine: &mut Stream| {
             greet(engine);
             let request: serde_json::Value = read_json(engine).unwrap().unwrap();
-            told.send(request["method"].clone()).unwrap();
+            let attempt = request["params"]["attemptId"].clone();
+            told.send((request["method"].clone(), attempt)).unwrap();
         };
         let mut silent = listener.accept().unwrap();
         bind(&mut silent);
         bind(&mut listener.accept().unwrap());
         drop(silent);
     });
-    for _ in 0..2 {
+    let [first, again] = [0, 1].map(|_| {
         let told = binds.recv_timeout(Duration::from_secs(HOOK_TIMEOUT_SECONDS));
-        assert_eq!(told.unwrap(), "pane.view.bind");
-    }
+        told.unwrap()
+    });
+    assert_eq!(first.0, "pane.view.bind");
+    // The second try names the same run of the hook, so the engine takes one of the two.
+    assert!(first.1.is_string(), "{first:?}");
+    assert_eq!(first, again);
     ends_quietly(hook, started);
     std::fs::remove_dir_all(directory).unwrap();
 }

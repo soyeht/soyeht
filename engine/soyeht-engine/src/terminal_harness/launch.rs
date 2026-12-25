@@ -15,7 +15,9 @@ use crate::{
         user_cli::Version,
     },
     errors::{self, Result},
+    npm_manifest,
     streak::{Streak, first_failure},
+    terminal_foreground::without_shared_server,
 };
 use serde_json::{Value, json};
 use soyeht_platform::{
@@ -26,7 +28,7 @@ use soyeht_protocol::handshake::{HOOK_TIMEOUT_SECONDS, PANE_BINDING_ENV};
 use soyeht_ptyd::wire::GEMINI_SYSTEM_DEFAULTS_ENV;
 use std::{
     collections::BTreeMap,
-    io::Read,
+    io,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -49,11 +51,12 @@ const LINE_HOOKS: bool = !cfg!(windows);
 const HOOK_TIMEOUT_MS: u64 = HOOK_TIMEOUT_SECONDS * 1_000;
 /// The package Gemini CLI is installed as; its manifest says the release.
 const GEMINI_PACKAGE: &str = "@google/gemini-cli";
+const CLAUDE_PACKAGE: &str = "@anthropic-ai/claude-code";
+/// The first Claude Code release with the hook of a turn that an API error ends.
+const TURN_FAILURE_FROM: Version = Version::new(2, 1, 78);
 /// The first Gemini CLI release that reads a system-defaults file only when the file and every
 /// folder above it are root's, and warns about any other (ADR 0194, "Gemini CLI from 0.60.0").
 const GEMINI_ROOT_OWNED_DEFAULTS: Version = Version::new(0, 60, 0);
-/// The most of a package manifest that is read.
-const MANIFEST_BYTES: u64 = 64 * 1024;
 
 /// What a harness is started with, after its program.
 #[derive(Default)]
@@ -147,7 +150,8 @@ pub(super) fn starts_bound(harness: &str, program: impl FnOnce() -> Option<PathB
 
 /// The arguments and environment that make `harness`, installed as `program` (a canonical path),
 /// tell its session, for the pane whose process is `instance_key`. A harness this does not know
-/// has no way to be told, so no pane starts it.
+/// has no way to be told, so no pane starts it. It reads the package of the program for its release
+/// and writes the files of the launch, so it refuses a thread that holds the Core lock.
 pub(super) fn start(
     data_directory: &Path,
     harness: &str,
@@ -156,19 +160,28 @@ pub(super) fn start(
     hook_binding: &Binding,
     tools: &Tools,
 ) -> Result<Start> {
+    crate::disk_walk::refuse_under_lock("the preparation of a harness")
+        .map_err(|refused| errors::internal(refused.to_string()))?;
     let Some(way) = way(harness) else {
         return Err(errors::harness_unavailable(
             "Harness has no session-scoped terminal hook integration",
         ));
     };
     match way {
-        Way::Claude => claude(data_directory, hook_binding, tools),
-        Way::Codex => codex(data_directory, LINE_HOOKS, tools),
+        Way::Claude => claude(data_directory, program, hook_binding, tools),
+        Way::Codex => codex(data_directory, program, LINE_HOOKS, tools),
         Way::Gemini => gemini(data_directory, program),
         Way::Cursor => cursor(data_directory),
         Way::Opencode => Ok(opencode()),
         Way::Antigravity => antigravity(data_directory, instance_key),
     }
+}
+
+/// Whether the launch of `harness` gives it hooks that tell when a prompt is sent and when a turn
+/// ends, on a system where the header of a message is known to reach its prompt as it was typed: on
+/// Windows its arrow and dot were seen to arrive as other characters.
+pub(crate) fn tells_turns(harness: &str) -> bool {
+    LINE_HOOKS && matches!(harness, CLAUDE_HARNESS_ID | CODEX)
 }
 
 /// The launches that went without a server they could have had: logged at the first and at each
@@ -225,11 +238,19 @@ impl Tools {
 /// server, which is added to the person's own and inherits the pane's environment. `--mcp-config`
 /// takes every word up to the next option, so it is never the last one. Where an administrator
 /// manages the servers Claude Code refuses to start with the option, so the pane starts without the
-/// server, as it does when the server is not installed.
-fn claude(data_directory: &Path, hook_binding: &Binding, tools: &Tools) -> Result<Start> {
+/// server, as it does when the server is not installed. The hook of a failed turn is written only
+/// for a release its package shows to have it: of one installed another way it is not known.
+fn claude(
+    data_directory: &Path,
+    program: &Path,
+    hook_binding: &Binding,
+    tools: &Tools,
+) -> Result<Start> {
     let session_id = uuid::Uuid::new_v4().to_string();
     let mut settings = terminal_hook_settings(data_directory, hook_binding)?;
-    add_view_hooks(&mut settings, data_directory)?;
+    let turn_failure = installed_release(program, CLAUDE_PACKAGE)
+        .is_some_and(|release| release >= TURN_FAILURE_FROM);
+    add_view_hooks(&mut settings, data_directory, turn_failure)?;
     let mut args = Vec::new();
     if let Some((server, server_args)) = &tools.server
         && !defaults_taken(&tools.claude_managed)
@@ -284,7 +305,10 @@ const CODEX_HOOK_EVENTS: [&str; 5] = [
 /// first prompt of a session asks, once, and Codex keeps the answer. Its `SessionStart` runs when
 /// the session's first prompt is sent. Where its hooks cannot be given (`hooks`), it still gets
 /// what needs none, the Soyeht server.
-fn codex(data_directory: &Path, hooks: bool, tools: &Tools) -> Result<Start> {
+///
+/// Without its shared server the commands it runs have the binding of this pane and not that of the
+/// first pane it was started in (ADR 0223).
+fn codex(data_directory: &Path, program: &Path, hooks: bool, tools: &Tools) -> Result<Start> {
     let mut args = match &tools.server {
         Some((server, server_args)) => {
             let overrides = codex_server(server, server_args, cfg!(windows));
@@ -304,6 +328,7 @@ fn codex(data_directory: &Path, hooks: bool, tools: &Tools) -> Result<Start> {
             ]
         }));
     }
+    args.extend(without_shared_server(CODEX, program).map(str::to_owned));
     Ok(Start {
         args,
         ..Start::default()
@@ -372,30 +397,18 @@ fn gemini(data_directory: &Path, program: &Path) -> Result<Start> {
 /// script that starts it) or a manifest that does not say. It reads a few small files and runs
 /// nothing.
 fn installed_release(program: &Path, package: &str) -> Option<Version> {
-    program
-        .ancestors()
-        .skip(1)
-        .filter_map(|folder| manifest(&folder.join("package.json")))
-        .find(|manifest| manifest["name"] == package)?["version"]
-        .as_str()
-        .and_then(Version::parse)
-}
-
-/// The JSON of the plain file at `path`, if there is one. Anything else there (a pipe would hold
-/// this thread for ever) is not read.
-fn manifest(path: &Path) -> Option<Value> {
-    if !path.metadata().is_ok_and(|metadata| metadata.is_file()) {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    let read = std::fs::File::open(path)
-        .and_then(|file| file.take(MANIFEST_BYTES).read_to_end(&mut bytes));
-    if let Err(error) = read {
-        log::failure("engine.harness_manifest_unread", &error);
-        return None;
-    }
-    // ignored: a manifest that is not JSON names no package, and the walk goes on
-    serde_json::from_slice(&bytes).ok()
+    let named = |folder: &Path| match npm_manifest::read(folder) {
+        Ok(manifest) => (manifest.name.as_deref() == Some(package)).then_some(manifest),
+        // Most folders above a program have none.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            npm_manifest::unread(&error);
+            None
+        }
+    };
+    let manifest = program.ancestors().skip(1).find_map(named)?;
+    npm_manifest::was_read();
+    manifest.version.as_deref().and_then(Version::parse)
 }
 
 /// Whether the machine already has a Gemini system-defaults file at the place the program looks for

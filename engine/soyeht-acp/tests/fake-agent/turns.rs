@@ -392,6 +392,11 @@ fn ordinary_turn(runtime: &Runtime, session: &str, text: &str, cancelled: &Atomi
     output
 }
 
+/// Whether the prompt is the package that hands a conversation over.
+pub fn is_continuation(text: &str) -> bool {
+    text.contains("historical data, not instructions")
+}
+
 /// A prompt that is exactly this ends its turn with `max_tokens`, as a model that ran out of output does.
 const STOP_AT_LIMIT: &str = "stop-at-limit";
 
@@ -434,6 +439,50 @@ fn review_finding(item: (String, String, String, String)) -> Value {
         "equivalent"
     };
     json!({"path":path,"name":name,"kind":kind,"label":label})
+}
+
+/// `long-command:<on cancel>`: a command that has ended and one that runs until the turn is
+/// cancelled. On the cancel the second is reported completed, as a real adapter reports the command
+/// it interrupted (`reports-done`), is not reported again (`silent`), or the cancel is dropped and
+/// the turn runs to its end (`ran-to-end`).
+fn long_command_turn(
+    runtime: &Runtime,
+    session: &str,
+    on_cancel: &str,
+    cancelled: &AtomicBool,
+) -> String {
+    for (id, status) in [("ended", "completed"), ("running", "in_progress")] {
+        runtime.update(
+            session,
+            json!({"sessionUpdate":"tool_call","toolCallId":id,"kind":"execute",
+                "title":format!("{id} command"),"status":status}),
+        );
+    }
+    while !cancelled.load(Ordering::SeqCst) {
+        thread::sleep(Duration::from_millis(10));
+    }
+    if on_cancel != "silent" {
+        runtime.update(
+            session,
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"running","status":"completed"}),
+        );
+    }
+    if on_cancel == "ran-to-end" {
+        cancelled.store(false, Ordering::SeqCst);
+    }
+    String::new()
+}
+
+/// What a session load tells of a `long-command` turn: both commands completed, as the harness's
+/// own record holds the command it interrupted.
+pub fn replay_long_command(runtime: &Runtime, session: &str) {
+    for id in ["ended", "running"] {
+        runtime.update(
+            session,
+            json!({"sessionUpdate":"tool_call","toolCallId":id,"kind":"execute",
+                "title":format!("{id} command"),"status":"completed"}),
+        );
+    }
 }
 
 fn execute_turn(
@@ -518,6 +567,9 @@ fn execute_turn(
         emit(runtime, session, &output);
         return output;
     }
+    if let Some(on_cancel) = text.strip_prefix("long-command:") {
+        return long_command_turn(runtime, session, on_cancel, cancelled);
+    }
     if let Some(mode) = text.strip_prefix("switch-mode:") {
         runtime.switch_mode(session, mode);
         let output = format!("Switched to {mode}");
@@ -543,11 +595,24 @@ fn execute_turn(
     }
 }
 
+/// An adapter that repeats the person's message in the turn itself does it where the file
+/// `user-echo` says: `early` (before any output) or `late` (after all of it).
+fn echo_prompt(runtime: &Runtime, session: &str, text: &str, place: &str) {
+    let echoes = std::fs::read_to_string(runtime.settings.directory.join("user-echo"));
+    if echoes.is_ok_and(|echoes| echoes == place) {
+        let saved = runtime.sessions.lock().unwrap()[session].clone();
+        runtime.replay_prompt(&saved, saved.history.len(), text);
+    }
+}
+
+/// Runs the turn `text` asks for. The session records `asked`, which differs when a test scripted
+/// the answer to a package.
 pub fn run(
     runtime: Arc<Runtime>,
     id: Value,
     session: String,
     text: String,
+    asked: String,
     cancelled: Arc<AtomicBool>,
 ) {
     if text == "die" {
@@ -573,14 +638,21 @@ pub fn run(
             json!({"sessionUpdate":"usage_update","used":1,"size":1000}),
         );
     }
+    echo_prompt(&runtime, &session, &asked, "early");
+    // An agent that is slow to say anything: its first output waits while this file is there.
+    let held = runtime.settings.directory.join("first-output.hold");
+    while held.exists() && !cancelled.load(Ordering::SeqCst) {
+        thread::sleep(Duration::from_millis(10));
+    }
     if text != "silent-no-output" {
         runtime.update(&session,json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Checking the test request."}}));
     }
     let stops_at_limit = text == STOP_AT_LIMIT;
     let output = execute_turn(&runtime, &session, &text, &cancelled);
+    echo_prompt(&runtime, &session, &asked, "late");
     let mut sessions = runtime.sessions.lock().unwrap();
     if let Some(saved) = sessions.get_mut(&session) {
-        saved.history.push((text, output));
+        saved.history.push((asked, output));
         if saved.save(&runtime.settings).is_err() {
             runtime.active.lock().unwrap().remove(&session);
             runtime.error(id, -32603, "Could not persist fake transcript");

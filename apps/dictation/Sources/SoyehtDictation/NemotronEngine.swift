@@ -24,7 +24,8 @@ public enum NemotronEngine {
       licenseURL: URL(string: "https://openmdw.ai/license/1-1/"),
       install: { report in try await NemotronModelHolder.shared.install(report: report) },
       isInstalled: { NemotronModelHolder.shared.isInstalled },
-      remove: { try NemotronModelHolder.shared.remove() }),
+      remove: { try NemotronModelHolder.shared.remove() },
+      olderCopy: NemotronModelHolder.shared.olderCopy),
     availability: Self.availability,
     make: { NemotronRecognizer() })
 

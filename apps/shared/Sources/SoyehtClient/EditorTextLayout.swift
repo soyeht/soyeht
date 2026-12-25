@@ -45,14 +45,25 @@
     }
 
     /// Puts a local edit on screen and follows the caret. The editor writes its edits into the
-    /// storage itself, so AppKit does not scroll to them as it does for its own typing.
-    public static func apply(_ plan: EditorInputPlan, to textView: NSTextView) {
+    /// storage itself, so AppKit does not scroll to them as it does for its own typing. Typed text looks
+    /// like the text beside it until its page is drawn; where there is none it gets `attributes`,
+    /// the look of a page, and not AppKit's default font, colour and line height.
+    public static func apply(
+      _ plan: EditorInputPlan, to textView: NSTextView,
+      attributes: @autoclosure () -> [NSAttributedString.Key: Any]
+    ) {
       let changes = plan.replacements.filter { $0.range.length > 0 || !$0.text.isEmpty }
       if !changes.isEmpty {
         let storage = textView.textStorage
         storage?.beginEditing()
         for replacement in changes.sorted(by: { $0.range.location > $1.range.location }) {
-          storage?.replaceCharacters(in: replacement.range, with: replacement.text)
+          guard storage?.length == replacement.range.length else {
+            storage?.replaceCharacters(in: replacement.range, with: replacement.text)
+            continue
+          }
+          storage?.replaceCharacters(
+            in: replacement.range,
+            with: NSAttributedString(string: replacement.text, attributes: attributes()))
         }
         storage?.endEditing()
         textView.didChangeText()
@@ -71,6 +82,24 @@
         || (range.location > before.location && NSMaxRange(range) == NSMaxRange(before))
       let end = startMoved ? range.location : NSMaxRange(range)
       textView.scrollRangeToVisible(NSRange(location: end, length: 0))
+    }
+
+    /// Scrolls to where the text was scrolled before, or as near to it as the text now reaches.
+    public static func scroll(_ textView: NSTextView, to place: NSPoint) {
+      guard let scroll = textView.enclosingScrollView else { return }
+      let clip = scroll.contentView
+      let y = min(max(0, place.y), max(0, textView.frame.height - clip.bounds.height))
+      clip.scroll(to: NSPoint(x: 0, y: y))
+      if place.x > 0, let layout = textView.layoutManager, let container = textView.textContainer {
+        // The view is as wide as the lines that are laid out.
+        let origin = textView.textContainerOrigin
+        layout.ensureLayout(
+          forBoundingRect: clip.bounds.offsetBy(dx: -origin.x, dy: -origin.y), in: container)
+        textView.sizeToFit()
+        let x = min(place.x, max(0, textView.frame.width - clip.bounds.width))
+        clip.scroll(to: NSPoint(x: x, y: y))
+      }
+      scroll.reflectScrolledClipView(clip)
     }
 
     /// The paragraph style of code: fixed line height, tab stops every

@@ -26,8 +26,23 @@ extension EngineClient {
   /// The one way a pane enters the replica: a pane closed since the last snapshot is refused.
   @discardableResult func upsertPane(_ pane: Pane) -> Bool {
     guard !closedPaneIds.contains(pane.paneId) else { return false }
+    let known = paneStore.allUntracked.first { $0.paneId == pane.paneId }
     paneStore.upsert(pane)
+    if pane.paneId == selectedPaneId {
+      if let known {
+        // The engine moved the selected pane: the window stays, and the selection stays in it.
+        if known.workspaceId != pane.workspaceId {
+          moveSelection(
+            to: selection(in: windowWorkspaceId ?? known.workspaceId, keeping: pane.paneId))
+        }
+      } else {
+        // A pane can be selected before the engine's event about it arrives.
+        workspaceReturns.selected(pane)
+        showWorkspace(pane.workspaceId)
+      }
+    }
     paneSizes.holderChanged(pane.paneId)
+    renderedViews.paneChanged(pane)
     return true
   }
 
@@ -61,18 +76,21 @@ extension EngineClient {
     editorWorkspace.missingFolders.remove(workspaceId)
     projectTrust.forget(workspaceId)
     avatars.forget(workspaceId)
+    workspaceReturns.forget(workspaceId: workspaceId)
   }
   /// Forgets a pane and everything this client kept for it. When it was selected, the selection
-  /// moves to another pane of the same workspace before any other workspace's.
+  /// moves to the pane to return to in the workspace on screen, or to none: never to a pane of
+  /// another workspace, which the person cannot see.
   func removePane(_ paneId: String?) {
     guard let paneId else { return }
     closedPaneIds.insert(paneId)
     avatarPanes.close(paneId)
-    renderedViews.forget(paneId)
+    renderedViews.remove(paneId)
     paneSizes.forget(paneId)
     let closing = pane(paneId)
-    let workspaceId = closing?.workspaceId
+    let shown = selectedPaneId == paneId ? shownWorkspaceId : nil
     paneStore.remove(paneId)
+    workspaceReturns.forget(paneId: paneId)
     // The last tab closing leaves the empty editor place, which has no file to explain.
     if let closing, closing.mode == .editor,
       !panes.contains(where: { $0.mode == .editor && $0.workspaceId == closing.workspaceId })
@@ -93,7 +111,7 @@ extension EngineClient {
     discardWritingPane(paneId)
     discardWebPane(paneId)
     guard selectedPaneId == paneId else { return }
-    select((panes.first { $0.workspaceId == workspaceId } ?? panes.first)?.paneId)
+    moveSelection(to: selection(in: shown, keeping: nil))
   }
 
   /// Settles the failure of a load nobody asked for. A failure that says the connection failed (a
@@ -161,6 +179,13 @@ extension EngineClient {
     ) { try await self.loadAgentPane(paneId, replacing: replacing) }
   }
 
+  /// Reads the pane's transcript now when a view shows it, and when it is shown otherwise. A turn
+  /// that starts or ends asks for it: the person's message enters the transcript as its turn starts,
+  /// and no `pane.update` carries it (contract 04, R17).
+  func readShownAgent(_ paneId: String) {
+    if agentPanes.isShown(paneId) { refreshAgent(paneId) } else { agentPanes.markStale(paneId) }
+  }
+
   /// The engine dropped the pane's transcript: the view is emptied, then read again.
   func dropConversation(_ paneId: String) {
     // What streamed before the reset is written first, so it is dropped with the rest.
@@ -171,6 +196,74 @@ extension EngineClient {
     }
     agentSessionStarts[paneId, default: 0] &+= 1
     refreshAgent(paneId, replacing: true)
+  }
+
+  typealias WaitingPrompts = (items: [PromptItem], paused: Bool)
+
+  /// Reads what an agent pane shows, its waiting list and its transcript, and applies both in one
+  /// step, so that a prompt is on screen exactly once.
+  func loadAgentPane(_ paneId: String, replacing: Bool) async throws {
+    let revision = connectionRevision
+    let conversation = agentPanes[paneId]?.conversation ?? 0
+    agentPanes.beginRead(paneId)
+    // The queue first. A prompt whose turn starts between the two answers is then in both, and the
+    // transcript wins; the other way round it would be in neither.
+    let waiting: Result<WaitingPrompts, any Error>
+    do { waiting = .success(try await readAgentQueue(paneId)) } catch { waiting = .failure(error) }
+    let result = try await request(
+      .paneTranscript,
+      .encoded(PaneTranscriptParams(paneId: paneId, limit: ClientPolicy.pageSizeTranscript))
+    )
+    .decoded(PaneTranscriptResult.self)
+    guard connected && connectionRevision == revision,
+      panes.contains(where: { $0.paneId == paneId && $0.mode == .agent })
+    else { return }
+    // A conversation started over while the page was on its way is read again by its event.
+    guard (agentPanes[paneId]?.conversation ?? 0) == conversation else { return }
+    partials.flush()
+    // In one step, so that a prompt goes from the waiting list to the transcript with no frame
+    // that shows it twice or not at all.
+    agentPanes.update(paneId) {
+      $0.mergeTranscriptPage(result, replacing: replacing)
+      switch waiting {
+      case .success(let read): $0.setQueue(read)
+      case .failure: $0.setQueue(($0.queue, $0.queuePaused))
+      }
+    }
+    _ = try waiting.get()
+    // The pane is read when its queue is too: a failed queue read leaves it for the next one.
+    agentPanes.finishRead(paneId)
+    if connected && connectionRevision == revision { agentTranscriptRevisions[paneId] = revision }
+  }
+
+  /// Reads the waiting list alone. A prompt that left it has started or was removed, and only the
+  /// transcript says which: the list shown stays until both are read.
+  func loadAgentQueue(_ paneId: String) async throws {
+    let waiting = try await readAgentQueue(paneId)
+    let listed = Set(waiting.items.map(\.promptId))
+    if agentPanes[paneId]?.queue.allSatisfy({ listed.contains($0.promptId) }) ?? true {
+      agentPanes.update(paneId) { $0.setQueue(waiting) }
+    } else {
+      readShownAgent(paneId)
+    }
+  }
+
+  private func readAgentQueue(_ paneId: String) async throws -> WaitingPrompts {
+    var cursor: String?
+    var items: [PromptItem] = []
+    var paused = false
+    repeat {
+      let result = try await request(
+        .paneQueueList,
+        .encoded(
+          PaneQueueListParams(paneId: paneId, cursor: cursor, limit: ClientPolicy.pageSizeQueue))
+      )
+      .decoded(PaneQueueListResult.self)
+      items.append(contentsOf: result.items)
+      paused = result.paused ?? false
+      cursor = result.nextCursor
+    } while cursor != nil && items.count < ClientPolicy.capsWaitingMessages
+    return (items, paused)
   }
 
   func olderTranscriptParams(_ paneId: String) -> PaneTranscriptParams? {

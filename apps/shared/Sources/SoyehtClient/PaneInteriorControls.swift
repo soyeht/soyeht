@@ -22,6 +22,9 @@ public enum PaneInteriorMetrics {
   public static let touchTarget: CGFloat = DesignTokens.PaneInterior.touchTarget
   /// The side of a small icon-only control where a pointer, not a finger, presses it.
   public static let iconButtonSize: CGFloat = DesignTokens.PaneInterior.iconButtonSize
+  /// What shows the end of the newest message at the end of a transcript: its sender, a line of
+  /// its text and the room under it.
+  public static let newestMessageRoom: CGFloat = DesignTokens.PaneInterior.newestMessageRoom
   public static let pillHorizontalPadding: CGFloat = DesignTokens.PaneInterior.pillHorizontalPadding
   public static let pillVerticalPadding: CGFloat = DesignTokens.PaneInterior.pillVerticalPadding
   /// Type sizes of the approved interior: Inter for prose and controls, mono for code.
@@ -61,6 +64,11 @@ public struct PanePillButtonStyle: ButtonStyle {
     self.init(
       role, font: style.controlFont.weight(.bold), ink: style.ink, face: style.face,
       well: style.well, danger: style.danger)
+  }
+
+  /// The same pill in another role.
+  func with(_ role: Role) -> PanePillButtonStyle {
+    PanePillButtonStyle(role, font: font, ink: ink, face: face, well: well, danger: danger)
   }
 
   public func makeBody(configuration: Configuration) -> some View {
@@ -144,5 +152,14 @@ extension View {
     overlay(alignment: .bottom) {
       Rectangle().fill(color).frame(height: PaneInteriorMetrics.separatorWidth)
     }
+  }
+}
+
+/// Draws the label as it is, also while disabled, and dims it only while pressed. `.plain` fades
+/// a disabled label: the composer's send keeps the approved full `ink`, and a row that cannot be
+/// chosen yet keeps words that can be read.
+struct UnfadedButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.opacity(configuration.isPressed ? PaneInteriorMetrics.pressedOpacity : 1)
   }
 }

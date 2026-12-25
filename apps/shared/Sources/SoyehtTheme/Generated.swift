@@ -270,6 +270,7 @@ public enum DesignTokens {
     public static let newPaneFormHeight: CGFloat = 150
     public static let newPaneMetadataHeight: CGFloat = 32
     public static let newPaneCompactFooterHeight: CGFloat = 64
+    public static let newPaneHintTextWidth: CGFloat = 180
   }
 
   public enum Layout {
@@ -308,9 +309,9 @@ public enum DesignTokens {
     public static let switchPopoverWidth: CGFloat = 380
     public static let harnessPickerWidth: CGFloat = 420
     public static let harnessListHeight: CGFloat = 260
+    public static let switchConfigurationHeight: CGFloat = 132
     public static let searchFieldHeight: CGFloat = 32
     public static let modelFieldHeight: CGFloat = 30
-    public static let newTaskSheetTopInset: CGFloat = 47
     public static let taskDot: CGFloat = 6
     public static let newTaskSheetWidth: CGFloat = 560
     public static let taskListMinimumWidth: CGFloat = 960
@@ -370,6 +371,7 @@ public enum DesignTokens {
     public static let sendButtonSize: CGFloat = 28
     public static let touchTarget: CGFloat = 44
     public static let iconButtonSize: CGFloat = 28
+    public static let newestMessageRoom: CGFloat = 77
     public static let pillHorizontalPadding: CGFloat = 16
     public static let pillVerticalPadding: CGFloat = 8
     public static let bodyPointSize: CGFloat = 14
@@ -398,7 +400,7 @@ public enum DesignTokens {
     public static let ringLineWidth: CGFloat = 3
     public static let contextSpacing: CGFloat = 6
     public static let contextHorizontalPadding: CGFloat = 4
-    public static let chipsMinimumWidth: CGFloat = 112
+    public static let chipMinimumWidth: CGFloat = 72
     public static let contextPercentageWidth: CGFloat = 30
   }
 

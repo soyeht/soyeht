@@ -7,7 +7,11 @@ use soyeht_platform::{
 use soyeht_protocol::profile::ENGINE_SOCKET;
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, Ordering},
+        mpsc,
+    },
     thread::JoinHandle,
 };
 
@@ -28,13 +32,14 @@ fn engine(directory: &Path, expected: usize) -> JoinHandle<Vec<u8>> {
     })
 }
 
-/// A service manager that takes `slow` to answer `started`, and starts an engine in `engine` when
-/// it has one.
+/// A service manager that answers `started`, once it is let go when it has a `gate`, and starts an
+/// engine in `engine` when it has one.
 struct Fake {
     started: Started,
     engine: Option<PathBuf>,
-    slow: Duration,
+    gate: Option<Mutex<mpsc::Receiver<()>>>,
     asked: AtomicU32,
+    answered: AtomicU32,
 }
 
 impl Fake {
@@ -42,8 +47,9 @@ impl Fake {
         Arc::new(Self {
             started,
             engine,
-            slow: Duration::ZERO,
+            gate: None,
             asked: AtomicU32::new(0),
+            answered: AtomicU32::new(0),
         })
     }
 }
@@ -51,7 +57,14 @@ impl Fake {
 impl Services for Fake {
     fn start(&self) -> Started {
         self.asked.fetch_add(1, Ordering::SeqCst);
-        std::thread::sleep(self.slow);
+        if let Some(gate) = &self.gate {
+            // A timeout only ends the wait of a test that failed.
+            gate.lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(30))
+                .ok();
+        }
+        self.answered.fetch_add(1, Ordering::SeqCst);
         if let Some(directory) = &self.engine {
             engine(directory, 0);
         }
@@ -119,19 +132,17 @@ fn every_failure_comes_before_the_greeting_with_the_status_the_route_reads() {
     assert_eq!(reason(End::Refused), "refused");
     assert_eq!(reason(End::Failed), "failed");
     // A service manager that is still at it at the bound did not start them: the bound is all of it.
+    let (release, gate) = mpsc::channel();
     let slow = Arc::new(Fake {
         started: Started::Asked,
         engine: None,
-        slow: Duration::from_secs(5),
+        gate: Some(Mutex::new(gate)),
         asked: AtomicU32::new(0),
+        answered: AtomicU32::new(0),
     });
-    let began = Instant::now();
     assert_eq!(run(&directory, Some(&slow), b""), (End::NotStarted, vec![]));
-    assert!(
-        began.elapsed() < Duration::from_secs(2),
-        "{:?}",
-        began.elapsed()
-    );
+    assert_eq!(slow.answered.load(Ordering::SeqCst), 0, "it was waited for");
+    release.send(()).unwrap();
     assert_eq!(End::Ended.status(), 0);
     std::fs::remove_dir_all(directory).unwrap();
 }

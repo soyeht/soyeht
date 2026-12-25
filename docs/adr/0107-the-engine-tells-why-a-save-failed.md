@@ -92,9 +92,12 @@ autosave), and its draft stays in the store.
 
 - Both clients show "not saved" in the header and a banner under the tabs with the reason and a
   "Save again" button; the tab's close button is the other way out. The desktop's text,
-  screenplay and presentation panes show the same strip through the same code. The Mac's writing
-  panes do not yet. Closing does not delete the stored draft, and nothing in the app brings it
-  back once the file is gone (it returns if the file is opened again).
+  screenplay and presentation panes show the same strip through the same code. So do the writing
+  panes of the Mac, the iPhone and the iPad, through one rule (`FileState` and
+  `EditorFileView.notices` in `apps/shared`). Closing does not delete the stored draft, and
+  nothing in the app brings it back once the file is gone (it returns if the file is opened again).
+- Only a failed save is announced. A watched file that is removed or becomes unreadable while
+  nothing is unsaved is not, so its pane says so only after a save fails.
 - A failed save is no longer a client timeout. The desktop client's wait ends at the first
   `saveFailure` or when the file is clean, and a wait that runs out shows nothing of its own.
 - `file.save` and `file.save_failed` are new wire names: `x-methods`, `x-events`, the generated

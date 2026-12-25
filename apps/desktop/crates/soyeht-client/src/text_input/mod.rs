@@ -35,6 +35,10 @@ pub struct TextInput {
     /// The cell the caret keeps while it moves up and down through lines of different lengths.
     desired: Option<usize>,
     history: History,
+    /// The person's edits are not taken: the text is what something else says it is.
+    locked: bool,
+    /// An edit of the person's was not taken since this was last asked.
+    refused: bool,
 }
 
 /// Line breaks as one `\n`: pasted text may bring `\r\n` or a lone `\r`.
@@ -106,6 +110,30 @@ impl TextInput {
         *self = Self::default();
     }
 
+    /// Locked, the text is read, selected and copied, and no edit of the person's changes it.
+    /// [`TextInput::load`] still does.
+    pub fn set_locked(&mut self, locked: bool) {
+        self.locked = locked;
+        if locked {
+            self.marked = None;
+        }
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
+    /// Whether an edit was not taken since this was last asked.
+    pub fn take_refused(&mut self) -> bool {
+        std::mem::take(&mut self.refused)
+    }
+
+    /// Whether an edit is not to be made, which is then remembered for `take_refused`.
+    fn refuses(&mut self) -> bool {
+        self.refused |= self.locked;
+        self.locked
+    }
+
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             text: self.text.clone(),
@@ -125,6 +153,9 @@ impl TextInput {
     /// Replaces `range` with `text` and puts the caret after it. With `kind` the edit is
     /// recorded for undo.
     fn splice(&mut self, range: Range<usize>, text: &str, kind: Option<Kind>) {
+        if self.refuses() {
+            return;
+        }
         if let Some(kind) = kind {
             let collapsed = !self.has_selection() && !self.is_composing();
             let (text, anchor, head) = (&self.text, self.anchor, self.head);
@@ -164,6 +195,9 @@ impl TextInput {
     pub fn cut(&mut self) -> Option<String> {
         let range = self.selection();
         let cut = self.selected_text()?.to_owned();
+        if self.refuses() {
+            return None;
+        }
         self.splice(range, "", Some(Kind::Other));
         Some(cut)
     }
@@ -208,6 +242,9 @@ impl TextInput {
     }
 
     pub fn undo(&mut self) -> bool {
+        if self.refuses() {
+            return false;
+        }
         let current = self.snapshot();
         let Some(state) = self.history.undo(current) else {
             return false;
@@ -217,6 +254,9 @@ impl TextInput {
     }
 
     pub fn redo(&mut self) -> bool {
+        if self.refuses() {
+            return false;
+        }
         let current = self.snapshot();
         let Some(state) = self.history.redo(current) else {
             return false;
@@ -399,6 +439,9 @@ impl TextInput {
         text: &str,
         selected: Option<Range<usize>>,
     ) {
+        if self.refuses() {
+            return;
+        }
         let starting = !self.is_composing();
         let range = self.replaced(range);
         let kind = starting.then_some(Kind::Other);

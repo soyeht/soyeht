@@ -155,7 +155,6 @@ impl Core {
             file: document(&prepared.file).map_err(errors::storage)?,
         })
         .map_err(|_| errors::internal("File format result serialization failed"))?;
-        let file = prepared.file.clone();
         self.languages
             .get_mut(key)
             .ok_or_else(|| errors::internal("Language server disappeared"))?
@@ -170,7 +169,7 @@ impl Core {
             &intent.fingerprint,
             Some(&actor),
             |change| {
-                change.save_editor_file(&file)?;
+                prepared.persist(change)?;
                 change.save_language_server_checkpoint(&checkpoint)?;
                 Ok((result.clone(), Vec::new()))
             },
@@ -199,7 +198,7 @@ fn format_edits(value: &Value) -> Result<Vec<TextEdit>> {
         .into_iter()
         .map(|edit| {
             Ok(TextEdit {
-                range: super::runtime::wire_range(edit.range),
+                range: super::incoming::wire_range(edit.range),
                 text: edit.text,
             })
         })

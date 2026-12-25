@@ -43,6 +43,17 @@ private func harness(_ id: String, name: String? = nil, available: Bool = true) 
   #expect(!form.canCreate(harnesses: [], submitting: true))
 }
 
+@Test func theFormSaysWhyItCannotCreateThePane() {
+  func refusal(_ directory: String, answers: Bool = true, folders: Bool = true) -> String? {
+    NewPaneForm(kind: .terminal, directory: directory)
+      .refusal(harnesses: [], engineAnswers: answers, choosesFolders: folders)
+  }
+  #expect(refusal("/w") == nil)
+  #expect(refusal("") == NewPaneBlocker.noFolder.explanation)
+  #expect(refusal("", folders: false) == ClientPolicy.machineFolderNotChoosable)
+  #expect(refusal("/w", answers: false) == PaneMenuAvailability.waitsForEngine)
+}
+
 @Test func choosingAnotherHarnessDropsTheModelEffortAndModeOfTheOldOne() {
   var form = NewPaneForm()
   form.chooseHarness("a")
@@ -122,6 +133,40 @@ private func harness(_ id: String, name: String? = nil, available: Bool = true) 
   #expect(created["model"].string == "m")
   #expect(created["effort"].string == nil)
   #expect(created["permissionMode"].string == "plan")
+}
+
+/// The first pane of a workspace made for it, the next one the arrangement places beside it, and one
+/// made where no stage is known (a phone), whose size stays the engine's default.
+@MainActor @Test func aNewTerminalStartsAtTheSizeOfThePlaceItWillHave() async throws {
+  let (client, sent) = creatingEngine(folder: "/repo", name: "repo")
+  let room = NewTerminalRoom(
+    stage: PaneLayoutSize(width: 1_400, height: 900), sizing: PaneLayoutFixture.sizing,
+    halo: PaneLayoutFixture.halo,
+    cell: PaneLayoutFontMetric(characterWidth: 8, lineHeight: 17, pointSize: 13), scrollerWidth: 16)
+  var form = NewPaneForm(kind: .terminal, directory: "/repo")
+  func created() throws -> TerminalGrid {
+    let request = try #require(sent.requests.last { $0.0 == .paneCreate }).1
+    return try TerminalGrid(
+      cols: #require(request["cols"].int), rows: #require(request["rows"].int))
+  }
+
+  _ = try await client.createPane(form, room: room)
+  let first = try PaneLayoutFixture.workspace([.terminal])
+  #expect(try room.grid(of: "\(PaneLayoutKind.terminal)-0", in: first) == created())
+
+  client.panes = [PaneLayoutFixture.pane("p1", workspace: "w1", mode: .terminal)]
+  _ = try await client.createPane(form, room: room)
+  let second = try PaneLayoutFixture.workspace([.terminal, .terminal])
+  #expect(try room.grid(of: "\(PaneLayoutKind.terminal)-1", in: second) == created())
+
+  // A harness that runs in the terminal has the place of a shell.
+  form.terminalHarness = "h"
+  _ = try await client.createPane(form, room: room)
+  #expect(try room.grid(of: "\(PaneLayoutKind.terminal)-1", in: second) == created())
+  #expect(sent.requests.last?.1["harness"].string == "h")
+
+  _ = try await client.createPane(form)
+  #expect(sent.requests.last?.1["cols"].int == nil)
 }
 
 /// The cases of `contracts/vectors/new-pane-form.json`, which the desktop client passes as well.
@@ -240,4 +285,14 @@ private func vectorHarnesses(_ vector: JsonValue, _ item: JsonValue) throws -> [
     baseTree: base, placeholder: placeholder, placement: .arranged(rule: .initialByType))
   #expect(split.fillsSlot)
   #expect(!arranged.fillsSlot)
+}
+
+/// The hint that names the shortcut to the message is drawn only where the text keeps its width
+/// beside it, so the two are never drawn over each other.
+@Test func aNarrowNewPanePromptGivesUpTheShortcutHint() {
+  let room = PaneLayoutContentMetrics.newPanePromptTrailingInset
+  let narrowest = PaneLayoutContentMetrics.newPaneHintTextWidth + room
+  #expect(NewPanePromptLayout.shortcutHintRoom(fieldWidth: narrowest) == room)
+  #expect(NewPanePromptLayout.shortcutHintRoom(fieldWidth: narrowest - 1) == nil)
+  #expect(NewPanePromptLayout.shortcutHintRoom(fieldWidth: 0) == nil)
 }

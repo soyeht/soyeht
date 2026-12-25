@@ -21,8 +21,13 @@ public struct AgentTickerContext: Sendable {
   /// When the running turn started, as this device saw it.
   public let turnStartedAt: Date?
   public let now: Date
+  /// The folder of the pane's workspace, which paths are shown against.
+  public let root: String?
 
-  public init(pane: Pane?, view: AgentPaneView, turnStartedAt: Date?, now: Date) {
+  public init(
+    pane: Pane?, view: AgentPaneView, turnStartedAt: Date?, now: Date, root: String? = nil
+  ) {
+    self.root = root
     self.pane = pane
     self.view = view
     self.turnStartedAt = turnStartedAt
@@ -57,12 +62,12 @@ public struct AgentACPTickerSource: AgentTickerSource {
     let messages = Self.latestTurn(context.view.messages)
     var items: [AgentTickerItem] = []
     let tools = Self.liveTools(messages)
-    if let now = current(messages: messages, latestTool: tools.first) {
+    if let now = current(messages: messages, latestTool: tools.first, root: context.root) {
       items.append(now)
     }
     let history = tools.dropFirst(items.isEmpty ? 0 : 1).prefix(ClientPolicy.capsTickerHistory)
     items += history.map { tool in
-      AgentTickerItem(id: "tool-\(tool.toolCallId)", text: Self.describe(tool))
+      AgentTickerItem(id: "tool-\(tool.toolCallId)", text: Self.describe(tool, root: context.root))
     }
     // The title is the agent's own words, in Markdown like its replies.
     if let title = context.pane?.title.map(MarkdownReply.plainLine), !title.isEmpty {
@@ -102,9 +107,9 @@ public struct AgentACPTickerSource: AgentTickerSource {
   }
 
   /// The current activity: the plan step in progress and the latest tool call.
-  private func current(messages: ArraySlice<TranscriptMessage>, latestTool: ToolCall?)
-    -> AgentTickerItem?
-  {
+  private func current(
+    messages: ArraySlice<TranscriptMessage>, latestTool: ToolCall?, root: String?
+  ) -> AgentTickerItem? {
     var parts: [String] = []
     if let plan = messages.last(where: { $0.kind == .plan })?.plan, !plan.isEmpty,
       let step = plan.firstIndex(where: { $0.status == .in_progress })
@@ -114,7 +119,7 @@ public struct AgentACPTickerSource: AgentTickerSource {
         "Step \(step + 1)/\(plan.count): \(MarkdownReply.plainLine(plan[step].content))")
     }
     if let tool = latestTool {
-      parts.append(Self.describe(tool))
+      parts.append(Self.describe(tool, root: root))
     }
     guard !parts.isEmpty else { return nil }
     return AgentTickerItem(id: "now", text: parts.joined(separator: " · "))
@@ -134,36 +139,68 @@ public struct AgentACPTickerSource: AgentTickerSource {
     }
   }
 
-  /// What the call works on: the file name of its first location, else the title as it is, cut
-  /// to its file name when it is a path (no space, a separator in it).
-  static func subject(_ tool: ToolCall) -> String {
-    if let location = tool.locations.first { return WorkspaceFolderPolicy.name(of: location.path) }
+  /// Whether a call of this kind works on the files it names, so it is told by its file. Any
+  /// other, a command above all, is told by its title: its location is only where it ran.
+  private static func namesItsFile(_ kind: String?) -> Bool {
+    switch kind {
+    case "read", "edit", "delete", "move": true
+    default: false
+    }
+  }
+
+  private static func said(_ parts: String...) -> String {
+    parts.filter { !$0.isEmpty }.joined(separator: " ")
+  }
+
+  /// What the call works on, as the header says it: the first line of `named`, its runs of
+  /// whitespace as one space, cut at `capsTickerSubjectChars`.
+  static func subject(_ tool: ToolCall, root: String? = nil) -> String {
+    let line =
+      named(tool, root: root).trimmingCharacters(in: .whitespacesAndNewlines)
+      .split(whereSeparator: \.isNewline).first ?? ""
+    let words = line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    return NeedsYouPolicy.clipped(words, to: ClientPolicy.capsTickerSubjectChars)
+  }
+
+  /// The file name of the call's first location when its kind works on files (or it has no
+  /// title), else the title, with the workspace folder taken off its paths as its row does, and
+  /// cut to its file name when it is a path (no space, a separator in it).
+  private static func named(_ tool: ToolCall, root: String?) -> String {
     let title = tool.title.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let location = tool.locations.first, namesItsFile(tool.kind) || title.isEmpty {
+      return WorkspaceFolderPolicy.name(of: location.path)
+    }
     let isPath =
       !title.isEmpty && title.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
       && title.contains(where: { $0 == "/" || $0 == "\\" })
-    return isPath ? WorkspaceFolderPolicy.name(of: title) : title
+    if isPath { return WorkspaceFolderPolicy.name(of: title) }
+    return ToolRowText(tool: tool, root: root).title.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   /// A call of a kind with words is told with them ("✓ Edited calc.py", "Editing calc.py",
-  /// "✕ Editing calc.py failed", "Waiting: Editing calc.py"); any other with its status.
-  static func describe(_ tool: ToolCall) -> String {
-    let subject = subject(tool)
+  /// "✕ Editing calc.py failed", "Waiting: Editing calc.py", "Cancelled: Editing calc.py"); any
+  /// other with its status.
+  static func describe(_ tool: ToolCall, root: String? = nil) -> String {
+    let subject = subject(tool, root: root)
     if let words = words(tool.kind) {
       switch tool.status {
-      case .completed: return "\u{2713} \(words.done) \(subject)"
-      case .failed: return "\u{2715} \(words.now) \(subject) failed"
-      case .pending: return "Waiting: \(words.now) \(subject)"
-      case .in_progress: return "\(words.now) \(subject)"
+      case .completed: return said("\u{2713}", words.done, subject)
+      case .failed: return said("\u{2715}", words.now, subject, "failed")
+      case .pending: return said("Waiting:", words.now, subject)
+      case .in_progress: return said(words.now, subject)
+      case .cancelled: return said("Cancelled:", words.now, subject)
       case .unknown: return subject
       }
     }
+    // Nothing names the call: its kind does.
+    let named = subject.isEmpty ? tool.kind ?? "tool" : subject
     switch tool.status {
-    case .pending: return "Waiting: \(subject)"
-    case .in_progress: return "Running \(subject)"
-    case .completed: return "Done: \(subject)"
-    case .failed: return "Failed: \(subject)"
-    case .unknown: return subject
+    case .pending: return "Waiting: \(named)"
+    case .in_progress: return "Running \(named)"
+    case .completed: return "Done: \(named)"
+    case .failed: return "Failed: \(named)"
+    case .cancelled: return "Cancelled: \(named)"
+    case .unknown: return named
     }
   }
 }
@@ -176,10 +213,13 @@ public struct AgentTurnClock: Equatable, Sendable {
 
   public init() {}
 
-  public mutating func observe(activePromptId: String?, now: Date) {
-    guard activePromptId != promptId else { return }
+  /// Returns whether a turn started since the last look.
+  @discardableResult
+  public mutating func observe(activePromptId: String?, now: Date) -> Bool {
+    guard activePromptId != promptId else { return false }
     promptId = activePromptId
     startedAt = activePromptId == nil ? nil : now
+    return activePromptId != nil
   }
 }
 

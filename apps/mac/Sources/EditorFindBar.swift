@@ -29,7 +29,7 @@ struct EditorFindBar: View {
         Text(find.status)
           .font(MacTheme.mono(MacTheme.TypeScale.small))
           .foregroundStyle(find.problem == nil ? MacTheme.secondary : MacTheme.danger)
-          .lineLimit(1).frame(minWidth: 72, alignment: .trailing)
+          .lineLimit(1).frame(minWidth: 72, alignment: .trailing).help(find.status)
         iconButton("chevron.up", help: "Previous match (⇧⌘G)", action: find.previousMatch)
           .keyboardShortcut(
             focus == nil ? nil : KeyboardShortcut("g", modifiers: [.command, .shift])
@@ -56,6 +56,7 @@ struct EditorFindBar: View {
     .onAppear { focus = .query }
     .onChange(of: find.fieldFocusRequest) { focus = .query }
     .onChange(of: revision) { find.refresh() }
+    .onChange(of: client.connectionRevision) { find.refresh() }
   }
 
   private func field(_ title: String, text: Binding<String>, _ kind: Field) -> some View {

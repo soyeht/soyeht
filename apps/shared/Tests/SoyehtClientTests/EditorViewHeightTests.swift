@@ -87,7 +87,7 @@
         EditorEditing.insertionPlan(
           text: textView.string, viewportStartLine: UInt32(first),
           ranges: [textView.selectedRange()], inserted: text, language: .plain_text))
-      EditorTextLayout.apply(plan, to: textView)
+      EditorTextLayout.apply(plan, to: textView, attributes: [:])
     }
 
     /// Puts the scroll bar's knob at `place` of its way, as a drag does.

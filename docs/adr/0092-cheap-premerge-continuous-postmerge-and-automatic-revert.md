@@ -417,3 +417,83 @@ runs under `recheck` (an older version wrote it) is a candidate.
 
 A control that fails twice is counted in `flakes.json` too: it is the same evidence. The cost is at most
 two more runs of one step, only when a commit is about to be named.
+
+## Amendment (2026-12-24): the hosted Macs verify Swift code before the merge
+
+The whole Swift tests, the dictation tests and the two app builds were steps of the full tier only. An
+author who wanted them before the merge waited for the one build line of the owner's Mac, behind every other
+change, or learned of a failure from main.
+
+The hosted check now runs them for the pull request that changes Swift code, on two Macs: `gate mac` (the engine
+programs and `swift test` of `apps/shared`) and `gate mac-apps` (the format check, the watch build, the dictation
+tests, the Mac and the iPhone app, unsigned). They are parts of `merge-gate` like the others, so a change
+whose Swift test fails there does not get a green `check-all`.
+
+- One table says what a path selects: `APPLE_AREAS` in `gate_plan.py`, read by the local gate of both tiers and
+  by the hosted one. `hosted_gate.py` adds the `full` steps of the areas `FULL_ON_MAC` that the plan selected,
+  and takes out the fast steps that stand in for them. No path is named a second time.
+- The area `swift` was too coarse for that, so three of its steps have an area of their own: `swift_client`
+  (the client against the engine, which an engine change selects), `swift_format` and `watch_app`. The local
+  fast gate is narrower for it: a change of the engine alone no longer runs the watch build, the format check or
+  `swift build`, and the watch build runs only for what the watch app links. `test_gate_plan_apple.py` holds the
+  table to `Package.swift`, the Xcode project and the paths the Swift tests read.
+- The local fast gate has no new step.
+- A hosted Mac never runs the editor measurement (a VM of the owner) or the Android app (its toolchains are not
+  on the runner). A signed app and the owner's hosts are in no step of the gate. The log of the job `plan`
+  names, in every run, each step of the full tier that the run leaves out and why.
+
+What an event does to the Mac parts:
+
+| Event | Base is main | Base is another branch |
+| --- | --- | --- |
+| open, push, reopen | the parts of the change, as part of the gate | the Mac parts alone, and only for Swift code |
+| change of base | the gate runs, against the new base | the Mac parts alone, against the new base |
+| edit of the title or body | starts and cancels nothing | starts and cancels nothing |
+| merge or close | cancels what is running, starts nothing | the same |
+
+The runs of the code of one pull request are one concurrency group, so a change of base also cancels the run
+against the old base. Before this, nothing stopped a run when its pull request was merged. The landing of a
+stack changes the base of each upper pull request to main seconds before it merges it: the gate that this
+starts is now cancelled by the merge. The group is named by the number of the pull request and not by the ref,
+because the ref of a merged pull request is main, whose run would be cancelled.
+
+A pull request into another branch still has no gate: its Mac parts are a job that neither `merge-gate` nor
+`check-all` waits for or reads. They cost one short Linux job for each push, one or two Mac jobs when Swift
+code changed, and a second run when the base becomes main.
+
+**A part that never ran is no verdict.** When a part does not pass, the job `parts-outcome` prints one line for
+each. If one failed, the gate is red. If none failed and one never got a runner, `merge-gate` and `check-all`
+are skipped, neither red nor green, and the job prints the command that runs the part again; nothing
+reruns by itself. A landing that asks for a green `check-all` finds none newer than `pr-text` and waits. After
+the rerun both jobs run and judge. If the outcome cannot be read, the gate is red. A part that a runner never took has no runner and no step, and its
+conclusion is `cancelled`; a test that failed gives `failure`, in the step `Gate`. The first asks for
+`gh run rerun RUN --failed`, the second for a fix. GitHub gives up on a queued job by itself: it was seen once,
+on 2026-12-24, after 15 minutes, with that conclusion and the annotation "The job was not acquired by Runner
+of type hosted even after multiple attempts".
+
+**Two proofs, side by side.** The local full tier stays, and the Mac Studio line is a full alternative to the hosted Macs, not a fallback: a
+change lands on whichever proof arrives first. On 2026-12-24 GitHub dropped 8 of the 11 Mac jobs that measured this change, for want of a runner, while its
+status page, read once that afternoon, showed no incident. A good week is therefore no reason to remove the local path.
+
+**Three Swift tests at a time on a hosted Mac.** Swift Testing starts every test at once, on a runner with 3
+cores, and tests that wait for real time then fail. Measured on 2026-12-24 on `macos-26` with Xcode 26.6,
+2135 tests of main `ef3adf5d7`, the whole suite each time:
+
+| Tests at a time | Runs that passed | Seconds of a run |
+| --- | --- | --- |
+| no limit | 1 of 11 | 169 to 248 |
+| 3 | 14 of 18 | 245 to 296 |
+| 2 | 4 of 8 | 308 to 352 |
+
+Nine of the twelve tests that failed without a limit never failed with one. The four red runs at three failed in
+five tests: `manyLongTerminalsConnectOnceAndKeepTheirHistory`,
+`aRequestWaitingBehindOthersWaitsAnotherWindowWhileTheEngineKeepsAnswering` (one run each; both changed since, #725),
+`aMessageLightsBothPanesAndEachFlowEndsOnItsOwn` (one run; changed since, #726), and in three of the four one of
+`agentTranscriptFollowsAgainAfterARequestTookItToTheEnd` and `agentTranscriptFollowsWhenTheRowItWasLeftAtIsGone`,
+not changed yet on 2026-12-25 (#715). Three of the four red runs at two were the floor tests of the agent pane
+(#753), the fourth the two transcript tests. No run of these numbers has the later changes.
+The limit is `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH`, set in `check-all.yml` for the Mac parts only.
+It is experimental, so a step before `Gate` fails when the Xcode of the runner no longer has that name.
+
+The first part that fails still stops the others, so a red Linux part can hide the result of a Mac one. That
+is a choice to look at again with a week of numbers.

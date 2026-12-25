@@ -25,7 +25,7 @@ use crate::{
 use serde_json::json;
 use soyeht_protocol::{
     MovePhase, MoveRefusal, MoveSide, MoveState, ProjectTrust, ProjectTrustChangedDraft,
-    ProjectTrustChoice, Workspace,
+    ProjectTrustChoice, Workspace, data_directory::PROJECTS_DIRECTORY,
 };
 use soyeht_store::moves::{self, MoveRow};
 use std::{
@@ -137,7 +137,7 @@ pub(super) fn sweep(core: &mut Core) -> Result<()> {
     if !core.move_progress().sweep_due(now_ms, SWEEP_EVERY) {
         return Ok(());
     }
-    let projects = core.directory.join(project_folder::PROJECTS_DIRECTORY);
+    let projects = core.directory.join(PROJECTS_DIRECTORY);
     core.spawn_background(
         "move-clone-sweep".into(),
         move || staged(&projects),
@@ -232,7 +232,8 @@ fn place(
         .zip(staging.file_name().and_then(|name| name.to_str()))
         .ok_or_else(|| failed(&errors::invalid("The project's folder has no name")))?;
     let limits = soyeht_process::Limits::new(CLONE_DEADLINE, OUTPUT_BYTES);
-    let cloned = soyeht_vcs::carry::clone(origin, parent, name, &protocols, limits)
+    let environment = crate::agents::environment::git_probe;
+    let cloned = soyeht_vcs::carry::clone(origin, parent, name, &protocols, environment, limits)
         .map_err(|error| failed(&check::failure(error)))?;
     // The clone is whole and has no name yet.
     whole();
@@ -265,11 +266,12 @@ fn remove(core: &mut Core, folder: PathBuf, said: Option<&'static str>) -> Resul
     )
 }
 
-/// The folder a move that ended made for a clone no project owns: the row names it and no
-/// workspace does yet, which `adopt` does in the same change that makes the project.
+/// The folder a move that ended made for a clone no project owns: the target's row names it and
+/// no workspace does yet, which `adopt` does in the same change that makes the project. A source's
+/// row names a folder of the person's, which nothing of a move removes.
 pub(super) fn abandoned(row: &MoveRow) -> Option<PathBuf> {
-    match (&row.workspace_id, &row.repository) {
-        (None, Some(folder)) => Some(PathBuf::from(folder)),
+    match (&row.side, &row.workspace_id, &row.repository) {
+        (MoveSide::Target, None, Some(folder)) => Some(PathBuf::from(folder)),
         _ => None,
     }
 }

@@ -91,7 +91,7 @@
           agentReviewLines: [], agentCursors: [], vimEnabled: false,
           vimMode: .constant(.normal), vimCommandLine: .constant(nil),
           onDefinition: { _ in }, onReferences: { _ in })
-        let coordinator = editor.makeCoordinator()
+        let coordinator = EditorNativeViewport.Coordinator(editor)
         let host = coordinator.makeHostView()
         host.frame = NSRect(origin: .zero, size: viewportSize)
         let textView = coordinator.performanceTextView
@@ -116,7 +116,7 @@
         textView.onPerformanceInsertText = { [weak self] in self?.recordInsertText() }
         textView.onPerformanceDrawStart = { [weak self] _ in self?.beginDraw() }
         textView.onPerformanceDraw = { [weak self] rect in self?.finishDraw(dirtyRect: rect) }
-        coordinator.onPerformanceViewportRequested = { [weak self] start in
+        coordinator.pager.onRequest = { [weak self] start in
           self?.loadViewport(fromLine: start)
         }
       }

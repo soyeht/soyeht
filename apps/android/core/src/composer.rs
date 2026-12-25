@@ -5,7 +5,7 @@
 
 use crate::usage;
 use soyeht_client::{
-    Command, State,
+    Command, HarnessList, State,
     agent::{Controls, Menu},
     harness_picker,
     state::Connection,
@@ -82,7 +82,8 @@ pub struct HarnessChoices {
     pub sections: Vec<HarnessSection>,
     pub more_title: String,
     pub more: Vec<HarnessChoice>,
-    /// The engine has answered the request for the harnesses at least once.
+    /// There is an answer for a menu with nothing to offer (`none_text`): the harnesses were
+    /// listed, or could not be read. Until then `loading_text` is said.
     pub loaded: bool,
     /// What the menu says while the harnesses have not arrived, when there are none, and on its rescan
     /// entry; and the cancel of the confirmation (`x-clientPolicy`).
@@ -152,6 +153,11 @@ pub(crate) fn composer(state: &State, pane_id: &str) -> Option<ComposerControls>
 pub(crate) fn harness_choices(state: &State, pane_id: &str) -> Option<HarnessChoices> {
     let running = state.pane(pane_id)?.agent.as_ref()?.harness.as_str();
     let layout = harness_picker::layout(state.harnesses(), "", Some(running));
+    let list = state.harness_list(Some(running));
+    let none_text = match list {
+        HarnessList::Failed => client_policy::HARNESSES_LOAD_FAILED,
+        HarnessList::Loading | HarnessList::Arrived => client_policy::HARNESSES_NONE,
+    };
     Some(HarnessChoices {
         title: client_policy::HARNESS_SWITCH_TITLE.to_owned(),
         handover: client_policy::HARNESS_SWITCH_HANDOVER.to_owned(),
@@ -165,9 +171,9 @@ pub(crate) fn harness_choices(state: &State, pane_id: &str) -> Option<HarnessCho
             .collect(),
         more_title: harness_picker::MORE_TITLE.to_owned(),
         more: layout.more.into_iter().map(choice).collect(),
-        loaded: state.harnesses_loaded(),
+        loaded: list != HarnessList::Loading,
         loading_text: client_policy::HARNESSES_LOADING.to_owned(),
-        none_text: client_policy::HARNESSES_NONE.to_owned(),
+        none_text: none_text.to_owned(),
         rescan_text: client_policy::HARNESSES_RESCAN.to_owned(),
         cancel_text: client_policy::CANCEL.to_owned(),
     })
@@ -235,11 +241,12 @@ mod tests {
             panes: vec![serde_json::from_value(pane(&session)).unwrap()],
             ..Snapshot::default()
         }));
-        state.apply(Event::Harnesses(vec![
+        let listed = vec![
             harness("registry.claude-acp", "Claude Agent", true, Some("ready")),
             harness("registry.codex-acp", "Codex", true, Some("ready")),
             harness("registry.gemini", "Gemini", false, None),
-        ]));
+        ];
+        state.apply(Event::Harnesses(listed, None));
         state
     }
 
@@ -248,6 +255,16 @@ mod tests {
             "id": id, "name": id, "category": category, "type": "select", "currentValue": current,
             "options": values.iter().map(|value| json!({"value": value, "name": value})).collect::<Vec<_>>(),
         })
+    }
+
+    #[test]
+    fn a_harness_list_that_could_not_be_read_says_so_in_the_menu() {
+        let mut state = state(json!({}));
+        state.apply(Event::Harnesses(Vec::new(), None));
+        state.apply(Event::HarnessesFailed);
+        let choices = harness_choices(&state, "a").unwrap();
+        assert!(choices.loaded);
+        assert_eq!(choices.none_text, client_policy::HARNESSES_LOAD_FAILED);
     }
 
     #[test]
@@ -429,6 +446,16 @@ mod tests {
             } else {
                 state
             };
+            // A switch that failed is the notice of the conversation.
+            if case["switch"] == "failed" && case["agent"] != "none" {
+                let shown = crate::conversation::conversation(&state, "a").unwrap();
+                assert_eq!(
+                    shown.notice.as_deref(),
+                    Some(format!("{} no", client_policy::HARNESS_SWITCH_FAILED_RESTORED).as_str()),
+                    "{}",
+                    case["name"]
+                );
+            }
             let can = composer(&state, "a").is_some_and(|shown| shown.harness.can_switch);
             assert_eq!(
                 can,

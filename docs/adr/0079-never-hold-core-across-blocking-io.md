@@ -50,7 +50,10 @@ step 1. For example, usage frees its in-flight providers. A request keeps
 its place in its connection's order, while other connections and the tick go
 on (ADR 0095 lets a few reads overtake the requests behind them). The protocol is unchanged: a client still gets one reply per request.
 `writing.section.list` used to have its own deferred outcome and timeout. It
-now uses `Offload`. `task.dispatch` and `task.create` with `dispatch` still
+now uses `Offload`. `writing.structure` waits for nothing, but it goes through a
+whole document each time a person stops typing, so its count is an `Offload`
+too. A document that changed meanwhile is never answered with the old count.
+`task.dispatch` and `task.create` with `dispatch` still
 report a failed worktree creation to their caller. They create the worktree
 in an `Offload`, then advance the dispatch under the lock.
 
@@ -178,7 +181,7 @@ went (ADR 0147 says what each cost means), and once a minute the busiest purpose
 `engine.core_lock_usage`, slow or not. A hold that repeats is one condition: per
 purpose the guard logs the first slow hold, a hold at least twice as long as the longest one
 logged since, and once a minute `engine.core_lock_slow_summary` with the `count` of the holds
-left out and their `worstMs` (`slow_holds.rs`, the rule of `Streak`, AGENTS.md "Logging"). The
+left out, their `worstMs` and where the time of that longest one went, with its method when it is a request and its longest step when it is a tick (`slow_holds.rs`, the rule of `Streak`, AGENTS.md "Logging"). The
 line is written after the lock is released.
 
 **One failing subsystem cannot stop the tick.** `poll_output` runs each
@@ -192,6 +195,15 @@ step 1b).
 **Enforcement.**
 
 - At runtime, `soyeht_process::run` refuses to run a command under the lock.
+- The walks of the engine (`ProjectRoot::list`, `fingerprint`, `remove` and `trash`,
+  `enumerate_project_files`), the digest of a harness's program and the preparation of a harness
+  that runs in a terminal (`terminal_harness::launch::start`, with the manifest it reads for the
+  release) refuse a thread that holds the lock too (`disk_walk::refuse_under_lock`), and so does the
+  lookup of a file an agent reads or writes (`agents/filesystem.rs`, ADR 0097) and the parse of an
+  editor's text (`editor::syntax_trees::parse_off_the_lock`). The other
+  folder reads of the engine call the file system directly and are not refused.
+  `disk_walk::Accepted` names the walks accepted under the lock: the listing of a watched project
+  folder and the plan of a replacement (see "What still runs under the lock").
 - `tests/blocking_io_rule.rs` scans every crate that runs inside the engine.
   It fails when shipped code runs a process without `soyeht_process::run`.
   Three files are allowlisted, each with its reason:
@@ -209,6 +221,10 @@ step 1b).
   whose apply releases its providers when the read is late, and the usage
   schedule takes the lock through `core_lock` only to choose and to commit
   (ADR 0077 owns the usage sources).
+- `tests/blocking_io_rule.rs` also holds the table of every place in those crates that lists or
+  removes a folder (`FOLDER_WALKS`), each with what runs it, and of the engine's calls that reach
+  one in `soyeht-skills` (`CALLS_THAT_WALK`). A new one fails until it is written there with its
+  reason.
 - `tests/core_lock.rs` holds a fake usage source blocked for 5 s while a
   shell prints a line every 20 ms. It measures the longest gap between
   terminal frames that reach a second client. It also measures the latency of
@@ -223,21 +239,56 @@ step 1b).
   the lock again, the gap was 5.26 s and `engine.status` took 4.7 s, so the
   test failed as it should.
 
+  Those tests now count answers instead of measuring a gap, so a single wait of about a second
+  under the lock would fit in them. The ones that stop the supervisor, a usage source or a file
+  therefore also read every hold of the lock made meanwhile (`tests/support/holds.rs`, from
+  `Hooks::lock_taken` and `Hooks::lock_held`), and not only the slow ones the log names. None may
+  last 500 ms beside its own disk time, half of the shortest time the engine gives anything outside
+  it. The disk time is what the hold accounts for (`hold_cost`): SQLite statements, commits and
+  checkpoints, the segment files of the terminals and the calls of the editor's file port. So this
+  check does not guard those, which have their own tests, and it does not see a wait between the
+  rows of a statement, which counts as the statement's. A test names the holds it is there for and
+  fails when one never comes.
+
+  The limit is a time, and a host that stands still makes any time long, so the test watches for
+  that: a thread that sleeps 20 ms at a time and writes a line beside the engine's log notes when
+  this took much longer. A hold over the limit fails the test at once unless it would be under it
+  without the time the host stood still. Then the test runs again, three times at most, and fails
+  if none was quiet. The limit does not grow with the load: the wait of a second it is there for
+  would pass.
+
 ## What still runs under the lock
 
 The rule covers external commands, network IO and tree walks. These remain
 under the lock, and each is bounded:
 
-- The terminal path itself: appending a pane's output to its screen (and its segment file) and
+- The terminal path itself: appending a pane's output to its screen, in memory (ADR 0095), and
   pumping it to the clients. The requests to the supervisor were moved off the lock by ADRs 0117,
   0119 and 0126. ADR 0147 plans the rest, with the measurement of where the lock time goes.
-- SQLite reads and writes, and the minute prune.
-- Single-file reads and writes of bounded size: editor open, the save of a pending
+- SQLite reads and writes. Among them are the deletes of the minute prune and their commit. The
+  checkpoint does not run under the lock: it copies the write-ahead log into the database file and
+  flushes both, so it is a job with a connection of its own (`store_checkpoint.rs`). It runs with the
+  prune, and sooner when the log has 250 pages. A commit is flushed to the log before it returns, so
+  this loses nothing. A checkpoint that takes more than a second is logged once
+  (`engine.store_checkpoint_slow`), and a failed one by its kind.
+  - *SQLite can still checkpoint inside a commit*, under the lock: in a commit that leaves
+    the log at 1000 pages or more (`AUTOCHECKPOINT_PAGES`). That is what bounds the log when the job
+    fails or comes too late. On a slow disk such a commit also waits for the database file, and the
+    lines above show that time as `checkpointMs`.
+  - *While a checkpoint runs*, the one inside a commit does nothing, so the log grows for as long as the
+    disk takes. The first checkpoint after it lets the log start again.
+- Single-file reads and writes of bounded size: editor open (the parse of its text runs off the
+  lock, as every parse does), the save of a pending
   draft before a delete (the autosave, the disk watch and the save of a closed tab run off the
   lock, ADR 0097), the listing of a watched project folder and of one skill folder after a file
   event (ADR 0075), writing documents, settings and registry files. `project.tree.list`, and what a
   harness needs from the disk before it starts (its program is read whole for its digest), run off
-  the lock, and so does `project.entry.delete`, permanent or to the trash (ADR 0097).
+  the lock, and so do `project.entry.delete`, permanent or to the trash (ADR 0097), and
+  `skills.delete`.
+- The copies of an editor's text: a key makes one of the whole text and moves the starts of the lines
+  after it, and the draft it stores is the whole text too. The first page asked for finds the starts of
+  the lines, after a start of the engine and after something else than an edit changed the text. Each is
+  a few milliseconds for a text of 1 MB and grows with it, up to the 50 MB limit.
 - `file.search` with a replacement still plans and writes under the lock, so
   the editor buffers, the disk and the replacement journal stay consistent.
   A plain search runs off the lock.

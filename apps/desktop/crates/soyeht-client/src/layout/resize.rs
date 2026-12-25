@@ -125,6 +125,36 @@ fn place<'a>(
     }
 }
 
+/// The room (width, height) pane `pane_id` is given in a window of `viewport`: its share, and never
+/// less than its floor, as the stage gives it. `None` when the pane is not in the tree.
+pub fn pane_size(
+    tree: &Node,
+    pane_id: &str,
+    viewport: (f64, f64),
+    sizing: &Sizing,
+) -> Option<(f64, f64)> {
+    let floor = sizing.minimum(tree);
+    let frame = (viewport.0.max(floor.0), viewport.1.max(floor.1));
+    size_in(tree, pane_id, frame, sizing)
+}
+
+fn size_in(node: &Node, pane_id: &str, frame: (f64, f64), sizing: &Sizing) -> Option<(f64, f64)> {
+    match node {
+        Node::V0(leaf) => (leaf.pane_id == pane_id).then_some(frame),
+        Node::V1(split) => {
+            let placed = lay_out(split, frame, sizing);
+            split
+                .children
+                .iter()
+                .zip(&placed.extents)
+                .find_map(|(branch, extent)| {
+                    let frame = with_extent(frame, &split.axis, *extent);
+                    size_in(&branch.node, pane_id, frame, sizing)
+                })
+        }
+    }
+}
+
 /// `node` with the split at `path` replaced by `change` of it.
 fn updated(node: &Node, path: &[usize], change: &dyn Fn(&Split) -> Split) -> Result<Node, Refused> {
     let Node::V1(split) = node else {
