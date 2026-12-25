@@ -159,6 +159,16 @@
       await wait {
         drafts.text(for: agent) == draft && drafts.caret(for: agent).offset(in: draft) == caret
       }
+      // A person does not leave in the step of the last key. What SwiftUI still has to draw then hides
+      // what it does as a composer it is done with gives the keyboard up.
+      await turns(3)
+    }
+
+    /// Turns of the main queue.
+    func turns(_ count: Int) async {
+      for _ in 0..<count {
+        await withCheckedContinuation { turn in DispatchQueue.main.async { turn.resume() } }
+      }
     }
 
     func hasKeyboard(_ kind: TabKind) -> Bool {
@@ -277,6 +287,63 @@
     #expect(tabs.client.drafts.text(for: TabKind.agent.paneId) == "abc")
   }
 
+  /// The pane the person goes to from the composer has the keyboard at once, and still once SwiftUI has
+  /// told the composer that it lost it.
+  @MainActor @Test(arguments: [TabKind.editor, .writing, .terminal], [false, true])
+  func aPaneReachedFromAComposerKeepsTheKeyboard(_ other: TabKind, beside: Bool) async throws {
+    let tabs = TabWindow(other, .agent, beside: beside)
+    defer { tabs.close() }
+    try await tabs.drawn()
+    try await tabs.compose("ac", caret: 1)
+    tabs.client.select(other.paneId)
+    #expect(tabs.hasKeyboard(other), tabs.holder)
+    try await tabs.drawn()
+    await tabs.turns(8)
+    #expect(tabs.hasKeyboard(other), tabs.holder)
+    try await Task.sleep(for: .milliseconds(700))
+    #expect(tabs.hasKeyboard(other), tabs.holder)
+    try tabs.window.type("k")
+    if let text = tabs.text(other) { #expect(text.string.contains("k")) }
+    #expect(tabs.client.drafts.text(for: TabKind.agent.paneId) == "ac")
+  }
+
+  /// A click in a field as the composer is left: it keeps the keyboard, whatever the composer says then.
+  @MainActor @Test func aFieldClickedAfterAComposerWasLeftKeepsTheKeyboard() async throws {
+    let tabs = TabWindow(.editor, .agent, beside: true)
+    defer { tabs.close() }
+    try await tabs.drawn()
+    try await tabs.compose("ac", caret: 1)
+    tabs.client.select(TabKind.editor.paneId)
+    #expect(tabs.window.makeFirstResponder(tabs.field))
+    await tabs.turns(8)
+    try await Task.sleep(for: .milliseconds(700))
+    try tabs.window.type("k")
+    #expect(tabs.field.currentEditor()?.string == "k", tabs.holder)
+    #expect(tabs.text(.editor)?.string.contains("k") == false)
+  }
+
+  /// The pane selected can be hidden, as when another one fills the window. A composer that says late
+  /// what became of the keyboard gives it to no text that is not seen.
+  @MainActor @Test(arguments: [false, true])
+  func aComposerThatSaysLateItWasLeftGivesAHiddenTextNothing(took: Bool) async throws {
+    let tabs = TabWindow(.editor)
+    defer { tabs.close() }
+    try await tabs.drawn()
+    let text = try #require(tabs.text(.editor))
+    var state = text.keyboard.state
+    state.shown = false
+    text.keyboard.update(text, state)
+    try #require(tabs.window.firstResponder === tabs.window)
+
+    tabs.client.paneKeyboards.composerLeft(took: took, selected: TabKind.editor.paneId)
+    #expect(tabs.window.firstResponder === tabs.window, tabs.holder)
+    #expect(!text.keyboard.state.shown)
+
+    state.shown = true
+    text.keyboard.update(text, state)
+    #expect(tabs.hasKeyboard(.editor), tabs.holder)
+  }
+
   /// Two pane keys, there and on, before the composer has the keyboard back or as it gets it: it does
   /// not keep it from the pane the person went on to, and has it, at its place, the next time.
   @MainActor @Test(arguments: [0, 1, 2, 5])
@@ -290,9 +357,7 @@
 
     tabs.client.select(TabKind.agent.paneId)
     tabs.layOut()
-    for _ in 0..<turns {
-      await withCheckedContinuation { turn in DispatchQueue.main.async { turn.resume() } }
-    }
+    await tabs.turns(turns)
     tabs.client.select(TabKind.editor.paneId)
     try await tabs.drawn()
     try await Task.sleep(for: .milliseconds(700))
@@ -304,12 +369,19 @@
     #expect(tabs.client.drafts.text(for: TabKind.agent.paneId) == "abc")
   }
 
-  /// There and back in one step, before the composer has said that it lost the keyboard.
-  @MainActor @Test func aComposerLeftForAMomentHasTheKeyboardBack() async throws {
+  /// There and back in one step, before the composer has said that it lost the keyboard. `told`:
+  /// SwiftUI gave the composer the place of another text just before, one that fits in its draft.
+  @available(macOS 15, *)
+  @MainActor @Test(arguments: [false, true])
+  func aComposerLeftForAMomentHasTheKeyboardBack(told: Bool) async throws {
     let tabs = TabWindow(.editor, .agent, beside: true)
     defer { tabs.close() }
     try await tabs.drawn()
     try await tabs.compose("ac", caret: 1)
+    if told {
+      let foreign = TextSelection(insertionPoint: "ac".endIndex)
+      tabs.client.drafts.caret(for: TabKind.agent.paneId).take(foreign, in: "ac")
+    }
     tabs.client.select(TabKind.editor.paneId)
     #expect(tabs.hasKeyboard(.editor), tabs.holder)
     tabs.client.select(TabKind.agent.paneId)

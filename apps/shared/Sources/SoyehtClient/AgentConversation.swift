@@ -645,15 +645,19 @@ extension AgentConversationView where HarnessControl == EmptyView {
       let returned = returning != nil
       if focused { returning = nil }
       if focused, returned, !selected {
-        return client.paneKeyboards.giveBack(to: client.selectedPaneId)
+        // It got the keyboard after the person had left: that is for the pane selected.
+        return client.paneKeyboards.composerLeft(took: true, selected: client.selectedPaneId)
       }
       client.drafts.keepFocus(focused, for: paneId, selected: selected)
+      if !focused, !selected {
+        client.paneKeyboards.composerLeft(took: false, selected: client.selectedPaneId)
+      }
       // The person left and came back before this was told: the composer is still to have it.
       guard focused else { return restoreKeyboard() }
       let caret = client.drafts.caret(for: paneId)
       let place = caret.takeKept() ?? .max
       // A field that takes the keyboard selects what is typed, and the next key would replace it.
-      if returned { caret.place(at: min(place, prompt.count), in: prompt) }
+      if returned { caret.giveBack(min(place, prompt.count), in: prompt) }
     }
   #endif
 
