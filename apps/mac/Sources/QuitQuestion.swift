@@ -21,8 +21,13 @@ import SwiftUI
         input.unmarkText()
       }
     }
+    AgentPromptDrafts.shared.flush()
     let reply = rule?.quitRequested { sender.reply(toApplicationShouldTerminate: $0) }
     return reply == .later ? .terminateLater : .terminateNow
+  }
+
+  func applicationWillTerminate(_ notification: Notification) {
+    AgentPromptDrafts.shared.flush()
   }
 
   /// Closing the one window quits the app, as it does without a delegate. While typed text is only
