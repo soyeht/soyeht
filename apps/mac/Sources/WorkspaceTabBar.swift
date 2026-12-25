@@ -111,6 +111,9 @@ struct WorkspaceTopBar: View {
               MacTheme.face,
               in: RoundedRectangle(cornerRadius: MacTheme.Radius.control, style: .continuous))
         }
+        .paletteFocusRing(
+          RoundedRectangle(cornerRadius: MacTheme.Radius.control, style: .continuous)
+        )
         .help("Toggle app bar")
         .accessibilityLabel("Toggle app bar")
         .accessibilityIdentifier("toggle-app-bar")
@@ -128,6 +131,7 @@ struct WorkspaceTopBar: View {
               height: MacPaneLayoutMetrics.topBarControlHeight
             )
             .background(MacTheme.face, in: Capsule())
+            .paletteFocusRing(Capsule())
             .help("Show \(plan.hiddenCount) more workspaces")
             .accessibilityLabel("\(plan.hiddenCount) more workspaces")
             .accessibilityIdentifier("workspace-tabs-overflow")
@@ -143,6 +147,7 @@ struct WorkspaceTopBar: View {
         }
 
         Button(action: onNewPane) { TopBarGlyph(name: "plus") }
+          .paletteFocusRing(Circle())
           .help("Open a terminal or agent pane").disabled(!client.connected)
           .accessibilityLabel("Open a terminal or agent pane")
           .accessibilityIdentifier("new-pane")
@@ -690,6 +695,7 @@ private struct NeedsYouButton: View {
           }
         }
     }
+    .paletteFocusRing(Circle())
     .help("Needs you")
     .accessibilityLabel("Needs you")
     .accessibilityIdentifier("needs-you")
