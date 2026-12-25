@@ -7,6 +7,20 @@
 
   @testable import SoyehtClient
 
+  /// SwiftUI lends one text editor to the fields of every window of the process, so a test in
+  /// another window takes it from a field in this one; the application has one window. Every test that
+  /// types into a SwiftUI field takes it first and holds it to its end.
+  @MainActor enum LentFieldEditor {
+    private static var held = false
+
+    static func take() async throws {
+      while held { try await Task.sleep(for: .milliseconds(10)) }
+      held = true
+    }
+
+    static func giveBack() { held = false }
+  }
+
   /// What a tab shows. Each case is also the pane's id.
   enum TabKind: String, CaseIterable, Sendable {
     case editor, writing, terminal, agent, secondAgent
@@ -57,6 +71,7 @@
     private let kinds: [TabKind]
     private let beside: Bool
     private let host: NSHostingView<Tabs>
+    private var holdsEditor = false
 
     /// The first of `kinds` is shown.
     init(_ kinds: TabKind..., beside: Bool = false) {
@@ -131,7 +146,9 @@
     /// noted again before they can go to another pane; asking takes the note, so it is put back.
     func compose(_ draft: String, caret: Int) async throws {
       let (drafts, agent) = (client.drafts, TabKind.agent.paneId)
-      try #require(client.selectedPaneId != agent)
+      try #require(client.selectedPaneId != agent && !holdsEditor)
+      try await LentFieldEditor.take()
+      holdsEditor = true
       drafts.keepFocus(true, for: agent, selected: true)
       client.select(agent)
       try await drawn()
@@ -150,6 +167,12 @@
       case .terminal: terminal != nil && window.firstResponder === terminal
       case .agent, .secondAgent: false
       }
+    }
+
+    func close() {
+      window.close()
+      if holdsEditor { LentFieldEditor.giveBack() }
+      holdsEditor = false
     }
 
     func layOut() { host.layoutSubtreeIfNeeded() }
@@ -186,7 +209,7 @@
   {
     let (front, other) = move
     let tabs = TabWindow(front, other, beside: beside)
-    defer { tabs.window.close() }
+    defer { tabs.close() }
     try await tabs.drawn()
     #expect(tabs.hasKeyboard(front))
     let before = tabs.text(front)?.string
@@ -213,7 +236,7 @@
   @MainActor @Test(arguments: [TabKind.editor, .writing])
   func aTabInPlaceOfAnAgentTakesTheKeys(_ other: TabKind) async throws {
     let tabs = TabWindow(other, .agent)
-    defer { tabs.window.close() }
+    defer { tabs.close() }
     try await tabs.drawn()
     let agent = TabKind.agent.paneId
     try await tabs.compose("a", caret: 1)
@@ -240,7 +263,7 @@
   @MainActor @Test(arguments: [TabKind.editor, .writing, .terminal])
   func aComposerBesideAnotherPaneHasTheKeyboardBack(_ other: TabKind) async throws {
     let tabs = TabWindow(other, .agent, beside: true)
-    defer { tabs.window.close() }
+    defer { tabs.close() }
     try await tabs.drawn()
     try await tabs.compose("ac", caret: 1)
     tabs.client.select(other.paneId)
@@ -254,11 +277,12 @@
     #expect(tabs.client.drafts.text(for: TabKind.agent.paneId) == "abc")
   }
 
-  /// Two pane keys, there and on, before the composer has the keyboard back: it does not take it
-  /// from the pane the person went on to, and has it, at its place, the next time.
-  @MainActor @Test func aComposerPassedOverTakesNoKeyboard() async throws {
+  /// Two pane keys, there and on, before the composer has the keyboard back or as it gets it: it does
+  /// not keep it from the pane the person went on to, and has it, at its place, the next time.
+  @MainActor @Test(arguments: [0, 1, 2, 5])
+  func aComposerPassedOverTakesNoKeyboard(turns: Int) async throws {
     let tabs = TabWindow(.editor, .agent, beside: true)
-    defer { tabs.window.close() }
+    defer { tabs.close() }
     try await tabs.drawn()
     try await tabs.compose("ac", caret: 1)
     tabs.client.select(TabKind.editor.paneId)
@@ -266,6 +290,9 @@
 
     tabs.client.select(TabKind.agent.paneId)
     tabs.layOut()
+    for _ in 0..<turns {
+      await withCheckedContinuation { turn in DispatchQueue.main.async { turn.resume() } }
+    }
     tabs.client.select(TabKind.editor.paneId)
     try await tabs.drawn()
     try await Task.sleep(for: .milliseconds(700))
@@ -273,13 +300,29 @@
 
     tabs.client.select(TabKind.agent.paneId)
     await tabs.wait { tabs.composing?.selectedRange() == NSRange(location: 1, length: 0) }
+    try tabs.window.type("b")
+    #expect(tabs.client.drafts.text(for: TabKind.agent.paneId) == "abc")
+  }
+
+  /// There and back in one step, before the composer has said that it lost the keyboard.
+  @MainActor @Test func aComposerLeftForAMomentHasTheKeyboardBack() async throws {
+    let tabs = TabWindow(.editor, .agent, beside: true)
+    defer { tabs.close() }
+    try await tabs.drawn()
+    try await tabs.compose("ac", caret: 1)
+    tabs.client.select(TabKind.editor.paneId)
+    #expect(tabs.hasKeyboard(.editor), tabs.holder)
+    tabs.client.select(TabKind.agent.paneId)
+    await tabs.wait { tabs.composing?.selectedRange() == NSRange(location: 1, length: 0) }
+    try tabs.window.type("b")
+    #expect(tabs.client.drafts.text(for: TabKind.agent.paneId) == "abc")
   }
 
   /// A click in the pane that is not in the composer, as on a message to copy, selects the pane and
   /// leaves the keyboard out of the composer.
   @MainActor @Test func aClickBesideTheComposerGivesItNoKeyboard() async throws {
     let tabs = TabWindow(.editor, .agent, beside: true)
-    defer { tabs.window.close() }
+    defer { tabs.close() }
     try await tabs.drawn()
     try await tabs.compose("ac", caret: 2)
     tabs.client.select(TabKind.editor.paneId)
@@ -298,7 +341,7 @@
   /// before.
   @MainActor @Test func aClickInTheDraftKeepsItsCursor() async throws {
     let tabs = TabWindow(.editor, .agent, beside: true)
-    defer { tabs.window.close() }
+    defer { tabs.close() }
     try await tabs.drawn()
     try await tabs.compose("ac", caret: 2)
     tabs.client.select(TabKind.editor.paneId)
@@ -318,7 +361,7 @@
   /// and the composer has it once the palette is gone.
   @MainActor @Test func aComposerTakesNoKeyboardFromAnOverlay() async throws {
     let tabs = TabWindow(.editor, .agent, beside: true)
-    defer { tabs.window.close() }
+    defer { tabs.close() }
     try await tabs.drawn()
     try await tabs.compose("ac", caret: 1)
     tabs.client.select(TabKind.editor.paneId)
@@ -336,13 +379,17 @@
   }
 
   /// Two agents beside each other and nothing else. The second never had the keyboard, so nothing
-  /// has it: a letter and Return go to neither, and least of all to the one the person left.
+  /// has it: a letter and Return go to neither, and least of all to the one the person left. All an
+  /// engine hears is that the draft typed before is still there, which holds that agent's queue; the
+  /// beat carries no text.
   @MainActor @Test func aKeyGoesToNoAgentThatWasLeft() async throws {
     let tabs = TabWindow(.secondAgent, .agent, beside: true)
-    defer { tabs.window.close() }
+    defer { tabs.close() }
     var sent: [RequestMethod] = []
-    tabs.client.requestStub = { method, _ in
+    var drafts: [PaneDraftParams] = []
+    tabs.client.requestStub = { method, params in
       sent.append(method)
+      if method == .paneDraft { drafts.append(try params.decoded(PaneDraftParams.self)) }
       return .object([:])
     }
     try await tabs.drawn()
@@ -358,7 +405,8 @@
     try tabs.window.type("k\r")
     #expect(tabs.client.drafts.text(for: TabKind.agent.paneId) == "ac")
     #expect(tabs.client.drafts.text(for: TabKind.secondAgent.paneId) == "")
-    #expect(sent.isEmpty)
+    #expect(sent.allSatisfy { $0 == .paneDraft }, "\(sent)")
+    #expect(drafts.allSatisfy { $0.paneId == TabKind.agent.paneId && $0.active })
 
     tabs.client.select(TabKind.agent.paneId)
     await tabs.wait { tabs.composing?.selectedRange() == NSRange(location: 1, length: 0) }
@@ -368,7 +416,7 @@
   /// back: it is still noted for the next pane that is selected.
   @MainActor @Test func aComposerThatKeptTheKeyboardIsStillNoted() async throws {
     let tabs = TabWindow(.editor, .agent, beside: true)
-    defer { tabs.window.close() }
+    defer { tabs.close() }
     try await tabs.drawn()
     try await tabs.compose("ac", caret: 1)
     try await tabs.drawn(covered: true)
@@ -384,7 +432,7 @@
   @MainActor @Test(arguments: [TabKind.agent, .terminal, .writing])
   func aFieldOfATabThatGoesBehindTakesNoKey(_ other: TabKind) async throws {
     let tabs = TabWindow(.editor, other)
-    defer { tabs.window.close() }
+    defer { tabs.close() }
     try await tabs.drawn()
     #expect(tabs.window.makeFirstResponder(tabs.field))
     try tabs.window.type("a")
@@ -398,7 +446,7 @@
   /// A click in a field of the pane beside selects that pane and leaves the keyboard in the field.
   @MainActor @Test func aFieldThatIsClickedKeepsTheKeyboardWhenItsPaneIsSelected() async throws {
     let tabs = TabWindow(.writing, .editor, beside: true)
-    defer { tabs.window.close() }
+    defer { tabs.close() }
     try await tabs.drawn()
     let field = tabs.field
     #expect(tabs.window.makeFirstResponder(field))
@@ -422,7 +470,7 @@
   @MainActor @Test(arguments: [TabKind.editor, .writing, .terminal])
   func aPaneHasTheKeyboardBackWhenAnOverlayCloses(_ kind: TabKind) async throws {
     let tabs = TabWindow(kind)
-    defer { tabs.window.close() }
+    defer { tabs.close() }
     try await tabs.drawn()
     #expect(tabs.hasKeyboard(kind))
     try await tabs.drawn(covered: true)
@@ -436,7 +484,7 @@
   @MainActor @Test(arguments: [TabKind.editor, .writing])
   func aTextBehindAnotherTabRefusesTheKey(_ hidden: TabKind) async throws {
     let tabs = TabWindow(.terminal, hidden)
-    defer { tabs.window.close() }
+    defer { tabs.close() }
     try await tabs.drawn()
     let text = try #require(tabs.text(hidden))
     let before = text.string
@@ -456,7 +504,7 @@
   /// A text whose pane is not selected keeps the keyboard a click gave it, until a tab covers it.
   @MainActor @Test func aTextThatGoesBehindATabGivesTheKeyboardUp() async throws {
     let tabs = TabWindow(.writing, .editor)
-    defer { tabs.window.close() }
+    defer { tabs.close() }
     try await tabs.drawn()
     let text = try #require(tabs.text(.writing))
     text.keyboard.update(text, PaneKeyboard.State())
