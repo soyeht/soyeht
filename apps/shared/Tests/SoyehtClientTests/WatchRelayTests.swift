@@ -135,6 +135,15 @@ private struct RelayRefused: LocalizedError {
     return welcome
   }
 
+  /// A watch that is served and whose words, `prompt`, the phone has accepted.
+  static func withWordsTaken() async throws -> (bench: Bench, prompt: WatchPrompt) {
+    let bench = Bench()
+    _ = try await bench.hello()
+    let prompt = WatchPrompt(workspaceId: "w", key: "k1", text: "Read chapter two")
+    #expect(try await bench.ask(.prompt(prompt)) == .ack(.accepted))
+    return (bench, prompt)
+  }
+
   /// The pane's reply `id` now reads `text`.
   func say(_ text: String, id: String = "m1") {
     host.messages = host.messages.filter { $0.localId != id } + [transcriptMessage(id, text)]
@@ -186,10 +195,7 @@ private let twoSentences = "The first sentence is long enough. The second senten
 }
 
 @MainActor @Test func theWatchsWordsBecomeThePanesPromptOnceWhateverTheRepeats() async throws {
-  let bench = Bench()
-  _ = try await bench.hello()
-  let prompt = WatchPrompt(workspaceId: "w", key: "k1", text: "Read chapter two")
-  #expect(try await bench.ask(.prompt(prompt)) == .ack(.accepted))
+  let (bench, prompt) = try await Bench.withWordsTaken()
   #expect(try await bench.ask(.prompt(prompt)) == .ack(.accepted))
   #expect(bench.host.submitted == ["Read chapter two"])
 
@@ -281,10 +287,7 @@ private let twoSentences = "The first sentence is long enough. The second senten
 }
 
 @MainActor @Test func stoppingBeforeTheTurnOfTheWatchsWordsTakesOutThoseWordsAlone() async throws {
-  let bench = Bench()
-  _ = try await bench.hello()
-  let prompt = WatchPrompt(workspaceId: "w", key: "k1", text: "Read chapter two")
-  #expect(try await bench.ask(.prompt(prompt)) == .ack(.accepted))
+  let (bench, _) = try await Bench.withWordsTaken()
   #expect(try await bench.ask(.stop(WatchSelect(workspaceId: "w"))) == .ack(.accepted))
   try await bench.eventually { bench.host.removed == ["sent-1"] }
   #expect(bench.host.cancels == 0)
