@@ -77,44 +77,105 @@ pub(super) fn pane_cancel(
         hold_what_waits(&pane, state, changes);
         return methods::cancel(store, &pane, state, saved, changes, now_ms, timestamp);
     };
-    let generation = saved.pane.generation;
-    // Before it leaves the queue, which forgets whether the transcript holds it already.
-    sign_in::record_started(state, generation, &prompt, changes)?;
-    state.remove(&prompt.prompt_id)?;
-    changes
-        .events
-        .push(methods::queued(&pane, state, now_ms, None)?);
+    take_out(state, saved, changes, &prompt, now_ms)?;
     if !state.queue.is_empty() {
         state.queue_paused = true;
         changes.events.push(carried::queue_held(&pane));
     }
     questions::decide_open_of_ended_turn(store, &pane, state, changes, timestamp)?;
+    end_cancelled(state, saved, changes, &prompt)?;
+    leave_idle(state, saved);
+    to_value(&PaneCancelResult {
+        pane_id: pane,
+        prompt_id: Some(prompt.prompt_id),
+        cancelling: true,
+    })
+}
+
+/// Cancels each prompt that waits and whose id `belongs` to what the person took away, wherever it
+/// is in the queue and whatever holds it. The others stay as they are.
+pub(crate) fn cancel_waiting(
+    state: &mut State,
+    saved: &mut StoredPane,
+    changes: &mut Changes,
+    now_ms: i64,
+    belongs: impl Fn(&str) -> bool,
+) -> Result<()> {
+    // What a harness switch gave the new agent in its package comes back to the queue when that turn
+    // is cancelled (`agents::carried`).
+    state.carried.retain(|prompt| !belongs(&prompt.prompt_id));
+    let taken: Vec<PromptItem> = state
+        .queue
+        .iter()
+        .filter(|prompt| belongs(&prompt.prompt_id))
+        .cloned()
+        .collect();
+    if taken.is_empty() {
+        return Ok(());
+    }
+    for prompt in &taken {
+        take_out(state, saved, changes, prompt, now_ms)?;
+        end_cancelled(state, saved, changes, prompt)?;
+    }
+    // With nothing left there is nothing to hold; a harness switch holds the queue until it ends.
+    if state.queue.is_empty() && state.harness_switch.is_none() {
+        methods::resume_queue(&saved.pane.pane_id, state, changes);
+    }
+    if saved.pane.state == PaneState::Idle {
+        leave_idle(state, saved);
+    }
+    Ok(())
+}
+
+/// Takes `prompt` out of the queue and into the transcript, as its start does.
+fn take_out(
+    state: &mut State,
+    saved: &StoredPane,
+    changes: &mut Changes,
+    prompt: &PromptItem,
+    now_ms: i64,
+) -> Result<()> {
+    // Before it leaves the queue, which forgets whether the transcript holds it already.
+    sign_in::record_started(state, saved.pane.generation, prompt, changes)?;
+    state.remove(&prompt.prompt_id)?;
+    changes
+        .events
+        .push(methods::queued(&saved.pane.pane_id, state, now_ms, None)?);
+    Ok(())
+}
+
+/// Says that `prompt` ended as a turn the person cancelled.
+fn end_cancelled(
+    state: &mut State,
+    saved: &StoredPane,
+    changes: &mut Changes,
+    prompt: &PromptItem,
+) -> Result<()> {
     changes.messages.push(transcript::new_message(
         state,
-        generation,
+        saved.pane.generation,
         TranscriptRole::System,
         TranscriptKind::System,
         CANCELLED_NOTICE.into(),
         true,
     )?);
     changes.events.push(turn_ended(
-        &pane,
+        &saved.pane.pane_id,
         prompt.prompt_id.clone(),
         TurnStopReason::Cancelled,
     )?);
     // The prompt never reached the harness, so its end says nothing of the harness's setup.
     changes.setup_unaffected = true;
-    // An agent that is still starting goes on starting.
+    Ok(())
+}
+
+/// The pane as the end of a turn leaves it; an agent that is still starting goes on starting.
+fn leave_idle(state: &mut State, saved: &mut StoredPane) {
     if state.phase == Phase::Ready {
         state.has_finished_turn = true;
         saved.pane.state = PaneState::Idle;
         saved.pane.phrase = "Agent turn ended".into();
     }
-    to_value(&PaneCancelResult {
-        pane_id: pane,
-        prompt_id: Some(prompt.prompt_id),
-        cancelling: true,
-    })
 }
 
 #[cfg(test)]
