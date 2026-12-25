@@ -40,7 +40,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
     private let elementButton = UIButton(type: .system)
     private weak var outerScrollView: UIScrollView?
     private var text = WritingViewportText()
-    private var renderedIdentity: String?
+    private var renderedStyle: String?
     private var applying = false
 
     init(_ parent: PhoneWritingScreenplaySurface) {
@@ -133,18 +133,15 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       updateTextScrolling(scrollView)
       updateAccessibilityValue(scale: desired)
 
-      guard let viewport = parent.file.viewport else { return }
-      let identity = [
-        viewport.file.revision,
-        String(viewport.fromLine),
-        String(viewport.toLine),
+      guard parent.file.viewport != nil else { return }
+      let taken = text.take(parent.file, selection: textView.selectedRange)
+      let style = [
         parent.writing.document.sidecarRevision,
         String(describing: SoyehtThemeStore.shared.activeTheme),
       ].joined(separator: ":")
-      if identity != renderedIdentity {
-        let selection = text.show(viewport, selection: textView.selectedRange)
-        renderedIdentity = identity
-        render(selection: selection)
+      if taken != nil || style != renderedStyle {
+        renderedStyle = style
+        render(selection: taken ?? textView.selectedRange)
       }
       updateElementMenu()
     }
@@ -277,10 +274,8 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
     }
 
     private func make(_ edit: ScreenplayTypingEdit?) {
-      guard let edit else { return }
-      text.source = edit.source
-      parent.client.enqueueEditorEdits(
-        fileId: parent.file.file.fileId, edits: [edit.wireEdit])
+      guard let edit, parent.client.type(edit, in: &text, of: parent.file.file.fileId)
+      else { return }
       render(selection: NSRange(location: edit.cursor, length: 0))
       parent.onEditingActivity()
       updateElementMenu()

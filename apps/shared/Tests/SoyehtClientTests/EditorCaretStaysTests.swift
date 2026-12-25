@@ -196,7 +196,7 @@
   }
 
   /// A read that waits until the test answers it.
-  @MainActor private final class HeldRead {
+  @MainActor final class HeldRead {
     private var answer: CheckedContinuation<Void, any Error>?
     var isAsked: Bool { answer != nil }
     func hold() async throws { try await withCheckedThrowingContinuation { answer = $0 } }
@@ -661,15 +661,14 @@
   @MainActor @Test func aWritingPaneKeepsTheCaretOnTheLineReturnAddedAtTheEnd() async throws {
     let engine = try TextEngine(lastOfFourteen)
     var text = WritingViewportText()
-    var caret = text.show(try #require(engine.view?.viewport), selection: NSRange())
-    caret.location = text.source.utf16.count
+    _ = text.take(try #require(engine.view), selection: NSRange())
+    var caret = NSRange(location: text.source.utf16.count, length: 0)
     func type(_ keys: String) async throws {
-      let made = text.replace(caret, with: keys)
-      let change = try #require(made)
-      engine.client.enqueueEditorEdits(fileId: "file-1", edits: [change.edit])
+      let made = engine.client.type(keys, over: caret, in: &text, of: "file-1")
+      let typed = NSRange(location: try #require(made).cursor, length: 0)
       try await until { engine.isSettled }
-      caret = text.show(
-        try #require(engine.view?.viewport), selection: NSRange(location: change.cursor, length: 0))
+      let taken = text.take(try #require(engine.view), selection: typed)
+      caret = try #require(taken)
     }
     try await type("\n")
     #expect(place(text.position(utf16Offset: caret.location)) == [15, 0])

@@ -21,11 +21,11 @@ struct ScreenplayViewport: WritingScrollViewport {
   @Binding var smartTypeSuggestions: [String]
   let onEditingActivity: () -> Void
 
-  @MainActor final class Coordinator: NSObject, NSTextViewDelegate, WritingViewportCoordinator {
+  @MainActor final class Coordinator: NSObject, WritingTextCoordinator, WritingViewportCoordinator {
     var parent: ScreenplayViewport
-    private let textView = ScreenplayTextView()
-    private var text = WritingViewportText()
-    private var renderedRevision: String?
+    var file: EditorFileView { parent.view }
+    let textView = ScreenplayTextView()
+    var text = WritingViewportText()
     private var renderedTheme: TerminalColorTheme?
     private var applying = false
     private var appliedRequest: UUID?
@@ -46,15 +46,11 @@ struct ScreenplayViewport: WritingScrollViewport {
     }
 
     func update(_ scrollView: NSScrollView) {
-      guard let viewport = parent.view.viewport else { return }
-      textView.follow(parent.view)
+      guard let (viewport, taken) = takePage() else { return }
       applyPageGeometry(scrollView)
-      let revision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
-      if revision != renderedRevision || renderedTheme != SoyehtThemeStore.shared.activeTheme {
-        let selection = text.show(viewport, selection: textView.selectedRange())
-        renderedRevision = revision
+      if taken != nil || renderedTheme != SoyehtThemeStore.shared.activeTheme {
         renderedTheme = SoyehtThemeStore.shared.activeTheme
-        render(selection: selection)
+        render(selection: taken ?? textView.selectedRange())
       } else if parent.activeLine != currentLine() || focusApplied != parent.document.focusMode {
         restyle(selection: text.clamped(textView.selectedRange()))
       }
@@ -165,12 +161,10 @@ struct ScreenplayViewport: WritingScrollViewport {
     }
 
     private func make(_ edit: ScreenplayTypingEdit?) {
-      guard let edit else { return }
+      guard let edit, parent.client.type(edit, in: &text, of: parent.view.file.fileId)
+      else { return }
       parent.onEditingActivity()
-      text.source = edit.source
       applyLocalReplacement(edit.range, with: edit.wireEdit.text)
-      parent.client.enqueueEditorEdits(
-        fileId: parent.view.file.fileId, edits: [edit.wireEdit])
       parent.activeLine = edit.activeLine
       restyle(selection: NSRange(location: edit.cursor, length: 0))
     }
@@ -359,7 +353,7 @@ struct ScreenplayViewport: WritingScrollViewport {
   }
 }
 
-@MainActor private final class ScreenplayTextView: HostFileTextView {
+@MainActor final class ScreenplayTextView: HostFileTextView {
   var hoverHandler: ((NSPoint) -> Void)?
   private var hoverArea: NSTrackingArea?
 

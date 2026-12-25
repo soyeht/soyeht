@@ -29,7 +29,6 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
   @MainActor final class Coordinator: NSObject, UITextViewDelegate {
     var parent: PhoneWritingTextEditor
     private var text = WritingViewportText()
-    private var renderedIdentity: String?
     private var renderedFont: WritingFont?
     private var renderedTheme: TerminalColorTheme?
 
@@ -55,23 +54,19 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
     }
 
     func update(_ textView: UITextView) {
-      guard let viewport = parent.view.viewport else { return }
+      guard parent.view.viewport != nil else { return }
       if textView.isEditable != parent.view.takesEdits {
         textView.isEditable = parent.view.takesEdits
       }
-      let identity = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       let theme = SoyehtThemeStore.shared.activeTheme
-      let needsContent = identity != renderedIdentity
+      let taken = text.take(parent.view, selection: textView.selectedRange)
       let needsStyle = renderedFont != parent.document.font || renderedTheme != theme
-      guard needsContent || needsStyle else { return }
-      let selection =
-        needsContent
-        ? text.show(viewport, selection: textView.selectedRange) : textView.selectedRange
+      guard taken != nil || needsStyle else { return }
+      let selection = taken ?? textView.selectedRange
       textView.attributedText = NSAttributedString(string: text.source, attributes: attributes())
       textView.selectedRange = text.clamped(selection)
       textView.typingAttributes = attributes()
       textView.accessibilityLabel = "\(parent.accessibilityName), text document"
-      renderedIdentity = identity
       renderedFont = parent.document.font
       renderedTheme = theme
     }
@@ -80,15 +75,9 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       _ textView: UITextView, shouldChangeTextIn range: NSRange,
       replacementText: String
     ) -> Bool {
-      let replacement = EditorLocalReplacement(range: range, text: replacementText)
-      let cursor = NSRange(location: range.location + replacementText.utf16.count, length: 0)
-      guard text.away == nil,
-        let plan = EditorEditing.replacementPlan(
-          text: text.source, viewportStartLine: text.firstLine,
-          replacements: [replacement], selections: [cursor])
+      let fileId = parent.view.file.fileId
+      guard parent.client.type(replacementText, over: range, in: &text, of: fileId) != nil
       else { return false }
-      text.source = EditorEditing.applying(plan.replacements, to: text.source)
-      parent.client.enqueueEditorEdits(fileId: parent.view.file.fileId, edits: plan.edits)
       parent.onEditingActivity()
       return true
     }

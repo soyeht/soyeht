@@ -190,7 +190,16 @@ watches the disk, keeps history); the app renders and edits.
       the client does not know to be permanent counts as the preview. A preview that another
       client opens in the same workspace still takes the place of such a tab.
     - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
-      over a conflict, and an edit the engine refuses is told and dropped.
+      over a conflict, and an edit the engine refuses is told and dropped, with what was typed
+      after it. The pane then shows the text the engine has, also when the refusal left the file
+      at the same revision (`disk_full`), and takes no key until that text is on screen: a key
+      typed on the refused one would go to the wrong place. When that text cannot be
+      read, as after `not_found` or when no answer comes within `requestTimeoutMs`, the pane keeps
+      what it shows, to be selected and copied, and typing is paused: the person is told so, with
+      the reason, then and again at each key after the read failed. While the page is still being
+      read a key is not taken either, and nothing is said. A read that got no answer is made again
+      by itself, and a key, the choice of the pane or the next connection asks again too.
+      The pause and its message end when the text is read.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently. Whatever ends the conflict

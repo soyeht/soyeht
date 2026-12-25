@@ -13,11 +13,11 @@ struct WritingTextViewport: WritingScrollViewport {
   let onEditingActivity: () -> Void
   let onFormatShortcut: (WritingFormatKind, SoyehtProtocol.TextRange) -> Void
 
-  @MainActor final class Coordinator: NSObject, NSTextViewDelegate, WritingViewportCoordinator {
+  @MainActor final class Coordinator: NSObject, WritingTextCoordinator, WritingViewportCoordinator {
     var parent: WritingTextViewport
-    private let textView = WritingImagePasteTextView()
-    private var text = WritingViewportText()
-    private var renderedRevision: String?
+    var file: EditorFileView { parent.view }
+    let textView = WritingImagePasteTextView()
+    var text = WritingViewportText()
     private var renderedFont: WritingFont?
     private var renderedTheme: TerminalColorTheme?
     private var rendering = false
@@ -41,17 +41,13 @@ struct WritingTextViewport: WritingScrollViewport {
     }
 
     func update(_ scrollView: NSScrollView) {
-      guard let viewport = parent.view.viewport else { return }
-      textView.follow(parent.view)
-      let revision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
-      if revision != renderedRevision || renderedFont != parent.document.font
+      guard let (_, taken) = takePage() else { return }
+      if taken != nil || renderedFont != parent.document.font
         || renderedTheme != SoyehtThemeStore.shared.activeTheme
       {
-        let selection = text.show(viewport, selection: textView.selectedRange())
-        renderedRevision = revision
         renderedFont = parent.document.font
         renderedTheme = SoyehtThemeStore.shared.activeTheme
-        render(selection: selection)
+        render(selection: taken ?? textView.selectedRange())
       } else if parent.activeLine != currentLine() || parent.document.focusMode != focusApplied {
         render(selection: text.clamped(textView.selectedRange()))
       }
@@ -77,10 +73,12 @@ struct WritingTextViewport: WritingScrollViewport {
       replacementString: String?
     ) -> Bool {
       let replacement = replacementString ?? ""
-      guard let change = text.replace(affectedCharRange, with: replacement) else { return false }
+      let fileId = parent.view.file.fileId
+      guard
+        let change = parent.client.type(replacement, over: affectedCharRange, in: &text, of: fileId)
+      else { return false }
       parent.onEditingActivity()
       let cursorPosition = text.position(utf16Offset: change.cursor) ?? change.edit.range.start
-      parent.client.enqueueEditorEdits(fileId: parent.view.file.fileId, edits: [change.edit])
       parent.activeLine = cursorPosition.line
       parent.selection = SoyehtProtocol.TextRange(start: cursorPosition, end: cursorPosition)
       parent.selectionGeometry = nil
