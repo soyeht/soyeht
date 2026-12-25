@@ -36,13 +36,20 @@
 
     var isPerson: Bool { input.isActive(buttonsDown: false) }
 
-    func key(_ code: UInt16, in responder: NSView) throws {
+    @discardableResult func key(_ code: UInt16, in responder: NSResponder) throws -> Bool {
       #expect(window.makeFirstResponder(responder))
       let event = NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
         windowNumber: window.windowNumber, context: nil, characters: "",
         charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)
-      watcher.saw(try #require(event))
+      return watcher.saw(try #require(event))
+    }
+
+    /// Makes the transcript five pages long, in its middle; returns where that is.
+    func inTheMiddle() -> CGFloat {
+      inTranscript.setFrameSize(NSSize(width: 400, height: 2000))
+      transcript.contentView.scroll(to: NSPoint(x: 0, y: 800))
+      return transcript.contentView.bounds.minY
     }
 
     func mouse(_ type: NSEvent.EventType, x: CGFloat, y: CGFloat) throws {
@@ -65,6 +72,43 @@
     #expect(!panes.isPerson)
     try panes.key(126, in: panes.inTranscript)
     #expect(panes.isPerson)
+  }
+
+  /// From the composer, and after a click in the transcript that left the keyboard with the window.
+  @MainActor @Test(arguments: [true, false])
+  func aPageKeyMovesTheTranscriptOfThePersonsConversation(composing: Bool) async throws {
+    let panes = Panes()
+    let composer = NSTextView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+    panes.window.contentView?.addSubview(composer)
+    panes.watcher.composerHasKeyboard = composing
+    if !composing { try panes.mouse(.leftMouseDown, x: 100, y: 200) }
+    let responder: NSResponder = composing ? composer : panes.window
+    let from = panes.inTheMiddle()
+    #expect(try panes.key(121, in: responder))
+    #expect(panes.isPerson)
+    let down = await settle { abs(panes.transcript.contentView.bounds.minY - from) > 300 }
+    #expect(down, "Page Down moved nothing")
+    let there = panes.transcript.contentView.bounds.minY
+    #expect(try panes.key(116, in: responder))
+    let back = await settle { abs(panes.transcript.contentView.bounds.minY - there) > 300 }
+    #expect(back, "Page Up moved nothing")
+    // Any other key is the composer's.
+    #expect(try !panes.key(126, in: responder))
+  }
+
+  /// The person clicked in the transcript, and then went to type somewhere else.
+  @MainActor @Test func aPageKeyInATerminalOrAnotherFieldIsNotTheTranscripts() throws {
+    let panes = Panes()
+    let field = NSTextView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+    panes.window.contentView?.addSubview(field)
+    let from = panes.inTheMiddle()
+    try panes.mouse(.leftMouseDown, x: 100, y: 200)
+    #expect(try !panes.key(121, in: panes.inTerminal))
+    #expect(try !panes.key(121, in: field))
+    // A click in the pane beside it, which leaves the keyboard with the window.
+    try panes.mouse(.leftMouseDown, x: 600, y: 200)
+    #expect(try !panes.key(121, in: panes.window))
+    #expect(panes.transcript.contentView.bounds.minY == from && !panes.isPerson)
   }
 
   @MainActor @Test func aDragIsAScrollOnlyPastTheEdgeItStartedInside() throws {

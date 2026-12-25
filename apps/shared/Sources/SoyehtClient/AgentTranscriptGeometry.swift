@@ -201,10 +201,13 @@ extension View {
   /// (`AgentTranscriptPin`); a person's scroll releases the pin. Before macOS 15 and iOS 18 the
   /// scroll view does not say where it is, and the transcript follows only a new message.
   @ViewBuilder func keepsAtBottom(
-    _ proxy: ScrollViewProxy, pin: Binding<AgentTranscriptPin>, content: TranscriptContent
+    _ proxy: ScrollViewProxy, pin: Binding<AgentTranscriptPin>, content: TranscriptContent,
+    composerHasKeyboard: Bool = false
   ) -> some View {
     if #available(macOS 15, iOS 18, *) {
-      modifier(TranscriptBottomKeeper(proxy: proxy, pin: pin, content: content))
+      modifier(
+        TranscriptBottomKeeper(
+          proxy: proxy, pin: pin, content: content, composerHasKeyboard: composerHasKeyboard))
     } else {
       self
     }
@@ -239,6 +242,7 @@ private struct TranscriptBottomKeeper: ViewModifier {
   let proxy: ScrollViewProxy
   @Binding var pin: AgentTranscriptPin
   let content: TranscriptContent
+  let composerHasKeyboard: Bool
   @State private var byPhase = false
   @State private var memory = TranscriptKeeperMemory()
   /// Counts the reports a person's input kept from being followed, to look again once it is over.
@@ -284,7 +288,9 @@ private struct TranscriptBottomKeeper: ViewModifier {
 
   @ViewBuilder private func watched(_ content: Content) -> some View {
     #if os(macOS)
-      content.background(TranscriptInputWatcher(input: memory.input))
+      content.background(
+        TranscriptInputWatcher(
+          input: memory.input, composerHasKeyboard: composerHasKeyboard))
     #else
       content
     #endif
