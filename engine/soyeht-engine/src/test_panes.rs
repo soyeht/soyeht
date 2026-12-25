@@ -62,6 +62,19 @@ pub(crate) fn insert_terminal_pane(
     pane_id
 }
 
+/// A connection of the person at a device, and what it receives.
+pub(crate) fn human_client(core: &mut Core) -> (String, crate::outbox::Receiver) {
+    let (outbox, received) = crate::outbox::channel();
+    let connection = core.connect(true, false, outbox).unwrap();
+    core.clients.get_mut(&connection).unwrap().actor = Some(Actor {
+        role: Role::HumanDevice,
+        client: "test".into(),
+        device_id: None,
+        pane_id: None,
+    });
+    (connection, received)
+}
+
 /// A core in a new short folder, with a fixed clock and background work run inline, and the
 /// workspace `workspace_id` at that folder.
 pub(crate) fn core_with_workspace(workspace_id: &str) -> (Core, std::path::PathBuf) {

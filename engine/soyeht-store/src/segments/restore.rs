@@ -7,6 +7,7 @@ use super::{
     Entry, Log, MAGIC, Record, Segment, SharedRecord, Unsynced,
     append::{GAP_SIZE, encode, put},
     filename, flush_directory, flush_to_disk, read_record,
+    sizes::Sizes,
 };
 use crate::{Error, Result};
 use soyeht_platform::{
@@ -244,6 +245,7 @@ impl Log {
             end = found[index].end().or(end);
         }
         log.next = end.unwrap_or(0);
+        log.sizes = Sizes::open(directory, log.next);
         let damaged = found.iter().filter(|file| file.damage.is_some());
         let mut kinds = moved
             .iter()
@@ -305,6 +307,7 @@ impl Log {
             directory_unsynced: false,
             expired: Vec::new(),
             attempted: 0,
+            sizes: Sizes::default(),
             recovered_truncated_tail: false,
             damage: None,
             writable: false,

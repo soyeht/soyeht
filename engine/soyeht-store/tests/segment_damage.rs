@@ -8,7 +8,10 @@ mod support;
 use soyeht_protocol::limits;
 use soyeht_store::{
     Error,
-    segments::{KEPT_SET_ASIDE, Log, Record, SharedRecord, busy_disk, full_disk, remove_set_aside},
+    segments::{
+        KEPT_SET_ASIDE, Log, Record, SharedRecord, Size, busy_disk, full_disk, remove_set_aside,
+    },
+    test_support::append_unsynced,
 };
 use std::{
     fs,
@@ -349,6 +352,31 @@ fn a_file_the_disk_does_not_read_for_now_is_left_for_the_next_start() {
     assert!(set_aside(&directory).is_empty());
 
     assert_opens_whole(&directory, 20);
+}
+
+/// The sizes of the output that is not read for now are there when it is.
+#[test]
+fn a_busy_disk_costs_no_size_the_output_was_written_at() {
+    let (directory, mut log) = log_of(IN_A_FILE + 2);
+    let noted = |chunks: u64, cols| Size {
+        from: chunks * CHUNK as u64,
+        cols,
+        rows: 24,
+    };
+    let written = noted(IN_A_FILE + 1, 119);
+    assert!(log.note_size(written));
+    append_unsynced(&mut log, chunk(IN_A_FILE + 2)).unwrap();
+    drop(log);
+
+    busy_disk::refuse(Some(1));
+    let mut log = Log::open(&directory.0).unwrap();
+    busy_disk::refuse(None);
+    assert_eq!(log.sizes_since(0), []);
+    assert!(log.note_size(noted(1, 56)));
+    assert!(!log.owes_size(), "it would be owed until the next start");
+    drop(log);
+
+    assert_eq!(Log::open(&directory.0).unwrap().sizes_since(0), [written]);
 }
 
 /// The first file is as large as one gets, so there is room for one gap past its records.

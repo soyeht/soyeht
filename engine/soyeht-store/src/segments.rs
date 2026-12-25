@@ -13,8 +13,11 @@ use std::sync::Arc;
 
 mod append;
 mod restore;
+mod sizes;
 pub use append::Append;
 pub use restore::{Damage, KEPT_SET_ASIDE, remove_set_aside};
+pub use sizes::Size;
+use sizes::Sizes;
 
 /// Makes the writes of this thread fail as on a disk that fills up, part way through a file.
 /// Compiled only with `test-support`.
@@ -196,6 +199,8 @@ pub struct Log {
     /// The newest segment a write was prepared for. Past the last one of the log, its file is what a
     /// write that was never taken in may have left.
     attempted: u64,
+    /// The sizes the output was written at (ADR 0224).
+    sizes: Sizes,
     pub recovered_truncated_tail: bool,
     /// What was damaged in the files, or kept them from being written (see [`Log::is_writable`]).
     pub damage: Option<Damage>,
@@ -296,6 +301,26 @@ impl Log {
                 self.unsynced.insert(*number);
             }
         }
+    }
+
+    /// Notes that the output from `size.from` on is written at this size. False when the log
+    /// already said so. It touches no file: the write of the first output of that size takes it
+    /// along (see [`Log::prepare`]).
+    pub fn note_size(&mut self, size: Size) -> bool {
+        self.sizes.note(size)
+    }
+
+    /// Whether the log holds output of a size its files do not say: it was told of the size after
+    /// it took the output in. The next write says it, and one with no records does. A log that
+    /// takes no write owes none.
+    pub fn owes_size(&self) -> bool {
+        self.is_writable() && self.sizes.owes(self.next)
+    }
+
+    /// The sizes the output from `from` on was written at, oldest first: the one in force there,
+    /// and the ones after it. Output before the first is of a size nobody noted.
+    pub fn sizes_since(&self, from: u64) -> Vec<Size> {
+        self.sizes.since(from)
     }
 
     pub fn read(&self, from: u64, to: u64, maximum: usize) -> Result<Vec<Record>> {

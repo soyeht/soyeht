@@ -240,6 +240,7 @@ mod tests {
             from_offset: from.to_string(),
             to_offset: to.to_string(),
             reset,
+            sizes: None,
         }
     }
 

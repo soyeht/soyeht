@@ -510,7 +510,9 @@ public final class EngineClient {
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
       // The progress of a move is told by the phases of its updates (contract 26).
-      .moveProgress:
+      .moveProgress,
+      // The sizes a terminal's output was written at (ADR 0224) are drawn with later.
+      .streamResized:
       break
     case .writingChanged: try applyWritingEvent(params)
     case .moveUpdated:

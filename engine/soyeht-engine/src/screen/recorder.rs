@@ -43,7 +43,7 @@ impl Recorder {
     /// Writes a record and flushes it before it returns. A log has one writer: output that waits
     /// for the other one refuses this.
     pub(super) fn append_flushed(&mut self, record: LiveRecord) -> Result<()> {
-        if self.has_waiting() {
+        if !self.waiting.is_empty() {
             return Err(errors::internal("Output of the screen waits to be written"));
         }
         let from = self.log.next_offset();
@@ -54,8 +54,9 @@ impl Recorder {
         Ok(self.log.append(record)?)
     }
 
+    /// Whether there is a write to make: of output, or of the size of output that is written.
     pub fn has_waiting(&self) -> bool {
-        !self.waiting.is_empty()
+        !self.waiting.is_empty() || self.log.owes_size()
     }
 
     /// Where the output starts that only memory holds. A gap has nothing to hold.
