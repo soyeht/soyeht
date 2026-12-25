@@ -624,4 +624,5 @@ fn a_text_that_is_asked_for_a_companion_has_one_and_is_not_asked_again() {
 
 mod listing;
 mod presentation;
+mod refusal;
 mod screenplay;

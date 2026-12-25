@@ -66,7 +66,8 @@ export const clientPolicy = {
     "serviceReportBytes": 65536,
     "bridgePreambleBytes": 65536,
     "bridgeStderrBytes": 16384,
-    "editorUnsentBytes": 4194304
+    "editorUnsentBytes": 4194304,
+    "quitFilesNamed": 3
   },
   "pageSize": {
     "queue": 64,
@@ -347,6 +348,14 @@ export const clientPolicy = {
     "editorDiscardNote": "They are not in the file and cannot be brought back. Copy what you need first.",
     "editorDiscardKeep": "Keep my changes",
     "editorDiscardFailed": "Nothing was discarded, because the current text could not be loaded. Check the connection and discard again.",
+    "unsentEditsNamed": "The last changes to {files} are not in the file yet.",
+    "unsentEditsMore": "{files} and {count} more",
+    "quitUnsentQuestion": "Quit without your last changes?",
+    "quitUnsentLoss": "Only Soyeht has them: quitting loses them, and they cannot be brought back.",
+    "quitUnsentKeep": "Keep Soyeht open",
+    "quitUnsentConfirm": "Quit and lose the last changes",
+    "machineRemoveUnsentLoss": "Removing the machine loses them.",
+    "machineChangeUnsentLoss": "Going on with the new engine loses them.",
     "diagnosticsTitle": "Diagnostics",
     "diagnosticsSummary": "Copies a report of this Soyeht and its recent logs, with paths, names, addresses and tokens removed, to paste into a support message.",
     "diagnosticsAction": "Copy diagnostics",

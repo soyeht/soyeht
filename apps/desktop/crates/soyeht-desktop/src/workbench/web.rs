@@ -38,6 +38,7 @@ impl Workbench {
             || self.uninstall.shown()
             || self.state.avatar_settings().is_some()
             || self.window_sheet_open()
+            || self.quit.asks()
             || self.stage.gestures.dragging_divider()
     }
 

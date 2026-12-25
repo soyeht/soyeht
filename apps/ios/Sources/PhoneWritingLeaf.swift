@@ -101,15 +101,12 @@ struct PhoneWritingLeaf: View {
   /// The banners of the document, the ones the editor pane shows for a file.
   @ViewBuilder private var fileNotices: some View {
     if let file {
-      let notices = file.notices(canCompare: false)
+      let notices = file.notices(
+        offering: FileNoticeAction.writingPane, canChoose: client.offersConflictChoice)
       if !notices.isEmpty {
         VStack(spacing: DesignTokens.Space.x8) {
-          FileNoticeBanners(notices, paneId: leaf.identity.paneId, style: .phoneWriting) {
-            switch $0 {
-            // Not offered here: the phone has no view of both versions.
-            case .compareVersions: break
-            case .saveAgain: client.saveEditorFileAgain(file.file.fileId)
-            }
+          FileNoticeBanners(notices, paneId: leaf.identity.paneId, style: .phoneWriting) { action in
+            client.performFileNotice(action, of: file.file)
           }
         }
         .padding(.horizontal, DesignTokens.Space.x10).padding(.bottom, DesignTokens.Space.x6)
