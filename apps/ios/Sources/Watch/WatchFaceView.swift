@@ -20,7 +20,7 @@ final class WatchStage {
         folder: $0,
         settings: AvatarStageSettings(
           logger: watchLogger, maxSide: ClientPolicy.watchFaceMaxSide,
-          idleInterval: ClientPolicy.watchFaceIdleSeconds,
+          interval: ClientPolicy.watchFaceIdleSeconds,
           speakingInterval: ClientPolicy.watchFaceSpeakingSeconds))
     }
   }

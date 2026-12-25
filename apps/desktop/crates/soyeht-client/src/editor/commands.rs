@@ -175,6 +175,12 @@ pub enum Failure {
         workspace_id: String,
         refusal: Refusal,
     },
+    /// A search of the find bar that was refused or got no answer: the bar says why.
+    Find {
+        file_id: String,
+        seq: u64,
+        reason: String,
+    },
 }
 
 /// What the engine's refusal of an edit means for sending it again.
@@ -475,6 +481,11 @@ pub(crate) fn failure(command: &EditorCommand, error: &Error) -> Option<Event> {
             workspace_id: workspace_id.clone(),
             path: path.clone(),
         },
+        EditorCommand::Find { seq, file_id, .. } => Failure::Find {
+            file_id: file_id.clone(),
+            seq: *seq,
+            reason,
+        },
         _ => return None,
     };
     Some(Event::Editor(EditorEvent::Failed(failure)))
@@ -488,6 +499,9 @@ pub(crate) fn failure(command: &EditorCommand, error: &Error) -> Option<Event> {
 fn save(rpc: &Rpc, page: &PageRequest) -> Result<Event> {
     rpc.call(&Request::FileSave(FileSaveParams {
         file_id: page.file_id.clone(),
+        keep: None,
+        base_revision: None,
+        disk_revision: None,
     }))?;
     let mut attempt = 0;
     loop {

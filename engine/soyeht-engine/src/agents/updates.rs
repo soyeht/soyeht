@@ -2,7 +2,7 @@ use super::{
     Changes, native_error,
     state::{InternalContinuation, Phase, ReplayedUserMessage, State},
     subagents::{self, Scope},
-    transcript,
+    tool_outcome, transcript,
 };
 use crate::{
     errors::{self, Result},
@@ -14,7 +14,8 @@ use soyeht_acp::{
     subagents::Lifecycle,
 };
 use soyeht_protocol::{
-    ConfigValue, TokenUsage, ToolCall, TranscriptKind, TranscriptMessage, TranscriptRole, event,
+    ConfigValue, TokenUsage, ToolCall, ToolStatus, TranscriptKind, TranscriptMessage,
+    TranscriptRole, event,
 };
 
 fn append_replayed_user(
@@ -244,6 +245,8 @@ fn update_tool(
         return Ok(());
     }
     let tracked = tracked_tool(store, &changes.earlier, pane, state, subagent, id)?;
+    let before = tracked.as_ref().and_then(|item| item.tool.as_ref());
+    let before = before.map_or(ToolStatus::Pending, |tool| tool.status.clone());
     // A wait already shown keeps updating its row.
     if tracked.is_none() && subagents::folds_wait(state, subagent, id, fields) {
         return Ok(());
@@ -276,13 +279,15 @@ fn update_tool(
             tool[name] = value.clone();
         }
     }
-    item.complete = matches!(tool["status"].as_str(), Some("completed" | "failed"));
-    item.tool = Some(decode_tool(tool)?);
+    let mut tool = decode_tool(tool)?;
+    let key = transcript::open_key("tool", subagent, Some(id));
+    tool_outcome::reported(state, &key, before, &mut tool);
+    item.complete = tool.status.is_finished();
+    item.tool = Some(tool);
     transcript::fit_tool(&mut item)?;
-    state.open_messages.insert(
-        transcript::open_key("tool", subagent, Some(id)),
-        transcript::sequence(&item.seq)?,
-    );
+    state
+        .open_messages
+        .insert(key, transcript::sequence(&item.seq)?);
     transcript::put(
         changes,
         pane,
@@ -364,7 +369,7 @@ fn configuration_event(
     )?;
     changes.messages.push(item.clone());
     if !changes.replay_messages {
-        changes.events.push((event::PANE_UPDATE.into(),json!({"paneId":pane,"kind":"config_option_update","generation":generation,"seq":item.seq,"localId":item.local_id,"options":state.options.values})));
+        changes.events.push((event::PANE_UPDATE.into(),json!({"paneId":pane,"kind":"config_option_update","generation":generation,"seq":item.seq,"localId":item.local_id,"options":state.options.values,"text":item.text})));
     }
     Ok(())
 }
@@ -688,6 +693,34 @@ fn update_in_parent(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A client shows the line as the event brings it, so the event and the transcript must
+    /// say the same for each way an agent changes its own configuration.
+    #[test]
+    fn a_configuration_change_sends_the_line_it_writes_in_the_transcript() {
+        let change = |apply: fn(&mut State, &mut Changes) -> Result<()>| {
+            let mut state = crate::test_panes::ready_agent_state();
+            let mut changes = Changes::default();
+            apply(&mut state, &mut changes).unwrap();
+            let [item] = changes.messages.as_slice() else {
+                panic!("one transcript line")
+            };
+            let [(name, event)] = changes.events.as_slice() else {
+                panic!("one event")
+            };
+            assert_eq!(name, event::PANE_UPDATE);
+            assert_eq!(event["localId"], json!(item.local_id));
+            assert_eq!(event["text"], json!(item.text));
+            item.text.clone()
+        };
+        let configuration = change(|state, changes| {
+            let options = state.options.clone();
+            update_configuration("p", 1, state, options, changes)
+        });
+        assert_eq!(configuration, "Agent updated its configuration");
+        let mode = change(|state, changes| update_mode("p", 1, state, "plan".into(), changes));
+        assert_eq!(mode, "Agent updated its mode");
+    }
 
     #[test]
     fn a_tool_status_the_engine_does_not_know_is_refused_not_stored() {

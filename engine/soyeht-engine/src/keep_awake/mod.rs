@@ -46,10 +46,15 @@ use policy::{Agents, Want, Wish};
 use serde_json::{Value, json};
 use soyeht_platform::{
     log::{self, Failure as _},
-    power::{self, Source},
+    power::{self, Lid, Source, helper},
 };
-use soyeht_protocol::{PowerState, PowerStatus, event, limits, setting};
+use soyeht_protocol::{
+    PowerState, PowerStatus, event, limits,
+    profile::{self, Profile},
+    setting,
+};
 use std::{
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -59,7 +64,7 @@ use std::{
 use tokio::sync::Notify;
 
 pub(crate) use port::SystemAwake;
-pub use port::{Applied, AwakePort};
+pub use port::{Applied, AwakePort, Helper};
 
 /// How often the power source is read again.
 const POLL: Duration = Duration::from_secs(60);
@@ -81,6 +86,8 @@ pub(crate) struct State {
     closed: Arc<AtomicBool>,
     /// Wakes the watch before its minute is over.
     wake: Arc<Notify>,
+    /// Where the Mac's power helper of this engine's profile listens.
+    helper_socket: PathBuf,
 }
 
 impl State {
@@ -91,6 +98,7 @@ impl State {
             newest: Arc::new(AtomicU64::new(0)),
             closed: Arc::new(AtomicBool::new(false)),
             wake: Arc::new(Notify::new()),
+            helper_socket: helper_socket(&profile::DEV),
             status: PowerStatus {
                 keep_awake: false,
                 state: PowerState::Off,
@@ -100,6 +108,18 @@ impl State {
                 battery_percent: None,
             },
         }
+    }
+}
+
+/// The socket of the power helper that goes with `profile`'s app.
+fn helper_socket(profile: &Profile) -> PathBuf {
+    helper::socket_path(profile.powerd_launchd_label)
+}
+
+impl State {
+    /// Looks for the power helper of `profile`, the one the app of that profile registers.
+    pub(crate) fn use_helper_of(&mut self, profile: &Profile) {
+        self.helper_socket = helper_socket(profile);
     }
 }
 
@@ -133,6 +153,7 @@ struct Turn {
     newest: Arc<AtomicU64>,
     closed: Arc<AtomicBool>,
     number: u64,
+    socket: PathBuf,
 }
 
 impl Turn {
@@ -143,6 +164,7 @@ impl Turn {
             newest: Arc::clone(&state.newest),
             closed: Arc::clone(&state.closed),
             number: state.issue(),
+            socket: state.helper_socket.clone(),
         }
     }
 }
@@ -170,7 +192,11 @@ fn pass(turn: &Turn, wish: Wish, floor: i64) -> Result<Option<Pass>> {
             Source::MAINS
         };
         let want = policy::decide(wish, floor, source);
-        let applied = port.apply(want == Want::Hold);
+        let helper = Helper {
+            socket: &turn.socket,
+            floor_percent: u8::try_from(floor).unwrap_or(100),
+        };
+        let applied = port.apply(want == Want::Hold, helper);
         Ok(Some(Pass {
             number: turn.number,
             wish,
@@ -184,7 +210,11 @@ fn pass(turn: &Turn, wish: Wish, floor: i64) -> Result<Option<Pass>> {
 /// What a pass leaves as the state, in the protocol's words.
 fn status_after(pass: &Pass) -> PowerStatus {
     let (state, paused_reason, lid_covered) = match (&pass.applied, pass.want.clone()) {
-        (Ok(applied), Want::Hold) if applied.held => (PowerState::Held, None, applied.lid_covered),
+        (Ok(applied), Want::Hold) if applied.held => match applied.lid {
+            Lid::Covered => (PowerState::Held, None, true),
+            Lid::Uncovered => (PowerState::Held, None, false),
+            Lid::NeedsApproval => (PowerState::NeedsApproval, None, false),
+        },
         (Ok(_), Want::Pause(reason)) => (PowerState::Paused, Some(reason), false),
         (Ok(_), _) => (PowerState::Off, None, false),
         (Err(power::Error::Unsupported), _) => (PowerState::Unsupported, None, false),
@@ -193,7 +223,8 @@ fn status_after(pass: &Pass) -> PowerStatus {
     // Held with no agent at work: the clients are told when it is let go.
     let release_at = match pass.wish.agents {
         Agents::Lingering { until_ms }
-            if pass.wish.only_while_working && state == PowerState::Held =>
+            if pass.wish.only_while_working
+                && matches!(state, PowerState::Held | PowerState::NeedsApproval) =>
         {
             Some(model::timestamp_of(until_ms))
         }
@@ -460,20 +491,32 @@ pub(crate) async fn release(core: &Shared) {
 
 async fn release_within(core: &Shared, wait: Duration) {
     let released = tokio::time::timeout(wait, async {
-        let port = core_lock::with(core, "keep_awake", |core| {
+        let (port, socket) = core_lock::with(core, "keep_awake", |core| {
             core.host.power.closed.store(true, Ordering::SeqCst);
-            Ok(core.host.power.port.clone())
+            Ok((
+                core.host.power.port.clone(),
+                core.host.power.helper_socket.clone(),
+            ))
         })
         .await?;
-        tokio::task::spawn_blocking(move || port.with(|port| Ok(port.apply(false))))
-            .await
-            .map_err(|error| {
-                errors::internal(if error.is_panic() {
-                    "The release panicked"
-                } else {
-                    "The release was cancelled"
-                })
-            })?
+        tokio::task::spawn_blocking(move || {
+            port.with(|port| {
+                // Letting go asks nothing of the helper: its connection ends with the hold.
+                let helper = Helper {
+                    socket: &socket,
+                    floor_percent: 0,
+                };
+                Ok(port.apply(false, helper))
+            })
+        })
+        .await
+        .map_err(|error| {
+            errors::internal(if error.is_panic() {
+                "The release panicked"
+            } else {
+                "The release was cancelled"
+            })
+        })?
     })
     .await;
     let Ok(released) = released else {
