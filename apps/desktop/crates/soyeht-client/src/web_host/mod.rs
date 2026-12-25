@@ -28,7 +28,7 @@ use std::{
 use uuid::Uuid;
 
 pub use badge::Badge;
-pub use handoff::Handoff;
+pub use handoff::{Handoff, PersonInput};
 pub use picture::Picture;
 
 /// The key the engine adds to the arguments of a command: who is asking, and what the session may

@@ -52,6 +52,7 @@ pub enum Error {
     TerminalOnly(String),
     HarnessBusy(String),
     FolderUnanswered(String),
+    SenderUnidentified(String),
     Internal(String),
     SnapshotTooLarge(String),
     Storage(soyeht_store::Error),
@@ -126,6 +127,7 @@ constructor!(ptyd_unavailable, PtydUnavailable);
 constructor!(stale_engine_generation, StaleEngineGeneration);
 constructor!(worktree_unavailable, WorktreeUnavailable);
 constructor!(git_unavailable, GitUnavailable);
+constructor!(sender_unidentified, SenderUnidentified);
 
 /// The error of a `git` or `wt` command that did not run: `git_unavailable` when the machine
 /// has no usable `git`, `worktree_unavailable` for any other reason.
@@ -334,6 +336,7 @@ pub fn kind(error: &Error) -> ErrorKind {
         Error::TerminalOnly(_) => ErrorKind::TerminalOnly,
         Error::HarnessBusy(_) => ErrorKind::HarnessBusy,
         Error::FolderUnanswered(_) => ErrorKind::FolderUnanswered,
+        Error::SenderUnidentified(_) => ErrorKind::SenderUnidentified,
         Error::Internal(_)
         | Error::Protocol(_)
         | Error::WebSocket(_)
@@ -456,6 +459,7 @@ fn message(error: &Error) -> String {
         | Error::TerminalOnly(message)
         | Error::HarnessBusy(message)
         | Error::FolderUnanswered(message)
+        | Error::SenderUnidentified(message)
         | Error::Internal(message)
         | Error::SnapshotTooLarge(message) => message.clone(),
         Error::RateLimited { message, .. } => message.clone(),

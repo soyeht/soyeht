@@ -90,7 +90,7 @@ impl FileEffect {
             Work::Edit(write) => write
                 .run(recovering)
                 .map(|()| json!({}))
-                .map_err(|error| failed(&error)),
+                .map_err(|error| write_failure(&error)),
         }
     }
 

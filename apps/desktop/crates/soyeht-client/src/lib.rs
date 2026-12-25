@@ -85,6 +85,7 @@ pub mod usage;
 pub mod web_host;
 pub mod writing;
 
+pub use account_events::HarnessList;
 pub use commands::Command;
 pub use engine::{CLIENT_NAME, Engine, PackageFolder, ServiceChange, Wire};
 pub use error::{Error, Result};

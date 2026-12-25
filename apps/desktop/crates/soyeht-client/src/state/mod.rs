@@ -18,10 +18,10 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AgentCommand, AttentionItem, EngineCapability, EngineReadinessResult, EventName, HarnessInfo,
-    LoopConfig, Pane, PaneClosedEvent, PaneCreatedEvent, PaneUpdatedEvent,
-    ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult, UsageReading,
-    WebAgentDrivingEvent, WebNavigatedEvent, Workspace, WorkspaceClosedEvent,
+    AgentCommand, AttentionItem, EngineCapability, EngineReadinessResult, EventName,
+    HarnessEnvironmentIssue, HarnessInfo, LoopConfig, Pane, PaneClosedEvent, PaneCreatedEvent,
+    PaneUpdatedEvent, ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult,
+    UsageReading, WebAgentDrivingEvent, WebNavigatedEvent, Workspace, WorkspaceClosedEvent,
     WorkspaceCreatedEvent, WorkspaceLayoutUpdatedEvent, WorkspacePaneLayoutAxis,
     WorkspaceRenamedEvent,
 };
@@ -114,6 +114,10 @@ pub struct State {
     pub(crate) harnesses: Vec<HarnessInfo>,
     /// The engine has answered the request for the harnesses at least once.
     pub(crate) harnesses_loaded: bool,
+    /// What became of the last read of the harnesses, and the engine's trouble with the
+    /// machine's environment in the last one that arrived.
+    pub(crate) harness_reads: crate::account_events::HarnessReads,
+    pub(crate) harness_environment_issue: Option<HarnessEnvironmentIssue>,
     pub(crate) catalogues: HashMap<String, Catalogue>,
     /// Why the models of a harness could not be read, until they are.
     pub(crate) catalogue_failures: HashMap<String, String>,
@@ -186,6 +190,8 @@ impl Default for State {
             avatar_face: avatar_face::FaceReplica::default(),
             harnesses: Vec::new(),
             harnesses_loaded: false,
+            harness_reads: Default::default(),
+            harness_environment_issue: None,
             catalogues: HashMap::new(),
             catalogue_failures: HashMap::new(),
             preferences: Preferences::default(),
@@ -368,7 +374,6 @@ impl State {
             }
             // Why a machine's route ended is shown where machines are listed (contract 22, F4).
             Event::RouteEnded(_) | Event::Held(_) | Event::Machine(_) => Vec::new(),
-            // A listing is the window's, not kept here.
             Event::FolderListed { .. } | Event::FolderListFailed { .. } => Vec::new(),
             Event::Notification { name, params } => self.notify(name, params),
             Event::Terminal(output) => {
@@ -422,9 +427,12 @@ impl State {
             Event::Avatars(list) => self.adopt_avatar_list(list),
             Event::AvatarPackage(report) => self.package_arrived(&report),
             Event::AvatarPackagesKeptElsewhere => Vec::new(),
-            Event::Harnesses(items) => {
-                self.harnesses = items;
-                self.harnesses_loaded = true;
+            Event::Harnesses(items, environment_issue) => {
+                self.harnesses_read(items, environment_issue);
+                Vec::new()
+            }
+            Event::HarnessesFailed => {
+                self.harness_read_failed();
                 Vec::new()
             }
             Event::Catalogue { harness, catalogue } => {

@@ -520,6 +520,7 @@ func roundtrip(_ name: String, _ data: Data) throws -> Data {
         case "FileChangedOnDiskEvent": return try codec(SoyehtProtocol.FileChangedOnDiskEvent.self, data)
         case "FileSavedEvent": return try codec(SoyehtProtocol.FileSavedEvent.self, data)
         case "FileSaveFailedEvent": return try codec(SoyehtProtocol.FileSaveFailedEvent.self, data)
+        case "FileConflictChoice": return try codec(SoyehtProtocol.FileConflictChoice.self, data)
         case "FileConflictEvent": return try codec(SoyehtProtocol.FileConflictEvent.self, data)
         case "LspDiagnosticsEvent": return try codec(SoyehtProtocol.LspDiagnosticsEvent.self, data)
         case "EditorAgentCursorEvent": return try codec(SoyehtProtocol.EditorAgentCursorEvent.self, data)

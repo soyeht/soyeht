@@ -2787,6 +2787,7 @@
   },
   {"name": "PowerStatusParams", "type": "PowerStatusParams", "value": {}},
   {"name": "PowerState", "type": "PowerState", "value": "held"},
+  {"name": "PowerState:needs_approval", "type": "PowerState", "value": "needs_approval"},
   {"name": "PowerPauseReason", "type": "PowerPauseReason", "value": "battery_floor"},
   {
     "name": "PowerStatus:paused",
@@ -2797,6 +2798,25 @@
       "pausedReason": "battery_floor",
       "lidCovered": false,
       "batteryPercent": 20
+    }
+  },
+  {
+    "name": "PowerStatus:needs_approval with no agent working",
+    "type": "PowerStatus",
+    "value": {
+      "keepAwake": true,
+      "state": "needs_approval",
+      "releaseAt": "2026-01-01T00:02:00.000Z",
+      "lidCovered": false
+    }
+  },
+  {
+    "name": "PowerStatus:needs_approval",
+    "type": "PowerStatus",
+    "value": {
+      "keepAwake": true,
+      "state": "needs_approval",
+      "lidCovered": false
     }
   },
   {
@@ -9126,6 +9146,11 @@
     }
   },
   {
+    "name": "FileConflictChoice",
+    "type": "FileConflictChoice",
+    "value": "draft"
+  },
+  {
     "name": "FileDiagnosticsParams",
     "type": "FileDiagnosticsParams",
     "value": {
@@ -9579,6 +9604,16 @@
     "type": "FileSaveParams",
     "value": {
       "fileId": "x"
+    }
+  },
+  {
+    "name": "FileSaveParams:keep",
+    "type": "FileSaveParams",
+    "value": {
+      "fileId": "x",
+      "keep": "disk",
+      "baseRevision": "3",
+      "diskRevision": "2"
     }
   },
   {
@@ -14798,6 +14833,7 @@
   {"name": "EngineCapability:session-move", "type": "EngineCapability", "value": "session-move"},
   {"name": "SnapshotSection:moves", "type": "SnapshotSection", "value": "moves"},
   {"name": "ErrorKind:move_refused", "type": "ErrorKind", "value": "move_refused"},
+  {"name": "ErrorKind:sender_unidentified", "type": "ErrorKind", "value": "sender_unidentified"},
   {"name": "ErrorKind:connection_limit_reached", "type": "ErrorKind", "value": "connection_limit_reached"},
   {"name": "move-refused-error-data", "type": "ErrorData", "value": {"kind": "move_refused", "moveReason": "turn_running", "side": "source"}},
   {"name": "Pane:moving", "type": "Pane", "value": {"paneId": "00000000-0000-4000-8000-000000000001", "workspaceId": "00000000-0000-4000-8000-000000000003", "name": "Reviewer", "cwd": "/tmp/soyeht-test", "mode": "agent", "state": "idle", "source": "protocol", "confidence": 0.5, "phrase": "example", "generation": 1, "cols": 1, "rows": 1, "record": false, "move": {"moveId": "00000000-0000-4000-8000-000000000002", "state": "prepared", "peer": {"engineId": "00000000-0000-4000-8000-000000000005", "name": "Linux box"}}}},

@@ -6,8 +6,8 @@ use crate::{
 use serde_json::Value;
 use soyeht_protocol::{
     AgentCommand, AvatarListResult, EngineReadinessResult, EventName, FolderListResult,
-    HarnessInfo, LoopConfig, ProjectTrust, PromptItem, SkillsListResult, Task, TranscriptMessage,
-    UsageReading, Workspace,
+    HarnessEnvironmentIssue, HarnessInfo, LoopConfig, ProjectTrust, PromptItem, SkillsListResult,
+    Task, TranscriptMessage, UsageReading, Workspace,
 };
 
 /// What the connection tells the application, in the order it happened.
@@ -103,8 +103,11 @@ pub enum Event {
     /// A removal or a prune of packages was not carried out: another engine of the client keeps
     /// the folder (contract 22, section 7).
     AvatarPackagesKeptElsewhere,
-    /// The agent harnesses the engine can start.
-    Harnesses(Vec<HarnessInfo>),
+    /// The agent harnesses the engine can start, and what kept it from reading the machine's
+    /// environment to find them.
+    Harnesses(Vec<HarnessInfo>, Option<HarnessEnvironmentIssue>),
+    /// The harnesses could not be read (`Command::LoadHarnesses`): the list already held stays.
+    HarnessesFailed,
     /// The models and options a harness offers.
     Catalogue {
         harness: String,

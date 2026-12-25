@@ -60,8 +60,8 @@ pub enum Pause {
     TooSoon,
     /// An engine did not answer the cancel: the move is not undone there yet.
     Cancelling,
-    /// This computer, the source, did not answer the person's cancel: the session is not released here
-    /// yet, and "Cancel the move" asks again.
+    /// The source did not answer the person's cancel: the session is not released there yet,
+    /// and "Cancel the move" asks again.
     CancellingHere,
     /// The source is still committing, so it did not take the cancel. After the target's own cancel
     /// the carrier waited for the commit first; a plain cancel the source answers `pane_busy` does

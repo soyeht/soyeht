@@ -5,7 +5,7 @@ use crate::{fixture, open_menu::Menu, theme::ThemeName, workbench::Workbench};
 use gpui::Context;
 use serde_json::{Value, json};
 use soyeht_client::{Event, keep_awake::Event as KeepAwakeEvent, login_start::Registration};
-use soyeht_protocol::EventName;
+use soyeht_protocol::{EventName, HarnessEnvironmentIssue};
 use std::path::{Path, PathBuf};
 
 /// The sizes of a window people use, and the smallest the window can be.
@@ -349,7 +349,7 @@ fn new_terminal_scenes() -> Vec<Scene> {
                     harness.starts_in_terminal = Some(false);
                 }
             }
-            wb.state.apply(Event::Harnesses(harnesses));
+            wb.state.apply(Event::Harnesses(harnesses, None));
         })
         .showing(&[
             "Codex (unavailable)",
@@ -367,7 +367,7 @@ fn new_terminal_scenes() -> Vec<Scene> {
                         harness.name = LONG_HARNESS_NAME.into();
                     }
                 }
-                wb.state.apply(Event::Harnesses(harnesses));
+                wb.state.apply(Event::Harnesses(harnesses, None));
                 // The same name in the header of the terminal that runs it.
                 if let Some(mut pane) = wb.state.pane("t1").cloned()
                     && let Some(running) = &mut pane.terminal_harness
@@ -383,6 +383,74 @@ fn new_terminal_scenes() -> Vec<Scene> {
             .showing(&["A harness whose"]),
     );
     scenes
+}
+
+/// Reads of the harness list a scene may have sent by the time it is drawn: opening a menu or a
+/// panel asks for the list, and only the answer to the newest read is taken.
+const READS_OF_A_SCENE: usize = 4;
+
+/// A place that asks for the list of harnesses when `open` shows it, with that read failed.
+fn unlisted_scene(
+    name: &str,
+    open: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
+) -> Scene {
+    Scene::new(name, false, "ws-ci")
+        .prepared(move |wb, _, cx| {
+            open(wb, cx);
+            fail_the_harness_list(wb);
+        })
+        .showing(&["Could not load", "Retry"])
+}
+
+/// A list of harnesses that could not be read, as the window holds it.
+fn fail_the_harness_list(wb: &mut Workbench) {
+    for _ in 0..READS_OF_A_SCENE {
+        wb.state.apply(Event::Harnesses(Vec::new(), None));
+        wb.state.apply(Event::HarnessesFailed);
+    }
+}
+
+/// What the lists of harnesses say when they could not be read, and when the engine had trouble
+/// with the machine's environment.
+fn harness_list_scenes() -> Vec<Scene> {
+    vec![
+        Scene::new(
+            "the agents that could not be read, in Preferences",
+            false,
+            "ws-ci",
+        )
+        .opened("settings:agents")
+        .prepared(|wb, _, _| fail_the_harness_list(wb))
+        .showing(&["Could not load", "Retry"]),
+        unlisted_scene(
+            "the agents that could not be read, in the + menu",
+            |wb, cx| wb.toggle_menu(Menu::NewPane, cx),
+        ),
+        Scene::new(
+            "trouble with the login shell, in Preferences",
+            false,
+            "ws-ci",
+        )
+        .opened("settings:agents")
+        .prepared(|wb, _, _| {
+            let harnesses = wb.state.harnesses().to_vec();
+            for _ in 0..READS_OF_A_SCENE {
+                let issue = HarnessEnvironmentIssue::ProbeTimedOut;
+                wb.state
+                    .apply(Event::Harnesses(harnesses.clone(), Some(issue)));
+            }
+        })
+        .showing(&["Reading the login-shell environment timed out."]),
+        unlisted_scene("the agents to race on that could not be read", |wb, cx| {
+            wb.toggle_menu(Menu::Race("claude".into()), cx)
+        }),
+        unlisted_scene("the runners of a task that could not be read", |wb, cx| {
+            wb.edit_new_task(cx, |form| {
+                form.choice = Some(crate::tasks_ui::NewChoice::Runner)
+            })
+        })
+        .opened("new-task"),
+    ]
 }
 
 /// Questions, notices and sheets the window puts up by itself or on request.
@@ -434,6 +502,7 @@ pub(super) fn all() -> Vec<Scene> {
     scenes.extend(move_scenes());
     scenes.push(avatar_scene());
     scenes.extend(new_terminal_scenes());
+    scenes.extend(harness_list_scenes());
     scenes.extend(power_scenes());
     scenes.extend(window_scenes());
     scenes.extend(picker_scenes());

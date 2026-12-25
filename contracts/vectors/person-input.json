@@ -1,0 +1,16 @@
+{
+ "description": "What a person does at a web pane an agent has used, and whether each client counts it, which takes the pane from the agent until the person hands it back (contract 11, section 5). `true`: counted. `false`: not counted on purpose, or the client has no such input. \"gap\": it reaches the page and the client does not count it yet. \"partial\": the client counts some of it and misses the rest. `mac` is WebPagePersonInput and the Mac pane's controls, `linux` and `windows` are soyeht_client::web_host::PersonInput and the Windows page's own window, which tells the program only when it takes the keyboard by itself and of keys held with Ctrl or Alt or that type no character. The Mac also counts zoom, find, viewport, screenshot and pick as pane controls, which the Windows and Linux app does not have.",
+ "inputs": [
+  { "input": "press", "mac": true, "linux": true, "windows": "partial" },
+  { "input": "scroll", "mac": true, "linux": true, "windows": "gap" },
+  { "input": "key", "mac": true, "linux": true, "windows": "partial" },
+  { "input": "insertedText", "mac": "gap", "linux": true, "windows": "gap" },
+  { "input": "gesture", "mac": true, "linux": false, "windows": "gap" },
+  { "input": "drop", "mac": "gap", "linux": false, "windows": "gap" },
+  { "input": "menuBarEdit", "mac": true, "linux": false, "windows": false },
+  { "input": "menuBarUndo", "mac": "gap", "linux": false, "windows": false },
+  { "input": "pointerMove", "mac": false, "linux": false, "windows": false },
+  { "input": "paneControl", "mac": true, "linux": true, "windows": true },
+  { "input": "address", "mac": true, "linux": true, "windows": true }
+ ]
+}
