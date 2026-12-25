@@ -1,5 +1,5 @@
 {
-  "description": "What a press of close does with a file whose typed text the engine may not have (contract 09, item 14a), for a tab, a pane and a workspace. `unsent` is true while the engine lacks something typed in the file; `held` says what keeps those edits until the person decides (the engine refused them, or a conflict they have not seen); `writeFailedAClose` is true after a close of this file that stopped waiting because a write got no usable answer with the connection up. It is false again once the person types, the engine takes an edit, or a new connection is made. `tabInConflict` is true for an editor tab whose file is in conflict with the disk. `ask` is the question that the edits are lost, naming the file, and `askConflict` the question about the conflict, which loses nothing (both in `questions`). `yes` is what the yes to either does with the file as it is by then: `drop` closes and drops the edits, which only a file that still needs the question `ask` does; `send` and `close` are those of a press, and `stays` keeps the pane and says `words`. In the questions, `{place}` is the client's entry of `places` in pane-close.json. `send` sends the edits and closes once the engine has them; when it stops waiting first, the pane stays and says `stopped`. `words` are keys of x-clientPolicy, said after the file's name.",
+  "description": "What a press of close does with a file whose typed text the engine may not have (contract 09, item 14a), for a tab, a pane and a workspace. `unsent` is true while the engine lacks something typed in the file; `held` says what keeps those edits until the person decides (the engine refused them, or a conflict they have not seen); `writeFailedAClose` is true after a close of this file that stopped waiting because a write got no usable answer with the connection up. It is false again once the person types, the engine takes an edit, or a new connection is made. `tabInConflict` is true for an editor tab whose file is in conflict with the disk. `ask` is the question that the edits are lost, naming the file, and `askConflict` the question about the conflict, which loses nothing (both in `questions`). `yes` is what the yes to either does with the file as it is by then: `drop` closes and drops the edits, which only a file that still needs the question `ask` does; `send` and `close` are those of a press, and `stays` keeps the pane and says `words`. On the Mac the yes to a file that needs no question is a plain close, so it passes `yes after the engine took the text closes`, `yes when the edits can be sent after all sends them first` and `yes without a connection with edits to send stays` with no rule of its own, and `yes without a connection drops nothing` because there the close cannot reach the engine. `waiting` is what becomes of a close that waits for the edits when the person does something meanwhile: after `type`, a key that types or takes back text, it `stays`: it is off, nothing is said and the person presses again. `send` sends the edits and closes once the engine has them; when it stops waiting first, the pane stays and says `stopped`. `words` are keys of x-clientPolicy, said after the file's name.",
   "press": [
     {
       "name": "nothing missing and no conflict closes, with or without a connection",
@@ -130,6 +130,14 @@
       "then": "drop"
     },
     {
+      "name": "yes drops edits behind a conflict",
+      "unsent": true,
+      "connected": true,
+      "held": "conflict",
+      "writeFailedAClose": false,
+      "then": "drop"
+    },
+    {
       "name": "yes after the engine took the text closes",
       "unsent": false,
       "connected": true,
@@ -164,6 +172,32 @@
       "words": "editorEditsCloseOffline"
     }
   ],
+  "waiting": [
+    {
+      "name": "a key typed in a tab that waits to close calls the close off",
+      "close": "tab",
+      "did": "type",
+      "then": "stays"
+    },
+    {
+      "name": "a key typed in a document of a workspace that waits to close calls it off",
+      "close": "workspace",
+      "did": "type",
+      "then": "stays"
+    },
+    {
+      "name": "moving the caret leaves a tab's close waiting",
+      "close": "tab",
+      "did": "move",
+      "then": "close"
+    },
+    {
+      "name": "moving the caret leaves a workspace's close waiting",
+      "close": "workspace",
+      "did": "move",
+      "then": "close"
+    }
+  ],
   "stopped": [
     {
       "name": "the engine refuses the edits",
@@ -194,7 +228,7 @@
       ],
       "tabInConflict": true,
       "title": "Close notes.md?",
-      "message": "Its changes conflict with the file on disk. The draft stays on {place}."
+      "message": "Its changes conflict with the file on disk. The draft stays on the computer."
     },
     {
       "name": "a tab or a pane names its file",
@@ -210,14 +244,14 @@
         "b.rs",
         "a.rs"
       ],
-      "workspaceMessage": "The processes in its 2 panes will be terminated. The folder stays on {place}.",
-      "message": "a.rs, b.rs: Its last changes are not saved and will be lost. The processes in its 2 panes will be terminated. The folder stays on {place}."
+      "workspaceMessage": "The processes in its 2 panes will be terminated. The folder stays on the computer.",
+      "message": "a.rs, b.rs: Its last changes are not saved and will be lost. The processes in its 2 panes will be terminated. The folder stays on the computer."
     },
     {
       "name": "a workspace with no file to lose keeps its own words",
       "files": [],
-      "workspaceMessage": "The processes in its 2 panes will be terminated. The folder stays on {place}.",
-      "message": "The processes in its 2 panes will be terminated. The folder stays on {place}."
+      "workspaceMessage": "The processes in its 2 panes will be terminated. The folder stays on the computer.",
+      "message": "The processes in its 2 panes will be terminated. The folder stays on the computer."
     }
   ]
 }

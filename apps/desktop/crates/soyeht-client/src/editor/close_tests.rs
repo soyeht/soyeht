@@ -2,15 +2,16 @@
 //! and what keeps the engine from dropping that text on its own.
 
 use super::{
-    Because, EditorCommand, Unsent,
+    Because, EditorCommand, EditorFile, Unsent,
     delivery_tests::listed,
+    selection::Motion,
     tab_tests::two_read,
     tests::{closes, doc, open, sent, snapshot, type_text, written},
 };
 use crate::{
     Command, Effect, Event, State,
     pane_close::Closing,
-    testing::{answer, event, fail_write, pane},
+    testing::{answer, cases, event, fail_write, pane, text},
 };
 use serde_json::json;
 use soyeht_protocol::{
@@ -248,6 +249,15 @@ fn a_workspace_close_names_the_files_it_would_lose_and_waits_for_the_others() {
 }
 
 #[test]
+fn a_workspace_close_called_off_by_typing_says_nothing_later() {
+    let mut state = two_typed();
+    assert!(!closes_workspace(&state.close_workspace_effects("w", &[])));
+    state.editors.insert("e1", "z");
+    let failed = fail_write(&mut state, "b", Unsent::Late);
+    assert_eq!(said(&failed), Vec::<&str>::new());
+}
+
+#[test]
 fn a_file_the_question_did_not_name_holds_the_workspace_and_the_others_are_sent() {
     let mut state = two_typed();
     fail_write(&mut state, "a", Unsent::Refused(Because::Other));
@@ -350,7 +360,7 @@ fn a_tab_in_conflict_asks_before_it_closes_and_loses_nothing() {
         vec![pane("e1", "w", "editor")],
         vec![conflicted.clone()],
     )));
-    let said = "Its changes conflict with the file on disk. The draft stays on this computer.";
+    let said = "Its changes conflict with the file on disk. The draft stays on the computer.";
     assert_eq!(
         state.file_close_question("e1"),
         Some((Closing::asking("Close main.rs?", said), false))
@@ -489,4 +499,38 @@ fn a_permanent_tab_and_a_writing_document_are_not_pinned() {
     let next = taken(&mut state, 2);
     assert_eq!(sent(&next).len(), 1, "{next:?}");
     assert!(pins(&next).is_empty());
+}
+
+#[test]
+fn what_the_person_does_while_a_close_waits_is_as_the_vector_says() {
+    for case in cases("editor-close", "waiting") {
+        let mut state = typed_x();
+        let pressed = match text(&case["close"]) {
+            "tab" => state.close_pane_effects("e1"),
+            "workspace" => state.close_workspace_effects("w", &[]),
+            other => panic!("{other}"),
+        };
+        assert!(!closes(&pressed) && !closes_workspace(&pressed));
+        let mut effects = match text(&case["did"]) {
+            "type" => type_text(&mut state, "y"),
+            "move" => state.editors.motion("e1", Motion::DocumentStart, false),
+            other => panic!("{other}"),
+        };
+        effects.extend(taken(&mut state, 2));
+        if state
+            .editors
+            .file("main")
+            .is_some_and(EditorFile::has_unsent)
+        {
+            effects.extend(taken(&mut state, 3));
+        }
+        assert!(!state.editors.file("main").unwrap().has_unsent());
+        let closed = closes(&effects) || closes_workspace(&effects);
+        assert_eq!(closed, text(&case["then"]) == "close", "{}", case["name"]);
+        // A close that was called off is made by the next press.
+        if !closed {
+            let again = state.close_pane_effects("e1");
+            assert!(closes(&again), "{}: {again:?}", case["name"]);
+        }
+    }
 }

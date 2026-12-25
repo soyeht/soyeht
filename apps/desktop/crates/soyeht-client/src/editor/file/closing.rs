@@ -26,10 +26,19 @@ pub(super) struct Closes {
     failed: bool,
     /// The person answered that the edits are lost with the pane.
     losing: bool,
+    /// The person typed since `Editors` last asked: a close of the workspace is off with it.
+    typed: bool,
 }
 
 impl Closes {
-    /// The person typed: what an earlier press of close found no longer says anything.
+    /// The person pressed a key that types: a close that waits for this file is not made,
+    /// since they have gone on.
+    pub(super) fn typed(&mut self) {
+        self.waiting = Waiting::None;
+        self.typed = true;
+    }
+
+    /// The text changed: what an earlier press of close found no longer says anything.
     pub(super) fn start_over(&mut self) {
         self.failed = false;
         self.losing = false;
@@ -171,9 +180,22 @@ impl EditorFile {
         })
     }
 
+    /// Whether the person typed since the last time this was asked.
+    pub(in crate::editor) fn take_typed(&mut self) -> bool {
+        std::mem::take(&mut self.closes.typed)
+    }
+
     /// The workspace's close is off, and with it the answer that these edits are lost.
     pub(in crate::editor) fn keep(&mut self) {
         self.closes.losing = false;
+    }
+
+    /// The person called the workspace's close off by typing: this file is not waited for by it
+    /// any more, and says nothing about it later.
+    pub(in crate::editor) fn leave_workspace_close(&mut self) {
+        if self.closes.waiting == Waiting::Workspace {
+            self.closes.waiting = Waiting::None;
+        }
     }
 
     /// Whether the close of its workspace waits for this file.

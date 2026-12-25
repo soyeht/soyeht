@@ -171,11 +171,12 @@ watches the disk, keeps history); the app renders and edits.
       question. A keystroke, an edit the engine takes, or a new connection starts that over.
       An editor tab whose file is in conflict with the disk asks before it closes, also with
       nothing missing; its draft stays. A tab whose close waits for its edits stays on screen,
-      and the next one takes over when it closes. A question on screen follows the state on
-      the Mac, and goes when nothing is left to ask; the Windows and Linux app waits for the
-      answer. When a workspace's close stops, the Mac names the first file that holds it and
-      the Windows and Linux app names all of them. The cases are in
-      `contracts/vectors/editor-close.json`.
+      and the next one takes over when it closes. The Windows and Linux app calls a waiting close
+      off, saying nothing, when a key types or takes back text; moving the caret does not. A
+      question on screen follows the state on the Mac, and goes when nothing is left to ask; the
+      Windows and Linux app waits for the answer. When a workspace's close stops, the Mac names
+      the first file that holds it and the Windows and Linux app names all of them. The cases are
+      in `contracts/vectors/editor-close.json`.
     - A pane that the engine or another client closes takes its unsent edits with it, and the
       client says so, with the file; files that go one after the other are named in one line.
     - While the engine lacks text typed in the preview tab of a workspace, a file opened there as
