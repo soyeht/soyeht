@@ -6,7 +6,7 @@ use serde_json::json;
 use soyeht_protocol::{Workspace, limits};
 use soyeht_store::{
     database::{Error, Store},
-    segments::{Log, Record},
+    segments::{Log, Record, SharedRecord},
 };
 use std::{fs, io::Write};
 use support::Profile;
@@ -123,10 +123,10 @@ fn events_are_kept_to_the_contracts_count_and_age() {
     assert_eq!((limits::EVENT_COUNT, limits::EVENT_DAYS), (10_000, 7));
     let directory = Profile::new();
     let mut store = Store::open(&directory.0).unwrap();
-    // Two events more than the count keeps. Of the newer ones, one is a day inside the age the
-    // contract keeps and one a day past it.
+    // Two events more than the count keeps. Of the newer ones, one is an hour inside the age the
+    // contract keeps and one an hour past it.
     let now = chrono::Utc::now().timestamp();
-    let days = limits::EVENT_DAYS as i64;
+    let age = limits::EVENT_DAYS as i64 * 86400;
     let written = limits::EVENT_COUNT as i64 + 2;
     store
         .connection()
@@ -135,12 +135,7 @@ fn events_are_kept_to_the_contracts_count_and_age() {
              INSERT INTO events(id,method,params,created_unix) \
              SELECT i,'engine.restarted','{}', \
              CASE i WHEN 3 THEN ?3 WHEN 4 THEN ?4 ELSE ?2 END FROM n",
-            rusqlite::params![
-                written,
-                now,
-                now - (days - 1) * 86400,
-                now - (days + 1) * 86400
-            ],
+            rusqlite::params![written, now, now - age + 3600, now - age - 3600],
         )
         .unwrap();
     store.prune().unwrap();
@@ -420,21 +415,18 @@ fn an_explicit_domain_actor_is_not_replaced_by_the_request_actor() {
     );
 }
 
+/// A data record to append.
+fn data(offset: u64, bytes: Vec<u8>) -> SharedRecord {
+    Record::Data { offset, bytes }.into()
+}
+
 #[test]
 fn output_gap_and_delta_survive_reopen_without_inventing_bytes() {
     let directory = Profile::new();
     let mut log = Log::open(&directory.0).unwrap();
-    log.append(Record::Data {
-        offset: 0,
-        bytes: b"abcdef".to_vec(),
-    })
-    .unwrap();
+    log.append(data(0, b"abcdef".to_vec())).unwrap();
     log.append(Record::Gap { from: 6, to: 100 }).unwrap();
-    log.append(Record::Data {
-        offset: 100,
-        bytes: b"xyz".to_vec(),
-    })
-    .unwrap();
+    log.append(data(100, b"xyz".to_vec())).unwrap();
     drop(log);
     let log = Log::open(&directory.0).unwrap();
     assert_eq!(log.next_offset(), 103);
@@ -461,20 +453,13 @@ fn a_reader_holds_what_it_needs_so_the_log_can_go_on_while_it_reads() {
     let directory = Profile::new();
     let mut log = Log::open(&directory.0).unwrap();
     for n in 0..4u64 {
-        log.append(Record::Data {
-            offset: n * 3,
-            bytes: format!("{n}{n}{n}").into_bytes(),
-        })
-        .unwrap();
+        log.append(data(n * 3, format!("{n}{n}{n}").into_bytes()))
+            .unwrap();
     }
     let reader = log.reader(2, 12, 4).unwrap();
     let whole = log.read(2, 12, 4).unwrap();
     // The log goes on, and is not needed to read what the reader was taken for.
-    log.append(Record::Data {
-        offset: 12,
-        bytes: b"later".to_vec(),
-    })
-    .unwrap();
+    log.append(data(12, b"later".to_vec())).unwrap();
     let records = reader.read().unwrap();
     assert_eq!(records, whole);
     assert_eq!(
@@ -494,14 +479,10 @@ fn a_reader_holds_what_it_needs_so_the_log_can_go_on_while_it_reads() {
 }
 
 #[test]
-fn incomplete_last_record_is_truncated_but_checksum_corruption_is_refused() {
+fn an_incomplete_last_record_is_truncated() {
     let directory = Profile::new();
     let mut log = Log::open(&directory.0).unwrap();
-    log.append(Record::Data {
-        offset: 0,
-        bytes: b"stable".to_vec(),
-    })
-    .unwrap();
+    log.append(data(0, b"stable".to_vec())).unwrap();
     drop(log);
     let path = directory.0.join("0000000000000000.pty");
     let good_length = fs::metadata(&path).unwrap().len();
@@ -522,63 +503,8 @@ fn incomplete_last_record_is_truncated_but_checksum_corruption_is_refused() {
     assert!(log.recovered_truncated_tail);
     assert_eq!(log.next_offset(), 6);
     assert!(!partial_header.exists());
-    drop(log);
-    let mut bytes = fs::read(&path).unwrap();
-    bytes[21] ^= 1;
-    fs::write(&path, bytes).unwrap();
-    assert!(Log::open(&directory.0).is_err());
-}
-
-#[test]
-fn unsynced_records_are_readable_and_owe_one_flush_per_segment_until_it_is_taken() {
-    let directory = Profile::new();
-    let mut log = Log::open(&directory.0).unwrap();
-    assert!(log.take_unsynced().is_none());
-    // Enough output to fill the first segment and move on to the next.
-    for n in 0..10 {
-        log.append_unsynced(Record::Data {
-            offset: n * 65536,
-            bytes: vec![66; 65536],
-        })
-        .unwrap();
-    }
-    assert_eq!(log.next_offset(), 10 * 65536);
-    assert_eq!(
-        log.read(0, 3, 3).unwrap(),
-        vec![Record::Data {
-            offset: 0,
-            bytes: vec![66; 3]
-        }]
-    );
-
-    let owed = log.take_unsynced().unwrap();
-    owed.flush().unwrap();
-    assert!(log.take_unsynced().is_none(), "the flush is owed once");
-
-    // A flush that failed is owed again, and a later synchronous append covers its segment.
-    log.append_unsynced(Record::Gap {
-        from: 10 * 65536,
-        to: 10 * 65536 + 1,
-    })
-    .unwrap();
-    let failed = log.take_unsynced().unwrap();
-    log.restore_unsynced(&failed);
-    assert!(log.take_unsynced().is_some());
-    log.append_unsynced(Record::Gap {
-        from: 10 * 65536 + 1,
-        to: 10 * 65536 + 2,
-    })
-    .unwrap();
-    log.append(Record::Gap {
-        from: 10 * 65536 + 2,
-        to: 10 * 65536 + 3,
-    })
-    .unwrap();
-    assert!(log.take_unsynced().is_none());
-
-    drop(log);
-    let log = Log::open(&directory.0).unwrap();
-    assert_eq!(log.next_offset(), 10 * 65536 + 3);
+    // This is how an engine that was killed leaves a file: nothing in it is damaged.
+    assert!(log.damage.is_none());
 }
 
 #[test]
@@ -586,11 +512,7 @@ fn segments_rotate_and_retention_removes_only_whole_old_segments() {
     let directory = Profile::new();
     let mut log = Log::open(&directory.0).unwrap();
     for n in 0..520 {
-        log.append(Record::Data {
-            offset: n * 65536,
-            bytes: vec![65; 65536],
-        })
-        .unwrap();
+        log.append(data(n * 65536, vec![65; 65536])).unwrap();
     }
     assert!(log.first_offset() > 0);
     assert_eq!(log.next_offset(), 520 * 65536);

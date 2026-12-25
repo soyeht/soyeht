@@ -123,8 +123,10 @@ the protocol:
   and system configuration (Git LFS) stay, as for every other use of `ReadOnlyGit`, so a tracked
   file under such a driver is read as that driver reads it. The commands that write the sender's
   files on the target (the clone, the apply) switch every driver off instead
-  (`ReadOnlyGit::prepare_arrival`, section 5.2). The module has a runner of its own and does not use
-  `CommandPort`, which is the editor's seam.
+  (`ReadOnlyGit::prepare_arrival`, section 5.2). Git, and the programs git starts (such a driver, a
+  credential helper), are looked up on the launch `PATH` the engine passes in (ADR 0135), so one the
+  person installed outside the system folders is found. The module has a runner of its own and does
+  not use `CommandPort`, which is the editor's seam.
 - **`soyeht-engine`** owns the worktree: it makes and removes the move's worktree through
   `tasks::worktree::WorktreePort` (`prepare_received` and `clean`, which run `wt`, ADR 0029), and passes the
   carry module the limits and names the generated `soyeht_protocol` code holds.
@@ -157,6 +159,19 @@ engine makes:
 
 The move never pushes. Origin is not told about it, and no credential of the source is used for
 anything but reading the source's own folder.
+
+**The end of the references.** An engine deletes the references of the moves it holds, on either
+side, and of no other: `moveKeepDays` after the move's row was last written there, by that engine's
+clock. That write is the move's last change of state, or a later note about it. No date of a commit
+is read: the head of a branch may be old, and the clock of the other machine is not this one's. The
+engine looks when it starts and at the first tick after each six hours, and only in the folders its
+moves recorded: the folder a source captured (for a row from before that was recorded, the folder of
+its workspace) and the project a target chose. A move that still reads its references (`preparing`,
+`prepared` or `committing` on the source, `materializing` on the target) keeps them whatever its
+age. References under an id the engine holds no row for are left alone, and nothing outside
+`refs/soyeht/move/` and `refs/soyeht/moved/` is changed. Once the engine has deleted a move's
+references it does not look for them again, unless the move's row is written again. A folder that
+is gone or holds no repository is looked at again at the next look.
 
 At `move.commit` the engine reads the folder again and compares it with what it captured (the head,
 and the tree of the work). That read is git work, so it is done off the Core lock and `move.commit`
@@ -625,7 +640,7 @@ Target: `receiving` → `received` → `arrived` → `started`, or `cancelled`.
 | `received` | the artifacts are held | `move.materialize` → `arrived`; `cancelled` after `moveIdleHours` with no request |
 | `arrived` | the worktree, the carried state and the pane exist; the agent is not running. It is listed as "arriving" to other clients, not as a live pane | `move.start` → `started`; `move.cancel` → `cancelled`; `moveStageDays` with no start → `cancelled` |
 | `started` | the agent is running here. Final: no `move.cancel` | final |
-| `cancelled` | the staging, the worktree and the pane the move made are removed (a worktree with changes in it is kept and the person is told, section 9.2, `move.worktree.clean`; the branch it made stays). The references `refs/soyeht/move/<moveId>/` stay for `moveKeepDays`. Reason `expired` when the engine did it | final |
+| `cancelled` | the staging, the worktree and the pane the move made are removed (a worktree with changes in it is kept and the person is told, section 9.2, `move.worktree.clean`; the branch it made stays). The references `refs/soyeht/move/<moveId>/` stay for `moveKeepDays` from then (section 5.1). Reason `expired` when the engine did it | final |
 
 A failure of any step before `committed` is, for the source, `released` with the reason, and for
 the target `cancelled`. The carrier asks each engine for the other's end of it.
