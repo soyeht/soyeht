@@ -405,7 +405,7 @@ fn session_opened(
     if *purpose == Purpose::Load {
         // The replay replaces the stored transcript, so a prompt written while
         // it waited is gone; it is written again when it starts.
-        state.transcribed_prompts.clear();
+        state.early_rows = Default::default();
         changes.replay_messages = true;
         super::updates::finish_replayed_user(
             store,

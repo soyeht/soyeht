@@ -22,6 +22,7 @@ struct WritingPresentationPane: View {
   @State private var targetLine: UInt32?
   @State private var showingOptions = false
   @State private var chrome = WritingChromeModel()
+  @Environment(\.askToClosePane) private var askToClosePane
 
   private var context: WritingPaneContext { WritingPaneContext(client: client, pane: pane) }
   private var slides: [WritingSlide] { context.writing?.structure?.slides ?? [] }
@@ -42,7 +43,7 @@ struct WritingPresentationPane: View {
       header: { _ in presentationHeader },
       surface: { _, ready in plannedSurface(presentationPlan: ready.plan, file: ready.file) }
     )
-    .writingPaneLifecycle(context, chrome: chrome)
+    .writingPaneLifecycle(context)
     .onChange(of: showingOptions) { _, value in
       chrome.send(.menuChanged(value))
     }
@@ -99,7 +100,7 @@ struct WritingPresentationPane: View {
       groups: MacPaneLayoutMetrics.chromePolicy.plan(kind: .presentation).menuGroups,
       connected: client.connected, layoutActionsDisabled: layoutActionsDisabled,
       dismiss: { showingOptions = false }, onSplit: onSplit,
-      onClose: { chrome.requestClose(context) },
+      onClose: { askToClosePane(pane.paneId) },
       specific: { action in
         if action == .present {
           WritingOptionButton(action, paneId: pane.paneId, disabled: slides.isEmpty) {
