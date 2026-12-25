@@ -248,7 +248,7 @@ struct MoveSheetView: View {
   }
 
   private func closeButton(primary: Bool) -> some View {
-    button("Close", id: "move-done", primary: primary, action: close)
+    button(ClientPolicy.moveClose, id: "move-done", primary: primary, action: close)
   }
 
   private func close() {
