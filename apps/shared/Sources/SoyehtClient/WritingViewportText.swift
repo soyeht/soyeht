@@ -27,7 +27,8 @@ public struct WritingViewportText: Sendable {
   /// are: the start of the text when the page does not hold them, and `caret` then keeps the
   /// person's place. Nil when the text stays: it is that page already, or the page was read before
   /// the last key and does not have it. A new font or theme is no reason to take the page again.
-  /// The caret lands at `target` once the page holds it (`landing`), also when the text stays.
+  /// The caret lands at `target` once the page holds it (`landing`), also when the text stays. A
+  /// caret on lines that another writer's change moved goes with them (`EditorFileView.lineMove`).
   @MainActor public mutating func take(
     _ view: EditorFileView, selection: NSRange, target: EditorNavigationTarget? = nil,
     caret: EditorCaretKeeper, in client: EngineClient
@@ -47,7 +48,7 @@ public struct WritingViewportText: Sendable {
     (shown, discards) = (Self.identity(view), view.textDiscards)
     revision = UInt64(page.file.revision) ?? 0
     let carried = caret.selections(
-      in: page, previous: [selection], text: source, from: firstLine, published: nil)
+      in: page, previous: [selection], text: source, from: firstLine, lineMove: view.lineMove)
     source = EditorEditing.viewportText(page.lines)
     firstLine = page.fromLine
     return jump.flatMap { land($0, in: page, caret) } ?? carried.first

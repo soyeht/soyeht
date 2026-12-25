@@ -23,6 +23,7 @@
         client: EngineClient(socket: "/tmp/sn-render-only/engine.sock"), acceptsInput: true,
         sendInput: { shell += String(decoding: $0, as: UTF8.self) })
       terminal.terminalDelegate = host
+      desk.client.select("pane-a")
       desk.window.makeFirstResponder(terminal)
       try desk.press("k")
       #expect(shell == "k" && terminal.terminalDelegate === host, "with no overlay up")

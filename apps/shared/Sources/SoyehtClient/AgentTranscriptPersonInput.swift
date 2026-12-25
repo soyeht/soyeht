@@ -191,7 +191,8 @@ import SwiftUI
       if isHiddenOrHasHiddenAncestor || window?.panesTakeKeys != true { return false }
       // An input method that is composing turns the pages of its own list.
       if (responder as? NSTextView)?.hasMarkedText() == true { return false }
-      if composerHasKeyboard { return responder is NSText }
+      // The composer says late that it lost the keyboard: a pane selected since has it by then.
+      if composerHasKeyboard { return responder is NSText && !(responder is any PaneKeyboardView) }
       if holdsKeyboard(responder) { return (responder as? NSText)?.isEditable != true }
       guard selects else { return false }
       return responder === window || (responder as? NSView).map(isDescendant(of:)) ?? false

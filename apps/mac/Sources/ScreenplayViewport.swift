@@ -23,7 +23,7 @@ struct ScreenplayViewport: WritingScrollViewport {
   let onEditingActivity: () -> Void
 
   @MainActor
-  final class Coordinator: WritingTextDelegate, WritingTextCoordinator, WritingViewportCoordinator {
+  final class Coordinator: WritingTextDelegate, WritingViewportCoordinator {
     var parent: ScreenplayViewport
     var client: EngineClient { parent.client }
     var file: EditorFileView { parent.view }

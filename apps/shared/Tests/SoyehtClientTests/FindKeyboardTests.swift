@@ -183,6 +183,28 @@
       #expect(other.string.contains("X"))
     }
 
+    /// The client selects the tab beside a closed one before the engine has answered.
+    @Test func theTabBesideAClosedOneHasTheKeyboardAtOnce() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let (text, other) = (try #require(desk.editor("a")), try #require(desk.editor("b")))
+      desk.client.select("a")
+      desk.select("a")
+      #expect(desk.has(text))
+      desk.menu.paneCloses("a")
+      desk.client.select("b")
+      #expect(desk.has(other), "in the same step")
+      try desk.press("X")
+      #expect(other.string.contains("X") && text.keys == 0)
+
+      // What is given back after an overlay is what had it, not the pane that is closing.
+      desk.select("b")
+      await desk.open(.preferences)
+      try desk.press("\u{1B}", code: escape)
+      #expect(await desk.leaves(.preferences))
+      #expect(desk.has(other))
+    }
+
     /// The terminal of the desk with the keyboard, and what its shell got. The engine answers a close
     /// with `answer`.
     private func terminalPane(
@@ -192,6 +214,7 @@
       let shell = Shell(client: desk.client)
       terminal.terminalDelegate = shell.host
       desk.client.upsertPane(PaneLayoutFixture.pane("pane-a", workspace: "w", mode: .terminal))
+      desk.client.moveSelection(to: "pane-a")
       desk.client.connected = true
       desk.client.requestStub = { method, _ in
         guard method == .paneClose else { throw ClientFailure.remote("internal_error", "Not here") }
@@ -239,6 +262,39 @@
       #expect(await desk.until { desk.has(terminal) })
       try desk.press("y")
       #expect(shell.typed == "y")
+    }
+
+    /// The pane selected next may be one whose view takes no keyboard by itself, as an agent.
+    @Test func theKeyboardIsHeldForNoPaneThatIsGone() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let (terminal, shell) = try terminalPane(on: desk) { try await $0.untilAnswers() }
+      let keyboard = try #require(desk.keyboard)
+      desk.menu.closePane("pane-a", on: desk.client)
+      #expect(desk.window.firstResponder === keyboard && keyboard.acceptsFirstResponder)
+      shell.answers = true
+      #expect(await desk.until { desk.window.firstResponder === desk.window })
+      #expect(!keyboard.acceptsFirstResponder && !desk.has(terminal), "Tab does not land on it")
+    }
+
+    /// The find bar had the keyboard and closes under an overlay: there is no field to give it back to.
+    @Test func theTextHasTheKeyboardWhenWhatHadItIsGone() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      desk.client.select("a")
+      desk.select("a")
+      let text = try desk.edit("a")
+      text.openFind(desk.findBar, replace: false, selection: nil)
+      #expect(await desk.until { desk.field("Find").map(desk.has) == true })
+      await desk.open(.preferences)
+      desk.findBar.close()
+      #expect(await desk.until { desk.field("Find") == nil })
+      #expect(desk.window.firstResponder === desk.keyboard)
+      desk.menu.close(.preferences)
+      #expect(await desk.leaves(.preferences))
+      #expect(desk.has(text))
+      try desk.press("X")
+      #expect(text.string.contains("X"))
     }
 
     @Test func aPaneHasTheKeyboardBackAtTheFirstTryThatFails() async throws {

@@ -14,7 +14,8 @@ struct PhoneWritingLeaf: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var scenePhase
   @State private var chromeActivity = WritingChromeActivityState()
-  @State private var showingCloseConfirmation = false
+  /// The question before the pane closes, while it waits for its answer.
+  @State private var closeQuestion: CloseConfirmation?
   @State private var showingIdeaBoard = false
   @State private var showingScenes = false
   @State private var presentingSlides = false
@@ -53,12 +54,13 @@ struct PhoneWritingLeaf: View {
     .background(PhonePalette.face, in: RoundedRectangle(cornerRadius: DesignTokens.Radius.panel))
     .accessibilityElement(children: .contain)
     .confirmationDialog(
-      closeTitle, isPresented: $showingCloseConfirmation, titleVisibility: .visible
-    ) {
-      Button("Close pane", role: .destructive) { closePane() }
+      closeQuestion?.title ?? "", isPresented: askingToClose, titleVisibility: .visible,
+      presenting: closeQuestion
+    ) { question in
+      Button(question.confirmTitle, role: .destructive) { closePane(answered: question) }
       Button("Cancel", role: .cancel) {}
-    } message: {
-      Text("Unsaved changes will be lost.")
+    } message: { question in
+      Text(question.message)
     }
     .sheet(isPresented: $showingIdeaBoard) {
       if let writing, let structure = writing.structure {
@@ -454,7 +456,9 @@ struct PhoneWritingLeaf: View {
       ? WritingChromeMetrics.standard.dimmedOpacity : 1
   }
 
-  private var closeTitle: String { "Close \(documentFileName)?" }
+  private var askingToClose: Binding<Bool> {
+    Binding(get: { closeQuestion != nil }, set: { if !$0 { closeQuestion = nil } })
+  }
 
   private func updateChrome(_ event: WritingChromeActivityEvent) {
     let before = chromeActivity.visibility
@@ -547,17 +551,13 @@ struct PhoneWritingLeaf: View {
 
   private func requestClose() {
     updateChrome(.menuChanged(false))
-    let dirty = file?.file.dirty == true
-    switch PhoneWritingMetrics.chromePolicy.writingChrome.closeDisposition(
-      fileName: documentFileName, dirty: dirty)
-    {
-    case .closeImmediately: closePane()
-    case .confirm: showingCloseConfirmation = true
-    }
+    closeQuestion = client.closeConfirmation(forPane: leaf.identity.paneId)
+    if closeQuestion == nil { closePane(answered: nil) }
   }
 
-  private func closePane() {
-    Task { @MainActor in await client.closePaneSavingEdits(leaf.identity.paneId) }
+  private func closePane(answered question: CloseConfirmation?) {
+    let paneId = leaf.identity.paneId
+    Task { @MainActor in await client.closePaneSavingEdits(paneId, answered: question) }
   }
 
   private func tabButton(

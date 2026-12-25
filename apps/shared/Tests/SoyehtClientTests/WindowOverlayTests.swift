@@ -13,10 +13,10 @@ private let view = UUID()
   func overlayLeft(_ overlay: WindowOverlay) {}
   func paneMenuOpened() {}
   func paneMenuClosed() {}
-  func paneTextShown() {}
   func fieldComing() {}
   func paneCloses() { said.append("closes") }
   func paneStays(selected: Bool) { said.append("stays \(selected)") }
+  func paneGone() { said.append("gone") }
   func sheetAsked() { said.append("sheet") }
   func overlayClosed(_ overlay: WindowOverlay, returning: Bool, choosing paneId: String?) {
     said.append("\(returning ? "return" : "release") \(overlay)")
@@ -160,6 +160,11 @@ func anOverlayTakesTheKeyboardFromThePanesUntilItCloses(overlay: WindowOverlay) 
   select("b", in: menu)
   menu.paneStays("a")
   #expect(keyboard.said == ["closes", "stays true", "stays false"], "the tab beside it is shown")
+  menu.paneCloses("b")
+  menu.paneGone("a")
+  #expect(keyboard.said.last == "closes", "the one that closes now is another")
+  menu.paneGone("b")
+  #expect(keyboard.said.last == "gone")
 }
 
 @MainActor @Test func theNewPaneFormHasTheKeyboardWithoutCoveringTheWindow() {

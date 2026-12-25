@@ -276,6 +276,17 @@
     }
   }
 
+  /// Neither the key nor the Edit menu asks the engine for an Undo.
+  @MainActor private func expectNoUndoIsAsked(
+    of engine: TextEngine, by textView: WritingDocumentTextView, in window: NSWindow,
+    sourceLocation: SourceLocation = #_sourceLocation
+  ) throws {
+    _ = window.performKeyEquivalent(with: try commandZ(shift: false, in: window))
+    textView.undo(nil)
+    textView.redo(nil)
+    #expect(engine.client.writingHistoryHolds.isEmpty, sourceLocation: sourceLocation)
+  }
+
   /// Text being composed is not in the document yet: an Undo would move where it goes.
   @MainActor @Test func noUndoIsAskedWhileTextIsComposed() throws {
     let engine = try TextEngine("one")
@@ -285,12 +296,20 @@
       replacementRange: NSRange(location: NSNotFound, length: 0))
     #expect(textView.hasMarkedText())
 
-    _ = window.performKeyEquivalent(with: try commandZ(shift: false, in: window))
-    textView.undo(nil)
-    textView.redo(nil)
-
-    #expect(engine.client.writingHistoryHolds.isEmpty)
+    try expectNoUndoIsAsked(of: engine, by: textView, in: window)
     #expect(textView.hasMarkedText())
+  }
+
+  /// The Edit menu and the keys reach no text behind another tab (contract 09, item 6b).
+  @MainActor @Test func noUndoIsAskedForATextBehindAnotherTab() throws {
+    let engine = try TextEngine("one")
+    let (textView, window) = try focusedTextView(engine)
+    textView.keyboard.update(textView, PaneKeyboard.State(shown: false))
+    let undo = #selector(WritingDocumentTextView.undo(_:))
+    let item = NSMenuItem(title: "", action: undo, keyEquivalent: "")
+    #expect(!textView.validateUserInterfaceItem(item))
+
+    try expectNoUndoIsAsked(of: engine, by: textView, in: window)
   }
 
   /// A format and a change of take name a place in the text on screen, which an Undo changes.

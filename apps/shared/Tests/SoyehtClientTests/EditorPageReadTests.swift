@@ -22,7 +22,9 @@
       client.connected = true
       client.connectionActor = Actor(role: .human_local, client: "test")
       client.requestStub = { [weak self] method, params in
-        try await withCheckedThrowingContinuation { answer in
+        // Asked before a command, which is what a test waits for.
+        if method == ReconnectBackoff.liveProbe.method { return .object([:]) }
+        return try await withCheckedThrowingContinuation { answer in
           if method == .fileRead { self?.reads += 1 }
           self?.calls.append(Call(method: method, params: params, answer: answer))
         }
