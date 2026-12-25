@@ -161,6 +161,9 @@ watches the disk, keeps history); the app renders and edits.
       Nothing was refused, so there is nothing to try again or to discard; with no keystroke to
       send them, edits whose answer could not be read are sent again by themselves, each try
       after a longer wait.
+    - A phone or a tablet forgets the files of its computer when the connection ends, but not one
+      with edits the engine never got: its page stays, and so does its writing document. Refused
+      on the next connection, the edits are on that page, to be read and copied.
     - A pane with text the engine never got does not close without a connection: the client says
       that its last changes are not in the file yet, and to close it again when it is connected
       and has sent them. With a connection the close sends them first, and what stops it is
