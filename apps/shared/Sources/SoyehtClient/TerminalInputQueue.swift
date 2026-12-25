@@ -168,8 +168,9 @@ extension TerminalInputQueue {
   /// The queue of a client: each piece is a `pane.input` request through `channel` whose answer
   /// resumes the sender at once (`ReplyDelivery.immediate`). Connection loss is retried here with
   /// the same idempotency key, as `EngineClient.mutation` does, after `isConnected` says the
-  /// client is connected again. An answer of 0 bytes is the queue's to retry, as a new request
-  /// (a new key), and so is a pane that is not taking input.
+  /// client is connected again; when it has not said so in 12 seconds, the input failed. An answer
+  /// of 0 bytes is the queue's to retry, as a new request (a new key), and so is a pane that is not
+  /// taking input.
   static func sending(
     through channel: RequestChannel, limitBytes: Int = inputQueueBytes,
     chunkBytes: Int = inputChunkBytes, isConnected: @escaping @Sendable () async -> Bool,
@@ -191,9 +192,11 @@ extension TerminalInputQueue {
             ).value
             return result["acceptedBytes"].int ?? 0
           } catch let error as ClientFailure where error.canRetry && attempt < 2 {
-            for _ in 0..<120 {
-              if await isConnected() { break }
-              try await Task.sleep(for: .milliseconds(100))
+            var looks = 0
+            while !(await isConnected()) {
+              guard looks < 120 else { throw error }
+              looks += 1
+              try await pause(.milliseconds(100))
             }
           }
         }

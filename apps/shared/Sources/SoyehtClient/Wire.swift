@@ -286,7 +286,10 @@ final class Wire: Sendable {
           case .binary(let data): try await webSocket.send(.data(data))
           }
         }
-      } catch { throw transportFailure(error) }
+      } catch {
+        // The connection ends with a write that failed, whatever the system called it.
+        throw transportFailure(error) as? ClientFailure ?? .disconnected
+      }
       return
     }
     var data = Data()
