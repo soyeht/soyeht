@@ -392,9 +392,9 @@
         MainActor.assumeIsolated {
           guard let self else { return }
           let click = NSApp.currentEvent?.type == .leftMouseDown
-          if click, awaiting != nil { typedAhead = [] }
-          moves += 1
-          let move = moves
+          if click, self.awaiting != nil { self.typedAhead = [] }
+          self.moves += 1
+          let move = self.moves
           // After the change AppKit is in the middle of.
           DispatchQueue.main.async { [weak self] in
             self?.keyboardMoved(byClick: click, move: move)
