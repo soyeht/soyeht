@@ -24,11 +24,16 @@ use soyeht_protocol::{
 pub(super) const CANCELLED_NOTICE: &str = "Turn cancelled by the user.";
 
 impl State {
-    /// Whether nothing waits but the engine's own packages, which are not a message.
-    pub(super) fn only_packages_wait(&self) -> bool {
+    /// The messages that wait. The engine's own packages are none: no client lists, counts or
+    /// removes them, and an interruption does not hold a queue for them.
+    pub(super) fn waiting_messages(&self) -> impl Iterator<Item = &PromptItem> {
         self.queue
             .iter()
-            .all(|prompt| continuation::is_package(&prompt.prompt_id))
+            .filter(|prompt| !continuation::is_package(&prompt.prompt_id))
+    }
+
+    pub(super) fn only_packages_wait(&self) -> bool {
+        self.waiting_messages().next().is_none()
     }
 }
 

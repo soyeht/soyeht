@@ -445,6 +445,66 @@ fn a_running_turn_cancelled_ahead_of_only_a_package_holds_nothing() {
 }
 
 #[test]
+fn the_list_of_what_waits_leaves_the_package_out_on_every_page() {
+    for package in [PACKAGE, MOVE] {
+        let mut office = Office::behind(package, &["first", "second"]);
+        let mut listed = Vec::new();
+        let mut cursor = json!(null);
+        loop {
+            let mut params = json!({"limit":1});
+            if cursor.is_string() {
+                params["cursor"] = cursor;
+            }
+            let page = office.ask(method::PANE_QUEUE_LIST, params);
+            for item in page["items"].as_array().unwrap() {
+                listed.push(item["text"].as_str().unwrap().to_owned());
+            }
+            cursor = page["nextCursor"].clone();
+            if cursor.is_null() {
+                break;
+            }
+        }
+        assert_eq!(listed, ["first", "second"], "{package}");
+        office.end();
+    }
+}
+
+#[test]
+fn the_count_of_what_waits_leaves_the_package_out() {
+    for package in [PACKAGE, MOVE] {
+        let mut office = Office::behind(package, &["first", "second"]);
+        let since = office.now();
+
+        office.remove("second");
+
+        let state = office.core.agent_state(PANE).unwrap();
+        let first = state.queue.back().unwrap().prompt_id.clone();
+        let (_, events) = office.core.store.replay(since).unwrap();
+        let mut queued = events.iter().filter(|e| e.method == event::PANE_QUEUED);
+        let told = &queued.next().unwrap().params;
+        assert_eq!((&told["n"], &told["promptIds"]), (&json!(1), &json!([first])));
+        assert!(queued.next().is_none());
+        office.end();
+    }
+}
+
+#[test]
+fn the_package_is_not_removed_by_its_id() {
+    for id in [PACKAGE, "nobody-knows"] {
+        let mut office = Office::behind(PACKAGE, &["first"]);
+        let since = office.now();
+        let before = office.seen();
+
+        let answer = office.ask(method::PANE_QUEUE_REMOVE, json!({"promptId":id}));
+
+        assert_eq!(answer, json!({"promptId":id,"removed":false}));
+        assert_eq!(office.seen(), before);
+        assert_eq!(office.told(since), []);
+        office.end();
+    }
+}
+
+#[test]
 fn a_prompt_cancelled_while_the_agent_starts_leaves_the_pane_starting() {
     let mut office = Office::new(&["first"]);
     office.change(|state, saved| {

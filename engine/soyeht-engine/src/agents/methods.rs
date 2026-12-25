@@ -1,4 +1,4 @@
-use super::{Changes, message_rate, peer, queued_cancel, reset};
+use super::{Changes, continuation, message_rate, peer, queued_cancel, reset};
 use crate::model;
 use crate::{
     core::Core,
@@ -57,10 +57,14 @@ pub(crate) fn queued(
     now_ms: i64,
     sender: Option<(AgentMessageSource, String)>,
 ) -> Result<(String, Value)> {
+    let waiting: Vec<String> = state
+        .waiting_messages()
+        .map(|prompt| prompt.prompt_id.clone())
+        .collect();
     crate::model::pane_queued_from(
         pane,
-        state.queue.len(),
-        state.queue.iter().map(|p| p.prompt_id.clone()).collect(),
+        waiting.len(),
+        waiting,
         state.draft_until_ms > now_ms,
         sender,
     )
@@ -605,7 +609,8 @@ impl Core {
             method::PANE_SESSION_RESET => return reset::session_reset(self, connection, params),
             method::PANE_QUEUE_REMOVE => {
                 let prompt = errors::param_str(params, "promptId")?;
-                let removed = state.remove(prompt)?;
+                // The engine's own package is not the person's to remove, and no client lists it.
+                let removed = !continuation::is_package(prompt) && state.remove(prompt)?;
                 if removed {
                     changes.events.push(queued(pane, &state, now_ms, None)?);
                     // An interruption holds what waits: with nothing left but the engine's own
