@@ -370,15 +370,14 @@ struct EditorNativeViewport: NSViewRepresentable {
 
     private func updateVirtualGeometry(_ viewport: FileReadResult) {
       guard let scrollView else { return }
-      let top =
-        PaneLayoutContentMetrics.editorTextInset + CGFloat(viewport.fromLine) * Self.lineHeight
-      textView.textContainerInset = NSSize(
-        width: PaneLayoutContentMetrics.editorTextInset, height: top)
-      documentHeight =
-        2 * PaneLayoutContentMetrics.editorTextInset
-        + CGFloat(wrapLayout.documentRows(totalLines: viewport.file.lineCount)) * Self.lineHeight
-      EditorTextLayout.fit(
-        textView, visible: scrollView.contentSize, documentHeight: documentHeight)
+      // Kept before the view is placed: a new size of the visible part asks for it meanwhile.
+      documentHeight = EditorTextLayout.documentHeight(
+        rows: wrapLayout.documentRows(totalLines: viewport.file.lineCount),
+        lineHeight: Self.lineHeight, margin: PaneLayoutContentMetrics.editorTextInset)
+      EditorTextLayout.place(
+        textView, below: viewport.fromLine, lineHeight: Self.lineHeight,
+        margin: PaneLayoutContentMetrics.editorTextInset, visible: scrollView.contentSize,
+        documentHeight: documentHeight)
     }
 
     /// The page as the text view holds it. The text is made to match: kept, extended upwards
@@ -606,7 +605,9 @@ struct EditorNativeViewport: NSViewRepresentable {
       textView.backgroundColor = NSColor(MacTheme.face)
       textView.insertionPointColor = NSColor(MacTheme.accent)
       textView.selectedTextAttributes = [.backgroundColor: NSColor(MacTheme.selection)]
-      textView.textContainerInset = NSSize(width: 10, height: 10)
+      textView.textContainerInset = NSSize(
+        width: PaneLayoutContentMetrics.editorTextInset,
+        height: PaneLayoutContentMetrics.editorTextInset)
       EditorTextLayout.configure(textView)
       textView.typingAttributes = baseAttributes(wraps: false)
     }
