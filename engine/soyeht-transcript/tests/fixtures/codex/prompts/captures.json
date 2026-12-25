@@ -1,0 +1,9 @@
+{
+  "program": "Codex",
+  "system": "Linux x86_64",
+  "captures": [
+    {"release": "0.169.0", "size": "120x40", "screens": ["start", "after-turn", "failed", "working", "interrupted", "draft", "plan-mode", "model-menu", "trust"]},
+    {"release": "0.169.0", "size": "36x30", "screens": ["start-36-columns", "working-36-columns", "draft-36-columns", "model-menu-36-columns", "trust-36-columns"]},
+    {"release": "0.169.0", "size": "120x40", "replays": ["empty-placeholder", "empty-after-turn", "empty-cleared", "typed", "long-paste"]}
+  ]
+}

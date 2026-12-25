@@ -275,13 +275,12 @@ fn start_packing(core: &mut Core, row: &MoveRow) -> Result<()> {
     let pane_id = errors::required(row.pane_id.clone(), "The move has no pane")?;
     let pane = core.pane(&pane_id)?.stored.pane.clone();
     let state = core.agent_state(&pane_id)?;
-    let queue: Vec<_> = state.queue.iter().cloned().collect();
     let public = state.public(core.now_ms());
     let job = Job {
         data: core.directory.clone(),
         folder: PathBuf::from(&pane.cwd),
         move_id: row.move_id.clone(),
-        transcript: artifacts::transcript(&core.store, &pane_id, &queue)?,
+        transcript: artifacts::transcript(&core.store, &pane_id, &state)?,
         pane: MovePaneSpec {
             name: pane.name.clone(),
             harness: state.launch.id.clone(),

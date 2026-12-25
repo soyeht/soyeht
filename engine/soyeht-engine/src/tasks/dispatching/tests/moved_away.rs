@@ -174,6 +174,21 @@ fn a_queue_left_empty_is_given_back_unless_a_switch_holds_it() {
 }
 
 #[test]
+fn a_held_queue_with_only_the_package_of_the_engine_left_is_given_back() {
+    let (mut core, directory) = dispatched(&[("continuation:one", Automatic)]);
+    change(&mut core, |state, _| state.queue_paused = true);
+
+    let told = move_away(&mut core);
+
+    assert_eq!(ids(&core), ["continuation:one"]);
+    assert!(!core.agent_state(PANE).unwrap().queue_paused);
+    let resumed = (event::PANE_QUEUE_RESUMED.to_owned(), json!(null));
+    let ended = (event::PANE_TURN_ENDED.to_owned(), json!(FIRST));
+    assert_eq!(told, [ended, resumed]);
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
 fn a_pane_that_asks_the_person_goes_on_asking() {
     let (mut core, directory) = dispatched(&[]);
     change(&mut core, |_, saved| {
