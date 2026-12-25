@@ -504,8 +504,15 @@ for queries). Paginated lists: `{items, nextCursor?}` with `limit`.
 (focus is **per client**, not global: tapping on iPhone does not move the Mac keyboard).
 
 **Panes**: `pane.create {workspaceId, mode: "terminal"|"agent"|"editor", harness?,
-model?, effort?, permission?, cwd|worktree?, taskId?, name?}` →
-`{paneId, binding?}`; `pane.close`, `pane.rename`, `pane.arrange
+model?, effort?, permission?, cwd|worktree?, taskId?, name?, cols?, rows?}` →
+`{paneId, binding?}` (a client that knows where the pane will be drawn sends the size its view will
+have, for a shell and for a harness that runs in the terminal: a program writes its first lines for
+the size it starts at, and the history keeps them; without `cols` and `rows` the size is
+`terminal.defaultCols` by `terminal.defaultRows`, and the view resizes the pane when it draws it. These start so: a pane opened from a phone or a tablet, which sizes a pane only while it
+holds it (contract 28); one the Windows and Linux app opens before its first frame; and every terminal
+the engine opens itself, for a task, for an agent, from the command line or for a session that moved
+here. A pane that is opened again starts at the size it had. A terminal that shows a notice over its
+screen has fewer rows than were asked for); `pane.close`, `pane.rename`, `pane.arrange
 {workspaceId, layout}` (layout is shared and changes only through this request),
 `pane.focus` (per client), `pane.resize {cols, rows}` (policy: the engine uses
 size from the last human client to resize; a phone that shows the raw terminal holds the size
