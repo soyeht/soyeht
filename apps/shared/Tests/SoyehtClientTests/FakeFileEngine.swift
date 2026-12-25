@@ -157,6 +157,23 @@ import SoyehtProtocol
     await client.settleEditorWrites("file-1")
   }
 
+  /// A file holding text typed without a connection, which only this app has.
+  static func typedOffline() async throws -> FakeFileEngine {
+    let engine = FakeFileEngine(lines: ["one"])
+    try await engine.open()
+    engine.client.disconnect()
+    engine.type("!", line: 0, column: 3)
+    return engine
+  }
+
+  /// Text typed while the answer to its write cannot be read: the edit stays here with no try of
+  /// its own, on a connection that stays up.
+  func typeWithAnUnreadableAnswer() async {
+    unreadableAnswer = ClientFailure.invalidFrame
+    type("!", line: 0, column: 3)
+    await client.settleEditorWrites("file-1")
+  }
+
   func type(_ text: String, line: UInt32, column: UInt32) {
     let at = TextPosition(line: line, column: column)
     client.enqueueEditorEdits(
