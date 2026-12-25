@@ -214,9 +214,14 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
 
   public func send(source: TerminalView, data: ArraySlice<UInt8>) {
     // Replayed control sequences must not become new input to the shell.
+    #if os(macOS)
+      let surface = source as? TerminalSurface
+      // A new selection is known to the surface at once, and here only when the pane is drawn.
+      let acceptsInput = surface?.takesKeys ?? self.acceptsInput
+    #endif
     guard acceptsInput && !isReceiving(source) else { return }
     #if os(macOS)
-      (source as? TerminalSurface)?.noteUserInput()
+      surface?.noteUserInput()
     #endif
     if let claimedPane { client.paneSizes.used(claimedPane) }
     sendInput(Data(data))

@@ -22,7 +22,7 @@
       defer { desk.close() }
       let text = try await desk.openPaletteOverText("a")
       text.setSelectedRange(NSRange(location: place, length: 0))
-      desk.menu.close(.editorPalette, choosing: "a")
+      desk.choose("a")
       #expect(await desk.leaves(.editorPalette))
       try desk.press("X")
       var expected = "file a"
@@ -62,7 +62,7 @@
       defer { desk.close() }
       desk.window.makeFirstResponder(desk.terminal)
       await desk.openPalette(over: "pane-a")
-      desk.menu.close(.editorPalette, choosing: paneId)
+      desk.choose(paneId)
       #expect(await desk.leaves(.editorPalette))
       if paneId == "new" {
         #expect(desk.window.firstResponder === desk.window)
@@ -79,7 +79,7 @@
       let rail = RailButton()
       desk.window.contentView?.addSubview(rail)
       try await desk.openPaletteOverText("a")
-      desk.menu.close(.editorPalette, choosing: "a")
+      desk.choose("a")
       desk.window.makeFirstResponder(rail)
       #expect(await desk.leaves(.editorPalette))
       #expect(desk.editor("a").map(desk.has) == true, "it got it as the palette's field went")
@@ -90,11 +90,11 @@
       #expect(await desk.leaves(.editorPalette))
       #expect(desk.window.firstResponder === rail, "Escape changes nothing")
       await desk.openPalette(over: "a")
-      desk.menu.close(.editorPalette, choosing: "a")
+      desk.choose("a")
       #expect(desk.editor("a").map(desk.has) == true, "it had it before the palette")
 
       await desk.openPalette(over: "a")
-      desk.menu.close(.editorPalette, choosing: "new")
+      desk.choose("new")
       desk.window.makeFirstResponder(rail)
       desk.model.editors.append("new")
       #expect(await desk.until { desk.editor("new").map(desk.has) == true }, "drawn later")
@@ -106,7 +106,7 @@
       let desk = try await Desk()
       defer { desk.close() }
       let text = try await desk.openPaletteOverText("a")
-      desk.menu.close(.editorPalette, choosing: "a")
+      desk.choose("a")
       #expect(desk.has(text))
       desk.menu.open(.editorPalette)
       for key in ["4", "2"] { try desk.press(key) }
@@ -185,7 +185,7 @@
       await desk.turn()
       try desk.press("2")
       #expect(desk.model.query == "42" && desk.editor("new")?.string == "file new")
-      desk.menu.close(.editorPalette, choosing: "new")
+      desk.choose("new")
       #expect(await desk.leaves(.editorPalette))
       #expect(desk.editor("new").map(desk.has) == true)
     }
@@ -195,13 +195,35 @@
       let desk = try await Desk()
       defer { desk.close() }
       await desk.openPalette(over: "a")
-      desk.menu.close(.editorPalette, choosing: "new")
+      desk.choose("new")
       #expect(await desk.leaves(.editorPalette))
       let composer = try desk.editComposer()
       desk.model.editors.append("new")
       #expect(await desk.until { desk.editor("new")?.window != nil })
       await desk.turn()
       #expect(desk.has(composer))
+    }
+
+    /// The person closes what is over the panes and goes on typing, also when another pane was selected
+    /// under it.
+    @Test(arguments: [WindowOverlay.preferences, .needsYou, .newPane])
+    func theSelectedPaneHasTheKeyboardOnceItIsOnTopAgain(overlay: WindowOverlay) async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      for paneId in ["a", "b"] {
+        desk.client.select("a")
+        desk.select("a")
+        #expect(desk.editor("a").map(desk.has) == true, "with nothing over it")
+        await desk.open(overlay)
+        #expect(desk.editor("a").map(desk.has) == false)
+        desk.client.select(paneId)
+        desk.select(paneId)
+        desk.menu.close(overlay)
+        #expect(await desk.leaves(overlay))
+        #expect(await desk.until { desk.editor(paneId).map(desk.has) == true }, "\(paneId)")
+        try desk.press("X")
+        #expect(desk.editor(paneId)?.string.contains("X") == true)
+      }
     }
 
     /// An editor pane can be the selected one with the keyboard nowhere, as after a click in the
@@ -215,7 +237,7 @@
       #expect(await desk.leaves(.editorPalette))
       #expect(desk.window.firstResponder === desk.window)
       await desk.openPalette(over: "a")
-      desk.menu.close(.editorPalette, choosing: "a")
+      desk.choose("a")
       #expect(await desk.leaves(.editorPalette))
       #expect(desk.editor("a").map(desk.has) == true)
     }

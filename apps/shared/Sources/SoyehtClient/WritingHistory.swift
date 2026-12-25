@@ -52,7 +52,7 @@ public final class WritingHistoryUndoManager: UndoManager {
       _ item: NSValidatedUserInterfaceItem
     ) -> Bool {
       switch item.action {
-      case #selector(undo(_:)), #selector(redo(_:)): documentFileId != nil
+      case #selector(undo(_:)), #selector(redo(_:)): takesKeys && documentFileId != nil
       default: super.validateUserInterfaceItem(item)
       }
     }
@@ -75,8 +75,9 @@ public final class WritingHistoryUndoManager: UndoManager {
       _ direction: EditorHistoryDirection,
       nothingToReplay: (@MainActor () -> Void)? = nil
     ) {
-      // What is composed is not in the document yet, and an Undo would move where it goes.
-      guard !hasMarkedText(), let documentFileId else { return }
+      // Behind another tab the text does not change. What is composed is not in the document yet,
+      // and an Undo would move where it goes.
+      guard takesKeys, !hasMarkedText(), let documentFileId else { return }
       documentEngine?.replayWritingHistory(
         documentFileId, direction, nothingToReplay: nothingToReplay)
     }

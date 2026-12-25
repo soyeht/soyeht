@@ -214,6 +214,12 @@ extension WritingChangeCoordinator {
       textView.onCopy = { [weak self] in self?.copied() }
     }
 
+    /// Tells the text, after it was drawn, whether it has the keyboard of the window. The text is
+    /// not always the document of its scroll view: a `WritingPageView` can hold it.
+    public func takeKeyboard(_ state: PaneKeyboard.State) {
+      textView.keyboard.update(textView, state)
+    }
+
     /// Reads the next page as `pageView` is scrolled.
     public func turnPages(with pager: EditorPager, on pageView: WritingPageView) {
       pager.shown = { [weak self, weak pageView] in

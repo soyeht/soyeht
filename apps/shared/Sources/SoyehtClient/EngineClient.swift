@@ -69,6 +69,12 @@ public final class EngineClient {
   public internal(set) var slashSources = SlashSources()
   public internal(set) var editorFiles: [String: EditorFileView] = [:]
   public internal(set) var editorNavigationTarget: EditorNavigationTarget?
+  @ObservationIgnored public private(set) lazy var editorPlaces = EditorPlaces { [weak self] in
+    self?.editorFiles[$0] != nil
+  }
+  #if os(macOS)
+    @ObservationIgnored let paneKeyboards = PaneKeyboards()
+  #endif
   public internal(set) var editorWorkspace = EditorWorkspaceReplica()
   public internal(set) var writingDocuments: [String: WritingDocumentView] = [:]
   public internal(set) var webPanes: [String: WebPaneView] = [:]
@@ -100,7 +106,15 @@ public final class EngineClient {
   /// The reads of a pane that wait for one another (`refresh(onPane:coalescing:)`).
   @ObservationIgnored let readFlights = ReadFlights()
   var backgroundLoads: [BackgroundLoad: BackgroundLoadRecord] = [:]
-  public internal(set) var selectedPaneId: String?
+  /// The workspace the window was put on; views read `shownWorkspaceId`.
+  public internal(set) var windowWorkspaceId: String?
+  public internal(set) var selectedPaneId: String? {
+    didSet {
+      if let pane = paneStore.allUntracked.first(where: { $0.paneId == selectedPaneId }) {
+        workspaceReturns.selected(pane)
+      }
+    }
+  }
   @ObservationIgnored lazy var terminalPresenters = TerminalPresenters(control: self)
   @ObservationIgnored public lazy var paneLayouts = PaneLayoutController {
     [weak self] workspaceId, state in
@@ -129,6 +143,7 @@ public final class EngineClient {
   @ObservationIgnored let terminalSinks = TerminalOutputSinks()
   #if os(macOS)
     @ObservationIgnored let terminalViewRegistry = MacTerminalViewRegistry()
+    @ObservationIgnored public let editorViews = PaneViewKeeper()
   #endif
   public internal(set) var terminalOutput: ((Data, Bool) -> Void)? {
     get { terminalSinks.selected }
@@ -168,7 +183,7 @@ public final class EngineClient {
   @ObservationIgnored var responseAttachments = ResponseAttachmentAssembly()
   /// Panes the engine closed since the last snapshot; a late event about one never brings it back.
   @ObservationIgnored var closedPaneIds: Set<String> = []
-  @ObservationIgnored private var lastAgentPaneByWorkspace: [String: String] = [:]
+  @ObservationIgnored var workspaceReturns = WorkspaceReturns()
   @ObservationIgnored var agentTranscriptRevisions: [String: UInt64] = [:]
   @ObservationIgnored lazy var partials = AgentPartialFlusher(self)
   @ObservationIgnored var agentTranscriptLoadsInFlight: [String: UInt64] = [:]
@@ -527,6 +542,8 @@ public final class EngineClient {
 
   func applyWorkspaceClosed(_ params: JsonValue) {
     let workspaceId = params["workspaceId"].string
+    // Before it leaves the list, which says which workspace is its neighbour.
+    if let workspaceId { leaveWorkspace(workspaceId) }
     workspaces.removeAll { $0.workspaceId == workspaceId }
     forgetWorkspace(workspaceId)
   }
@@ -539,7 +556,7 @@ public final class EngineClient {
       }
     #endif
     if pane.mode == .agent {
-      agentPanes.noteSession(of: pane)
+      if agentPanes.noteSession(of: pane) { readShownAgent(pane.paneId) }
       avatarPanes.settle(in: self)
     }
     upsertWebPane(pane)
@@ -551,6 +568,7 @@ public final class EngineClient {
     } else {
       workspaces.append(workspace)
     }
+    pinWindowWorkspace()
   }
   func applySnapshot(_ value: JsonValue) throws {
     let result = try value.decoded(StateSnapshotResult.self)
@@ -575,8 +593,11 @@ public final class EngineClient {
     #if os(macOS)
       terminalViewRegistry.retainOnly(terminalPaneIds)
     #endif
+    let previousOrder = self.workspaces.map(\.workspaceId)
     self.workspaces = workspaces
     paneLayouts.retainOnly(workspaceIds: Set(workspaces.map(\.workspaceId)))
+    workspaceReturns.retain(
+      workspaceIds: Set(workspaces.map(\.workspaceId)), paneIds: Set(panes.map(\.paneId)))
     for workspace in workspaces { synchronizePaneLayout(workspace) }
     try applyAgentSnapshot(sections, panes: panes)
     try applyTaskSnapshot(sections, panes: panes)
@@ -587,19 +608,24 @@ public final class EngineClient {
     applyWebSnapshot(panes: panes)
     pairRequests = requests
     cursor = UInt64(result.cursor)!
-    if !panes.contains(where: { $0.paneId == selectedPaneId }) {
-      selectedPaneId = result.focus?.paneId ?? panes.first?.paneId
-    }
+    settleWindowWorkspace(previousOrder: previousOrder, engineFocus: result.focus?.paneId)
     snapshot = SnapshotAssembly()
   }
+  /// The person goes to a pane: the window shows its workspace.
   public func select(_ paneId: String?) {
+    if let pane = panes.first(where: { $0.paneId == paneId }) { showWorkspace(pane.workspaceId) }
+    moveSelection(to: paneId)
+  }
+
+  /// Selects a pane and leaves the window where it is, for a choice the person did not make.
+  func moveSelection(to paneId: String?) {
     guard selectedPaneId != paneId else { return }
     let old = selectedPaneId
     selectedPaneId = paneId
-    if let pane = panes.first(where: { $0.paneId == paneId }), pane.mode == .agent {
-      lastAgentPaneByWorkspace[pane.workspaceId] = pane.paneId
-    }
-    #if !os(macOS)
+    #if os(macOS)
+      if let old { drafts.leave(old) }
+      paneKeyboards.select(paneId)
+    #else
       terminalOutput?(Data(), true)
     #endif
     guard connected else { return }
@@ -628,14 +654,6 @@ public final class EngineClient {
     }
   }
 
-  public func preferredAgentPane(in workspaceId: String) -> Pane? {
-    if let paneId = lastAgentPaneByWorkspace[workspaceId],
-      let pane = panes.first(where: { $0.paneId == paneId && $0.mode == .agent })
-    {
-      return pane
-    }
-    return panes.first { $0.workspaceId == workspaceId && $0.mode == .agent }
-  }
   public func setWorkspacePaneLayout(
     workspaceId: String, state: PaneLayoutState
   ) async throws -> Workspace {

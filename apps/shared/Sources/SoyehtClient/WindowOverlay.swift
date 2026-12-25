@@ -37,11 +37,9 @@ public enum WindowCommand: Equatable, Sendable {
 @MainActor public protocol OverlayKeyboard: AnyObject {
   /// `overlay` is up: no pane keeps the keyboard, from this call on.
   func overlayOpened(_ overlay: WindowOverlay)
-  /// It is gone. `returning` gives the keyboard back to what had it. Where that cannot be, the text
-  /// of the pane chosen in the overlay has it, if it is an editor.
+  /// It is gone. `returning` gives the keyboard back to what had it. Where that cannot be, the pane
+  /// chosen in the overlay has it.
   func overlayClosed(_ overlay: WindowOverlay, returning: Bool, choosing paneId: String?)
-  /// The text of an editor pane came into the window, or shows another pane.
-  func paneTextShown()
   /// A pane asked for a field of its own that is not drawn yet: the keys wait for it a while.
   func fieldComing()
   /// The window asked for a sheet, or waits for one no more. No key reaches it while it waits.
@@ -50,6 +48,8 @@ public enum WindowCommand: Equatable, Sendable {
   func paneCloses()
   /// The engine refused to close it. It has the keyboard back while it is the one the person sees.
   func paneStays(selected: Bool)
+  /// It is closed. The keyboard is held for it no more.
+  func paneGone()
   /// What drew it is out of the window, a moment later.
   func overlayLeft(_ overlay: WindowOverlay)
   /// The menu of a pane is up and has the keys.

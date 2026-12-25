@@ -16,7 +16,8 @@ impl State {
         if let EditorEvent::Opened(opened) = &event {
             // The file's pane may arrive before this answer, or after it.
             effects.extend(self.upsert_pane(opened.pane.clone()));
-            effects.push(Effect::FocusPane(opened.pane.pane_id.clone()));
+            effects
+                .extend(self.focus_answered(&opened.pane.pane_id, Some(&opened.pane.workspace_id)));
         }
         effects.extend(self.editors.apply(event, &self.panes));
         effects.extend(self.editors.settled_workspace_closes());

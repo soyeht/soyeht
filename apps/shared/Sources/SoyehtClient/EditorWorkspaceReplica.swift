@@ -43,6 +43,19 @@ extension EngineClient {
     return tabs
   }
 
+  /// Whether the workspace's preview tab has typed text the engine does not have. The engine closes
+  /// that tab for the next preview, since it knows of no edit of it. A tab it has not listed here
+  /// yet may be the preview.
+  func previewHasUnsentEdits(in workspaceId: String) -> Bool {
+    filesWithUnsentEdits.contains { file in
+      guard file.workspaceId == workspaceId, pane(file.paneId)?.mode != .writing else {
+        return false
+      }
+      let tab = editorWorkspace.tabs[workspaceId]?.first { $0.paneId == file.paneId }
+      return tab.map { EditorTabPolicy.isPreview($0, file: file) } ?? true
+    }
+  }
+
   /// The editor pane a workspace shows in its tabbed editor surface.
   public func activeEditorPaneId(in workspaceId: String) -> String? {
     EditorTabPolicy.active(
@@ -59,12 +72,17 @@ extension EngineClient {
   }
 
   public func activateEditorTab(_ paneId: String) {
+    rememberEditorTab(paneId)
+    select(paneId)
+  }
+
+  /// Keeps the tab as its workspace's latest, and drops what the last refused open said.
+  func rememberEditorTab(_ paneId: String) {
     if let workspaceId = panes.first(where: { $0.paneId == paneId })?.workspaceId {
       editorWorkspace.history[workspaceId] = EditorTabPolicy.recorded(
         paneId, in: editorWorkspace.history[workspaceId] ?? [])
       editorWorkspace.refusals[workspaceId] = nil
     }
-    select(paneId)
   }
 
   public func cycleEditorTab(in workspaceId: String, forward: Bool) {
