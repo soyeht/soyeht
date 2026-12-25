@@ -3,9 +3,9 @@
 use super::{
     EditorCommand, EditorEvent, Failure,
     selection::Motion,
-    tests::{caret, doc, open, page_text, read, sent, writes, written},
+    tests::{caret, closes, doc, open, page_text, read, sent, type_text, writes, written},
 };
-use crate::{Command, Effect, Event, State};
+use crate::{Effect, Event, State, testing::answer};
 use serde_json::json;
 use soyeht_protocol::limits::EDITOR_EDIT_BYTES;
 use soyeht_protocol::{TextEdit, TextPosition, TextRange};
@@ -22,12 +22,6 @@ fn long_page(from: u32, to: u32, revision: u64) -> Event {
     let texts: Vec<String> = (from..to).map(|line| format!("l{line}")).collect();
     let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
     read("main", "e1", revision, from, &refs, 100_000)
-}
-
-fn type_text(state: &mut State, text: &str) -> Vec<Effect> {
-    text.chars()
-        .flat_map(|ch| state.editors.insert("e1", &ch.to_string()))
-        .collect()
 }
 
 fn edit_at(line: u32, column: u32, text: &str) -> TextEdit {
@@ -48,7 +42,7 @@ fn settle_writes(state: &mut State, mut effects: Vec<Effect>, mut revision: u64)
     while let Some((_, sent_edits)) = writes(&effects).into_iter().next() {
         edits.extend(sent_edits);
         revision += 1;
-        effects = state.apply(written("main", "e1", revision, 100_000));
+        effects = answer(state, written("main", "e1", revision, 100_000));
     }
     edits
 }
@@ -221,16 +215,14 @@ fn closing_waits_for_the_keys_that_wait_for_a_jump() {
     let jump = state.editors.motion("e1", Motion::DocumentEnd, false);
     type_text(&mut state, "k");
     let closing = state.editor_close_tab("e1");
-    let closes = |effects: &[Effect]| {
-        effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::Send(Command::ClosePane { .. })))
-    };
     assert!(!closes(&closing));
     let landed = state.apply(long_page(read_start(&jump), 100_000, 1));
     assert_eq!(writes(&landed).len(), 1, "the key is written first");
     assert!(!closes(&landed));
-    assert!(closes(&state.apply(written("main", "e1", 2, 100_000))));
+    assert!(closes(&answer(
+        &mut state,
+        written("main", "e1", 2, 100_000)
+    )));
 }
 
 #[test]

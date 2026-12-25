@@ -105,6 +105,7 @@ SCALAR_GROUPS = (
     "editor",
     "writing",
     "voice",
+    "avatar",
     "watch",
     "remote",
     "race",
