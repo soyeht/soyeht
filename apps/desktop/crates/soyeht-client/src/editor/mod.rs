@@ -611,6 +611,7 @@ impl Editors {
         act: impl FnOnce(&mut EditorFile) -> Vec<Effect>,
     ) -> Vec<Effect> {
         let effects = self.file_of_pane_mut(pane_id).map(act).unwrap_or_default();
+        self.heed_typing(pane_id);
         self.pinned(effects)
     }
 

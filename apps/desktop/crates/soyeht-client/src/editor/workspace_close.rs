@@ -108,13 +108,34 @@ impl Editors {
         let words = file.stop_waiting(ended, workspace)?;
         let said = file.say(words);
         let workspace_id = file.doc.workspace_id.clone();
-        if self.closing.remove(&workspace_id) {
+        self.call_off(&workspace_id);
+        Some(said)
+    }
+
+    /// The close of a workspace that waited for edits is not made.
+    fn call_off(&mut self, workspace_id: &str) {
+        if self.closing.remove(workspace_id) {
             self.files
                 .values_mut()
                 .filter(|file| file.doc.workspace_id == workspace_id)
                 .for_each(EditorFile::keep);
         }
-        Some(said)
+    }
+
+    /// A person who typed while the close of the workspace waited has gone on: it is not made,
+    /// whichever of its files they typed in.
+    pub(crate) fn heed_typing(&mut self, pane_id: &str) {
+        let typed_in = self
+            .file_of_pane_mut(pane_id)
+            .and_then(|file| file.take_typed().then(|| file.doc.workspace_id.clone()));
+        let Some(workspace_id) = typed_in.filter(|id| self.closing.contains(id)) else {
+            return;
+        };
+        self.call_off(&workspace_id);
+        self.files
+            .values_mut()
+            .filter(|file| file.doc.workspace_id == workspace_id)
+            .for_each(EditorFile::leave_workspace_close);
     }
 
     /// A close that waits for edits a conflict now holds would wait for ever.

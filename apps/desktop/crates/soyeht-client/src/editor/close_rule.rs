@@ -3,7 +3,6 @@
 //! always have a way out that they choose and nothing is dropped without it. The cases are
 //! `contracts/vectors/editor-close.json`.
 
-use crate::pane_close::FOLDER_PLACE;
 use soyeht_protocol::client_policy::{
     EDITOR_EDITS_CLOSE_AGAIN, EDITOR_EDITS_CLOSE_CONFLICT, EDITOR_EDITS_CLOSE_HELD,
     EDITOR_EDITS_CLOSE_OFFLINE, EDITOR_EDITS_LOST_ON_CLOSE,
@@ -114,7 +113,7 @@ pub fn question(name: &str) -> (String, &'static str) {
 pub fn conflict_question(name: &str) -> (String, String) {
     (
         format!("Close {name}?"),
-        format!("Its changes conflict with the file on disk. The draft stays on {FOLDER_PLACE}."),
+        "Its changes conflict with the file on disk. The draft stays on the computer.".to_owned(),
     )
 }
 
@@ -231,13 +230,11 @@ mod tests {
 
     #[test]
     fn the_questions_name_the_files_as_the_vector_says() {
-        let places = crate::testing::vector("pane-close")["places"].clone();
-        let here = |value: &Value| text(value).replace("{place}", text(&places["desktop"]));
         for case in cases("editor-close", "questions") {
             let names = strings(&case["files"]);
             if let Some(message) = case.get("workspaceMessage") {
-                let made = workspace_message(names, &here(message));
-                assert_eq!(made, here(&case["message"]), "{}", case["name"]);
+                let made = workspace_message(names, text(message));
+                assert_eq!(made, text(&case["message"]), "{}", case["name"]);
                 continue;
             }
             let (title, message) = if case["tabInConflict"] == true {
@@ -247,7 +244,7 @@ mod tests {
                 (title, message.to_owned())
             };
             assert_eq!(title, text(&case["title"]), "{}", case["name"]);
-            assert_eq!(message, here(&case["message"]), "{}", case["name"]);
+            assert_eq!(message, text(&case["message"]), "{}", case["name"]);
         }
     }
 }

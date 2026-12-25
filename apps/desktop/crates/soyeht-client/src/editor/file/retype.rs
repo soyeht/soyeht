@@ -66,6 +66,7 @@ impl EditorFile {
             return Ok(Vec::new());
         };
         self.writing = true;
+        self.closes.typed();
         if self.is_full() {
             return Err(self.full_words());
         }
