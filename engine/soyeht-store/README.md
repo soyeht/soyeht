@@ -15,8 +15,9 @@ Each record has a u8 type, u64 offset, u32 size, payload and u32 CRC32;
 integers are big-endian. Type zero carries bytes and type one carries the end of
 a gap as u64. The maximum data per record is 64 KiB. Writes synchronize before returning.
 
-Recovery discards only an incomplete tail in the last file. Checksum corruption,
-invalid format or an unmarked gap are errors. Cleanup removes entire old segments
+Recovery discards only an incomplete tail in the last file. A file with checksum corruption,
+an invalid format or an unmarked gap after it is set aside as `<name>.damaged-<n>` and replaced by a
+clean copy of its records before the damage (contract 07, section 5). Cleanup removes entire old segments
 and synchronizes the directory. There is no parallel flat log.
 
 ```sh

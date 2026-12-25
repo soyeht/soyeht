@@ -1543,9 +1543,10 @@ public enum PowerState: RawRepresentable, Codable, Hashable, Sendable, CaseItera
     case `paused`
     case `unsupported`
     case `failed`
+    case `needs_approval`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [PowerState] = [.`off`, .`held`, .`paused`, .`unsupported`, .`failed`]
+    public static let allCases: [PowerState] = [.`off`, .`held`, .`paused`, .`unsupported`, .`failed`, .`needs_approval`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
@@ -1554,6 +1555,7 @@ public enum PowerState: RawRepresentable, Codable, Hashable, Sendable, CaseItera
         case "paused": self = .`paused`
         case "unsupported": self = .`unsupported`
         case "failed": self = .`failed`
+        case "needs_approval": self = .`needs_approval`
         default: self = .unknown(rawValue)
         }
     }
@@ -1564,6 +1566,7 @@ public enum PowerState: RawRepresentable, Codable, Hashable, Sendable, CaseItera
         case .`paused`: "paused"
         case .`unsupported`: "unsupported"
         case .`failed`: "failed"
+        case .`needs_approval`: "needs_approval"
         case .unknown(let value): value
         }
     }
@@ -2486,9 +2489,10 @@ public enum ToolStatus: RawRepresentable, Codable, Hashable, Sendable, CaseItera
     case `in_progress`
     case `completed`
     case `failed`
+    case `cancelled`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [ToolStatus] = [.`pending`, .`in_progress`, .`completed`, .`failed`]
+    public static let allCases: [ToolStatus] = [.`pending`, .`in_progress`, .`completed`, .`failed`, .`cancelled`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
@@ -2496,6 +2500,7 @@ public enum ToolStatus: RawRepresentable, Codable, Hashable, Sendable, CaseItera
         case "in_progress": self = .`in_progress`
         case "completed": self = .`completed`
         case "failed": self = .`failed`
+        case "cancelled": self = .`cancelled`
         default: self = .unknown(rawValue)
         }
     }
@@ -2505,6 +2510,7 @@ public enum ToolStatus: RawRepresentable, Codable, Hashable, Sendable, CaseItera
         case .`in_progress`: "in_progress"
         case .`completed`: "completed"
         case .`failed`: "failed"
+        case .`cancelled`: "cancelled"
         case .unknown(let value): value
         }
     }
@@ -4573,7 +4579,8 @@ public struct ConfigOptionUpdate: Codable, Sendable {
     public var `seq`: Decimal
     public var `localId`: Id
     public var `options`: [ConfigOption]
-    public init(`eventId`: Decimal, `at`: String, `actor`: Actor? = nil, `paneId`: Id, `kind`: ConfigOptionUpdateKind, `generation`: UInt32, `seq`: Decimal, `localId`: Id, `options`: [ConfigOption]) {
+    public var `text`: String?
+    public init(`eventId`: Decimal, `at`: String, `actor`: Actor? = nil, `paneId`: Id, `kind`: ConfigOptionUpdateKind, `generation`: UInt32, `seq`: Decimal, `localId`: Id, `options`: [ConfigOption], `text`: String? = nil) {
         self.`eventId` = `eventId`
         self.`at` = `at`
         self.`actor` = `actor`
@@ -4583,6 +4590,7 @@ public struct ConfigOptionUpdate: Codable, Sendable {
         self.`seq` = `seq`
         self.`localId` = `localId`
         self.`options` = `options`
+        self.`text` = `text`
     }
 }
 

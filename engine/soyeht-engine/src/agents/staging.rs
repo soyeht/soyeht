@@ -90,6 +90,9 @@ impl Staging {
 impl Claim {
     /// Writes and flushes the bytes that are not there yet.
     pub(super) fn write(&self, files: &[PreparedAttachment]) -> Result<()> {
+        if self.paths.is_empty() {
+            return Ok(());
+        }
         let _disk = lock(&self.staging.0.disk);
         for (path, bytes) in files.iter().filter_map(PreparedAttachment::sent) {
             if let Err(error) = fs::symlink_metadata(path)
@@ -112,6 +115,9 @@ impl Claim {
 
     /// The prompt is refused: what it alone put there goes.
     pub(super) fn discard(mut self) {
+        if self.paths.is_empty() {
+            return;
+        }
         let _disk = lock(&self.staging.0.disk);
         for path in std::mem::take(&mut self.paths) {
             if self.staging.release(&path)
@@ -158,6 +164,7 @@ fn remove(path: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::agents::attachments::tests::sent_file;
+    use std::{sync::mpsc, thread, time::Duration};
 
     /// What a prompt that carries the same file does once another one put it there.
     fn after_the_first_is_refused(second: impl FnOnce(Claim)) -> bool {
@@ -180,6 +187,24 @@ mod tests {
     fn a_file_two_prompts_carry_goes_only_when_both_are_refused() {
         assert!(after_the_first_is_refused(Claim::keep));
         assert!(!after_the_first_is_refused(Claim::discard));
+    }
+
+    #[test]
+    fn a_prompt_with_no_sent_bytes_does_not_wait_for_the_disk_work_of_another() {
+        let staging = Staging::default();
+        let (written, refused) = (staging.claim(&[]), staging.claim(&[]));
+        let another = lock(&staging.0.disk);
+        let (sender, ended) = mpsc::channel();
+        let prompts = thread::spawn(move || {
+            written.write(&[]).unwrap();
+            refused.discard();
+            sender.send(()).unwrap();
+        });
+        // Bounded, so that a prompt that waits fails this test and does not hang it.
+        let went_on = ended.recv_timeout(Duration::from_secs(10));
+        drop(another);
+        prompts.join().unwrap();
+        assert!(went_on.is_ok());
     }
 
     #[test]

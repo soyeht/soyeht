@@ -152,7 +152,7 @@
     try await phoneWait("remote effort selection did not converge") {
       [local, reader].allSatisfy { selectedAgentValue($0, pane: agent, option: "effort") == "high" }
     }
-    reader.sendPrompt(agent, text: "hello from phone")
+    try await reader.sendPromptNow(agent, text: "hello from phone")
     try await phoneWait("two Swift clients did not receive the completed reply") {
       [local, reader].allSatisfy { replica in
         replica.agentPanes[agent]?.messages.contains {
@@ -171,7 +171,7 @@
     #expect(
       try canonicalTranscript(local.agentPanes[agent]?.messages ?? [])
         == canonicalTranscript(reader.agentPanes[agent]?.messages ?? []))
-    local.sendPrompt(agent, text: "permission")
+    try await local.sendPromptNow(agent, text: "permission")
     try await phoneWait("permission did not reach both Swift clients") {
       local.agentPanes[agent]?.permission != nil && reader.agentPanes[agent]?.permission != nil
     }

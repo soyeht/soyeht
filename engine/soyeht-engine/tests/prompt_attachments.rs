@@ -7,7 +7,12 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use soyeht_protocol::{AttachmentRef, attachment::attachment_frames, limits};
 use soyeht_store::database::Store;
-use std::{fs, path::Path, thread, time::Duration, time::Instant};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
 
 #[path = "support/disk_gate.rs"]
 mod disk_gate;
@@ -44,6 +49,13 @@ fn inline_notes() -> Value {
 fn host_file(path: &Path) -> Value {
     json!({"kind":"file","name":"report.pdf","mimeType":"application/pdf","bytes":"1",
         "path":path})
+}
+
+/// A file of this computer, for a message to name.
+fn report(rig: &Rig) -> PathBuf {
+    let report = rig.path.join("report.pdf");
+    fs::write(&report, b"report").unwrap();
+    report
 }
 
 /// The blocks after the text that the fake agent reported for one turn.
@@ -407,6 +419,7 @@ fn the_files_of_a_message_go_when_its_pane_closes_before_it_is_queued() {
 fn a_message_whose_client_went_away_is_sent_once_its_file_is_written() {
     let rig = Rig::new();
     let (mut client, pane) = rig.agent();
+    client.call("events.subscribe", json!({"since":"0"}));
     let mut other = rig.client();
     let gate = Gate::close(&rig, "pane.prompt");
     client.send(
@@ -419,9 +432,120 @@ fn a_message_whose_client_went_away_is_sent_once_its_file_is_written() {
     let queue = other.call("pane.queue.list", json!({"paneId":pane}));
     assert_eq!(queue["items"], json!([]));
     assert_eq!(staged_files(&rig), Vec::<String>::new());
+    let closed = || {
+        let log = fs::read_to_string(rig.path.join("engine.log")).unwrap();
+        log.matches("engine.connection_closed").count()
+    };
+    let before = closed();
     drop(client);
+    // It learns that when it has something to tell the phone: here, that the person writes a draft.
+    let mut told = 0;
+    wait_until("the engine sees that the phone is gone", || {
+        told += 1;
+        let draft = json!({"paneId":pane,"active":told % 2 == 1,
+            "idempotencyKey":format!("draft-{told}")});
+        other.call("pane.draft", draft);
+        closed() > before
+    });
     drop(gate);
 
     wait_for_user_message(&mut other, &pane, "from the phone");
     assert_eq!(staged_files(&rig), ["phone.md"]);
+}
+
+/// The disk answers only after the client has given up: the message is not sent behind its back, and
+/// until the work returns the connection sends no other message with files. `file` is the file of the
+/// message with this text.
+fn assert_refused_until_the_disk_answers(rig: &Rig, file: impl Fn(&str) -> Value) {
+    let (mut client, pane) = rig.agent();
+    let ask = |client: &mut Client, text: &str| {
+        let params = json!({"paneId":pane,"text":text,"attachments":[file(text)],
+            "idempotencyKey":text});
+        client.request("pane.prompt", params)
+    };
+    // Only the late message is given no time.
+    let no_time = rig.path.join("test-prompt-files-wait-ms");
+    fs::write(&no_time, "50").unwrap();
+    let gate = Gate::close(rig, "pane.prompt");
+    let late = ask(&mut client, "late");
+    fs::remove_file(no_time).unwrap();
+    let said = late["error"]["message"].as_str().unwrap_or_default();
+    assert!(said.contains("it was not sent"), "{late}");
+    let behind = ask(&mut client, "behind");
+    assert_eq!(behind["error"]["data"]["kind"], "pane_busy", "{behind}");
+    // The late message was refused so soon that its work may not be at the gate yet.
+    gate.wait_for(1);
+    drop(gate);
+
+    wait_until("the connection sends files again", || {
+        ask(&mut client, "after")["result"]["queued"] == true
+    });
+    let said = wait_for_user_message(&mut client, &pane, "after");
+    let of_the_person = said.iter().filter(|message| message["role"] == "user");
+    assert_eq!(of_the_person.count(), 1, "{said:?}");
+}
+
+#[test]
+fn a_message_whose_files_take_too_long_is_refused_and_so_is_the_next_until_they_are_written() {
+    let rig = Rig::new();
+    assert_refused_until_the_disk_answers(&rig, |text| {
+        inline_file(&format!("{text}.md"), text.as_bytes())
+    });
+    wait_until("the refused message's file goes", || {
+        staged_files(&rig) == ["after.md"]
+    });
+}
+
+/// A file of this computer is only looked up, and a disk that does not answer holds that too.
+#[test]
+fn a_message_whose_file_is_not_found_in_time_is_refused_and_so_is_the_next_until_it_is() {
+    let rig = Rig::new();
+    let report = report(&rig);
+    assert_refused_until_the_disk_answers(&rig, |_| host_file(&report));
+}
+
+/// The named file is looked up before a byte that came with it is written.
+#[test]
+fn a_message_with_sent_bytes_and_a_named_file_that_is_missing_stages_nothing() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let files = json!([
+        inline_file("sent.md", b"sent"),
+        host_file(&rig.path.join("gone.pdf"))
+    ]);
+    let params = json!({"paneId":pane,"text":"both","attachments":files,"idempotencyKey":"both"});
+    let refused = client.request("pane.prompt", params);
+    let said = refused["error"]["message"].as_str().unwrap_or_default();
+    assert!(said.contains("is not a readable file"), "{refused}");
+    assert!(!rig.path.join("prompt-attachments").exists());
+}
+
+/// A repeat of a message is the same message, though the file it names is gone by then.
+#[test]
+fn a_message_that_names_a_file_is_sent_once_when_it_is_repeated() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let report = report(&rig);
+    let params = json!({"paneId":pane,"text":"look","attachments":[host_file(&report)],
+        "idempotencyKey":"once"});
+    let sent = client.call("pane.prompt", params.clone());
+    fs::remove_file(&report).unwrap();
+    assert_eq!(client.call("pane.prompt", params), sent);
+}
+
+/// What a repeat is compared by is the path that was sent, which is known without the disk.
+#[test]
+fn a_repeat_that_names_the_same_file_by_another_path_is_another_message() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let report = report(&rig);
+    let ask = |client: &mut Client, path: &Path| {
+        let params = json!({"paneId":pane,"text":"look","attachments":[host_file(path)],
+            "idempotencyKey":"once"});
+        client.request("pane.prompt", params)
+    };
+    assert_eq!(ask(&mut client, &report)["result"]["queued"], true);
+    let refused = ask(&mut client, &rig.path.join(".").join("report.pdf"));
+    let kind = &refused["error"]["data"]["kind"];
+    assert_eq!(kind, "idempotency_conflict", "{refused}");
 }
