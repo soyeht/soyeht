@@ -43,6 +43,8 @@ pub struct Costs {
     pub checkpoint: Duration,
     pub segment: Duration,
     pub file: Duration,
+    /// How many commits were made ([`commit_made`]).
+    pub commits: u64,
     /// The longest [`step`] of the hold and its name, if it had one. Its time holds what the other
     /// costs say of it, and what none of them sees.
     pub longest_step: Option<(Cow<'static, str>, Duration)>,
@@ -191,6 +193,16 @@ pub fn statement_ended() {
             account.charge(ended.cost, took, took.saturating_sub(ended.inside));
         }
     });
+}
+
+/// The store made a commit, a write outside a transaction included.
+pub fn commit_made() {
+    with_account(|account| account.costs.commits += 1);
+}
+
+/// The commits made since [`start`], 0 on a thread that holds no lock.
+pub fn commits() -> u64 {
+    ACCOUNT.with(|account| account.borrow().as_ref().map_or(0, |a| a.costs.commits))
 }
 
 #[cfg(test)]

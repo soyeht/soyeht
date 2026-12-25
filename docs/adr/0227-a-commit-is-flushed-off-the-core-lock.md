@@ -730,8 +730,9 @@ reads of the database, and for the rare commit that the file system holds back a
 nothing (0.04 % over 100 ms, 0.96 s at worst, in the table above).
 
 Step 2 stays possible and needs none of this undone. Terminal frames carry no mark and pass the control
-queue, so a hub that sends them without `Core` meets no barrier. The flusher and the marks belong to
-the store and not to `Core`. Whether step 2 is needed is decided on the numbers of the next section.
+queue, so a hub that sends them without `Core` meets no barrier. The flusher belongs to the store. The
+marks belong to `Core`, but whoever waits for one holds a handle and takes no lock. Whether step 2 is
+needed is decided on the numbers of the next section.
 
 ## How it is proved
 

@@ -105,7 +105,7 @@ impl Core {
 
     pub(crate) fn restore_panes(&mut self, directory: &Path) -> Result<()> {
         for stored in model::panes(&self.store)? {
-            let screen = restored_screen(directory, &stored);
+            let mut screen = restored_screen(directory, &stored);
             if stored.pane.mode == soyeht_protocol::PaneMode::Agent {
                 let state = self.restore_agent(&stored)?;
                 self.agents.track(stored.pane.pane_id.clone(), state);

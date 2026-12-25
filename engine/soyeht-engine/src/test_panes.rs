@@ -11,6 +11,7 @@ use crate::{
     screen::Screen,
     supervisor_link::tests::short_directory,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::json;
 use soyeht_pane_state::{EngineBuild, HarnessIdentity, ObservationPaneKind, RecordedRow};
 use soyeht_protocol::{Actor, Pane, PaneMode, Role, Workspace};
@@ -355,7 +356,7 @@ pub(crate) fn apply_until_idle(core: &mut Core) {
 }
 
 /// A supervisor that fails the next spawns with the kinds it is given, starts the one
-/// after them, reports `instance-0` as missing when drained, and answers the rest with `Ok`.
+/// after them, reports `instance-0` as missing when drained, takes every input, and answers the rest with `Ok`.
 pub(crate) struct Spawning {
     pub(crate) failures: VecDeque<&'static str>,
     pub(crate) spawns: usize,
@@ -383,6 +384,9 @@ impl SupervisorPort for Spawning {
                     exit_code: None,
                 }))
             }
+            Request::Input { bytes, .. } => Ok(Response::Accepted {
+                bytes: STANDARD.decode(bytes).unwrap().len(),
+            }),
             // The agent's process is gone from the registry: the first drain says so.
             Request::Drain { instance_id, .. } if instance_id == "instance-0" => {
                 Err(PtydError::Remote {
@@ -611,9 +615,8 @@ pub(crate) fn connect_as(core: &mut Core, role: Role, device: Option<&str>) -> S
     connection
 }
 
-/// The notifications (the method and the params of each) a connection was sent, until it has been
-/// quiet for a moment.
-pub(crate) fn notifications(receiver: &mut outbox::Receiver) -> Vec<(String, serde_json::Value)> {
+/// The messages a connection was sent, until it has been quiet for a moment.
+pub(crate) fn messages(receiver: &mut outbox::Receiver) -> Vec<serde_json::Value> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
@@ -627,11 +630,18 @@ pub(crate) fn notifications(receiver: &mut outbox::Receiver) -> Vec<(String, ser
             return found;
         };
         if let soyeht_protocol::frame::Frame::Json(bytes) = packet.frame {
-            let message: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-            found.push((
-                message["method"].as_str().unwrap_or("").to_owned(),
-                message["params"].clone(),
-            ));
+            found.push(serde_json::from_slice(&bytes).unwrap());
         }
     }
+}
+
+/// The method and the params of each of its [`messages`].
+pub(crate) fn notifications(receiver: &mut outbox::Receiver) -> Vec<(String, serde_json::Value)> {
+    messages(receiver)
+        .into_iter()
+        .map(|message| {
+            let method = message["method"].as_str().unwrap_or("");
+            (method.to_owned(), message["params"].clone())
+        })
+        .collect()
 }
