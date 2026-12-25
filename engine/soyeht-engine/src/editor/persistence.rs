@@ -196,9 +196,7 @@ impl Core {
     /// The text found on the disk becomes the text of the file, and the draft ends. Nothing is
     /// written to the disk.
     fn keep_disk_text(&mut self, mut file: EditorFile) -> Result<()> {
-        let mut versions = conflicting_versions(&file, &self.timestamp());
-        // The history drops its oldest version first, and the draft is in no other place.
-        versions.reverse();
+        let versions = conflicting_versions(&file, &self.timestamp());
         let (Some(disk), Some(draft)) = (file.conflict_text.take(), file.draft_text.take()) else {
             return Ok(());
         };
@@ -429,8 +427,9 @@ pub(super) fn outside_version(file: &EditorFile, created_at: String) -> Option<S
     Some(stored_version(file, text, filesystem_author(), created_at))
 }
 
-/// The history versions of both texts of a conflict, for a request that replaces both: the
-/// draft, then the text found on the disk. Without a conflict there are none.
+/// The history versions of both texts of a conflict, for a request that replaces both: the text
+/// found on the disk, then the draft. The history drops its oldest version first, and the draft is
+/// in no other place. Without a conflict there are none.
 fn conflicting_versions(file: &EditorFile, created_at: &str) -> Vec<StoredFileVersion> {
     let (Some(outside), Some(text), Some(author)) = (
         outside_version(file, created_at.into()),
@@ -440,7 +439,7 @@ fn conflicting_versions(file: &EditorFile, created_at: &str) -> Vec<StoredFileVe
         return Vec::new();
     };
     let draft = stored_version(file, text, author, created_at.into());
-    vec![draft, outside]
+    vec![outside, draft]
 }
 
 pub(super) fn filesystem_author() -> FileAuthor {

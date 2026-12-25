@@ -45,9 +45,10 @@ in the history first, in the transaction of the request that resolves. A write,
 an undo, a redo or any other command that edits the buffer (replace, format)
 records the text found on the disk; `PreparedEdit::persist` is the one place
 that does it, and every request that edits a buffer stores its result through
-it. A revert replaces both texts and records both: the draft with its own
-author, then the text found on the disk, which has the author of an external
-change, as above.
+it. A revert replaces both texts and records both: the text found on the disk,
+which has the author of an external change, as above, then the draft with its
+own author. The draft is the newer one because the history drops its oldest
+version first, and the draft is in no other place.
 
 A person can also choose. `file.save` takes an optional `keep` (`draft` or
 `disk`) with the `baseRevision` of the draft and the `diskRevision` the person
@@ -83,7 +84,9 @@ does not rewrite or delete history.
 No acknowledged draft depends on a pending file-system effect. A disk change is
 never overwritten after the engine has observed it without being in the history
 first, within the store's limits: a file's history keeps 200 versions and 50
-MiB, so of two texts that together exceed that the older one is dropped. File
+MiB, and its newest three versions whatever their size. So both texts that a
+revert replaces are still there after the save that follows it, also in a file
+of more than 25 MiB; after that a large history drops its oldest as before. File
 replacement by another process in the final comparison-to-rename interval
 remains a local file-system race; the engine detects the resulting contents on
 its next watch.

@@ -158,7 +158,7 @@ async fn restoring_a_version_in_a_conflict_keeps_the_draft_and_the_outside_text(
     assert!(rig.conflicted());
 
     rig.change("file.revert", "revert", json!({"versionId":saved}));
-    let replaced = [outside(OUTSIDE), mine("z// fn main() {}\n"), mine(DRAFT)];
+    let replaced = [mine("z// fn main() {}\n"), outside(OUTSIDE), mine(DRAFT)];
     assert_eq!(rig.history(), replaced);
     assert_eq!(rig.on_disk(), OUTSIDE, "the history comes before the save");
     rig.tick_for(2_000);
@@ -166,6 +166,33 @@ async fn restoring_a_version_in_a_conflict_keeps_the_draft_and_the_outside_text(
     assert_eq!(rig.on_disk(), DRAFT);
     assert_eq!(rig.history()[0], mine(DRAFT));
     assert_eq!(rig.history()[1..], replaced);
+}
+
+/// Two texts of more than 25 MiB are over the byte limit of a history. The draft is in no other
+/// place, so neither the revert nor the save after it takes it out.
+#[tokio::test]
+async fn restoring_a_version_in_a_conflict_of_a_large_file_keeps_the_draft() {
+    let mut rig = Rig::new().await;
+    // A read shows the first 20 lines, so the long ones come after.
+    let long = format!("{}\n", "x".repeat(1024 * 1024)).repeat(26);
+    let large = format!("x{}{long}", "\n".repeat(20));
+    fs::write(rig.path(), &large).unwrap();
+    rig.tick_for(2_000);
+    let first = rig.versions()[0]["versionId"].clone();
+    rig.type_text("z");
+    fs::write(rig.path(), format!("y{large}")).unwrap();
+    rig.tick_for(2_000);
+    assert!(rig.conflicted());
+    let starts = |rig: &mut Rig| -> Vec<_> {
+        let texts = rig.history().into_iter();
+        texts.map(|(name, text)| (name, text[..1].into())).collect()
+    };
+
+    rig.change("file.revert", "revert", json!({"versionId":first}));
+    assert_eq!(starts(&mut rig)[..2], [mine("z"), outside("y")]);
+    rig.tick_for(2_000);
+    assert!(rig.on_disk() == large, "the restored version is saved");
+    assert_eq!(starts(&mut rig), [mine("x"), mine("z"), outside("y")]);
 }
 
 #[tokio::test]
