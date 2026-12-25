@@ -25,8 +25,6 @@ public struct WritingChromePlan: Equatable, Sendable {
   public let menuGroups: [[WritingChromeAction]]
   public let selectionActions: [WritingChromeAction]
 
-  public var menuActions: [WritingChromeAction] { menuGroups.flatMap { $0 } }
-
   public init(
     menuGroups: [[WritingChromeAction]], selectionActions: [WritingChromeAction]
   ) {
