@@ -48,6 +48,7 @@ struct MachineSwitcher: View {
       .frame(height: MacPaneLayoutMetrics.topBarControlHeight)
       .neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
     }
+    .paletteFocusRing(Capsule())
     .help(nameWidth == nil ? "Machines" : activeName)
     .accessibilityLabel("Machine: \(activeName)")
     .accessibilityIdentifier("machine-switcher")
@@ -97,6 +98,7 @@ struct MachineSwitcher: View {
     .padding(MacTheme.Space.x10)
     .frame(minWidth: DesignTokens.Layout.machineListMinWidth)
     .background(MacTheme.canvas).foregroundStyle(MacTheme.ink)
+    .ignoresStrayKeys()
   }
 
   private func row(
@@ -186,7 +188,9 @@ struct MachineStrip: View {
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("machine-strip")
     .questionSheet(removal.map(question)) { answer in
-      if answer == .confirm { remove(leavingMoveOpen: removal == .asksAboutTheMove) }
+      if answer == .confirm, let removal {
+        remove(leavingMoveOpen: removal == .asksAboutTheMove)
+      }
       removal = nil
     }
   }
@@ -310,11 +314,9 @@ struct AddMachineSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
       Text("Add machine").font(MacTheme.chrome(MacTheme.TypeScale.heading, weight: .bold))
-      Picker("", selection: $way) {
-        ForEach(Way.allCases) { Text($0.rawValue).tag($0) }
-      }
-      .pickerStyle(.segmented).labelsHidden().disabled(pairing != nil)
-      .accessibilityIdentifier("machine-way")
+      FloatingSegments("Connection", choices: Way.allCases, selection: $way, title: \.rawValue)
+        .disabled(pairing != nil)
+        .accessibilityIdentifier("machine-way")
       explanation
       if way == .ssh {
         field("user@host or a Host of your SSH configuration", text: $target, id: "machine-target")
@@ -337,12 +339,13 @@ struct AddMachineSheet: View {
       HStack {
         Spacer()
         Button("Cancel", action: cancel).buttonStyle(.paneSecondary)
-          .keyboardShortcut(.cancelAction).accessibilityIdentifier("machine-cancel")
+          .accessibilityIdentifier("machine-cancel")
         Button("Add", action: add).buttonStyle(.panePrimary).disabled(!valid || pairing != nil)
           .keyboardShortcut(.defaultAction).accessibilityIdentifier("machine-save")
       }
     }
     .padding(MacTheme.Space.x18)
+    .closesOnEscape(cancel)
     .macSheetSurface(.addMachine).background(MacTheme.canvas).foregroundStyle(MacTheme.ink)
     .onAppear { focused = true }
   }

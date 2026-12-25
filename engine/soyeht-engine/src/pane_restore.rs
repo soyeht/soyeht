@@ -108,13 +108,6 @@ impl Core {
             let mut screen = restored_screen(directory, &stored);
             if stored.pane.mode == soyeht_protocol::PaneMode::Agent {
                 let state = self.restore_agent(&stored)?;
-                if !stored.closed {
-                    // What the agent has decoded is not read again: its output goes on after it.
-                    let decoded = stored
-                        .sequence_base
-                        .saturating_add(state.acknowledged_offset);
-                    screen.go_on_from(decoded);
-                }
                 self.agents.track(stored.pane.pane_id.clone(), state);
             }
             if stored.pane.mode == soyeht_protocol::PaneMode::Terminal

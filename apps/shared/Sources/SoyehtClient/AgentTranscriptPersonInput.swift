@@ -87,10 +87,13 @@ import SwiftUI
   /// Lies under the transcript, as large as it is, and tells `input` what the person does there.
   struct TranscriptInputWatcher: NSViewRepresentable {
     let input: TranscriptPersonInput
+    /// What scrolls by a page; none for a transcript that is lazy.
+    let layout: AgentTranscriptLayout?
     let composerHasKeyboard: Bool
 
     func makeNSView(context: Context) -> TranscriptInputView { TranscriptInputView(input: input) }
     func updateNSView(_ view: TranscriptInputView, context: Context) {
+      view.layout = layout
       view.composerHasKeyboard = composerHasKeyboard
     }
     static func dismantleNSView(_ view: TranscriptInputView, coordinator: ()) { view.stop() }
@@ -104,6 +107,7 @@ import SwiftUI
     private var selects = false
     /// The person types in this conversation's composer, which has no use for Page Up and Down.
     var composerHasKeyboard = false
+    var layout: AgentTranscriptLayout?
 
     init(input: TranscriptPersonInput) {
       self.input = input
@@ -179,21 +183,14 @@ import SwiftUI
         })
     }
 
-    /// The transcript's scroll view under `view`.
-    private func transcript(in view: NSView?) -> NSScrollView? {
-      guard let view else { return nil }
-      if let scroll = view as? NSScrollView, isTranscript(scroll) { return scroll }
-      for child in view.subviews {
-        if let scroll = transcript(in: child) { return scroll }
-      }
-      return nil
-    }
-
     /// Whether Page Up and Down are this transcript's: the person types in its composer, or clicked
     /// in it last and nothing else took the keyboard. A click on its text leaves the keyboard with
     /// the window or a view around the transcript; a terminal, an editor or a field is neither.
+    /// None while something is over the panes: under a sheet the composer stays the first responder.
     private func takesPages(_ responder: NSResponder?) -> Bool {
-      if isHiddenOrHasHiddenAncestor { return false }
+      if isHiddenOrHasHiddenAncestor || window?.panesTakeKeys != true { return false }
+      // An input method that is composing turns the pages of its own list.
+      if (responder as? NSTextView)?.hasMarkedText() == true { return false }
       if composerHasKeyboard { return responder is NSText }
       if holdsKeyboard(responder) { return (responder as? NSText)?.isEditable != true }
       guard selects else { return false }
@@ -205,10 +202,11 @@ import SwiftUI
       let held: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
       guard event.keyCode == 116 || event.keyCode == 121,
         event.modifierFlags.isDisjoint(with: held), takesPages(window?.firstResponder),
-        let scroll = transcript(in: window?.contentView)
+        let layout, layout.scroller.offset != nil
       else { return false }
+      // First: the move can be reported before it returns.
       input.note()
-      if event.keyCode == 116 { scroll.pageUp(nil) } else { scroll.pageDown(nil) }
+      layout.page(up: event.keyCode == 116)
       return true
     }
 

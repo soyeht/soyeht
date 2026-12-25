@@ -10,6 +10,7 @@ use crate::{
     system::Component,
 };
 use soyeht_platform::program::unit::program_of;
+use std::path::PathBuf;
 
 const SYSTEMCTL: &str = "systemctl";
 
@@ -32,6 +33,16 @@ impl<C: Commands> Manager<'_, C> {
             return Err(Error::ManagerUnreachable(output.stderr));
         }
         Ok(output.success)
+    }
+
+    /// Why the person's manager does not answer at all, or `None` when it does.
+    pub(super) fn systemd_silence(&self) -> Option<String> {
+        match self.ask(SYSTEMCTL, &["--user", "show-environment"]) {
+            Ok(output) if output.success => None,
+            Ok(output) => Some(output.stderr),
+            // A tool that cannot run is a manager that cannot be asked.
+            Err(error) => Some(error.to_string()),
+        }
     }
 
     pub(super) fn systemd_install(&self, component: Component, install: &Install) -> Result<()> {
@@ -60,14 +71,29 @@ impl<C: Commands> Manager<'_, C> {
         self.systemd_do("systemctl stop", &["stop", self.name(component)])
     }
 
-    pub(super) fn systemd_uninstall(&self, component: Component) -> Result<()> {
+    /// Unregisters the unit. With `unseen`, a manager that cannot be reached: nobody is asked,
+    /// and the unit's file and its link are removed here, for the manager to find gone when it
+    /// next starts.
+    pub(super) fn systemd_uninstall(&self, component: Component, unseen: bool) -> Result<()> {
         let file = self.file(component);
+        if unseen {
+            remove_definition(&self.wants_link(component))?;
+            return remove_definition(&file);
+        }
         if file.is_file() {
             let unit = self.name(component);
             self.systemd_do("systemctl disable", &["disable", "--now", unit])?;
         }
         remove_definition(&file)?;
         self.systemd_do("systemctl daemon-reload", &["daemon-reload"])
+    }
+
+    /// The link by which `systemctl enable` has the person's manager start the unit at login.
+    fn wants_link(&self, component: Component) -> PathBuf {
+        let unit = self.name(component);
+        self.file(component)
+            .with_file_name("default.target.wants")
+            .join(unit)
     }
 
     /// `(registered, running)`: registered when the unit's file is in place and enabled.

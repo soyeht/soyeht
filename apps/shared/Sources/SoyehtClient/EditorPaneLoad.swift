@@ -46,6 +46,11 @@ extension EditorFileView {
 }
 
 extension EngineClient {
+  /// "Save again": the engine forgets the failure, tries at once and creates a file that is gone.
+  public func saveEditorFileAgain(_ fileId: String) {
+    perform { try await self.saveEditorFile(fileId) }
+  }
+
   /// The state of a pane's first page: ready once a page is held, failed once the last read
   /// said why it could not, loading while one is on its way.
   public func editorPaneLoad(_ paneId: String) -> EditorPaneLoad {

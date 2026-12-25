@@ -17,6 +17,7 @@
     let inTranscript = Keyboard(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
     let inTerminal = Keyboard(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
     let watcher: TranscriptInputView
+    let layout = AgentTranscriptLayout()
 
     final class Keyboard: NSView {
       override var acceptsFirstResponder: Bool { true }
@@ -32,6 +33,8 @@
       content.addSubview(transcript)
       content.addSubview(terminal)
       window.contentView = content
+      layout.scroller.marker = inTranscript
+      watcher.layout = layout
     }
 
     var isPerson: Bool { input.isActive(buttonsDown: false) }
@@ -76,7 +79,7 @@
 
   /// From the composer, and after a click in the transcript that left the keyboard with the window.
   @MainActor @Test(arguments: [true, false])
-  func aPageKeyMovesTheTranscriptOfThePersonsConversation(composing: Bool) async throws {
+  func aPageKeyMovesTheTranscriptOfThePersonsConversation(composing: Bool) throws {
     let panes = Panes()
     let composer = NSTextView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
     panes.window.contentView?.addSubview(composer)
@@ -84,16 +87,20 @@
     if !composing { try panes.mouse(.leftMouseDown, x: 100, y: 200) }
     let responder: NSResponder = composing ? composer : panes.window
     let from = panes.inTheMiddle()
+    let page = panes.transcript.frame.height - panes.transcript.verticalPageScroll
     #expect(try panes.key(121, in: responder))
     #expect(panes.isPerson)
-    let down = await settle { abs(panes.transcript.contentView.bounds.minY - from) > 300 }
-    #expect(down, "Page Down moved nothing")
-    let there = panes.transcript.contentView.bounds.minY
+    #expect(panes.transcript.contentView.bounds.minY == from + page)
     #expect(try panes.key(116, in: responder))
-    let back = await settle { abs(panes.transcript.contentView.bounds.minY - there) > 300 }
-    #expect(back, "Page Up moved nothing")
-    // Any other key is the composer's.
+    #expect(panes.transcript.contentView.bounds.minY == from)
+    // Any other key is the composer's, and so is a page of an input method's list.
     #expect(try !panes.key(126, in: responder))
+    guard composing else { return }
+    composer.setMarkedText(
+      "ni", selectedRange: NSRange(location: 2, length: 0),
+      replacementRange: NSRange(location: 0, length: 0))
+    try #require(composer.hasMarkedText())
+    #expect(try !panes.key(121, in: composer))
   }
 
   /// The person clicked in the transcript, and then went to type somewhere else.
@@ -109,6 +116,37 @@
     try panes.mouse(.leftMouseDown, x: 600, y: 200)
     #expect(try !panes.key(121, in: panes.window))
     #expect(panes.transcript.contentView.bounds.minY == from && !panes.isPerson)
+  }
+
+  /// The rule of every key of a pane: under a sheet or with an overlay up it is not the pane's,
+  /// though the composer may still be the window's first responder.
+  @MainActor @Test(arguments: [nil] + WindowOverlay.allCases.map(Optional.some))
+  func aPageKeyWithACoverUpIsNotTheTranscripts(overlay: WindowOverlay?) throws {
+    let panes = Panes()
+    let composer = NSTextView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+    panes.window.contentView?.addSubview(composer)
+    panes.watcher.composerHasKeyboard = true
+    let (menu, view) = (PaneMenuAvailability(), UUID())
+    OverlayKeyboardView.rules.setObject(menu, forKey: panes.window)
+    var facts = PaneWindowFacts(destination: .agents)
+    menu.report(facts, by: view)
+    let from = panes.inTheMiddle()
+    if let overlay {
+      #expect(menu.open(overlay))
+    } else {
+      facts.closingPane = true
+      menu.report(facts, by: view)
+    }
+    #expect(try !panes.key(121, in: composer))
+    #expect(panes.transcript.contentView.bounds.minY == from && !panes.isPerson)
+    if let overlay {
+      menu.close(overlay)
+    } else {
+      facts.closingPane = false
+      menu.report(facts, by: view)
+    }
+    #expect(try panes.key(121, in: composer))
+    #expect(panes.transcript.contentView.bounds.minY > from)
   }
 
   @MainActor @Test func aDragIsAScrollOnlyPastTheEdgeItStartedInside() throws {

@@ -143,6 +143,7 @@
         "move_refused",
         "terminal_only",
         "harness_busy",
+        "folder_unanswered",
         "sender_unidentified",
         "connection_limit_reached",
         "input_left"
@@ -1008,13 +1009,15 @@
         },
         "cols": {
           "type": "integer",
-          "minimum": 0,
-          "maximum": 4294967295
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "The columns the pane's terminal starts with, at most `limits.paneMaxCells`. Absent, it starts at the `terminal.defaultCols` setting."
         },
         "rows": {
           "type": "integer",
-          "minimum": 0,
-          "maximum": 4294967295
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "The rows the pane's terminal starts with, at most `limits.paneMaxCells`. Absent, it starts at the `terminal.defaultRows` setting."
         },
         "idempotencyKey": {
           "$ref": "#/$defs/Id"
@@ -2785,6 +2788,52 @@
       ],
       "additionalProperties": true
     },
+    "StreamSize": {
+      "type": "object",
+      "properties": {
+        "fromOffset": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "cols": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "fromOffset",
+        "cols",
+        "rows"
+      ],
+      "additionalProperties": true
+    },
+    "StreamResizedEvent": {
+      "type": "object",
+      "properties": {
+        "streamId": {
+          "$ref": "#/$defs/Id"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "size": {
+          "$ref": "#/$defs/StreamSize"
+        }
+      },
+      "required": [
+        "streamId",
+        "generation",
+        "size"
+      ],
+      "additionalProperties": true
+    },
     "StreamReplayStartEvent": {
       "type": "object",
       "properties": {
@@ -2804,6 +2853,12 @@
         },
         "reset": {
           "type": "boolean"
+        },
+        "sizes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StreamSize"
+          }
         }
       },
       "required": [
@@ -10024,6 +10079,61 @@
       ],
       "additionalProperties": true
     },
+    "FolderListParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "An absolute folder of the engine's machine, as that system writes paths. Absent, the home folder of the account the engine runs as."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "description": "One folder inside `path` (or inside the home folder) to list in its place: a name of `folders`, never a path. The client joins no path of another system."
+        }
+      },
+      "required": [],
+      "additionalProperties": true
+    },
+    "FolderListResult": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "The listed folder, absolute and with symbolic links resolved: the `path` of a `workspace.create`."
+        },
+        "parent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "The folder that holds it. Absent for the root of a file system."
+        },
+        "folders": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "description": "The names of the folders inside it, and of the links that lead to one; files are not listed. Those whose name does not start with a dot come first, each group in the order of the names without regard to case."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "Whether there are more folders than `projectTreeEntries`, or names the engine cannot send."
+        }
+      },
+      "required": [
+        "path",
+        "folders",
+        "truncated"
+      ],
+      "additionalProperties": true
+    },
     "ProjectEntryRenameParams": {
       "type": "object",
       "properties": {
@@ -11310,7 +11420,7 @@
     },
     "EngineCapability": {
       "type": "string",
-      "description": "A capability the engine offers, in the `capabilities` of `welcome` and of the snapshot. `push` is offered only while the engine can send alerts to a paired phone (contract 08 section 2.3); a client that would ask for notification permission for push asks only when it is offered. `ink-recognition` is offered only where the system has a handwriting recognizer (ADR 0158). `pairing-code` is offered only by an engine whose person approves a pairing by typing the code the new device shows (ADR 0164): a client sends `approvalCode` in `device.pair.decide` only when it is offered. `avatars` is offered by every engine that has the avatar library (ADR 0166, contract 19): a client shows the avatar screens only when it is offered. `session-move` is offered by an engine that can be the source or the target of a move (contract 26): a client offers \"Move to...\" for a pair of machines only when both list it. `view-say` is offered by an engine that types a person's message into a terminal pane itself (`pane.view.say`, contract 28). `conflict-choice` is offered by an engine that takes `keep` in `file.save` (contract 09, item 15): an older one ignores the field and saves nothing.",
+      "description": "A capability the engine offers, in the `capabilities` of `welcome` and of the snapshot. `push` is offered only while the engine can send alerts to a paired phone (contract 08 section 2.3); a client that would ask for notification permission for push asks only when it is offered. `ink-recognition` is offered only where the system has a handwriting recognizer (ADR 0158). `pairing-code` is offered only by an engine whose person approves a pairing by typing the code the new device shows (ADR 0164): a client sends `approvalCode` in `device.pair.decide` only when it is offered. `avatars` is offered by every engine that has the avatar library (ADR 0166, contract 19): a client shows the avatar screens only when it is offered. `session-move` is offered by an engine that can be the source or the target of a move (contract 26): a client offers \"Move to...\" for a pair of machines only when both list it. `view-say` is offered by an engine that types a person's message into a terminal pane itself (`pane.view.say`, contract 28). `conflict-choice` is offered by an engine that takes `keep` in `file.save` (contract 09, item 15): an older one ignores the field and saves nothing. `folder-list` is offered by every engine that answers `folder.list`: a client draws its own folder picker for another machine only when that engine offers it (contract 22, section 7).",
       "enum": [
         "terminal",
         "workspaces",
@@ -11326,7 +11436,8 @@
         "avatars",
         "session-move",
         "view-say",
-        "conflict-choice"
+        "conflict-choice",
+        "folder-list"
       ]
     },
     "WebInteractionMode": {
@@ -17288,6 +17399,15 @@
       },
       "mutation": false
     },
+    "folder.list": {
+      "params": {
+        "$ref": "#/$defs/FolderListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/FolderListResult"
+      },
+      "mutation": false
+    },
     "project.folder.create": {
       "params": {
         "$ref": "#/$defs/ProjectFolderCreateParams"
@@ -18029,6 +18149,12 @@
       },
       "durable": false
     },
+    "stream.resized": {
+      "params": {
+        "$ref": "#/$defs/StreamResizedEvent"
+      },
+      "durable": false
+    },
     "stream.gap": {
       "params": {
         "$ref": "#/$defs/StreamGapEvent"
@@ -18513,6 +18639,7 @@
     }
   },
   "x-limitNotes": {
+    "terminalSizes": "The most sizes the engine keeps for the output of one terminal pane, and a replay carries (ADR 0224): each one makes the client lay out again all it has drawn so far. Older output has the oldest size kept.",
     "pairingCodeChars": "The characters of a pairing code, and of an engine's public key, in a pairing link: 32 bytes as URL-safe base64 without padding.",
     "pairingWindowSeconds": "How long a pairing code stays valid, and the longest a device waits for the person to allow access.",
     "terminalMessagesPending": "The most messages one terminal pane has open, from every sender together. `agent.message` beyond it is `pane_busy` with the count.",
@@ -18589,7 +18716,7 @@
     "renderedViewChoiceKeysBytes": "The most bytes (UTF-8) of the text one answer types into the pane (its `optionId`). An answer with more is dropped whole, never cut, because cut keys would type something else.",
     "renderedViewSummaryChars": "The most characters of the one line that says what a tool call or a `permission_request` of the rendered view does (a command, a path). A longer line is cut, and a `permission_request` whose line was cut, or is not one plain line, is shown with no answers and `truncated` set: a person never answers a question about a command they were not shown as it runs.",
     "renderedViewChoiceLabelChars": "The most characters of the name of one answer of a `permission_request`; a longer name is cut.",
-    "paneMaxCells": "The most columns, and the most rows, a terminal pane is sized to (`pane.resize` and `pane.size.claim`).",
+    "paneMaxCells": "The most columns, and the most rows, a terminal pane is sized to (`pane.create`, `pane.resize` and `pane.size.claim`).",
     "paneSizedByNameChars": "The most characters of a device's name that `sizedBy` of a pane carries.",
     "lspIdleGraceMs": "How long the engine keeps a language server that nothing needs (no editor of its language open, no work unfinished) before it stops it, in milliseconds. Three minutes: enough to look at another file and come back without the server indexing the project again, short enough that an abandoned one gives its memory back.",
     "statusSequenceBytes": "The longest status sequence (`OSC 7501`) of a terminal's output that the engine reads, its two ends included; a longer one is dropped.",
@@ -18609,6 +18736,7 @@
     "segmentBytes": 524288,
     "paneRetentionBytes": 33554432,
     "tailBytes": 2097152,
+    "terminalSizes": 3,
     "eventCount": 10000,
     "eventDays": 7,
     "deviceConnections": 8,
@@ -18638,6 +18766,7 @@
     "probeTimeoutSec": 10,
     "noSignalSec": 90,
     "harnessSwitchTimeoutSec": 90,
+    "folderListTimeoutSec": 10,
     "usageRefreshMinIntervalSec": 30,
     "usageAutoRefreshIntervalSec": 300,
     "usageStaleAfterSec": 900,
@@ -18928,6 +19057,7 @@
     "move_refused": -32050,
     "terminal_only": -32051,
     "harness_busy": -32052,
+    "folder_unanswered": -32053,
     "sender_unidentified": -32054,
     "connection_limit_reached": -32055,
     "input_left": -32056
@@ -19023,6 +19153,14 @@
     },
     "usageWindow": {
       "weeklyKeyword": "week"
+    },
+    "windowMarks": {
+      "folder": "windows",
+      "program": "soyeht-desktop"
+    },
+    "savedMachines": {
+      "file": "machines.json",
+      "leaveMs": 5000
     },
     "crashReports": {
       "folder": "crashes",
@@ -19332,6 +19470,45 @@
       "appMoveRunning": "Soyeht is running from Applications. Quit it there, then move this copy.",
       "appMoveCopyLocked": "A copy of Soyeht is already in Applications and cannot be replaced from this account. Remove it, or open that copy.",
       "appMoveOldInTrash": "The old copy of Soyeht is in the Trash and could not be put back. Drag it from the Trash to Applications to restore it.",
+      "uninstallMenu": "Uninstall Soyeht…",
+      "uninstallSectionSummary": "Removes Soyeht from this computer. You choose whether your data stays.",
+      "uninstallTitle": "Uninstall Soyeht?",
+      "uninstallSummary": "Soyeht stops, which ends the terminals and agents running now, and it no longer starts when you log in.",
+      "uninstallKeepSummary": "Keep my data leaves your workspaces, conversations, settings and project folders on this computer.",
+      "uninstallDeleteSummary": "Delete my data removes the workspaces, transcripts, settings, logs and everything else Soyeht saved there. It cannot be undone.",
+      "uninstallProjectsKept": "Delete my data keeps the project folders Soyeht made. They are in:",
+      "uninstallProjectsCount": "Folders there:",
+      "uninstallSessionsCount": "Terminals and agents open now:",
+      "uninstallDeleteProjects": "Delete my data also removes my project folders",
+      "uninstallDeleteProjectsNote": "Those folders and every file in them are removed. It cannot be undone.",
+      "uninstallDeleteMacNote": "On this Mac it also removes the app's settings, the logins of its web panes, the saved voice provider keys, the access to your paired machines and the downloaded dictation models.",
+      "uninstallMacOldModelsNote": "Dictation models an earlier build saved in ~/Library/Caches/qwen3-speech stay there.",
+      "uninstallMacAppNote": "The app then moves to the Trash.",
+      "uninstallAppImageNote": "Afterwards, delete the AppImage file you downloaded.",
+      "uninstallPackageNote": "Afterwards, remove the soyeht package in your software app, or with: sudo apt remove soyeht",
+      "uninstallProgramsNote": "The program files stay where they are. Delete their folder yourself afterwards.",
+      "uninstallHeading": "Uninstall",
+      "uninstallOtherWindow": "Another Soyeht window is open, so nothing was changed. Close it and try again. Its process id:",
+      "uninstallKeep": "Keep my data",
+      "uninstallDelete": "Delete my data",
+      "uninstallWorking": "Uninstalling…",
+      "uninstallNotStarted": "Soyeht could not start the uninstall. Nothing was changed.",
+      "uninstallFailedTitle": "Soyeht was not fully uninstalled",
+      "uninstallStillOpen": "Soyeht was still open, so nothing was changed. Quit it and try again.",
+      "uninstallFailed": "Soyeht could not finish uninstalling. Open Soyeht and try again.",
+      "uninstallPartly": "The uninstall stopped part way: Soyeht may no longer start when you log in. Open Soyeht and try again.",
+      "uninstallPartlyData": "Some of your data may already be removed.",
+      "uninstallLeftBehind": "Soyeht was uninstalled, but some of what it kept could not be removed:",
+      "uninstallAppLeft": "Soyeht was uninstalled, but its app could not be removed. Remove it yourself.",
+      "uninstallSkipped": "Soyeht was uninstalled, but some of what the Mac app kept was not removed.",
+      "uninstallStillListed": "Soyeht was uninstalled. These computers did not answer and still list this one, until you revoke it there:",
+      "uninstallMachinesLeft": "But these computers had already removed this one from their list, so pair them again to use them:",
+      "uninstallLog": "Details are in this file:",
+      "uninstallDoneTitle": "Soyeht was uninstalled",
+      "uninstallDoneKept": "Your data stays on this computer.",
+      "uninstallDoneDeleted": "Your data was removed.",
+      "uninstallMachinesMore": "and {n} more",
+      "uninstallMachinesMaybeLeft": "Computers paired with this one may already have removed it from their list. Pair them again if they do not connect.",
       "pushNeedsYouTitle": "An agent needs you",
       "pushNeedsYouBody": "Open Soyeht to see what it asks.",
       "projectTrustTitle": "Trust this folder?",
@@ -19400,6 +19577,19 @@
       "machineSignedAppOnly": "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac.",
       "machineNoWebPane": "A web pane opens on the machine itself. This window cannot show one from another machine yet.",
       "machineFolderNotChoosable": "A folder of another machine cannot be chosen here yet.",
+      "folderPickerTitle": "Choose a folder",
+      "folderPickerMachine": "On {machine}",
+      "folderPickerUp": "Up",
+      "folderPickerChoose": "Choose",
+      "folderPickerHint": "Enter opens a folder. {shortcut} chooses the one shown.",
+      "folderPickerHintEmpty": "{shortcut} chooses this folder.",
+      "folderPickerLoading": "Reading folders…",
+      "folderPickerEmpty": "No folders here.",
+      "folderPickerCut": "Not every folder here is listed.",
+      "folderPickerGone": "This folder is no longer there.",
+      "folderPickerUnreadable": "This folder cannot be read.",
+      "folderPickerFailed": "The folders of this machine could not be read.",
+      "folderPickerNoAnswer": "The machine did not answer. It may be asking for permission on its own screen.",
       "machineLocalAddress": "This address is on that machine, not on this computer.",
       "machineLinkNotOpened": "This link was not opened. From another machine, only a web or mail address that can be checked opens here.",
       "machineRemoveStillListed": "This computer stays in that machine's list of devices until it is revoked there.",

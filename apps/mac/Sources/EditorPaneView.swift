@@ -37,29 +37,28 @@ struct EditorPaneView: View {
 
   private var currentDiff: FileDiffResult? { view?.readyDiff }
 
-  private func saveAgain(_ fileId: String) {
-    Task { @MainActor in
-      do {
-        try await client.saveEditorFile(fileId)
-      } catch { client.problem = error.localizedDescription }
+  private func fileNotices(_ notices: [FileNotice], of view: EditorFileView) -> some View {
+    FileNoticeBanners(notices, paneId: pane.paneId, style: .mac) {
+      switch $0 {
+      case .compareVersions: showConflict = true
+      case .saveAgain: client.saveEditorFileAgain(view.file.fileId)
+      }
     }
   }
 
   var body: some View {
     VStack(spacing: PaneLayoutContentMetrics.paneStackSpacing) {
       EditorPaneHeader(
-        file: view?.file, status: view?.headerStatus ?? .loading, branch: branch,
+        file: view?.file, branch: branch,
         projectPanelShown: showsProjectPanel, toggleProjectPanel: toggleProjectPanel,
         showHistory: { showHistory = true },
         showConflict: { showConflict = true }, showDiff: { showDiff = true },
         diffReady: currentDiff != nil, diffProblem: view?.diffProblem,
-        headerDrag: headerDrag)
+        state: FileState(view), headerDrag: headerDrag)
       if let view {
-        if view.file.conflicted {
-          EditorBanner(
-            text: "The file changed on disk while this draft was open.",
-            actionTitle: "Compare versions", action: { showConflict = true })
-        }
+        // The order: a conflict, what paused typing, then a save that failed.
+        let notices = view.notices(canCompare: true)
+        fileNotices(notices.filter { $0.kind == .conflict }, of: view)
         if let refusal = view.refusal, let text = client.editorPauseText(view) {
           EditorBanner(
             text: text,
@@ -69,11 +68,7 @@ struct EditorPaneView: View {
               ? { client.retryRefusedEditorEdits(view.file.fileId) } : nil,
             action: { client.askToDiscardRefusedEdits(in: view.file.fileId) })
         }
-        if let text = view.saveStatus.text {
-          EditorBanner(
-            text: text, actionTitle: ClientPolicy.editorSaveAgain,
-            action: { saveAgain(view.file.fileId) })
-        }
+        fileNotices(notices.filter { $0.kind != .conflict }, of: view)
         EditorPaneBody(
           client: client, view: view, showsProjectPanel: showsProjectPanel,
           selectedPosition: $selectedPosition, navigationTarget: client.editorNavigationTarget,
@@ -189,7 +184,6 @@ struct EditorPaneView: View {
 
 private struct EditorPaneHeader: View {
   let file: SoyehtProtocol.FileDocument?
-  let status: EditorHeaderStatus
   let branch: String?
   let projectPanelShown: Bool
   let toggleProjectPanel: () -> Void
@@ -198,6 +192,7 @@ private struct EditorPaneHeader: View {
   let showDiff: () -> Void
   let diffReady: Bool
   let diffProblem: String?
+  let state: FileState
   let headerDrag: PaneHeaderDragConfiguration?
 
   var body: some View {
@@ -237,14 +232,14 @@ private struct EditorPaneHeader: View {
       .foregroundStyle(diffProblem == nil ? MacTheme.secondary : MacTheme.danger)
       .disabled(!diffReady)
       .help(diffProblem ?? "Compare the current buffer with HEAD")
-      if file?.conflicted == true {
+      if state == .conflict {
         Button(action: showConflict) {
-          Text(statusLabel).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
+          Text(state.word).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
         }
-        .buttonStyle(.plain).foregroundStyle(statusColor).help("Compare conflicting versions")
+        .buttonStyle(.plain).foregroundStyle(state.tone.color).help("Compare conflicting versions")
       } else {
-        Text(statusLabel).font(MacTheme.ui(MacTheme.TypeScale.small))
-          .foregroundStyle(statusColor)
+        Text(state.word).font(MacTheme.ui(MacTheme.TypeScale.small))
+          .foregroundStyle(state.tone.color)
       }
     }
     .padding(.horizontal, MacTheme.Space.x12)
@@ -257,16 +252,6 @@ private struct EditorPaneHeader: View {
   private var pathLabel: String {
     guard let file else { return "Editor" }
     return file.path.split(separator: "/").joined(separator: " › ")
-  }
-
-  private var statusLabel: String { "· \(status.rawValue)" }
-
-  private var statusColor: Color {
-    switch status {
-    case .conflict, .notSaved: MacTheme.danger
-    case .unsaved: MacTheme.warning
-    case .loading, .saved: MacTheme.muted
-    }
   }
 }
 
@@ -542,6 +527,7 @@ private struct EditorReviewCommentSheet: View {
       }
     }
     .padding(MacTheme.Space.x16).macSheetSurface(.reviewComment)
+    .closesOnEscape { failure.close { isPresented = false } }
     .foregroundStyle(MacTheme.ink).onDisappear { failure.close() }
   }
 }
@@ -564,6 +550,7 @@ private struct EditorDiffSheet: View {
       }
     }
     .padding(MacTheme.Space.x14).macSheetSurface(.editorDiff)
+    .closesOnEscape { isPresented = false }
     .foregroundStyle(MacTheme.ink)
   }
 
@@ -736,6 +723,7 @@ private struct EditorReferencesSheet: View {
       }
     }
     .padding(MacTheme.Space.x16).macSheetSurface(.editorReferences)
+    .closesOnEscape { failure.close { isPresented = false } }
     .foregroundStyle(MacTheme.ink).onDisappear { failure.close() }
   }
 

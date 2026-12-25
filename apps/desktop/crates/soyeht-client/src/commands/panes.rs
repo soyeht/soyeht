@@ -30,30 +30,6 @@ pub(super) fn request(command: &Command) -> Option<Request> {
             pane_id: pane_id.clone(),
             idempotency_key: key(),
         }),
-        Command::CreateTerminal {
-            workspace_id,
-            harness,
-            cwd,
-            ..
-        } => create(
-            workspace_id,
-            PaneMode::Terminal,
-            // The terminal runs the person's own program: there is no package to acknowledge.
-            harness.as_ref().map(|harness| (harness, None)),
-            cwd.as_ref(),
-        ),
-        Command::CreateAgent {
-            workspace_id,
-            harness,
-            acknowledged,
-            cwd,
-            ..
-        } => create(
-            workspace_id,
-            PaneMode::Agent,
-            Some((harness, acknowledged.as_ref())),
-            cwd.as_ref(),
-        ),
         Command::ClosePane { pane_id } => Request::PaneClose(PaneCloseParams {
             pane_id: pane_id.clone(),
             idempotency_key: key(),
@@ -123,6 +99,40 @@ pub(super) fn request(command: &Command) -> Option<Request> {
             name: name.clone(),
             idempotency_key: key(),
         }),
+        _ => return opening(command),
+    })
+}
+
+/// The request that opens a terminal or an agent.
+fn opening(command: &Command) -> Option<Request> {
+    Some(match command {
+        Command::CreateTerminal {
+            workspace_id,
+            harness,
+            cwd,
+            size,
+            ..
+        } => create(
+            workspace_id,
+            PaneMode::Terminal,
+            // The terminal runs the person's own program: there is no package to acknowledge.
+            harness.as_ref().map(|harness| (harness, None)),
+            cwd.as_ref(),
+            *size,
+        ),
+        Command::CreateAgent {
+            workspace_id,
+            harness,
+            acknowledged,
+            cwd,
+            ..
+        } => create(
+            workspace_id,
+            PaneMode::Agent,
+            Some((harness, acknowledged.as_ref())),
+            cwd.as_ref(),
+            None,
+        ),
         // Input is sent in pieces by the caller, and the queue comes in pages: the engine fetches
         // them one after the other.
         _ => return None,
@@ -142,14 +152,15 @@ fn create(
     mode: PaneMode,
     harness: Option<(&String, Option<&String>)>,
     cwd: Option<&String>,
+    size: Option<(u16, u16)>,
 ) -> Request {
     Request::PaneCreate(PaneCreateParams {
         workspace_id: workspace_id.to_owned(),
         mode,
         cwd: cwd.cloned(),
         name: None,
-        cols: None,
-        rows: None,
+        cols: size.map(|(_, cols)| u32::from(cols)),
+        rows: size.map(|(rows, _)| u32::from(rows)),
         idempotency_key: key(),
         harness: harness.map(|(harness, _)| harness.clone()),
         model: None,
