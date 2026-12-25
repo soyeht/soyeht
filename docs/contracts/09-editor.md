@@ -57,6 +57,12 @@ watches the disk, keeps history); the app renders and edits.
     with a beep, and the Edit menu does not change it. While an overlay of the window has the
     keyboard it takes none, and has it back once the overlay closes if it had it. A click in a
     field of the pane (find, the name of a file) leaves it there.
+    The composer of an agent gives the keyboard up with the selection too, whatever the other pane
+    is, so no key and no Return goes to the agent left. One that had the keyboard when another
+    pane was selected has it back when its pane is selected and shown again, with nothing over the
+    panes: the cursor is where it was, or after the draft when the composer was not drawn
+    meanwhile. One that did not have it waits for a click. A click in the pane that selects it
+    gives the composer nothing, unless the click is in the composer.
 
 **Editing**
 7. Syntax highlighting (tree-sitter) for Rust, Swift, TypeScript, Python,

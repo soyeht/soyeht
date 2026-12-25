@@ -8,9 +8,10 @@
 
   /// What a tab shows. Each case is also the pane's id.
   enum TabKind: String, CaseIterable, Sendable {
-    case editor, writing, terminal, agent
+    case editor, writing, terminal, agent, secondAgent
 
     var paneId: String { self == .agent ? PaneInteriorFixture.paneId : rawValue }
+    var isAgent: Bool { self == .agent || self == .secondAgent }
   }
 
   /// Tabs as `PaneGrid.tabGroupSurface` draws them: those that are not shown stay in the window,
@@ -39,7 +40,7 @@
       case .editor, .writing:
         PaneText(paneId: kind.paneId, keeper: nil, writing: kind == .writing)
       case .terminal: MacTerminal(client: client, paneId: kind.paneId)
-      case .agent:
+      case .agent, .secondAgent:
         if shown {
           AgentConversationView(client: client, paneId: kind.paneId)
         }
@@ -63,6 +64,9 @@
       self.kinds = kinds
       self.beside = beside
       client.selectedPaneId = kinds[0].paneId
+      // The composer the app opens with takes the keyboard, once in a process: which test that
+      // is would depend on their order.
+      _ = InitialComposerFocus.shared.claim(selectedAndShown: true)
       // The shared ones hold the text and the caret of each pane by its id, and another test, or
       // another case of this one, draws this pane at the same time.
       client.drafts = AgentPromptDrafts()
@@ -101,20 +105,60 @@
       }
     }
 
+    /// The text of the composer while it has the keyboard.
+    var composing: NSTextView? {
+      window.firstResponder.flatMap { $0 is HostFileTextView ? nil : $0 as? NSTextView }
+        .flatMap { $0.delegate === field ? nil : $0 }
+    }
+
+    /// What has the keyboard, for a test that fails: AppKit gives a view it, and SwiftUI knows of it
+    /// only when it gave it itself.
+    var holder: Comment {
+      "The keyboard is with \(window.firstResponder.map { "\(type(of: $0))" } ?? "none")"
+    }
+
+    func wait(
+      until condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation
+    ) async {
+      let done = await settle(until: condition)
+      #expect(done, holder, sourceLocation: sourceLocation)
+    }
+
+    /// The person comes to the agent, whose composer had the keyboard the last time, types a draft
+    /// and puts the cursor at `caret`. The app gives the composer the keyboard: a window that is
+    /// never shown does not tell SwiftUI of a field that AppKit made the first responder. It is
+    /// noted again before they can go to another pane; asking takes the note, so it is put back.
+    func compose(_ draft: String, caret: Int) async throws {
+      let (drafts, agent) = (client.drafts, TabKind.agent.paneId)
+      try #require(client.selectedPaneId != agent)
+      drafts.keepFocus(true, for: agent, selected: true)
+      client.select(agent)
+      try await drawn()
+      await wait { self.composing != nil && drafts.takeFocus(for: agent) }
+      drafts.keepFocus(true, for: agent, selected: true)
+      try window.type(draft)
+      try #require(composing).setSelectedRange(NSRange(location: caret, length: 0))
+      await wait {
+        drafts.text(for: agent) == draft && drafts.caret(for: agent).offset(in: draft) == caret
+      }
+    }
+
     func hasKeyboard(_ kind: TabKind) -> Bool {
       switch kind {
       case .editor, .writing: window.firstResponder === text(kind)
       case .terminal: terminal != nil && window.firstResponder === terminal
-      case .agent: false
+      case .agent, .secondAgent: false
       }
     }
+
+    func layOut() { host.layoutSubtreeIfNeeded() }
 
     /// Waits until the tabs are drawn as they are selected.
     func drawn(covered: Bool = false) async throws {
       host.rootView.covered = covered
       host.layoutSubtreeIfNeeded()
       try await waitUntil {
-        self.kinds.filter { $0 != .agent }.allSatisfy { kind in
+        self.kinds.filter { !$0.isAgent }.allSatisfy { kind in
           let keyboard =
             kind == .terminal ? self.terminal?.keyboard : self.text(kind)?.keyboard
           guard let state = keyboard?.state else { return false }
@@ -167,17 +211,14 @@
   /// The composer of an agent, which is not drawn behind a tab.
   @MainActor @Test(arguments: [TabKind.editor, .writing])
   func aTabInPlaceOfAnAgentTakesTheKeys(_ other: TabKind) async throws {
-    let tabs = TabWindow(.agent, other)
+    let tabs = TabWindow(other, .agent)
     defer { tabs.window.close() }
     try await tabs.drawn()
     let agent = TabKind.agent.paneId
-    let composer = try #require(tabs.composer)
-    #expect(tabs.window.makeFirstResponder(composer))
-    try tabs.window.type("a")
-    #expect(tabs.client.drafts.text(for: agent) == "a")
+    try await tabs.compose("a", caret: 1)
 
     tabs.client.select(other.paneId)
-    #expect(tabs.hasKeyboard(other))
+    #expect(tabs.hasKeyboard(other), tabs.holder)
     try tabs.window.type("k")
     try await tabs.drawn()
     try tabs.window.type("x")
@@ -187,13 +228,154 @@
     // The composer has the keyboard back, with the cursor after the draft.
     tabs.client.select(agent)
     try await tabs.drawn()
-    try await waitUntil {
-      (tabs.window.firstResponder as? NSTextView)?.selectedRange()
-        == NSRange(location: 1, length: 0)
-    }
+    await tabs.wait { tabs.composing?.selectedRange() == NSRange(location: 1, length: 0) }
     try tabs.window.type("y")
     #expect(tabs.text(other)?.string.contains("y") == false)
     #expect(tabs.client.drafts.text(for: agent) == "ay")
+  }
+
+  /// A pane key to the pane beside the agent, and one back. The composer stayed on screen, so the
+  /// next key goes where its cursor was.
+  @MainActor @Test(arguments: [TabKind.editor, .writing, .terminal])
+  func aComposerBesideAnotherPaneHasTheKeyboardBack(_ other: TabKind) async throws {
+    let tabs = TabWindow(other, .agent, beside: true)
+    defer { tabs.window.close() }
+    try await tabs.drawn()
+    try await tabs.compose("ac", caret: 1)
+    tabs.client.select(other.paneId)
+    #expect(tabs.hasKeyboard(other), tabs.holder)
+    try await tabs.drawn()
+
+    tabs.client.select(TabKind.agent.paneId)
+    #expect(!tabs.hasKeyboard(other))
+    await tabs.wait { tabs.composing?.selectedRange() == NSRange(location: 1, length: 0) }
+    try tabs.window.type("b")
+    #expect(tabs.client.drafts.text(for: TabKind.agent.paneId) == "abc")
+  }
+
+  /// Two pane keys, there and on, before the composer has the keyboard back: it does not take it
+  /// from the pane the person went on to, and has it, at its place, the next time.
+  @MainActor @Test func aComposerPassedOverTakesNoKeyboard() async throws {
+    let tabs = TabWindow(.editor, .agent, beside: true)
+    defer { tabs.window.close() }
+    try await tabs.drawn()
+    try await tabs.compose("ac", caret: 1)
+    tabs.client.select(TabKind.editor.paneId)
+    try await tabs.drawn()
+
+    tabs.client.select(TabKind.agent.paneId)
+    tabs.layOut()
+    tabs.client.select(TabKind.editor.paneId)
+    try await tabs.drawn()
+    try await Task.sleep(for: .milliseconds(700))
+    #expect(tabs.hasKeyboard(.editor), tabs.holder)
+
+    tabs.client.select(TabKind.agent.paneId)
+    await tabs.wait { tabs.composing?.selectedRange() == NSRange(location: 1, length: 0) }
+  }
+
+  /// A click in the pane that is not in the composer, as on a message to copy, selects the pane and
+  /// leaves the keyboard out of the composer.
+  @MainActor @Test func aClickBesideTheComposerGivesItNoKeyboard() async throws {
+    let tabs = TabWindow(.editor, .agent, beside: true)
+    defer { tabs.window.close() }
+    try await tabs.drawn()
+    try await tabs.compose("ac", caret: 2)
+    tabs.client.select(TabKind.editor.paneId)
+    try await tabs.drawn()
+
+    tabs.client.selectByClick(TabKind.agent.paneId)
+    try await tabs.drawn()
+    // Longer than a composer waits for the keyboard it asked for.
+    try await Task.sleep(for: .milliseconds(700))
+    #expect(tabs.composing == nil)
+    try tabs.window.type("b")
+    #expect(tabs.client.drafts.text(for: TabKind.agent.paneId) == "ac")
+  }
+
+  /// A click in the draft selects the pane and then puts the cursor: it is not moved to where it was
+  /// before.
+  @MainActor @Test func aClickInTheDraftKeepsItsCursor() async throws {
+    let tabs = TabWindow(.editor, .agent, beside: true)
+    defer { tabs.window.close() }
+    try await tabs.drawn()
+    try await tabs.compose("ac", caret: 2)
+    tabs.client.select(TabKind.editor.paneId)
+    try await tabs.drawn()
+
+    tabs.client.selectByClick(TabKind.agent.paneId)
+    let composer = try #require(tabs.composer)
+    #expect(tabs.window.makeFirstResponder(composer))
+    try #require(tabs.composing).setSelectedRange(NSRange(location: 1, length: 0))
+    try await tabs.drawn()
+    #expect(tabs.composing?.selectedRange() == NSRange(location: 1, length: 0), tabs.holder)
+    try tabs.window.type("b")
+    #expect(tabs.client.drafts.text(for: TabKind.agent.paneId) == "abc", tabs.holder)
+  }
+
+  /// The agent's pane is chosen while the palette is over the panes: its field keeps the keyboard,
+  /// and the composer has it once the palette is gone.
+  @MainActor @Test func aComposerTakesNoKeyboardFromAnOverlay() async throws {
+    let tabs = TabWindow(.editor, .agent, beside: true)
+    defer { tabs.window.close() }
+    try await tabs.drawn()
+    try await tabs.compose("ac", caret: 1)
+    tabs.client.select(TabKind.editor.paneId)
+    try await tabs.drawn(covered: true)
+    #expect(tabs.window.makeFirstResponder(tabs.field))
+    tabs.client.select(TabKind.agent.paneId)
+    try await tabs.drawn(covered: true)
+    try await Task.sleep(for: .milliseconds(700))
+    try tabs.window.type("k")
+    #expect(tabs.field.currentEditor()?.string == "k")
+    #expect(tabs.client.drafts.text(for: TabKind.agent.paneId) == "ac")
+
+    try await tabs.drawn()
+    await tabs.wait { tabs.composing?.selectedRange() == NSRange(location: 1, length: 0) }
+  }
+
+  /// Two agents beside each other and nothing else. The second never had the keyboard, so nothing
+  /// has it: a letter and Return go to neither, and least of all to the one the person left.
+  @MainActor @Test func aKeyGoesToNoAgentThatWasLeft() async throws {
+    let tabs = TabWindow(.secondAgent, .agent, beside: true)
+    defer { tabs.window.close() }
+    var sent: [RequestMethod] = []
+    tabs.client.requestStub = { method, _ in
+      sent.append(method)
+      return .object([:])
+    }
+    try await tabs.drawn()
+    try await tabs.compose("ac", caret: 1)
+    let first = try #require(tabs.composing)
+
+    tabs.client.select(TabKind.secondAgent.paneId)
+    #expect(tabs.window.firstResponder !== first)
+    try tabs.window.type("k\r")
+    try await tabs.drawn()
+    try await Task.sleep(for: .milliseconds(700))
+    #expect(tabs.composing == nil)
+    try tabs.window.type("k\r")
+    #expect(tabs.client.drafts.text(for: TabKind.agent.paneId) == "ac")
+    #expect(tabs.client.drafts.text(for: TabKind.secondAgent.paneId) == "")
+    #expect(sent.isEmpty)
+
+    tabs.client.select(TabKind.agent.paneId)
+    await tabs.wait { tabs.composing?.selectedRange() == NSRange(location: 1, length: 0) }
+  }
+
+  /// An overlay that takes no keyboard leaves it in the composer, which then has not to take it
+  /// back: it is still noted for the next pane that is selected.
+  @MainActor @Test func aComposerThatKeptTheKeyboardIsStillNoted() async throws {
+    let tabs = TabWindow(.editor, .agent, beside: true)
+    defer { tabs.window.close() }
+    try await tabs.drawn()
+    try await tabs.compose("ac", caret: 1)
+    try await tabs.drawn(covered: true)
+    #expect(tabs.composing != nil)
+    try await tabs.drawn()
+    try await Task.sleep(for: .milliseconds(700))
+    #expect(tabs.composing != nil)
+    #expect(tabs.client.drafts.takeFocus(for: TabKind.agent.paneId))
   }
 
   /// The Replace field of an editor that goes behind a tab, where Return would change the file. An

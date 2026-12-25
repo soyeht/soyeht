@@ -83,7 +83,7 @@ struct PaneCard: View {
     }
     .background(
       PaneClickReader(shown: isVisible) { [menu, client, paneId = pane.paneId] click, shown in
-        if menu.clickSelectsPane(click, paneShown: shown) { client.select(paneId) }
+        if menu.clickSelectsPane(click, paneShown: shown) { client.selectByClick(paneId) }
       }
     )
     .dropTarget(of: PaneDragTransfer.acceptedTypes, delegate: dropDelegate)
