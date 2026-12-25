@@ -51,7 +51,8 @@ the Mac the trackpad's gestures and Paste, Cut, Delete, the emoji picker and dic
 menu bar are a person's input too. On Windows the page's window takes the input itself and the
 program hears only when the page takes the keyboard by itself and of keys held with Ctrl or Alt or
 that type no character: in a page that already holds the keyboard, plain typing, a click, a scroll, a
-paste from its menu and committed text are not counted yet.
+paste from its menu and committed text are not counted yet. The pane's own back, forward, reload and
+address are the person's input too. What each client counts is `contracts/vectors/person-input.json`.
 
 In the Web place, which shows web panes alone, the header's split opens another web pane beside the
 one it is on, private if that one is and at its address (blank for a project's file, §5b). A split

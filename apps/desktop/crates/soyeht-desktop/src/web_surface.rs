@@ -17,7 +17,7 @@ use gpui::{
     NavigationDirection, ParentElement, Pixels, Point, Render, RenderImage, ScrollDelta,
     ScrollWheelEvent, Styled, UTF16Selection, Window, div, point, px, rgb, size,
 };
-use soyeht_client::text_input::keys::Edit;
+use soyeht_client::{text_input::keys::Edit, web_host::PersonInput};
 use soyeht_webview::{
     Button, Frame, KeyInput, Modifiers, Navigation, Placement, Pointer, Rect, ScrollInput,
     WindowHandle, keysym_for_key,
@@ -105,7 +105,7 @@ impl WebSurface {
 
     fn mouse_down(&mut self, down: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        self.page.control().note_person();
+        self.page.control().note(PersonInput::Press);
         let (x, y) = self.on_page(down.position);
         let view = self.page.view();
         let modifiers = Self::modifiers(&down.modifiers);
@@ -149,7 +149,7 @@ impl WebSurface {
 
     fn release(&mut self, event: &MouseUpEvent) {
         self.pressed = false;
-        self.page.control().note_person();
+        self.page.control().note(PersonInput::Press);
         let (x, y) = self.on_page(event.position);
         if let Some(button) = button_of(event.button) {
             self.page.view().pointer(
@@ -160,6 +160,8 @@ impl WebSurface {
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, _: &mut Context<Self>) {
+        // Takes nothing: said so that every path to the page names what the person did.
+        self.page.control().note(PersonInput::PointerMove);
         let (x, y) = self.on_page(event.position);
         self.page
             .view()
@@ -167,7 +169,7 @@ impl WebSurface {
     }
 
     fn scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.page.control().note_person();
+        self.page.control().note(PersonInput::Scroll);
         let (x, y) = self.on_page(event.position);
         let pixels = match event.delta {
             ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
@@ -188,7 +190,7 @@ impl WebSurface {
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         // Before a paste or a cut changes the page, not when the key comes back up.
-        self.page.control().note_person();
+        self.page.control().note(PersonInput::Key);
         let keystroke = &event.keystroke;
         if self.edit(keystroke, cx) {
             cx.stop_propagation();
@@ -200,7 +202,7 @@ impl WebSurface {
     }
 
     fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.page.control().note_person();
+        self.page.control().note(PersonInput::Key);
         if self.key(&event.keystroke, false) {
             cx.stop_propagation();
         }
@@ -481,7 +483,7 @@ impl EntityInputHandler for WebSurface {
     ) {
         // Text an input method or the emoji picker commits is the person's, as a key is.
         if !text.is_empty() {
-            self.page.control().note_person();
+            self.page.control().note(PersonInput::InsertedText);
         }
         self.page.view().insert_text(text);
     }
@@ -524,4 +526,25 @@ pub(crate) fn new_surface(
     cx: &mut App,
 ) -> Entity<WebSurface> {
     cx.new(|cx| WebSurface::new(page, palette, cx))
+}
+
+#[cfg(test)]
+mod tests {
+    /// The relay needs a live web view, so no test runs it: this one fails when a path to the
+    /// page no longer says what the person did.
+    #[test]
+    fn every_path_to_the_page_says_what_the_person_did() {
+        let source = include_str!("web_surface.rs");
+        let relay = &source[..source.find("#[cfg(test)]").unwrap_or_default()];
+        for (kind, paths) in [
+            ("Press", 2),
+            ("Scroll", 1),
+            ("Key", 2),
+            ("InsertedText", 1),
+            ("PointerMove", 1),
+        ] {
+            let said = relay.matches(&format!("note(PersonInput::{kind})")).count();
+            assert_eq!(said, paths, "{kind}");
+        }
+    }
 }
