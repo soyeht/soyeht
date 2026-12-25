@@ -6,8 +6,10 @@ use soyeht_protocol::{
     HarnessLaunch, PaneQueueListResult, PromptAttachment, PromptItem, PromptOrigin, PromptStatus,
     QueuedPromptSummary, Role, TaskExecutor, ToolStatus, limits,
 };
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use uuid::Uuid;
+
+use super::early_rows::EarlyRows;
 
 pub(crate) use super::continuation::InternalContinuation;
 
@@ -160,10 +162,10 @@ pub struct State {
     #[serde(skip)]
     pub queue: VecDeque<PromptItem>,
     pub queue_revision: u64,
-    /// Queued prompts already written to the transcript because the agent could
-    /// not start them (it waits for sign-in). Starting one does not record it again.
-    #[serde(default)]
-    pub(crate) transcribed_prompts: BTreeSet<String>,
+    /// The prompts written to the transcript before their own turn, with their rows. It replaces
+    /// `transcribed_prompts`, a list of the prompts alone, and is read from one too.
+    #[serde(default, alias = "transcribed_prompts")]
+    pub(crate) early_rows: EarlyRows,
     /// The queued prompts the package of a harness switch gave the new agent, until the turn that
     /// answers the package ends (`agents::carried`).
     #[serde(default)]
@@ -299,7 +301,7 @@ impl State {
             initial_config_failed: false,
             queue: VecDeque::new(),
             queue_revision: 0,
-            transcribed_prompts: BTreeSet::new(),
+            early_rows: EarlyRows::default(),
             carried: Vec::new(),
             queue_paused: false,
             active: None,
@@ -551,7 +553,7 @@ impl State {
     pub(crate) fn adopt_queue(&mut self, from: &State) {
         self.queue = from.queue.clone();
         self.queue_revision = from.queue_revision;
-        self.transcribed_prompts = from.transcribed_prompts.clone();
+        self.early_rows = from.early_rows.clone();
     }
 
     pub(crate) fn restore_queue(&mut self, queue: Vec<PromptItem>) {
@@ -569,7 +571,7 @@ impl State {
         };
         self.changed_queue()?;
         self.queue.remove(index);
-        self.transcribed_prompts.remove(id);
+        self.early_rows.forget(id);
         Ok(true)
     }
 
