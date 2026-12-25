@@ -3,14 +3,24 @@ use soyeht_protocol::data_directory::data_directory;
 use soyeht_service::{CommandOutput, System};
 use std::{cell::RefCell, fs};
 
-/// A service manager that says yes to everything and remembers what it was asked.
+/// A service manager that says yes to everything and remembers what it was asked. It runs
+/// nothing: `defaults` and `security` would reach the real account whatever the home folder.
 #[derive(Default)]
-struct Yes {
-    asked: RefCell<Vec<String>>,
+pub(super) struct Yes {
+    pub(super) asked: RefCell<Vec<String>>,
     /// The home folder the user database names for the account.
-    account: Option<PathBuf>,
+    pub(super) account: Option<PathBuf>,
     /// The Keychain refuses, instead of having no key.
-    locked: bool,
+    pub(super) locked: bool,
+    /// The bundle identifier every `Info.plist` names.
+    pub(super) bundle_id: String,
+    /// The system refuses to move the app to the Trash.
+    pub(super) trash_fails: bool,
+    /// The programs that fail, as `systemctl` does with no user bus.
+    pub(super) down: &'static [&'static str],
+    /// The processes asked to end and the folders whose power settings were put back: a rig
+    /// ends nothing and changes no setting.
+    pub(super) reached: RefCell<Vec<String>>,
 }
 
 impl Commands for Yes {
@@ -20,13 +30,20 @@ impl Commands for Yes {
             .push(format!("{program} {}", arguments.join(" ")));
         // The Keychain of this rig holds no key, which `security` says by its exit status.
         let keychain = program.ends_with("security");
+        let refused =
+            self.down.contains(&program) || (self.trash_fails && program.ends_with("trash"));
         Ok(CommandOutput {
-            success: !keychain,
+            success: !keychain && !refused,
             code: Some(match (keychain, self.locked) {
-                (false, _) => 0,
+                (false, _) => i32::from(refused),
                 (true, false) => 44,
                 (true, true) => 36,
             }),
+            stdout: if program.ends_with("plutil") {
+                format!("{}\n", self.bundle_id)
+            } else {
+                String::new()
+            },
             ..CommandOutput::default()
         })
     }
@@ -34,15 +51,32 @@ impl Commands for Yes {
     fn account_home(&self) -> io::Result<Option<PathBuf>> {
         Ok(self.account.clone())
     }
+
+    fn terminate(&self, pid: u32) -> io::Result<()> {
+        self.reached.borrow_mut().push(format!("terminate {pid}"));
+        Ok(())
+    }
+
+    fn put_power_back(&self, data: &Path) {
+        self.reached
+            .borrow_mut()
+            .push(format!("power {}", data.display()));
+    }
+
+    fn pause(&self, duration: Duration) {
+        self.reached
+            .borrow_mut()
+            .push(format!("pause {}", duration.as_secs()));
+    }
 }
 
-struct Rig {
-    root: PathBuf,
-    layout: Layout,
+pub(super) struct Rig {
+    pub(super) root: PathBuf,
+    pub(super) layout: Layout,
 }
 
 impl Rig {
-    fn new(label: &str) -> Self {
+    pub(super) fn new(label: &str) -> Self {
         // Short enough for the path of a Unix socket, which the temporary folder of macOS is not.
         let parent = if cfg!(unix) {
             PathBuf::from("/tmp")
@@ -81,6 +115,7 @@ impl Rig {
             (&self.root.join("base"), Duration::ZERO),
             ask,
         )
+        .map_err(Failure::into_error)
     }
 }
 
@@ -99,6 +134,18 @@ impl Drop for Rig {
     }
 }
 
+#[cfg(unix)]
+impl Rig {
+    /// An engine that keeps answering on the rig's socket while the listener lives.
+    pub(super) fn engine_answers(&self) -> std::os::unix::net::UnixListener {
+        let socket = self
+            .layout
+            .data
+            .join(soyeht_protocol::profile::ENGINE_SOCKET);
+        std::os::unix::net::UnixListener::bind(socket).unwrap()
+    }
+}
+
 fn no_question(_: &Layout) -> Result<String> {
     Err(invalid("asked a question"))
 }
@@ -106,15 +153,39 @@ fn no_question(_: &Layout) -> Result<String> {
 #[test]
 fn the_options_are_two_flags_and_yes_needs_delete_data() {
     assert_eq!(parse(&[]).unwrap(), Options::default());
-    assert_eq!(
-        parse(&["--delete-data", "--yes"]).unwrap(),
-        Options {
-            delete_data: true,
-            yes: true
-        }
-    );
+    assert_eq!(parse(&["--delete-data", "--yes"]).unwrap(), DELETE_YES);
     assert!(parse(&["--yes"]).is_err());
     assert!(parse(&["--purge"]).is_err());
+}
+
+#[test]
+fn a_detached_run_needs_a_window_and_asks_no_question() {
+    assert_eq!(
+        parse(&["--remove-app", "--detach", "--after", "42"]).unwrap(),
+        Options {
+            remove_app: true,
+            detach: true,
+            after: Some(42),
+            ..Options::default()
+        }
+    );
+    for refused in [
+        &["--detach"][..],
+        &["--after"],
+        &["--after", "me"],
+        &["--delete-data", "--after", "42"],
+    ] {
+        assert!(parse(refused).is_err(), "{refused:?}");
+    }
+}
+
+#[test]
+fn the_log_of_a_handed_over_run_goes_with_the_process_it_follows() {
+    let parsed = parse(&["--after", "42", "--log", "/state/prod-42.log"]).unwrap();
+    assert_eq!(parsed.log, Some(PathBuf::from("/state/prod-42.log")));
+    for refused in [&["--log", "/state/a.log"][..], &["--after", "42", "--log"]] {
+        assert!(parse(refused).is_err(), "{refused:?}");
+    }
 }
 
 #[test]
@@ -129,10 +200,14 @@ fn only_the_profile_name_confirms() {
 const DELETE: Options = Options {
     delete_data: true,
     yes: false,
+    remove_app: false,
+    detach: false,
+    after: None,
+    log: None,
 };
 const DELETE_YES: Options = Options {
-    delete_data: true,
     yes: true,
+    ..DELETE
 };
 
 #[test]
@@ -157,6 +232,39 @@ fn the_default_unregisters_both_services_and_keeps_the_data() {
     }
 }
 
+/// `--delete-data` confirmed with the profile's name, which deletes the data.
+fn confirmed_delete(rig: &Rig, commands: &Yes) -> serde_json::Value {
+    let result = rig.run(commands, &DELETE, |_| Ok("prod\n".into())).unwrap();
+    assert_eq!(result["dataDeleted"], json!(true));
+    result
+}
+
+/// A rig of a Linux with one unit file and no user service manager to reach, and that file.
+pub(super) fn linux_with_no_manager(label: &str) -> (Rig, Yes, PathBuf) {
+    let mut rig = Rig::new(label);
+    rig.layout.system = System::Linux;
+    let units = rig.layout.home.join(".config/systemd/user");
+    fs::create_dir_all(&units).unwrap();
+    let unit = units.join(soyeht_protocol::profile::PROD.ptyd_systemd_unit);
+    fs::write(&unit, "[Unit]\n").unwrap();
+    let commands = Yes {
+        down: &["systemctl"],
+        ..Yes::default()
+    };
+    (rig, commands, unit)
+}
+
+/// Outside a Soyeht terminal a manager that cannot be reached stops nothing, `--delete-data`
+/// included.
+#[test]
+fn with_no_service_manager_the_units_are_removed_and_the_data_goes() {
+    let (rig, commands, unit) = linux_with_no_manager("no-manager");
+    let result = confirmed_delete(&rig, &commands);
+    let warning = result["warning"].as_str().unwrap();
+    assert!(warning.contains("drops the units"), "{warning}");
+    assert!(!unit.exists() && !rig.layout.data.exists());
+}
+
 #[test]
 fn delete_data_asks_first_and_a_wrong_answer_changes_nothing() {
     let rig = Rig::new("refuse");
@@ -174,10 +282,7 @@ fn delete_data_asks_first_and_a_wrong_answer_changes_nothing() {
 fn delete_data_with_the_profile_name_removes_the_data_after_the_services() {
     let rig = Rig::new("delete");
     let commands = Yes::default();
-    let result = rig
-        .run(&commands, &DELETE, |_| Ok("prod\n".into()))
-        .unwrap();
-    assert_eq!(result["dataDeleted"], json!(true));
+    confirmed_delete(&rig, &commands);
     assert!(!rig.layout.data.exists());
     assert!(!commands.asked.borrow().is_empty());
 }
@@ -280,12 +385,7 @@ fn a_refused_deletion_leaves_the_services_registered_and_asks_nothing() {
 #[test]
 fn programs_that_do_not_stop_keep_the_data_and_the_message_says_what_happened() {
     let rig = Rig::new("running");
-    let _engine = std::os::unix::net::UnixListener::bind(
-        rig.layout
-            .data
-            .join(soyeht_protocol::profile::ENGINE_SOCKET),
-    )
-    .unwrap();
+    let _engine = rig.engine_answers();
     let commands = Yes::default();
     let error = rig.refusal(&commands, &DELETE_YES);
     assert!(error.contains("services are unregistered"), "{error}");

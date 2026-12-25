@@ -298,6 +298,44 @@ tries every component, to unregister it and to end its program, whatever happens
 be asked, or that holds the lock with no id (one of an older build) makes the command fail once
 both were tried; the registrations that could be removed are removed by then.
 
+**Typed in a Soyeht terminal, it runs on its own.** Ending the supervisor closes its terminals,
+which ends a command typed in one of them, and on Linux systemd ends everything in the unit of a
+program it stops. So `soyeht uninstall` first looks at what it is in: its control groups name a unit
+of the profile (Linux), or a process that holds the supervisor's or the engine's lock is above it (a
+command an agent runs is below the engine). When either is so, it does there what can be refused or
+asked (the service manager answers, the deletion and app checks, the `--delete-data` confirmation),
+says that the terminal will close and where the result is written, and starts the same command with
+`--after PID --log FILE` outside what is about to end:
+
+- **Linux, in a unit:** a transient unit of the person's manager (`systemd-run --user --collect`,
+  unit `soyeht-next-uninstall-PID`), given the command's `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and
+  `XDG_STATE_HOME`. A shell with no user bus cannot do this: the command says that the service
+  manager cannot be reached and that nothing was changed. (A new session is not enough: `setsid`
+  does not leave a control group.)
+- **Linux with a supervisor the window started, and macOS:** a program in a session of its own
+  (`soyeht_platform::process::detached`). On the Mac `launchctl bootout` of the supervisor ends the
+  supervisor's process group (`launchd.plist(5)`, `AbandonProcessGroup`), which a terminal's shell
+  and this run are not in; the run has no controlling terminal, so closing the pane sends it
+  nothing. That launchd leaves it running has not been run on a Mac.
+- **Windows:** what a terminal starts stays in the job the supervisor holds it in, so the command
+  does not start anything: it says to run it from a terminal outside Soyeht, and changes nothing.
+
+The run waits for the command to end, then five seconds so the message can be read, and uninstalls.
+Its log (below) holds the report and stays; a run that did not finish, or left something, also shows
+a message of the system.
+
+**Outside a Soyeht terminal, a service manager that cannot be reached never stops an uninstall.**
+On Linux, when `systemctl --user show-environment` fails (WSL or a container without systemd, a
+plain ssh login with no lingering), `uninstall` and `service uninstall` ask it for nothing. With no
+unit file of the profile there is nothing to ask; with unit files, the command removes them and
+their `default.target.wants` links itself, and says that the manager drops the units when it next
+starts. A manager that runs and could not be reached still has the units loaded and starts an ended
+program again after the units' restart delay, so the command then waits three times that delay and
+fails when a program holds its lock. Inside a Soyeht terminal the hand-over needs the manager: with
+a unit file there and no answer, nothing is changed. **A failed uninstall leaves no record:**
+when a registration could not be removed or a program could not be ended, the file `uninstalled`
+(below) is removed again, so no program runs, or is started by its registration, under one.
+
 **An open window does not start them again.** Before anything is ended, the command writes a file
 `uninstalled` in the data directory, holding a value that no other uninstall writes. `service
 uninstall` writes it too, for one component as well (`--component engine`): an open window must not
@@ -360,9 +398,42 @@ A link inside the directory is removed, never followed (on Windows a link to a f
 as a folder). The data directory of another profile that lies inside this one (Dev is inside
 prod's) is kept, so deleting prod's data leaves Dev's; a folder above the deleted one, below the
 system's folder for application data, goes too once it is empty.
-Programs are the installer's to remove, since it chose where they are. The command touches only
-the names and the directory of its own profile (`--profile P`), and never a name or a place that
-lacks "next".
+Programs are the installer's to remove, since it chose where they are, except for the two below. The
+command touches only the names and the directory of its own profile (`--profile P`), and never a
+name or a place that lacks "next".
+
+**A window that uninstalls itself** runs the program that sits beside it (or inside the Mac app) as
+`soyeht uninstall [--delete-data --yes] [--remove-app] --detach --after PID`, `PID` being its own,
+and quits. `--detach` first refuses what the run would refuse (the deletion check, the app check), so
+the window can still say so; then it starts the same command without `--detach` as a program of its
+own (`soyeht_platform::process::detached`, started in the temporary folder, away from what it
+deletes) and returns. That program waits for `PID` to end, at most 60 seconds, so nothing writes the
+data back while it is deleted, and then runs the steps above. It has no terminal, so it asks nothing
+and shows what did not work in a message of the system: a window that stayed open (nothing changed),
+an uninstall that did not finish (and, once it had begun, that part of it was done), data that stayed behind (`leftBehind`), what was left alone
+(`skipped`), or app files that could not be removed. The message stays until the person closes it. On
+macOS and Linux the command that shows it is given a day, and a tool that reaches that deadline is not
+followed by another; the box of Windows has no deadline. On Linux `notify-send`, the last resort,
+returns once the notification is queued, so nothing says it was read.
+
+What the program prints (for a run handed over from a terminal, the report too) goes to a log in a
+private folder of the person's own,
+`soyeht-next-uninstall/<profile>-<PID>.log` under `~/Library/Logs` (macOS),
+`%LOCALAPPDATA%` (Windows) or `$XDG_STATE_HOME`, else `~/.local/state` (Linux). Every message names
+the file. A run that removed everything it was asked to, with no `warning` in its report, deletes the
+log, and the folder when it is empty; a run that had anything to say leaves them, a warning included
+(a service manager that could not be reached, say), and so does a run handed over from a terminal. A run whose standard error is a terminal (someone
+typed `--after`) prints as any command does and shows no message.
+
+`--remove-app` removes the app's own files last, after everything else worked:
+
+- on a Mac, the app around the program (`<name>.app/Contents/MacOS/soyeht`) goes to the Trash. It is
+  refused, before anything changes, unless the program is inside an app whose `Info.plist` names the
+  profile's bundle identifier, and never for a place of the legacy app;
+- on Linux, when the program runs from the folder the AppImage copied its programs to
+  (`soyeht-next-appimage/programs`, ADR 0121), that folder is removed. The AppImage file and a
+  package's files are the person's and the package manager's;
+- on Windows it removes nothing: the installer's uninstaller is the one path (ADR 0123).
 
 ## 8. Two profiles on one machine
 

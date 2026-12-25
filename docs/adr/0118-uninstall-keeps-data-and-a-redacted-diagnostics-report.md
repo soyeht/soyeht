@@ -83,6 +83,26 @@ may share. The question and the prompt now also name the project folders, which 
 inside the data directory. Not verified on a Mac: `defaults delete` and `security
 delete-generic-password` ran only against the recording stand-in.
 
+### Amendment (2026-12-21): a person uninstalls from the app
+
+A person who is not at a terminal could remove Soyeht only on Windows. The Mac app and the Windows
+and Linux app now offer "Uninstall Soyeht…", which asks "Keep my data" or "Delete my data" and runs
+this command; the window adds `--detach --after PID` and `--remove-app` (contract 13 section 7).
+Waiting is in the program, not in each window, because the window must be gone before the data is,
+and one program waiting is one behaviour on every system. On Windows an installed copy opens the
+installer's uninstaller instead, which already asks the same question. The words are
+`x-clientPolicy.texts`, so both windows say the same.
+
+### Amendment (2026-12-22): typed in a Soyeht terminal
+
+A real run on Linux showed that `soyeht uninstall` typed in a Soyeht terminal did nothing: ending
+the supervisor's unit ended the command with it, and the programs started again under the record of
+an uninstall. The command now notices where it is, checks and asks there, and hands the work to a
+run outside what it ends (a transient unit, or a session of its own); on Windows it cannot leave
+the job and says to use another terminal. A service manager that cannot be reached changes
+nothing there; outside a Soyeht terminal it stops no uninstall, which removes the unit files itself.
+A failed uninstall removes its record (contract 13 section 7).
+
 ## Consequences
 
 - A launch installer calls `soyeht uninstall`, and `--delete-data --yes` when the person ticked

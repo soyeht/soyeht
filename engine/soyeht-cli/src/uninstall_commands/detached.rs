@@ -1,0 +1,213 @@
+//! The uninstall a window asks for before it quits (ADR 0118): `--detach` starts this command
+//! again as a program of its own, which `--after PID` makes wait for the window to end, so that
+//! nothing writes the data back while it is deleted. Nobody reads that program's output, so a
+//! failure is shown in a message of the system.
+
+use super::{Failure, LEFT_BEHIND, Options, SKIPPED, app, complete, notice};
+use crate::args::invalid;
+use serde_json::{Value, json};
+use soyeht_cli::Result;
+use soyeht_protocol::client_policy::{
+    UNINSTALL_APP_LEFT, UNINSTALL_FAILED, UNINSTALL_LEFT_BEHIND, UNINSTALL_LOG, UNINSTALL_PARTLY,
+    UNINSTALL_PARTLY_DATA, UNINSTALL_SKIPPED, UNINSTALL_STILL_OPEN,
+};
+use soyeht_service::{Commands, Layout, plan_removal};
+use std::{
+    ffi::{OsStr, OsString},
+    fs, io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// How long the window is given to end after it asked to be uninstalled.
+const APP_WAIT: Duration = Duration::from_secs(60);
+/// How long a run handed over from a terminal waits before the terminal closes, so the person
+/// can read what the command said.
+pub(super) const READ_WAIT: Duration = Duration::from_secs(5);
+
+/// The folder, in the person's own log folder, of the logs of the programs that uninstall for a
+/// window or a terminal: outside the data they delete, and nobody else's. The name of their
+/// transient unit starts with it too.
+pub(super) const LOG_FOLDER: &str = "soyeht-next-uninstall";
+
+/// The log of the program that waits for the process `after`, under the log folder `base`.
+pub(super) fn log_file(base: &Path, profile: &str, after: u32) -> PathBuf {
+    base.join(LOG_FOLDER).join(format!("{profile}-{after}.log"))
+}
+
+/// How the program a window started says what did not work.
+pub(super) struct Telling<'a> {
+    /// Its log, which every message names and which stays whenever there is a message.
+    pub(super) log: &'a Path,
+    /// False for a run at a terminal, which prints what it has to say.
+    pub(super) alert: bool,
+    /// The person at a terminal was told to read the log: it stays, with the result.
+    pub(super) keep: bool,
+}
+
+/// What a run of its own would refuse, checked while somebody can still be told.
+pub(super) fn preflight(
+    layout: &Layout,
+    commands: &impl Commands,
+    options: &Options,
+    base: &Path,
+    executable: &Path,
+) -> Result<()> {
+    if options.delete_data {
+        plan_removal(layout, base)?;
+    }
+    if options.remove_app {
+        app::plan(layout, commands, base, executable)?;
+    }
+    Ok(())
+}
+
+/// The command line of the run that uninstalls once the process `after` has ended, with what
+/// `options` ask. `log` is the log of a run handed over from a terminal.
+pub(super) fn arguments(
+    layout: &Layout,
+    options: &Options,
+    after: u32,
+    log: Option<&Path>,
+) -> Vec<OsString> {
+    let mut arguments: Vec<OsString> = vec![
+        "--profile".into(),
+        layout.profile.name.into(),
+        "--data-dir".into(),
+        layout.data.clone().into_os_string(),
+        "uninstall".into(),
+        "--after".into(),
+        after.to_string().into(),
+    ];
+    for (given, flag) in [
+        (options.delete_data, "--delete-data"),
+        (options.yes, "--yes"),
+        (options.remove_app, "--remove-app"),
+    ] {
+        if given {
+            arguments.push(flag.into());
+        }
+    }
+    if let Some(log) = log {
+        arguments.extend(["--log".into(), log.as_os_str().to_owned()]);
+    }
+    arguments
+}
+
+/// Checks what a detached run would refuse, while the window can still say so, then starts it.
+/// `spawn` starts a program with its arguments and log.
+pub(super) fn start(
+    layout: &Layout,
+    commands: &impl Commands,
+    options: &Options,
+    base: &Path,
+    executable: &Path,
+    log: &Path,
+    spawn: impl FnOnce(&Path, &[&OsStr], &Path) -> io::Result<()>,
+) -> Result<Value> {
+    let Some(after) = options.after else {
+        return Err(invalid("--detach needs --after PID"));
+    };
+    preflight(layout, commands, options, base, executable)?;
+    let arguments = arguments(layout, options, after, None);
+    let arguments: Vec<&OsStr> = arguments.iter().map(OsString::as_os_str).collect();
+    if let Some(folder) = log.parent() {
+        soyeht_platform::fs::ensure_private_dir(folder).map_err(io::Error::from)?;
+    }
+    spawn(executable, &arguments, log)?;
+    Ok(json!({ "detached": true }))
+}
+
+/// Waits for the window, uninstalls, and says what did not work. `ended` waits for the window's
+/// process.
+pub(super) fn run(
+    layout: &Layout,
+    commands: &impl Commands,
+    options: &Options,
+    place: (&Path, Duration),
+    executable: &Path,
+    ended: impl FnOnce(u32, Duration) -> io::Result<bool>,
+    telling: &Telling,
+) -> Result<Value> {
+    let Some(after) = options.after else {
+        return Err(invalid("--after needs a process id"));
+    };
+    let tell = |text: &str| {
+        if telling.alert {
+            let text = format!("{text}\n\n{UNINSTALL_LOG} {}", telling.log.display());
+            notice::tell(commands, layout.system, &text);
+        }
+    };
+    match ended(after, APP_WAIT) {
+        Ok(true) => {
+            if telling.keep {
+                commands.pause(READ_WAIT);
+            }
+        }
+        Ok(false) => {
+            tell(UNINSTALL_STILL_OPEN);
+            return Err(invalid("The window is still open; nothing was changed"));
+        }
+        Err(error) => {
+            tell(UNINSTALL_FAILED);
+            return Err(error.into());
+        }
+    }
+    let no_question = |_: &Layout| Err(invalid("A detached uninstall asks nothing"));
+    match complete(layout, commands, options, place, executable, no_question) {
+        Ok(value) => {
+            // The data is gone, and these name what stayed of it.
+            let mut stayed = Vec::new();
+            if let Some(left) = value[LEFT_BEHIND].as_array() {
+                let left: Vec<&str> = left.iter().filter_map(Value::as_str).collect();
+                stayed.push(format!("{UNINSTALL_LEFT_BEHIND} {}", left.join("; ")));
+            }
+            if let Some(skipped) = value[SKIPPED].as_str() {
+                stayed.push(format!("{UNINSTALL_SKIPPED} {skipped}"));
+            }
+            if !stayed.is_empty() {
+                tell(&stayed.join("\n\n"));
+            } else if !telling.keep && value["warning"].is_null() {
+                // The log of a run that removed everything, with nothing to warn of, says
+                // nothing anyone needs.
+                discard(telling.log);
+            }
+            Ok(value)
+        }
+        Err(Failure::Unchanged(error)) => {
+            tell(UNINSTALL_FAILED);
+            Err(error)
+        }
+        Err(Failure::Partly(error)) => {
+            if options.delete_data {
+                tell(&format!("{UNINSTALL_PARTLY} {UNINSTALL_PARTLY_DATA}"));
+            } else {
+                tell(UNINSTALL_PARTLY);
+            }
+            Err(error)
+        }
+        Err(Failure::App(error)) => {
+            tell(UNINSTALL_APP_LEFT);
+            Err(error)
+        }
+    }
+}
+
+/// Removes the log and then its folder, when nothing else is in it.
+pub(super) fn discard(log: &Path) {
+    match fs::remove_file(log) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+        Err(error) => return soyeht_platform::log::failure("uninstall.log_not_removed", &error),
+    }
+    let Some(folder) = log.parent() else { return };
+    match fs::remove_dir(folder) {
+        Ok(()) => {}
+        // Another run's log is still there.
+        Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {}
+        Err(error) => soyeht_platform::log::failure("uninstall.log_not_removed", &error),
+    }
+}
+
+#[cfg(test)]
+mod tests;

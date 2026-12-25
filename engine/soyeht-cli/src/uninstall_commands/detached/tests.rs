@@ -1,0 +1,318 @@
+use super::super::tests::{Rig, Yes, linux_with_no_manager};
+use super::*;
+use soyeht_service::System;
+use std::cell::RefCell;
+
+const DELETE_AFTER: Options = Options {
+    delete_data: true,
+    yes: true,
+    remove_app: true,
+    detach: false,
+    after: Some(42),
+    log: None,
+};
+
+/// A rig of a Mac whose app around the program is this profile's.
+fn mac(label: &str) -> (Rig, Yes, PathBuf) {
+    let mut rig = Rig::new(label);
+    rig.layout.system = System::Macos;
+    let folder = rig.root.join("Soyeht Next.app/Contents/MacOS");
+    fs::create_dir_all(&folder).unwrap();
+    let executable = folder.join("soyeht");
+    fs::write(&executable, "program").unwrap();
+    let commands = Yes {
+        bundle_id: rig.layout.profile.macos_app_id.to_owned(),
+        ..Yes::default()
+    };
+    (rig, commands, executable)
+}
+
+fn log_of(rig: &Rig) -> PathBuf {
+    log_file(&rig.root.join("logs"), "prod", 42)
+}
+
+/// A run of a program a window started, whose log already holds a line.
+fn ran_telling(
+    rig: &Rig,
+    commands: &Yes,
+    executable: &Path,
+    ended: io::Result<bool>,
+    alert: bool,
+) -> Result<Value> {
+    ran_with(rig, commands, executable, &DELETE_AFTER, ended, alert)
+}
+
+fn ran_with(
+    rig: &Rig,
+    commands: &Yes,
+    executable: &Path,
+    options: &Options,
+    ended: io::Result<bool>,
+    alert: bool,
+) -> Result<Value> {
+    let log = log_of(rig);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    fs::write(&log, "what the run printed").unwrap();
+    run(
+        &rig.layout,
+        commands,
+        options,
+        (&rig.root.join("base"), Duration::ZERO),
+        executable,
+        |pid, _| {
+            assert_eq!(pid, 42);
+            ended
+        },
+        &Telling {
+            log: &log,
+            alert,
+            keep: false,
+        },
+    )
+}
+
+fn ran(rig: &Rig, commands: &Yes, executable: &Path, ended: io::Result<bool>) -> Result<Value> {
+    ran_telling(rig, commands, executable, ended, true)
+}
+
+/// Nobody reads a warning off a run a window started unless its log stays.
+#[test]
+fn a_run_that_warns_keeps_its_log() {
+    let (rig, commands, _) = linux_with_no_manager("warned");
+    let options = Options {
+        remove_app: false,
+        ..DELETE_AFTER
+    };
+    let executable = rig.root.join("soyeht");
+    let result = ran_with(&rig, &commands, &executable, &options, Ok(true), true).unwrap();
+    assert!(result["warning"].is_string(), "{result}");
+    assert!(log_of(&rig).exists());
+}
+
+/// Whether one of the commands run was an alert that said `text`.
+fn told(commands: &Yes, text: &str) -> bool {
+    commands
+        .asked
+        .borrow()
+        .iter()
+        .any(|call| call.starts_with("/usr/bin/osascript") && call.contains(text))
+}
+
+#[test]
+fn the_program_it_starts_waits_for_the_window_and_logs_in_a_private_folder() {
+    let (rig, commands, executable) = mac("start");
+    let started = RefCell::new(None);
+    let options = Options {
+        detach: true,
+        ..DELETE_AFTER
+    };
+    let answer = start(
+        &rig.layout,
+        &commands,
+        &options,
+        &rig.root.join("base"),
+        &executable,
+        &log_of(&rig),
+        |program, arguments, log| {
+            let arguments: Vec<String> = arguments
+                .iter()
+                .map(|argument| argument.to_string_lossy().into_owned())
+                .collect();
+            *started.borrow_mut() = Some((program.to_owned(), arguments, log.to_owned()));
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(answer["detached"], json!(true));
+    let (program, arguments, log) = started.into_inner().unwrap();
+    assert_eq!(program, executable);
+    let data = rig.layout.data.display().to_string();
+    assert_eq!(
+        arguments,
+        [
+            "--profile",
+            "prod",
+            "--data-dir",
+            &data,
+            "uninstall",
+            "--after",
+            "42",
+            "--delete-data",
+            "--yes",
+            "--remove-app",
+        ]
+    );
+    assert_eq!(log, log_of(&rig));
+    assert!(soyeht_platform::fs::dir_is_owner_only(log.parent().unwrap()).unwrap());
+    assert!(rig.layout.data.join("soyeht.db").is_file());
+}
+
+#[test]
+fn what_the_detached_run_would_refuse_is_refused_before_the_window_quits() {
+    let (mut rig, commands, executable) = mac("preflight");
+    let spawn = |_: &Path, _: &[&OsStr], _: &Path| -> io::Result<()> { panic!("started") };
+    let options = Options {
+        detach: true,
+        ..DELETE_AFTER
+    };
+    let base = rig.root.join("base");
+    let foreign = Yes::default();
+    let log = log_of(&rig);
+    assert!(
+        start(
+            &rig.layout,
+            &foreign,
+            &options,
+            &base,
+            &executable,
+            &log,
+            spawn
+        )
+        .is_err()
+    );
+    rig.layout.data = rig.root.join("elsewhere-next");
+    fs::create_dir_all(&rig.layout.data).unwrap();
+    assert!(
+        start(
+            &rig.layout,
+            &commands,
+            &options,
+            &base,
+            &executable,
+            &log,
+            spawn
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn a_window_that_stays_open_changes_nothing_and_the_person_is_told() {
+    let (rig, commands, executable) = mac("open");
+    assert!(ran(&rig, &commands, &executable, Ok(false)).is_err());
+    assert!(told(&commands, UNINSTALL_STILL_OPEN));
+    assert!(told(&commands, &log_of(&rig).display().to_string()));
+    assert_eq!(commands.asked.borrow().len(), 1);
+    assert!(rig.layout.data.join("soyeht.db").is_file());
+    assert!(log_of(&rig).is_file());
+}
+
+#[test]
+fn after_the_window_ends_the_data_goes_and_the_app_goes_to_the_trash_last() {
+    let (rig, mut commands, executable) = mac("done");
+    commands.account = Some(rig.layout.home.clone());
+    let result = ran(&rig, &commands, &executable, Ok(true)).unwrap();
+    assert_eq!(result["dataDeleted"], json!(true));
+    assert_eq!(result["appRemoved"], json!(true));
+    assert!(!rig.layout.data.exists());
+    let calls = commands.asked.borrow();
+    assert!(calls.last().unwrap().starts_with("/usr/bin/trash "));
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.starts_with("/usr/bin/osascript"))
+    );
+    assert!(!log_of(&rig).parent().unwrap().exists(), "nothing to say");
+    // The rig is asked to put the power settings back, and no program to end.
+    assert_eq!(
+        *commands.reached.borrow(),
+        [format!("power {}", rig.layout.data.display())]
+    );
+}
+
+#[test]
+fn what_stayed_of_the_data_is_said_and_the_app_still_goes() {
+    let (rig, mut commands, executable) = mac("left");
+    commands.account = Some(rig.layout.home.clone());
+    commands.locked = true;
+    ran(&rig, &commands, &executable, Ok(true)).unwrap();
+    assert!(told(&commands, UNINSTALL_LEFT_BEHIND));
+    assert!(told(&commands, "Keychain"));
+    assert!(log_of(&rig).is_file());
+    let calls = commands.asked.borrow();
+    assert!(calls.iter().any(|call| call.starts_with("/usr/bin/trash ")));
+}
+
+#[test]
+fn what_was_left_alone_is_said_too_and_the_log_stays() {
+    let (rig, commands, executable) = mac("skipped");
+    let result = ran(&rig, &commands, &executable, Ok(true)).unwrap();
+    assert!(result[SKIPPED].is_string());
+    assert!(told(&commands, UNINSTALL_SKIPPED));
+    assert!(told(&commands, "were left alone"));
+    assert!(told(&commands, &log_of(&rig).display().to_string()));
+    assert!(log_of(&rig).is_file());
+}
+
+#[test]
+fn a_run_at_a_terminal_raises_no_alert() {
+    let (rig, commands, executable) = mac("terminal");
+    assert!(ran_telling(&rig, &commands, &executable, Ok(false), false).is_err());
+    ran_telling(&rig, &commands, &executable, Ok(true), false).unwrap();
+    let calls = commands.asked.borrow();
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.starts_with("/usr/bin/osascript"))
+    );
+}
+
+#[test]
+fn an_app_that_cannot_be_moved_is_said_and_one_that_is_not_ours_stops_it_all() {
+    let (rig, mut commands, executable) = mac("trash");
+    commands.trash_fails = true;
+    assert!(ran(&rig, &commands, &executable, Ok(true)).is_err());
+    assert!(told(&commands, UNINSTALL_APP_LEFT));
+    assert!(!rig.layout.data.exists(), "the rest was done");
+
+    let (rig, _, executable) = mac("notours");
+    let foreign = Yes::default();
+    assert!(ran(&rig, &foreign, &executable, Ok(true)).is_err());
+    assert!(told(&foreign, UNINSTALL_FAILED));
+    assert!(rig.layout.data.join("soyeht.db").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_that_stopped_part_way_says_what_was_done_and_not_only_that_it_failed() {
+    let (rig, commands, executable) = mac("partly");
+    // A program that keeps answering: the services are unregistered and the data stays.
+    let _engine = rig.engine_answers();
+    assert!(ran(&rig, &commands, &executable, Ok(true)).is_err());
+    assert!(told(&commands, UNINSTALL_PARTLY));
+    assert!(told(&commands, UNINSTALL_PARTLY_DATA));
+    assert!(!told(&commands, UNINSTALL_FAILED));
+}
+
+#[test]
+fn a_run_a_terminal_handed_over_gives_time_to_read_and_keeps_its_log() {
+    let (rig, mut commands, executable) = mac("handed");
+    commands.account = Some(rig.layout.home.clone());
+    let log = log_of(&rig);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    fs::write(&log, "what the run printed").unwrap();
+    let result = run(
+        &rig.layout,
+        &commands,
+        &DELETE_AFTER,
+        (&rig.root.join("base"), Duration::ZERO),
+        &executable,
+        |_, _| Ok(true),
+        &Telling {
+            log: &log,
+            alert: true,
+            keep: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(result["dataDeleted"], json!(true));
+    // The person was told to read it: a clean run does not remove it, and raises no alert.
+    assert!(log.is_file());
+    assert_eq!(commands.reached.borrow()[0], "pause 5");
+    let calls = commands.asked.borrow();
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.starts_with("/usr/bin/osascript"))
+    );
+}
