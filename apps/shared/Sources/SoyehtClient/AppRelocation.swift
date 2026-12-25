@@ -50,7 +50,7 @@
       case failed(AppMoveFailure)
       /// The app was moved but the new copy did not open.
       case relaunchFailed(URL)
-      /// Moved, and the new copy is opening: this one is about to quit.
+      /// Moved: the new copy opens when this one quits, which was asked for.
       case moved
     }
 
@@ -66,9 +66,11 @@
     @ObservationIgnored private let isReleasedApp: Bool
     @ObservationIgnored private let relauncher: any AppRelaunching
     @ObservationIgnored private let preferences: any ClientPreferenceStore
-    @ObservationIgnored private let quit: @MainActor () -> Void
+    /// Quits this copy, and runs `start` once the quit is certain: false stops the quit.
+    @ObservationIgnored private let leave:
+      @MainActor (_ start: @escaping @MainActor () async -> Bool) async -> Void
 
-    public convenience init() {
+    public convenience init(quitting rule: QuitRule) {
       let bundle = Bundle.main
       let profile = ActiveProfile.values
       let home = FileManager.default.homeDirectoryForCurrentUser
@@ -79,7 +81,10 @@
           bundleId: profile.appBundleId, appName: profile.macAppName,
           folders: AppPlacement.installFolders(home: home)),
         relauncher: WorkspaceRelauncher(), preferences: UserDefaultsClientPreferenceStore(),
-        quit: { NSApplication.shared.terminate(nil) })
+        leave: { start in
+          rule.startAtQuit(start)
+          NSApplication.shared.terminateFromRunLoop()
+        })
     }
 
     /// `carriesPrograms` is whether the bundle holds the command line: a copy without it starts
@@ -87,14 +92,14 @@
     public init(
       app: URL, profile: ProfileValues, home: URL, carriesPrograms: Bool, mover: AppMover,
       relauncher: any AppRelaunching, preferences: any ClientPreferenceStore,
-      quit: @escaping @MainActor () -> Void
+      leave: @escaping @MainActor (@escaping @MainActor () async -> Bool) async -> Void
     ) {
       self.app = app
       self.place = AppPlacement.place(of: app, home: home)
       self.mover = mover
       self.relauncher = relauncher
       self.preferences = preferences
-      self.quit = quit
+      self.leave = leave
       isReleasedApp = carriesPrograms && AppPlacement.appliesTo(profile)
       if !isReleasedApp || place == .stable {
         phase = .notNeeded
@@ -232,15 +237,19 @@
         return
       }
       phase = .moved
+      await leave { [weak self] in await self?.start(destination) ?? false }
+    }
+
+    private func start(_ destination: URL) async -> Bool {
       do {
         try await relauncher.relaunch(destination)
+        return true
       } catch {
         clientLogger.error("app move: relaunch failed")
         reportClosed = false
         phase = .relaunchFailed(destination)
-        return
+        return false
       }
-      quit()
     }
 
     private func fail(_ error: any Error) {

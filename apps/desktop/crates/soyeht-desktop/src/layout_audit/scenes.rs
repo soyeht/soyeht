@@ -305,6 +305,25 @@ fn move_scenes() -> Vec<Scene> {
     scenes
 }
 
+/// The question before a quit, at its longest: as many files as it names, more, and the
+/// engine's words.
+fn quit_scene() -> Scene {
+    use soyeht_client::quit_rule::{Quit, UnsentFile};
+    Scene::new("the question before a quit", false, "ws-ci")
+        .showing(&["Keep Soyeht open"])
+        .prepared(|wb, _, _| {
+            let mut quit = Quit::Open;
+            quit.requested(true);
+            let files = ["release-notes-draft.md", "a.rs", "b.rs", "c.rs"].map(|path| UnsentFile {
+                path: path.into(),
+                refusal: Some("The disk is full. Free some space, then save again.".into()),
+                may_arrive: false,
+            });
+            quit.sent(&files);
+            wb.quit.rule = quit;
+        })
+}
+
 /// The avatar settings of a workspace.
 fn avatar_scene() -> Scene {
     Scene::new("avatar of the workspace", false, "ws-ci").prepared(|wb, scratch, cx| {
@@ -489,7 +508,7 @@ fn window_scenes() -> Vec<Scene> {
     );
     scenes.push(
         Scene::new("the question closing a workspace", false, "ws-ci")
-            .prepared(|wb, _, _| wb.closing_workspace = Some("ws-ci".to_owned())),
+            .prepared(|wb, _, _| wb.closing_workspace = Some(("ws-ci".to_owned(), Vec::new()))),
     );
     scenes
 }
@@ -501,6 +520,7 @@ pub(super) fn all() -> Vec<Scene> {
     scenes.extend(opened_scenes());
     scenes.extend(move_scenes());
     scenes.push(avatar_scene());
+    scenes.push(quit_scene());
     scenes.extend(new_terminal_scenes());
     scenes.extend(harness_list_scenes());
     scenes.extend(power_scenes());
@@ -522,7 +542,7 @@ fn picker_scenes() -> [Scene; 2] {
         failed.prepared(|wb, _, cx| {
             picker(wb, cx, |wb, ticket| {
                 // The longest of its sentences.
-                let why = soyeht_protocol::client_policy::FOLDER_PICKER_NO_ANSWER;
+                let why = soyeht_protocol::client_policy::FOLDER_PICKER_NO_ANSWER_MACOS;
                 crate::folder_flow::not_listed(wb, ticket, why);
             });
         }),
@@ -547,6 +567,7 @@ fn long_folders() -> soyeht_protocol::FolderListResult {
     soyeht_protocol::FolderListResult {
         path: format!("/home/ana{}", "/a-deep-folder".repeat(12)),
         parent: Some("/home".to_owned()),
+        roots: None,
         folders,
         truncated: true,
     }

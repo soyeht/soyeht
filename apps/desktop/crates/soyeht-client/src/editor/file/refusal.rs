@@ -1,6 +1,7 @@
 //! What the engine refused (contract 09, item 14a): the text stays in the pane, to be selected and
 //! copied, and typing is paused until the person sends it again or gives it up, as on the Mac.
-//! The pane of a writing document has nowhere to say it: there the edit is told and dropped.
+//! The pane of a writing document has that line only for a file that changed under it: any other
+//! refused edit is told and dropped there.
 
 use super::{Deferred, EditorFile, send};
 use crate::{
@@ -15,6 +16,8 @@ use soyeht_protocol::{
 #[derive(Debug, Clone)]
 pub(super) struct Refusal {
     text: String,
+    /// Why the engine refused, in its words.
+    reason: String,
     /// False when the text the edits were typed on is gone: sent again, they are refused again.
     retry: bool,
     asked: bool,
@@ -36,7 +39,70 @@ pub struct Paused {
     pub load_failed: bool,
 }
 
+/// The read a writing pane waits for before it takes a key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::editor) enum Awaited {
+    Asked,
+    /// It failed: what is said, then and at each key.
+    Failed(String),
+}
+
+/// Why typing is paused, then what the person can do. `reason` can be the engine's words, which
+/// need not end as a sentence.
+fn paused_words(reason: &str, advice: &str) -> String {
+    let stop = if reason.ends_with(['.', '!', '?', '\u{2026}']) {
+        ""
+    } else {
+        "."
+    };
+    format!("{reason}{stop} {advice}")
+}
+
+/// Why edits the engine refused are not in the file: its words, apart from a file that changed
+/// under them, which has words of its own.
+fn reason_of(because: Because, reason: &str) -> &str {
+    if because == Because::FileChanged {
+        EDITOR_EDITS_STALE
+    } else {
+        reason
+    }
+}
+
 impl EditorFile {
+    /// Whether what the pane shows may differ from the engine's text: it has edits the engine
+    /// does not, or still shows one that was dropped.
+    pub(crate) fn differs_from_engine(&self) -> bool {
+        self.has_unsent() || !self.takes_keys()
+    }
+
+    /// Whether an edit of the person's is taken: not while typing is paused, nor while a writing
+    /// pane still shows an edit the engine would not have.
+    pub fn takes_keys(&self) -> bool {
+        self.refusal.is_none() && self.awaited.is_none()
+    }
+
+    /// The read of the page failed. A writing pane that waits for it says so the first time, and
+    /// keeps what it shows, to be copied.
+    pub(in crate::editor) fn page_not_read(&mut self, reason: &str) -> Option<Effect> {
+        let awaited = self.awaited.as_mut()?;
+        let first = *awaited == Awaited::Asked;
+        let words = paused_words(reason, EDITOR_EDITS_PAUSED);
+        let said = first.then(|| self.say(&words));
+        self.awaited = Some(Awaited::Failed(words));
+        said
+    }
+
+    /// A key was pressed in a writing pane that waits for its page: nothing is said while the
+    /// read is on its way; after it failed every key is answered, and the page asked for again.
+    pub(crate) fn key_refused(&mut self) -> Vec<Effect> {
+        let Some(Awaited::Failed(words)) = &self.awaited else {
+            return Vec::new();
+        };
+        let mut effects = vec![self.say(words)];
+        effects.extend(self.reload());
+        effects
+    }
+
     pub fn paused(&self) -> Option<Paused> {
         self.refusal.as_ref().map(|refusal| Paused {
             text: refusal.text.clone(),
@@ -46,21 +112,22 @@ impl EditorFile {
         })
     }
 
+    pub(super) fn refusal_reason(&self) -> Option<&str> {
+        self.refusal.as_ref().map(|refusal| refusal.reason.as_str())
+    }
+
     /// The engine will not take the edits, for `reason`: they stay, and so does the text.
     pub(super) fn pause(&mut self, because: Because, reason: &str) {
         let retry = because == Because::Other;
-        let reason = if because == Because::FileChanged {
-            EDITOR_EDITS_STALE
-        } else {
-            reason
-        };
+        let reason = reason_of(because, reason);
         let advice = if retry {
             EDITOR_EDITS_PAUSED_RETRY
         } else {
             EDITOR_EDITS_PAUSED
         };
         self.refusal = Some(Refusal {
-            text: format!("{reason} {advice}"),
+            text: paused_words(reason, advice),
+            reason: reason.to_owned(),
             retry,
             asked: false,
             loading: None,

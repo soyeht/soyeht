@@ -37,7 +37,8 @@ impl Workbench {
 
     /// Shows the platform's folder picker and opens what it returns.
     pub(crate) fn choose_folder(&mut self, cx: &mut Context<Self>) {
-        self.pick_folder("Open", Self::open_folder_path, cx);
+        let choose = soyeht_protocol::client_policy::FOLDER_PICKER_CHOOSE;
+        self.pick_folder(choose, Self::open_folder_path, cx);
     }
 
     /// Says so and returns false while the engine is not connected: nothing that needs it can

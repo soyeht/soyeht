@@ -26,6 +26,7 @@ mod failed_commits_tests;
 mod file_events;
 mod folder_list;
 mod frames;
+pub mod helper_removal;
 pub mod hooks;
 mod immutable_file;
 pub mod ink;

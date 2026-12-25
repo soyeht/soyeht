@@ -229,11 +229,31 @@ pub(super) fn run(
             }
             Err(said(error))
         }
-        Err(Failure::App(error)) => {
-            failing(UNINSTALL_APP_LEFT);
+        Err(Failure::App(error, mut stayed)) => {
+            stayed.insert(0, UNINSTALL_APP_LEFT.to_owned());
+            failing(&stayed.join("\n\n"));
             Err(error)
         }
     }
+}
+
+/// What a report says stayed, in the words the person is told.
+pub(super) fn stayed_of(value: &Value) -> Vec<String> {
+    // The data is gone, and these name what stayed of it.
+    let mut stayed = Vec::new();
+    if let Some(left) = value[LEFT_BEHIND].as_array() {
+        let left: Vec<&str> = left.iter().filter_map(Value::as_str).collect();
+        stayed.push(format!("{UNINSTALL_LEFT_BEHIND} {}", left.join("; ")));
+    }
+    if let Some(skipped) = value[SKIPPED].as_str() {
+        stayed.push(format!("{UNINSTALL_SKIPPED} {skipped}"));
+    }
+    if let Some(listed) = value[STILL_LISTED].as_array() {
+        let listed: Vec<&str> = listed.iter().filter_map(Value::as_str).collect();
+        let listed = said_names(&listed, 0);
+        stayed.push(format!("{UNINSTALL_STILL_LISTED} {listed}"));
+    }
+    stayed
 }
 
 /// Says how a run that uninstalled ended, and drops its log when the person has what it would
@@ -246,22 +266,8 @@ fn say_end(
     tell: impl Fn(Tone, &str, &str, Option<&str>) -> Raised,
     failing: impl Fn(&str),
 ) {
-    // The data is gone, and these name what stayed of it.
-    let mut stayed = Vec::new();
-    let unfinished = value[LEFT_BEHIND].as_array();
-    if let Some(left) = unfinished {
-        let left: Vec<&str> = left.iter().filter_map(Value::as_str).collect();
-        stayed.push(format!("{UNINSTALL_LEFT_BEHIND} {}", left.join("; ")));
-    }
-    if let Some(skipped) = value[SKIPPED].as_str() {
-        stayed.push(format!("{UNINSTALL_SKIPPED} {skipped}"));
-    }
-    if let Some(listed) = value[STILL_LISTED].as_array() {
-        let listed: Vec<&str> = listed.iter().filter_map(Value::as_str).collect();
-        let listed = said_names(&listed, 0);
-        stayed.push(format!("{UNINSTALL_STILL_LISTED} {listed}"));
-    }
-    if unfinished.is_some() {
+    let mut stayed = stayed_of(value);
+    if value[LEFT_BEHIND].is_array() {
         failing(&stayed.join("\n\n"));
         return;
     }

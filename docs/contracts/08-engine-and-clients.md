@@ -816,8 +816,9 @@ than its language server is given (contract 09, item 12); the file stays open an
 `too_many_open_files` (the supervisor had no descriptor left to start a pane's process with: the
 person's panes need more open files than the limit of the supervisor allows; the pane that could
 not start says so, and a start may pass when another pane closes, ADR 0169),
-`folder_unanswered` (`folder.list` did not read the folder within `folderListTimeoutSec`; on a Mac
-the engine may be waiting on a permission question on that Mac's screen, contract 22, section 6),
+`folder_unanswered` (`folder.list` did not read the folder within `folderListTimeoutSec`, or a read
+of it, or too many reads, are still running; on a Mac the engine may be waiting on a permission
+question on that Mac's screen, contract 22, section 6),
 `sender_unidentified` (`agent.message` from a terminal pane: the engine cannot tell that the binding is the one of the
 pane the command runs in; the message says how to start the harness so that it can send, and nothing is stored,
 contract 29 H6, ADR 0223),

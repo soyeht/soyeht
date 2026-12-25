@@ -61,6 +61,8 @@ pub(crate) struct PaneUi {
     pub writing: WritingUi,
     /// Closing the pane waits for the person's answer to this question.
     pub closing: Option<Closing>,
+    /// Yes to that question loses edits the engine does not have.
+    pub closing_loses: bool,
     /// Starting the pane's conversation over waits for the person's answer.
     pub starting_over: bool,
     /// Signing the pane's agent out waits for the person's answer.
@@ -370,6 +372,7 @@ mod tests {
             terminal: Default::default(),
             writing: WritingUi::default(),
             closing: Some(Closing::Immediately),
+            closing_loses: false,
             starting_over: true,
             signing_out: true,
             web: WebUi::default(),

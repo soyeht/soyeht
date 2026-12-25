@@ -8,6 +8,7 @@
 //! | --- | --- |
 //! | `hold <floor>` | Keep the computer awake, and let go at `floor` percent of a battery. Said again every [`HEARTBEAT`]: it is the heartbeat, and a helper that hears nothing for [`SILENCE`] lets go. |
 //! | `release` | Let go now. |
+//! | `remove` | The app is being uninstalled: let go, whoever holds, and delete the helper's own folders. |
 //!
 //! | The helper says | Meaning |
 //! | --- | --- |
@@ -15,6 +16,7 @@
 //! | `lifted battery` | The flag is off: the battery is at the floor. |
 //! | `lifted thermal` | The flag is off: the machine reports serious heat. |
 //! | `released` | The flag is off, because the engine asked. |
+//! | `removed` | The flag is off and the folders are deleted; the socket's goes when the helper ends. |
 //! | `busy` | Another connection holds. |
 //! | `error` | The request was malformed, or the system refused. |
 //!
@@ -29,6 +31,9 @@ pub const MAX_LINE: usize = 32;
 pub const HEARTBEAT: Duration = Duration::from_secs(5);
 /// How long the helper waits for a line before it lets go and closes the connection.
 pub const SILENCE: Duration = Duration::from_secs(20);
+/// The argument that has the engine say `remove` and do nothing else: the uninstall runs it, since
+/// the helper answers only the engine.
+pub const REMOVE_ARGUMENT: &str = "--remove-power-helper";
 
 /// What the engine asks of the helper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +42,8 @@ pub enum Request {
     Hold { floor_percent: u8 },
     /// Let go.
     Release,
+    /// Let go and delete the helper's folders: the app is being uninstalled.
+    Remove,
 }
 
 /// Why the helper let the flag go while the engine still holds.
@@ -52,6 +59,7 @@ pub enum Reply {
     Held,
     Lifted(Lifted),
     Released,
+    Removed,
     Busy,
     Error,
 }
@@ -62,14 +70,17 @@ impl Request {
         match self {
             Self::Hold { floor_percent } => format!("hold {floor_percent}\n"),
             Self::Release => "release\n".to_owned(),
+            Self::Remove => "remove\n".to_owned(),
         }
     }
 
     /// Reads one line (the newline already taken off). Anything that is not exactly a request
     /// is `None`, and the helper closes the connection on it.
     pub fn parse(line: &str) -> Option<Self> {
-        if line == "release" {
-            return Some(Self::Release);
+        match line {
+            "release" => return Some(Self::Release),
+            "remove" => return Some(Self::Remove),
+            _ => {}
         }
         let digits = line.strip_prefix("hold ")?;
         if digits.is_empty()
@@ -94,6 +105,7 @@ impl Reply {
             Self::Lifted(Lifted::Battery) => "lifted battery\n",
             Self::Lifted(Lifted::Thermal) => "lifted thermal\n",
             Self::Released => "released\n",
+            Self::Removed => "removed\n",
             Self::Busy => "busy\n",
             Self::Error => "error\n",
         }
@@ -106,6 +118,7 @@ impl Reply {
             "lifted battery" => Self::Lifted(Lifted::Battery),
             "lifted thermal" => Self::Lifted(Lifted::Thermal),
             "released" => Self::Released,
+            "removed" => Self::Removed,
             "busy" => Self::Busy,
             "error" => Self::Error,
             _ => return None,
@@ -123,6 +136,25 @@ pub fn socket_path(label: &str) -> PathBuf {
     socket_directory(label).join("power.sock")
 }
 
+/// The folder of the helper's marker, which outlives a restart of the computer, as the flag does.
+pub fn marker_directory(label: &str) -> PathBuf {
+    PathBuf::from("/var/db").join(label)
+}
+
+/// The folder of the helper's log.
+pub fn log_directory(label: &str) -> PathBuf {
+    PathBuf::from("/var/log").join(label)
+}
+
+/// Every folder the helper writes on the computer, all root's. An uninstall removes them.
+pub fn folders(label: &str) -> [PathBuf; 3] {
+    [
+        socket_directory(label),
+        marker_directory(label),
+        log_directory(label),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,6 +166,7 @@ mod tests {
             Request::Hold { floor_percent: 20 },
             Request::Hold { floor_percent: 100 },
             Request::Release,
+            Request::Remove,
         ] {
             let line = request.line();
             assert!(line.len() <= MAX_LINE);
@@ -148,6 +181,7 @@ mod tests {
             Reply::Lifted(Lifted::Battery),
             Reply::Lifted(Lifted::Thermal),
             Reply::Released,
+            Reply::Removed,
             Reply::Busy,
             Reply::Error,
         ] {
@@ -173,6 +207,8 @@ mod tests {
             "hold 0x10",
             "hold 05a",
             "release now",
+            "remove all",
+            "Remove",
             "Release",
             "beat",
             "hold 20\r",
@@ -195,6 +231,11 @@ mod tests {
         assert_eq!(
             socket_path("example.next.powerd"),
             PathBuf::from("/var/run/example.next.powerd/power.sock")
+        );
+        assert_eq!(
+            folders("example.next.powerd"),
+            ["/var/run", "/var/db", "/var/log"]
+                .map(|parent| PathBuf::from(parent).join("example.next.powerd"))
         );
     }
 }

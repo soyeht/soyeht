@@ -10113,6 +10113,15 @@
           "maxLength": 4096,
           "description": "The folder that holds it. Absent for the root of a file system."
         },
+        "roots": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "description": "The roots of the machine's file systems, the drives of a Windows machine, the listed folder among them when it is one. Sent only when `parent` is absent and there is more than one."
+        },
         "folders": {
           "type": "array",
           "items": {
@@ -19129,7 +19138,8 @@
       "serviceReportBytes": 65536,
       "bridgePreambleBytes": 65536,
       "bridgeStderrBytes": 16384,
-      "editorUnsentBytes": 4194304
+      "editorUnsentBytes": 4194304,
+      "quitFilesNamed": 3
     },
     "pageSize": {
       "queue": "maximum",
@@ -19410,6 +19420,14 @@
       "editorDiscardNote": "They are not in the file and cannot be brought back. Copy what you need first.",
       "editorDiscardKeep": "Keep my changes",
       "editorDiscardFailed": "Nothing was discarded, because the current text could not be loaded. Check the connection and discard again.",
+      "unsentEditsNamed": "The last changes to {files} are not in the file yet.",
+      "unsentEditsMore": "{files} and {count} more",
+      "quitUnsentQuestion": "Quit without your last changes?",
+      "quitUnsentLoss": "Only Soyeht has them: quitting loses them, and they cannot be brought back.",
+      "quitUnsentKeep": "Keep Soyeht open",
+      "quitUnsentConfirm": "Quit and lose the last changes",
+      "machineRemoveUnsentLoss": "Removing the machine loses them.",
+      "machineChangeUnsentLoss": "Going on with the new engine loses them.",
       "diagnosticsTitle": "Diagnostics",
       "diagnosticsSummary": "Copies a report of this Soyeht and its recent logs, with paths, names, addresses and tokens removed, to paste into a support message.",
       "diagnosticsAction": "Copy diagnostics",
@@ -19489,6 +19507,7 @@
       "uninstallProgramsNote": "The program files stay where they are. Delete their folder yourself afterwards.",
       "uninstallHeading": "Uninstall",
       "uninstallOtherWindow": "Another Soyeht window is open, so nothing was changed. Close it and try again. Its process id:",
+      "uninstallUnregisterHelperFlag": "--unregister-power-helper",
       "uninstallKeep": "Keep my data",
       "uninstallDelete": "Delete my data",
       "uninstallWorking": "Uninstalling…",
@@ -19589,7 +19608,8 @@
       "folderPickerGone": "This folder is no longer there.",
       "folderPickerUnreadable": "This folder cannot be read.",
       "folderPickerFailed": "The folders of this machine could not be read.",
-      "folderPickerNoAnswer": "The machine did not answer. It may be asking for permission on its own screen.",
+      "folderPickerNoAnswer": "This folder took too long to read.",
+      "folderPickerNoAnswerMacos": "The machine did not answer. It may be asking for permission on its own screen.",
       "machineLocalAddress": "This address is on that machine, not on this computer.",
       "machineLinkNotOpened": "This link was not opened. From another machine, only a web or mail address that can be checked opens here.",
       "machineRemoveStillListed": "This computer stays in that machine's list of devices until it is revoked there.",

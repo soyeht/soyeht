@@ -376,7 +376,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
         proxy, pin: $pin,
         content: TranscriptContent(
           revision: view.latestRevision, rows: view.messages.count, open: [subagents, thoughts]),
-        laying: (layout, rows)
+        laying: (layout, rows), composerHasKeyboard: promptFocused
       )
       // VoiceOver's and a switch's scroll, which no input of the pointer or keyboard tells.
       .accessibilityScrollAction { page(toward: $0, proxy) }

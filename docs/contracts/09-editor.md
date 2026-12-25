@@ -186,7 +186,8 @@ watches the disk, keeps history); the app renders and edits.
 14a. Text typed without a connection to the engine stays in the pane and in the client, and the
     next connection sends it, with the revision it was typed on and the same idempotency key, so
     an edit whose answer was lost is made once. The client holds it in memory only: until the
-    engine has it, quitting the app loses it. The page, the scroll position, the caret and the
+    engine has it, it ends with the app (what the Mac does when asked to quit is item 14c). The
+    page, the scroll position, the caret and the
     keyboard stay where they were; the status bar says that there is no connection, with no
     dialog, and the header says "saved" only of text the engine has and wrote to the disk.
     - The caret can be off the page the pane has, which no connection can bring (item 9e). A key
@@ -230,25 +231,62 @@ watches the disk, keeps history); the app renders and edits.
       and has sent them. With a connection the close sends them first, and what stops it is
       said, naming the discard only where the pane offers one. When its edits wait for a choice
       or were refused the client asks first, and only an answer to a question that named the
-      file closes it without them.
+      file closes it without them. A yes to a file that no longer needs that question sends its
+      edits and then closes. When the edits still get no answer the client can use on a
+      connection that is up, the pane stays the first time, and the next close asks the same
+      question. A keystroke, an edit the engine takes, or a new connection starts that over.
+      An editor tab whose file is in conflict with the disk asks before it closes, also with
+      nothing missing; its draft stays. A tab whose close waits for its edits stays on screen,
+      and the next one takes over when it closes. The Windows and Linux app calls a waiting close
+      off, saying nothing, when a key types or deletes text, or undoes or redoes an edit; moving
+      the caret does not. The Mac follows; until then it waits for the edits on their way, the
+      new keys included, and then closes. A question on screen follows the state on the Mac, and goes when nothing is left to ask; the
+      Windows and Linux app waits for the answer. When a workspace's close stops, the Mac names
+      the first file that holds it and the Windows and Linux app names all of them. The cases are
+      in `contracts/vectors/editor-close.json`.
     - A pane that the engine or another client closes takes its unsent edits with it, and the
-      client says so, with the file.
+      client says so, with the file; files that go one after the other are named in one line.
     - While the engine lacks text typed in the preview tab of a workspace, a file opened there as
       a preview opens as a permanent tab, so that no preview takes the place of that text. A tab
-      the client does not know to be permanent counts as the preview. A preview that another
-      client opens in the same workspace still takes the place of such a tab.
-    - The pane of a writing document offers no choice in a conflict and shows no refusal: it
-      says that the file changed (item 15), its draft goes on over the conflict, and an edit the
-      engine refuses is told and dropped, with what was typed after it. The pane then shows the
-      text the engine has, also when the refusal left the file
-      at the same revision (`disk_full`), and takes no key until that text is on screen: a key
-      typed on the refused one would go to the wrong place. When that text cannot be
-      read, as after `not_found` or when no answer comes within `requestTimeoutMs`, the pane keeps
-      what it shows, to be selected and copied, and typing is paused: the person is told so, with
-      the reason, then and again at each key after the read failed. While the page is still being
-      read a key is not taken either, and nothing is said. A read that got no answer is made again
-      by itself, and a key, the choice of the pane or the next connection asks again too.
-      The pause and its message end when the text is read.
+      the client does not know to be permanent counts as the preview. The Windows and Linux app
+      also pins the tab (`file.open` of its path, not as a preview) before the first edit typed
+      in it is sent, so that a file previewed by another client does not take its place. Not
+      covered: text typed without a connection, and an engine that does not answer the pin,
+      where a preview that another client opens in the same workspace still takes the place of
+      the tab.
+    - The Windows and Linux app does not quit with this text while no engine has it without
+      asking: from its shortcut or menu, its close button or the window system's own close. It sends
+      the text first, for at most `x-clientPolicy.timeouts.machineProbeMs`, and quits when all of it
+      arrived, or when there was none. An edit the engine refuses in that time has not arrived, and is
+      not dropped, in a writing document either; one refused before the request is not sent again.
+      Text an input method is still composing is committed first. Otherwise one question over the
+      window gives the engine's words for what it refused and names the files
+      (`x-clientPolicy.caps.quitFilesNamed` of them, then how many more; files that share a name each
+      behind its folder). Keeping the app open is the primary answer, given by Return and Escape; only
+      the button that says so quits and loses the text, so the app can always be quit. Removing a saved
+      machine, and going on with a changed engine of one, say which files of that machine lose their
+      changes; a removal sends them first, in the same time, and the change of engine asks for a second
+      press. Not covered: signing out, restarting or shutting down the computer, and ending the
+      process. Windows and Linux then end the app without asking. The question's words and what each
+      send leads to are the cases of `contracts/vectors/quit-unsent-edits.json`, for every client that
+      asks. "Uninstall Soyeht…" (ADR 0118) sends and asks in the same way before it starts its
+      command or opens the installer's uninstaller: kept, nothing is started; after a yes nothing
+      more is asked; a command that is refused takes the yes back.
+    - The pane of a writing document offers the choice of a conflict in its banner (item 15): its
+      draft goes on over the conflict. When an edit finds that its file changed under it
+      (`stale_version`), the Windows and Linux app pauses it as an editor pane: the text stays,
+      and one line under the page offers to load the current text; the Mac drops that edit as any
+      other. Any other edit the engine refuses is told and dropped, with what was typed after it.
+      The pane then shows the text the engine has, also when the refusal left the file at the same
+      revision (`disk_full`), and takes no key until that text is on screen: a key typed on the
+      refused one would go to the wrong place. A close of the pane or of its workspace that waited
+      for the edit is not made. When that text cannot be read, as after `not_found` or when no
+      answer comes within `requestTimeoutMs`, the pane keeps what it shows, to be selected and
+      copied, and typing is paused: the person is told so, with the reason, then and again at each
+      key after the read failed. While the page is still being read a key is not taken either, and
+      nothing is said. A read that got no answer is made again by itself, and a key, the choice of
+      the pane or the next connection asks again too; the Windows and Linux app asks again only at
+      a key or the next connection. The pause and its message end when the text is read.
       The pane's header says that the text is not saved while as much waits as the client keeps,
       and from the refusal of an edit until the text is read.
 14b. The pane of a writing document holds one page of at most `editorViewportLines` lines, and
@@ -291,6 +329,24 @@ watches the disk, keeps history); the app renders and edits.
       its writes and refuses (`stale_version`) the count of a text that changed meanwhile. So while
       keys wait to be written a count may not succeed: the one that does comes when the last of
       them is written, within `countEveryMs`. The cases are `counting` of `contracts/vectors/writing.json`.
+14c. The Mac app does not quit with text of 14a that no engine has without asking: from the
+    menu or `Cmd+Q`, the Dock, a logout or a restart of the Mac, or by closing its window. It
+    sends the text first, for at most `x-clientPolicy.timeouts.machineProbeMs`, and quits when
+    all of it arrived, or when there was none. An edit the engine refuses in that time has not
+    arrived, and is not dropped, in a writing document either. Text an input method is still
+    composing is committed first. Otherwise one question, over whatever sheet is up, gives the
+    engine's words for what it refused and names the files (`x-clientPolicy.caps.quitFilesNamed` of them, then how many more; files
+    that share a name each behind its folder).
+    Keeping the app open is the primary answer, given by Return and Escape; only the button that
+    says so quits and loses the text. A logout or restart waits for that answer. Removing a
+    saved machine, and going on with a changed engine of one, say in their questions which files
+    of that machine lose their changes; a removal sends them first, in the same time. A copy
+    that takes over from this one (the move to Applications, ADR 0120) starts only once this one
+    is quitting. The question's words and what each send leads to are the cases of
+    `contracts/vectors/quit-unsent-edits.json`, for every client that asks.
+    "Uninstall Soyeht…" (ADR 0118) sends and asks in the same way before it starts its command,
+    which cannot be called off: kept, nothing is started; after a yes, the quit that follows asks
+    nothing more.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently. Whatever ends the conflict
@@ -303,11 +359,13 @@ watches the disk, keeps history); the app renders and edits.
     the file again and finds it without a conflict. So a client
     that lost the answer sends the choice again without an idempotency key (the
     method is no `mutation` in the contract: that flag asks for a key), and on
-    `stale_version` reads the file again and says `editorConflictChanged`. An
+    `stale_version` reads the file again and, when the conflict is still open,
+    says `editorConflictChanged`. An
     engine that takes `keep` lists `conflict-choice` in its `capabilities`. For
     one that does not, by its latest greeting, a client sends no `keep` and
-    shows `editorConflictNotTaken` in place of the choices (ADR 0047).
-    A writing pane says that the file changed; comparing the two versions is the editor's.
+    shows `editorConflictNotTaken` in place of the choices (ADR 0047). Until the person
+    chooses, the pane says that the draft is not saved. The editor offers the
+    choice where the two versions are compared; a writing pane, in its banner.
 16. Local history for every file, even without git: every write becomes a
     version in the engine, with who wrote it (you or which agent); "restore
     this version".
@@ -346,7 +404,9 @@ collaboration, extensions.
   `editor.tabs_updated`, `project.entry_renamed`, `project.tree_changed`.
   `file.changed_on_disk` says that the disk text the file is based on is another one. It is also
   sent when a person ends a conflict: by keeping the disk text, and by keeping the draft, then
-  with the same revision and no `changedLines`. A client sends the edits it still holds, reads
+  with the same revision and no `changedLines`. The client whose person chose the disk text
+  sends none of the edits it still holds and drops them once the choice is taken. A client
+  sends the edits it still holds, reads
   the file again and drops the conflict it showed.
   `file.open` and `pane.create` with `mode: "editor"` (`soyeht pane create --editor`) take a
   `path` relative to the workspace or an absolute path inside it; a path outside is refused.

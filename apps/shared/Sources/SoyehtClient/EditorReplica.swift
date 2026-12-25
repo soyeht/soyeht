@@ -554,22 +554,6 @@ extension EngineClient {
   }
 
   @discardableResult
-  public func keepEditorDraft(fileId: String, baseRevision: String) async throws
-    -> FileWriteResult
-  {
-    let origin = TextPosition(line: 0, column: 0)
-    let editsWaited = hasUnacknowledgedEdits(fileId)
-    if let kept = try await releaseEditsHeldByConflict(fileId) { return kept }
-    // What was typed over the conflict and got no answer yet is part of the draft: it goes first,
-    // and the keep names the text it made.
-    try await settleEditorWritesFully(fileId)
-    let current = editsWaited ? editorFiles[fileId]?.file.revision : nil
-    return try await writeEditorFile(
-      fileId: fileId, baseRevision: current ?? baseRevision,
-      edits: [TextEdit(range: TextRange(start: origin, end: origin), text: "")])
-  }
-
-  @discardableResult
   public func revertEditorFile(
     _ fileId: String, versionId: String, baseRevision: String
   ) async throws -> FileRevertResult {
@@ -759,6 +743,7 @@ extension EngineClient {
     }
     if view.review?.revision != file.revision { view.review = nil }
     view.file = file
+    if !file.conflicted { view.conflict = nil }
     view.file.dirty = file.dirty || hasUnacknowledgedEdits(file.fileId)
     update(&view)
     if view.refusal == .full, !hasUnacknowledgedEdits(file.fileId) { view.refusal = nil }
