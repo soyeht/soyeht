@@ -55,7 +55,7 @@ struct TranscriptOwnMoves {
     var isOnItsWay: Bool { owed > 0 }
     /// Where the scroll view is, which SwiftUI may not have reported yet.
     var offset: CGFloat? { scroll?.contentView.bounds.origin.y }
-    fileprivate weak var marker: NSView?
+    weak var marker: NSView?
     private var scroll: NSScrollView? { marker?.enclosingScrollView }
 
     /// Goes to the end of the content; returns whether there was a scroll view to move.
@@ -63,6 +63,24 @@ struct TranscriptOwnMoves {
       guard let scroll else { return false }
       move(scroll, to: end(scroll))
       return true
+    }
+
+    /// Scrolls by a viewport less the lines AppKit keeps in view. It is the person's move, so it is not
+    /// among the app's (`moves`). At once: AppKit's own page is an animation to a fixed point, which
+    /// would undo each move made on its way for a row measured above.
+    func page(up: Bool) {
+      guard let scroll else { return }
+      let clip = scroll.contentView
+      let step = clip.bounds.height - scroll.verticalPageScroll
+      let y = min(max(0, clip.bounds.origin.y + (up ? -step : step)), end(scroll))
+      // Said as a scroll of the person, or SwiftUI on macOS 27 still holds the view to the end it was
+      // at, and takes it back there once the content grows: the answer, or a row that is measured.
+      let say = { NotificationCenter.default.post(name: $0, object: scroll) }
+      say(NSScrollView.willStartLiveScrollNotification)
+      clip.setBoundsOrigin(NSPoint(x: clip.bounds.origin.x, y: y))
+      scroll.reflectScrolledClipView(clip)
+      say(NSScrollView.didLiveScrollNotification)
+      say(NSScrollView.didEndLiveScrollNotification)
     }
 
     /// Puts the lower edge of the viewport at `y` of the content.
@@ -116,6 +134,7 @@ struct TranscriptOwnMoves {
     var isOnItsWay: Bool { false }
     var offset: CGFloat? { nil }
     @discardableResult func moveToEnd() -> Bool { false }
+    func page(up: Bool) {}
     func move(lowerEdgeTo y: CGFloat) {}
     func move(by points: CGFloat, from offset: CGFloat?) {}
     func before(

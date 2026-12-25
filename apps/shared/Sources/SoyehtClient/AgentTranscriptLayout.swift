@@ -157,6 +157,14 @@ import SwiftUI
     }
   }
 
+  /// The person scrolls by a page, which ends a trip under way. The report it brings lays out the
+  /// rows there.
+  func page(up: Bool) {
+    goal = nil
+    arrives = false
+    scroller.page(up: up)
+  }
+
   /// Ends the way to the row once the view is there. The row may have been measured before there
   /// was a scroll view to move, and the scroll view gets the height of its content a turn after the
   /// rows are measured: ended before, the rows would be laid out where the view happens to be. It
