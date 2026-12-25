@@ -614,7 +614,9 @@ column pairs. Mutations name a base revision when they change existing text;
 the complete shapes and limits are generated from `contracts/protocol.json`.
 `file.save` is not a mutation of the contract: it asks the engine to save now and answers with the
 document as it is (accepted, not the outcome); the outcome is `file.saved`, or `saveFailure` on the
-next `file.read` and the `file.save_failed` event.
+next `file.read` and the `file.save_failed` event. During a conflict it writes nothing unless `keep`
+says which text stays (contract 09, item 15). With `keep` the conflict has ended when it answers:
+with `disk` the document is the outcome and its text has changed, with `draft` the save follows.
 
 **Experiment (contract 05 §4)**: `experiment.record.set {paneId, on}`,
 `experiment.export {from, to}` → `{path, bytes}`, `experiment.metrics`,
@@ -663,7 +665,10 @@ sends against them (ADR 0090).
   `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`,
   `usage`, `terminal_output {terminalId, bytes}`, `config_option_update`,
   `subagent {subagent}`); message, thought, tool, plan and subagent updates
-  carry `subagentId` when a harness subagent owns them (contract 04 §2.7)
+  carry `subagentId` when a harness subagent owns them (contract 04 §2.7).
+  `config_option_update` carries `text`, the line the engine put in the transcript for the
+  change, when the engine sends it: a client shows that line and words none of its own; without
+  it the client adds no row and the transcript read brings it
   The engine commits the agent records it reads together, so a `pane.update` of a kind
   that carries the whole message so far (message, thought, tool, plan, usage, subagent) is
   coalesced per commit: a client must not rely on seeing the intermediate states of a message,
@@ -770,7 +775,8 @@ what is missing and that nothing was installed. Features that do not need Git ke
 and a later request succeeds once Git is installed),
 `file_not_text` (a file the editor was asked to open is not UTF-8 text) and `file_too_large`
 (it exceeds the editor's size limit); a client shows both in the editor pane, not as a dialog
-(ADR 0094),
+(ADR 0094). `file_too_large` is also the answer to a language request about a file with more text
+than its language server is given (contract 09, item 12); the file stays open and editable,
 `too_many_open_files` (the supervisor had no descriptor left to start a pane's process with: the
 person's panes need more open files than the limit of the supervisor allows; the pane that could
 not start says so, and a start may pass when another pane closes, ADR 0169),
