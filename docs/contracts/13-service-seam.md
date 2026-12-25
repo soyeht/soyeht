@@ -291,6 +291,10 @@ the supervisor of the profile, removes their registration and the definition fil
 `"dataDeleted"`. It works on all three systems and never connects to the engine. Stopping the
 supervisor ends the person's terminals.
 
+**On a Mac it also removes the power helper**, the root daemon that keeps a laptop running with its
+lid closed, after the services are stopped: contract 27, section 4, says what it runs, what it deletes
+and what it says when something stays.
+
 **It also ends a program that no registration covers**, the copy the Linux and Windows window
 started (section 4, step 2). Before anything is ended it leaves a file `uninstalled` in the data
 directory. After a component is unregistered, the engine first, a program that still holds its

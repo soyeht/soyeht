@@ -28,6 +28,8 @@ pub(super) struct Yes {
     pub(super) window: RefCell<Option<fs::File>>,
     /// The temporary folders: none, so that a rig never looks into the machine's own.
     pub(super) temporary: Vec<PathBuf>,
+    /// The power helper's folders: none unless a test makes some, never the machine's own.
+    pub(super) helper_folders: Vec<PathBuf>,
 }
 
 impl Commands for Yes {
@@ -72,6 +74,10 @@ impl Commands for Yes {
 
     fn temporary_folders(&self) -> Vec<PathBuf> {
         self.temporary.clone()
+    }
+
+    fn power_helper_folders(&self, _label: &str) -> Vec<PathBuf> {
+        self.helper_folders.clone()
     }
 
     fn pause(&self, duration: Duration) {
@@ -127,6 +133,7 @@ impl Rig {
             commands,
             options,
             (&self.root.join("base"), Duration::ZERO),
+            &self.root.join("bin/soyeht"),
             ask,
         )
         .map_err(Failure::into_error)

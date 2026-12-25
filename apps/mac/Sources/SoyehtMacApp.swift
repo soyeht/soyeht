@@ -7,7 +7,7 @@ import SwiftUI
 import UserNotifications
 import os
 
-@main @MainActor
+@MainActor
 struct SoyehtMacApp: App {
   @State private var client: EngineClient
   @State private var machines: MachineRegistry

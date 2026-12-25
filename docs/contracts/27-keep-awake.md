@@ -138,6 +138,42 @@ says so, and the helper and the floor are what limit it. The engine never change
 does not put back, and it only puts back what it changed: a setting the person made themselves
 before is left as it is.
 
+### Removing the helper (macOS)
+
+`soyeht uninstall` removes the helper, after the engine and the supervisor are stopped and before the
+app goes to the Trash. Stopping the engine closes its connection, so the helper has already put the
+sleep setting back when the rest begins. The command then runs two programs of the app, each of which
+does that one thing within a deadline and prints nothing of the environment:
+
+1. `soyeht-engine --profile <profile> --remove-power-helper` says `remove` to the helper. The command
+   line cannot say it: a signed helper answers only the engine. The helper lets go of the flag first
+   (one it set and no other; when that fails it answers `error` and deletes nothing), deletes its
+   marker folder `/var/db/<label>` and its log folder `/var/log/<label>`, and answers `removed`. Its
+   socket folder `/var/run/<label>` goes when it ends. It deletes those three folders and nothing
+   else: each only when it is root's and nobody else can write in it, with the files directly inside,
+   no link followed. A `hold` after a `remove` works as before (the marker folder and the log are made
+   again, and the socket folder stays), so an uninstall that fails later leaves a working helper.
+2. `<the app's program> --unregister-power-helper` (`uninstallUnregisterHelperFlag`) unregisters the
+   daemon with `SMAppService`, which only the app can, and launchd stops the helper. A helper that
+   was never registered is nothing to do. One that waits for the person's approval is unregistered;
+   it never ran, so it has no folders.
+
+What stays is said in the uninstall's report (`leftBehind`), and none of it stops the uninstall: a
+folder that is still there, with the `sudo rm -rf` command that removes it; the registration, with
+where to turn it off (System Settings, General, Login Items); and, when the helper had run and did not
+answer `removed`, how to see and to clear the sleep setting (`pmset -g`, `sudo pmset -a disablesleep
+0`). A helper that was never registered leaves nothing and the report says nothing of it.
+
+**An update and a quit remove nothing:** neither runs either program.
+
+**Dragged to the Trash, the app takes none of this with it.** The helper stays registered, with its
+entry in Login Items and its folders, and the engine's login agent stays, inert. The helper holds
+nothing: the engine and the supervisor end when their program's file has been missing for three looks
+ten seconds apart (ADR 0130), which closes the connection, and without a connection the helper holds
+no flag. Putting the app back and uninstalling it removes what stayed. A `soyeht` that is not inside
+the app of the profile (a build of the source) cannot run the two programs, and only reports the
+folders it finds.
+
 ## 5. Where it lives
 
 `soyeht_platform::power` has the same public shape on every system (`keep_awake`, `source`, `Hold`,

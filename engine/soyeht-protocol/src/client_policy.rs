@@ -248,6 +248,7 @@ pub const UNINSTALL_PROGRAMS_NOTE: &str =
     "The program files stay where they are. Delete their folder yourself afterwards.";
 pub const UNINSTALL_HEADING: &str = "Uninstall";
 pub const UNINSTALL_OTHER_WINDOW: &str = "Another Soyeht window is open, so nothing was changed. Close it and try again. Its process id:";
+pub const UNINSTALL_UNREGISTER_HELPER_FLAG: &str = "--unregister-power-helper";
 pub const UNINSTALL_KEEP: &str = "Keep my data";
 pub const UNINSTALL_DELETE: &str = "Delete my data";
 pub const UNINSTALL_WORKING: &str = "Uninstalling…";

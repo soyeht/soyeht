@@ -22,6 +22,7 @@ mod experiment_build;
 mod experiment_export;
 mod file_events;
 mod frames;
+pub mod helper_removal;
 pub mod hooks;
 mod immutable_file;
 pub mod ink;

@@ -19317,6 +19317,7 @@
       "uninstallProgramsNote": "The program files stay where they are. Delete their folder yourself afterwards.",
       "uninstallHeading": "Uninstall",
       "uninstallOtherWindow": "Another Soyeht window is open, so nothing was changed. Close it and try again. Its process id:",
+      "uninstallUnregisterHelperFlag": "--unregister-power-helper",
       "uninstallKeep": "Keep my data",
       "uninstallDelete": "Delete my data",
       "uninstallWorking": "Uninstalling…",

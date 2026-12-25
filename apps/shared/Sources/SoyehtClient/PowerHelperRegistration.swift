@@ -23,6 +23,8 @@ public enum PowerHelperStatus: Equatable, Sendable {
 public protocol PowerHelperService: Sendable {
   var status: PowerHelperStatus { get }
   func register() throws
+  /// Takes the registration back, which stops the helper. It can block while the system answers.
+  func unregister() throws
   /// Opens System Settings at Login Items. Only a person's click calls it.
   func openLoginItemsSettings()
 }
@@ -44,6 +46,10 @@ public protocol PowerHelperService: Sendable {
 
     public func register() throws {
       try SMAppService.daemon(plistName: plistName).register()
+    }
+
+    public func unregister() throws {
+      try SMAppService.daemon(plistName: plistName).unregister()
     }
 
     public func openLoginItemsSettings() {
@@ -91,6 +97,33 @@ public struct PowerHelperRegistration: Sendable {
     case let status:
       return status
     }
+  }
+
+  /// Takes the registration back for an uninstall (contract 27, section 4). `true` when there is
+  /// none to take, or the system says it is gone within `seconds`. It blocks the caller.
+  public func unregister(within seconds: Double) -> Bool {
+    if service.status == .notRegistered { return true }
+    let answered = DispatchSemaphore(value: 0)
+    let service = service
+    DispatchQueue.global().async {
+      defer { answered.signal() }
+      // The status read after it says what came of the call, so the error is not read.
+      do { try service.unregister() } catch { return }
+    }
+    guard answered.wait(timeout: .now() + seconds) == .success else { return false }
+    return [.notRegistered, .notFound].contains(service.status)
+  }
+
+  /// What the app's program does when it was started for the uninstall and nothing else: it takes
+  /// the registration back and says the exit status. `nil` when `arguments` do not ask for that,
+  /// and the app is to open.
+  public static func uninstallExit(
+    arguments: [String], within seconds: Double = 20, registration: () -> PowerHelperRegistration
+  ) -> Int32? {
+    guard arguments.dropFirst().contains(ClientPolicy.uninstallUnregisterHelperFlag) else {
+      return nil
+    }
+    return registration().unregister(within: seconds) ? EXIT_SUCCESS : EXIT_FAILURE
   }
 
   /// Opens System Settings at Login Items, from the person's click on the note that asks them
