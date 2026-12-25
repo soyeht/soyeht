@@ -56,7 +56,7 @@ pub(super) fn file_status(
         Some(file) if file.is_landing() => ("\u{b7} moving", palette.muted),
         // The engine could not save it, or would not take what was typed: the pane says why
         // under the tabs.
-        Some(file) if file.save_status.failure().is_some() || file.paused().is_some() => {
+        Some(file) if file.save_status.failure().is_some() || !file.takes_keys() => {
             ("\u{b7} not saved", palette.danger())
         }
         // "Saved" is only said of text the engine has.
@@ -397,7 +397,7 @@ pub(super) fn save_failure_banner(
 
 /// The line under the tabs while the engine will not take what was typed: why, and what the person
 /// can do. Before anything is discarded it asks, in the same place.
-fn paused_banner(
+pub(super) fn paused_banner(
     paused: Paused,
     pane_id: &str,
     palette: &Palette,
@@ -445,6 +445,7 @@ fn paused_banner(
         (words, again.into_iter().chain([discard]).collect())
     };
     strip(palette)
+        .debug_selector(|| "paused-line".to_owned())
         .flex_col()
         .items_stretch()
         .child(
@@ -540,6 +541,15 @@ mod tests {
         .unwrap()
     }
 
+    /// A file in a field, its one line `a` retyped as `ax`, the write on its way.
+    fn retyped() -> EditorFile {
+        let mut file = file(false);
+        let page = page_of(&file.doc);
+        file.install(&page, 1);
+        assert!(file.retype("ax", (2, 2)).is_ok());
+        file
+    }
+
     #[test]
     fn a_file_the_engine_could_not_save_says_so_in_the_header_not_just_unsaved() {
         let palette = ThemeName::DEFAULT.palette();
@@ -560,10 +570,7 @@ mod tests {
     #[test]
     fn text_the_engine_does_not_have_is_not_said_saved_and_the_strip_says_why() {
         let palette = ThemeName::DEFAULT.palette();
-        let mut file = file(false);
-        let page = page_of(&file.doc);
-        file.install(&page, 1);
-        assert!(file.retype("ax", (2, 2)).is_ok());
+        let mut file = retyped();
         file.doc.dirty = false;
         assert_eq!(file_status(Some(&file), false, palette).0, "\u{b7} unsaved");
         assert_eq!(status_notice(&file), None);
@@ -595,5 +602,18 @@ mod tests {
             "\u{b7} not saved"
         );
         assert_eq!(status_notice(file), None);
+    }
+
+    #[test]
+    fn a_writing_pane_that_still_shows_a_dropped_edit_is_not_said_saved() {
+        let palette = ThemeName::DEFAULT.palette();
+        let mut file = retyped();
+        file.write_failed(1, &Unsent::Refused(Because::Other), "No.");
+        file.doc.dirty = false;
+        assert!(!file.has_unsent() && file.paused().is_none());
+        assert_eq!(
+            file_status(Some(&file), false, palette).0,
+            "\u{b7} not saved"
+        );
     }
 }

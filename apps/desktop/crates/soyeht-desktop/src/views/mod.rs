@@ -60,6 +60,7 @@ mod prefs_voice_cloud;
 mod prefs_voice_runtime;
 mod prelude;
 mod presentation;
+mod quit_question;
 mod race_keep;
 mod race_popover;
 mod rail;
@@ -200,6 +201,7 @@ impl Render for Workbench {
             .children(pairing::pairing_sheet(self, cx, palette))
             .children(machine_sheet::machine_sheet(self, cx))
             .children(avatar_settings::sheet(self, palette, cx))
+            .children(quit_question::quit_question(self, cx))
             .children(resize_handles::handles(window))
             .child(crate::workbench::input_surface(&self.focus, cx));
         // A page that is a window of its own stays where it was until it is told to go.

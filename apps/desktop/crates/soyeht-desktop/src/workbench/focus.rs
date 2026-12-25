@@ -183,13 +183,14 @@ impl Workbench {
         }
     }
 
-    /// The "Trust this folder?" sheet, the uninstall one, the folder picker and the sheet of
-    /// "Move to..." own the keyboard while they are shown: the window takes it from a composer or a
-    /// page, so nothing under them receives a key. When they go, the start form's message line or
-    /// the pane in front gets the keyboard back. Called at the start of each frame, before
-    /// `apply_focus_request`.
+    /// The "Trust this folder?" sheet, the uninstall one, the folder picker, the sheet of
+    /// "Move to..." and the question before a quit own the keyboard while they are shown: the window
+    /// takes it from a composer or a page, so nothing under them receives a key. When they go, the
+    /// start form's message line or the pane in front gets the keyboard back. Called at the start of
+    /// each frame, before `apply_focus_request`.
     pub(crate) fn hold_sheet_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.trust_prompt().is_some()
+        if self.quit.asks()
+            || self.state.trust_prompt().is_some()
             || self.uninstall.shown()
             || self.folder_choice.is_some()
             || crate::move_ui::has_keys(self)
@@ -228,6 +229,7 @@ impl Workbench {
             || self.uninstall.shown()
             || self.window_sheet_open()
             || crate::move_ui::has_keys(self)
+            || self.quit.asks()
     }
 
     /// A sheet the window keeps itself is open: the folder picker or Add a machine.

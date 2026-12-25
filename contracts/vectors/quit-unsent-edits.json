@@ -1,0 +1,221 @@
+{
+  "description": "Quitting while typed text is not in its file (contract 09, item 14c), for every client that asks at a quit: the Mac app (`QuitRule`) and the Windows and Linux app (`soyeht_client::quit_rule`) pass these cases. `quitFilesNamed` is the cap of the same name in `x-clientPolicy`. A file is given by `file`, its name, and `path`, its path in its folder, left out when it is at the top of it; its path is what tells it from another. It is shown by its name, and, when another of the files said has that name, behind the folder it is in (`lib/a.txt`); what is shown is sorted. `sentences`: what is said about the files whose last changes only the app has; `sentence` is null when nothing is said. `quits`: requests to quit, one after another in the same run of the app. `held` lists every file that holds changes only the app has when the request comes, each with what the send made at the quit does: `sent` (the file is in the engine within the time), `notSent` (it is not: the time ran out or the engine could not be reached), `refused` (the engine refuses it, with `words`) or `refusedBefore` (the engine had refused it, with `words`, before the request, and it is not sent again). With `requestedAgain`, a second request comes while this one is decided: it asks nothing of its own and is answered with it. `asked` is the whole message of the question, null when nothing is asked: the sentence for the files that are not in the engine, then each distinct wording of a refusal, sorted, then `quitUnsentLoss`, joined by one space. `answer` is the person's, when asked: `keep` leaves the app open, `quit` quits anyway. `quits` is whether the app quits, and `stillHeld` the paths of the files whose changes the app still holds after the request, sorted: nothing is ever dropped to let a quit go. Which answer is the default and which keys give each one belong to each toolkit and are not here.",
+  "quitFilesNamed": 3,
+  "sentences": [
+    { "name": "no file", "files": [], "sentence": null },
+    {
+      "name": "one file",
+      "files": [{ "file": "a.txt" }],
+      "sentence": "The last changes to a.txt are not in the file yet."
+    },
+    {
+      "name": "two files",
+      "files": [{ "file": "a.txt" }, { "file": "b.txt" }],
+      "sentence": "The last changes to a.txt, b.txt are not in the file yet."
+    },
+    {
+      "name": "as many files as are named",
+      "files": [{ "file": "a.txt" }, { "file": "b.txt" }, { "file": "c.txt" }],
+      "sentence": "The last changes to a.txt, b.txt, c.txt are not in the file yet."
+    },
+    {
+      "name": "one file more than is named",
+      "files": [{ "file": "a.txt" }, { "file": "b.txt" }, { "file": "c.txt" }, { "file": "d.txt" }],
+      "sentence": "The last changes to a.txt, b.txt, c.txt and 1 more are not in the file yet."
+    },
+    {
+      "name": "many files",
+      "files": [{ "file": "a.txt" }, { "file": "b.txt" }, { "file": "c.txt" }, { "file": "d.txt" }, { "file": "e.txt" }, { "file": "f.txt" }, { "file": "g.txt" }, { "file": "h.txt" }, { "file": "i.txt" }, { "file": "j.txt" }, { "file": "k.txt" }, { "file": "l.txt" }],
+      "sentence": "The last changes to a.txt, b.txt, c.txt and 9 more are not in the file yet."
+    },
+    {
+      "name": "two files that share a name are named with their folders",
+      "files": [
+        { "file": "a.txt", "path": "src/a.txt" },
+        { "file": "b.txt", "path": "src/b.txt" },
+        { "file": "a.txt", "path": "lib/a.txt" }
+      ],
+      "sentence": "The last changes to b.txt, lib/a.txt, src/a.txt are not in the file yet."
+    },
+    {
+      "name": "of two files that share a name, one at the top of its folder stays its name",
+      "files": [{ "file": "a.txt", "path": "app/lib/a.txt" }, { "file": "a.txt" }],
+      "sentence": "The last changes to a.txt, lib/a.txt are not in the file yet."
+    },
+    {
+      "name": "names are sorted by their characters, capitals first",
+      "files": [{ "file": "b.txt" }, { "file": "C.txt" }, { "file": "a.txt" }],
+      "sentence": "The last changes to C.txt, a.txt, b.txt are not in the file yet."
+    },
+    {
+      "name": "a path of an engine that separates with a backslash",
+      "files": [
+        { "file": "a.txt", "path": "src\\a.txt" },
+        { "file": "a.txt", "path": "lib\\a.txt" }
+      ],
+      "sentence": "The last changes to lib/a.txt, src/a.txt are not in the file yet."
+    }
+  ],
+  "quits": [
+    {
+      "name": "nothing is held: the app quits without a question",
+      "requests": [{ "held": [], "asked": null, "quits": true, "stillHeld": [] }]
+    },
+    {
+      "name": "everything is sent within the time: the app quits without a question",
+      "requests": [
+        {
+          "held": [
+            { "file": "a.txt", "send": "sent" },
+            { "file": "b.txt", "send": "sent" }
+          ],
+          "asked": null,
+          "quits": true,
+          "stillHeld": []
+        }
+      ]
+    },
+    {
+      "name": "keeping the app open loses nothing, and the next quit asks again",
+      "requests": [
+        {
+          "held": [{ "file": "a.txt", "send": "notSent" }],
+          "asked": "The last changes to a.txt are not in the file yet. Only Soyeht has them: quitting loses them, and they cannot be brought back.",
+          "answer": "keep",
+          "quits": false,
+          "stillHeld": ["a.txt"]
+        },
+        {
+          "held": [{ "file": "a.txt", "send": "notSent" }],
+          "asked": "The last changes to a.txt are not in the file yet. Only Soyeht has them: quitting loses them, and they cannot be brought back.",
+          "answer": "quit",
+          "quits": true,
+          "stillHeld": ["a.txt"]
+        }
+      ]
+    },
+    {
+      "name": "what could not be sent at one quit is sent at the next, which asks nothing",
+      "requests": [
+        {
+          "held": [{ "file": "a.txt", "send": "notSent" }],
+          "asked": "The last changes to a.txt are not in the file yet. Only Soyeht has them: quitting loses them, and they cannot be brought back.",
+          "answer": "keep",
+          "quits": false,
+          "stillHeld": ["a.txt"]
+        },
+        {
+          "held": [{ "file": "a.txt", "send": "sent" }],
+          "asked": null,
+          "quits": true,
+          "stillHeld": []
+        }
+      ]
+    },
+    {
+      "name": "a second request while one is decided asks nothing of its own",
+      "requests": [
+        {
+          "held": [{ "file": "a.txt", "send": "notSent" }],
+          "requestedAgain": true,
+          "asked": "The last changes to a.txt are not in the file yet. Only Soyeht has them: quitting loses them, and they cannot be brought back.",
+          "answer": "keep",
+          "quits": false,
+          "stillHeld": ["a.txt"]
+        }
+      ]
+    },
+    {
+      "name": "a file the engine refused before the quit is asked about, with its words",
+      "requests": [
+        {
+          "held": [{ "file": "a.txt", "send": "refusedBefore", "words": "The disk is full." }],
+          "asked": "The last changes to a.txt are not in the file yet. The disk is full. Only Soyeht has them: quitting loses them, and they cannot be brought back.",
+          "answer": "keep",
+          "quits": false,
+          "stillHeld": ["a.txt"]
+        }
+      ]
+    },
+    {
+      "name": "the question names only the files that were not sent, in order",
+      "requests": [
+        {
+          "held": [
+            { "file": "c.txt", "send": "notSent" },
+            { "file": "b.txt", "send": "sent" },
+            { "file": "a.txt", "send": "notSent" }
+          ],
+          "asked": "The last changes to a.txt, c.txt are not in the file yet. Only Soyeht has them: quitting loses them, and they cannot be brought back.",
+          "answer": "quit",
+          "quits": true,
+          "stillHeld": ["a.txt", "c.txt"]
+        }
+      ]
+    },
+    {
+      "name": "the question counts the files it does not name",
+      "requests": [
+        {
+          "held": [
+            { "file": "a.txt", "send": "notSent" },
+            { "file": "b.txt", "send": "notSent" },
+            { "file": "c.txt", "send": "notSent" },
+            { "file": "d.txt", "send": "notSent" },
+            { "file": "e.txt", "send": "notSent" }
+          ],
+          "asked": "The last changes to a.txt, b.txt, c.txt and 2 more are not in the file yet. Only Soyeht has them: quitting loses them, and they cannot be brought back.",
+          "answer": "keep",
+          "quits": false,
+          "stillHeld": ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]
+        }
+      ]
+    },
+    {
+      "name": "files that share a name are named with their folders, among those not sent",
+      "requests": [
+        {
+          "held": [
+            { "file": "a.txt", "path": "src/a.txt", "send": "notSent" },
+            { "file": "b.txt", "path": "src/b.txt", "send": "notSent" },
+            { "file": "a.txt", "path": "lib/a.txt", "send": "notSent" },
+            { "file": "b.txt", "path": "lib/b.txt", "send": "sent" }
+          ],
+          "asked": "The last changes to b.txt, lib/a.txt, src/a.txt are not in the file yet. Only Soyeht has them: quitting loses them, and they cannot be brought back.",
+          "answer": "keep",
+          "quits": false,
+          "stillHeld": ["lib/a.txt", "src/a.txt", "src/b.txt"]
+        }
+      ]
+    },
+    {
+      "name": "an edit refused during the send is asked about, with the engine's words",
+      "requests": [
+        {
+          "held": [{ "file": "a.txt", "send": "refused", "words": "The disk is full." }],
+          "asked": "The last changes to a.txt are not in the file yet. The disk is full. Only Soyeht has them: quitting loses them, and they cannot be brought back.",
+          "answer": "keep",
+          "quits": false,
+          "stillHeld": ["a.txt"]
+        }
+      ]
+    },
+    {
+      "name": "the same words are said once, and different words are sorted",
+      "requests": [
+        {
+          "held": [
+            { "file": "c.txt", "send": "refused", "words": "The file is read-only." },
+            { "file": "a.txt", "send": "refused", "words": "The disk is full." },
+            { "file": "b.txt", "send": "refused", "words": "The disk is full." },
+            { "file": "d.txt", "send": "notSent" }
+          ],
+          "asked": "The last changes to a.txt, b.txt, c.txt and 1 more are not in the file yet. The disk is full. The file is read-only. Only Soyeht has them: quitting loses them, and they cannot be brought back.",
+          "answer": "quit",
+          "quits": true,
+          "stillHeld": ["a.txt", "b.txt", "c.txt", "d.txt"]
+        }
+      ]
+    }
+  ]
+}
