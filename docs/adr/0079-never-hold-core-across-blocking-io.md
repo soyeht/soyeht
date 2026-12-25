@@ -242,8 +242,18 @@ step 1b).
   therefore also read every hold of the lock made meanwhile (`tests/support/holds.rs`, from
   `Hooks::lock_taken` and `Hooks::lock_held`), and not only the slow ones the log names. None may
   last 500 ms beside its own disk time, half of the shortest time the engine gives anything outside
-  it. A test names the holds it is there for and fails when one never comes. It does not see a wait
-  between the rows of a statement, which counts as the statement's.
+  it. The disk time is what the hold accounts for (`hold_cost`): SQLite statements, commits and
+  checkpoints, the segment files of the terminals and the calls of the editor's file port. So this
+  check does not guard those, which have their own tests, and it does not see a wait between the
+  rows of a statement, which counts as the statement's. A test names the holds it is there for and
+  fails when one never comes.
+
+  The limit is a time, and a host that stands still makes any time long, so the test watches for
+  that: a thread that sleeps 20 ms at a time and writes a line beside the engine's log notes when
+  this took much longer. A hold over the limit fails the test at once unless it would be under it
+  without the time the host stood still. Then the test runs again, three times at most, and fails
+  if none was quiet. The limit does not grow with the load: the wait of a second it is there for
+  would pass.
 
 ## What still runs under the lock
 

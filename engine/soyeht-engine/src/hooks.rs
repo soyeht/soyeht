@@ -279,7 +279,8 @@ pub trait Hooks: Send + Sync {
         false
     }
 
-    /// A hold of the Core lock for `purpose` begins, on this thread. Its time does not count yet.
+    /// A hold of the Core lock for `purpose` begins, on this thread. The test engine writes a line of
+    /// its log here, with the lock held; the time of the hold counts from after that.
     fn lock_taken(&self, _purpose: &str) {}
 
     /// A hold of the Core lock for `purpose` (and, for a request, its `method`) has ended: how

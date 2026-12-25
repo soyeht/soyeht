@@ -11,7 +11,7 @@ mod holds;
 mod support;
 
 use disk_gate::{Gate, reply_after_the_others};
-use holds::{Holds, MEASURE, TICK, request};
+use holds::{Holds, HostStoodStill, MEASURE, TICK, in_a_quiet_window, request};
 use serde_json::{Value, json};
 use soyeht_platform::testing::Held;
 use soyeht_protocol::event;
@@ -25,7 +25,11 @@ fn measured() -> Rig {
 
 /// The agent asks for a file as `prompt` says, its `method` is held at the disk, and the others are
 /// served meanwhile. What the agent was told.
-fn answer_after_the_others(note: &str, method: &str, prompt: &str) -> String {
+fn answer_after_the_others(
+    note: &str,
+    method: &str,
+    prompt: &str,
+) -> Result<String, HostStoodStill> {
     let rig = measured();
     let (mut client, pane) = rig.agent();
     // The agent names the file by the folder it was given, which holds no link: the rig's own does
@@ -39,7 +43,7 @@ fn answer_after_the_others(note: &str, method: &str, prompt: &str) -> String {
         let prompt = json!({"paneId":pane,"text":text,"idempotencyKey":"file"});
         client.call("pane.prompt", prompt)
     });
-    holds.assert_short(&[request("pane.prompt"), TICK]);
+    let short = holds.all_short(&[request("pane.prompt"), TICK]);
     client.wait_state(&pane, "idle");
     let mut told = None;
     wait_until("the agent says what it was told", || {
@@ -50,19 +54,21 @@ fn answer_after_the_others(note: &str, method: &str, prompt: &str) -> String {
         told.is_some()
     });
     let told = told.unwrap()["text"].as_str().unwrap().to_owned();
-    format!("{told}\n{}", fs::read_to_string(&path).unwrap())
+    short.map(|()| format!("{told}\n{}", fs::read_to_string(&path).unwrap()))
 }
 
 /// A write is flushed twice before it is done, which takes as long as the disk needs.
 #[test]
 fn the_write_of_an_agent_holds_back_nobody_else() {
-    let told = answer_after_the_others("before\n", "fs/write_text_file", "fs-write");
+    let told =
+        in_a_quiet_window(|| answer_after_the_others("before\n", "fs/write_text_file", "fs-write"));
     assert_eq!(told, "fs/write_text_file: {}\nattacker\n");
 }
 
 #[test]
 fn the_read_of_an_agent_holds_back_nobody_else() {
-    let told = answer_after_the_others("before\n", "fs/read_text_file", "fs-read");
+    let told =
+        in_a_quiet_window(|| answer_after_the_others("before\n", "fs/read_text_file", "fs-read"));
     let read = "fs/read_text_file: {\"content\":\"before\\n\"}\nbefore\n";
     assert_eq!(told, read);
 }
@@ -72,6 +78,10 @@ fn the_read_of_an_agent_holds_back_nobody_else() {
 /// engine gives up on it by itself after 15 seconds, so the end of the refresh is checked too.
 #[test]
 fn terminal_output_keeps_flowing_while_a_usage_source_blocks() {
+    in_a_quiet_window(output_flows_while_a_usage_source_blocks);
+}
+
+fn output_flows_while_a_usage_source_blocks() -> Result<(), HostStoodStill> {
     let rig = measured();
     let marker = rig.path.join("test-hold-usage");
     fs::create_dir_all(rig.usage_readers()).unwrap();
@@ -101,12 +111,13 @@ fn terminal_output_keeps_flowing_while_a_usage_source_blocks() {
         !refresh.is_finished(),
         "nothing came before the usage source ended"
     );
-    holds.assert_short(&[request("usage.refresh"), TICK]);
+    let short = holds.all_short(&[request("usage.refresh"), TICK]);
     drop(source);
     ticker.finish();
     let reply = refresh.join().unwrap();
     assert!(reply.get("error").is_none(), "{reply}");
     assert_eq!(reply["result"]["providers"][0]["state"], "unavailable");
+    short
 }
 
 /// How many requests must be answered while the engine waits for the stopped supervisor, and the
@@ -165,7 +176,7 @@ fn requests_go_on_while_the_supervisor_is_stopped(
     rig: &Rig,
     asked: Option<&str>,
     meanwhile: impl FnOnce(),
-) {
+) -> Result<(), HostStoodStill> {
     let mut other = rig.subscribed_client();
     // How often the engine has said that it could not connect: once more when an attempt fails.
     let refusals = || {
@@ -192,8 +203,9 @@ fn requests_go_on_while_the_supervisor_is_stopped(
         "requests waited behind a connection to the stopped supervisor"
     );
     let expected: Vec<_> = asked.map(request).into_iter().chain([TICK]).collect();
-    holds.assert_short(&expected);
+    let short = holds.all_short(&expected);
     drop(stopped);
+    short
 }
 
 fn prompt_with_a_file(pane: &str) -> Value {
@@ -205,13 +217,18 @@ fn prompt_with_a_file(pane: &str) -> Value {
 /// A message carries up to 20 MiB of files, each flushed before the message is queued.
 #[test]
 fn writing_the_files_of_a_message_holds_back_nobody_else() {
+    in_a_quiet_window(others_go_on_while_files_are_written);
+}
+
+fn others_go_on_while_files_are_written() -> Result<(), HostStoodStill> {
     let rig = measured();
     let (mut client, pane) = rig.agent();
     let params = prompt_with_a_file(&pane);
     let holds = Holds::from_now(&rig);
     let reply = disk_gate::reply_after_the_others(&rig, &mut client, "pane.prompt", params);
-    holds.assert_short(&[request("pane.prompt")]);
+    let short = holds.all_short(&[request("pane.prompt")]);
     assert_eq!(reply["result"]["queued"], true, "{reply}");
+    short
 }
 
 /// A file already on this computer is only looked up, but its disk can be as slow as any other.
@@ -246,11 +263,15 @@ fn reading_the_files_of_the_next_message_holds_back_nobody_else() {
 
 #[test]
 fn a_supervisor_that_stops_answering_does_not_stall_requests_that_do_not_need_it() {
+    in_a_quiet_window(requests_go_on_beside_a_terminal);
+}
+
+fn requests_go_on_beside_a_terminal() -> Result<(), HostStoodStill> {
     let rig = measured();
     let mut client = rig.client();
     let (_, pane) = client.create(&rig);
 
-    requests_go_on_while_the_supervisor_is_stopped(&rig, None, || {});
+    let short = requests_go_on_while_the_supervisor_is_stopped(&rig, None, || {});
 
     // The engine connects again once the supervisor answers, and the terminal works: the
     // requests that timed out are not answered to the ones after them.
@@ -263,16 +284,21 @@ fn a_supervisor_that_stops_answering_does_not_stall_requests_that_do_not_need_it
         );
         reply.get("error").is_none()
     });
+    short
 }
 
 /// An agent polls the supervisor for its output, its terminals and its language servers on every
 /// tick (ADR 0119); that wait is off the lock too.
 #[test]
 fn a_supervisor_that_stops_answering_does_not_stall_requests_while_an_agent_polls_it() {
+    in_a_quiet_window(requests_go_on_while_an_agent_is_polled);
+}
+
+fn requests_go_on_while_an_agent_is_polled() -> Result<(), HostStoodStill> {
     let rig = measured();
     let (mut client, pane) = rig.agent();
 
-    requests_go_on_while_the_supervisor_is_stopped(&rig, None, || {});
+    let short = requests_go_on_while_the_supervisor_is_stopped(&rig, None, || {});
 
     // The agent is polled again once the supervisor answers, and answers a prompt.
     client.call(
@@ -281,12 +307,17 @@ fn a_supervisor_that_stops_answering_does_not_stall_requests_while_an_agent_poll
     );
     client.wait_state(&pane, "idle");
     assert!(client.pane(&pane)["agent"]["sessionId"].is_string());
+    short
 }
 
 /// A pane that is created while the supervisor is stopped asks it for the process, and that wait
 /// is off the lock too (ADR 0126): the reply waits, the other connections do not.
 #[test]
 fn a_supervisor_that_stops_answering_does_not_stall_requests_while_a_pane_starts() {
+    in_a_quiet_window(requests_go_on_while_a_pane_starts);
+}
+
+fn requests_go_on_while_a_pane_starts() -> Result<(), HostStoodStill> {
     let rig = measured();
     let mut client = rig.client();
     let (workspace, _) = client.create(&rig);
@@ -294,7 +325,7 @@ fn a_supervisor_that_stops_answering_does_not_stall_requests_while_a_pane_starts
     let mut creator = rig.client();
 
     let mut created = None;
-    requests_go_on_while_the_supervisor_is_stopped(&rig, Some("pane.create"), || {
+    let short = requests_go_on_while_the_supervisor_is_stopped(&rig, Some("pane.create"), || {
         created = Some(thread::spawn(move || {
             creator.call(
                 "pane.create",
@@ -314,16 +345,21 @@ fn a_supervisor_that_stops_answering_does_not_stall_requests_while_a_pane_starts
         "the pane started while the supervisor was stopped has a process",
         || !other.pane(&pane)["pid"].is_null(),
     );
+    short
 }
 
 /// A prompt is delivered to the agent's process page by page; each page waits for the
 /// supervisor off the lock too (ADR 0126).
 #[test]
 fn a_supervisor_that_stops_answering_does_not_stall_requests_while_a_prompt_is_delivered() {
+    in_a_quiet_window(requests_go_on_while_a_prompt_is_delivered);
+}
+
+fn requests_go_on_while_a_prompt_is_delivered() -> Result<(), HostStoodStill> {
     let rig = measured();
     let (mut client, pane) = rig.agent();
 
-    requests_go_on_while_the_supervisor_is_stopped(&rig, Some("pane.prompt"), || {
+    let short = requests_go_on_while_the_supervisor_is_stopped(&rig, Some("pane.prompt"), || {
         client.call(
             "pane.prompt",
             json!({"paneId":pane,"text":"while stopped","idempotencyKey":"prompt-while-stopped"}),
@@ -337,6 +373,7 @@ fn a_supervisor_that_stops_answering_does_not_stall_requests_while_a_prompt_is_d
             .iter()
             .any(|message| message["role"] == "user" && message["text"] == "while stopped")
     });
+    short
 }
 
 /// The user's skill `name`, which an agent gave a folder of its own, and the folder of the skill.
@@ -414,4 +451,56 @@ fn a_skill_being_removed_is_changed_by_nobody_else() {
     let reply = asker.wait(delete);
     assert_eq!(reply["result"]["removed"], true, "{reply}");
     assert!(!folder.exists());
+}
+
+/// The limit on a hold is a time, and a host that stands still makes any time long. The probe of
+/// [`Holds`] tells that from a wait of the engine's.
+#[test]
+fn a_long_hold_is_a_fault_unless_the_host_stood_still_through_it() {
+    use holds::{Stall, Verdict, judge};
+    let ms = Duration::from_millis;
+    let still = |from, to| Stall {
+        from: ms(from),
+        to: ms(to),
+        still: ms(to - from),
+    };
+    // Each hold ends at 10 s.
+    let hold = |held, disk, stalls: &[Stall]| judge(ms(10_000), ms(held), ms(disk), stalls);
+    assert_eq!(hold(499, 0, &[]), Verdict::Short);
+    assert_eq!(hold(5_000, 4_600, &[]), Verdict::Short);
+    assert_eq!(hold(1_000, 0, &[]), Verdict::TooLong);
+    let explained = [still(9_100, 9_800)];
+    assert_eq!(hold(1_000, 0, &explained), Verdict::HostStoodStill);
+    let together = [still(9_100, 9_400), still(9_500, 9_800)];
+    assert_eq!(hold(1_000, 0, &together), Verdict::HostStoodStill);
+    // One before the hold, one that is too short, and one with too little of it in the hold.
+    for other in [
+        still(7_000, 8_900),
+        still(9_100, 9_500),
+        still(8_000, 9_300),
+    ] {
+        assert_eq!(hold(1_000, 0, &[other]), Verdict::TooLong);
+    }
+}
+
+#[test]
+fn a_run_the_host_stood_still_through_is_made_again_and_never_passes() {
+    let stalled = || HostStoodStill("a hold".into());
+    let mut runs = 0;
+    let shown = in_a_quiet_window(|| {
+        runs += 1;
+        if runs == 1 { Err(stalled()) } else { Ok(runs) }
+    });
+    assert_eq!(shown, 2);
+
+    let mut runs = 0;
+    let never = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        in_a_quiet_window(|| -> Result<(), _> {
+            runs += 1;
+            Err(stalled())
+        });
+    }));
+    let said = *never.unwrap_err().downcast::<String>().unwrap();
+    assert!(said.contains("never gave a quiet window"), "{said}");
+    assert_eq!(runs, holds::TRIES);
 }

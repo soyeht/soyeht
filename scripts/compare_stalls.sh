@@ -4,9 +4,13 @@
 #
 #   scripts/compare_stalls.sh MAIN_TREE BRANCH_TREE
 #
-# Both trees need the test. Each is built before either starts, in its own target directory (or in
-# $STALLS_TARGET/main and $STALLS_TARGET/branch). SOYEHT_SESSION_SECONDS sets another length.
+# Both trees need the test. Each is built before either starts, in $STALLS_TARGET/main and
+# $STALLS_TARGET/branch. Without STALLS_TARGET the whole release build of each goes to the target
+# directory of its tree, MAIN_TREE's too. SOYEHT_SESSION_SECONDS sets another length. Stopping the
+# script stops what it started.
 set -euo pipefail
+# Each run in the background is a process group of its own, with its engine and its agent.
+set -m
 
 [ $# -eq 2 ] || { echo "usage: $0 MAIN_TREE BRANCH_TREE" >&2; exit 2; }
 names=(main branch)
@@ -28,6 +32,11 @@ done
 
 results=$(mktemp -d)
 running=()
+stop_runs() {
+  for run in ${running[@]+"${running[@]}"}; do kill -TERM -- "-$run" 2>/dev/null || true; done
+}
+trap stop_runs EXIT
+trap 'exit 130' INT TERM HUP
 for which in 0 1; do
   in_tree "$which" cargo test --release -p soyeht-engine --features soyeht-engine/test-hooks \
     --test stall_session -- --ignored --nocapture > "$results/${names[$which]}.log" 2>&1 &
@@ -35,6 +44,7 @@ for which in 0 1; do
 done
 failed=0
 for run in "${running[@]}"; do wait "$run" || failed=1; done
+running=()
 
 for which in 0 1; do
   echo "== ${names[$which]} ($(git -C "${trees[$which]}" rev-parse --short HEAD 2>/dev/null || echo "no commit"))"

@@ -13,7 +13,7 @@ use soyeht_ptyd::wire::{Request, Response};
 use std::{
     cell::Cell,
     sync::atomic::{AtomicU64, Ordering},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 static HOLDS: AtomicU64 = AtomicU64::new(0);
@@ -25,6 +25,13 @@ thread_local! {
 
 fn micros(duration: Duration) -> u64 {
     u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
+}
+
+/// The time of day, which a test compares with its own.
+fn since_epoch() -> Duration {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
 }
 
 pub(crate) fn lock_taken(purpose: &str) {
@@ -48,6 +55,7 @@ pub(crate) fn lock_held(
         .field("hold", HOLD.get())
         .field("purpose", purpose)
         .field("method", method)
+        .field("endedUs", micros(since_epoch()))
         .field("heldUs", micros(held))
         .field("sqlUs", micros(costs.sql))
         .field("commitUs", micros(costs.commit))
