@@ -262,6 +262,28 @@ impl Rig {
         }
     }
 
+    /// The terminal pane `Builder`, which runs a harness nobody has read yet.
+    fn builder(&mut self) -> Programs {
+        let programs = Programs::default();
+        self.core.link_supervisor(programs.supervisor());
+        insert_terminal_pane(&mut self.core, &self.folder, "Builder", false);
+        let harness = program(12, "/nowhere/bin/opencode", &["opencode"]);
+        programs.set("Builder-instance", vec![harness]);
+        programs
+    }
+
+    fn for_builder(key: &str) -> Value {
+        let mut request = Self::request(key);
+        request["params"]["targetPaneId"] = json!("Builder-pane");
+        request
+    }
+
+    /// How many messages of the terminal pane wait for `Builder`.
+    fn stored(&self) -> usize {
+        let open = terminal_messages::open_of(&self.core.store, "Builder-pane", &self.terminal, 0);
+        open.unwrap().total
+    }
+
     fn queued(&self) -> usize {
         self.core.agents.get("target").unwrap().state.queue.len()
     }
@@ -315,7 +337,7 @@ fn what_changed_while_the_parents_were_read_counts() {
         };
         offload
     };
-    // The same request was answered on another connection meanwhile.
+    // The same request, sent a second time, was answered meanwhile.
     let late = pending(&mut rig, "one");
     let sent = rig.send(&connection, "one").unwrap();
     let Outcome::Reply(again) = late.run_inline(&mut rig.core).unwrap() else {
@@ -341,15 +363,11 @@ fn a_message_for_a_terminal_is_stored_once_its_sender_was_checked() {
         (vec![(SENDER, "soyeht message"), (PANE_SHELL, "zsh")], 1),
     ] {
         let mut rig = Rig::new(&line);
-        let programs = Programs::default();
-        rig.core.link_supervisor(programs.supervisor());
-        let builder = insert_terminal_pane(&mut rig.core, &rig.folder, "Builder", false);
-        let harness = program(12, "/nowhere/bin/opencode", &["opencode"]);
-        programs.set("Builder-instance", vec![harness]);
+        let programs = rig.builder();
         let connection = rig.connect(known());
-        let mut request = Rig::request("one");
-        request["params"]["targetPaneId"] = json!(builder);
-        let answer = rig.core.dispatch_inline(&connection, request);
+        let answer = rig
+            .core
+            .dispatch_inline(&connection, Rig::for_builder("one"));
         match answer {
             Ok(_) => assert_eq!(stored, 1),
             Err(error) => {
@@ -359,7 +377,35 @@ fn a_message_for_a_terminal_is_stored_once_its_sender_was_checked() {
         }
         // The terminals are not even asked for a sender that is refused.
         assert_eq!(programs.asked(), stored);
-        let open = terminal_messages::open_of(&rig.core.store, &builder, &rig.terminal, 0);
-        assert_eq!(open.unwrap().total, stored);
+        assert_eq!(rig.stored(), stored);
     }
+}
+
+/// While the terminals are read no lock is held either, whatever the system told of the sender.
+#[test]
+fn a_pane_that_runs_another_process_after_the_terminals_were_read_sends_nothing() {
+    let mut rig = Rig::new(&[]);
+    let programs = rig.builder();
+    let connection = rig.connect(PeerProcess::Unnamed);
+    let pending = ["one", "two"].map(|key| {
+        let asked = rig.core.dispatch(&connection, Rig::for_builder(key));
+        let Outcome::Offload(scan) = asked.unwrap() else {
+            panic!("the terminals were read under the Core lock");
+        };
+        scan
+    });
+    // The first request, sent a second time, was answered meanwhile. The other was not.
+    rig.core
+        .dispatch_inline(&connection, Rig::for_builder("one"))
+        .unwrap();
+    assert_eq!(rig.stored(), 1);
+    let terminal = rig.terminal.clone();
+    let shell = rig.core.panes.get_mut(&terminal).unwrap();
+    shell.stored.pane.generation += 1;
+    for scan in pending {
+        let error = scan.run_inline(&mut rig.core).err().unwrap();
+        assert_eq!(errors::kind(&error), ErrorKind::Unauthorized);
+    }
+    assert_eq!(programs.asked(), 3);
+    assert_eq!(rig.stored(), 1);
 }

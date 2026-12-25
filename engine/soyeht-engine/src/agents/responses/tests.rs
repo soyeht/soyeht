@@ -1,6 +1,6 @@
 use super::*;
 use crate::agents::state::tests::state;
-use soyeht_protocol::PaneMode;
+use soyeht_protocol::{PaneMode, PromptOrigin};
 
 fn offering(methods: Value) -> State {
     let mut state = state();
@@ -123,4 +123,46 @@ fn a_stop_reason_the_engine_does_not_know_is_refused_not_passed_on() {
     assert!(
         serde_json::from_value::<TurnStopReason>(Value::String("stop_everything".into())).is_err()
     );
+}
+
+/// Queued prompts a switch gave its new agent, in a turn that ended without an answer (an error of
+/// the agent, or its process lost): their rows are written, and the notice of a sign-in is not.
+fn returned(texts: &[&str]) -> State {
+    let mut state = offering(json!([{"id":"login","name":"Login"}]));
+    let ids: Vec<String> = texts
+        .iter()
+        .map(|text| {
+            state
+                .enqueue((*text).into(), PromptOrigin::Human, "now".into())
+                .unwrap()
+                .prompt_id
+        })
+        .collect();
+    state.carry(&ids).unwrap();
+    let mut changes = Changes::default();
+    crate::agents::carried::record(&mut state, 1, &mut changes).unwrap();
+    crate::agents::carried::settle("p", &mut state, &TurnStopReason::Error, 0, &mut changes)
+        .unwrap();
+    assert_eq!(changes.messages.len(), texts.len());
+    state
+}
+
+#[test]
+fn a_returned_prompt_that_waits_for_sign_in_gets_the_notice_once_and_no_second_row() {
+    let mut state = returned(&["first", "second"]);
+    let mut changes = Changes::default();
+    // The agent asks again each time it is started before the person has signed in.
+    for _ in 0..2 {
+        needs_login(&mut state, &mut pane(), &mut changes).unwrap();
+    }
+    let written: Vec<_> = changes.messages.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(written, [crate::agents::sign_in::WAITING_NOTICE]);
+
+    // With none of them left in the queue there is nothing to explain.
+    let mut state = returned(&["removed"]);
+    let id = state.queue[0].prompt_id.clone();
+    assert!(state.remove(&id).unwrap());
+    let mut changes = Changes::default();
+    needs_login(&mut state, &mut pane(), &mut changes).unwrap();
+    assert!(changes.messages.is_empty());
 }
