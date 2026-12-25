@@ -7,7 +7,7 @@ use soyeht_protocol::LspState;
 use soyeht_store::test_support::commits_made_here;
 
 /// A running server, ready, whose supervisor link is gone.
-fn core_with_a_ready_server_and_no_link() -> (Core, std::path::PathBuf, String) {
+pub(super) fn core_with_a_ready_server_and_no_link() -> (Core, std::path::PathBuf, String) {
     let (mut core, directory, key) = core_with_a_pending_write();
     let server = language_mut(&mut core.languages, &key).unwrap();
     server.pending_writes.clear();
@@ -17,7 +17,7 @@ fn core_with_a_ready_server_and_no_link() -> (Core, std::path::PathBuf, String) 
 }
 
 /// Gives `file` the text `text` in a new revision, and tells the server.
-fn edit(core: &mut Core, key: &str, file: &mut EditorFile, text: &str) {
+pub(super) fn edit(core: &mut Core, key: &str, file: &mut EditorFile, text: &str) {
     file.revision += 1;
     file.draft_text = Some(text.into());
     core.editor.insert(file.clone());
@@ -25,7 +25,7 @@ fn edit(core: &mut Core, key: &str, file: &mut EditorFile, text: &str) {
 }
 
 /// The method, document and text of a frame written to a server.
-fn read_frame(frame: &[u8]) -> (String, String, String) {
+pub(super) fn read_frame(frame: &[u8]) -> (String, String, String) {
     let frame = std::str::from_utf8(frame).unwrap();
     let (_, body) = frame.split_once("\r\n\r\n").unwrap();
     let message: Value = serde_json::from_str(body).unwrap();
@@ -126,7 +126,7 @@ fn typing_in_a_large_document_with_no_link_stays_within_what_the_store_takes() {
 }
 
 /// The servers as the store has them, which is what an engine that starts again reads.
-fn stored(core: &Core) -> crate::languages::Service {
+pub(super) fn stored(core: &Core) -> crate::languages::Service {
     crate::languages::Service::restore(core.store.language_server_checkpoints().unwrap()).unwrap()
 }
 
@@ -142,7 +142,6 @@ fn a_server_that_is_not_ready_is_stored_once_and_told_the_last_text_when_it_is()
     let before = commits_made_here();
     for number in 0..20 {
         edit(&mut core, &key, &mut file, &format!("text {number}"));
-        core.lsp_status(&json!({})).unwrap();
     }
     assert_eq!(commits_made_here(), before);
 

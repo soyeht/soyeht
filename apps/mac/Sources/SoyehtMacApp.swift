@@ -27,9 +27,14 @@ struct SoyehtMacApp: App {
   private let windowMark = WindowMark.announce()
 
   init() {
+    SheetsNeverPreventQuit.install()
     let host = MacWebHost()
     let client = EngineClient(webHost: host)
     host.bind(client)
+    // The only registration of the power helper that touches the system. It registers after the
+    // person turns keep-awake on at this Mac and the engine says the lid needs it, or when the
+    // person clicks the approval button; never at launch.
+    client.power.helper = .forTheApp()
     webHost = host
     _client = State(initialValue: client)
     // The machines of this window are created once, here, with the one place the app starts `ssh`.
@@ -172,6 +177,7 @@ struct SoyehtMacApp: App {
         AppQuestions(relocation: appRelocation, engineService: engineService, client: client)
       )
       .uninstallSheet(appUninstall, client: client)
+      .questionsNeverHoldQuit()
   }
 
   /// Cycles the installed engines. With only one installed, the install step of another opens

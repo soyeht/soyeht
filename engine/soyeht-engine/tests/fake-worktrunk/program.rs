@@ -14,6 +14,7 @@ use std::{
 };
 
 const BRANCH_FILE: &str = ".soyeht-test-branch";
+const WORKTREES: &str = ".test-worktrees";
 
 /// What git prints for `arguments` in `folder`, when it succeeds: a worktree the stand-in made
 /// of a real repository (a move's arrival) is read from git, not from a marker file.
@@ -32,11 +33,29 @@ fn git(folder: &Path, arguments: &[&str]) -> Option<String> {
 
 /// The path a real worktree is reported by: as the system names it, which is how the command
 /// prints the worktree of a repository.
-fn shown(path: &Path) -> PathBuf {
-    if is_checkout(path) {
-        soyeht_platform::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
-    } else {
-        path.to_owned()
+///
+/// A test asks for another spelling of the same folder with a file: `linked` goes through a link
+/// and `dotted` through a `..`, which a client that does not resolve paths takes for other folders.
+fn shown(repository: &Path, path: &Path) -> PathBuf {
+    let spelling = fs::read_to_string(marker(repository, "test-wt-spelling")).unwrap_or_default();
+    let name = path.file_name().unwrap();
+    match spelling.trim() {
+        "linked" => {
+            let link = marker(repository, "test-wt-link");
+            if !link.exists() {
+                soyeht_platform::fs::symlink(repository.join(WORKTREES), &link).unwrap();
+            }
+            link.join(name)
+        }
+        "dotted" => repository
+            .join(WORKTREES)
+            .join("..")
+            .join(WORKTREES)
+            .join(name),
+        _ if is_checkout(path) => {
+            soyeht_platform::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+        }
+        _ => path.to_owned(),
     }
 }
 
@@ -45,7 +64,7 @@ fn is_checkout(path: &Path) -> bool {
 }
 
 fn list(repository: &Path) {
-    let mut paths: Vec<PathBuf> = fs::read_dir(repository.join(".test-worktrees"))
+    let mut paths: Vec<PathBuf> = fs::read_dir(repository.join(WORKTREES))
         .into_iter()
         .flatten()
         .filter_map(|entry| Some(entry.ok()?.path()))
@@ -70,7 +89,7 @@ fn list(repository: &Path) {
                 "branch": branch,
                 "head": {"sha": "abc"},
                 "worktree": {
-                    "path": shown(path),
+                    "path": shown(repository, path),
                     "changes": {
                         "staged": false,
                         "modified": changed,
@@ -119,9 +138,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let branch = arguments.last().cloned().unwrap_or_default();
-    let path = repository
-        .join(".test-worktrees")
-        .join(branch.replace('/', "-"));
+    let path = repository.join(WORKTREES).join(branch.replace('/', "-"));
     match command.as_str() {
         "switch" => {
             let known = format!("refs/heads/{branch}");
@@ -143,10 +160,13 @@ fn main() -> ExitCode {
             {
                 thread::sleep(Duration::from_millis(millis));
             }
-            println!("{}", json!({"path": shown(&path), "branch": branch}));
+            println!(
+                "{}",
+                json!({"path": shown(repository, &path), "branch": branch})
+            );
         }
         "remove" => {
-            let reported = shown(&path);
+            let reported = shown(repository, &path);
             if is_checkout(&path) {
                 let at = path.to_string_lossy().into_owned();
                 git(repository, &["worktree", "remove", "--force", &at]);

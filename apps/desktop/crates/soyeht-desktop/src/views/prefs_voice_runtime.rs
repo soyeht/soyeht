@@ -10,6 +10,7 @@ use crate::voice_models::VoiceModels;
 use crate::voice_models::runtime::{RuntimeRow, Standing};
 use crate::workbench::Workbench;
 use gpui::{AnyElement, Context, Div, Stateful, prelude::*, px};
+use soyeht_protocol::client_policy;
 use std::sync::Arc;
 
 const SUMMARY: &str = "The file the models above run on, from Microsoft's onnxruntime package. It is checked against its published hash before it is used, and the avatar build uses it too.";
@@ -85,7 +86,7 @@ fn runtime_button(
             Press::Retry => (
                 "voice-runtime-install",
                 Role::Secondary,
-                "Retry",
+                client_policy::RETRY,
                 VoiceModels::install_runtime,
             ),
             Press::Remove => (

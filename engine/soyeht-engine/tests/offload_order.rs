@@ -30,7 +30,8 @@ fn git(repository: &Path, arguments: &[&str]) {
     assert!(status.success());
 }
 
-/// Puts a `git` ahead of the real one on the engine's path that waits while [`hold_git`] holds it.
+/// Puts a `git` ahead of the real one on the path the engine starts git from, the launch `PATH`
+/// of a rig with a search path of its own, that waits while [`hold_git`] holds it.
 fn install_held_git(rig: &Rig) {
     let search = std::env::var("PATH").unwrap();
     let shim = rig.path.join("bin/git");
@@ -48,7 +49,7 @@ fn hold_git(rig: &Rig) -> Held {
 
 #[test]
 fn a_slow_file_diff_does_not_hold_back_the_next_file_on_its_connection() {
-    let rig = Rig::new();
+    let rig = Rig::with_own_search_path();
     let repository = rig.path.join("order-repository");
     fs::create_dir_all(&repository).unwrap();
     for name in ["a.txt", "b.txt"] {
@@ -91,7 +92,7 @@ fn a_slow_file_diff_does_not_hold_back_the_next_file_on_its_connection() {
 #[test]
 fn a_connection_reads_on_while_at_most_eight_of_its_diffs_are_in_progress() {
     const CAP: usize = 8;
-    let rig = Rig::new();
+    let rig = Rig::with_own_search_path();
     let repository = rig.path.join("cap-repository");
     fs::create_dir_all(&repository).unwrap();
     fs::write(repository.join("a.txt"), "a\n").unwrap();

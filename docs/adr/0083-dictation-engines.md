@@ -21,7 +21,7 @@ Mac, the iPad and the iPhone, and must live in Preferences.
   platforms, languages, whether it uses the vocabulary, its model (size, licence,
   installer, `isInstalled`, `remove`) when it needs an install, a runtime availability
   check, and a factory. "Requires install" is data: an engine requires an install exactly
-  when it has a model (`requiresInstall`).
+  when it has a model.
 - `DictationEngineRegistry` is the catalogue. Its first engine is the fallback: Apple's,
   which needs no download and runs everywhere the composer does.
 - `DictationCatalogue` (`apps/dictation`) is the app's list of engines. It is the only
