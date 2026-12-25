@@ -587,6 +587,12 @@ pub(crate) mod testing {
         }
     }
 
+    /// Lets `time` pass on the clock of the test, with what the window does meanwhile.
+    pub(crate) fn pass(cx: &mut gpui::TestAppContext, time: std::time::Duration) {
+        cx.executor().advance_clock(time);
+        cx.run_until_parked();
+    }
+
     /// What the engine of the machine in view tells the window.
     pub(crate) fn tell(window: &mut Workbench, events: Vec<Event>, cx: &mut Context<Workbench>) {
         let machine = window.machines.current.clone();

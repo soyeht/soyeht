@@ -112,7 +112,9 @@ pub fn millis(value: &Value) -> Vec<u128> {
 
 /// The cases listed under `key` in a file of `contracts/vectors`.
 pub fn cases(file: &str, key: &str) -> Vec<Value> {
-    vector(file)[key].as_array().unwrap().clone()
+    let cases = vector(file)[key].as_array().unwrap().clone();
+    assert!(!cases.is_empty(), "{file} has no cases of {key}");
+    cases
 }
 
 /// The strings of a JSON array of strings.
