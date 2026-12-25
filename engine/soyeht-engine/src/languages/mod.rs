@@ -1,7 +1,9 @@
 //! Durable language-server lifecycle and protocol routing.
 
 mod api;
+mod checkpoint;
 mod format;
+mod incoming;
 pub(crate) mod parking;
 mod retry;
 mod runtime;
@@ -11,4 +13,5 @@ mod uri;
 pub(crate) mod watching;
 mod writes;
 
-pub use state::{Completed, DiagnosticUpdate, Server, Service};
+pub use incoming::DiagnosticUpdate;
+pub use state::{Completed, Server, Service};

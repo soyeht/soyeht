@@ -51,16 +51,10 @@ struct PreferencesHarnesses: View {
       CustomHarnessEditor(
         client: client, original: editingHarness, isPresented: $showingEditor)
     }
-    .confirmationDialog(
-      "Remove \(pendingRemoval?.name ?? "custom agent")?",
-      isPresented: Binding(
-        get: { pendingRemoval != nil },
-        set: { if !$0 { pendingRemoval = nil } })
-    ) {
-      Button("Remove", role: .destructive) { removePendingHarness() }
-      Button("Cancel", role: .cancel) { pendingRemoval = nil }
-    } message: {
-      Text("Open panes using this agent must be closed first.")
+    .questionSheet(
+      pendingRemoval.map { .removingHarness(name: $0.name, about: $0.id) }
+    ) { answer in
+      if answer == .confirm { removePendingHarness() } else { pendingRemoval = nil }
     }
   }
 

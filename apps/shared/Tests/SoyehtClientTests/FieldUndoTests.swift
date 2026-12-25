@@ -4,7 +4,7 @@
   @testable import SoyehtClient
 
   /// A text of a pane, whose every change can be undone and redone.
-  @MainActor private final class PaneText {
+  @MainActor private final class FieldText {
     let history: UndoManager
     var value = 0
 
@@ -54,7 +54,7 @@
       editor.isFieldEditor = true
       window.contentView?.addSubview(editor)
       #expect(window.makeFirstResponder(editor))
-      let text = PaneText(panes)
+      let text = FieldText(panes)
       for (step, goesOn) in [
         (EditorHistoryDirection.undo, panes.undo), (.undo, panes.redo), (.redo, panes.undo),
       ] {

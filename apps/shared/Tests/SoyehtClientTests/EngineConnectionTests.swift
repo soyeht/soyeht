@@ -266,7 +266,7 @@
     stale.document.file.revision = created.document.file.revision
     client.writingDocuments[fileId] = stale
     #expect(try await client.listWritingBeats(fileId: fileId).beats.isEmpty)
-    let structure = try await client.loadWritingStructure(fileId: fileId)
+    let structure = try #require(try await client.loadWritingStructure(fileId: fileId))
     #expect(structure.scenes.map(\.heading) == ["INT. COFFEE SHOP - DAY"])
     #expect(structure.elements.map(\.kind) == [.scene_heading, .character])
     let saved = try await client.putWritingBeat(

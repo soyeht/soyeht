@@ -513,8 +513,7 @@
       keepFromPanes()
       guard isHeld(window, by: overlay) else { return nil }
       let responder = window.firstResponder
-      // Escape and Return belong to a word an input method is composing.
-      if (responder as? any NSTextInputClient)?.hasMarkedText() == true { return event }
+      if window.composesText { return event }
       if !overlay.readsPlainKeys, Self.closes(event, flags) {
         rule.close(overlay)
         return nil
