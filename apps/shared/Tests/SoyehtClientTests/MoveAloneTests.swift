@@ -235,7 +235,8 @@ private struct MovingWindow {
     #expect(window.rig.world.clock.withLock { $0 } == UInt64(ClientPolicy.requestTimeoutMs))
     #expect(sent(window.rig, "source move.cancel").isEmpty)
     let page = try #require(model.paused)
-    #expect(page.lines.first == ClientPolicy.movePausedCancellingHere)
+    let said = MoveWords.fill(ClientPolicy.movePausedCancellingHere, [("source", "Mac")])
+    #expect(page.lines.first == said)
     #expect(page.lines.count == 2 && page.actions == [.cancelMove])
   }
 
