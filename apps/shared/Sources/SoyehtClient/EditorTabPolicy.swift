@@ -40,6 +40,19 @@ public enum EditorTabPolicy {
     return tabs[(index + step) % tabs.count]
   }
 
+  /// The file `Cmd+Shift+]` or `Cmd+Shift+[` shows, or nil when the editor leaves the key to the
+  /// panes: with one file always, and at the end of its files when `anotherPaneTakesKey`. Nothing
+  /// else would take it there otherwise, so it goes around.
+  public static func keyed(
+    from current: String?, tabs: [String], forward: Bool, anotherPaneTakesKey: Bool
+  ) -> String? {
+    guard tabs.count > 1 else { return nil }
+    if anotherPaneTakesKey, let current, current == (forward ? tabs.last : tabs.first) {
+      return nil
+    }
+    return cycled(from: current, tabs: tabs, forward: forward)
+  }
+
   /// The engine index for dropping `moving` onto the slot of `target`.
   public static func dropIndex(moving: String, onto target: String, tabs: [String]) -> Int? {
     guard tabs.contains(moving), let index = tabs.firstIndex(of: target) else { return nil }
