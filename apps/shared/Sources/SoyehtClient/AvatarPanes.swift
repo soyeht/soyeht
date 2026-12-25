@@ -71,8 +71,16 @@ import SoyehtProtocol
     client?.agentReadEpoch(of: paneId) ?? AvatarReadEpoch()
   }
 
-  func submit(_ text: String, to paneId: String) async throws {
+  func submit(_ text: String, to paneId: String) async throws -> String? {
     try await client?.sendPromptNow(paneId, text: text)
+  }
+
+  func queuedPrompts(of paneId: String) -> [String] {
+    client?.agentPanes[paneId]?.queue.map(\.promptId) ?? []
+  }
+
+  func removeQueued(_ promptId: String, in paneId: String) {
+    client?.removeQueuedPrompt(paneId, promptId: promptId)
   }
 
   func cancelTurn(in paneId: String) { client?.cancelAgent(paneId) }

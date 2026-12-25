@@ -34,9 +34,16 @@ import Testing
   /// Reads that wait to be released one by one, to land in the order a test chooses.
   @ObservationIgnored var holdRefreshes = false
   @ObservationIgnored var held: [CheckedContinuation<Void, Never>] = []
-  func submit(_ text: String, to paneId: String) async throws {
+  /// The prompts that wait, as the pane shows them, and those taken out one by one.
+  @ObservationIgnored var queued: [String] = []
+  @ObservationIgnored var removed: [String] = []
+  func queuedPrompts(of paneId: String) -> [String] { queued }
+  func removeQueued(_ promptId: String, in paneId: String) { removed.append(promptId) }
+  /// The engine takes the first words as `sent-1`, the next as `sent-2`.
+  func submit(_ text: String, to paneId: String) async throws -> String? {
     if let refusal { throw refusal }
     submitted.append(text)
+    return "sent-\(submitted.count)"
   }
   func cancelTurn(in paneId: String) { cancels += 1 }
   func follow(_ paneId: String, viewer: AgentPaneViewer, _ following: Bool) {
@@ -168,6 +175,15 @@ func stoppingTheVoiceCancelsTheTurnOnlyWhileItRuns(running: Bool) async throws {
   bench.say("The answer to the next turn.", id: "m2")
   try await bench.eventually { bench.audio.played.count == 2 }
   #expect(await bench.voice.spoken.last == "The answer to the next turn.")
+}
+
+@MainActor @Test func aPersonWhoSpeaksAndStopsBeforeTheTurnTakesBackTheirWords() async throws {
+  let bench = Bench()
+  bench.session.toggleVoice()
+  try await bench.eventually { bench.audio.startCount == 1 }
+  bench.loop?.onTurn?(VoiceTurn(text: "hello"))
+  bench.loop?.onCancelReply?()
+  #expect(bench.host.cancels == 1, "on their way")
 }
 
 @MainActor @Test func aTurnThatEndsAsItsVoiceIsStoppedIsNotCancelled() async throws {

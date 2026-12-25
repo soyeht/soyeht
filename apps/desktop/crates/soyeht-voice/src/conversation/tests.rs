@@ -125,6 +125,7 @@ fn look<'a>(messages: &'a [TranscriptMessage], active: Option<&'a str>) -> Look<
         current: true,
         epoch: 0,
         active_prompt: active,
+        queue: &[],
         config: &PLAIN,
     }
 }
@@ -260,6 +261,45 @@ fn a_voice_stopped_after_its_turn_cancels_nothing_and_the_next_turn_is_spoken() 
     let next = [whole[0].clone(), reply("m2", "The next answer.", true)];
     conversation.observe(look(&next, Some("p2")));
     assert_eq!(probe.borrow().replies.last().unwrap().2, "m2");
+}
+
+/// The person says "read it" and stops before its turn begins: what the stop asks while `queue`
+/// waits, once the engine took the words as `taken`.
+fn stopped_before_the_turn(taken: Option<&str>, queue: &[&str], active: Option<&str>) -> Vec<Step> {
+    let (mut conversation, probe) = talking_started();
+    probe.borrow_mut().outputs = vec![turn("read it")];
+    conversation.observe(look(&[], None));
+    if let Some(prompt) = taken {
+        conversation.turn_taken("read it", prompt);
+    }
+    let waiting = |id: &&str| {
+        serde_json::from_value(json!({"promptId": id, "text": "", "origin": "human",
+            "status": "queued", "queuedAt": "2026-12-24T10:00:00Z"}))
+        .unwrap()
+    };
+    let queue: Vec<soyeht_protocol::PromptItem> = queue.iter().map(waiting).collect();
+    probe.borrow_mut().outputs = vec![LoopOutput::CancelReply];
+    let steps = conversation.observe(Look {
+        queue: &queue,
+        ..look(&[], active)
+    });
+    // They are answered for: a second stop asks nothing.
+    probe.borrow_mut().outputs = vec![LoopOutput::CancelReply];
+    assert!(conversation.observe(look(&[], None)).is_empty());
+    steps
+}
+
+#[test]
+fn words_stopped_before_their_turn_are_taken_out_alone_or_cancelled_on_their_way() {
+    let taken_out = [Step::Remove("p2".into())];
+    let waits = ["other", "p2"];
+    assert_eq!(stopped_before_the_turn(Some("p2"), &waits, None), taken_out);
+    let behind = stopped_before_the_turn(Some("p2"), &waits, Some("p1"));
+    assert_eq!(behind, taken_out);
+    // The queue the window holds may still name the prompt whose turn has begun.
+    let begun = stopped_before_the_turn(Some("p2"), &waits, Some("p2"));
+    assert_eq!(begun, [Step::Cancel]);
+    assert_eq!(stopped_before_the_turn(None, &[], None), [Step::Cancel]);
 }
 
 #[test]
@@ -724,4 +764,16 @@ fn a_turn_the_person_typed_is_not_one_the_voice_sent() {
     conversation.observe(look(&[said("p1", "typed")], Some("p1")));
     conversation.turn_refused("spoken");
     assert_eq!(probe.borrow().ended, 1, "the spoken turn is still waiting");
+}
+
+#[test]
+fn a_turn_the_engine_took_waits_while_another_begins_whose_message_is_not_seen() {
+    let (mut conversation, probe) = talking_started();
+    probe.borrow_mut().outputs = vec![turn("spoken")];
+    conversation.observe(look(&[], None));
+    conversation.turn_taken("spoken", "p2");
+    conversation.observe(look(&[], Some("p1")));
+    probe.borrow_mut().outputs = vec![LoopOutput::CancelReply];
+    let steps = conversation.observe(look(&[], None));
+    assert_eq!(steps, [Step::Remove("p2".into())]);
 }

@@ -306,6 +306,7 @@ impl State {
                 name: EventName::PaneUpdate,
                 params,
             } => self.skipped_text(params).is_none(),
+            Event::PromptTaken { .. } => false,
             _ => true,
         }
     }
@@ -377,6 +378,8 @@ impl State {
                 self.workspace_opened(ticket, workspace)
             }
             Event::PromptReturned(returned) => self.return_prompt(returned),
+            // For the avatar's conversation, which the window tells.
+            Event::PromptTaken { .. } => Vec::new(),
             Event::OpenFailed { ticket } => {
                 self.fail_request(ticket);
                 Vec::new()

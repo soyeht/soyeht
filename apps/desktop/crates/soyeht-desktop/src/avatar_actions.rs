@@ -106,6 +106,7 @@ fn observe_avatar(
         current: view.is_some_and(soyeht_client::agent::AgentView::is_current),
         epoch: view.map_or(0, soyeht_client::agent::AgentView::read_epoch),
         active_prompt: active,
+        queue: view.map_or(&[], |view| view.cards.queue.as_slice()),
         config: &avatar.config,
     })
 }
@@ -141,6 +142,7 @@ fn carry_out(wb: &mut Workbench, pane_id: &str, steps: Vec<Step>, cx: &mut Conte
                 }
             }
             Step::Cancel => wb.cancel_turn(pane_id),
+            Step::Remove(prompt_id) => wb.remove_queued(pane_id, &prompt_id),
         }
     }
 }
@@ -150,6 +152,14 @@ fn carry_out(wb: &mut Workbench, pane_id: &str, steps: Vec<Step>, cx: &mut Conte
 pub(crate) fn prompt_returned(wb: &Workbench, pane_id: &str, typed: &str) {
     if let Some(conversation) = conversation_of(wb, pane_id) {
         conversation.borrow_mut().turn_refused(typed);
+    }
+}
+
+/// The engine took what `typed` holds, for `pane_id`, as `prompt_id`: a conversation that sent it
+/// as a turn the person spoke can take it out of the queue while it waits.
+pub(crate) fn prompt_taken(wb: &Workbench, pane_id: &str, typed: &str, prompt_id: &str) {
+    if let Some(conversation) = conversation_of(wb, pane_id) {
+        conversation.borrow_mut().turn_taken(typed, prompt_id);
     }
 }
 

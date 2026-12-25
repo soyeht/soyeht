@@ -30,6 +30,16 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
                 epoch,
             })
         }
+        // An answer with no id tells nothing, and is no failure: the engine has the message.
+        Command::Prompt {
+            pane_id,
+            typed: Some(typed),
+            ..
+        } => result["promptId"].as_str().map(|id| Event::PromptTaken {
+            pane_id: pane_id.clone(),
+            typed: typed.clone(),
+            prompt_id: id.to_owned(),
+        }),
         Command::ResetConversation { pane_id } => Some(Event::ConversationStartedOver {
             pane_id: pane_id.clone(),
         }),

@@ -169,26 +169,24 @@ extension WatchRelay {
     ack(.refused(WatchAck.Code.unknownWorkspace), to: envelope)
   }
 
-  /// The host and the pane of the avatar of a workspace, when the phone has one.
-  private func target(of workspaceId: String) -> (any WatchRelayHost, String)? {
-    host?.session(forWorkspace: workspaceId).flatMap { session in
-      host.map { ($0, session.paneId) }
-    }
+  /// The host and the conversation with the avatar of a workspace, when the phone has one.
+  private func target(of workspaceId: String) -> (any WatchRelayHost, AvatarPaneSession)? {
+    host?.session(forWorkspace: workspaceId).flatMap { avatar in host.map { ($0, avatar) } }
   }
 
   /// Runs a command that names a workspace for a watch that is being served, when the phone has
   /// that workspace's avatar and reaches the engine; else it is refused.
   private func gated(
     _ workspaceId: String, _ session: String, _ envelope: WatchEnvelope,
-    _ command: @MainActor (any WatchRelayHost, String, String) async -> WatchEnvelope?
+    _ command: @MainActor (any WatchRelayHost, AvatarPaneSession, String) async -> WatchEnvelope?
   ) async -> WatchEnvelope? {
-    guard let (host, pane) = target(of: workspaceId), let watchId = peers[session]?.watchId else {
+    guard let (host, avatar) = target(of: workspaceId), let watchId = peers[session]?.watchId else {
       return unknown(envelope)
     }
     guard host.engine == .online else {
       return ack(.refused(WatchAck.Code.engineOffline), to: envelope)
     }
-    return await command(host, pane, watchId)
+    return await command(host, avatar, watchId)
   }
 
   /// Does `work` once for a key of a watch: a repeat of it, while it runs or after it succeeded,
@@ -213,12 +211,12 @@ extension WatchRelay {
   private func prompt(_ value: WatchPrompt, _ session: String, _ envelope: WatchEnvelope) async
     -> WatchEnvelope?
   {
-    await gated(value.workspaceId, session, envelope) { host, pane, watchId in
+    await gated(value.workspaceId, session, envelope) { _, avatar, watchId in
       // A prompt the phone has taken is not sent again when the watch repeats it, even in a new
       // session of the same watch.
       let result = await once(watchId + "/prompt", value.key) { [self] in
         do {
-          try await host.submit(value.text, to: pane)
+          try await avatar.submit(value.text).value
           notices[value.workspaceId] = nil
           return .accepted
         } catch {
@@ -232,9 +230,9 @@ extension WatchRelay {
   }
 
   private func stop(_ workspaceId: String, _ envelope: WatchEnvelope) -> WatchEnvelope? {
-    guard let (host, pane) = target(of: workspaceId) else { return unknown(envelope) }
+    guard let (_, avatar) = target(of: workspaceId) else { return unknown(envelope) }
     feeds[workspaceId]?.stop()
-    host.stopTurn(in: pane)
+    avatar.stopTurn()
     for (id, peer) in peers where peer.selected == workspaceId {
       guard let upTo = peers[id]?.speech.stop(), upTo > 0 else { continue }
       Task { _ = await send(.speechStop(WatchSpeechStop(upTo: upTo)), to: id) }
@@ -245,7 +243,8 @@ extension WatchRelay {
   private func answer(_ value: WatchPermissionAnswer, _ session: String, _ envelope: WatchEnvelope)
     async -> WatchEnvelope?
   {
-    await gated(value.workspaceId, session, envelope) { host, pane, watchId in
+    await gated(value.workspaceId, session, envelope) { host, avatar, watchId in
+      let pane = avatar.paneId
       let result = await once(watchId + "/answer", value.requestId) {
         // Only a question the watch was sent (and could show in full) is answered from it.
         guard let request = host.permission(of: pane), request.requestId == value.requestId,

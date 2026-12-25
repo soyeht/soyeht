@@ -188,6 +188,7 @@ fn look(conversation: &RefCell<Conversation>, current: bool) {
         current,
         epoch: 0,
         active_prompt: None,
+        queue: &[],
         config: &config,
     }));
 }

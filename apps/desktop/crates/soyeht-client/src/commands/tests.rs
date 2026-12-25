@@ -369,6 +369,28 @@ fn a_page_of_the_transcript_carries_its_cursor() {
 }
 
 #[test]
+fn a_prompt_the_engine_took_is_told_by_its_id_to_whoever_typed_it() {
+    let sent = Command::Prompt {
+        pane_id: "p".into(),
+        text: "sent".into(),
+        attachments: vec![],
+        typed: Some("typed".into()),
+    };
+    let answer = serde_json::json!({"promptId": "p7", "queued": true});
+    let Some(Event::PromptTaken {
+        pane_id,
+        typed,
+        prompt_id,
+    }) = outcome(&sent, answer).unwrap()
+    else {
+        panic!("the id is told");
+    };
+    assert_eq!([pane_id, typed, prompt_id], ["p", "typed", "p7"]);
+    // The engine has the message: an answer that says less does not send it back.
+    assert!(outcome(&sent, serde_json::json!({})).unwrap().is_none());
+}
+
+#[test]
 fn only_fetches_run_in_the_background_and_only_opening_a_pane_has_a_ticket() {
     assert!(Command::LoadUsage.is_background());
     assert!(

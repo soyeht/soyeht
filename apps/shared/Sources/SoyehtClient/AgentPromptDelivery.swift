@@ -17,29 +17,33 @@ extension EngineClient {
     drafts.sendFirst(text, to: paneId, client: self)
   }
 
+  /// Returns the engine's id of the prompt, once the pane was read again.
+  @discardableResult
   func sendPromptNow(
     _ paneId: String, text: String, attachments drafts: [AgentAttachmentDraft] = []
-  ) async throws {
-    try await deliverPrompt(paneId, text: text, attachments: drafts)
+  ) async throws -> String? {
+    let promptId = try await deliverPrompt(paneId, text: text, attachments: drafts)
     try await loadAgentPane(paneId, replacing: false)
+    return promptId
   }
 
   /// Sends the prompt and returns once the engine has accepted it. Throws when it did not: a
   /// refusal, a timeout, a connection that closed, a prompt over the limit. What follows the
   /// acceptance (reading the transcript again) is not part of it, so a caller that keeps the
-  /// prompt until this returns never keeps one the engine has.
+  /// prompt until this returns never keeps one the engine has. Returns the engine's id of it.
+  @discardableResult
   func deliverPrompt(
     _ paneId: String, text: String, attachments drafts: [AgentAttachmentDraft]
-  ) async throws {
+  ) async throws -> String? {
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty else { return }
+    guard !text.isEmpty else { return nil }
     let draft = agentWebDrafts[paneId]
     let prompt = draft.map { $0.markdown + "\n\n## Request\n\n" + text } ?? text
     guard prompt.utf8.count <= ProtocolLimits.promptBytes else {
       throw ClientFailure.invalidFrame
     }
     let (attachments, frames) = Self.promptAttachments(web: draft, drafts: drafts)
-    _ = try await mutation(
+    let result = try await mutation(
       .panePrompt,
       PanePromptParams(
         paneId: paneId, text: prompt, origin: .human,
@@ -47,5 +51,6 @@ extension EngineClient {
         idempotencyKey: UUID().uuidString),
       attachments: frames)
     agentWebDrafts.removeValue(forKey: paneId)
+    return result["promptId"].string
   }
 }

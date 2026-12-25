@@ -251,6 +251,7 @@ mod tests {
             current,
             epoch: 0,
             active_prompt: None,
+            queue: &[],
             config: &config,
         };
         conversation.observe(look(false));

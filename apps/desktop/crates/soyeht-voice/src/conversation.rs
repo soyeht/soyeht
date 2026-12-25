@@ -9,7 +9,7 @@ use crate::{
     Face, Help, Remedy, ReplyDiff, SpeechGate, System, VoiceTurnPhase,
     pane::{Mode, face, mode, prompt_for},
 };
-use soyeht_protocol::{TranscriptKind, TranscriptMessage, TranscriptRole};
+use soyeht_protocol::{PromptItem, TranscriptKind, TranscriptMessage, TranscriptRole};
 
 /// The avatar's own voice as the stage hears it: where the audio that plays now is in its clip,
 /// and how loud it is (0 to 1, a root-mean-square level of samples in -1 to 1).
@@ -98,6 +98,9 @@ pub enum Step {
     Send { text: String, spoken: String },
     /// Cancel the agent's turn.
     Cancel,
+    /// Take the waiting prompt of this id, and no other, out of the queue. One that no longer
+    /// waits changes nothing.
+    Remove(String),
 }
 
 /// What the window sees of the pane when it looks.
@@ -111,8 +114,37 @@ pub struct Look<'a> {
     pub epoch: u64,
     /// The prompt the agent is working on, or none.
     pub active_prompt: Option<&'a str>,
+    /// The prompts that wait for the agent, oldest first.
+    pub queue: &'a [PromptItem],
     /// What a session started now is made from.
     pub config: &'a SessionConfig,
+}
+
+/// A turn the person said that was sent and is not yet known to have begun.
+struct Spoken {
+    /// The prompt as sent.
+    sent: String,
+    /// What the person said.
+    said: String,
+    /// The engine's id of it, once the engine took it.
+    prompt: Option<String>,
+}
+
+/// What the person's stop asks of the engine. `last` is their last turn not known to have begun:
+/// when it still waits it is taken out alone, so that no message in front of it is. Otherwise the
+/// turn that runs is cancelled, or the words whose prompt has no id yet. Often there is neither
+/// and only the voice plays: a cancel would then take the next waiting message, which nobody
+/// asked for.
+fn stop_turn(last: Option<Spoken>, look: &Look<'_>) -> Option<Step> {
+    let waits = |id: &String| {
+        look.active_prompt.is_none_or(|active| {
+            active != id.as_str() && look.queue.iter().any(|item| item.prompt_id == *id)
+        })
+    };
+    match last {
+        Some(turn) => Some(turn.prompt.filter(waits).map_or(Step::Cancel, Step::Remove)),
+        None => look.active_prompt.map(|_| Step::Cancel),
+    }
 }
 
 pub struct Conversation {
@@ -145,9 +177,8 @@ pub struct Conversation {
     /// The engine did not take a message: shown until the next turn begins, whatever the session
     /// does meanwhile.
     refusal: Option<String>,
-    /// The turns sent and not yet known to be taken, oldest first: the prompt as sent, and what the
-    /// person said.
-    spoken: Vec<(String, String)>,
+    /// The turns sent and not yet known to have begun, oldest first.
+    spoken: Vec<Spoken>,
     face: Face,
 }
 
@@ -250,11 +281,19 @@ impl Conversation {
         self.reconcile()
     }
 
+    /// The engine took the turn the person said as `typed`, as its prompt `prompt`.
+    pub fn turn_taken(&mut self, typed: &str, prompt: &str) {
+        let sent = |turn: &&mut Spoken| turn.prompt.is_none() && turn.said == typed;
+        if let Some(turn) = self.spoken.iter_mut().find(sent) {
+            turn.prompt = Some(prompt.to_owned());
+        }
+    }
+
     /// The engine did not take the turn the person said as `typed` (it gave it back): the wait for
     /// its reply is over, and the reason shows until the next turn begins. A message the person
     /// typed is no business of the voice and is not this.
     pub fn turn_refused(&mut self, typed: &str) {
-        let Some(sent) = self.spoken.iter().position(|(_, said)| said == typed) else {
+        let Some(sent) = self.spoken.iter().position(|turn| turn.said == typed) else {
             return;
         };
         self.spoken.remove(sent);
@@ -377,13 +416,14 @@ impl Conversation {
                 && message.kind == TranscriptKind::Message
                 && message.prompt_id.as_deref() == Some(prompt)
         });
-        let taken = match said {
-            Some(message) => self
-                .spoken
-                .iter()
-                .position(|(sent, _)| sent.trim() == message.text.trim()),
-            None => (!self.spoken.is_empty()).then_some(0),
-        };
+        let taken = self
+            .spoken
+            .iter()
+            .position(|turn| match (&turn.prompt, said) {
+                (Some(id), _) => id == prompt,
+                (None, Some(message)) => turn.sent.trim() == message.text.trim(),
+                (None, None) => true,
+            });
         if let Some(taken) = taken {
             self.spoken.remove(taken);
         }
@@ -430,15 +470,15 @@ impl Conversation {
                         text: sent.clone(),
                         spoken: text.clone(),
                     });
-                    self.spoken.push((sent, text));
+                    self.spoken.push(Spoken {
+                        sent,
+                        said: text,
+                        prompt: None,
+                    });
                 }
                 LoopOutput::CancelReply => {
                     self.gate.cancel(look.messages, look.active_prompt);
-                    // Often the turn is over and only the voice still plays: a cancel would then
-                    // take the next waiting message, which nobody asked for.
-                    if look.active_prompt.is_some() {
-                        steps.push(Step::Cancel);
-                    }
+                    steps.extend(stop_turn(self.spoken.pop(), look));
                 }
             }
         }
