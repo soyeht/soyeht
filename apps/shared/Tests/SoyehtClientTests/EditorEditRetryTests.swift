@@ -114,9 +114,10 @@ func aCommandThatChangesTheTextSendsWhatIsHeldFirst(method: RequestMethod) async
 
 /// A frozen engine does what it was sent once it goes on. The person saw nothing happen and was
 /// told so: nothing may happen then, and nothing is asked again on the next connection.
+/// A plain save changes no text (contract 09, item 14a), so it is not one of them.
 @MainActor
 @Test(
-  arguments: commandsThatChangeTheText + [
+  arguments: commandsThatChangeTheText.filter { $0 != .fileSave } + [
     .editorReviewComment, .projectEntryCreate, .projectEntryRename, .projectEntryDelete,
   ])
 func aCommandAFrozenEngineDoesNotAnswerIsNeverDoneLater(method: RequestMethod) async throws {
