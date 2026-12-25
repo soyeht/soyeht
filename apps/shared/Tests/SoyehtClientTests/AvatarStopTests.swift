@@ -34,6 +34,32 @@ func wordsThatWaitAreTakenOutAloneWhenThePersonStops(active: String?) async thro
   #expect(stop.host.cancels == (active == nil ? 0 : 1))
 }
 
+@MainActor @Test func aTurnThatBeginsAsItsWordsAreTakenOutIsCancelledOnce() async throws {
+  let stop = Stop()
+  try await stop.session.submit("Read it").value
+  stop.host.queued = ["other", "sent-1"]
+  stop.session.stopTurn()
+  // The removal found nothing: the turn had begun, and the pane says so only now.
+  stop.host.active = "sent-1"
+  try await waitUntil { stop.host.cancels == 1 }
+  // Another turn, and the end of all, are none of it.
+  for prompt in ["other", "sent-1", nil] {
+    stop.host.active = prompt
+    try await Task.sleep(for: .milliseconds(30))
+  }
+  #expect(stop.host.cancels == 1)
+}
+
+@MainActor @Test func aTurnOfOthersThatBeginsAfterTheStopIsNotCancelled() async throws {
+  let stop = Stop()
+  try await stop.session.submit("Read it").value
+  stop.host.queued = ["other", "sent-1"]
+  stop.session.stopTurn()
+  stop.host.active = "other"
+  try await waitUntil { stop.session.state == .thinking }
+  #expect(stop.host.cancels == 0)
+}
+
 @MainActor @Test func wordsOnTheirWayToTheEngineAreCancelledWhenThePersonStops() async throws {
   let stop = Stop()
   let sending = stop.session.submit("Read it")

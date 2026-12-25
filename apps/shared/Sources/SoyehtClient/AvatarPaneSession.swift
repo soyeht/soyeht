@@ -129,6 +129,8 @@ extension AvatarPaneHost {
   /// The person's last words the engine took, as its prompt, and how many it has not answered for.
   @ObservationIgnored private var sentPrompt: String?
   @ObservationIgnored private var leaving = 0
+  /// Words the person stopped as they waited: if their turn begins all the same, it is cancelled.
+  @ObservationIgnored private var stopping: String?
   @ObservationIgnored private var following = false
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var watching = false
@@ -381,13 +383,18 @@ extension AvatarPaneHost {
   /// taken out alone, so that no message in front of them is. Otherwise the turn that runs is
   /// cancelled, or the words whose prompt has no id yet. Often there is neither and only the voice
   /// plays: a cancel would then take the next waiting message, which nobody asked for.
+  ///
+  /// The turn may begin before the engine is asked to take the words out, which then takes
+  /// nothing. The wish to stop stays with that prompt, and `take` cancels it when it is seen to run.
   func stopTurn() {
     let active = host.activePrompt(of: paneId)
     if leaving == 0, let sentPrompt, sentPrompt != active,
       host.queuedPrompts(of: paneId).contains(sentPrompt)
     {
+      stopping = sentPrompt
       host.removeQueued(sentPrompt, in: paneId)
     } else if active != nil || leaving > 0 {
+      if stopping == active { stopping = nil }
       host.cancelTurn(in: paneId)
     }
   }
@@ -459,6 +466,11 @@ extension AvatarPaneHost {
       Task { await catchUp() }
     }
     epoch = look.epoch
+    if let stopping, stopping == look.activePrompt {
+      self.stopping = nil
+      gate.cancel(over: host.transcript(of: paneId), activePrompt: stopping)
+      host.cancelTurn(in: paneId)
+    }
     let hears = look.voice?.listens ?? false
     let new = AvatarPaneRule.state(
       voice: look.voice?.state ?? .idle, phase: look.voice?.phase ?? .off, hearsPerson: hears,

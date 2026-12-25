@@ -179,6 +179,9 @@ pub struct Conversation {
     refusal: Option<String>,
     /// The turns sent and not yet known to have begun, oldest first.
     spoken: Vec<Spoken>,
+    /// The prompt of words the person stopped as they waited. The turn may begin before the engine
+    /// is asked to take them out, which then takes nothing: it is cancelled when it is seen to run.
+    stopping: Option<String>,
     face: Face,
 }
 
@@ -208,6 +211,7 @@ impl Conversation {
             notice_help: None,
             refusal: None,
             spoken: Vec::new(),
+            stopping: None,
             face: Face::Idle,
         }
     }
@@ -374,6 +378,14 @@ impl Conversation {
         }
         self.start_loop(&look, &mut steps);
         self.take_from_loop(&look, &mut steps);
+        if look.active_prompt.is_some() && self.stopping.as_deref() == look.active_prompt {
+            self.stopping = None;
+            // A stop in this same look has asked for it already.
+            if !steps.contains(&Step::Cancel) {
+                self.gate.cancel(look.messages, look.active_prompt);
+                steps.push(Step::Cancel);
+            }
+        }
         self.watch_loop(&mut steps);
         if self.caught_up {
             for reply in self.diff.updates(look.messages) {
@@ -478,7 +490,11 @@ impl Conversation {
                 }
                 LoopOutput::CancelReply => {
                     self.gate.cancel(look.messages, look.active_prompt);
-                    steps.extend(stop_turn(self.spoken.pop(), look));
+                    let step = stop_turn(self.spoken.pop(), look);
+                    if let Some(Step::Remove(prompt)) = &step {
+                        self.stopping = Some(prompt.clone());
+                    }
+                    steps.extend(step);
                 }
             }
         }

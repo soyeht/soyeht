@@ -265,7 +265,11 @@ fn a_voice_stopped_after_its_turn_cancels_nothing_and_the_next_turn_is_spoken() 
 
 /// The person says "read it" and stops before its turn begins: what the stop asks while `queue`
 /// waits, once the engine took the words as `taken`.
-fn stopped_before_the_turn(taken: Option<&str>, queue: &[&str], active: Option<&str>) -> Vec<Step> {
+fn stopped_before_the_turn(
+    taken: Option<&str>,
+    queue: &[&str],
+    active: Option<&str>,
+) -> (Vec<Step>, Conversation) {
     let (mut conversation, probe) = talking_started();
     probe.borrow_mut().outputs = vec![turn("read it")];
     conversation.observe(look(&[], None));
@@ -286,20 +290,27 @@ fn stopped_before_the_turn(taken: Option<&str>, queue: &[&str], active: Option<&
     // They are answered for: a second stop asks nothing.
     probe.borrow_mut().outputs = vec![LoopOutput::CancelReply];
     assert!(conversation.observe(look(&[], None)).is_empty());
-    steps
+    (steps, conversation)
 }
 
 #[test]
 fn words_stopped_before_their_turn_are_taken_out_alone_or_cancelled_on_their_way() {
     let taken_out = [Step::Remove("p2".into())];
     let waits = ["other", "p2"];
-    assert_eq!(stopped_before_the_turn(Some("p2"), &waits, None), taken_out);
-    let behind = stopped_before_the_turn(Some("p2"), &waits, Some("p1"));
+    let (steps, mut conversation) = stopped_before_the_turn(Some("p2"), &waits, None);
+    assert_eq!(steps, taken_out);
+    // The removal came too late: the turn begins and is cancelled, once, and no other is.
+    let mut seen = |active| conversation.observe(look(&[], Some(active)));
+    assert!(seen("other").is_empty());
+    assert_eq!(seen("p2"), [Step::Cancel]);
+    assert!(seen("p2").is_empty());
+
+    let (behind, _) = stopped_before_the_turn(Some("p2"), &waits, Some("p1"));
     assert_eq!(behind, taken_out);
     // The queue the window holds may still name the prompt whose turn has begun.
-    let begun = stopped_before_the_turn(Some("p2"), &waits, Some("p2"));
+    let (begun, _) = stopped_before_the_turn(Some("p2"), &waits, Some("p2"));
     assert_eq!(begun, [Step::Cancel]);
-    assert_eq!(stopped_before_the_turn(None, &[], None), [Step::Cancel]);
+    assert_eq!(stopped_before_the_turn(None, &[], None).0, [Step::Cancel]);
 }
 
 #[test]

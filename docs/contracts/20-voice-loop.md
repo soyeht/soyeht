@@ -414,7 +414,9 @@ phone draw a stage (`MacAvatarStage`, `PhoneAvatarStage`) and `AvatarPaneControl
 - **Talking over the avatar.** The loop's `onCancelReply` stops what the person means, in this order. Words of
   theirs that this conversation sent last and that still wait in the queue are taken out alone
   (`pane.queue.remove` with their prompt id), so that nobody else's message in front of them is, nor the turn that
-  runs meanwhile. Otherwise `pane.cancel` is sent while the pane has an active prompt, or while the engine has not
+  runs meanwhile. Their turn may begin before the engine gets that request, which then takes nothing out: the
+  conversation keeps the wish to stop with that prompt id, and sends `pane.cancel` when it sees that prompt become
+  the active one, and no other. Otherwise `pane.cancel` is sent while the pane has an active prompt, or while the engine has not
   answered for the words yet and their id is not known (the plain cancel then takes the message whose turn is about
   to begin, which is theirs unless another waits in front). Otherwise only the voice plays, and stopping it is all
   the person asked for: a `pane.cancel` with no turn takes the next waiting message (contract 04), so none is sent.
