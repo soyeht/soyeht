@@ -114,7 +114,7 @@
 
     /// What has the keyboard, for a test that fails: AppKit gives a view it, and SwiftUI knows of it
     /// only when it gave it itself.
-    var holder: Comment {
+    var holder: Testing.Comment {
       "The keyboard is with \(window.firstResponder.map { "\(type(of: $0))" } ?? "none")"
     }
 
