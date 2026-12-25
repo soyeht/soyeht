@@ -14,7 +14,7 @@ struct WritingTextViewport: WritingScrollViewport {
   let onFormatShortcut: (WritingFormatKind, SoyehtProtocol.TextRange) -> Void
 
   @MainActor
-  final class Coordinator: WritingTextDelegate, WritingTextCoordinator, WritingViewportCoordinator {
+  final class Coordinator: WritingTextDelegate, WritingViewportCoordinator {
     var parent: WritingTextViewport
     var client: EngineClient { parent.client }
     var file: EditorFileView { parent.view }

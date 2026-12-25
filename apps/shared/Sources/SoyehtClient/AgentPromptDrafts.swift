@@ -18,9 +18,12 @@ public final class AgentPromptDrafts {
   /// Not observed: a view asks for the pane's attachments while it is built, and the object
   /// is observable on its own.
   @ObservationIgnored private var staged: [String: AgentComposerAttachments] = [:]
-  /// The panes whose composer had the keyboard when its view went away. The view is drawn again
-  /// when a tab is opened, and the keyboard goes back to the composer that had it.
+  /// The panes whose composer had the keyboard when its view went away, or when a pane beside it
+  /// was selected. The keyboard goes back to the composer that had it.
   @ObservationIgnored private var composersWithFocus: Set<String> = []
+  /// Of those, the ones that were left and have not said yet that they lost the keyboard: that comes
+  /// a moment later, when the person can be back.
+  @ObservationIgnored private var left: Set<String> = []
   @ObservationIgnored private var carets: [String: AgentComposerCaret] = [:]
 
   init() {}
@@ -108,7 +111,7 @@ public final class AgentPromptDrafts {
   func discard(_ paneId: String) {
     texts[paneId] = nil
     staged[paneId] = nil
-    composersWithFocus.remove(paneId)
+    _ = takeFocus(for: paneId)
     carets[paneId] = nil
   }
 
@@ -120,11 +123,45 @@ public final class AgentPromptDrafts {
     return created
   }
 
-  /// Notes whether the pane's composer has the keyboard, as its view goes away.
-  func keepFocus(_ focused: Bool, for paneId: String) {
-    if focused { composersWithFocus.insert(paneId) } else { composersWithFocus.remove(paneId) }
+  /// Notes that the pane's composer took the keyboard, or lost it. One that lost it because
+  /// another pane was `selected` had it to the end: the text of that pane takes the keyboard
+  /// before or after this composer goes away.
+  func keepFocus(_ focused: Bool, for paneId: String, selected: Bool) {
+    if focused {
+      composersWithFocus.insert(paneId)
+      left.remove(paneId)
+    } else if left.remove(paneId) == nil, selected {
+      composersWithFocus.remove(paneId)
+    }
   }
 
-  /// Whether the composer had the keyboard when it went away; asking takes the note back.
-  func takeFocus(for paneId: String) -> Bool { composersWithFocus.remove(paneId) != nil }
+  /// What a composer says late, when its pane is not selected any more.
+  enum LateFocus { case took, lost }
+
+  /// The composer has the keyboard, or has it no more, which it says a moment after it is so. Notes
+  /// it, and returns what it says when the keyboard is for the pane selected now. A composer that
+  /// `returned`, and was not clicked, may get the keyboard only after the person has left: it is not
+  /// noted as one that had it, and gives it up.
+  func focusChanged(
+    _ focused: Bool, returned: Bool, for paneId: String, selected: Bool
+  ) -> LateFocus? {
+    if focused, returned, !selected { return .took }
+    keepFocus(focused, for: paneId, selected: selected)
+    return focused || selected ? nil : .lost
+  }
+
+  /// Another pane is selected: the composer gives the keyboard up, and its field the cursor with it.
+  func leave(_ paneId: String) {
+    carets[paneId]?.keep(in: text(for: paneId))
+    if hadFocus(paneId) { left.insert(paneId) }
+  }
+
+  /// Whether the composer had the keyboard when it went away, or when another pane was selected.
+  func hadFocus(_ paneId: String) -> Bool { composersWithFocus.contains(paneId) }
+
+  /// The same, and takes the note back.
+  func takeFocus(for paneId: String) -> Bool {
+    left.remove(paneId)
+    return composersWithFocus.remove(paneId) != nil
+  }
 }

@@ -76,6 +76,14 @@ public struct EditorWrapLayout: Equatable, Sendable {
     max(Int(totalLines), lineCount) - lineCount + rowCount
   }
 
+  /// The row of the whole document where `line` starts; the inverse of `logicalLine`.
+  func documentRow(ofLine line: UInt32, fromLine: UInt32) -> Int {
+    let inPage = Int(line) - Int(fromLine)
+    if inPage < 0 { return Int(line) }
+    if inPage < lineCount { return Int(fromLine) + rowStarts[inPage] }
+    return Int(line) - lineCount + rowCount
+  }
+
   /// The logical line shown at `row` of the whole document.
   public func logicalLine(atDocumentRow row: Int, fromLine: UInt32) -> UInt32 {
     let first = Int(fromLine)

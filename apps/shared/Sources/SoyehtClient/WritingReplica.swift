@@ -53,6 +53,7 @@ extension EngineClient {
     view.document.sidecarRevision = event.sidecarRevision
     writingDocuments[event.fileId] = view
     if var file = editorFiles[event.fileId] {
+      file.keepTextRevision(before: event.revision)
       file.file.revision = event.revision
       editorFiles[event.fileId] = file
     }
@@ -185,7 +186,7 @@ extension EngineClient {
       if let page = self.part(covering: range, in: fileId) {
         throw ClientFailure.editorCommand(WritingDisplayText.formatOfPart(page))
       }
-      return try await self.mutation(
+      return try await self.sendEditorCommand(
         .writingFormat,
         WritingFormatParams(
           fileId: fileId, baseRevision: revision, range: range, kind: kind, value: value,
@@ -257,7 +258,7 @@ extension EngineClient {
     let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
       revision in
       try unmoved()
-      return try await self.mutation(
+      return try await self.sendEditorCommand(
         .writingVariantSelect,
         WritingVariantSelectParams(
           fileId: fileId, lineId: lineId, variantId: variantId,
@@ -276,7 +277,7 @@ extension EngineClient {
     let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
       revision in
       try unmoved()
-      return try await self.mutation(
+      return try await self.sendEditorCommand(
         .writingVariantRemove,
         WritingVariantRemoveParams(
           fileId: fileId, lineId: lineId, variantId: variantId,
@@ -355,7 +356,7 @@ extension EngineClient {
     _ fileId: String, changesText: Bool = false, operation: (String) async throws -> Value
   ) async throws -> Value {
     if changesText {
-      try await settleEditorWritesFully(fileId)
+      try await takeEditorCommand(fileId)
     } else {
       await settleEditorWrites(fileId)
     }

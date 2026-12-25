@@ -312,8 +312,9 @@ struct WorkspaceWindow: View {
   }
   private func closeWorkspace(_ workspaceId: String, answered question: CloseConfirmation?) {
     let wasSelected = selectedTaskWorkspaceId == workspaceId
+    let paneId = wasSelected ? client.selectedPaneId : nil
     if wasSelected {
-      if let paneId = client.selectedPaneId { menu.paneCloses(paneId) }
+      if let paneId { menu.paneCloses(paneId) }
       dropNewPane()
       client.leaveWorkspace(workspaceId)
     }
@@ -324,6 +325,7 @@ struct WorkspaceWindow: View {
       {
         selectWorkspace(workspaceId)
       }
+      if let paneId { menu.paneGone(paneId) }
     }
   }
   private func showTasks() {

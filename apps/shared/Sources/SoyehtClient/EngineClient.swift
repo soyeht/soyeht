@@ -69,6 +69,12 @@ public final class EngineClient {
   public internal(set) var slashSources = SlashSources()
   public internal(set) var editorFiles: [String: EditorFileView] = [:]
   public internal(set) var editorNavigationTarget: EditorNavigationTarget?
+  @ObservationIgnored public private(set) lazy var editorPlaces = EditorPlaces { [weak self] in
+    self?.editorFiles[$0] != nil
+  }
+  #if os(macOS)
+    @ObservationIgnored let paneKeyboards = PaneKeyboards()
+  #endif
   public internal(set) var editorWorkspace = EditorWorkspaceReplica()
   public internal(set) var writingDocuments: [String: WritingDocumentView] = [:]
   public internal(set) var webPanes: [String: WebPaneView] = [:]
@@ -137,6 +143,7 @@ public final class EngineClient {
   @ObservationIgnored let terminalSinks = TerminalOutputSinks()
   #if os(macOS)
     @ObservationIgnored let terminalViewRegistry = MacTerminalViewRegistry()
+    @ObservationIgnored public let editorViews = PaneViewKeeper()
   #endif
   public internal(set) var terminalOutput: ((Data, Bool) -> Void)? {
     get { terminalSinks.selected }
@@ -615,7 +622,10 @@ public final class EngineClient {
     guard selectedPaneId != paneId else { return }
     let old = selectedPaneId
     selectedPaneId = paneId
-    #if !os(macOS)
+    #if os(macOS)
+      if let old { drafts.leave(old) }
+      paneKeyboards.select(paneId)
+    #else
       terminalOutput?(Data(), true)
     #endif
     guard connected else { return }

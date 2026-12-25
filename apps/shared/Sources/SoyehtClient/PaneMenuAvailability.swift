@@ -92,6 +92,8 @@ public final class PaneMenuAvailability {
   private var formGaveKeyboard = false
   /// The pane that was selected when each overlay opened.
   @ObservationIgnored private var paneUnder: [WindowOverlay: String] = [:]
+  /// The pane closed last from where the person types, until its close is done.
+  @ObservationIgnored private var closingPane: String?
   @ObservationIgnored weak var keyboard: (any OverlayKeyboard)?
   #if os(macOS)
     /// The views under and over the content of each overlay that is up.
@@ -159,6 +161,8 @@ public final class PaneMenuAvailability {
   public var newPaneRefusal: String? { engineAnswers ? nil : Self.waitsForEngine }
   nonisolated static let waitsForEngine = "Reconnecting to the engine…"
 
+  var selectedPaneId: String? { window.facts?.selectedPaneId }
+
   /// A sheet was asked for, and may still come. One that comes late holds the window as any does.
   var asksForSheet: Bool { window.facts?.asksForSheet == true && !sheetNeverCame }
 
@@ -213,8 +217,8 @@ public final class PaneMenuAvailability {
   }
 
   /// Closes `closing` if it is up. The keyboard goes back to what had it, unless the person chose
-  /// another pane in the overlay (`choosing`) or the selection moved under it. A chosen editor has it
-  /// in its text, also when nothing had it before.
+  /// another pane in the overlay (`choosing`) or the selection moved under it. The chosen pane has
+  /// it, also when nothing had it before.
   public func close(_ closing: WindowOverlay, choosing paneId: String? = nil) {
     guard isUp(closing) else { return }
     if closing.coversWindow { overlay = nil } else { newPaneForm = false }
@@ -240,7 +244,17 @@ public final class PaneMenuAvailability {
   /// The person closed `paneId`. It is gone when what was typed is saved and the engine has answered;
   /// a key typed before that would still be written into its document.
   public func paneCloses(_ paneId: String) {
-    if paneId == window.facts?.selectedPaneId { keyboard?.paneCloses() }
+    guard paneId == window.facts?.selectedPaneId else { return }
+    closingPane = paneId
+    keyboard?.paneCloses()
+  }
+
+  /// The close of `paneId` is done, and no key waits for it: one typed now goes to the pane that is
+  /// selected, or is heard to go nowhere.
+  public func paneGone(_ paneId: String) {
+    guard closingPane == paneId else { return }
+    closingPane = nil
+    keyboard?.paneGone()
   }
 
   /// Closes `paneId`, whatever its kind. It is without the keyboard only while the close is on its way:
@@ -253,7 +267,7 @@ public final class PaneMenuAvailability {
     Task {
       let closed = await client.closePaneSavingEdits(
         paneId, answered: question, stalled: { paneStays(paneId) })
-      if !closed { paneStays(paneId) }
+      if closed { paneGone(paneId) } else { paneStays(paneId) }
     }
   }
 

@@ -45,6 +45,8 @@ struct WritingAssetImage: View {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     guard mayAnswerCommandKeys else { return false }
     if keepsPaneArrowChord(event) { return true }
+    // The window asks every view, those of the panes behind other tabs too.
+    guard window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
     let conflictingModifiers: NSEvent.ModifierFlags = [.control, .option, .shift]
     guard flags.contains(.command), flags.intersection(conflictingModifiers).isEmpty,

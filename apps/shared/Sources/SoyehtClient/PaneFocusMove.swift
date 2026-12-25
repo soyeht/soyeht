@@ -29,6 +29,15 @@ extension EngineClient {
     }
   }
 
+  #if os(macOS)
+    /// The person clicked in the pane, which selects it. The keyboard is where they clicked, so its
+    /// composer does not take it back.
+    public func selectByClick(_ paneId: String) {
+      if selectedPaneId != paneId { _ = drafts.takeFocus(for: paneId) }
+      select(paneId)
+    }
+  #endif
+
   // MARK: - Which workspace the window is on, and the pane selected there
 
   /// The pane that going to `workspaceId` selects: the one left there while that workspace still
