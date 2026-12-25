@@ -1519,6 +1519,28 @@
     }
   },
   {
+    "name": "StreamSize",
+    "type": "StreamSize",
+    "value": {
+      "fromOffset": "120",
+      "cols": 56,
+      "rows": 30
+    }
+  },
+  {
+    "name": "StreamResizedEvent",
+    "type": "StreamResizedEvent",
+    "value": {
+      "streamId": "00000000-0000-4000-8000-000000000001",
+      "generation": 1,
+      "size": {
+        "fromOffset": "120",
+        "cols": 56,
+        "rows": 30
+      }
+    }
+  },
+  {
     "name": "StreamReplayStartEvent",
     "type": "StreamReplayStartEvent",
     "value": {
@@ -3325,9 +3347,38 @@
       "params": {
         "streamId": "00000000-0000-4000-8000-000000000001",
         "generation": 1,
-        "fromOffset": "18446744073709551615",
+        "fromOffset": "0",
         "toOffset": "18446744073709551615",
-        "reset": true
+        "reset": true,
+        "sizes": [
+          {
+            "fromOffset": "0",
+            "cols": 80,
+            "rows": 24
+          },
+          {
+            "fromOffset": "120",
+            "cols": 56,
+            "rows": 30
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "event:stream.resized",
+    "type": "NotificationEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "stream.resized",
+      "params": {
+        "streamId": "00000000-0000-4000-8000-000000000001",
+        "generation": 1,
+        "size": {
+          "fromOffset": "120",
+          "cols": 56,
+          "rows": 30
+        }
       }
     }
   },
@@ -14754,6 +14805,11 @@
   {"name": "AvatarFramesGenerateParams", "type": "AvatarFramesGenerateParams", "value": {"avatarId": "00000000-0000-4000-8000-000000000001", "providerId": "qwen-image-2.1-comfyui", "endpoint": "http://127.0.0.1:8188", "model": "qwen-image-2.1", "idempotencyKey": "00000000-0000-4000-8000-000000000001"}},
   {"name": "AvatarFramesGenerateParams-minimal", "type": "AvatarFramesGenerateParams", "value": {"avatarId": "00000000-0000-4000-8000-000000000001", "providerId": "qwen-image-2.1-comfyui", "idempotencyKey": "00000000-0000-4000-8000-000000000001"}},
   {"name": "AvatarModelsStatus-failed", "type": "AvatarModelsStatus", "value": {"models": [{"id": "onnxruntime", "installed": false, "reason": "unsupported"}], "installing": false, "failure": "unsupported"}},
+  {"name": "FolderListParams", "type": "FolderListParams", "value": {"path": "/home/ana", "name": "work"}},
+  {"name": "FolderListResult", "type": "FolderListResult", "value": {"path": "/home/ana/work", "parent": "/home/ana", "folders": ["api", "web", ".cache"], "truncated": false}},
+  {"name": "request:folder.list", "type": "RequestEnvelope", "value": {"jsonrpc": "2.0", "id": "folder-list-1", "method": "folder.list", "params": {}}},
+  {"name": "response:folder.list", "type": "SuccessEnvelope", "value": {"jsonrpc": "2.0", "id": "folder-list-1", "result": {"path": "/", "folders": ["home"], "truncated": false}}},
+  {"name": "EngineCapability:folder-list", "type": "EngineCapability", "value": "folder-list"},
   {"name": "ProjectFolderCreateParams", "type": "ProjectFolderCreateParams", "value": {"name": "Spanish reading", "idempotencyKey": "00000000-0000-4000-8000-000000000001"}},
   {"name": "ProjectFolderCreateResult", "type": "ProjectFolderCreateResult", "value": {"path": "/data/projects/spanish-reading"}},
   {"name": "request:project.folder.create", "type": "RequestEnvelope", "value": {"jsonrpc": "2.0", "id": "project-folder-create-1", "method": "project.folder.create", "params": {"name": "Spanish reading", "idempotencyKey": "00000000-0000-4000-8000-000000000001"}}},

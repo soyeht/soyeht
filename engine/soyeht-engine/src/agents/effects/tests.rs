@@ -7,9 +7,15 @@ use crate::{
 use soyeht_protocol::{PromptItem, PromptOrigin, PromptStatus};
 use std::{
     fs,
-    sync::{Mutex, mpsc},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
+
+mod places;
 
 fn write_request(path: &Path) -> NativeRequest {
     receive(
@@ -32,8 +38,9 @@ fn an_agent_write_into_the_git_folder_is_refused_with_its_own_code() {
     let core = Core::open(&directory).unwrap();
     fs::create_dir_all(directory.join(".git/hooks")).unwrap();
     let hook = directory.join(".git/hooks/pre-commit");
+    let folder = Arc::new(Folder::new(&directory));
     let refused = core
-        .decide_file_write("pane", &directory, &hook, &write_request(&hook))
+        .decide_file_write("pane", &folder, &hook, &write_request(&hook))
         .err()
         .unwrap();
     assert_eq!(
@@ -64,17 +71,24 @@ fn the_refusal_of_the_write_itself_keeps_the_code_of_the_effects_check() {
     let _ = fs::remove_dir_all(&directory);
 }
 
+/// What the clock says when the agent asks.
+const ASKED_MS: i64 = 1_000;
 /// How long a test waits for work that is on its way.
 const LIMIT: Duration = Duration::from_secs(30);
 
-/// Holds each piece of an agent's disk work until the test lets it go, and says which began.
+/// Holds each piece of an agent's disk work until the test lets it go, and says which began. The
+/// lookup of the file of a write is one of them only in the tests that ask for it.
 struct HeldDisk {
+    lookups: AtomicBool,
     began: Mutex<Vec<String>>,
     go: Mutex<mpsc::Receiver<()>>,
 }
 
 impl Hooks for HeldDisk {
     fn before_disk_work(&self, method: &str) {
+        if method == file_work::LOOKUP && !self.lookups.load(Ordering::Relaxed) {
+            return;
+        }
         self.began.lock().unwrap().push(method.into());
         self.go.lock().unwrap().recv_timeout(LIMIT).unwrap();
     }
@@ -113,6 +127,7 @@ impl Asking {
         editor.core.replace_agent_state("agent", state).unwrap();
         let (go, held) = mpsc::channel();
         let disk = Arc::new(HeldDisk {
+            lookups: AtomicBool::default(),
             began: Mutex::default(),
             go: Mutex::new(held),
         });
@@ -134,6 +149,50 @@ impl Asking {
         agent.write("second\n");
         agent.began(1);
         agent
+    }
+
+    /// An agent whose write of "second" is out, at the lookup of its file.
+    async fn with_a_lookup_out() -> Self {
+        let mut agent = Self::new().await;
+        agent.disk.lookups.store(true, Ordering::Relaxed);
+        agent.write("second\n");
+        assert_eq!(agent.began(1), [file_work::LOOKUP]);
+        agent
+    }
+
+    /// An agent whose write of "second" has its file found and waits for another job on it.
+    async fn with_a_write_that_waits() -> Self {
+        let mut agent = Self::new().await;
+        let folder = Folder::new(agent.editor.project());
+        let note = filesystem::locate_to_write(&folder, &agent.note()).unwrap();
+        let core = &mut agent.editor.core;
+        let write = core.prepare_agent_write("agent", &note, "note.txt", "");
+        core.background.busy(&write.unwrap().unwrap().job_key());
+        agent.write("second\n");
+        agent.until("the write waits", |agent| {
+            let work = &agent.editor.core.agents.agent("agent").files_under_way;
+            work.as_ref().is_some_and(|work| work.waiting.is_some())
+        });
+        agent
+    }
+
+    /// The agent's questions are looked at when `waited_ms` passed since it began to ask.
+    fn look_after(&mut self, waited_ms: i64) {
+        self.editor.at(ASKED_MS + waited_ms);
+        let core = &mut self.editor.core;
+        let mut state = core.agent_state("agent").unwrap();
+        core.decide_open_questions("agent", &mut state).unwrap();
+    }
+
+    /// The agent was sent one answer to each of its `count` requests, and no other.
+    fn was_answered_once(&self, count: usize) {
+        let store = &self.editor.core.store;
+        assert_eq!(store.agent_outbox("agent").unwrap().len(), count);
+    }
+
+    fn told(&self, asked: usize) -> String {
+        let answer = self.answer(asked).expect("it is answered");
+        answer["error"]["message"].to_string()
     }
 
     fn note(&self) -> std::path::PathBuf {
@@ -196,28 +255,34 @@ impl Asking {
         assert_eq!(held, "[core]\n");
     }
 
-    /// Waits until the disk work of `count` requests began.
-    fn began(&self, count: usize) -> Vec<String> {
+    /// Applies what ended, as the tick does, until `done`.
+    fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
         let deadline = Instant::now() + LIMIT;
-        loop {
-            let began = self.disk.began.lock().unwrap().clone();
-            if began.len() >= count {
-                return began;
-            }
-            assert!(Instant::now() < deadline, "only {began:?} began");
+        while !done(self) {
+            assert!(Instant::now() < deadline, "never: {what}");
+            self.editor.core.apply_background();
             std::thread::sleep(Duration::from_millis(2));
         }
     }
 
-    /// Lets one piece of work go and applies it, as the tick does.
+    /// Waits until `count` pieces of disk work began.
+    fn began(&mut self, count: usize) -> Vec<String> {
+        self.until("the disk work began", |agent| {
+            agent.disk.began.lock().unwrap().len() >= count
+        });
+        self.disk.began.lock().unwrap().clone()
+    }
+
+    fn settle(&mut self) {
+        self.until("the work is applied", |agent| {
+            !agent.editor.core.background.has_work()
+        });
+    }
+
+    /// Lets one piece of work go and applies it.
     fn let_go(&mut self) {
         self.go.send(()).unwrap();
-        let deadline = Instant::now() + LIMIT;
-        while self.editor.core.background.has_work() {
-            assert!(Instant::now() < deadline, "the work was never applied");
-            self.editor.core.apply_background();
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        self.settle();
     }
 }
 
@@ -335,20 +400,105 @@ async fn a_write_the_editor_cannot_record_is_not_told_as_a_failure() {
     assert_eq!(agent.answer(0).unwrap()["result"], json!({}));
 }
 
-/// Without a thread nothing was written, so the next look has no write to search the disk for.
+/// Without a thread nothing was written, so the next look has no write to search the disk for. It is
+/// the same for the lookup of its file and for the write.
 #[tokio::test]
 async fn a_write_that_could_not_start_is_answered_as_one_that_never_ran() {
-    let mut agent = Asking::new().await;
-    agent.editor.core.background = Background::unstartable();
-    agent.write("second\n");
+    let mut waits = Asking::with_a_write_that_waits().await;
+    waits.editor.core.background = Background::unstartable();
+    waits.editor.core.run_native_files("agent").unwrap();
+    let mut asks = Asking::new().await;
+    asks.editor.core.background = Background::unstartable();
+    asks.write("second\n");
 
-    let answer = agent.answer(0).expect("the write is answered");
-    assert_eq!(answer["error"]["message"], "Background workers stopped");
+    for mut agent in [waits, asks] {
+        let answer = agent.answer(0).expect("the write is answered");
+        assert_eq!(answer["error"]["message"], "Background workers stopped");
+        agent.editor.core.background = Background::default();
+        agent.write("third\n");
+        agent.began(1);
+        agent.let_go();
+        assert_eq!(fs::read_to_string(agent.note()).unwrap(), "third\n");
+    }
+}
+
+/// The person's save of the file, or another agent's write of it, comes first. That one may hang, and
+/// the agent that waits behind it is told so as it is of its own disk work.
+#[tokio::test]
+async fn a_write_waits_for_the_job_of_its_file_and_no_longer_than_for_the_disk() {
+    let mut agent = Asking::with_a_write_that_waits().await;
+    agent.look_after(FILE_WAIT_MS - 1);
+    agent.editor.core.run_native_files("agent").unwrap();
+    assert!(agent.answer(0).is_none(), "answered while it waits");
     agent.editor.core.background = Background::default();
-    agent.write("third\n");
+    agent.editor.core.run_native_files("agent").unwrap();
     agent.began(1);
     agent.let_go();
-    assert_eq!(fs::read_to_string(agent.note()).unwrap(), "third\n");
+    assert_eq!(fs::read_to_string(agent.note()).unwrap(), "second\n");
+
+    let mut agent = Asking::with_a_write_that_waits().await;
+    agent.look_after(FILE_WAIT_MS);
+    assert!(agent.told(0).contains("Nothing was read"));
+    agent.editor.core.background = Background::default();
+    agent.editor.core.run_native_files("agent").unwrap();
+    agent.settle();
+    assert_eq!(fs::read_to_string(agent.note()).unwrap(), "first\n");
+    assert!(agent.told(0).contains("Nothing was read"));
+    agent.was_answered_once(1);
+}
+
+/// The job of that file may never end. The write is given up when its agent was told, and what the
+/// agent asks of its other files is done.
+#[tokio::test]
+async fn an_agent_that_was_told_goes_on_while_the_file_it_waited_for_stays_busy() {
+    let mut agent = Asking::with_a_write_that_waits().await;
+    agent.look_after(FILE_WAIT_MS);
+    assert!(agent.told(0).contains("Nothing was read"));
+    let other = agent.editor.project().join("other.txt");
+    fs::write(&other, "other\n").unwrap();
+    agent.ask("fs/read_text_file", json!({"path":other}));
+    agent.editor.core.run_native_files("agent").unwrap();
+    agent.began(1);
+    agent.go.send(()).unwrap();
+    agent.until("the read is answered", |agent| agent.answer(1).is_some());
+    let read = agent.answer(1).unwrap();
+    assert_eq!(read["result"]["content"], "other\n", "{read}");
+}
+
+/// The time of the lookup and that of the write are one wait for the agent.
+#[tokio::test]
+async fn the_lookup_of_a_write_counts_in_how_long_its_agent_waits() {
+    let mut agent = Asking::with_a_lookup_out().await;
+    agent.look_after(FILE_WAIT_MS - 1);
+    assert!(agent.answer(0).is_none(), "answered while the disk works");
+    agent.go.send(()).unwrap();
+    assert_eq!(agent.began(2), [file_work::LOOKUP, file_work::WRITE]);
+    agent.look_after(FILE_WAIT_MS);
+    assert!(agent.told(0).contains("may still be written"));
+    agent.let_go();
+}
+
+/// A write whose lookup ends when its agent goes on without it is not made, and the next one is.
+#[tokio::test]
+async fn a_lookup_that_ends_too_late_writes_nothing() {
+    let mut agent = Asking::with_a_lookup_out().await;
+    agent.write("third\n");
+    agent.look_after(FILE_WAIT_MS);
+    for asked in [0, 1] {
+        assert!(agent.told(asked).contains("Nothing was read or written"));
+    }
+    agent.let_go();
+    assert_eq!(fs::read_to_string(agent.note()).unwrap(), "first\n");
+    for asked in [0, 1] {
+        assert!(agent.told(asked).contains("Nothing was read or written"));
+    }
+    agent.was_answered_once(2);
+
+    agent.disk.lookups.store(false, Ordering::Relaxed);
+    agent.write("fourth\n");
+    agent.began(2);
+    agent.let_go();
+    assert_eq!(fs::read_to_string(agent.note()).unwrap(), "fourth\n");
 }
 
 /// The agent goes on without its answers, and the write that ends at last is still its own.
@@ -358,17 +508,10 @@ async fn a_disk_that_does_not_answer_does_not_keep_the_agent_waiting_for_ever() 
     agent.write("second\n");
     agent.write("third\n");
     agent.began(1);
-    let look = |agent: &mut Asking| {
-        let mut state = agent.editor.core.agent_state("agent").unwrap();
-        let core = &mut agent.editor.core;
-        core.decide_open_questions("agent", &mut state).unwrap();
-    };
-    look(&mut agent);
+    agent.look_after(0);
     assert!(agent.answer(0).is_none(), "answered while the disk works");
 
-    let late = agent.editor.core.now_ms() + FILE_WAIT_MS;
-    agent.editor.at(late);
-    look(&mut agent);
+    agent.look_after(FILE_WAIT_MS);
     let told = [agent.answer(0).unwrap(), agent.answer(1).unwrap()];
     let says = |asked: usize| told[asked]["error"]["message"].to_string();
     assert!(says(0).contains("may still be written"), "{}", says(0));
@@ -394,6 +537,7 @@ async fn a_link_to_the_git_folder_does_not_let_an_agent_write_a_file_open_in_the
 
     let path = project.join("link/config");
     agent.ask(file_work::WRITE, json!({"path":path,"content":"mine\n"}));
+    agent.settle();
 
     agent.first_is_refused();
 }

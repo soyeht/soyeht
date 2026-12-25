@@ -162,7 +162,7 @@ func aCommandThatChangesTheTextSendsWhatIsHeldFirst(method: RequestMethod) async
   engine.type("?", line: 0, column: 4)
   await client.settleEditorWrites("file-1")
   await #expect {
-    try await client.keepEditorDraft(fileId: "file-1", baseRevision: shown)
+    try await engine.keepDraft(at: shown)
   } throws: {
     $0.localizedDescription == ClientPolicy.editorEditsHeld
   }
@@ -170,7 +170,7 @@ func aCommandThatChangesTheTextSendsWhatIsHeldFirst(method: RequestMethod) async
   #expect(engine.lines == ["one!"])
 
   engine.unreadableAnswer = nil
-  try await client.keepEditorDraft(fileId: "file-1", baseRevision: shown)
+  try await engine.keepDraft(at: shown)
   #expect(engine.lines == ["one!?"])
   #expect(!engine.conflicted)
   #expect(!client.hasUnacknowledgedEdits("file-1"))

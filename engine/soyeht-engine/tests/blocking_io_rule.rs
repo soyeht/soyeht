@@ -12,6 +12,8 @@ use std::{
 mod clock_proofs;
 #[path = "blocking_io_rule/git_probe.rs"]
 mod git_probe;
+#[path = "blocking_io_rule/parses.rs"]
+mod parses;
 #[path = "blocking_io_rule/segments.rs"]
 mod segments;
 
@@ -607,6 +609,11 @@ const FOLDER_WALKS: &[(&str, usize, &str)] = &[
         "soyeht-engine/src/experiment_export.rs",
         1,
         "accepted under the lock: pane.experiment.export",
+    ),
+    (
+        "soyeht-engine/src/folder_list.rs",
+        1,
+        "offload: folder.list",
     ),
     (
         "soyeht-engine/src/immutable_file.rs",

@@ -7,6 +7,8 @@ use std::{
     sync::{Condvar, Mutex, MutexGuard},
 };
 
+mod agents;
+
 const CHUNK: usize = limits::TERMINAL_PAYLOAD_BYTES;
 /// Past the end of a segment file, so the write makes a new one.
 const PAST_A_SEGMENT: u64 = (limits::SEGMENT_BYTES / CHUNK) as u64 + 2;

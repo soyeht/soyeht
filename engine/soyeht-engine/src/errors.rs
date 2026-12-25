@@ -51,6 +51,7 @@ pub enum Error {
     ConnectionLimitReached(String),
     TerminalOnly(String),
     HarnessBusy(String),
+    FolderUnanswered(String),
     InputLeft(String),
     SenderUnidentified(String),
     Internal(String),
@@ -161,6 +162,7 @@ constructor!(workspace_folder_missing, WorkspaceFolderMissing);
 constructor!(push_unavailable, PushUnavailable);
 constructor!(pairing_code_invalid, PairingCodeInvalid);
 constructor!(connection_limit_reached, ConnectionLimitReached);
+constructor!(folder_unanswered, FolderUnanswered);
 
 /// The failure to open a workspace's root folder: `workspace_folder_missing` when the folder is gone
 /// (deleted, moved or on a disk that is not mounted), so a client says so instead of reporting
@@ -336,6 +338,7 @@ pub fn kind(error: &Error) -> ErrorKind {
         Error::ConnectionLimitReached(_) => ErrorKind::ConnectionLimitReached,
         Error::TerminalOnly(_) => ErrorKind::TerminalOnly,
         Error::HarnessBusy(_) => ErrorKind::HarnessBusy,
+        Error::FolderUnanswered(_) => ErrorKind::FolderUnanswered,
         Error::InputLeft(_) => ErrorKind::InputLeft,
         Error::SenderUnidentified(_) => ErrorKind::SenderUnidentified,
         Error::Internal(_)
@@ -456,6 +459,7 @@ fn message(error: &Error) -> String {
         | Error::ConnectionLimitReached(message)
         | Error::TerminalOnly(message)
         | Error::HarnessBusy(message)
+        | Error::FolderUnanswered(message)
         | Error::InputLeft(message)
         | Error::SenderUnidentified(message)
         | Error::Internal(message)

@@ -51,25 +51,12 @@ struct TaskWorkspaceView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .paneShell()
     .padding(EdgeInsets(top: 8, leading: 6, bottom: 6, trailing: 6))
-    .overlay(alignment: .top) {
-      if showNewTask {
-        ZStack(alignment: .top) {
-          Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
-            .onTapGesture {}
-          NewTaskSheet(client: client, workspaceId: workspaceId, isPresented: $showNewTask)
-            .padding(.top, DesignTokens.Layout.newTaskSheetTopInset).transition(
-              .scale(scale: 0.98).combined(with: .opacity))
-        }.zIndex(20)
-      }
+    .appSheet(isPresented: $showNewTask) {
+      NewTaskSheet(client: client, workspaceId: workspaceId, isPresented: $showNewTask)
     }
-    .overlay(alignment: .topTrailing) {
-      if let selection = selectedTask {
-        TaskDetailSheet(client: client, workspaceId: workspaceId, taskId: selection.id) {
-          selectedTask = nil
-        }
-        .padding(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 12))
-        .offset(y: -48)
-        .transition(.move(edge: .trailing).combined(with: .opacity)).zIndex(10)
+    .appSheet(item: $selectedTask) { selection in
+      TaskDetailSheet(client: client, workspaceId: workspaceId, taskId: selection.id) {
+        selectedTask = nil
       }
     }
     .onAppear { client.refreshTasks(workspaceId) }

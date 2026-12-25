@@ -505,7 +505,51 @@ pub(super) fn all() -> Vec<Scene> {
     scenes.extend(harness_list_scenes());
     scenes.extend(power_scenes());
     scenes.extend(window_scenes());
+    scenes.extend(picker_scenes());
     scenes
+}
+
+/// The picker of another machine's folders, with a listing and with none.
+fn picker_scenes() -> [Scene; 2] {
+    let listed = Scene::new("the folder picker of another machine", false, "ws-ci");
+    let failed = Scene::new("the folder picker that could list nothing", false, "ws-ci");
+    [
+        listed.prepared(|wb, _, cx| {
+            picker(wb, cx, |wb, ticket| {
+                crate::folder_flow::listed(wb, ticket, long_folders())
+            });
+        }),
+        failed.prepared(|wb, _, cx| {
+            picker(wb, cx, |wb, ticket| {
+                // The longest of its sentences.
+                let why = soyeht_protocol::client_policy::FOLDER_PICKER_NO_ANSWER;
+                crate::folder_flow::not_listed(wb, ticket, why);
+            });
+        }),
+    ]
+}
+
+/// Opens the folder picker and has `hear` answer what it asked for.
+fn picker(
+    wb: &mut crate::workbench::Workbench,
+    cx: &mut gpui::Context<crate::workbench::Workbench>,
+    hear: fn(&mut crate::workbench::Workbench, u64),
+) {
+    crate::folder_flow::open(wb, |_, _, _| {}, cx);
+    hear(wb, crate::workbench::machines::testing::last_ticket(wb));
+}
+
+/// A listing that is long in every way: a deep path, more folders than the list shows, one with a
+/// very long name, and not all of them.
+fn long_folders() -> soyeht_protocol::FolderListResult {
+    let mut folders = vec!["a folder with a very long name ".repeat(8)];
+    folders.extend((1..40).map(|at| format!("project-{at}")));
+    soyeht_protocol::FolderListResult {
+        path: format!("/home/ana{}", "/a-deep-folder".repeat(12)),
+        parent: Some("/home".to_owned()),
+        folders,
+        truncated: true,
+    }
 }
 
 /// Renders `scene` at `size` and returns the frame it settles on.

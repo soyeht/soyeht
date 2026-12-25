@@ -249,12 +249,15 @@
     #expect(engine.shownFrom == 1_500)
   }
 
-  /// Keeping a draft and `:%s` write without the key queue.
+  /// `:%s` writes without the key queue.
   @MainActor @Test func aPageAskedBeforeADirectWriteIsNotTaken() async throws {
     let engine = HeldEngine()
     let (load, first) = try await engine.scrollInFlight(to: 1_500)
+    let origin = TextPosition(line: 0, column: 0)
     let kept = Task {
-      try await engine.client.keepEditorDraft(fileId: "file-1", baseRevision: "3")
+      try await engine.client.writeEditorFile(
+        fileId: "file-1", baseRevision: "3",
+        edits: [TextEdit(range: TextRange(start: origin, end: origin), text: "")])
     }
     try await engine.answerWrite()
     _ = try await kept.value
@@ -547,7 +550,7 @@
     #expect(engine.shown.first == "lin!?e 0")
     #expect(engine.shown.count > 300)
 
-    _ = try await engine.client.keepEditorDraft(fileId: "file-1", baseRevision: "2")
+    try await engine.keepDraft(at: "2")
     try await engine.client.goToEditorLine("file-1", line: 4_000)
     #expect(engine.shown.contains("line 4000"))
     #expect(engine.client.problem == nil)

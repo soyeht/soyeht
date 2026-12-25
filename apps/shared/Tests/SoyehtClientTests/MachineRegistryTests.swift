@@ -392,5 +392,23 @@
       registry.select(.local)
       #expect(registry.engineInView == .answers(needsSetup: true))
     }
+
+    @Test func removingAMachineSendsWhatWasTypedThereFirst() async throws {
+      let (registry, _) = try registry(["b": { _ in ScriptedPipe(status: 255) }])
+      let handle = try registry.add(name: "B", target: "b")
+      handle.client.stop()
+      // The machine's client, holding an edit that its engine takes when it is sent again.
+      let engine = FakeFileEngine(lines: ["one"])
+      try await engine.open()
+      await engine.typeWithAnUnreadableAnswer()
+      engine.unreadableAnswer = nil
+      handle.client = engine.client
+      #expect(engine.lines == ["one"])
+
+      try await registry.remove(handle.id)
+
+      #expect(engine.lines == ["one!"])
+      #expect(registry.handles.isEmpty)
+    }
   }
 #endif

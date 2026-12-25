@@ -7,6 +7,7 @@
 //! `document` maps a text field's string to the page of lines the engine is edited through.
 
 pub mod commands;
+mod counting;
 pub mod document;
 pub mod looks;
 pub mod presentation;
@@ -20,7 +21,10 @@ use soyeht_protocol::{
     ScreenplayElementKind, WritingDocument, WritingSection, WritingSectionEntry,
     WritingSectionListResult, WritingSlide, WritingStructureResult,
 };
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 /// A document open in a pane.
 #[derive(Debug, Clone)]
@@ -28,8 +32,8 @@ pub struct Document {
     pub doc: WritingDocument,
     /// The words of the document and the revision they were counted at.
     counted: Option<(u32, String)>,
-    /// The revision whose count is on its way, or was asked for and failed: it is asked once.
-    asked: Option<String>,
+    /// When it is counted again.
+    count: counting::Count,
     /// The scenes of a screenplay, as the engine last counted them.
     scenes: Option<u32>,
     /// The element each line of a screenplay is.
@@ -43,7 +47,7 @@ impl Document {
         Self {
             doc,
             counted: None,
-            asked: None,
+            count: counting::Count::default(),
             scenes: None,
             kinds: screenplay::LineKinds::default(),
             slides: Vec::new(),
@@ -87,6 +91,8 @@ pub struct Writings {
     /// The documents open in panes, by file.
     documents: HashMap<String, Document>,
     sections: Vec<((String, &'static str), SectionList)>,
+    /// When the window looks again for a count that is due (`until_next_count`).
+    wake: Option<Instant>,
 }
 
 impl Writings {
@@ -255,6 +261,7 @@ impl Writings {
         let Some(document) = self.documents.get_mut(&structure.document.file.file_id) else {
             return;
         };
+        document.count.answered();
         document.counted = Some((
             structure.word_count,
             structure.document.file.revision.clone(),
@@ -313,35 +320,59 @@ impl Writings {
                 workspace_id,
                 section,
             } => self.list_of(workspace_id, section).creating = false,
-            // The count of this revision is not asked again; the next revision asks.
-            Failure::Structure { .. } => {}
+            // It is late, and nothing more: a text that changed first is counted once it is still.
+            Failure::Structure { file_id } => {
+                if let Some(document) = self.documents.get_mut(file_id) {
+                    document.count.answered();
+                }
+            }
         }
     }
 
-    /// The counts that are due: a document whose text settled at a revision it has no count
-    /// for. Edits on their way hold the count back, since the engine would answer for a
-    /// revision that is already past.
-    pub fn counts_due(&mut self, editors: &Editors) -> Vec<Effect> {
+    /// The counts to ask for now (`counting`). Between two writes they go before the next one: a
+    /// count is of one revision, and nothing waits for its answer.
+    pub fn counts_due(&mut self, editors: &Editors, now: Instant) -> Vec<Effect> {
         let mut effects = Vec::new();
         for document in self.documents.values_mut() {
             let Some(file) = editors.file(&document.doc.file.file_id) else {
                 continue;
             };
             let revision = &file.doc.revision;
-            let counted = document
+            if document
                 .counted
                 .as_ref()
-                .is_some_and(|(_, counted)| counted == revision);
-            if file.has_unsent() || counted || document.asked.as_ref() == Some(revision) {
-                continue;
+                .is_some_and(|(_, counted)| counted == revision)
+            {
+                document.count.is_known(revision);
+            } else if document.count.is_due(revision, file.has_unsent(), now) {
+                effects.push(Effect::Send(crate::Command::Writing(Command::Structure {
+                    file_id: file.doc.file_id.clone(),
+                    revision: revision.clone(),
+                })));
             }
-            document.asked = Some(revision.clone());
-            effects.push(Effect::Send(crate::Command::Writing(Command::Structure {
-                file_id: file.doc.file_id.clone(),
-                revision: revision.clone(),
-            })));
         }
         effects
+    }
+
+    /// How long until a count is due, once for each time it is: nothing else would make the
+    /// window look then. One that is due while edits are on their way goes with their answer.
+    pub fn until_next_count(&mut self, now: Instant) -> Option<Duration> {
+        let next = self
+            .documents
+            .values()
+            .filter_map(|document| document.count.next())
+            .filter(|due| *due > now)
+            .min()?;
+        if self.wake.is_some_and(|wake| wake > now && wake <= next) {
+            return None;
+        }
+        self.wake = Some(next);
+        Some(next - now)
+    }
+
+    /// The window looks now. It may do so a little early, and then waits for what is left.
+    pub fn woke(&mut self) {
+        self.wake = None;
     }
 }
 

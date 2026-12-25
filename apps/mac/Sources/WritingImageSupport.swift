@@ -30,7 +30,7 @@ struct WritingAssetImage: View {
 
 /// The text view of a writing surface: Command-B and Command-I format the selection, and a
 /// pasted or dropped image goes to `imageHandler` first.
-@MainActor final class WritingImagePasteTextView: HostFileTextView {
+@MainActor final class WritingImagePasteTextView: WritingDocumentTextView {
   var imageHandler: ((NSPasteboard) -> Bool)?
   var writingFormatShortcutHandler: ((WritingFormatKind) -> Void)?
 
@@ -43,6 +43,7 @@ struct WritingAssetImage: View {
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    guard mayAnswerCommandKeys else { return false }
     if keepsPaneArrowChord(event) { return true }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
     let conflictingModifiers: NSEvent.ModifierFlags = [.control, .option, .shift]
