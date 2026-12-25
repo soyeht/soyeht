@@ -156,6 +156,11 @@ pub(super) fn readable(canonical: std::path::PathBuf) -> std::path::PathBuf {
     canonical
 }
 
+/// One root, `/`, holds every file system.
+pub(super) fn roots() -> io::Result<Vec<std::path::PathBuf>> {
+    Ok(Vec::new())
+}
+
 pub(super) fn remove_link(path: &Path, _: &fs::Metadata) -> io::Result<()> {
     fs::remove_file(path)
 }

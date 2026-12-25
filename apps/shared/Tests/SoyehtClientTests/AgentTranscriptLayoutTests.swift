@@ -292,6 +292,32 @@ func aMoveOfTheAppIsNotAScrollOfThePerson(inTwoReports: Bool, scrolled: CGFloat)
       post(NSScrollView.didEndLiveScrollNotification)
     }
 
+    /// Gives an event to what watches the person's input, as its monitor would: none is posted.
+    func give(_ event: NSEvent?) throws -> Bool {
+      func watcher(in view: NSView) -> TranscriptInputView? {
+        if let view = view as? TranscriptInputView { return view }
+        for child in view.subviews { if let found = watcher(in: child) { return found } }
+        return nil
+      }
+      return try #require(watcher(in: host)).saw(try #require(event))
+    }
+
+    func click() throws {
+      _ = try give(
+        NSEvent.mouseEvent(
+          with: .leftMouseDown, location: CGPoint(x: 100, y: 200), modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+          pressure: 1))
+    }
+
+    func pageKey(up: Bool) throws -> Bool {
+      try give(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, characters: "",
+          charactersIgnoringModifiers: "", isARepeat: false, keyCode: up ? 116 : 121))
+    }
+
     /// Scrolls step by step to an end; returns how far a row in view was, at worst, from where its
     /// step should have put it, looked at after each step.
     func drive(by points: CGFloat, before: (Int) -> Void = { _ in }) async throws -> CGFloat {
@@ -336,6 +362,45 @@ func aMoveOfTheAppIsNotAScrollOfThePerson(inTwoReports: Bool, scrolled: CGFloat)
       if grows { try #require(content.rows[47].height > RuledTranscript.side * 2) }
       #expect(try await transcript.drive(by: 170, before: grow) <= 1, "on the way down")
       #expect(transcript.inView["47"] != nil)
+    }
+
+    /// Page Up from the end to the start, over rows that are estimated until then, and back down:
+    /// each key moves the rows by a page, and none is taken back while the answer grows.
+    @MainActor @Test(arguments: [true, false])
+    func aPageKeyMovesTheRowsByAPageAsFarAsTheConversationGoes(waits: Bool) async throws {
+      let transcript = try await RuledTranscript(RuledTranscript.Content(60))
+      defer { transcript.close() }
+      try transcript.click()
+      let page = RuledTranscript.side - transcript.scroll.verticalPageScroll
+      for up in [true, false] {
+        var keys = 0
+        while up ? transcript.offset > 0 : transcript.end - transcript.offset > 1, keys < 200 {
+          keys += 1
+          let was = transcript.inView
+          var left: CGFloat { up ? transcript.offset : transcript.end - transcript.offset }
+          let isWhole = left >= page
+          #expect(try transcript.pageKey(up: up))
+          // Held down, the key comes again before the rows of the last one are drawn.
+          guard waits || keys.isMultiple(of: 3) || left <= 1 else { continue }
+          if up { transcript.content.rows[59].height += 17 }
+          try await transcript.turns(3)
+          #expect(!transcript.inView.isEmpty, "no row in view after key \(keys)")
+          guard waits, isWhole else { continue }
+          let now = transcript.layout.frames.filter { was[$0.key] != nil }
+          #expect(!now.isEmpty, "the view lost its place at key \(keys)")
+          for (id, frame) in now {
+            let moved = frame.minY - transcript.offset - was[id, default: 0]
+            #expect(abs(moved - (up ? page : -page)) <= 1, "row \(id) at key \(keys)")
+          }
+        }
+        #expect(keys < 200)
+        try await transcript.turns(3)
+        #expect(transcript.inView[up ? "0" : "59"] != nil)
+      }
+      // At its end by the person's own keys, it follows the answer again.
+      transcript.content.rows[59].height += 100
+      try await transcript.turns(60)
+      #expect(abs(transcript.end - transcript.offset) <= 1)
     }
 
     /// The scroll view gets the height of its content a turn after the rows are measured, and until

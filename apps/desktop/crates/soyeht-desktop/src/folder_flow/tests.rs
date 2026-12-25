@@ -14,6 +14,7 @@ fn listing(path: &str, parent: &str, folders: &[&str]) -> FolderListResult {
     FolderListResult {
         path: path.to_owned(),
         parent: Some(parent.to_owned()),
+        roots: None,
         folders: folders.iter().map(|name| (*name).to_owned()).collect(),
         truncated: false,
     }
@@ -123,6 +124,12 @@ fn click(window: &mut VisualTestContext, selector: &'static str) {
     window.run_until_parked();
 }
 
+/// Whether the line under the list names no key that opens a folder.
+fn names_only_the_choosing_key(window: &mut VisualTestContext) -> bool {
+    let line = window.debug_bounds("folder-picker-no-folder-keys");
+    line.is_some()
+}
+
 /// Presses `keys`, and the engine answers what they asked with `listed`.
 fn press(
     window: &mut VisualTestContext,
@@ -199,21 +206,39 @@ fn the_picker_draws_that_it_reads_then_the_folders_or_that_there_are_none(cx: &m
     answer(window, &workbench, home());
     assert!(window.debug_bounds("folder-row-1").is_some());
     assert!(window.debug_bounds("folder-picker-loading").is_none());
-    assert!(
-        window
-            .debug_bounds("folder-picker-no-folder-keys")
-            .is_none()
-    );
+    assert!(!names_only_the_choosing_key(window));
 
     click(window, "folder-row-0");
     answer(window, &workbench, api());
     assert!(window.debug_bounds("folder-picker-empty").is_some());
     // With no folder to open, the line under the list names only the key that chooses.
-    assert!(
-        window
-            .debug_bounds("folder-picker-no-folder-keys")
-            .is_some()
-    );
+    assert!(names_only_the_choosing_key(window));
+}
+
+/// The root of `drive` on a machine with two.
+fn drive(drive: &str) -> FolderListResult {
+    FolderListResult {
+        path: drive.to_owned(),
+        parent: None,
+        roots: Some(vec![r"C:\".to_owned(), r"D:\".to_owned()]),
+        folders: Vec::new(),
+        truncated: false,
+    }
+}
+
+#[gpui::test]
+fn at_the_root_of_a_drive_the_other_drive_is_a_row_to_go_to(cx: &mut TestAppContext) {
+    let (workbench, window) = picking(cx);
+    answer(window, &workbench, drive(r"C:\"));
+    assert!(window.debug_bounds("folder-row-0").is_some());
+    assert!(window.debug_bounds("folder-row-1").is_none());
+    assert!(window.debug_bounds("folder-picker-empty").is_none());
+    assert!(!names_only_the_choosing_key(window));
+
+    press(window, &workbench, "enter", drive(r"D:\"));
+    assert_eq!(shown(window, &workbench).as_deref(), Some(r"D:\"));
+    click(window, "folder-row-0");
+    assert_eq!(shown(window, &workbench), None, "the other drive is asked");
 }
 
 #[gpui::test]
