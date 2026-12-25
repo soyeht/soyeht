@@ -138,8 +138,9 @@ LAYERS: dict[str, set[str]] = {
     # with the names GPUI imports, which no compositor advertises (ADR 0149).
     "wayland-protocols-plasma": set(),
     # The software rasteriser of the avatar (ADR 0166): the rules of `soyeht-avatar` drawn on the
-    # processor, with no window; the desktop's stage draws with it on a background thread.
-    "soyeht-avatar-raster": {"soyeht-avatar", "soyeht-platform"},
+    # processor, with no window; the desktop's stage draws with it on a background thread. It takes
+    # the generated numbers of the avatar's pace from `soyeht-protocol`.
+    "soyeht-avatar-raster": {"soyeht-avatar", "soyeht-platform", "soyeht-protocol"},
     "soyeht-desktop": {
         "soyeht-client",
         "soyeht-webview",
