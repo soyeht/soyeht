@@ -467,6 +467,9 @@ arrive in the target's queue **paused** (`queuePaused`) and shown, with their te
 they run only when the person presses resume, as for any paused queue. This holds whatever the
 person chose below, because the queue is text from another machine.
 
+A file attached to a prompt that waits does not move: the prompt arrives with a line that names the
+files that stayed on the source, for the person and for the agent.
+
 The sheet has one choice, **After the move: continue the work / wait for me**. It is "continue" when
 the agent was in the middle of a turn and "wait" otherwise, and the person can change it. It is a
 parameter of `move.start`, a request of the person, and not a field of the manifest.
