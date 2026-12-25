@@ -1,0 +1,20 @@
+[package]
+name = "soyeht-powerd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "soyeht-powerd"
+path = "src/main.rs"
+
+[dependencies]
+soyeht-platform = { path = "../soyeht-platform" }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[lints]
+workspace = true

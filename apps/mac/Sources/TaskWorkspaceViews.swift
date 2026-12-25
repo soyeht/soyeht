@@ -51,10 +51,10 @@ struct TaskWorkspaceView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .paneShell()
     .padding(EdgeInsets(top: 8, leading: 6, bottom: 6, trailing: 6))
-    .sheet(isPresented: $showNewTask) {
+    .appSheet(isPresented: $showNewTask) {
       NewTaskSheet(client: client, workspaceId: workspaceId, isPresented: $showNewTask)
     }
-    .sheet(item: $selectedTask) { selection in
+    .appSheet(item: $selectedTask) { selection in
       TaskDetailSheet(client: client, workspaceId: workspaceId, taskId: selection.id) {
         selectedTask = nil
       }

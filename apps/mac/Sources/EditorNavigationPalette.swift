@@ -450,28 +450,31 @@ struct EditorDoubleShiftMonitor: NSViewRepresentable {
   @MainActor final class Coordinator {
     private let action: @MainActor () -> Void
     private var monitor: Any?
+    private var activation: (any NSObjectProtocol)?
     private var detector = DoubleShiftDetector()
 
     init(action: @escaping @MainActor () -> Void) { self.action = action }
 
     func start() {
       guard monitor == nil else { return }
-      monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-        self?.receive(event)
+      monitor = NSEvent.addLocalMonitorForEvents(matching: DoubleShiftDetector.events) {
+        [weak self] event in
+        if let self, detector.receive(event) { action() }
         return event
+      }
+      activation = NotificationCenter.default.addObserver(
+        forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.detector.applicationActivated(holding: NSEvent.modifierFlags)
+        }
       }
     }
 
     func stop() {
       if let monitor { NSEvent.removeMonitor(monitor) }
-      monitor = nil
-    }
-
-    private func receive(_ event: NSEvent) {
-      guard event.keyCode == 56 || event.keyCode == 60 else { return }
-      let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-      guard flags == .shift else { return }
-      if detector.registerShiftDown(at: event.timestamp) { action() }
+      if let activation { NotificationCenter.default.removeObserver(activation) }
+      (monitor, activation) = (nil, nil)
     }
   }
 }

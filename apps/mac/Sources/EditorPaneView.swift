@@ -92,18 +92,18 @@ struct EditorPaneView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .accessibilityIdentifier("editor-pane")
     .editorDiscardSheet(client: client, view: view)
-    .sheet(isPresented: $showHistory) {
+    .appSheet(isPresented: $showHistory) {
       if let file = view?.file { EditorHistorySheet(client: client, file: file) }
     }
-    .sheet(isPresented: $showConflict) {
+    .appSheet(isPresented: $showConflict) {
       if let file = view?.file, file.conflicted {
         EditorConflictSheet(client: client, file: file)
       }
     }
-    .sheet(isPresented: $showReferences) {
+    .appSheet(isPresented: $showReferences) {
       EditorReferencesSheet(client: client, items: references, isPresented: $showReferences)
     }
-    .sheet(isPresented: $showDiff) {
+    .appSheet(isPresented: $showDiff) {
       if let file = view?.file, let diff = currentDiff {
         EditorDiffSheet(file: file, result: diff, isPresented: $showDiff)
       }
@@ -395,6 +395,7 @@ struct EditorAgentReviewBar: View {
   @State private var resolvingHunkId: String?
   @State private var showComment = false
   @State private var commentBody = ""
+  @State private var commentFailure = SheetFailure()
 
   private var presentation: EditorAgentReviewPresentation? {
     view.review.map {
@@ -434,10 +435,10 @@ struct EditorAgentReviewBar: View {
       }
       .padding(.horizontal, MacTheme.Space.x10).padding(.vertical, MacTheme.Space.x8)
       .background(MacTheme.canvas)
-      .sheet(isPresented: $showComment) {
+      .appSheet(isPresented: $showComment) {
         EditorReviewCommentSheet(
           client: client, line: selectedPosition?.line, comment: $commentBody,
-          isPresented: $showComment, submit: submitComment)
+          isPresented: $showComment, failure: commentFailure, submit: submitComment)
       }
     }
   }
@@ -467,15 +468,13 @@ struct EditorAgentReviewBar: View {
     guard let position = selectedPosition else { return }
     let body = commentBody.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !body.isEmpty else { return }
-    Task { @MainActor in
-      do {
-        let range = SoyehtProtocol.TextRange(start: position, end: position)
-        let result = try await client.commentOnEditorReview(
-          fileId: view.file.fileId, range: range, body: body)
-        commentBody = ""
-        showComment = false
-        if !result.delivered { client.problem = "The author pane is no longer available." }
-      } catch { client.problem = error.localizedDescription }
+    commentFailure.run(in: client) {
+      let range = SoyehtProtocol.TextRange(start: position, end: position)
+      let result = try await client.commentOnEditorReview(
+        fileId: view.file.fileId, range: range, body: body)
+      commentBody = ""
+      showComment = false
+      if !result.delivered { client.problem = "The author pane is no longer available." }
     }
   }
 }
@@ -517,6 +516,7 @@ private struct EditorReviewCommentSheet: View {
   let line: UInt32?
   @Binding var comment: String
   @Binding var isPresented: Bool
+  let failure: SheetFailure
   let submit: () -> Void
 
   private var contentReady: Bool {
@@ -533,16 +533,17 @@ private struct EditorReviewCommentSheet: View {
         .font(MacTheme.ui(MacTheme.TypeScale.caption)).scrollContentBackground(.hidden)
         .floatingField(textArea: true).frame(minHeight: 120)
         .keepsHostPathsOut(of: $comment, for: client)
+      SheetFailureText(failure, style: MacTheme.agentConversation)
       HStack {
         Spacer()
-        Button("Cancel") { isPresented = false }.buttonStyle(.floatingSecondary)
+        Button("Cancel") { failure.close { isPresented = false } }.buttonStyle(.floatingSecondary)
         Button("Send request", action: submit)
           .buttonStyle(.floatingPrimary).disabled(!contentReady)
       }
     }
     .padding(MacTheme.Space.x16).macSheetSurface(.reviewComment)
-    .closesOnEscape { isPresented = false }
-    .foregroundStyle(MacTheme.ink)
+    .closesOnEscape { failure.close { isPresented = false } }
+    .foregroundStyle(MacTheme.ink).onDisappear { failure.close() }
   }
 }
 
@@ -697,6 +698,7 @@ private struct EditorReferencesSheet: View {
   @Bindable var client: EngineClient
   let items: [FileLocation]
   @Binding var isPresented: Bool
+  @State private var failure = SheetFailure()
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x12) {
@@ -704,8 +706,9 @@ private struct EditorReferencesSheet: View {
         Text("References")
           .font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .bold))
         Spacer()
-        Button("Done") { isPresented = false }.buttonStyle(.paneSecondary)
+        Button("Done") { failure.close { isPresented = false } }.buttonStyle(.paneSecondary)
       }
+      SheetFailureText(failure, style: MacTheme.agentConversation)
       if items.isEmpty {
         Text("No references found")
           .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
@@ -735,16 +738,14 @@ private struct EditorReferencesSheet: View {
       }
     }
     .padding(MacTheme.Space.x16).macSheetSurface(.editorReferences)
-    .closesOnEscape { isPresented = false }
-    .foregroundStyle(MacTheme.ink)
+    .closesOnEscape { failure.close { isPresented = false } }
+    .foregroundStyle(MacTheme.ink).onDisappear { failure.close() }
   }
 
   private func open(_ location: FileLocation) {
-    Task { @MainActor in
-      do {
-        _ = try await client.openEditorLocation(location)
-        isPresented = false
-      } catch { client.problem = error.localizedDescription }
+    failure.run(in: client) {
+      _ = try await client.openEditorLocation(location)
+      isPresented = false
     }
   }
 }
@@ -765,7 +766,7 @@ private struct EditorLoadStateView: View {
           .font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.secondary)
           .multilineTextAlignment(.center)
-        Button("Retry", action: retry)
+        Button(ClientPolicy.retry, action: retry)
           .buttonStyle(.paneSecondary)
           .accessibilityIdentifier("editor-load-retry")
       } else {
