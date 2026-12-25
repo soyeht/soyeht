@@ -27,12 +27,7 @@
     /// Hosts `view` in a window that is never shown and gives it a Return, as AppKit would: to
     /// the key equivalents first, then as a key press.
     private func sendReturn(to view: some View) {
-      let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 400, height: 100), styleMask: [.titled],
-        backing: .buffered, defer: false)
-      window.isReleasedWhenClosed = false
-      window.contentView = NSHostingView(rootView: view)
-      window.contentView?.layoutSubtreeIfNeeded()
+      let window = offscreenWindow(view, width: 400, height: 100)
       guard
         let event = NSEvent.keyEvent(
           with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
