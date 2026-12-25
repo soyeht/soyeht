@@ -138,7 +138,7 @@ mod tests {
     use serde_json::json;
     use soyeht_client::{
         Command, Effect, Event, Snapshot,
-        editor::{EditorCommand, EditorEvent},
+        editor::{Because, EditorCommand, EditorEvent, Failure, Unsent},
         machines::{Held, MachineId},
     };
     use std::cell::RefCell;
@@ -267,6 +267,10 @@ mod tests {
         let workbench = typed(cx, false);
         let window = testing::draw(cx, &workbench);
         assert!(!may_close(window, &workbench));
+        window
+            .executor()
+            .advance_clock(Duration::from_millis(STEP_MS));
+        window.run_until_parked();
         assert_eq!(rule(window, &workbench), Quit::Sending);
         workbench.update(window, |this, cx| testing::tell(this, vec![written()], cx));
         window
@@ -274,6 +278,36 @@ mod tests {
             .advance_clock(Duration::from_millis(STEP_MS));
         window.run_until_parked();
         assert_eq!(rule(window, &workbench), Quit::Leaving);
+    }
+
+    /// The write numbered `send` of the file `typed` wrote in did not come through, for `why`.
+    fn not_taken(send: u64, why: Unsent) -> Event {
+        Event::Editor(EditorEvent::Failed(Failure::Write {
+            file_id: "main".into(),
+            send,
+            why,
+            reason: "No.".into(),
+        }))
+    }
+
+    #[gpui::test]
+    fn what_waits_to_be_tried_again_is_sent_at_once(cx: &mut TestAppContext) {
+        let workbench = typed(cx, false);
+        workbench.update(cx, |this, cx| {
+            testing::tell(this, vec![not_taken(1, Unsent::Late)], cx);
+        });
+        let window = testing::draw(cx, &workbench);
+        assert!(!may_close(window, &workbench));
+        // The engine refuses the second send, which only the quit can have made by now.
+        workbench.update(window, |this, cx| {
+            let refused = not_taken(2, Unsent::Refused(Because::Other));
+            testing::tell(this, vec![refused], cx);
+        });
+        window
+            .executor()
+            .advance_clock(Duration::from_millis(STEP_MS));
+        window.run_until_parked();
+        assert!(matches!(rule(window, &workbench), Quit::Asking(_)));
     }
 
     #[gpui::test]
