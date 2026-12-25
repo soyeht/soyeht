@@ -46,6 +46,14 @@ import SoyehtProtocol
     client.requestStub = { [unowned self] in try self.answer($0, $1) }
   }
 
+  /// A pane that shows "one", whose edits the engine refuses.
+  static func refusing(_ kind: ErrorKind, _ words: String) async throws -> FakeFileEngine {
+    let engine = FakeFileEngine(lines: ["one"])
+    try await engine.open()
+    engine.refusal = .remote(kind.rawValue, words)
+    return engine
+  }
+
   var document: FileDocument {
     FileDocument(
       fileId: "file-1", paneId: "pane-1", workspaceId: "workspace-1", path: "src/a.txt",

@@ -295,9 +295,7 @@ func aPreviewClosesNoTabWithTextTheEngineDoesNotHave(refused: Bool) async throws
 
 /// The engine closes no tab but the preview: the text of another one stands in nobody's way.
 @MainActor @Test func textInATabThatStaysLeavesTheNextClickAPreview() async throws {
-  let engine = FakeFileEngine(lines: ["one"])
-  try await engine.open()
-  engine.refusal = .remote(ErrorKind.disk_full.rawValue, "The disk is full")
+  let engine = try await FakeFileEngine.refusing(.disk_full, "The disk is full")
   engine.type("!", line: 0, column: 3)
   await engine.client.settleEditorWrites("file-1")
   func list(preview: Bool, at revision: String?) {

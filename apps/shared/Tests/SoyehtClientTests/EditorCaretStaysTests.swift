@@ -185,7 +185,6 @@
     #expect(surface.engine.lines[4] == "A")
   }
 
-  /// The keys that waited were typed for the old place, not for the one just clicked.
   /// A view of 9,000 lines whose caret is on line 3, scrolled to line 6,000.
   @MainActor private func scrolledAway() async throws -> CaretSurface {
     let surface = try await CaretSurface(numberedLines(9_000))
@@ -204,6 +203,18 @@
       if let error { answer?.resume(throwing: error) } else { answer?.resume() }
       answer = nil
     }
+  }
+
+  /// That view after the key "A", while the page of its caret is read, which waits for the test.
+  /// The reads after it are answered at once.
+  @MainActor private func aKeyWaiting() async throws -> (view: CaretSurface, read: HeldRead) {
+    let surface = try await scrolledAway()
+    let read = HeldRead()
+    surface.engine.beforeRead = { _ in try await read.hold() }
+    surface.type("A")
+    try await until { read.isAsked }
+    surface.engine.beforeRead = nil
+    return (surface, read)
   }
 
   /// An edit on the page on screen, far from the caret, that waits for the choice of a conflict.
@@ -274,13 +285,8 @@
   /// of line 200 holds the caret's line too, so that one is back for a moment.
   @MainActor @Test(arguments: [6_005, 200] as [UInt32])
   func aJumpWhileKeysWaitSaysThatTheyWereNotTyped(line: UInt32) async throws {
-    let surface = try await scrolledAway()
+    let (surface, read) = try await aKeyWaiting()
     let client = surface.engine.client
-    let read = HeldRead()
-    surface.engine.beforeRead = { _ in try await read.hold() }
-    surface.type("A")
-    try await until { read.isAsked }
-    surface.engine.beforeRead = nil
     try await client.goToEditorLine("file-1", line: line)
     surface.draw()
     #expect(surface.position == [line, 0])
@@ -292,13 +298,9 @@
     #expect(surface.engine.revision == 1)
   }
 
+  /// The keys that waited were typed for the old place, not for the one just clicked.
   @MainActor @Test func aCaretPutElsewhereDropsTheKeysThatWaited() async throws {
-    let surface = try await scrolledAway()
-    let read = HeldRead()
-    surface.engine.beforeRead = { _ in try await read.hold() }
-    surface.type("A")
-    try await until { read.isAsked }
-    surface.engine.beforeRead = nil
+    let (surface, read) = try await aKeyWaiting()
     try surface.click(line: 6_001, column: 0)
     surface.type("X")
     read.resume()

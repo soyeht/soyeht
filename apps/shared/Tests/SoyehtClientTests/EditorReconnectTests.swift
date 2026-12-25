@@ -461,9 +461,7 @@ import Testing
 }
 
 @MainActor @Test func aFullDiskLeavesTheEditsToBeTriedAgain() async throws {
-  let engine = FakeFileEngine(lines: ["one"])
-  try await engine.open()
-  engine.refusal = .remote(ErrorKind.disk_full.rawValue, "The disk is full")
+  let engine = try await FakeFileEngine.refusing(.disk_full, "The disk is full")
   engine.type("!", line: 0, column: 3)
   engine.type("?", line: 0, column: 4)
   await engine.client.settleEditorWrites("file-1")
@@ -499,6 +497,17 @@ import Testing
   let gone = EditorEditRefusal(ClientFailure.remote(ErrorKind.not_found.rawValue, "No such file"))
   #expect(gone?.offersRetry == false)
   #expect(gone?.text == "No such file \(ClientPolicy.editorEditsPaused)")
+}
+
+/// The person agreed to lose the text: the pane closes, and nothing is said of it.
+@MainActor private func expectACloseWithoutAWord(
+  _ engine: FakeFileEngine, answered question: CloseConfirmation?
+) async {
+  await engine.client.closePaneSavingEdits("pane-1", answered: question)
+  #expect(engine.closes == 1)
+  engine.client.discardEditorPane("pane-1")
+  #expect(engine.client.problem == nil)
+  #expect(!engine.client.hasUnacknowledgedEdits("file-1"))
 }
 
 @MainActor @Test func aPaneWithTextThatIsOnlyHereClosesOnlyWhenThePersonWasAsked() async throws {
@@ -543,11 +552,7 @@ import Testing
   #expect(client.problem == "a.txt: \(ClientPolicy.editorEditsCloseHeld)")
   client.problem = nil
 
-  await client.closePaneSavingEdits("pane-1", answered: question)
-  #expect(engine.closes == 1)
-  client.discardEditorPane("pane-1")
-  #expect(client.problem == nil)
-  #expect(!client.hasUnacknowledgedEdits("file-1"))
+  await expectACloseWithoutAWord(engine, answered: question)
 }
 
 /// Two edits whose answer cannot be read, on a connection that is up, and a close that sent them
@@ -591,11 +596,7 @@ import Testing
   #expect(client.closeConfirmation(forPane: "pane-1") == question)
   client.problem = nil
 
-  await client.closePaneSavingEdits("pane-1", answered: question)
-  #expect(engine.closes == 1)
-  client.discardEditorPane("pane-1")
-  #expect(client.problem == nil)
-  #expect(!client.hasUnacknowledgedEdits("file-1"))
+  await expectACloseWithoutAWord(engine, answered: question)
 }
 
 enum NewsForAClose: CaseIterable, Sendable { case keystroke, editTaken, connection }
