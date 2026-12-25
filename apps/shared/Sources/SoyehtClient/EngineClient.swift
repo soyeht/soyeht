@@ -43,6 +43,9 @@ public final class EngineClient {
   public internal(set) var paneLoops: [String: LoopConfig] = [:]
   /// The usage readings of the providers; the client asks the engine, the replica keeps them.
   public let usage = UsageReplica()
+  /// Whether this computer is kept awake for the agents (contract 27); the client asks the engine,
+  /// the replica keeps the answers.
+  public let power = PowerReplica()
   /// The `move.updated` events this connection received, for the carrier of a move to read.
   public let moves = MoveInbox()
   /// The moves that are not final, for the banner of one that did not finish (contract 26).
@@ -159,7 +162,7 @@ public final class EngineClient {
     })
   @ObservationIgnored var resizeTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var resizeGenerations: [String: UInt64] = [:]
-  @ObservationIgnored private var webHostTasks: [String: Task<Void, Never>] = [:]
+  @ObservationIgnored var webHostTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var responseAttachments = ResponseAttachmentAssembly()
   /// Panes the engine closed since the last snapshot; a late event about one never brings it back.
   @ObservationIgnored var closedPaneIds: Set<String> = []
@@ -362,6 +365,7 @@ public final class EngineClient {
     _ = try await request(
       .eventsSubscribe, .object(["since": .string(String(cursor))]), lane: .priority)
     try await loadUsage()
+    await power.load(through: self)
     try await avatars.load(from: self)
     await avatarFace.load(from: self)
     avatarPanes.settle(in: self)
@@ -428,35 +432,6 @@ public final class EngineClient {
     }
     throw ClientFailure.disconnected
   }
-  private func acceptWebHostRequest(_ message: JsonValue) throws -> Bool {
-    guard let method = message["method"].string, let id = message["id"].string else {
-      return false
-    }
-    guard method == RequestMethod.webCommand.rawValue, webHostTasks[id] == nil else {
-      throw ClientFailure.invalidFrame
-    }
-    // A remote engine is shown, not obeyed: nothing is drawn on its word (contract 22, section 7).
-    guard route == .local else {
-      let activeWire = wire
-      Task { [refusal = WebHostResponder.refusalOnRemote(id: id)] in
-        do { try await activeWire?.send(refusal) } catch { activeWire?.close() }
-      }
-      return true
-    }
-    let command = try message["params"].decoded(WebCommandParams.self)
-    guard webHostTasks.count < ProtocolLimits.webCommandWaiters else {
-      throw ClientFailure.invalidFrame
-    }
-    let activeWire = wire
-    let host = webHost
-    webHostTasks[id] = Task { [weak self] in
-      let response = await WebHostResponder.response(id: id, command: command, host: host)
-      guard let self, self.wire === activeWire else { return }
-      do { try await activeWire?.send(response) } catch { activeWire?.close() }
-      self.webHostTasks.removeValue(forKey: id)
-    }
-    return true
-  }
   func receive(message: JsonValue) throws {
     guard message["jsonrpc"].string == "2.0" else { throw ClientFailure.invalidFrame }
     if try acceptWebHostRequest(message) { return }
@@ -510,7 +485,8 @@ public final class EngineClient {
       try applyTaskEvent(eventName, params)
     case .attentionChanged: try applyAttentionEvent(params)
     case .loopTick, .loopStopped: try applyLoopEvent(eventName, params)
-    case .usageChanged, .projectTrustChanged, .paneViewChanged: try applyReplica(eventName, params)
+    case .usageChanged, .projectTrustChanged, .powerChanged, .paneViewChanged:
+      try applyReplica(eventName, params)
     case .skillsChanged, .paneCommandsChanged: try applySlashEvent(eventName, params)
     case .fileChangedOnDisk, .fileSaved, .fileSaveFailed, .fileConflict, .lspDiagnostics,
       .editorAgentCursor, .editorReviewRequested, .editorTabsUpdated, .projectEntryRenamed,
@@ -532,9 +508,7 @@ public final class EngineClient {
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
       // The progress of a move is told by the phases of its updates (contract 26).
-      .moveProgress,
-      // The keep-awake switch (contract 27) reads this later.
-      .powerChanged:
+      .moveProgress:
       break
     case .writingChanged: try applyWritingEvent(params)
     case .moveUpdated:

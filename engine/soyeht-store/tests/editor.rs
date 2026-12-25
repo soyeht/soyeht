@@ -229,6 +229,45 @@ fn invalid_agent_review_is_rejected_before_sql() {
     assert!(store.editor_agent_review("file-1").unwrap().is_none());
 }
 
+/// Breaks the chain of pages of every long text made only of `x` in the profile's database, so
+/// that a query that reads one, or walks through it to a column after it, fails.
+fn break_long_texts(profile: &Profile) -> usize {
+    let path = profile.0.join("soyeht.db");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let page_size = usize::from(u16::from_be_bytes([bytes[16], bytes[17]]));
+    let mut broken = 0;
+    for page in bytes.chunks_exact_mut(page_size) {
+        // A page of a long text is the number of the next page and then only text.
+        let (next, text) = page.split_at_mut(4);
+        if text.iter().all(|byte| *byte == b'x') {
+            next.fill(0xff);
+            broken += 1;
+        }
+    }
+    std::fs::write(&path, bytes).unwrap();
+    broken
+}
+
+#[test]
+fn a_save_and_a_page_of_the_history_read_the_text_of_no_version() {
+    let profile = Profile::new();
+    let mut store = profile.store();
+    let long = "x".repeat(100_000);
+    seed(&mut store);
+    for revision in 1..=3 {
+        save_version(&mut store, &version(revision, long.clone()));
+    }
+    drop(store);
+    assert!(break_long_texts(&profile) > 60);
+
+    let mut store = profile.store();
+    assert!(store.file_version("file-1", "version-2").is_err());
+    save_version(&mut store, &version(4, "next\n".into()));
+    let page = store.file_history("file-1", None, 10).unwrap();
+    let sizes: Vec<_> = page.items.iter().map(|item| &*item.byte_count).collect();
+    assert_eq!(sizes, ["5", "100000", "100000", "100000"]);
+}
+
 #[test]
 fn history_is_newest_first_paged_exclusively_and_restores_exact_content() {
     let profile = Profile::new();
@@ -284,6 +323,33 @@ fn history_retention_enforces_both_the_count_and_byte_caps_in_the_transaction() 
     let byte_limited = store.file_history("file-1", None, 200).unwrap();
     assert_eq!(byte_limited.items.len(), 1);
     assert_eq!(byte_limited.items[0].revision, "204");
+}
+
+#[test]
+fn a_version_whose_revision_is_taken_gets_the_next_free_one() {
+    let profile = Profile::new();
+    let mut store = profile.store();
+    seed(&mut store);
+    for (id, revision) in [("first", 4), ("same", 4), ("older", 2), ("later", 9)] {
+        let mut item = version(revision, format!("{id}\n"));
+        item.version.version_id = id.into();
+        save_version(&mut store, &item);
+    }
+    let page = store.file_history("file-1", None, 10).unwrap();
+    let revisions: Vec<_> = page
+        .items
+        .iter()
+        .map(|item| (item.version_id.as_str(), item.revision.as_str()))
+        .collect();
+    assert_eq!(
+        revisions,
+        [
+            ("later", "9"),
+            ("older", "6"),
+            ("same", "5"),
+            ("first", "4")
+        ]
+    );
 }
 
 #[test]

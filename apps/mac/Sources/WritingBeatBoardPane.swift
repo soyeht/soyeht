@@ -26,7 +26,7 @@ struct WritingBeatBoardPane: View {
       board
     }
     .task(id: "\(fileId):\(document.sidecarRevision)") { await reload() }
-    .sheet(item: $editor) { draft in
+    .appSheet(item: $editor) { draft in
       BeatEditorSheet(client: client, fileId: fileId, scenes: structure.scenes, draft: draft) {
         editor = nil
         Task { await reload() }

@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 from bisect import bisect_left
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -308,10 +309,13 @@ def child_module_paths(path: str, name: str) -> tuple[str, str]:
     return ((directory / f"{name}.rs").as_posix(), (directory / name / "mod.rs").as_posix())
 
 
-def test_module_files(masked: dict[str, str]) -> set[str]:
+def test_module_files(masked: dict[str, str], declared: Iterable[str] = ()) -> set[str]:
     """Files compiled only for tests: `#[cfg(test)] mod x;` and their submodules.
 
-    `masked` maps repository paths to source already passed through `mask`.
+    `masked` maps repository paths to source already passed through `mask`. `declared` are paths a
+    caller knows another way to be test-only modules; their submodules are found like the others.
+    Not handled: a file declared inside an inline module (`mod a { #[cfg(test)] mod y; }` is
+    `a/y.rs`, and is looked for one directory too high).
     """
     pending = [
         candidate
@@ -319,6 +323,7 @@ def test_module_files(masked: dict[str, str]) -> set[str]:
         for found in TEST_MODULE_FILE.finditer(clean)
         for candidate in child_module_paths(path, found.group(1))
     ]
+    pending.extend(declared)
     test_files: set[str] = set()
     while pending:
         path = pending.pop()
