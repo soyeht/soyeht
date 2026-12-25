@@ -32,7 +32,7 @@ extension PhoneMessageTests {
     #expect(client.renderedViews.message(of: "p")?.state == givenUp, "\(name)")
     #expect(client.renderedViews.message(of: "p")?.state.sentence == ClientPolicy.renderedGivenUp)
     #expect(engine.count(.paneViewSay) == says, "\(name)")
-    #expect(AgentPromptDrafts.shared.text(for: "p") == "next", "\(name)")
+    #expect(client.drafts.text(for: "p") == "next", "\(name)")
   }
 
   @Test func aMessageSentAsItsViewClosesNeverWaits() async throws {
@@ -50,7 +50,7 @@ extension PhoneMessageTests {
     await readAgain(client, engine)
     expectGivenUp(client, engine, says: 1, "hidden while sending")
     // Until the next change of the field.
-    AgentPromptDrafts.shared.set("next!", for: "p")
+    client.drafts.set("next!", for: "p")
     client.renderedDraftChanged("next!", in: "p")
     #expect(client.renderedViews.message(of: "p") == nil)
     client.hideRenderedView("p", owner: owner)
@@ -67,7 +67,7 @@ extension PhoneMessageTests {
       expectGivenUp(client, engine, says: 1, "another session: \(another)")
       client.hideRenderedView("p", owner: owner)
       // The field changed while no view was up: the word goes.
-      AgentPromptDrafts.shared.set("", for: "p")
+      client.drafts.set("", for: "p")
       client.showRenderedView("p", owner: owner)
       #expect(client.renderedViews.message(of: "p") == nil)
       client.hideRenderedView("p", owner: owner)
@@ -173,14 +173,14 @@ extension PhoneMessageTests {
       engine.items = [before, other]
       await readAgain(client, engine)
       #expect(client.renderedViews.message(of: "p") != nil, "another message: \(name)")
-      #expect(AgentPromptDrafts.shared.text(for: "p") == "next", "\(name)")
+      #expect(client.drafts.text(for: "p") == "next", "\(name)")
       // In the terminal the conversation is not shown; it is read anew after.
       client.hideRenderedView("p", owner: owner)
       engine.items.append(Fixture.item("sent", seq: 3, kind: .user_message, text: "next\n"))
       client.showRenderedView("p", owner: owner)
       await settle { client.renderedViews.message(of: "p") == nil }
       #expect(client.renderedViews.message(of: "p") == nil, "\(name)")
-      #expect(AgentPromptDrafts.shared.text(for: "p") == "", "\(name)")
+      #expect(client.drafts.text(for: "p") == "", "\(name)")
       client.hideRenderedView("p", owner: owner)
     }
   }
@@ -202,7 +202,7 @@ extension PhoneMessageTests {
 
   private func expectKept(_ client: EngineClient, _ name: String) {
     #expect(client.renderedViews.message(of: "p")?.state == .refused(.inputLeft), "\(name)")
-    #expect(AgentPromptDrafts.shared.text(for: "p") == "next", "\(name)")
+    #expect(client.drafts.text(for: "p") == "next", "\(name)")
   }
 
   /// The next page shows the message: the field is emptied, the notice goes, and the view is left.
@@ -211,7 +211,7 @@ extension PhoneMessageTests {
   ) async {
     await readAgain(client, engine)
     #expect(client.renderedViews.message(of: "p") == nil)
-    #expect(AgentPromptDrafts.shared.text(for: "p") == "")
+    #expect(client.drafts.text(for: "p") == "")
     client.hideRenderedView("p", owner: owner)
   }
 
@@ -270,11 +270,11 @@ extension PhoneMessageTests {
   /// The field changed with no notice of it: what the person wrote is not emptied.
   @Test func aFieldWrittenSinceIsNotEmptied() async throws {
     let (engine, client, owner) = try await leftInTheLine([Fixture.item("a", seq: 1)])
-    AgentPromptDrafts.shared.set("next, and then", for: "p")
+    client.drafts.set("next, and then", for: "p")
     engine.items.append(typed("sent", seq: 2))
     await readAgain(client, engine)
     #expect(client.renderedViews.message(of: "p") == nil, "the notice goes")
-    #expect(AgentPromptDrafts.shared.text(for: "p") == "next, and then")
+    #expect(client.drafts.text(for: "p") == "next, and then")
     client.hideRenderedView("p", owner: owner)
   }
 
@@ -285,7 +285,7 @@ extension PhoneMessageTests {
     await settle { client.terminalInput.isIdle }
     #expect(await typed.pieces.map(\.text) == ["\u{1b}"])
     #expect(client.renderedViews.message(of: "p")?.state == .waiting)
-    #expect(AgentPromptDrafts.shared.text(for: "p") == "next")
+    #expect(client.drafts.text(for: "p") == "next")
     engine.idle = true
     await readAgain(client, engine)
     await settle { client.renderedViews.message(of: "p") == nil }
@@ -296,7 +296,7 @@ extension PhoneMessageTests {
   @Test func wordsDictatedIntoTheFieldAreThePersonsEdit() async throws {
     let (engine, client, owner) = try await waiting()
     let dictated = DictationInsertion.insert("and more", into: "next", at: 4).text
-    AgentPromptDrafts.shared.set(dictated, for: "p")
+    client.drafts.set(dictated, for: "p")
     client.renderedDraftChanged(dictated, in: "p")
     engine.idle = true
     await readAgain(client, engine)

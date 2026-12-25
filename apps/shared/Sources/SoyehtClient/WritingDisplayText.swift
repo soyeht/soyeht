@@ -75,6 +75,9 @@ public enum WritingDisplayText {
     "Nothing was changed: only lines \(lines(of: page)) are loaded, not the whole text."
   }
 
+  static let historyOnItsWay =
+    "Nothing was changed: an Undo or a Redo is still on its way. Try again."
+
   static func formatOfPart(_ page: FileReadResult) -> String {
     "\(editOfPart(page)) Select fewer lines to format them."
   }

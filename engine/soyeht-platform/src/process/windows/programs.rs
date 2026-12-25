@@ -1,7 +1,7 @@
 //! The processes of a job, as [`Program`]s in tree order: what a pane on Windows runs, as the
 //! pseudo console has no foreground process group to ask.
 
-use super::{Spawned, check, open_process};
+use super::{Spawned, check, open_existing, open_process};
 use crate::process::inspect::{
     Listed, Program, bounded, bounded_executable, split_command_line, tree_order,
 };
@@ -75,10 +75,8 @@ impl Spawned {
     /// The system's error when the process exists and may not be asked (an elevated one).
     pub fn holds_running(&self, pid: u32) -> io::Result<bool> {
         let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
-        let process = match open_process(pid, access) {
-            Ok(process) => process,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error),
+        let Some(process) = open_existing(pid, access)? else {
+            return Ok(false);
         };
         let mut in_job = 0;
         // SAFETY: both handles are open for the call and `in_job` is an out pointer.
@@ -175,6 +173,24 @@ fn read_process(pid: u32) -> Option<Listed> {
     })
 }
 
+/// The parent of the process `pid`, when the parent still runs: a process that started after
+/// `pid` cannot be its parent, so an id that was given again is not taken for one.
+pub(in crate::process) fn parent_of_process(pid: u32) -> Option<u32> {
+    let (parent, created) = read_parent(pid)?;
+    let (_, parent_created) = read_parent(parent)?;
+    (parent_created <= created).then_some(parent)
+}
+
+/// The parent's id and the creation time of the process `pid`, or `None` when it ended or may
+/// not be read.
+fn read_parent(pid: u32) -> Option<(u32, u64)> {
+    let opened = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION);
+    // ignored: a process that ended, or that this one may not open, ends the chain
+    let process = opened.ok()?;
+    let handle = process.as_raw_handle();
+    Some((parent_of(handle)?, creation_time(handle)?))
+}
+
 fn creation_time(handle: HANDLE) -> Option<u64> {
     let (mut created, mut exited, mut kernel, mut user) = (
         FILETIME::default(),
@@ -189,6 +205,13 @@ fn creation_time(handle: HANDLE) -> Option<u64> {
     // ignored: a process that ended while the job was read has no age, so it is left out
     read.ok()?;
     Some((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+}
+
+/// The file the process `pid` runs, or `None` when it has ended or may not be asked.
+pub(crate) fn executable_of(pid: u32) -> Option<String> {
+    // ignored: a process that cannot be opened has ended, or is not this account's
+    let process = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?;
+    image_path(process.as_raw_handle())
 }
 
 fn image_path(handle: HANDLE) -> Option<String> {

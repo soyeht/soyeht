@@ -8,7 +8,10 @@ mod support;
 use soyeht_protocol::limits;
 use soyeht_store::{
     Error,
-    segments::{KEPT_SET_ASIDE, Log, Record, SharedRecord, busy_disk, full_disk, remove_set_aside},
+    segments::{
+        KEPT_SET_ASIDE, Log, Record, SharedRecord, Size, busy_disk, full_disk, remove_set_aside,
+    },
+    test_support::append_unsynced,
 };
 use std::{
     fs,
@@ -98,7 +101,7 @@ fn older_file_damaged(number: u64, lost: std::ops::Range<u64>, damage: impl FnOn
     drop(log);
     let mut log = Log::open(&directory.0).unwrap();
     assert!(log.damage.is_none(), "it was put right by the first open");
-    log.append(chunk(20)).unwrap();
+    append_unsynced(&mut log, chunk(20)).unwrap();
     assert_lost(&log, lost, 21);
     let kept = set_aside(&directory);
     assert_eq!(kept.len(), 1);
@@ -118,7 +121,7 @@ fn damage_in_the_middle_of_a_record_restores_the_records_before_it() {
     assert!(log.is_writable() && !log.recovered_truncated_tail);
     assert_holds(&log, 1);
     for n in 1..4 {
-        log.append(chunk(n)).unwrap();
+        append_unsynced(&mut log, chunk(n)).unwrap();
     }
     assert_holds(&log, 4);
     assert!(fs::read(&set_aside(&directory)[0]).unwrap() == damaged);
@@ -177,7 +180,7 @@ fn a_newest_file_that_cannot_be_read_is_followed_by_a_clean_one() {
         assert_holds(&log, 2 * IN_A_FILE);
         assert_eq!(set_aside(&directory).len(), kept);
         for n in 2 * IN_A_FILE..17 {
-            log.append(chunk(n)).unwrap();
+            append_unsynced(&mut log, chunk(n)).unwrap();
         }
         drop(log);
         let log = Log::open(&directory.0).unwrap();
@@ -219,7 +222,7 @@ fn a_file_in_the_place_of_the_folder_is_kept_in_the_new_folder() {
     let mut log = Log::open(&folder).unwrap();
     assert_eq!(kind(&log), "AlreadyExists");
     assert!(log.keeps_set_aside());
-    log.append(chunk(0)).unwrap();
+    append_unsynced(&mut log, chunk(0)).unwrap();
     assert_holds(&log, 1);
     let kept = fs::read(folder.join("history.damaged-1")).unwrap();
     assert_eq!(kept, b"a file");
@@ -248,7 +251,7 @@ fn a_file_the_engine_may_not_open_costs_that_file_and_one_it_may_only_read_costs
     allow(&segment(&directory, 2), 0o400);
     let mut log = Log::open(&directory.0).unwrap();
     assert_eq!(kind(&log), "PermissionDenied");
-    log.append(chunk(20)).unwrap();
+    append_unsynced(&mut log, chunk(20)).unwrap();
     assert_holds(&log, 21);
 
     // The folder is the engine's own: it takes it back.
@@ -265,7 +268,7 @@ fn a_pane_keeps_the_last_few_files_set_aside_until_they_are_removed() {
     let damages = KEPT_SET_ASIDE as u8 + 3;
     for n in 0..damages {
         let mut log = Log::open(&directory.0).unwrap();
-        log.append(chunk(1)).unwrap();
+        append_unsynced(&mut log, chunk(1)).unwrap();
         drop(log);
         // Which one it is can be read in the bytes.
         change(&path, |bytes| bytes[at(1) + 100] = 100 + n);
@@ -307,7 +310,7 @@ fn damage_that_cannot_be_set_aside_is_not_written_to() {
     assert_eq!(damage.kind, "UnexpectedEof");
     assert!(!log.is_writable());
     assert_lost(&log, IN_A_FILE + 2..2 * IN_A_FILE, 20);
-    let refused = log.append(chunk(20));
+    let refused = log.prepare(vec![chunk(20)]);
     assert!(matches!(refused, Err(Error::SegmentsNotWritable)));
     assert!(fs::read(&path).unwrap() == damaged);
     assert!(set_aside(&directory).is_empty());
@@ -351,6 +354,31 @@ fn a_file_the_disk_does_not_read_for_now_is_left_for_the_next_start() {
     assert_opens_whole(&directory, 20);
 }
 
+/// The sizes of the output that is not read for now are there when it is.
+#[test]
+fn a_busy_disk_costs_no_size_the_output_was_written_at() {
+    let (directory, mut log) = log_of(IN_A_FILE + 2);
+    let noted = |chunks: u64, cols| Size {
+        from: chunks * CHUNK as u64,
+        cols,
+        rows: 24,
+    };
+    let written = noted(IN_A_FILE + 1, 119);
+    assert!(log.note_size(written));
+    append_unsynced(&mut log, chunk(IN_A_FILE + 2)).unwrap();
+    drop(log);
+
+    busy_disk::refuse(Some(1));
+    let mut log = Log::open(&directory.0).unwrap();
+    busy_disk::refuse(None);
+    assert_eq!(log.sizes_since(0), []);
+    assert!(log.note_size(noted(1, 56)));
+    assert!(!log.owes_size(), "it would be owed until the next start");
+    drop(log);
+
+    assert_eq!(Log::open(&directory.0).unwrap().sizes_since(0), [written]);
+}
+
 /// The first file is as large as one gets, so there is room for one gap past its records.
 #[test]
 fn a_full_file_that_loses_the_next_one_again_ends_in_one_longer_gap() {
@@ -360,7 +388,7 @@ fn a_full_file_that_loses_the_next_one_again_ends_in_one_longer_gap() {
     let sizes = [CHUNK; IN_A_FILE as usize].into_iter().chain([rest]);
     for size in sizes.chain([CHUNK; 3 * IN_A_FILE as usize]) {
         let (offset, bytes) = (log.next_offset(), vec![7; size].into());
-        log.append(Record::Data { offset, bytes }).unwrap();
+        append_unsynced(&mut log, Record::Data { offset, bytes }).unwrap();
     }
     let end = log.next_offset();
     drop(log);

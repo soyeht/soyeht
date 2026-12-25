@@ -43,6 +43,9 @@ mod adapter_directory;
 #[cfg(unix)]
 mod agent_cli_choice;
 mod agent_message_names;
+// It holds the disk with the gate of `disk_work_off_the_lock`.
+#[cfg(unix)]
+mod agent_output;
 // Its fake `agy` is a `#!/bin/sh` script, which Windows does not run.
 #[cfg(unix)]
 mod antigravity_harness;

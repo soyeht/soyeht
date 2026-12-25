@@ -57,7 +57,8 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
   stays one under a sheet. A local monitor hears every window's keys, so a pane's monitor asks
   `panesTakeKeys`.
 - **Undo and Redo** go where AppKit sends them, except while an overlay has the keyboard (`undoIsTheWindows`):
-  the panes' text views keep their history in the undo manager of the window the overlay is in. A text
+  the panes' texts without a history of the engine's, as a composer, keep theirs in the undo manager of the
+  window the overlay is in. A text
   field's editor has a manager of its own that goes on to the window's, so under an overlay Undo calls that
   one only while its own count is above zero. Redo in an overlay's one-line field does nothing while the
   window has something to redo, because the field's manager would take that first. The counts of the

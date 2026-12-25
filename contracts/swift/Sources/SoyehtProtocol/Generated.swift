@@ -2033,18 +2033,42 @@ public struct PaneStateChangedEvent: Codable, Sendable {
     }
 }
 
+public struct StreamSize: Codable, Sendable {
+    public var `fromOffset`: Decimal
+    public var `cols`: UInt32
+    public var `rows`: UInt32
+    public init(`fromOffset`: Decimal, `cols`: UInt32, `rows`: UInt32) {
+        self.`fromOffset` = `fromOffset`
+        self.`cols` = `cols`
+        self.`rows` = `rows`
+    }
+}
+
+public struct StreamResizedEvent: Codable, Sendable {
+    public var `streamId`: Id
+    public var `generation`: UInt32
+    public var `size`: StreamSize
+    public init(`streamId`: Id, `generation`: UInt32, `size`: StreamSize) {
+        self.`streamId` = `streamId`
+        self.`generation` = `generation`
+        self.`size` = `size`
+    }
+}
+
 public struct StreamReplayStartEvent: Codable, Sendable {
     public var `streamId`: Id
     public var `generation`: UInt32
     public var `fromOffset`: Decimal
     public var `toOffset`: Decimal
     public var `reset`: Bool
-    public init(`streamId`: Id, `generation`: UInt32, `fromOffset`: Decimal, `toOffset`: Decimal, `reset`: Bool) {
+    public var `sizes`: [StreamSize]?
+    public init(`streamId`: Id, `generation`: UInt32, `fromOffset`: Decimal, `toOffset`: Decimal, `reset`: Bool, `sizes`: [StreamSize]? = nil) {
         self.`streamId` = `streamId`
         self.`generation` = `generation`
         self.`fromOffset` = `fromOffset`
         self.`toOffset` = `toOffset`
         self.`reset` = `reset`
+        self.`sizes` = `sizes`
     }
 }
 
@@ -10356,6 +10380,7 @@ public enum EventName: String, Codable, Sendable, CaseIterable {
     case paneStateChanged = "pane.state_changed"
     case streamReplayStart = "stream.replay_start"
     case streamReplayDone = "stream.replay_done"
+    case streamResized = "stream.resized"
     case streamGap = "stream.gap"
     case devicePairRequested = "device.pair_requested"
     case devicePaired = "device.paired"
@@ -10454,6 +10479,7 @@ public let eventRegistry: [EventName: EventDescriptor] = [
     .paneStateChanged: EventDescriptor(paramsType: "PaneStateChangedEvent", durable: true),
     .streamReplayStart: EventDescriptor(paramsType: "StreamReplayStartEvent", durable: false),
     .streamReplayDone: EventDescriptor(paramsType: "StreamReplayDoneEvent", durable: false),
+    .streamResized: EventDescriptor(paramsType: "StreamResizedEvent", durable: false),
     .streamGap: EventDescriptor(paramsType: "StreamGapEvent", durable: false),
     .devicePairRequested: EventDescriptor(paramsType: "DevicePairRequestedEvent", durable: true),
     .devicePaired: EventDescriptor(paramsType: "DevicePairedEvent", durable: true),

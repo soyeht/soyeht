@@ -75,6 +75,8 @@ public final class EngineClient {
   public internal(set) var localServers: [LocalServer] = []
   public internal(set) var connected = false
   public internal(set) var connectionRevision: UInt64 = 0
+  /// The writing pane the current connection reads, until that pane's own load has asked.
+  @ObservationIgnored var writingPaneReadByConnection: String?
   /// Per agent pane, how many times the engine loaded its session again: it replays the stored
   /// transcript with ids of its own, so what a follower reads then is not news.
   var agentSessionStarts: [String: UInt64] = [:]
@@ -184,6 +186,9 @@ public final class EngineClient {
   @ObservationIgnored var editorCommandReads: [String: Int] = [:]
   /// The line a scroll asked for while a command was reading, and the page it was worked out from.
   @ObservationIgnored var editorDroppedScrolls: [String: (line: UInt32, page: UInt64)] = [:]
+  @ObservationIgnored var writingHistoryHolds: [String: WritingHistoryHold] = [:]
+  /// How many times an Undo or a Redo of a writing pane was asked, by file.
+  @ObservationIgnored var writingHistoryAsks: [String: Int] = [:]
   @ObservationIgnored lazy var writingCounts = WritingCounts(self)
   @ObservationIgnored let socket: String
   @ObservationIgnored let credential: DeviceCredential?
@@ -466,8 +471,10 @@ public final class EngineClient {
       if let paneId = try terminalStreams.gap(params.decoded(StreamGapEvent.self)) {
         replayGate.progress(paneId)
       }
+    case .streamResized: try terminalStreams.resized(params.decoded(StreamResizedEvent.self))
     case .streamReplayDone:
       if let paneId = try terminalStreams.finish(params.decoded(StreamReplayDoneEvent.self)) {
+        tellTerminalSize(.replayOver, paneId: paneId)
         replayGate.replayEnded(paneId)
       }
     case .devicePairRequested, .devicePaired, .deviceRevoked:

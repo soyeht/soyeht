@@ -64,7 +64,7 @@ extension EngineClient {
     case .other(let frame) where frame.kind == FrameKind.terminal:
       if let delivery = try terminalStreams.accept(frame) {
         if terminalStreams.isReplaying(delivery.paneId) { replayGate.progress(delivery.paneId) }
-        deliverTerminalOutput(to: delivery.paneId, bytes: delivery.bytes, reset: false)
+        deliverTerminalOutput(delivery)
       }
     case .other: break
     }

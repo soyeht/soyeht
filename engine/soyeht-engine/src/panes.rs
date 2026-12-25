@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 use soyeht_protocol::{
     Pane, PaneCreateParams, PaneExperimentCapture, PaneMode, StateSource, event, method, setting,
 };
-use soyeht_ptyd::wire::Request;
 use soyeht_store::database::{Change, Result as StoreResult};
 use std::path::Path;
 use uuid::Uuid;
@@ -251,6 +250,7 @@ impl Core {
     /// reply still means a pane that takes input; the wait is off the Core lock (ADR 0126).
     pub fn pane_create(&mut self, connection: &str, params: &Value) -> Result<Outcome> {
         let create: PaneCreateParams = model::typed_params(params)?;
+        crate::pane_size::check_new(params)?;
         let editor_like = match create.mode {
             PaneMode::Editor => Some(self.editor_pane_create(
                 connection,
@@ -674,15 +674,9 @@ impl Core {
             return Ok(());
         }
         self.resize_terminal_capture(id)?;
-        if let Some(instance_id) = saved.instance_id.clone() {
-            // Best effort: the size is already durable, and a lost supervisor is
-            // recorded when the request is sent.
-            self.send_later(Request::Resize {
-                instance_id,
-                cols: saved.pane.cols as u16,
-                rows: saved.pane.rows as u16,
-            });
-        }
+        // Best effort: the size is already durable, and a lost supervisor is
+        // recorded when the request is sent.
+        self.send_size(id, saved);
         Ok(())
     }
 
