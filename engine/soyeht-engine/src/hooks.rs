@@ -55,6 +55,13 @@ pub trait Hooks: Send + Sync {
     /// one request there and sees that the others, and terminal output, go on.
     fn before_disk_work(&self, _method: &str) {}
 
+    /// Runs in the job that writes the output of the terminal pane `pane` to its segment file, just
+    /// before the write and off the Core lock (ADR 0095); an error fails that write. A test holds
+    /// the write of one pane there, or has the disk refuse it.
+    fn before_segment_write(&self, _pane: &str) -> Result<()> {
+        Ok(())
+    }
+
     /// The file that says an administrator manages the servers of Claude Code (ADR 0165), in place
     /// of the system's. A test points it into its own folder, so the machine it runs on does not
     /// decide the result.

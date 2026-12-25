@@ -320,7 +320,7 @@ impl Hooks for FileHooks {
     fn before_switch_commit(&self, pane: &mut RunningPane) -> errors::Result<()> {
         if self.marker(ADVANCE_SCREEN_BEFORE_SWITCH).exists() {
             let from = pane.screen.next_offset();
-            pane.screen.append(Record::Gap {
+            pane.screen.append_flushed(Record::Gap {
                 from,
                 to: from.saturating_add(1),
             })?;
@@ -418,6 +418,11 @@ impl Hooks for FileHooks {
             return note(HOLD_GIVEN_UP);
         }
         std::fs::remove_file(&held).unwrap_or_default();
+    }
+
+    fn before_segment_write(&self, pane: &str) -> errors::Result<()> {
+        self.before_disk_work(&format!("pane.write:{pane}"));
+        Ok(())
     }
 
     fn claude_managed_servers(&self) -> Option<PathBuf> {

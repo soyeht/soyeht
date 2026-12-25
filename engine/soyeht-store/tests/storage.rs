@@ -6,7 +6,7 @@ use serde_json::json;
 use soyeht_protocol::{Workspace, limits};
 use soyeht_store::{
     database::{Error, Store},
-    segments::{Log, Record},
+    segments::{Log, Record, SharedRecord},
 };
 use std::{fs, io::Write};
 use support::Profile;
@@ -415,21 +415,18 @@ fn an_explicit_domain_actor_is_not_replaced_by_the_request_actor() {
     );
 }
 
+/// A data record to append.
+fn data(offset: u64, bytes: Vec<u8>) -> SharedRecord {
+    Record::Data { offset, bytes }.into()
+}
+
 #[test]
 fn output_gap_and_delta_survive_reopen_without_inventing_bytes() {
     let directory = Profile::new();
     let mut log = Log::open(&directory.0).unwrap();
-    log.append(Record::Data {
-        offset: 0,
-        bytes: b"abcdef".to_vec(),
-    })
-    .unwrap();
+    log.append(data(0, b"abcdef".to_vec())).unwrap();
     log.append(Record::Gap { from: 6, to: 100 }).unwrap();
-    log.append(Record::Data {
-        offset: 100,
-        bytes: b"xyz".to_vec(),
-    })
-    .unwrap();
+    log.append(data(100, b"xyz".to_vec())).unwrap();
     drop(log);
     let log = Log::open(&directory.0).unwrap();
     assert_eq!(log.next_offset(), 103);
@@ -456,20 +453,13 @@ fn a_reader_holds_what_it_needs_so_the_log_can_go_on_while_it_reads() {
     let directory = Profile::new();
     let mut log = Log::open(&directory.0).unwrap();
     for n in 0..4u64 {
-        log.append(Record::Data {
-            offset: n * 3,
-            bytes: format!("{n}{n}{n}").into_bytes(),
-        })
-        .unwrap();
+        log.append(data(n * 3, format!("{n}{n}{n}").into_bytes()))
+            .unwrap();
     }
     let reader = log.reader(2, 12, 4).unwrap();
     let whole = log.read(2, 12, 4).unwrap();
     // The log goes on, and is not needed to read what the reader was taken for.
-    log.append(Record::Data {
-        offset: 12,
-        bytes: b"later".to_vec(),
-    })
-    .unwrap();
+    log.append(data(12, b"later".to_vec())).unwrap();
     let records = reader.read().unwrap();
     assert_eq!(records, whole);
     assert_eq!(
@@ -492,11 +482,7 @@ fn a_reader_holds_what_it_needs_so_the_log_can_go_on_while_it_reads() {
 fn incomplete_last_record_is_truncated_but_checksum_corruption_is_refused() {
     let directory = Profile::new();
     let mut log = Log::open(&directory.0).unwrap();
-    log.append(Record::Data {
-        offset: 0,
-        bytes: b"stable".to_vec(),
-    })
-    .unwrap();
+    log.append(data(0, b"stable".to_vec())).unwrap();
     drop(log);
     let path = directory.0.join("0000000000000000.pty");
     let good_length = fs::metadata(&path).unwrap().len();
@@ -525,67 +511,11 @@ fn incomplete_last_record_is_truncated_but_checksum_corruption_is_refused() {
 }
 
 #[test]
-fn unsynced_records_are_readable_and_owe_one_flush_per_segment_until_it_is_taken() {
-    let directory = Profile::new();
-    let mut log = Log::open(&directory.0).unwrap();
-    assert!(log.take_unsynced().is_none());
-    // Enough output to fill the first segment and move on to the next.
-    for n in 0..10 {
-        log.append_unsynced(Record::Data {
-            offset: n * 65536,
-            bytes: vec![66; 65536],
-        })
-        .unwrap();
-    }
-    assert_eq!(log.next_offset(), 10 * 65536);
-    assert_eq!(
-        log.read(0, 3, 3).unwrap(),
-        vec![Record::Data {
-            offset: 0,
-            bytes: vec![66; 3]
-        }]
-    );
-
-    let owed = log.take_unsynced().unwrap();
-    owed.flush().unwrap();
-    assert!(log.take_unsynced().is_none(), "the flush is owed once");
-
-    // A flush that failed is owed again, and a later synchronous append covers its segment.
-    log.append_unsynced(Record::Gap {
-        from: 10 * 65536,
-        to: 10 * 65536 + 1,
-    })
-    .unwrap();
-    let failed = log.take_unsynced().unwrap();
-    log.restore_unsynced(&failed);
-    assert!(log.take_unsynced().is_some());
-    log.append_unsynced(Record::Gap {
-        from: 10 * 65536 + 1,
-        to: 10 * 65536 + 2,
-    })
-    .unwrap();
-    log.append(Record::Gap {
-        from: 10 * 65536 + 2,
-        to: 10 * 65536 + 3,
-    })
-    .unwrap();
-    assert!(log.take_unsynced().is_none());
-
-    drop(log);
-    let log = Log::open(&directory.0).unwrap();
-    assert_eq!(log.next_offset(), 10 * 65536 + 3);
-}
-
-#[test]
 fn segments_rotate_and_retention_removes_only_whole_old_segments() {
     let directory = Profile::new();
     let mut log = Log::open(&directory.0).unwrap();
     for n in 0..520 {
-        log.append(Record::Data {
-            offset: n * 65536,
-            bytes: vec![65; 65536],
-        })
-        .unwrap();
+        log.append(data(n * 65536, vec![65; 65536])).unwrap();
     }
     assert!(log.first_offset() > 0);
     assert_eq!(log.next_offset(), 520 * 65536);

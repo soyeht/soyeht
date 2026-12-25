@@ -177,7 +177,7 @@ pub async fn run(config: Config) -> crate::errors::Result<Stop> {
             Ok(())
         })
         .await?;
-        crate::last_follow_ups::send(&core).await;
+        crate::last_follow_ups::finish(&core).await;
         fs::remove_file(socket)?;
         Ok::<(), Error>(())
     }
