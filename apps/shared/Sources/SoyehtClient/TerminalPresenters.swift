@@ -177,7 +177,7 @@ extension EngineClient: TerminalStreamControl {
       let skipped = writingPaneReadByConnection != promised
       writingPaneReadByConnection = nil
       if skipped, writingDocuments.values.contains(where: { $0.document.file.paneId == promised }) {
-        try await loadWritingPane(promised)
+        await loadShownWritingPane(promised)
       }
     }
     guard let pane = selectedPane else { return }
@@ -185,7 +185,7 @@ extension EngineClient: TerminalStreamControl {
     case .agent:
       await hydratePresentedAgentPanes([PresentedPane(paneId: pane.paneId, isVisible: true)])
     case .editor: await loadEditorPane(pane.paneId)
-    case .writing: try await loadWritingPane(pane.paneId)
+    case .writing: await loadShownWritingPane(pane.paneId)
     case .terminal, .web: break
     }
   }

@@ -621,7 +621,7 @@ public final class EngineClient {
             ])
           case .editor: await self.loadEditorPane(paneId)
           case .web: break
-          case .writing: try await self.loadWritingPane(paneId)
+          case .writing: await self.loadShownWritingPane(paneId)
           }
         }
       }
