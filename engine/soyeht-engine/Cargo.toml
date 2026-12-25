@@ -89,8 +89,6 @@ windows-sys = { workspace = true, features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Console",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

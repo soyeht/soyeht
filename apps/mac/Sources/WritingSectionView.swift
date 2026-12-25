@@ -24,7 +24,7 @@ struct WritingSectionView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(MacTheme.canvas)
     .task(id: refreshKey) { await reload() }
-    .sheet(isPresented: $showingCreate) {
+    .appSheet(isPresented: $showingCreate) {
       WritingDocumentCreateSheet(client: client, workspaceId: workspaceId, section: section) {
         showingCreate = false
         onOpen($0)

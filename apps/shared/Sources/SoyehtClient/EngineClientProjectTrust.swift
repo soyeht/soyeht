@@ -22,16 +22,20 @@ extension EngineClient {
     switch eventName {
     case .usageChanged: try applyUsageEvent(params)
     case .projectTrustChanged: try applyProjectTrustEvent(params)
+    case .powerChanged: try power.apply(params)
     case .paneViewChanged: try applyRenderedViewEvent(params)
     default: break
     }
   }
 
   /// Answers the trust question of `workspaceId`'s folder and returns whether the engine took the
-  /// answer. A refusal is shown (the engine's words for a refused role, else the policy's failure
-  /// text) and the sheet is not asked again in this session, so a refusal cannot loop.
+  /// answer. When it did not, the sheet says so in place of the question
+  /// (`ProjectTrustNotice`) and the folder is not asked about by itself again in this session, so
+  /// a refusal can neither trap the person nor loop. A cancelled request is not a failed answer:
+  /// the question is put off and nothing is said.
   @discardableResult
   public func setProjectTrust(workspaceId: String, to choice: ProjectTrustChoice) async -> Bool {
+    let folder = workspaceFolder(workspaceId)
     do {
       let result = try await mutation(
         .projectTrustSet,
@@ -39,39 +43,49 @@ extension EngineClient {
           workspaceId: workspaceId, trust: choice, idempotencyKey: UUID().uuidString)
       ).decoded(ProjectTrustSetResult.self)
       projectTrust.apply(result)
+      projectTrust.recorded(folder: folder)
       return true
     } catch is CancellationError {
+      projectTrust.putOff(workspaceId)
       return false
     } catch {
-      projectTrust.putOff(workspaceId)
-      problem = Self.projectTrustFailure(error)
+      projectTrust.notRecorded(
+        ProjectTrustPresentation.notice(
+          workspaceId: workspaceId, trust: projectTrust.trust(for: workspaceId), error: error),
+        folder: folder)
       return false
     }
   }
 
-  /// What the person is told when the engine did not take the answer. A refusal for the role
-  /// (`forbidden_role`) is the engine saying it cannot tell this app from another program, because
-  /// it or the app is not signed as the other expects: its own words say which, and they are
-  /// shown, so that an answer that is never kept is not a mystery. Any other failure is the
-  /// policy's.
-  static func projectTrustFailure(_ error: Error) -> String {
-    if case ClientFailure.remote(let kind, let message, _) = error,
-      kind == ErrorKind.forbidden_role.rawValue, !message.isEmpty
-    {
-      return message
-    }
-    return ClientPolicy.projectTrustFailed
+  /// What the "Trust this folder?" sheet shows while `selected` is the workspace on screen; `nil`
+  /// when it is not up.
+  public func projectTrustSheet(selected: String?) -> ProjectTrustSheetContent? {
+    if let notice = projectTrust.notice { return .notRecorded(notice) }
+    return projectTrust.promptedWorkspace(
+      selected: selected, folder: selected.flatMap { workspaceFolder($0) }
+    ).map { .question(workspaceId: $0) }
   }
 
-  /// Whether the "Trust this folder?" sheet is up while `selected` is the workspace on screen.
-  /// Closing it any other way than an answer puts the question off until relaunch.
+  /// The person closed the sheet without answering (Escape, a swipe, "OK" under a failure): a
+  /// question is put off until relaunch.
+  public func closeProjectTrustSheet(selected: String?) {
+    switch projectTrustSheet(selected: selected) {
+    case .question(let workspaceId): projectTrust.putOff(workspaceId)
+    case .notRecorded: projectTrust.closeNotice()
+    case nil: break
+    }
+  }
+
+  /// Whether the sheet is up while `selected` is the workspace on screen.
   public func projectTrustPrompt(selected: String?) -> Binding<Bool> {
     Binding(
-      get: { self.projectTrust.promptedWorkspace(selected: selected) != nil },
+      get: { self.projectTrustSheet(selected: selected) != nil },
       set: { presented in
-        if !presented, let id = self.projectTrust.promptedWorkspace(selected: selected) {
-          self.projectTrust.putOff(id)
-        }
+        if !presented { self.closeProjectTrustSheet(selected: selected) }
       })
+  }
+
+  func workspaceFolder(_ workspaceId: String) -> String? {
+    workspaces.first { $0.workspaceId == workspaceId }?.path
   }
 }
