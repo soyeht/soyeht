@@ -381,6 +381,8 @@ watches the disk, keeps history); the app renders and edits.
       waited. The iPhone and the iPad send the deletion in the same edit.
     - What the text view of the iPhone or the iPad changes without asking first (a correction, a
       chosen candidate) reaches the document as one edit too.
+    - A pane whose document cannot be read says why, with a retry, in place of the document. That
+      never ends the connection, and a page the pane already holds stays.
     - A pane that is loaded again (chosen again, a new connection) stays on its page.
     - A screenplay past `writingElements` or `writingScenes`, for which the engine gives no
       structure, says so with those limits in place of the page, and so does a presentation past

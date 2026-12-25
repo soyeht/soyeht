@@ -47,6 +47,7 @@ import SwiftUI
     let question = view.waitingQuestion
     AgentConversationLayout {
       transcript(view, waiting: question)
+      Color.clear.frame(height: 0)
       attention(question)
       composer
     }

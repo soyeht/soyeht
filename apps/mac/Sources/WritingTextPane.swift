@@ -74,7 +74,7 @@ struct WritingTextPane: View {
       .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.control))
       .accessibilityIdentifier("writing-text-column-\(pane.paneId)")
     } else if case .text(let textPlan) = plan.surface {
-      ProgressView()
+      WritingLoadState(context: context)
         .writingFrame(textPlan.columnRect)
     }
     if let selectionGeometry,

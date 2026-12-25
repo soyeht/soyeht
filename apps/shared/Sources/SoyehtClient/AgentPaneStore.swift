@@ -116,12 +116,13 @@ public final class AgentPaneStore {
 
   func turnClock(_ paneId: String) -> AgentTurnClock { turnClocks[paneId] ?? AgentTurnClock() }
 
-  /// Notes the turn the pane's update says is running.
-  func noteTurn(of pane: Pane) {
+  /// Notes the turn the pane's update says is running, and whether it is one that just started.
+  @discardableResult func noteTurn(of pane: Pane) -> Bool {
     var clock = turnClock(pane.paneId)
-    clock.observe(activePromptId: pane.agent?.activePromptId, now: .now)
+    let started = clock.observe(activePromptId: pane.agent?.activePromptId, now: .now)
     turnClocks[pane.paneId] = clock
     if pane.state.isTurnRunning { clearUnseen(pane.paneId) }
+    return started
   }
 
   func unseenOutcome(of paneId: String) -> UnseenTurnOutcome? { unseen[paneId] }
@@ -249,20 +250,21 @@ public final class AgentPaneStore {
   }
 
   /// What a pane update says of the pane's agent that the views of the pane show. Written only when
-  /// it differs: a write makes the pane's transcript be grouped again.
-  func noteSession(of pane: Pane) {
-    noteTurn(of: pane)
+  /// it differs: a write makes the pane's transcript be grouped again. Returns whether a turn started.
+  func noteSession(of pane: Pane) -> Bool {
+    let started = noteTurn(of: pane)
     let paused = pane.agent?.queuePaused ?? false
     let methods = pane.agent?.authMethods ?? []
     let held = self[pane.paneId]
     let same =
       (held?.queuePaused ?? false) == paused
       && (held?.authMethods ?? []).map(Self.key) == methods.map(Self.key)
-    if same { return }
+    if same { return started }
     update(pane.paneId) {
       $0.queuePaused = paused
       $0.authMethods = methods
     }
+    return started
   }
 
   private static func key(_ method: AuthMethod) -> [String] {

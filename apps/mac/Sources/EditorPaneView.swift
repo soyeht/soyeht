@@ -750,16 +750,9 @@ private struct EditorLoadStateView: View {
   var body: some View {
     VStack(spacing: MacTheme.Space.x10) {
       if case .failed(let reason) = load {
-        Text("Could not open this file")
-          .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
-          .foregroundStyle(MacTheme.ink)
-        Text(reason)
-          .font(MacTheme.ui(MacTheme.TypeScale.caption))
-          .foregroundStyle(MacTheme.secondary)
-          .multilineTextAlignment(.center)
-        Button(ClientPolicy.retry, action: retry)
-          .buttonStyle(.paneSecondary)
-          .accessibilityIdentifier("editor-load-retry")
+        PaneLoadFailure(
+          title: "Could not open this file", reason: reason, identifier: "editor-load-retry",
+          retry: retry)
       } else {
         ProgressView()
         Text("Loading editor viewport")
