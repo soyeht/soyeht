@@ -113,7 +113,7 @@ async fn an_agent_does_not_follow_its_folder_to_another_place() {
         let code = &refused["error"]["code"];
         assert_eq!(*code, json!(write_refused("x").code), "{refused}");
         let told = refused["error"]["message"].as_str().unwrap();
-        assert!(told.contains(project.to_str().unwrap()), "{told}");
+        assert!(told.contains(agent.folder.to_str().unwrap()), "{told}");
         assert!(told.contains("in a new pane"), "{told}");
     }
     let kept = fs::read_to_string(other.join("note.txt")).unwrap();
