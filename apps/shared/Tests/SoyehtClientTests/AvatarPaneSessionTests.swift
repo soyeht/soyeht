@@ -34,9 +34,17 @@ import Testing
   /// Reads that wait to be released one by one, to land in the order a test chooses.
   @ObservationIgnored var holdRefreshes = false
   @ObservationIgnored var held: [CheckedContinuation<Void, Never>] = []
-  func submit(_ text: String, to paneId: String) async throws {
+  @ObservationIgnored var removed: [String] = []
+  @ObservationIgnored var removalFails = false
+  func removeQueued(_ promptId: String, in paneId: String) async -> Bool {
+    removed.append(promptId)
+    return !removalFails
+  }
+  /// The engine takes the first words as `sent-1`, the next as `sent-2`.
+  func submit(_ text: String, to paneId: String) async throws -> String? {
     if let refusal { throw refusal }
     submitted.append(text)
+    return "sent-\(submitted.count)"
   }
   func cancelTurn(in paneId: String) { cancels += 1 }
   func follow(_ paneId: String, viewer: AgentPaneViewer, _ following: Bool) {
@@ -146,6 +154,45 @@ private let noSpeaker = "There is no speaker to play the voice on."
   bench.session.toggleVoice()
   try await bench.eventually { !bench.audio.started }
   #expect(!bench.session.voiceOn)
+}
+
+@MainActor @Test(arguments: [true, false])
+func stoppingTheVoiceCancelsTheTurnOnlyWhileItRuns(running: Bool) async throws {
+  let bench = try await Bench.talkingInATurn()
+  if !running {
+    // The turn is over, its words still play, and a message waits for the next turn.
+    bench.say("The first words are these. And a late sentence.")
+    bench.host.active = nil
+    try await bench.eventually { bench.replies.last?.final == true }
+  }
+  try await bench.eventually { bench.audio.started && bench.session.state == .speaking }
+  let stops = bench.audio.stoppedPlayback
+  bench.session.interrupt()
+  try await bench.eventually { bench.audio.stoppedPlayback > stops }
+  #expect(bench.host.cancels == (running ? 1 : 0))
+
+  // The next turn is spoken either way.
+  bench.host.active = "p2"
+  bench.say("The answer to the next turn.", id: "m2")
+  try await bench.eventually { bench.audio.played.count == 2 }
+  #expect(await bench.voice.spoken.last == "The answer to the next turn.")
+}
+
+@MainActor @Test func aStopBeforeTheEngineAnswersForTheWordsSaidCancelsThem() async throws {
+  let bench = Bench()
+  bench.session.toggleVoice()
+  try await bench.eventually { bench.audio.startCount == 1 }
+  bench.loop?.onTurn?(VoiceTurn(text: "hello"))
+  bench.loop?.onCancelReply?()
+  #expect(bench.host.cancels == 1)
+}
+
+@MainActor @Test func aTurnThatEndsAsItsVoiceIsStoppedIsNotCancelled() async throws {
+  let bench = try await Bench.talkingInATurn()
+  // The loop still takes the agent to be working: no look at the pane comes between these.
+  bench.host.active = nil
+  bench.loop?.onCancelReply?()
+  #expect(bench.host.cancels == 0)
 }
 
 @MainActor @Test func aReplyThatIsCancelledCancelsTheTurnAndNoLateWordOfItIsSpoken() async throws {
@@ -274,6 +321,17 @@ private let aCall = "The conversation was interrupted by another app or a call."
   #expect(await bench.voice.spoken.last == "The next reply.")
   #expect(await !bench.voice.spoken.contains("And a late sentence."))
   #expect(bench.session.notice == nil)
+}
+
+@MainActor @Test func aCallAfterAnotherPanePutTheSpeakerButtonOutLeavesNoNotice() async throws {
+  let bench = try await Bench.reading()
+  // Another avatar pane of the workspace shares the preference; this one still reads.
+  bench.defaults.set(false, forKey: "soyeht.avatar.speak.w")
+  bench.audio.onFailure?(aCall)
+  bench.say("Said after the call.", id: "m2")
+  try await bench.eventually { bench.replies.last?.id == "m2" }
+  #expect(bench.session.notice == nil && !bench.session.speakReplies)
+  #expect(bench.audio.playbackOnlyCount == 1 && bench.audio.played.isEmpty)
 }
 
 @MainActor @Test(arguments: [false, true])
