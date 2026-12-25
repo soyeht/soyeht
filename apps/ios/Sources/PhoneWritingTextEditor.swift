@@ -28,8 +28,9 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
 
   @MainActor final class Coordinator: NSObject, UITextViewDelegate {
     var parent: PhoneWritingTextEditor
+    private let caret = EditorCaretKeeper()
     private var text = WritingViewportText()
-    private var renderedIdentity: String?
+    private var rendering = false
     private var renderedFont: WritingFont?
     private var renderedTheme: TerminalColorTheme?
 
@@ -38,8 +39,20 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
     }
 
     func makeTextView() -> UITextView {
-      let textView = UITextView()
+      let textView = PhoneWritingTextView()
       textView.delegate = self
+      textView.onEndCommand = { [weak self] in
+        guard let self else { return false }
+        return parent.client.does($0, in: parent.view.file.fileId)
+      }
+      textView.onCopy = { [weak self, weak textView] in
+        guard let self, let textView else { return }
+        parent.client.didCopy(textView.selectedRange, of: text, in: parent.view.file.fileId)
+      }
+      textView.onDelete = { [weak self, weak textView] in
+        guard let self, let textView else { return false }
+        return keeps("", in: textView)
+      }
       textView.isEditable = true
       textView.isSelectable = true
       textView.isScrollEnabled = true
@@ -55,46 +68,69 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
     }
 
     func update(_ textView: UITextView) {
-      guard let viewport = parent.view.viewport else { return }
+      guard parent.view.viewport != nil else { return }
       if textView.isEditable != parent.view.takesEdits {
         textView.isEditable = parent.view.takesEdits
       }
-      let identity = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       let theme = SoyehtThemeStore.shared.activeTheme
-      let needsContent = identity != renderedIdentity
+      let taken = text.take(
+        parent.view, selection: textView.selectedRange,
+        target: parent.client.editorNavigationTarget, caret: caret, in: parent.client)
+      // This pane does not page as it is scrolled, so it shows the page of the caret.
+      if taken != nil { caret.bringBack() }
       let needsStyle = renderedFont != parent.document.font || renderedTheme != theme
-      guard needsContent || needsStyle else { return }
-      let selection =
-        needsContent
-        ? text.show(viewport, selection: textView.selectedRange) : textView.selectedRange
+      guard taken != nil || needsStyle else { return }
+      render(in: textView, selection: taken ?? textView.selectedRange)
+      textView.accessibilityLabel = "\(parent.accessibilityName), text document"
+      renderedFont = parent.document.font
+      renderedTheme = theme
+      if text.landing() { textView.showLanding() }
+    }
+
+    private func render(in textView: UITextView, selection: NSRange) {
+      rendering = true
       textView.attributedText = NSAttributedString(string: text.source, attributes: attributes())
       textView.selectedRange = text.clamped(selection)
       textView.typingAttributes = attributes()
-      textView.accessibilityLabel = "\(parent.accessibilityName), text document"
-      renderedIdentity = identity
-      renderedFont = parent.document.font
-      renderedTheme = theme
+      rendering = false
+    }
+
+    /// Keeps a key while the caret is not on screen. Then the text view does not take it: it is
+    /// put into the text here once the caret's page came. Nothing in `replacement` is Backspace.
+    private func keeps(_ replacement: String, in textView: UITextView) -> Bool {
+      parent.client.keeps(
+        { [weak self, weak textView] in
+          if let self, let textView { type(replacement, in: textView) }
+        }, for: caret)
+    }
+
+    private func type(_ replacement: String, in textView: UITextView) {
+      let selection = textView.selectedRange
+      let range = replacement.isEmpty ? text.deletion(at: selection) : selection
+      guard let range, !keeps(replacement, in: textView),
+        let change = parent.client.type(
+          replacement, over: range, in: &text, caret: caret, of: parent.view.file.fileId)
+      else { return }
+      parent.onEditingActivity()
+      render(in: textView, selection: NSRange(location: change.cursor, length: 0))
+      textView.scrollRangeToVisible(textView.selectedRange)
     }
 
     func textView(
       _ textView: UITextView, shouldChangeTextIn range: NSRange,
       replacementText: String
     ) -> Bool {
-      let replacement = EditorLocalReplacement(range: range, text: replacementText)
-      let cursor = NSRange(location: range.location + replacementText.utf16.count, length: 0)
-      guard text.away == nil,
-        let plan = EditorEditing.replacementPlan(
-          text: text.source, viewportStartLine: text.firstLine,
-          replacements: [replacement], selections: [cursor])
+      if range == textView.selectedRange, keeps(replacementText, in: textView) { return false }
+      let fileId = parent.view.file.fileId
+      guard
+        parent.client.type(replacementText, over: range, in: &text, caret: caret, of: fileId) != nil
       else { return false }
-      text.source = EditorEditing.applying(plan.replacements, to: text.source)
-      parent.client.enqueueEditorEdits(fileId: parent.view.file.fileId, edits: plan.edits)
       parent.onEditingActivity()
       return true
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
-      text.selected(textView.selectedRange)
+      if !rendering { text.place(caret, at: textView.selectedRange) }
       parent.onSelectionActivity(textView.selectedRange.length > 0)
     }
 
@@ -106,7 +142,7 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       _ textView: UITextView, editMenuForTextIn range: NSRange,
       suggestedActions: [UIMenuElement]
     ) -> UIMenu? {
-      guard range.length > 0, let wireRange = wireRange(range) else {
+      guard range.length > 0, let wireRange = text.wireRange(range) else {
         return UIMenu(children: suggestedActions)
       }
       let actions = PhoneWritingMetrics.chromePolicy.plan(
@@ -156,13 +192,6 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       }
     }
 
-    private func wireRange(_ range: NSRange) -> SoyehtProtocol.TextRange? {
-      guard let start = text.position(utf16Offset: range.location),
-        let end = text.position(utf16Offset: NSMaxRange(range))
-      else { return nil }
-      return SoyehtProtocol.TextRange(start: start, end: end)
-    }
-
     private func attributes() -> [NSAttributedString.Key: Any] {
       let paragraph = NSMutableParagraphStyle()
       paragraph.minimumLineHeight = PaneLayoutContentMetrics.textLineHeight
@@ -172,6 +201,61 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
         .foregroundColor: UIColor(PhonePalette.ink),
         .paragraphStyle: paragraph,
       ]
+    }
+  }
+}
+
+/// The text view of a writing document. UIKit goes to the ends of the text it has with a
+/// keyboard's Command and arrow keys; here they are the ends of the document.
+@MainActor final class PhoneWritingTextView: UITextView {
+  /// Does the command when the page does not reach that end, and says whether it did.
+  var onEndCommand: ((WritingEndCommand) -> Bool)?
+  /// Runs after the selection was copied.
+  var onCopy: (() -> Void)?
+  /// Keeps a Backspace while the caret is not on screen, and says whether it did: at the start of
+  /// the text, where the text view then has its own, UIKit tells the delegate of none.
+  var onDelete: (() -> Bool)?
+
+  override func deleteBackward() {
+    if onDelete?() != true { super.deleteBackward() }
+  }
+
+  override func copy(_ sender: Any?) {
+    super.copy(sender)
+    onCopy?()
+  }
+
+  override var keyCommands: [UIKeyCommand]? {
+    let commands = [UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow].flatMap { input in
+      [UIKeyModifierFlags.command, [.command, .shift]].map { flags in
+        let command = UIKeyCommand(
+          input: input, modifierFlags: flags, action: #selector(goToEnd(_:)))
+        command.wantsPriorityOverSystemBehavior = true
+        return command
+      }
+    }
+    return (super.keyCommands ?? []) + commands
+  }
+
+  @objc private func goToEnd(_ key: UIKeyCommand) {
+    let command = WritingEndCommand(
+      key.input == UIKeyCommand.inputUpArrow ? .start : .end,
+      extendsSelection: key.modifierFlags.contains(.shift))
+    guard onEndCommand?(command) != true, let selected = selectedTextRange else { return }
+    let end = command.end == .start ? beginningOfDocument : endOfDocument
+    let kept =
+      !command.extendsSelection ? end : command.end == .start ? selected.end : selected.start
+    selectedTextRange = textRange(from: kept, to: end)
+    scrollRangeToVisible(selectedRange)
+  }
+}
+
+extension UITextView {
+  /// Scrolls to where a jump put the caret, once its page is laid out.
+  func showLanding() {
+    Task { [weak self] in
+      guard let self else { return }
+      scrollRangeToVisible(selectedRange)
     }
   }
 }

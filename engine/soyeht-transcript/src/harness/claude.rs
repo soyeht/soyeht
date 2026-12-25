@@ -5,7 +5,7 @@
 //! reply: text, thinking or a tool call; the last block of a reply carries its `stop_reason`) or
 //! bookkeeping the view does not draw.
 
-use super::{Answer, Dialog, Harness, Prompt};
+use super::{Answer, Dialog, Harness, Prompt, ShownPrompt};
 use crate::{
     draft::{Decoder, Draft},
     locate,
@@ -58,6 +58,23 @@ pub(super) const HARNESS: Harness = Harness {
         bracketed_paste: true,
         ready_starts: &["startup", "clear"],
         seen_in: "2.1.354",
+        shown: Some(&ShownPrompt {
+            mark: '❯',
+            ruled: true,
+            empty: "❯",
+            dialog: &[
+                "esc to cancel",
+                "esc to go back",
+                "esc to exit",
+                "enter to confirm",
+                "enter to select",
+            ],
+            // A narrow screen cuts the footer's words.
+            working: &["esc to interr"],
+            spinner: &['·', '✢', '✳', '✶', '✻', '✽', '*', '∗'],
+            // Its words stand in the footer.
+            status: &[],
+        }),
     },
 };
 

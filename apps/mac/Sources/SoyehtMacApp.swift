@@ -37,6 +37,7 @@ struct SoyehtMacApp: App {
     // The machines of this window are created once, here, with the one place the app starts `ssh`.
     _machines = State(initialValue: Self.makeMachines(local: client))
     MacTheme.registerFonts()
+    FieldEditorSelection.install()
     DictationEngineStore.shared.install(DictationCatalogue.registry)
     AvatarVoiceKit.installCatalogues()
   }
@@ -131,6 +132,9 @@ struct SoyehtMacApp: App {
         workspaceViewCommand("Presentations", destination: .presentations, key: "8")
         workspaceViewCommand("Screenplays", destination: .screenplays, key: "9")
       }
+      // The app ships no help book and the contracts name no documentation address: the
+      // system's item could only say that help is not available.
+      CommandGroup(replacing: .help) {}
       PaneCommands(menu: paneMenu)
       CommandGroup(replacing: .appSettings) {
         Button("Preferences…") {

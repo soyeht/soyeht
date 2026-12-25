@@ -98,22 +98,28 @@ private let unreachedGreetingDeadline: Duration = .seconds(600)
 @Test(arguments: [false, true])
 func aWireClosedWithAReasonReportsThatReasonToTheReader(whileItReads: Bool) async throws {
   try await withSilentWire(greetingTimeout: unreachedGreetingDeadline) { wire in
-    let reason = ClientFailure.requestTimeout("pair.begin")
-    if !whileItReads { wire.close(reason) }
-    let reader = Task { try await wire.next() }
-    if whileItReads {
-      // Gives the read the time to reach the socket. Not a margin: a read that has not reached it
-      // is the other case, which has the same answer.
-      try await Task.sleep(for: .milliseconds(200))
-      wire.close(reason)
-    }
-    do {
-      _ = try await reader.value
-      Issue.record("A closed wire produced a frame")
-    } catch ClientFailure.requestTimeout(let method) {
-      #expect(method == "pair.begin")
-    } catch {
-      Issue.record("Expected the close reason, got \(error.localizedDescription)")
-    }
+    try await expectTheCloseReason(of: wire, whileItReads: whileItReads)
+  }
+}
+
+/// Closes `wire` with a reason, before a read starts or while it waits, and expects that read to
+/// be told the reason.
+@MainActor func expectTheCloseReason(of wire: Wire, whileItReads: Bool) async throws {
+  let reason = ClientFailure.requestTimeout("pair.begin")
+  if !whileItReads { wire.close(reason) }
+  let reader = Task { try await wire.next() }
+  if whileItReads {
+    // Gives the read the time to reach the socket. Not a margin: a read that has not reached it
+    // is the other case, which has the same answer.
+    try await Task.sleep(for: .milliseconds(200))
+    wire.close(reason)
+  }
+  do {
+    _ = try await reader.value
+    Issue.record("A closed wire produced a frame")
+  } catch ClientFailure.requestTimeout(let method) {
+    #expect(method == "pair.begin")
+  } catch {
+    Issue.record("Expected the close reason, got \(error.localizedDescription)")
   }
 }

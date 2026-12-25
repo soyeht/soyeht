@@ -452,6 +452,10 @@ impl Command {
                 typed: typed.clone(),
                 attachments: attachments.clone(),
             })),
+            Self::RemoveQueued { pane_id, prompt_id } => Some(Event::RemovalFailed {
+                pane_id: pane_id.clone(),
+                prompt_id: prompt_id.clone(),
+            }),
             Self::LoadTranscript { pane_id, .. } => Some(Event::TranscriptFailed {
                 pane_id: pane_id.clone(),
             }),
@@ -483,9 +487,10 @@ impl Command {
             || matches!(self, Self::KeepAwake(power) if power.failure_is_shown_in_place())
             || matches!(self, Self::Writing(writing) if writing.failure_is_shown_in_place())
             || matches!(self, Self::Editor(editor) if crate::editor::commands::refused(editor, error).is_some())
-            // The edits are kept and sent again, and the status bar says so.
-            || matches!(self, Self::Editor(crate::editor::EditorCommand::Write { .. })
-                if matches!(crate::editor::Unsent::of(error), crate::editor::Unsent::Disconnected | crate::editor::Unsent::Late))
+            // The pane's line says that nothing was discarded.
+            || matches!(self, Self::Editor(crate::editor::EditorCommand::Current { .. }))
+            || matches!(self, Self::Editor(write @ crate::editor::EditorCommand::Write { .. })
+                if write.failure_is_shown_by_the_pane(error))
     }
 
     /// The wait before the command is sent, when it has one.
