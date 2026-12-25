@@ -18,7 +18,8 @@ export const clientPolicy = {
     "machineProbeMs": 3000,
     "wakeDialFloorMs": 5000,
     "renderedViewKeepAliveMs": 10000,
-    "renderedSayRetryMs": 300
+    "renderedSayRetryMs": 300,
+    "editorFindWaitMs": 1000
   },
   "webRead": {
     "settlePollMs": 80,
@@ -333,6 +334,7 @@ export const clientPolicy = {
     "editorCommandNotDone": "Not connected. That command was not done. Your changes are kept here.",
     "editorCommandUnanswered": "The engine did not answer. It may have done that command: check the text.",
     "editorKeysNotTyped": "Not everything you typed was added, because the text around the caret could not be loaded. Click in the text and type again.",
+    "editorFindWaiting": "The engine has not answered yet.",
     "editorEditsStale": "The file changed before your last changes were saved.",
     "editorEditsPaused": "Typing is paused. Copy what you need first.",
     "editorEditsPausedRetry": "Typing is paused. Try again, or copy what you need first.",

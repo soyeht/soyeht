@@ -149,6 +149,20 @@
         return try .encoded(
           FileUndoResult(file: file, applied: cursor != nil, changedLines: [], cursor: cursor))
       case .engineStatus: return .object([:])
+      case .fileFind:
+        let asked = try params.decoded(FileFindParams.self)
+        let found = lines.indices.first {
+          $0 >= Int(asked.from.line) && lines[$0].contains(asked.query.text)
+        }
+        let range = found.map { line in
+          SoyehtProtocol.TextRange(
+            start: TextPosition(line: UInt32(line), column: 0),
+            end: TextPosition(line: UInt32(line), column: UInt32(lines[line].utf16.count)))
+        }
+        return try .encoded(
+          FileFindResult(
+            revision: "\(revision)", total: found == nil ? 0 : 1,
+            current: range.map { FileFindMatch(index: 0, range: $0) }, visible: []))
       default: throw ClientFailure.disconnected
       }
     }
