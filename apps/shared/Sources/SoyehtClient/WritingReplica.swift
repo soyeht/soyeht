@@ -48,18 +48,14 @@ extension EngineClient {
       file.file.revision = event.revision
       editorFiles[event.fileId] = file
     }
-    scheduleWritingReload(event.fileId)
+    writingCounts.textChanged(event.fileId)
   }
 
   func discardWritingPane(_ paneId: String) {
     let fileIds = writingDocuments.values.lazy.filter {
       $0.document.file.paneId == paneId
     }.map(\.document.file.fileId)
-    for fileId in fileIds {
-      writingRefreshTasks[fileId]?.cancel()
-      writingRefreshTasks[fileId] = nil
-      writingRefreshGeneration[fileId] = nil
-    }
+    for fileId in fileIds { writingCounts.stop(fileId) }
     writingDocuments = writingDocuments.filter { $0.value.document.file.paneId != paneId }
   }
 
@@ -131,33 +127,25 @@ extension EngineClient {
     return result
   }
 
+  /// Reads what a pane shows besides the text: the count, the elements, the scenes, the slides.
+  /// Nil when the document is past what the engine reads, which the pane says in place, and when
+  /// its text went on changing, for which it is asked again once it is still. Neither is a failure.
   @discardableResult
-  public func loadWritingStructure(fileId: String) async throws -> WritingStructureResult {
-    let result: WritingStructureResult
+  public func loadWritingStructure(fileId: String) async throws -> WritingStructureResult? {
     do {
-      result = try await withWritingRevision(fileId) { revision in
+      let result: WritingStructureResult = try await withWritingRevision(fileId) { revision in
         let value = try await self.request(
           .writingStructure, .encoded(WritingStructureParams(fileId: fileId, revision: revision))
         ).decoded(WritingStructureResult.self)
         guard value.document.file.revision == revision else { throw ClientFailure.invalidFrame }
         return value
       }
+      writingDocuments[fileId] = WritingDocumentView(document: result.document, structure: result)
+      return result
     } catch {
-      notePastLimits(error, of: fileId)
-      throw error
+      guard writingCounts.puts(off: fileId, error) else { throw error }
+      return nil
     }
-    writingDocuments[fileId] = WritingDocumentView(document: result.document, structure: result)
-    return result
-  }
-
-  /// Marks the document when `error` says that it is past the engine's limits.
-  @discardableResult
-  private func notePastLimits(_ error: any Error, of fileId: String) -> Bool {
-    guard case ClientFailure.remote(ErrorKind.writing_limit_exceeded.rawValue, _, _) = error else {
-      return false
-    }
-    writingDocuments[fileId]?.isPastLimits = true
-    return true
   }
 
   /// Formats `range`. Refused when that is all the page the pane has and the document has more:
@@ -378,43 +366,7 @@ extension EngineClient {
     let changed = view.document.file.revision != file.revision
     view.document.file = file
     writingDocuments[file.fileId] = view
-    if changed { scheduleWritingReload(file.fileId) }
-  }
-
-  private func scheduleWritingReload(_ fileId: String) {
-    guard connected, writingDocuments[fileId]?.structure != nil else { return }
-    let generation = (writingRefreshGeneration[fileId] ?? 0) &+ 1
-    writingRefreshGeneration[fileId] = generation
-    writingRefreshTasks[fileId]?.cancel()
-    writingRefreshTasks[fileId] = Task { [weak self] in
-      do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
-      guard let self else { return }
-      await self.settleEditorWrites(fileId)
-      guard self.writingRefreshGeneration[fileId] == generation else { return }
-      do {
-        try await self.refreshWritingStructure(fileId, generation: generation)
-      } catch is CancellationError {} catch {
-        guard self.writingRefreshGeneration[fileId] == generation else { return }
-        if !self.notePastLimits(error, of: fileId) {
-          self.settleUnrequested(error, kind: "writing_reload", key: fileId)
-        }
-      }
-      if self.writingRefreshGeneration[fileId] == generation {
-        self.writingRefreshTasks[fileId] = nil
-      }
-    }
-  }
-
-  private func refreshWritingStructure(_ fileId: String, generation: UInt64) async throws {
-    let revision = try writingRevision(fileId)
-    let result = try await request(
-      .writingStructure, .encoded(WritingStructureParams(fileId: fileId, revision: revision))
-    ).decoded(WritingStructureResult.self)
-    guard result.document.file.revision == revision,
-      writingRefreshGeneration[fileId] == generation,
-      writingDocuments[fileId]?.document.file.revision == revision
-    else { return }
-    writingDocuments[fileId] = WritingDocumentView(document: result.document, structure: result)
+    if changed { writingCounts.textChanged(file.fileId) }
   }
 }
 

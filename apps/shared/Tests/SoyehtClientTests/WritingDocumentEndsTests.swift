@@ -205,7 +205,8 @@
       }
       return try .encoded(engine.page(from: 0))
     }
-    await #expect(throws: ClientFailure.self) { try await client.loadWritingPane("pane-1") }
+    try await client.loadWritingPane("pane-1")
+    #expect(client.problem == nil)
     #expect(client.writingDocuments["file-1"]?.isPastLimits == true)
     #expect(client.writingDocuments["file-1"]?.structure == nil)
     #expect(
@@ -233,37 +234,6 @@
       fileId: "file-1", range: TextRange(start: place, end: place), kind: .bold)
     #expect(engine.view?.viewport?.toLine == 2_500)
     #expect(engine.view?.viewport?.fromLine == 500)
-  }
-
-  /// The document passes a limit while it is open: the structure it had stays, and the pane says
-  /// that it will not open again.
-  @MainActor @Test func aDocumentThatPassesALimitWhileItIsOpenSaysSo() async throws {
-    let engine = try TextEngine("INT. ROOM")
-    let client = engine.client
-    let file = try #require(engine.view?.file)
-    client.writingDocuments["file-1"] = opened(file)
-    let answer = try #require(client.requestStub)
-    client.requestStub = { method, params in
-      guard method == .writingStructure else { return try await answer(method, params) }
-      throw ClientFailure.remote(ErrorKind.writing_limit_exceeded.rawValue, "too many")
-    }
-    client.enqueueEditorEdits(
-      fileId: "file-1",
-      edits: [
-        TextEdit(
-          range: TextRange(
-            start: TextPosition(line: 0, column: 9), end: TextPosition(line: 0, column: 9)),
-          text: "S")
-      ])
-
-    try await until { client.writingDocuments["file-1"]?.isPastLimits == true }
-    let writing = client.writingDocuments["file-1"]
-    #expect(writing?.structure != nil)
-    #expect(client.problem == nil)
-    #expect(
-      WritingDisplayText.footnote(engine.view?.viewport, of: writing)
-        == "This screenplay is too long to open again. "
-        + "It can have 10,000 elements and 1,000 scenes.")
   }
 
   /// A screenplay whose structure was read.
