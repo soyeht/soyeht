@@ -77,6 +77,8 @@ mod ink_recognition;
 mod keep_awake;
 mod language_and_project_search;
 mod language_idle;
+#[cfg(unix)]
+mod login_path_entries;
 mod move_arrival;
 mod move_check;
 mod move_clone;
@@ -88,6 +90,9 @@ mod move_clone_crash;
 mod move_lfs;
 mod move_native;
 mod move_push;
+// Its filter and its git are shell scripts, on the search path of a stand-in login shell.
+#[cfg(unix)]
+mod move_search_path;
 mod move_source;
 mod move_source_states;
 mod move_target;
@@ -311,7 +316,10 @@ struct TaskLifecycleRig {
 
 impl TaskLifecycleRig {
     fn new() -> Self {
-        let rig = Rig::new();
+        Self::over(Rig::new())
+    }
+
+    fn over(rig: Rig) -> Self {
         let repository = initialize_review_repository(&rig.path);
         let mut human = rig.client();
         let workspace =

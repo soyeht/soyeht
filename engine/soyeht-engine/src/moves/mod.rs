@@ -250,7 +250,13 @@ pub(crate) fn rules() -> Rules {
         email: "move@soyeht.invalid".into(),
     };
     // The module asks the file system whether names fold case, in the folder it works in.
-    Rules::new(limits, author, SECRET_NAMES, None)
+    Rules::new(
+        limits,
+        author,
+        SECRET_NAMES,
+        None,
+        crate::agents::environment::git_probe,
+    )
 }
 
 /// A refusal of a step of a move, which a client reads as `move_refused` with the reason and the
