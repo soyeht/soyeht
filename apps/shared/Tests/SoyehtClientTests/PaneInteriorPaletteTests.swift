@@ -89,7 +89,8 @@ func paneInteriorTextIsReadableInEveryPalette(theme: TerminalColorTheme) {
   }
 
   @MainActor enum PaneInteriorRendering {
-    private static var fontsRegistered = false
+    /// Only the test of `bitmap` takes it back; registering a face again changes nothing.
+    static var fontsRegistered = false
 
     /// The Mac app bundles these faces; the test registers them from the repository. They are the
     /// whole process's from then on, so a view measured before and again after can have two sizes:
