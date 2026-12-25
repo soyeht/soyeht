@@ -20,6 +20,18 @@ struct PreferenceSheetHeader: View {
   }
 }
 
+/// Why a sheet of Preferences could not do what was asked, if it could not.
+struct PreferenceSheetFailure: View {
+  let text: String?
+
+  var body: some View {
+    if let text {
+      Text(text).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
+        .foregroundStyle(MacTheme.danger)
+    }
+  }
+}
+
 /// A text under its label in a sheet of Preferences: one line, or an editor of `lines`, which is small
 /// unless it `fills` the height the sheet has left.
 struct PreferenceSheetField: View {

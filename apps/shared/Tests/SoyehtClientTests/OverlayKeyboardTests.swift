@@ -412,11 +412,7 @@
     }
 
     @Test func aStrayKeyPressesNoRowOfAPopover() throws {
-      _ = NSApplication.shared
-      let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
-        backing: .buffered, defer: false)
-      window.isReleasedWhenClosed = false
+      let window = hiddenWindow(width: 200, height: 100)
       defer { window.close() }
       let reader = StrayKeyView()
       window.contentView?.addSubview(reader)

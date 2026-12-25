@@ -119,10 +119,7 @@ private struct SkillDraftSheet: View {
       PreferenceSheetField(
         client, "Instructions", text: $instructions, prompt: "What the agent should do",
         lines: true, fills: true)
-      if let failure {
-        Text(failure).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
-          .foregroundStyle(MacTheme.danger)
-      }
+      PreferenceSheetFailure(text: failure)
       HStack {
         Spacer()
         Button("Create", action: create)

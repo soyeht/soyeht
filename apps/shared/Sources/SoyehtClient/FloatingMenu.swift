@@ -132,11 +132,7 @@ public struct FloatingMenu: View {
         guard let key = FloatingMenuKey(keyCode: event.keyCode),
           let source = event.window.map(ObjectIdentifier.init)
         else { return event }
-        let own = MainActor.assumeIsolated {
-          guard window.takesKey(of: source) else { return false }
-          handle(key)
-          return true
-        }
+        let own = MainActor.assumeIsolated { window.take(source) { handle(key) } }
         return own ? nil : event
       }
     }

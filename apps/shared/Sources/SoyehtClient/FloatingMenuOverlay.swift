@@ -56,12 +56,7 @@ public enum FloatingMenuDismissal {
           guard event.keyCode == Self.escape,
             let source = event.window.map(ObjectIdentifier.init)
           else { return event }
-          let own = MainActor.assumeIsolated {
-            guard window.takesKey(of: source) else { return false }
-            close()
-            return true
-          }
-          return own ? nil : event
+          return MainActor.assumeIsolated { window.take(source) { close() } } ? nil : event
         }
         // A left click is read as it ends, when a button's action runs, so the control that opened
         // the menu closes it by itself. The click's point is in the window's top-left space, the

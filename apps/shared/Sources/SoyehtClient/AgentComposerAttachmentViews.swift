@@ -241,6 +241,13 @@ struct AgentAttachmentDropTarget: ViewModifier {
       guard let window, ObjectIdentifier(window) == source else { return false }
       return window.panesTakeKeys
     }
+
+    /// Does `work` for a key of the window `source` that is for what this view is in, and says so.
+    func take(_ source: ObjectIdentifier, _ work: () -> Void) -> Bool {
+      guard takesKey(of: source) else { return false }
+      work()
+      return true
+    }
   }
 
   /// Reports the window hosting a view, so that its key monitor ignores other windows.
