@@ -196,10 +196,20 @@ impl State {
         let Some(file) = self.editors.file_of_pane_mut(pane_id) else {
             return Ok(Vec::new());
         };
-        let effects = file.retype(text, selection)?;
+        let typed = file.retype(text, selection);
+        self.editors.heed_typing(pane_id);
+        let effects = typed?;
         // The lines of a screenplay keep the element they had while the engine is not asked.
         self.writings.follow(pane_id, text);
         Ok(effects)
+    }
+
+    /// A key was pressed in a writing pane that takes none (`EditorFile::takes_keys`).
+    pub fn writing_key_refused(&mut self, pane_id: &str) -> Vec<Effect> {
+        self.editors
+            .file_of_pane_mut(pane_id)
+            .map(|file| file.key_refused())
+            .unwrap_or_default()
     }
 
     /// What Return (or Tab) does in the text of a screenplay pane, which the field holds as

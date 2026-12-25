@@ -27,7 +27,7 @@ use crate::log::Failure;
 use std::path::Path;
 
 pub mod helper;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(test, unix)))]
 mod helper_client;
 #[cfg(any(windows, test))]
 mod lid;
@@ -164,6 +164,25 @@ impl Source {
 /// own reads it off that lock.
 pub fn source() -> Source {
     system::source()
+}
+
+/// Asks the Mac's power helper at `socket` to let go and delete its own folders, waiting no longer
+/// than `within`. It succeeds only when the helper says it did. On a system with no such helper it
+/// is [`std::io::ErrorKind::Unsupported`].
+pub fn remove_helper(
+    socket: std::path::PathBuf,
+    within: std::time::Duration,
+) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        helper_client::remove(socket, within)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // Named so that each system takes the same arguments.
+        drop((socket, within));
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 
 /// Puts right what a run that ended while it held left changed, from the record in `home`. It is

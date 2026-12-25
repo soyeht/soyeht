@@ -185,6 +185,22 @@ impl AppFiles {
     }
 }
 
+/// The folder of the programs of this profile's app, when the program at `executable` is one of
+/// them. A Mac's uninstall runs two of them for the power helper.
+pub(super) fn programs_of(
+    layout: &Layout,
+    commands: &impl Commands,
+    executable: &Path,
+) -> Result<Option<PathBuf>> {
+    let executable = soyeht_platform::fs::canonicalize(executable)?;
+    let Some(bundle) = bundle_of(&executable) else {
+        return Ok(None);
+    };
+    guard::require_programs("app", bundle)?;
+    let ours = bundle_id(commands, bundle)?.as_deref() == Some(layout.profile.macos_app_id);
+    Ok(executable.parent().filter(|_| ours).map(Path::to_owned))
+}
+
 /// The `X.app` of `X.app/Contents/MacOS/<program>`.
 fn bundle_of(executable: &Path) -> Option<&Path> {
     let macos = executable.parent()?;

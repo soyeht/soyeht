@@ -11,6 +11,8 @@ import SoyehtProtocol
   var diskRevision = 1
   var dirty = false
   var conflicted = false
+  /// What another program wrote over a draft.
+  private(set) var theirs: [String] = []
   var paneOpen = true
   /// The next write is taken, and the connection ends before its answer.
   var losesNextAnswer = false
@@ -28,19 +30,23 @@ import SoyehtProtocol
   private(set) var commands: [(method: RequestMethod, base: String, lines: [String])] = []
   private var receipts: [String: JsonValue] = [:]
   let client = EngineClient(socket: "/tmp/editor-reconnect.sock")
+  /// The file's path in its folder.
+  let path: String
   let pane = Pane(
     paneId: "pane-1", workspaceId: "workspace-1", name: "a.txt", cwd: "/repo", mode: .editor,
     state: .idle, source: .protocol, confidence: 1, phrase: "editing a.txt", generation: 1,
     cols: 80, rows: 24, record: false)
 
-  init(lines: [String]) {
+  init(lines: [String], path: String = "src/a.txt") {
     self.lines = lines
+    self.path = path
     client.requestStub = { [unowned self] in try self.answer($0, $1) }
+    client.lastOffered = [EngineCapability.conflict_choice.rawValue]
   }
 
   var document: FileDocument {
     FileDocument(
-      fileId: "file-1", paneId: "pane-1", workspaceId: "workspace-1", path: "src/a.txt",
+      fileId: "file-1", paneId: "pane-1", workspaceId: "workspace-1", path: path,
       language: .plain_text, revision: "\(revision)", diskRevision: "\(diskRevision)",
       lineCount: UInt32(lines.count), byteCount: "9", dirty: dirty, conflicted: conflicted,
       watching: true)
@@ -82,6 +88,7 @@ import SoyehtProtocol
       }
       return .object([:])
     case .fileSave:
+      if let keep = params["keep"].string { return try choose(keep, params) }
       commands.append((method, params["baseRevision"].string ?? "", lines))
       dirty = false
       return .object([:])
@@ -119,11 +126,33 @@ import SoyehtProtocol
     return result
   }
 
+  private func choose(_ keep: String, _ params: JsonValue) throws -> JsonValue {
+    guard conflicted, params["baseRevision"].string == "\(revision)",
+      params["diskRevision"].string == "\(diskRevision)"
+    else { throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "Stale choice") }
+    commands.append((.fileSave, "\(revision)", lines))
+    conflicted = false
+    if keep == FileConflictChoice.disk.rawValue {
+      lines = theirs
+      revision += 1
+      dirty = false
+    }
+    return try .encoded(FileSaveResult(file: document))
+  }
+
+  /// The person keeps the draft, shown to them at `revision`.
+  func keepDraft(at revision: String) async throws {
+    var shown = document
+    shown.revision = revision
+    try await client.resolveEditorConflict(keeping: .draft, of: shown)
+  }
+
   /// Another program writes the file. With a draft the engine keeps both versions; without one it
   /// takes the new text.
   func changeOnDisk(_ text: [String]) {
     diskRevision += 1
     if dirty {
+      theirs = text
       conflicted = true
     } else {
       lines = text
@@ -150,6 +179,23 @@ import SoyehtProtocol
   /// The same, with one edit the engine has.
   func openWithADraft() async throws {
     try await open()
+    type("!", line: 0, column: 3)
+    await client.settleEditorWrites("file-1")
+  }
+
+  /// A file holding text typed without a connection, which only this app has.
+  static func typedOffline() async throws -> FakeFileEngine {
+    let engine = FakeFileEngine(lines: ["one"])
+    try await engine.open()
+    engine.client.disconnect()
+    engine.type("!", line: 0, column: 3)
+    return engine
+  }
+
+  /// Text typed while the answer to its write cannot be read: the edit stays here with no try of
+  /// its own, on a connection that stays up.
+  func typeWithAnUnreadableAnswer() async {
+    unreadableAnswer = ClientFailure.invalidFrame
     type("!", line: 0, column: 3)
     await client.settleEditorWrites("file-1")
   }

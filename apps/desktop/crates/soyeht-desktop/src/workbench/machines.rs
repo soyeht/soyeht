@@ -10,6 +10,7 @@ pub(crate) mod form;
 mod listing;
 mod press;
 mod unseen;
+pub(crate) mod unsent;
 
 use super::Workbench;
 use crate::{
@@ -52,7 +53,7 @@ pub(crate) struct Parked {
     panels: ProjectPanels,
     places: Places,
     destination: Destination,
-    closing_workspace: Option<String>,
+    closing_workspace: Option<(String, Vec<String>)>,
     rename: Option<crate::rename::Rename>,
     switch: Option<SwitchDraft>,
     web_shown: HashSet<String>,
@@ -472,6 +473,13 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
         .get(id)
         .and_then(|presence| presence.changed_to().map(str::to_owned));
     if let Some(answered) = answered {
+        // The replica goes with the old engine, and text only it holds with it.
+        if unsent::change_note(window, id).is_some()
+            && !window.menus.confirm(&unsent::change_key(id))
+        {
+            cx.notify();
+            return;
+        }
         let replaced = window.machines.set.confirm(id, &answered);
         end_moves_of(window, id, replaced.as_deref());
         show_dialling(window, id, cx);
@@ -573,8 +581,28 @@ pub(crate) mod testing {
         }
     }
 
+    /// The engines of this computer and of the machine in view are known as `e-this` and
+    /// `e-box`, so that a move between them holds that machine, whose id this gives.
+    pub(crate) fn name_engines(window: &Workbench) -> MachineId {
+        let id = window.machines.in_view().clone();
+        let set = &window.machines.set;
+        set.replay_engine(&MachineId::local(), ("e-this", "here"), Vec::new());
+        set.replay_engine(&id, ("e-box", "box"), Vec::new());
+        id
+    }
+
     pub(crate) fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
         serde_json::from_value(value).unwrap()
+    }
+
+    /// The one page of `file`, which holds the line `ab`.
+    pub(crate) fn page_of_ab(file: Value) -> Event {
+        Event::Editor(soyeht_client::editor::EditorEvent::Page(Box::new(typed(
+            serde_json::json!({
+                "file": file, "source": "buffer", "fromLine": 0, "toLine": 1,
+                "lines": [{"line": 0, "text": "ab", "highlights": []}]
+            }),
+        ))))
     }
 
     /// An engine that lists one workspace, at a folder that is not on this computer, with the

@@ -11,6 +11,8 @@
 //!   when the engine asked was set by the person (`pmset disablesleep 1`), and stays on. When the
 //!   helper starts and finds its marker, it crashed or was killed while it held, and it clears
 //!   the flag it left.
+//! - `remove` (the app is being uninstalled) lets go whoever holds and then deletes the helper's
+//!   folders; a flag that cannot be cleared keeps them all.
 //! - Even when the engine's floor is lower, the helper lets go at [`LAST_RESORT_FLOOR`], in case
 //!   the engine hangs.
 
@@ -39,6 +41,13 @@ pub trait Marker: Send {
     fn remove(&mut self) -> io::Result<()>;
 }
 
+/// The helper's folders that a `remove` deletes while it runs.
+pub trait Folders: Send {
+    fn remove(&mut self) -> io::Result<()>;
+    /// Puts back what `remove` took that a helper that goes on holding needs.
+    fn restore(&mut self);
+}
+
 /// What the machine says now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Readings {
@@ -55,18 +64,23 @@ struct Holder {
 pub struct Controller {
     flag: Box<dyn Flag>,
     marker: Box<dyn Marker>,
+    folders: Box<dyn Folders>,
     holder: Option<Holder>,
+    /// Set by a `remove` and unset by a later `hold`: the socket's folder goes with the helper.
+    removed: bool,
     /// Set when the helper ends: a `hold` that a connection thread still delivers after that
     /// must not turn the flag on again just before the process exits.
     stopped: bool,
 }
 
 impl Controller {
-    pub fn new(flag: Box<dyn Flag>, marker: Box<dyn Marker>) -> Self {
+    pub fn new(flag: Box<dyn Flag>, marker: Box<dyn Marker>, folders: Box<dyn Folders>) -> Self {
         Self {
             flag,
             marker,
+            folders,
             holder: None,
+            removed: false,
             stopped: false,
         }
     }
@@ -91,6 +105,10 @@ impl Controller {
         {
             return Reply::Busy;
         }
+        // The app was not uninstalled after all, or was installed again.
+        if std::mem::take(&mut self.removed) {
+            self.folders.restore();
+        }
         self.holder = Some(Holder {
             connection,
             floor_percent: floor_percent.clamp(LAST_RESORT_FLOOR, 100),
@@ -105,6 +123,32 @@ impl Controller {
         } else {
             Reply::Error
         }
+    }
+
+    /// `remove`: the app is being uninstalled. Lets go whoever holds, and only with the flag off
+    /// deletes the folders: the marker must outlive a flag that could not be cleared.
+    pub fn remove(&mut self) -> Reply {
+        if self.stopped {
+            return Reply::Error;
+        }
+        self.holder = None;
+        if !self.clear() {
+            return Reply::Error;
+        }
+        log::event("powerd.removing", &[]);
+        self.removed = true;
+        match self.folders.remove() {
+            Ok(()) => Reply::Removed,
+            Err(error) => {
+                log::failure("powerd.remove_failed", &error);
+                Reply::Error
+            }
+        }
+    }
+
+    /// Whether a `remove` was the last word, so that the socket's folder goes too.
+    pub fn removed(&self) -> bool {
+        self.removed
     }
 
     /// The connection ended, however it did.
@@ -179,19 +223,25 @@ impl Controller {
         Ok(())
     }
 
-    /// Turns the flag off when the helper set it, and only then. The marker stays until the flag
-    /// is off, so a failure is tried again at the next start.
-    fn clear(&mut self) {
+    /// Turns the flag off when the helper set it, and only then. The marker is the only record
+    /// that the flag is the helper's: it stays until the flag reads off, so a failure is tried
+    /// again at the next start. `false` when the flag it set is not known to be off.
+    fn clear(&mut self) -> bool {
         if !self.marker.exists() {
-            return;
+            return true;
         }
         if self.flag.set(false).is_err() {
             log::event("powerd.clear_failed", &[("kind", "set_flag")]);
-            return;
+            return false;
+        }
+        if !matches!(self.flag.is_on(), Ok(false)) {
+            log::event("powerd.clear_failed", &[("kind", "read_flag")]);
+            return false;
         }
         if self.marker.remove().is_err() {
             log::event("powerd.clear_failed", &[("kind", "remove_marker")]);
         }
+        true
     }
 }
 
@@ -212,13 +262,14 @@ fn lift_reason(floor_percent: u8, readings: Readings) -> Option<Lifted> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fakes::{FakeFlag, FakeMarker, World};
+    use crate::fakes::{FakeFlag, FakeFolders, FakeMarker, World};
     use std::sync::{Arc, Mutex};
 
     fn controller(world: &Arc<Mutex<World>>) -> Controller {
         Controller::new(
             Box::new(FakeFlag(Arc::clone(world))),
             Box::new(FakeMarker(Arc::clone(world))),
+            Box::new(FakeFolders(Arc::clone(world))),
         )
     }
 
@@ -443,6 +494,56 @@ mod tests {
     }
 
     #[test]
+    fn a_remove_lets_go_whoever_holds_deletes_the_folders_and_a_later_hold_works_again() {
+        let world = Arc::default();
+        let mut controller = controller(&world);
+        controller.hold(1, 20, mains());
+        assert_eq!(controller.remove(), Reply::Removed);
+        assert_eq!(state(&world), (false, false));
+        assert!(controller.removed());
+        assert_eq!(world.lock().unwrap().folders, ["removed"]);
+        assert_eq!(controller.hold(2, 20, mains()), Reply::Held);
+        assert!(!controller.removed(), "the socket's folder stays");
+        assert_eq!(world.lock().unwrap().folders, ["removed", "restored"]);
+    }
+
+    #[test]
+    fn a_remove_with_a_flag_that_cannot_be_cleared_deletes_nothing() {
+        // A flag of the helper's that the system will not clear: it refuses, or it says it did
+        // and the flag still reads on.
+        for (fail_set, stuck) in [(true, false), (false, true)] {
+            let world = Arc::new(Mutex::new(World {
+                flag: true,
+                marker: true,
+                fail_set,
+                stuck,
+                ..World::default()
+            }));
+            let mut controller = controller(&world);
+            assert_eq!(controller.remove(), Reply::Error);
+            assert_eq!(
+                state(&world),
+                (true, true),
+                "the marker stays with the flag"
+            );
+            assert!(!controller.removed() && world.lock().unwrap().folders.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_remove_leaves_a_flag_of_the_persons_and_says_when_a_folder_stays() {
+        let world = Arc::<Mutex<World>>::default();
+        world.lock().unwrap().flag = true;
+        world.lock().unwrap().fail_remove = true;
+        let mut controller = controller(&world);
+        assert_eq!(controller.remove(), Reply::Error);
+        assert!(world.lock().unwrap().flag && world.lock().unwrap().sets.is_empty());
+        controller.shutdown();
+        world.lock().unwrap().fail_remove = false;
+        assert_eq!(controller.remove(), Reply::Error, "the helper is ending");
+    }
+
+    #[test]
     fn the_marker_is_written_before_the_flag_is_set() {
         // The fake's `set` sees the marker already there, which a crash between the two would too.
         struct Ordered(Arc<Mutex<World>>);
@@ -459,6 +560,7 @@ mod tests {
         let mut controller = Controller::new(
             Box::new(Ordered(Arc::clone(&world))),
             Box::new(FakeMarker(Arc::clone(&world))),
+            Box::new(FakeFolders(Arc::clone(&world))),
         );
         assert_eq!(controller.hold(1, 20, mains()), Reply::Held);
     }

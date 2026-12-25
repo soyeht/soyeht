@@ -11,6 +11,9 @@ final class FakePowerHelperService: PowerHelperService, @unchecked Sendable {
   private let fails: Bool
   private(set) var registered = 0
   private(set) var opened = 0
+  private(set) var unregistered = 0
+  /// Held by a test to have `unregister` answer late.
+  let unregistering = NSLock()
 
   init(
     _ start: PowerHelperStatus, afterRegister: PowerHelperStatus = .requiresApproval,
@@ -22,6 +25,15 @@ final class FakePowerHelperService: PowerHelperService, @unchecked Sendable {
   }
 
   var status: PowerHelperStatus { lock.withLock { current } }
+
+  func unregister() throws {
+    unregistering.withLock {}
+    try lock.withLock {
+      unregistered += 1
+      if fails { throw CocoaError(.fileNoSuchFile) }
+      current = .notRegistered
+    }
+  }
 
   func register() throws {
     try lock.withLock {
