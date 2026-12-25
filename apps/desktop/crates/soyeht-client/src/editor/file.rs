@@ -70,6 +70,9 @@ pub struct EditorFile {
     queue: WriteQueue,
     /// What the engine refused, while the person has not sent it again or given it up.
     refusal: Option<refusal::Refusal>,
+    /// The page a writing pane needs before it takes a key again, after an edit of it was given
+    /// up: its field has that edit still.
+    awaited: Option<refusal::Awaited>,
     /// A quit is being decided: nothing typed is dropped meanwhile.
     quitting: bool,
     /// The engine's words for what it refused of a writing document while a quit was decided,
@@ -130,6 +133,7 @@ impl EditorFile {
             search: Search::default(),
             queue: WriteQueue::default(),
             refusal: None,
+            awaited: None,
             quitting: false,
             kept: None,
             discard_asks: 0,
@@ -265,6 +269,7 @@ impl EditorFile {
         if self.has_unsent() || !at_least(&result.file.revision, &self.doc.revision) {
             return self.reload();
         }
+        self.awaited = None;
         self.doc = result.file.clone();
         self.save_status.read(result);
         self.lines = self.doc.line_count;

@@ -203,6 +203,14 @@ impl State {
         Ok(effects)
     }
 
+    /// A key was pressed in a writing pane that takes none (`EditorFile::takes_keys`).
+    pub fn writing_key_refused(&mut self, pane_id: &str) -> Vec<Effect> {
+        self.editors
+            .file_of_pane_mut(pane_id)
+            .map(|file| file.key_refused())
+            .unwrap_or_default()
+    }
+
     /// What Return (or Tab) does in the text of a screenplay pane, which the field holds as
     /// `text`, with the caret at byte `cursor`: the edit, and the element that starts on the
     /// line the caret is on after it.

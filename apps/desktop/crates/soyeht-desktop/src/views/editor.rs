@@ -397,7 +397,7 @@ pub(super) fn save_failure_banner(
 
 /// The line under the tabs while the engine will not take what was typed: why, and what the person
 /// can do. Before anything is discarded it asks, in the same place.
-fn paused_banner(
+pub(super) fn paused_banner(
     paused: Paused,
     pane_id: &str,
     palette: &Palette,

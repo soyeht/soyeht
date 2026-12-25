@@ -62,6 +62,10 @@ impl Workbench {
             ProseEvent::Format(kind) => this.format_selection(&owner, kind.clone(), cx),
             ProseEvent::Save => this.save_pane_file(&owner, cx),
             ProseEvent::Advance { tab } => this.screenplay_advance(&owner, *tab, cx),
+            ProseEvent::Refused => this.writing_key_refused(&owner, cx),
+            ProseEvent::Keep if this.asks_to_discard(&owner) => this.keep_refused_text(&owner, cx),
+            ProseEvent::Keep => this.writing_key_refused(&owner, cx),
+            ProseEvent::Discard => this.ask_to_discard_refused(&owner, cx),
         })
         .detach();
         self.panes.of(pane_id).writing.field = Some(field.clone());
@@ -117,6 +121,13 @@ impl Workbench {
                 self.sync_writing_field(pane_id, cx);
             }
         }
+        cx.notify();
+    }
+
+    /// A key was pressed in the field while it takes none.
+    fn writing_key_refused(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let effects = self.state.writing_key_refused(pane_id);
+        self.run_effects(effects);
         cx.notify();
     }
 
@@ -189,6 +200,9 @@ impl Workbench {
         if let Some(text) = self.state.writing_page_to_load(pane_id, &held) {
             field.update(cx, |field, cx| field.load(&text, cx));
         }
+        let file = self.state.editors.file_of_pane(pane_id);
+        let locked = file.is_some_and(|file| !file.takes_keys());
+        field.update(cx, |field, _| field.set_locked(locked));
     }
 
     /// Return or Tab in the page of a screenplay: the line stays and the next element starts

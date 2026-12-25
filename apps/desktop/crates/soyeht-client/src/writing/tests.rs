@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     Command, Effect, Event, Snapshot, State,
-    editor::{Because, EditorCommand, EditorEvent, Unsent},
+    editor::{Because, EditorCommand, EditorEvent, Failure as EditorFailure, Unsent},
     testing::{answer, event, fail_write, pane_json, stored_layout, workspace},
 };
 use serde_json::{Value, json};
@@ -567,3 +567,115 @@ fn typing_in_the_field_calls_off_the_close_that_waited_for_it() {
 mod listing;
 mod presentation;
 mod screenplay;
+
+/// `open(["hello"])` with `hello!` typed, its write on its way.
+fn typed_hello() -> State {
+    let mut state = open(&["hello"]);
+    state.writing_retype("p1", "hello!", (6, 6)).unwrap();
+    state
+}
+
+fn refused(state: &mut State, because: Because) -> Vec<Effect> {
+    fail_write(state, "f1", Unsent::Refused(because))
+}
+
+fn takes_keys(state: &State) -> bool {
+    state.editors.file_of_pane("p1").unwrap().takes_keys()
+}
+
+/// The lines the effects put on the failure line.
+fn said(effects: &[Effect]) -> Vec<&str> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Say(words) => Some(words.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn read_failed(state: &mut State) -> Vec<Effect> {
+    state.apply(Event::Editor(EditorEvent::Failed(EditorFailure::Read {
+        file_id: "f1".into(),
+        from_line: 0,
+        attempt: 0,
+        reason: "It is gone".into(),
+    })))
+}
+
+#[test]
+fn a_file_changed_under_a_writing_pane_pauses_it_until_the_person_loads_the_other_text() {
+    let mut state = typed_hello();
+    let effects = refused(&mut state, Because::FileChanged);
+    assert!(!reads(&effects), "{effects:?}");
+    let file = state.editors.file_of_pane("p1").unwrap();
+    assert!(!file.paused().unwrap().retry);
+    assert_eq!(whole_text(&state).as_deref(), Some("hello!"));
+    assert!(!takes_keys(&state));
+    let typed = state.writing_retype("p1", "hello!?", (7, 7)).unwrap();
+    assert!(typed.is_empty());
+    assert_eq!(whole_text(&state).as_deref(), Some("hello!"));
+
+    let file = state.editors.file_of_pane_mut("p1").unwrap();
+    file.ask_discard();
+    let asked = file.answer_discard(true);
+    let ask = asked.iter().find_map(|effect| match effect {
+        Effect::Send(Command::Editor(EditorCommand::Current { ask, .. })) => Some(*ask),
+        _ => None,
+    });
+    let Event::Editor(EditorEvent::Page(read)) = page(2, &["theirs"]) else {
+        unreachable!("a page");
+    };
+    state.apply(Event::Editor(EditorEvent::Current {
+        ask: ask.unwrap(),
+        read,
+    }));
+    assert_eq!(whole_text(&state).as_deref(), Some("theirs"));
+    assert!(takes_keys(&state));
+}
+
+#[test]
+fn a_writing_pane_takes_no_key_until_it_shows_the_text_without_the_edit_given_up() {
+    let mut state = typed_hello();
+    let effects = refused(&mut state, Because::Other);
+    assert!(reads(&effects), "{effects:?}");
+    assert!(!takes_keys(&state));
+    // While the read is on its way a key is not taken, and nothing is said.
+    assert!(state.writing_key_refused("p1").is_empty());
+    let typed = state.writing_retype("p1", "hello!?", (7, 7)).unwrap();
+    assert!(typed.is_empty());
+    // The engine's text is of the revision the pane shows, and is taken all the same.
+    state.apply(page(1, &["hello"]));
+    assert_eq!(whole_text(&state).as_deref(), Some("hello"));
+    assert!(takes_keys(&state));
+}
+
+#[test]
+fn a_page_that_cannot_be_read_is_said_then_and_at_each_key() {
+    let mut state = typed_hello();
+    refused(&mut state, Because::Other);
+    let words = "essay.md: It is gone. Typing is paused. Copy what you need first.";
+    assert_eq!(said(&read_failed(&mut state)), [words]);
+    assert!(!takes_keys(&state));
+    // A key is answered and asks for the page again, whose failure is not said twice.
+    let key = state.writing_key_refused("p1");
+    assert_eq!(said(&key), [words]);
+    assert!(reads(&key), "{key:?}");
+    assert!(said(&read_failed(&mut state)).is_empty());
+    state.apply(page(2, &["theirs"]));
+    assert!(takes_keys(&state));
+}
+
+#[test]
+fn no_close_that_waited_is_made_when_a_writing_pane_gives_edits_up() {
+    let mut state = typed_hello();
+    assert!(!closes(&state.close_pane_effects("p1")));
+    assert!(!closes(&refused(&mut state, Because::Other)));
+
+    let mut state = typed_hello();
+    assert!(!closes(&state.close_workspace_effects("w", &[])));
+    assert!(!closes(&refused(&mut state, Because::Other)));
+    state.apply(page(1, &["hello"]));
+    // And a press again closes it.
+    assert!(closes(&state.close_workspace_effects("w", &[])));
+}

@@ -65,6 +65,9 @@ impl EditorFile {
         let Some(change) = document::change_between(&before, after, 0) else {
             return Ok(Vec::new());
         };
+        if !self.takes_keys() {
+            return Ok(Vec::new());
+        }
         self.writing = true;
         self.closes.typed();
         if self.is_full() {
@@ -103,7 +106,7 @@ impl EditorFile {
     /// Formats the part of the text the engine is told of, once the edits before it have arrived.
     pub fn format(&mut self, range: TextRange, kind: WritingFormatKind) -> Vec<Effect> {
         // Formatting text the engine does not have would be done on another text.
-        if self.is_stalled() {
+        if self.is_stalled() || !self.takes_keys() {
             return self.not_done();
         }
         if self.has_unsent() {

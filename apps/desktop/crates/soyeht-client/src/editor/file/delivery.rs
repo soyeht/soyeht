@@ -6,7 +6,9 @@
 use super::{Deferred, EditorFile, refusal, send};
 use crate::{
     Effect,
-    editor::{at_least, close_rule::Ended, commands::EditorCommand, commands::Unsent},
+    editor::{
+        at_least, close_rule::Ended, commands::Because, commands::EditorCommand, commands::Unsent,
+    },
 };
 use soyeht_protocol::{
     FileDocument, FileWriteResult,
@@ -163,11 +165,14 @@ impl EditorFile {
             return (None, Vec::new());
         }
         if let Unsent::Refused(because) = why {
-            if self.writing && self.quitting {
-                self.kept = Some(refusal::reason_of(*because, reason).to_owned());
+            // A writing pane has the line of an editor pane only for a file that changed under
+            // it, which it cannot put right by itself.
+            let drops = self.writing && *because != Because::FileChanged;
+            if drops && self.quitting {
+                self.kept = Some(reason.to_owned());
                 return (Some(Ended::Refused), Vec::new());
             }
-            if self.writing {
+            if drops {
                 return (None, self.drop_refused());
             }
             self.pause(*because, reason);
@@ -196,9 +201,11 @@ impl EditorFile {
         (Some(ended), effects)
     }
 
-    /// A writing document has no line for what was refused: the edits are dropped, and the page is
-    /// read again.
+    /// A writing pane is told of what was refused and gives it up: the page is read again, and no
+    /// key is taken until it shows. A close that waited for those edits is not made.
     fn drop_refused(&mut self) -> Vec<Effect> {
+        self.awaited = Some(refusal::Awaited::Asked);
+        self.closes.typed();
         self.queue.discard();
         self.kept = None;
         self.pending = None;
