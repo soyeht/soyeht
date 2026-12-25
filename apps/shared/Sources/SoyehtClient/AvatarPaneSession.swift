@@ -59,8 +59,15 @@ extension AvatarPaneHost {
   public private(set) var stage: AvatarStageModel?
   /// The person asked for a conversation by voice (and it has not ended).
   public private(set) var voiceOn = false
-  /// Why the voice is not running, in words for the person, until the next attempt.
-  public private(set) var notice: String?
+  /// Why the voice is not running, in words for the person, until the next attempt or until the
+  /// person closes it. The voice that runs, or ran last, is said before the conversation that
+  /// ended before it.
+  public var notice: String? { voiceNotice ?? conversationNotice }
+  /// What the loop that runs says, or why the replies are no longer read aloud.
+  private var voiceNotice: String?
+  /// Why the last conversation did not start, or ended by itself. The loop that reads aloud after it
+  /// has no failure of its own, and does not clear this: the microphone is still refused.
+  private var conversationNotice: String?
   public private(set) var state = AvatarState.idle
   /// Whether the replies are read aloud while the person types.
   public var speakReplies: Bool {
@@ -69,7 +76,8 @@ extension AvatarPaneHost {
       return preferences.bool(forKey: speakKey)
     }
     set {
-      withMutation(keyPath: \.speakReplies) { preferences.set(newValue, forKey: speakKey) }
+      voiceNotice = nil
+      keepSpeakReplies(newValue)
       reconcile()
     }
   }
@@ -99,6 +107,11 @@ extension AvatarPaneHost {
   /// the next read that lands does it.
   @ObservationIgnored private(set) var voiceStartPending = false
   @ObservationIgnored private var readTries = 0
+  /// The failure of the running loop that the person closed: it is not said again.
+  @ObservationIgnored private var closedFailure: String?
+  /// The replies that came while the loop was still starting: it says them when it has started,
+  /// and the loop that reads aloud says them when a conversation did not.
+  @ObservationIgnored private var unheard: [AvatarReplyUpdate] = []
   /// The loop has run since the mode began, so a loop that is off again has ended by itself.
   @ObservationIgnored private var ranOnce = false
   @ObservationIgnored private var diff = AvatarReplyDiff()
@@ -140,16 +153,22 @@ extension AvatarPaneHost {
 
   // MARK: What the person does
 
-  /// The microphone button: a conversation by voice starts, or ends.
   /// What the pane says in place of a face this device does not have: how it is being made, or why
   /// it was not.
   public var faceCaption: String { host.faceCaption(of: avatarId) }
 
+  /// The microphone button: a conversation by voice starts, or ends.
   public func toggleVoice() {
     guard !closed else { return }
     voiceOn.toggle()
-    notice = nil
+    (voiceNotice, conversationNotice) = (nil, nil)
     reconcile()
+  }
+
+  /// The person closed the notice.
+  public func dismissNotice() {
+    closedFailure = loop?.failure
+    (voiceNotice, conversationNotice) = (nil, nil)
   }
 
   /// The stage is shown or not: a stage that is not shown does not read the replies aloud.
@@ -170,13 +189,15 @@ extension AvatarPaneHost {
     loop?.stop()
     loop = nil
     mode = .off
-    voiceStartPending = false
+    forgetStart()
     host.follow(paneId, viewer: viewer, false)
   }
 
   // MARK: Which of the loop's modes is wanted
 
-  private func reconcile() {
+  /// `resuming`: a conversation never opened its microphone, and reading aloud goes on where the
+  /// press of the button left it, with the replies that came meanwhile.
+  private func reconcile(resuming: Bool = false) {
     // A session that was closed is final: a stage that disappears afterwards does not restart it.
     let wanted =
       closed
@@ -187,7 +208,8 @@ extension AvatarPaneHost {
     loop?.stop()
     mode = wanted
     ranOnce = false
-    voiceStartPending = false
+    closedFailure = nil
+    if !resuming { forgetStart() }
     watchReplies()
     // A loop is made when it starts, from the avatar as it is then (its voice, its language).
     guard wanted != .off else {
@@ -203,20 +225,65 @@ extension AvatarPaneHost {
       // replaced asks nothing and starts nothing.
       guard self.loop === loop else { return }
       // The loop starts after what the pane said before now is read as history.
-      await catchUp(voiceStarts: true)
+      if !resuming { await catchUp(voiceStarts: true) }
       guard self.loop === loop else { return }
       do {
         if wanted == .speaking { try loop.startSpeaking() } else { try await loop.start() }
       } catch {
         guard self.loop === loop else { return }
-        notice = error.localizedDescription
-        if wanted == .listening { voiceOn = false }
-        mode = .off
-        voiceStartPending = false
-        self.loop = nil
-        watchReplies()
+        voiceEnded(because: error.localizedDescription)
+        return
       }
+      guard self.loop === loop else { return }
+      ranOnce = true
+      let waiting = unheard
+      unheard = []
+      for update in waiting { say(update, on: loop) }
+      // A loop that has ended again already says it to this look.
+      watch()
     }
+  }
+
+  /// The voice did not start, or ended by itself. A conversation costs the conversation only: while
+  /// the person wants the replies read aloud, that goes on. So it does when the system stopped the
+  /// reading aloud (a call, headphones unplugged): the reply being read is over, the next one is
+  /// read, and there is nothing to tell. When the reading aloud could not start, or a sentence had
+  /// no speaker, its button goes out: it is never lit over replies nobody hears.
+  private func voiceEnded(because reason: String?) {
+    let neverOpened = mode == .listening && !ranOnce
+    let interrupted = mode == .speaking && ranOnce && loop?.phase == .off
+    if let loop, loop.phase != .off { loop.stop() }
+    loop = nil
+    if mode == .listening {
+      voiceOn = false
+      (voiceNotice, conversationNotice) = (nil, reason)
+    } else if interrupted {
+      voiceNotice = nil
+    } else {
+      voiceNotice = reason
+      keepSpeakReplies(false)
+    }
+    mode = .off
+    reconcile(resuming: neverOpened)
+    guard mode == .off else { return }
+    forgetStart()
+    watchReplies()
+  }
+
+  private func keepSpeakReplies(_ on: Bool) {
+    withMutation(keyPath: \.speakReplies) { preferences.set(on, forKey: speakKey) }
+  }
+
+  /// Nothing waits for the voice that was starting.
+  private func forgetStart() {
+    voiceStartPending = false
+    unheard = []
+  }
+
+  /// The voice begins: what the pane holds is history for it.
+  private func beginVoice(over messages: [TranscriptMessage]) {
+    gate.begin(over: messages)
+    unheard = []
   }
 
   /// The pane is followed: its conversation is read, and what it holds is history, neither
@@ -229,7 +296,7 @@ extension AvatarPaneHost {
       // included. A pane that is current says it now; one that is not says it when its read lands
       // (so a pending start implies a pane that is not current).
       if caughtUp {
-        gate.begin(over: host.transcript(of: paneId))
+        beginVoice(over: host.transcript(of: paneId))
       } else {
         voiceStartPending = true
       }
@@ -256,7 +323,7 @@ extension AvatarPaneHost {
         replayed = false
       }
       if voiceStartPending {
-        gate.begin(over: messages)
+        beginVoice(over: messages)
         voiceStartPending = false
       }
       caughtUp = true
@@ -264,7 +331,7 @@ extension AvatarPaneHost {
       // nothing may change after it to bring one.
       watch()
     } else if voiceStarts {
-      gate.begin(over: messages)
+      beginVoice(over: messages)
     }
   }
 
@@ -281,7 +348,7 @@ extension AvatarPaneHost {
       do {
         try await host.submit(text, to: paneId)
       } catch {
-        notice = error.localizedDescription
+        voiceNotice = error.localizedDescription
         loop?.replyEnded()
       }
     }
@@ -316,13 +383,15 @@ extension AvatarPaneHost {
     var epoch = AvatarReadEpoch()
     var voice: (state: VoiceTurnState, phase: VoiceTurnPhase, listens: Bool)?
     var failure: String?
+    var lacksSpeaker = false
   }
 
   private func look() -> Look {
     Look(
       messages: following ? host.transcript(of: paneId) : nil,
       activePrompt: host.activePrompt(of: paneId), epoch: host.readEpoch(of: paneId),
-      voice: loop.map { ($0.state, $0.phase, $0.listens) }, failure: loop?.failure)
+      voice: loop.map { ($0.state, $0.phase, $0.listens) }, failure: loop?.failure,
+      lacksSpeaker: loop?.lacksSpeaker ?? false)
   }
 
   /// Looks, and looks again when anything looked at changes: one look is armed at a time.
@@ -365,16 +434,15 @@ extension AvatarPaneHost {
       state = new
       stage?.state = new
     }
-    if mode != .off { notice = look.failure }
+    if mode != .off {
+      if look.failure == nil { closedFailure = nil }
+      voiceNotice = look.failure == closedFailure ? nil : look.failure
+    }
     if let phase = look.voice?.phase, mode != .off {
-      if phase != .off {
-        ranOnce = true
-      } else if ranOnce {
-        // The audio stopped under the loop (a device removed): the conversation is over.
-        if mode == .listening { voiceOn = false }
-        mode = .off
-        voiceStartPending = false
-        watchReplies()
+      // The audio stopped under the loop (a device removed, a call), or there is no speaker to read
+      // on. A conversation with no speaker goes on: the person is still heard.
+      if ranOnce, phase == .off || (mode == .speaking && look.lacksSpeaker) {
+        voiceEnded(because: look.failure)
       }
     }
     if caughtUp, let messages = look.messages {
@@ -388,7 +456,17 @@ extension AvatarPaneHost {
   private func reply(_ update: AvatarReplyUpdate, activePrompt: String?) {
     onReply?(update)
     guard mode != .off, gate.admits(update, activePrompt: activePrompt) else { return }
-    loop?.replyUpdated(update.markdown, final: update.final, id: update.id)
+    guard let loop else { return }
+    if loop.phase == .off || !unheard.isEmpty {
+      unheard.removeAll { $0.id == update.id }
+      unheard.append(update)
+    } else {
+      say(update, on: loop)
+    }
+  }
+
+  private func say(_ update: AvatarReplyUpdate, on loop: VoiceLoopController) {
+    loop.replyUpdated(update.markdown, final: update.final, id: update.id)
   }
 
   /// What the stage hears: the audio of the sentence that plays, and how loud it is.

@@ -23,7 +23,7 @@ use soyeht_ptyd::wire::Request;
 use std::sync::Arc;
 
 /// How long a probe may stay silent before the agent restarts without its answers.
-const PROBE_DEADLINE_MS: i64 = 10_000;
+const PROBE_DEADLINE_MS: i64 = soyeht_protocol::limits::PROBE_TIMEOUT_SEC as i64 * 1000;
 
 fn next_prompt<S: StorePort, C: Clock + ?Sized>(
     store: &S,
