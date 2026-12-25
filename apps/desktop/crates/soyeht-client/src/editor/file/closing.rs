@@ -4,10 +4,9 @@
 use super::EditorFile;
 use crate::{
     Command, Effect,
-    editor::close_rule::{self, Ended, Held, Press},
+    editor::close_rule::{self, Ended, Held, Press, Yes},
     writing::rules,
 };
-use soyeht_protocol::client_policy::EDITOR_EDITS_CLOSE_OFFLINE;
 
 /// The close that waits for the edits to reach the engine.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -56,8 +55,20 @@ impl EditorFile {
         }
     }
 
+    /// What a press of close does, apart from the conflict with the disk, which only a tab's
+    /// question is about (`close_rule::conflict_question`).
     fn close_press(&self) -> Press {
         close_rule::press(
+            self.is_settling(),
+            !self.offline,
+            self.held_by(),
+            self.closes.failed,
+            false,
+        )
+    }
+
+    fn close_yes(&self) -> Yes {
+        close_rule::yes(
             self.is_settling(),
             !self.offline,
             self.held_by(),
@@ -65,19 +76,15 @@ impl EditorFile {
         )
     }
 
-    /// Whether the person is asked before the pane closes.
+    /// Whether the person is asked before the pane loses its edits.
     pub(crate) fn close_asks(&self) -> bool {
         self.close_press() == Press::Ask
     }
 
-    /// Whether a press of close, or with `losing` the answer that the edits are lost, leaves the
-    /// pane open.
-    pub(in crate::editor) fn close_leaves_it_open(&self, losing: bool) -> bool {
-        if losing {
-            self.offline
-        } else {
-            matches!(self.close_press(), Press::Ask | Press::Stays(_))
-        }
+    /// Whether a press of close, or with `losing` the answer that the edits are lost, closes the
+    /// pane at once rather than after its edits are sent, or not at all.
+    pub(in crate::editor) fn closes_at_once(&self, losing: bool) -> bool {
+        self.close_press() == Press::Close || (losing && self.close_yes() == Yes::Drop)
     }
 
     fn close_effect(&self) -> Effect {
@@ -106,8 +113,9 @@ impl EditorFile {
     pub fn close(&mut self) -> Vec<Effect> {
         self.closes.losing = false;
         match self.close_press() {
-            Press::Close => vec![self.close_effect()],
-            Press::Ask => Vec::new(),
+            Press::Close | Press::AskConflict => vec![self.close_effect()],
+            // A yes to another question does not answer this one.
+            Press::Ask => vec![self.say(self.why_it_is_asked())],
             Press::Stays(words) => vec![self.say(words)],
             Press::Send => {
                 self.closes.waiting = Waiting::Pane;
@@ -117,13 +125,17 @@ impl EditorFile {
     }
 
     /// The person answered that the edits are lost: the pane closes. They are dropped when the
-    /// engine says the pane is closed, so a close that does not come through loses nothing.
+    /// engine says the pane is closed, so a close that does not come through loses nothing. A
+    /// file that has nothing to lose any more is closed as a press closes it.
     pub fn close_losing(&mut self) -> Vec<Effect> {
-        if self.offline {
-            return vec![self.say(EDITOR_EDITS_CLOSE_OFFLINE)];
+        match self.close_yes() {
+            Yes::Drop => {
+                self.closes.losing = true;
+                vec![self.close_effect()]
+            }
+            Yes::Stays(words) => vec![self.say(words)],
+            Yes::Close => self.close(),
         }
-        self.closes.losing = true;
-        vec![self.close_effect()]
     }
 
     /// What the close of this file's workspace does with it, `losing` when its question named
@@ -132,14 +144,14 @@ impl EditorFile {
         &mut self,
         losing: bool,
     ) -> (Option<&'static str>, Vec<Effect>) {
-        self.closes.losing = losing && !self.offline;
+        self.closes.losing = losing && self.close_yes() == Yes::Drop;
         if self.closes.losing {
             // What an earlier press waited for is not waited for any more.
             self.closes.waiting = Waiting::None;
             return (None, Vec::new());
         }
         match self.close_press() {
-            Press::Close => (None, Vec::new()),
+            Press::Close | Press::AskConflict => (None, Vec::new()),
             Press::Send => {
                 self.closes.waiting = Waiting::Workspace;
                 (None, self.send_now())

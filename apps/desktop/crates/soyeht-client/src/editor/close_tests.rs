@@ -18,9 +18,16 @@ use soyeht_protocol::{
     client_policy::{
         EDITOR_EDITS_CLOSE_AGAIN, EDITOR_EDITS_CLOSE_CONFLICT, EDITOR_EDITS_CLOSE_HELD,
         EDITOR_EDITS_CLOSE_OFFLINE, EDITOR_EDITS_HELD, EDITOR_EDITS_LOST_ON_CLOSE,
-        EDITOR_EDITS_LOST_WITH_PANE, EDITOR_NOT_CONNECTED,
+        EDITOR_NOT_CONNECTED,
     },
 };
+
+/// The question whose yes loses what was typed, when the pane asks it.
+fn asked(state: &State) -> Option<Closing> {
+    state
+        .file_close_question("e1")
+        .and_then(|(question, loses)| loses.then_some(question))
+}
 
 /// The lines the effects say on the window's failure line.
 fn said(effects: &[Effect]) -> Vec<&str> {
@@ -95,8 +102,11 @@ fn pane_closed(state: &mut State) -> Vec<Effect> {
 #[test]
 fn a_close_after_a_failed_write_asks_and_yes_closes_and_only_then_drops() {
     let mut state = failed_close();
-    assert_eq!(state.lose_edits_question("e1"), question());
-    assert!(state.close_pane_effects("e1").is_empty());
+    assert_eq!(asked(&state), question());
+    // A yes to another question closes nothing, and says why.
+    let other = state.close_pane_effects("e1");
+    assert!(!closes(&other), "{other:?}");
+    assert_eq!(said(&other), [about_main(EDITOR_EDITS_CLOSE_AGAIN)]);
 
     let yes = state.close_losing_effects("e1");
     assert!(closes(&yes), "{yes:?}");
@@ -110,27 +120,27 @@ fn a_close_after_a_failed_write_asks_and_yes_closes_and_only_then_drops() {
 fn a_keystroke_an_edit_taken_or_a_new_connection_starts_a_failed_close_over() {
     let mut state = failed_close();
     type_text(&mut state, "y");
-    assert_eq!(state.lose_edits_question("e1"), None);
+    assert_eq!(asked(&state), None);
 
     let mut state = typed_x();
     type_text(&mut state, "y");
     state.close_pane_effects("e1");
     fail_write(&mut state, "main", Unsent::Late);
-    assert_eq!(state.lose_edits_question("e1"), question());
+    assert_eq!(asked(&state), question());
     taken(&mut state, 2);
-    assert_eq!(state.lose_edits_question("e1"), None);
+    assert_eq!(asked(&state), None);
 
     let mut state = failed_close();
     disconnect(&mut state);
     connect(&mut state);
-    assert_eq!(state.lose_edits_question("e1"), None);
+    assert_eq!(asked(&state), None);
 }
 
 #[test]
 fn without_a_connection_the_pane_stays_and_says_so_even_to_yes() {
     let mut state = failed_close();
     disconnect(&mut state);
-    assert_eq!(state.lose_edits_question("e1"), None);
+    assert_eq!(asked(&state), None);
     for effects in [
         state.close_pane_effects("e1"),
         state.close_losing_effects("e1"),
@@ -158,7 +168,7 @@ fn a_close_that_waits_stops_when_the_engine_refuses_and_is_not_made_later() {
     state.close_pane_effects("e1");
     let refused = refuse(&mut state);
     assert_eq!(said(&refused), [about_main(EDITOR_EDITS_CLOSE_HELD)]);
-    assert_eq!(state.lose_edits_question("e1"), question());
+    assert_eq!(asked(&state), question());
     state.editors.file_of_pane_mut("e1").unwrap().try_again();
     assert!(!closes(&taken(&mut state, 2)));
 }
@@ -188,7 +198,7 @@ fn a_close_that_waits_stops_when_a_conflict_is_found_which_is_then_asked_about()
         }),
     ));
     assert_eq!(said(&found), [about_main(EDITOR_EDITS_CLOSE_CONFLICT)]);
-    assert_eq!(state.lose_edits_question("e1"), question());
+    assert_eq!(asked(&state), question());
 }
 
 #[test]
@@ -318,15 +328,113 @@ fn a_command_the_engine_cannot_take_is_told_and_not_kept() {
 
 #[test]
 fn a_pane_that_closes_under_unsent_text_says_which() {
-    let gone = format!("{EDITOR_EDITS_LOST_WITH_PANE} src/main.rs");
+    let gone = [Effect::Lost(vec!["src/main.rs".into()])];
     let mut state = typed_x();
-    assert_eq!(said(&pane_closed(&mut state)), [gone.as_str()]);
+    assert_eq!(pane_closed(&mut state), gone);
 
     // Also when a new connection finds that the engine has no such file any more.
     let mut state = typed_x();
     disconnect(&mut state);
     let back = state.apply(Event::Connected(snapshot(Vec::new(), Vec::new())));
-    assert_eq!(said(&back), [gone.as_str()]);
+    assert!(back.contains(&gone[0]), "{back:?}");
+}
+
+#[test]
+fn a_tab_in_conflict_asks_before_it_closes_and_loses_nothing() {
+    let mut state = open(&["ab"], 1);
+    assert_eq!(state.file_close_question("e1"), None);
+    let mut conflicted = doc("main", "e1", 1, 1, true);
+    conflicted["conflicted"] = json!(true);
+    disconnect(&mut state);
+    state.apply(Event::Connected(snapshot(
+        vec![pane("e1", "w", "editor")],
+        vec![conflicted.clone()],
+    )));
+    let said = "Its changes conflict with the file on disk. The draft stays on this computer.";
+    assert_eq!(
+        state.file_close_question("e1"),
+        Some((Closing::asking("Close main.rs?", said), false))
+    );
+    // The yes is a press of close: nothing is dropped, and nothing is asked twice.
+    assert!(closes(&state.close_pane_effects("e1")));
+    // A writing document shows no conflict, and asks by its own rule.
+    let mut state = State::default();
+    state.apply(Event::Connected(snapshot(
+        vec![pane("e1", "w", "writing")],
+        vec![conflicted],
+    )));
+    assert_eq!(state.file_close_question("e1"), None);
+}
+
+#[test]
+fn a_yes_that_the_file_no_longer_needs_sends_the_edits_before_it_closes() {
+    let mut state = typed_x();
+    refuse(&mut state);
+    assert_eq!(asked(&state), question());
+    // The person had the question on screen when the edits were sent again.
+    state.editors.file_of_pane_mut("e1").unwrap().try_again();
+    let yes = state.close_losing_effects("e1");
+    assert!(!closes(&yes), "{yes:?}");
+    assert!(closes(&taken(&mut state, 2)));
+    // Taken before the yes: it closes, and there is nothing to drop.
+    let mut state = typed_x();
+    taken(&mut state, 2);
+    assert!(closes(&state.close_losing_effects("e1")));
+    // A press that another question's yes makes does not drop what is now held.
+    let mut state = typed_x();
+    refuse(&mut state);
+    let effects = state.close_pane_effects("e1");
+    assert!(!closes(&effects), "{effects:?}");
+}
+
+#[test]
+fn a_workspace_yes_that_a_file_no_longer_needs_waits_for_that_file() {
+    let mut state = two_typed();
+    fail_write(&mut state, "a", Unsent::Refused(Because::Other));
+    let losing = state.panes_asked_about("w");
+    state.editors.file_of_pane_mut("e1").unwrap().try_again();
+    assert!(!closes_workspace(
+        &state.close_workspace_effects("w", &losing)
+    ));
+    assert!(!closes_workspace(&answer(
+        &mut state,
+        written("b", "e2", 2, 1)
+    )));
+    assert!(closes_workspace(&answer(
+        &mut state,
+        written("a", "e1", 2, 1)
+    )));
+}
+
+/// Two tabs, the second on screen with a key on its way and its close pressed.
+fn closing_the_second_tab() -> (State, Vec<Effect>) {
+    let mut state = two_read(vec![pane("t1", "w", "terminal")]);
+    state.focus_pane("e1");
+    state.focus_pane("e2");
+    state.editors.insert("e2", "y");
+    let pressed = state.editor_close_tab("e2");
+    (state, pressed)
+}
+
+fn second_closed(state: &mut State) -> Vec<Effect> {
+    state.apply(event(
+        EventName::PaneClosed,
+        json!({"paneId": "e2", "workspaceId": "w"}),
+    ))
+}
+
+#[test]
+fn a_tab_that_closes_after_its_edits_hands_over_then_and_only_from_the_screen() {
+    let previous = Effect::FocusPane("e1".into());
+    let (mut state, pressed) = closing_the_second_tab();
+    assert!(!pressed.contains(&previous), "{pressed:?}");
+    answer(&mut state, written("b", "e2", 2, 1));
+    assert_eq!(second_closed(&mut state), [previous]);
+    // The person went elsewhere while it waited: nothing takes them back.
+    let (mut state, _) = closing_the_second_tab();
+    state.focus_pane("t1");
+    answer(&mut state, written("b", "e2", 2, 1));
+    assert!(second_closed(&mut state).is_empty());
 }
 
 /// The paths the effects ask the engine to make permanent tabs of, each before any write.

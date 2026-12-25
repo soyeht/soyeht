@@ -63,7 +63,7 @@ impl Workbench {
     /// pane that runs a process (a terminal, an agent) always asks, as the Mac does, and the
     /// rest close at once.
     pub(crate) fn request_close_pane(&mut self, pane_id: &str, cx: &mut Context<Self>) {
-        if self.asks_to_lose_edits(pane_id, cx) {
+        if self.asks_about_the_file(pane_id, cx) {
             return;
         }
         if self.is_document(pane_id) {
@@ -97,13 +97,13 @@ impl Workbench {
     /// Shows the question before a pane loses what the engine does not have, when its file asks
     /// for one, on the pane itself: a tab that is not showing is shown. False when there is
     /// nothing to ask.
-    fn asks_to_lose_edits(&mut self, pane_id: &str, cx: &mut Context<Self>) -> bool {
-        let Some(question) = self.state.lose_edits_question(pane_id) else {
+    fn asks_about_the_file(&mut self, pane_id: &str, cx: &mut Context<Self>) -> bool {
+        let Some((question, loses)) = self.state.file_close_question(pane_id) else {
             return false;
         };
         let ui = self.panes.of(pane_id);
         ui.closing = Some(question);
-        ui.closing_loses = true;
+        ui.closing_loses = loses;
         self.run_effect(Effect::FocusPane(pane_id.to_owned()));
         cx.notify();
         true

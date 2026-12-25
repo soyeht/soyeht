@@ -28,7 +28,7 @@ impl Closing {
 
 /// Where a workspace's folder lives, as its question says it: on this computer, since the
 /// engine runs here. The Mac and iOS clients say "the computer" (the vector's `places`).
-const FOLDER_PLACE: &str = "this computer";
+pub(crate) const FOLDER_PLACE: &str = "this computer";
 
 /// The question closing a workspace asks. Closing it closes every pane in it, so it asks
 /// whenever it holds one, whether or not anything runs there; a workspace with no pane closes at

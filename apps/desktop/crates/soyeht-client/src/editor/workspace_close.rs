@@ -4,12 +4,14 @@
 
 use super::{EditorCommand, EditorFile, Editors, close_rule, close_rule::Ended, tabs};
 use crate::{Command, Effect};
-use soyeht_protocol::{Pane, client_policy::EDITOR_EDITS_LOST_WITH_PANE};
+use soyeht_protocol::Pane;
 use std::collections::BTreeMap;
 
 impl Editors {
     /// Closes a tab, with `losing` after the person answered that its edits are lost, and names
-    /// the tab that takes over when it was the one showing. A tab that stays keeps its place.
+    /// the tab that takes over when it was the one showing and closes at once. A tab that stays,
+    /// for now or for good, keeps its place: one that closes later hands over then
+    /// (`successor_of`).
     pub fn close_tab(
         &mut self,
         pane: &Pane,
@@ -24,7 +26,7 @@ impl Editors {
             == Some(&pane.pane_id);
         let stays = self
             .file_of_pane(&pane.pane_id)
-            .is_some_and(|file| file.close_leaves_it_open(losing));
+            .is_some_and(|file| !file.closes_at_once(losing));
         let next = (showing && !stays)
             .then(|| tabs::successor(&pane.pane_id, &ids, self.history_of(&pane.workspace_id)))
             .flatten();
@@ -39,6 +41,12 @@ impl Editors {
             })],
         };
         (effects, next)
+    }
+
+    /// The tab that takes over when `pane` closes: see `tabs::successor`.
+    pub(crate) fn successor_of(&self, pane: &Pane, panes: &[Pane]) -> Option<String> {
+        let ids = self.tab_ids(&pane.workspace_id, panes);
+        tabs::successor(&pane.pane_id, &ids, self.history_of(&pane.workspace_id))
     }
 
     /// The panes of a workspace whose files the person is asked about before they are lost.
@@ -208,14 +216,11 @@ impl Editors {
 
 /// The line that says which text is gone with panes that closed, when one did.
 pub(super) fn lost<'a>(files: impl Iterator<Item = &'a EditorFile>) -> Option<Effect> {
-    let mut paths: Vec<&str> = files.filter_map(EditorFile::lost_path).collect();
-    paths.sort_unstable();
-    (!paths.is_empty()).then(|| {
-        Effect::Say(format!(
-            "{EDITOR_EDITS_LOST_WITH_PANE} {}",
-            paths.join(", ")
-        ))
-    })
+    let paths: Vec<String> = files
+        .filter_map(EditorFile::lost_path)
+        .map(str::to_owned)
+        .collect();
+    (!paths.is_empty()).then_some(Effect::Lost(paths))
 }
 
 /// One line about several files, those with the same words named together.

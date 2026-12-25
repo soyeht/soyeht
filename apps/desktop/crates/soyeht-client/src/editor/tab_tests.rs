@@ -64,7 +64,8 @@ fn closing_a_tab_waits_for_the_edits_and_hands_the_view_to_the_tab_before_it() {
             .iter()
             .all(|effect| !matches!(effect, Effect::Send(Command::ClosePane { .. })))
     );
-    assert!(closing.contains(&Effect::FocusPane("e1".into())));
+    // And the view stays on it until then.
+    assert!(!closing.contains(&Effect::FocusPane("e1".into())));
     let acknowledged = answer(&mut state, written("b", "e2", 2, 1));
     assert!(acknowledged.contains(&Effect::Send(Command::ClosePane {
         pane_id: "e2".into()

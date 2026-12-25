@@ -165,12 +165,19 @@ watches the disk, keeps history); the app renders and edits.
       and has sent them. With a connection the close sends them first, and what stops it is
       said, naming the discard only where the pane offers one. When its edits wait for a choice
       or were refused the client asks first, and only an answer to a question that named the
-      file closes it without them. When they still get no answer the client can use on a
+      file closes it without them. A yes to a file that no longer needs that question sends its
+      edits and then closes. When the edits still get no answer the client can use on a
       connection that is up, the pane stays the first time, and the next close asks the same
       question. A keystroke, an edit the engine takes, or a new connection starts that over.
-      The cases are in `contracts/vectors/editor-close.json`.
+      An editor tab whose file is in conflict with the disk asks before it closes, also with
+      nothing missing; its draft stays. A tab whose close waits for its edits stays on screen,
+      and the next one takes over when it closes. A question on screen follows the state on
+      the Mac, and goes when nothing is left to ask; the Windows and Linux app waits for the
+      answer. When a workspace's close stops, the Mac names the first file that holds it and
+      the Windows and Linux app names all of them. The cases are in
+      `contracts/vectors/editor-close.json`.
     - A pane that the engine or another client closes takes its unsent edits with it, and the
-      client says so, with the file.
+      client says so, with the file; files that go one after the other are named in one line.
     - While the engine lacks text typed in the preview tab of a workspace, a file opened there as
       a preview opens as a permanent tab, so that no preview takes the place of that text. A tab
       the client does not know to be permanent counts as the preview. The Windows and Linux app

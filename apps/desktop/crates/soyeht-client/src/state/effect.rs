@@ -52,6 +52,8 @@ pub enum Effect {
     /// Say this in the window's failure line: something the person asked for is not done,
     /// or text of theirs is gone.
     Say(String),
+    /// The files at these paths went with text the engine did not have (`State::report_lost`).
+    Lost(Vec<String>),
     /// Send this command to the engine.
     Send(Command),
 }
@@ -103,6 +105,7 @@ impl Effect {
             | Self::FocusPane(_)
             | Self::StoreLayout { .. }
             | Self::Say(_)
+            | Self::Lost(_)
             | Self::Send(_) => Vec::new(),
         }
     }

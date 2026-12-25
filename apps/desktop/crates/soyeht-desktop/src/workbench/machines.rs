@@ -557,6 +557,7 @@ fn carry_out(engine: &Engine, state: &mut State, effects: Vec<Effect>) {
                 }),
                 Effect::Send(command) => commands.push(command),
                 // Its line is there when the machine comes into view.
+                Effect::Lost(paths) => state.report_lost(paths),
                 Effect::Say(text) => state.report(kind::EDITOR_NOT_DONE, text),
                 _ => {}
             }

@@ -5,7 +5,9 @@
 //! which can carry a path or an engine's own words.
 
 use super::State;
+use crate::Connection;
 use soyeht_platform::log;
+use soyeht_protocol::client_policy::EDITOR_EDITS_LOST_WITH_PANE;
 
 /// The kinds a reported failure logs as: what could not be done, in one place so that a kind is
 /// never typed twice.
@@ -50,7 +52,22 @@ impl State {
     /// `text` is for the person and stays out of the log.
     pub fn report(&mut self, kind: &str, text: impl Into<String>) {
         log::event(EVENT, &[("kind", kind)]);
+        self.editor_line = kind == kind::EDITOR_NOT_DONE;
         self.problem = Some(text.into());
+    }
+
+    /// Says which files went with text the engine did not have. Panes that close one after the
+    /// other, as those of a workspace another client closes, are named in one line.
+    pub fn report_lost(&mut self, paths: Vec<String>) {
+        let line = |paths: &[String]| format!("{EDITOR_EDITS_LOST_WITH_PANE} {}", paths.join(", "));
+        if self.problem != Some(line(&self.lost)) {
+            self.lost.clear();
+        }
+        self.lost.extend(paths);
+        self.lost.sort_unstable();
+        self.lost.dedup();
+        let said = line(&self.lost);
+        self.report(kind::EDITOR_NOT_DONE, said);
     }
 
     /// The engine cannot be reached: said, instead of dropping what the person did.
@@ -74,6 +91,12 @@ impl State {
 
     /// A request the engine refused or could not answer: told, and nothing more to do.
     pub(super) fn request_failed(&mut self, cause: &str, message: String) -> Vec<super::Effect> {
+        // A request the lost connection took with it says nothing over what the editor said of
+        // the text that waits for the next one.
+        if self.connection != Connection::Connected && self.editor_line && self.problem.is_some() {
+            log::event(EVENT, &[("kind", kind::REQUEST_FAILED)]);
+            return Vec::new();
+        }
         self.report_failure(kind::REQUEST_FAILED, cause, message);
         Vec::new()
     }
@@ -133,6 +156,45 @@ mod tests {
             "the text of a banner is not logged"
         );
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn files_lost_one_after_the_other_are_named_in_one_line() {
+        let mut state = State::default();
+        state.report_lost(vec!["src/b.rs".into()]);
+        state.report_lost(vec!["src/a.rs".into()]);
+        let line = format!("{EDITOR_EDITS_LOST_WITH_PANE} src/a.rs, src/b.rs");
+        assert_eq!(state.problem(), Some(line.as_str()));
+        // Dismissed, what comes next is a line of its own.
+        state.dismiss_problem();
+        state.report_lost(vec!["src/c.rs".into()]);
+        let line = format!("{EDITOR_EDITS_LOST_WITH_PANE} src/c.rs");
+        assert_eq!(state.problem(), Some(line.as_str()));
+    }
+
+    #[test]
+    fn a_request_the_lost_connection_took_does_not_cover_the_editors_line() {
+        let mut state = State::default();
+        let lost = || Event::Problem {
+            cause: Error::Disconnected.failure_kind(),
+            message: Error::Disconnected.to_string(),
+        };
+        // Any other line is covered, and so is the editor's while the connection is up.
+        state.report(kind::LINK_NOT_OPENED, "Not opened.");
+        state.apply(lost());
+        assert_eq!(
+            state.problem(),
+            Some(Error::Disconnected.to_string().as_str())
+        );
+        state.report(kind::EDITOR_NOT_DONE, "a.rs: waits.");
+        state.apply(lost());
+        assert_eq!(state.problem(), Some("a.rs: waits."));
+        state.connection = Connection::Connected;
+        state.apply(lost());
+        assert_eq!(
+            state.problem(),
+            Some(Error::Disconnected.to_string().as_str())
+        );
     }
 
     #[test]

@@ -147,6 +147,12 @@ impl State {
             .find(|pane| pane.pane_id == pane_id)
             .filter(|pane| pane.mode == PaneMode::Editor)
             .map(|pane| pane.workspace_id.clone());
+        // The tab that was on screen hands over to the one the person was on before it.
+        let next = self
+            .pane(pane_id)
+            .filter(|pane| pane.mode == PaneMode::Editor)
+            .filter(|_| self.focused_pane.as_deref() == Some(pane_id))
+            .and_then(|pane| self.editors.successor_of(pane, &self.panes));
         self.panes.retain(|pane| pane.pane_id != pane_id);
         self.screens.remove(pane_id);
         self.agents.remove(pane_id);
@@ -172,7 +178,9 @@ impl State {
             self.focused_pane = None;
             self.repair_selection();
         }
-        lost.into_iter().collect()
+        lost.into_iter()
+            .chain(next.map(Effect::FocusPane))
+            .collect()
     }
 
     pub(super) fn terminal_output(&mut self, output: StreamOutput) {

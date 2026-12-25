@@ -1,12 +1,13 @@
 {
-  "description": "What a press of close does with a file whose typed text the engine may not have (contract 09, item 14a), for a tab, a pane and a workspace. `unsent` is true while the engine lacks something typed in the file; `held` says what keeps those edits until the person decides (the engine refused them, or a conflict they have not seen); `writeFailedAClose` is true after a close of this file that stopped waiting because a write got no usable answer with the connection up. It is false again once the person types, the engine takes an edit, or a new connection is made. `ask` is the question that names the file (`questions`); yes closes the pane and drops the edits, and without a connection nothing is closed or dropped and the words are editorEditsCloseOffline. `send` sends the edits and closes once the engine has them; when it stops waiting first, the pane stays and says `stopped`. `words` are keys of x-clientPolicy, said after the file's name.",
+  "description": "What a press of close does with a file whose typed text the engine may not have (contract 09, item 14a), for a tab, a pane and a workspace. `unsent` is true while the engine lacks something typed in the file; `held` says what keeps those edits until the person decides (the engine refused them, or a conflict they have not seen); `writeFailedAClose` is true after a close of this file that stopped waiting because a write got no usable answer with the connection up. It is false again once the person types, the engine takes an edit, or a new connection is made. `tabInConflict` is true for an editor tab whose file is in conflict with the disk. `ask` is the question that the edits are lost, naming the file, and `askConflict` the question about the conflict, which loses nothing (both in `questions`). `yes` is what the yes to either does with the file as it is by then: `drop` closes and drops the edits, which only a file that still needs the question `ask` does; `send` and `close` are those of a press, and `stays` keeps the pane and says `words`. In the questions, `{place}` is the client's entry of `places` in pane-close.json. `send` sends the edits and closes once the engine has them; when it stops waiting first, the pane stays and says `stopped`. `words` are keys of x-clientPolicy, said after the file's name.",
   "press": [
     {
-      "name": "nothing missing closes, with or without a connection",
+      "name": "nothing missing and no conflict closes, with or without a connection",
       "unsent": false,
       "connected": false,
       "held": null,
       "writeFailedAClose": false,
+      "tabInConflict": false,
       "then": "close"
     },
     {
@@ -15,6 +16,7 @@
       "connected": true,
       "held": "refused",
       "writeFailedAClose": false,
+      "tabInConflict": false,
       "then": "ask"
     },
     {
@@ -23,6 +25,7 @@
       "connected": false,
       "held": "refused",
       "writeFailedAClose": false,
+      "tabInConflict": false,
       "then": "ask"
     },
     {
@@ -31,6 +34,7 @@
       "connected": true,
       "held": "conflict",
       "writeFailedAClose": false,
+      "tabInConflict": false,
       "then": "ask"
     },
     {
@@ -39,6 +43,7 @@
       "connected": false,
       "held": null,
       "writeFailedAClose": false,
+      "tabInConflict": false,
       "then": "stays",
       "words": "editorEditsCloseOffline"
     },
@@ -48,6 +53,7 @@
       "connected": false,
       "held": null,
       "writeFailedAClose": true,
+      "tabInConflict": false,
       "then": "stays",
       "words": "editorEditsCloseOffline"
     },
@@ -57,6 +63,7 @@
       "connected": true,
       "held": null,
       "writeFailedAClose": false,
+      "tabInConflict": false,
       "then": "send"
     },
     {
@@ -65,6 +72,7 @@
       "connected": true,
       "held": null,
       "writeFailedAClose": true,
+      "tabInConflict": false,
       "then": "ask"
     },
     {
@@ -73,7 +81,87 @@
       "connected": true,
       "held": null,
       "writeFailedAClose": true,
+      "tabInConflict": false,
       "then": "close"
+    },
+    {
+      "name": "a tab whose draft conflicts with the disk is asked about",
+      "unsent": false,
+      "connected": true,
+      "held": null,
+      "writeFailedAClose": false,
+      "tabInConflict": true,
+      "then": "askConflict"
+    },
+    {
+      "name": "edits typed over a conflict on screen are asked about as the conflict",
+      "unsent": true,
+      "connected": true,
+      "held": null,
+      "writeFailedAClose": false,
+      "tabInConflict": true,
+      "then": "askConflict"
+    },
+    {
+      "name": "refused edits of a tab in conflict are asked about as lost",
+      "unsent": true,
+      "connected": true,
+      "held": "refused",
+      "writeFailedAClose": false,
+      "tabInConflict": true,
+      "then": "ask"
+    }
+  ],
+  "yes": [
+    {
+      "name": "yes drops refused edits",
+      "unsent": true,
+      "connected": true,
+      "held": "refused",
+      "writeFailedAClose": false,
+      "then": "drop"
+    },
+    {
+      "name": "yes drops what a failed write left",
+      "unsent": true,
+      "connected": true,
+      "held": null,
+      "writeFailedAClose": true,
+      "then": "drop"
+    },
+    {
+      "name": "yes after the engine took the text closes",
+      "unsent": false,
+      "connected": true,
+      "held": null,
+      "writeFailedAClose": false,
+      "then": "close"
+    },
+    {
+      "name": "yes when the edits can be sent after all sends them first",
+      "unsent": true,
+      "connected": true,
+      "held": null,
+      "writeFailedAClose": false,
+      "then": "send"
+    },
+    {
+      "name": "yes without a connection drops nothing",
+      "unsent": true,
+      "connected": false,
+      "held": "refused",
+      "writeFailedAClose": false,
+      "then": "stays",
+      "words": "editorEditsCloseOffline"
+    },
+    {
+      "name": "yes without a connection with edits to send stays",
+      "unsent": true,
+      "connected": false,
+      "held": null,
+      "writeFailedAClose": false,
+      "then": "stays",
+      "words": "editorEditsCloseOffline"
     }
   ],
   "stopped": [
@@ -100,6 +188,15 @@
   ],
   "questions": [
     {
+      "name": "a tab whose draft conflicts with the disk",
+      "files": [
+        "notes.md"
+      ],
+      "tabInConflict": true,
+      "title": "Close notes.md?",
+      "message": "Its changes conflict with the file on disk. The draft stays on {place}."
+    },
+    {
       "name": "a tab or a pane names its file",
       "files": [
         "notes.md"
@@ -113,14 +210,14 @@
         "b.rs",
         "a.rs"
       ],
-      "workspaceMessage": "The processes in its 2 panes will be terminated. The folder stays on this computer.",
-      "message": "a.rs, b.rs: Its last changes are not saved and will be lost. The processes in its 2 panes will be terminated. The folder stays on this computer."
+      "workspaceMessage": "The processes in its 2 panes will be terminated. The folder stays on {place}.",
+      "message": "a.rs, b.rs: Its last changes are not saved and will be lost. The processes in its 2 panes will be terminated. The folder stays on {place}."
     },
     {
       "name": "a workspace with no file to lose keeps its own words",
       "files": [],
-      "workspaceMessage": "The processes in its 2 panes will be terminated. The folder stays on this computer.",
-      "message": "The processes in its 2 panes will be terminated. The folder stays on this computer."
+      "workspaceMessage": "The processes in its 2 panes will be terminated. The folder stays on {place}.",
+      "message": "The processes in its 2 panes will be terminated. The folder stays on {place}."
     }
   ]
 }

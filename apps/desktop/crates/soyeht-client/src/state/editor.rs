@@ -71,13 +71,19 @@ impl State {
         })
     }
 
-    /// The question before a press of close loses what the engine does not have, when the file
-    /// of the pane asks for one.
-    pub fn lose_edits_question(&self, pane_id: &str) -> Option<Closing> {
+    /// The question before a press of close, when the file of the pane asks for one, and whether
+    /// its yes loses what was typed. An editor tab in conflict with the disk asks too, which
+    /// loses nothing.
+    pub fn file_close_question(&self, pane_id: &str) -> Option<(Closing, bool)> {
         let file = self.editors.file_of_pane(pane_id)?;
-        file.close_asks().then(|| {
+        if file.close_asks() {
             let (title, message) = close_rule::question(&file.name());
-            Closing::asking(title, message)
+            return Some((Closing::asking(title, message), true));
+        }
+        let tab = self.pane(pane_id)?.mode == PaneMode::Editor;
+        (tab && file.doc.conflicted).then(|| {
+            let (title, message) = close_rule::conflict_question(&file.name());
+            (Closing::asking(title, message), false)
         })
     }
 

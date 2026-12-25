@@ -55,6 +55,10 @@ pub struct State {
     pub connection: Connection,
     /// The failure line; set only through [`State::report`], so each one is also logged.
     pub(crate) problem: Option<String>,
+    /// Whether that line is the editor's, about text of the person's (`State::request_failed`).
+    pub(crate) editor_line: bool,
+    /// The files that line names as gone with their text (`State::report_lost`).
+    pub(crate) lost: Vec<String>,
     /// What the weights of an arrangement, and the stage, are measured with, by whether the
     /// project panel of an editor is shown; the window sets it.
     sizing: fn(bool) -> crate::layout::Sizing,
@@ -147,6 +151,8 @@ impl Default for State {
         Self {
             connection: Connection::Connecting,
             problem: None,
+            editor_line: false,
+            lost: Vec::new(),
             sizing: |_| crate::layout::Sizing::default(),
             hidden_panels: HashSet::new(),
             workspaces: Vec::new(),
