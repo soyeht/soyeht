@@ -6,19 +6,27 @@
 
 #[path = "support/disk_gate.rs"]
 mod disk_gate;
+#[path = "support/holds.rs"]
+mod holds;
 mod support;
 
 use disk_gate::{Gate, reply_after_the_others};
+use holds::{Holds, MEASURE, TICK, request};
 use serde_json::{Value, json};
 use soyeht_platform::testing::Held;
 use soyeht_protocol::event;
 use std::{fs, path::Path, process::Command, thread, time::Duration};
 use support::{Client, Rig, Ticker, wait_until, waits_while_held, write_script};
 
+/// A rig that tells of every hold of the Core lock ([`Holds`]).
+fn measured() -> Rig {
+    Rig::with_environment(&[MEASURE])
+}
+
 /// The agent asks for a file as `prompt` says, its `method` is held at the disk, and the others are
 /// served meanwhile. What the agent was told.
 fn answer_after_the_others(note: &str, method: &str, prompt: &str) -> String {
-    let rig = Rig::new();
+    let rig = measured();
     let (mut client, pane) = rig.agent();
     // The agent names the file by the folder it was given, which holds no link: the rig's own does
     // on macOS.
@@ -26,10 +34,12 @@ fn answer_after_the_others(note: &str, method: &str, prompt: &str) -> String {
     let path = Path::new(&folder).join("agent-note.txt");
     fs::write(&path, note).unwrap();
     let text = format!("{prompt}:{}", path.display());
+    let holds = Holds::from_now(&rig);
     disk_gate::others_served_during(&rig, method, || {
         let prompt = json!({"paneId":pane,"text":text,"idempotencyKey":"file"});
         client.call("pane.prompt", prompt)
     });
+    holds.assert_short(&[request("pane.prompt"), TICK]);
     client.wait_state(&pane, "idle");
     let mut told = None;
     wait_until("the agent says what it was told", || {
@@ -62,7 +72,7 @@ fn the_read_of_an_agent_holds_back_nobody_else() {
 /// engine gives up on it by itself after 15 seconds, so the end of the refresh is checked too.
 #[test]
 fn terminal_output_keeps_flowing_while_a_usage_source_blocks() {
-    let rig = Rig::new();
+    let rig = measured();
     let marker = rig.path.join("test-hold-usage");
     fs::create_dir_all(rig.usage_readers()).unwrap();
     write_script(
@@ -74,6 +84,7 @@ fn terminal_output_keeps_flowing_while_a_usage_source_blocks() {
     let ticker = Ticker::start(&rig, &mut client, &pane);
 
     let source = Held::at(marker).unwrap();
+    let holds = Holds::from_now(&rig);
     let refresh = thread::spawn({
         let mut caller = rig.client();
         move || {
@@ -90,6 +101,7 @@ fn terminal_output_keeps_flowing_while_a_usage_source_blocks() {
         !refresh.is_finished(),
         "nothing came before the usage source ended"
     );
+    holds.assert_short(&[request("usage.refresh"), TICK]);
     drop(source);
     ticker.finish();
     let reply = refresh.join().unwrap();
@@ -146,8 +158,14 @@ fn answers_before(other: &mut Client, ended: impl Fn(&Client) -> bool) -> usize 
 /// link is lost, and then for the welcome to a new connection, until that attempt fails. The
 /// engine's own reads are waiting meanwhile, and so is whatever `meanwhile` starts once the
 /// supervisor is stopped. An engine that waited with the Core lock held (it did, before ADR 0117)
-/// answers next to nothing before the end of each wait, however long the host makes it.
-fn requests_go_on_while_the_supervisor_is_stopped(rig: &Rig, meanwhile: impl FnOnce()) {
+/// answers next to nothing before the end of each wait, however long the host makes it. A single
+/// shorter wait would let all of them pass, so no hold of the lock may be long either: not the one
+/// that takes `asked`, the request of `meanwhile`, nor a turn of the tick.
+fn requests_go_on_while_the_supervisor_is_stopped(
+    rig: &Rig,
+    asked: Option<&str>,
+    meanwhile: impl FnOnce(),
+) {
     let mut other = rig.subscribed_client();
     // How often the engine has said that it could not connect: once more when an attempt fails.
     let refusals = || {
@@ -156,6 +174,7 @@ fn requests_go_on_while_the_supervisor_is_stopped(rig: &Rig, meanwhile: impl FnO
     };
     let before = refusals();
     let stopped = Stopped::new(rig.ptyd.id());
+    let holds = Holds::from_now(rig);
     meanwhile();
     let lost = |other: &Client| !other.notifications(event::PTYD_LOST).is_empty();
     let answered = answers_before(&mut other, lost);
@@ -172,6 +191,8 @@ fn requests_go_on_while_the_supervisor_is_stopped(rig: &Rig, meanwhile: impl FnO
         answered, ANSWERS,
         "requests waited behind a connection to the stopped supervisor"
     );
+    let expected: Vec<_> = asked.map(request).into_iter().chain([TICK]).collect();
+    holds.assert_short(&expected);
     drop(stopped);
 }
 
@@ -184,10 +205,12 @@ fn prompt_with_a_file(pane: &str) -> Value {
 /// A message carries up to 20 MiB of files, each flushed before the message is queued.
 #[test]
 fn writing_the_files_of_a_message_holds_back_nobody_else() {
-    let rig = Rig::new();
+    let rig = measured();
     let (mut client, pane) = rig.agent();
     let params = prompt_with_a_file(&pane);
+    let holds = Holds::from_now(&rig);
     let reply = disk_gate::reply_after_the_others(&rig, &mut client, "pane.prompt", params);
+    holds.assert_short(&[request("pane.prompt")]);
     assert_eq!(reply["result"]["queued"], true, "{reply}");
 }
 
@@ -223,11 +246,11 @@ fn reading_the_files_of_the_next_message_holds_back_nobody_else() {
 
 #[test]
 fn a_supervisor_that_stops_answering_does_not_stall_requests_that_do_not_need_it() {
-    let rig = Rig::new();
+    let rig = measured();
     let mut client = rig.client();
     let (_, pane) = client.create(&rig);
 
-    requests_go_on_while_the_supervisor_is_stopped(&rig, || {});
+    requests_go_on_while_the_supervisor_is_stopped(&rig, None, || {});
 
     // The engine connects again once the supervisor answers, and the terminal works: the
     // requests that timed out are not answered to the ones after them.
@@ -246,10 +269,10 @@ fn a_supervisor_that_stops_answering_does_not_stall_requests_that_do_not_need_it
 /// tick (ADR 0119); that wait is off the lock too.
 #[test]
 fn a_supervisor_that_stops_answering_does_not_stall_requests_while_an_agent_polls_it() {
-    let rig = Rig::new();
+    let rig = measured();
     let (mut client, pane) = rig.agent();
 
-    requests_go_on_while_the_supervisor_is_stopped(&rig, || {});
+    requests_go_on_while_the_supervisor_is_stopped(&rig, None, || {});
 
     // The agent is polled again once the supervisor answers, and answers a prompt.
     client.call(
@@ -264,14 +287,14 @@ fn a_supervisor_that_stops_answering_does_not_stall_requests_while_an_agent_poll
 /// is off the lock too (ADR 0126): the reply waits, the other connections do not.
 #[test]
 fn a_supervisor_that_stops_answering_does_not_stall_requests_while_a_pane_starts() {
-    let rig = Rig::new();
+    let rig = measured();
     let mut client = rig.client();
     let (workspace, _) = client.create(&rig);
     let mut other = rig.client();
     let mut creator = rig.client();
 
     let mut created = None;
-    requests_go_on_while_the_supervisor_is_stopped(&rig, || {
+    requests_go_on_while_the_supervisor_is_stopped(&rig, Some("pane.create"), || {
         created = Some(thread::spawn(move || {
             creator.call(
                 "pane.create",
@@ -297,10 +320,10 @@ fn a_supervisor_that_stops_answering_does_not_stall_requests_while_a_pane_starts
 /// supervisor off the lock too (ADR 0126).
 #[test]
 fn a_supervisor_that_stops_answering_does_not_stall_requests_while_a_prompt_is_delivered() {
-    let rig = Rig::new();
+    let rig = measured();
     let (mut client, pane) = rig.agent();
 
-    requests_go_on_while_the_supervisor_is_stopped(&rig, || {
+    requests_go_on_while_the_supervisor_is_stopped(&rig, Some("pane.prompt"), || {
         client.call(
             "pane.prompt",
             json!({"paneId":pane,"text":"while stopped","idempotencyKey":"prompt-while-stopped"}),

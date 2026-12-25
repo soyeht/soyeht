@@ -237,6 +237,14 @@ step 1b).
   the lock again, the gap was 5.26 s and `engine.status` took 4.7 s, so the
   test failed as it should.
 
+  Those tests now count answers instead of measuring a gap, so a single wait of about a second
+  under the lock would fit in them. The ones that stop the supervisor, a usage source or a file
+  therefore also read every hold of the lock made meanwhile (`tests/support/holds.rs`, from
+  `Hooks::lock_taken` and `Hooks::lock_held`), and not only the slow ones the log names. None may
+  last 500 ms beside its own disk time, half of the shortest time the engine gives anything outside
+  it. A test names the holds it is there for and fails when one never comes. It does not see a wait
+  between the rows of a statement, which counts as the statement's.
+
 ## What still runs under the lock
 
 The rule covers external commands, network IO and tree walks. These remain

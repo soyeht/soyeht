@@ -534,14 +534,19 @@ impl Hooks for FileHooks {
         self.measures_cost
     }
 
+    fn lock_taken(&self, purpose: &str) {
+        crate::measuring::lock_taken(purpose);
+    }
+
     fn lock_held(
         &self,
         purpose: &str,
         method: &str,
         held: std::time::Duration,
+        costs: &soyeht_platform::hold_cost::Costs,
         waited: std::time::Duration,
     ) {
-        crate::measuring::lock_held(purpose, method, held, waited);
+        crate::measuring::lock_held(purpose, method, held, costs, waited);
     }
 
     fn supervisor_port(&self, port: Box<dyn SupervisorPort>) -> Box<dyn SupervisorPort> {
