@@ -52,10 +52,7 @@ ENFORCED_BY_THE_SCHEMA = {
     "AVATAR_SETTING_CHARS": ("AvatarAssignParams.model", "AvatarAssignParams.effort"),
     "AVATAR_KIND_CHARS": ("AvatarCreateParams.kind",),
 }
-NO_READER_YET = {
-    "MOVE_KEEP_DAYS": "no reader yet: no production code calls soyeht_vcs::carry::expire, so the "
-    "references of a move are never removed",
-}
+NO_READER_YET = {}
 LISTED = {**ENFORCED_BY_THE_SCHEMA, **NO_READER_YET}
 
 
