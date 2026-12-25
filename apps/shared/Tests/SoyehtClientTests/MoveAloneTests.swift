@@ -21,7 +21,8 @@ private func word(_ action: MoveAction) -> String {
 /// A sheet over a move to `machine`, paused at `pause`.
 private func paused(_ pause: MovePause, to machine: String = "server") -> MoveSheet {
   var sheet = MoveSheet(
-    paneId: "p", harness: "", computers: [("engine-server", machine)], chosen: 0, moveId: "move-1")
+    paneId: "p", source: "Mac", harness: "", computers: [("engine-server", machine)], chosen: 0,
+    moveId: "move-1")
   sheet.apply(.ended(index: 0, .paused(pause)))
   return sheet
 }
@@ -234,7 +235,8 @@ private struct MovingWindow {
     #expect(window.rig.world.clock.withLock { $0 } == UInt64(ClientPolicy.requestTimeoutMs))
     #expect(sent(window.rig, "source move.cancel").isEmpty)
     let page = try #require(model.paused)
-    #expect(page.lines.first == ClientPolicy.movePausedCancellingHere)
+    let said = MoveWords.fill(ClientPolicy.movePausedCancellingHere, [("source", "Mac")])
+    #expect(page.lines.first == said)
     #expect(page.lines.count == 2 && page.actions == [.cancelMove])
   }
 
