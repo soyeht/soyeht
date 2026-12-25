@@ -163,6 +163,8 @@ import Testing
     }
 
     private init(client: EngineClient) {
+      // The rows are measured, and a face registered by another test halfway would change them.
+      PaneInteriorRendering.registerFonts()
       self.client = client
       host = NSHostingView(
         rootView: AnyView(
