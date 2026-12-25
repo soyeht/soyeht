@@ -73,6 +73,14 @@ watches the disk, keeps history); the app renders and edits.
     disk changes. Closable, reorderable tabs with one preview tab (ADR 0072): a
     single click on a file previews it in an italic tab that the next preview
     replaces; a double click, Return, `Cmd+P`, a link or the first edit keeps it.
+    With more tabs than fit, the tab of the file that shows is brought into view when
+    it opens, when it is selected and when a tab before it closes, not when only the
+    strip's width changes.
+    `Cmd+Shift+]` and `Cmd+Shift+[` show the next and the previous file while more than one
+    is open. At the last file (or the first, going back) the editor lets the key go when
+    "Focus Next Pane" or "Focus Previous Pane" would move to another pane right now: the Pane
+    menu is on and there is another pane (ADR 0183). Otherwise it goes around to the file at
+    the other end. With one file the editor never takes the key.
     The italic face is bundled (`JetBrainsMono-Italic.ttf`), since a Mac
     without the family installed has none.
     A file that is not UTF-8 text, or is over the size limit, opens no tab: the
@@ -115,7 +123,12 @@ watches the disk, keeps history); the app renders and edits.
     keyboard.
 9b. In-file find and replace (`Cmd+F`, `Cmd+Option+F`, `Cmd+G`,
     `Cmd+Shift+G`, Escape) over the whole file with case, whole-word and
-    regex toggles, a match count, and Replace All as one undo step (ADR 0073).
+    regex toggles, a match count, and Replace All as one undo step (ADR 0073). While the bar is
+    open the matches are counted again after an edit and on a new connection; that moves neither
+    the caret nor the view, unless a search the person asked for was still on its way: it goes to
+    its match. A search closed on its way goes nowhere. When it cannot count, the bar says why in
+    place of the count: with no answer after `editorFindWaitMs` of `x-clientPolicy`, that the
+    engine has not answered yet, and once the request timed out, that it did not respond in time.
 9c. The view follows the caret after typing, deleting, pasting and Vim motions (in a visual
     selection, the end being moved; with several carets, the first). Without soft wrap (the
     default, ADR 0074) a long line scrolls sideways; with View > Soft Wrap (`Cmd+Option+Z`) it
@@ -380,6 +393,8 @@ watches the disk, keeps history); the app renders and edits.
       waited. The iPhone and the iPad send the deletion in the same edit.
     - What the text view of the iPhone or the iPad changes without asking first (a correction, a
       chosen candidate) reaches the document as one edit too.
+    - A pane whose document cannot be read says why, with a retry, in place of the document. That
+      never ends the connection, and a page the pane already holds stays.
     - A pane that is loaded again (chosen again, a new connection) stays on its page.
     - A screenplay past `writingElements` or `writingScenes`, for which the engine gives no
       structure, says so with those limits in place of the page, and so does a presentation past

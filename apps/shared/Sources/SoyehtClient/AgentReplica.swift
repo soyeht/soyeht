@@ -346,12 +346,7 @@ extension EngineClient {
     case .paneTurnEnded:
       let event = try params.decoded(PaneTurnEndedEvent.self)
       agentPanes.noteTurnEnded(event.paneId, stopReason: event.stopReason)
-      // A pane that is not shown is read again when it is shown.
-      if agentPanes.isShown(event.paneId) {
-        refreshAgent(event.paneId, replacing: false)
-      } else {
-        agentPanes.markStale(event.paneId)
-      }
+      readShownAgent(event.paneId)
     case .paneSessionLost:
       let event = try params.decoded(PaneSessionLostEvent.self)
       agentPanes[event.paneId, default: AgentPaneView()].notice = event.reason
@@ -501,47 +496,6 @@ extension EngineClient {
     agentPanes.forget(paneId)
     messageFlows.forget(paneId)
     agentWebDrafts.removeValue(forKey: paneId)
-  }
-
-  func loadAgentPane(_ paneId: String, replacing: Bool) async throws {
-    let revision = connectionRevision
-    let conversation = agentPanes[paneId]?.conversation ?? 0
-    agentPanes.beginRead(paneId)
-    let result = try await request(
-      .paneTranscript,
-      .encoded(PaneTranscriptParams(paneId: paneId, limit: ClientPolicy.pageSizeTranscript))
-    )
-    .decoded(PaneTranscriptResult.self)
-    guard connected && connectionRevision == revision,
-      panes.contains(where: { $0.paneId == paneId && $0.mode == .agent })
-    else { return }
-    // A conversation started over while the page was on its way is read again by its event.
-    guard (agentPanes[paneId]?.conversation ?? 0) == conversation else { return }
-    partials.flush()
-    agentPanes.update(paneId) { $0.mergeTranscriptPage(result, replacing: replacing) }
-    try await loadAgentQueue(paneId)
-    // The pane is read when its queue is too: a failed queue read leaves it for the next one.
-    agentPanes.finishRead(paneId)
-    if connected && connectionRevision == revision { agentTranscriptRevisions[paneId] = revision }
-  }
-
-  func loadAgentQueue(_ paneId: String) async throws {
-    var cursor: String?
-    var items: [PromptItem] = []
-    var paused = false
-    repeat {
-      let result = try await request(
-        .paneQueueList,
-        .encoded(
-          PaneQueueListParams(paneId: paneId, cursor: cursor, limit: ClientPolicy.pageSizeQueue))
-      )
-      .decoded(PaneQueueListResult.self)
-      items.append(contentsOf: result.items)
-      paused = result.paused ?? false
-      cursor = result.nextCursor
-    } while cursor != nil && items.count < ClientPolicy.capsWaitingMessages
-    agentPanes[paneId, default: AgentPaneView()].queue = items
-    agentPanes[paneId, default: AgentPaneView()].queuePaused = paused
   }
 
   private func loadHarnesses(rescan: Bool) async throws {

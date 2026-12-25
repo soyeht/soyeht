@@ -9,24 +9,24 @@ public enum PaneFocusMove: Equatable, Sendable {
 }
 
 extension EngineClient {
-  /// The pane the focus moves to, from the selected one, on the board the workspace's panes
-  /// make in `viewport` (the arrangement the person sees, tabs included). Nil when no pane
-  /// lies that way, so the focus stays.
-  public func paneToFocus(
-    _ move: PaneFocusMove, workspaceId: String, viewport: PaneLayoutSize,
-    sizing: PaneLayoutSizingPolicy
+  /// The other pane the focus moves to now, from the selected one, on the board the workspace's
+  /// panes make in `viewport` (the arrangement the person sees, tabs included). Nil when the key
+  /// would do nothing: the pane commands are not `enabled`, or no other pane lies that way.
+  public func paneFocusTarget(
+    _ move: PaneFocusMove, workspaceId: String?, viewport: PaneLayoutSize,
+    sizing: PaneLayoutSizingPolicy, enabled: Bool
   ) -> String? {
-    guard
+    guard enabled, let workspaceId,
       let board = paneBoard(workspaceId: workspaceId, viewport: viewport, sizing: sizing)
     else { return nil }
-    switch move {
-    case .toward(let direction):
-      return board.neighbor(of: selectedPaneId, toward: direction, shown: nil)
-    case .next:
-      return board.focus(after: selectedPaneId, by: 1)
-    case .previous:
-      return board.focus(after: selectedPaneId, by: -1)
-    }
+    let target =
+      switch move {
+      case .toward(let direction):
+        board.neighbor(of: selectedPaneId, toward: direction, shown: nil)
+      case .next: board.focus(after: selectedPaneId, by: 1)
+      case .previous: board.focus(after: selectedPaneId, by: -1)
+      }
+    return target == selectedPaneId ? nil : target
   }
 
   #if os(macOS)

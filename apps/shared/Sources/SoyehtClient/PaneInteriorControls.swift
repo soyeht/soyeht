@@ -22,6 +22,9 @@ public enum PaneInteriorMetrics {
   public static let touchTarget: CGFloat = DesignTokens.PaneInterior.touchTarget
   /// The side of a small icon-only control where a pointer, not a finger, presses it.
   public static let iconButtonSize: CGFloat = DesignTokens.PaneInterior.iconButtonSize
+  /// What shows the end of the newest message at the end of a transcript: its sender, a line of
+  /// its text and the room under it.
+  public static let newestMessageRoom: CGFloat = DesignTokens.PaneInterior.newestMessageRoom
   public static let pillHorizontalPadding: CGFloat = DesignTokens.PaneInterior.pillHorizontalPadding
   public static let pillVerticalPadding: CGFloat = DesignTokens.PaneInterior.pillVerticalPadding
   /// Type sizes of the approved interior: Inter for prose and controls, mono for code.

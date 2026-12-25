@@ -558,7 +558,7 @@ public final class EngineClient {
       }
     #endif
     if pane.mode == .agent {
-      agentPanes.noteSession(of: pane)
+      if agentPanes.noteSession(of: pane) { readShownAgent(pane.paneId) }
       avatarPanes.settle(in: self)
     }
     upsertWebPane(pane)
@@ -649,7 +649,7 @@ public final class EngineClient {
             ])
           case .editor: await self.loadEditorPane(paneId)
           case .web: break
-          case .writing: try await self.loadWritingPane(paneId)
+          case .writing: await self.loadShownWritingPane(paneId)
           }
         }
       }

@@ -11,13 +11,14 @@ struct EditorTabBar: View {
   let selected: SoyehtProtocol.FileDocument
   @Environment(\.askToClosePane) private var askToClosePane
   @Environment(PaneMenuAvailability.self) private var menu
+  @Environment(\.paneFocusTarget) private var paneFocusTarget
 
   private var workspaceId: String { selected.workspaceId }
   private var tabs: [EditorTab] { client.editorTabs(in: workspaceId) }
 
   var body: some View {
     HStack(spacing: MacTheme.Space.x6) {
-      ScrollView(.horizontal) {
+      TabStripScroll(shown: ShownTab(selected.paneId, in: tabs.map(\.paneId))) {
         HStack(spacing: MacTheme.Space.x4) {
           ForEach(tabs, id: \.paneId) { tab in
             EditorTabItem(
@@ -29,7 +30,6 @@ struct EditorTabBar: View {
           }
         }
       }
-      .scrollIndicators(.hidden)
       if let cursor = agentCursor {
         HStack(spacing: MacTheme.Space.x6) {
           Circle().fill(MacTheme.ink).frame(width: MacTheme.Space.x6, height: MacTheme.Space.x6)
@@ -58,14 +58,19 @@ struct EditorTabBar: View {
   }
 
   /// Shortcuts act only for the editor pane the person is working in, and not while an overlay or
-  /// a sheet has the keyboard: the monitor sees the keys of those too.
+  /// a sheet has the keyboard: the monitor sees the keys of those too. A key that is not taken
+  /// goes on to the Pane menu, as from a terminal.
   private func handle(_ shortcut: EditorTabShortcut) -> Bool {
     guard menu.panesTakeKeys, client.selectedPaneId == selected.paneId else { return false }
     switch shortcut {
     case .close:
       if let tab = tabs.first(where: { $0.paneId == selected.paneId }) { requestClose(tab) }
-    case .next: client.cycleEditorTab(in: workspaceId, forward: true)
-    case .previous: client.cycleEditorTab(in: workspaceId, forward: false)
+    case .next:
+      return client.cycleEditorTab(
+        in: workspaceId, forward: true, anotherPaneTakesKey: paneFocusTarget(.next) != nil)
+    case .previous:
+      return client.cycleEditorTab(
+        in: workspaceId, forward: false, anotherPaneTakesKey: paneFocusTarget(.previous) != nil)
     }
     return true
   }

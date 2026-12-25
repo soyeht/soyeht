@@ -41,6 +41,11 @@ extension EngineClient {
       replacement[document.file.fileId] = writingView(of: document)
     }
     writingDocuments = replacement
+    // What an earlier connection could not read is asked for again.
+    for case .writingPane(let paneId) in backgroundLoads.keys {
+      backgroundLoads[.writingPane(paneId: paneId)]?.failure = nil
+      if live[paneId] == nil { backgroundLoads[.writingPane(paneId: paneId)] = nil }
+    }
   }
 
   /// `document` as the engine gave it. The page stays while it has edits the engine does not, and
@@ -76,21 +81,57 @@ extension EngineClient {
       $0.document.file.paneId == paneId
     }.map(\.document.file.fileId)
     for fileId in fileIds { writingCounts.stop(fileId) }
+    backgroundLoads[.writingPane(paneId: paneId)] = nil
     writingDocuments = writingDocuments.filter { $0.value.document.file.paneId != paneId }
   }
 
   /// The load a writing pane starts itself, when it appears and when its load key changes. A new
   /// connection reads the selected pane as it settles, so that pane does not ask again: a key
   /// pressed between a read and its answer can be redrawn away, and two reads double that time.
-  public func loadWritingPaneForItsView(_ paneId: String) async throws {
+  public func loadWritingPaneForItsView(_ paneId: String) async {
     // Only a load that is skipped takes the promise, so the settle knows which pane waits.
     if writingPaneReadByConnection == paneId, selectedPaneId == paneId {
       writingPaneReadByConnection = nil
       return
     }
-    try await loadWritingPane(paneId)
+    await loadShownWritingPane(paneId)
   }
 
+  /// Reads what a pane on screen shows. Nothing here throws, as in `loadEditorPane`: a failure is
+  /// the pane's state, and a document that cannot be read never ends the connection that asked.
+  /// A pane that has a page keeps it, so the app says the failure instead, but not that the
+  /// connection is gone, which it says itself.
+  public func loadShownWritingPane(_ paneId: String) async {
+    let load = BackgroundLoad.writingPane(paneId: paneId)
+    backgroundLoads[load, default: BackgroundLoadRecord()].failure = nil
+    await performBackground(load) { [self] in
+      do { try await loadWritingPane(paneId) } catch {
+        let lost = if case ClientFailure.disconnected = error { true } else { false }
+        if !lost, !(error is CancellationError), holdsWritingPage(paneId) { tell(error) }
+        throw error
+      }
+    }.value
+  }
+
+  /// What a writing pane has to show: ready once it holds what it draws, failed once the last read
+  /// said why it could not, loading while one is on its way. A text is drawn from its page alone,
+  /// the others from their structure too.
+  public func writingPaneLoad(_ paneId: String) -> EditorPaneLoad {
+    let view = writingDocuments.values.first { $0.document.file.paneId == paneId }
+    if let view, editorFiles[view.document.file.fileId]?.viewport != nil,
+      view.document.kind == .text || view.structure != nil || view.isPastLimits
+    {
+      return .ready
+    }
+    if let reason = loadFailure(.writingPane(paneId: paneId)) { return .failed(reason) }
+    return .loading
+  }
+
+  private func holdsWritingPage(_ paneId: String) -> Bool {
+    editorFiles.values.contains { $0.file.paneId == paneId && $0.viewport != nil }
+  }
+
+  /// Reads a document again, and throws when it could not: for a step that needs it.
   public func loadWritingPane(_ paneId: String) async throws {
     guard let view = writingDocuments.values.first(where: { $0.document.file.paneId == paneId })
     else { throw ClientFailure.invalidSnapshot }

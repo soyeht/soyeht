@@ -104,9 +104,20 @@ struct PhoneWritingLeaf: View {
     }
     .task(id: leaf.expanded ? client.writingLoadKey(leaf.identity.paneId) : nil) {
       guard leaf.expanded else { return }
-      do { try await client.loadWritingPaneForItsView(leaf.identity.paneId) } catch {
-        client.problem = "Could not load the writing document."
+      await client.loadWritingPaneForItsView(leaf.identity.paneId)
+    }
+  }
+
+  private func loadFailure(_ reason: String) -> some View {
+    ContentUnavailableView {
+      Label("Could not open this document", systemImage: "exclamationmark.triangle")
+    } description: {
+      Text(reason)
+    } actions: {
+      Button(ClientPolicy.retry) {
+        Task { await client.loadShownWritingPane(leaf.identity.paneId) }
       }
+      .accessibilityIdentifier("phone-writing-load-retry")
     }
   }
 
@@ -329,6 +340,8 @@ struct PhoneWritingLeaf: View {
           client.problem = "Could not load the linked agent."
         }
       }
+    } else if case .failed(let reason) = client.writingPaneLoad(leaf.identity.paneId) {
+      loadFailure(reason)
     } else {
       VStack(spacing: 0) {
         documentContent(documentSize(in: size))

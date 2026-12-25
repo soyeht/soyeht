@@ -41,9 +41,7 @@ import SwiftUI
   /// `onlyWithoutViewport`.
   func loadIfNeeded(onlyWithoutViewport: Bool = false) async {
     guard let writing, !onlyWithoutViewport || file?.viewport == nil else { return }
-    do { try await client.loadWritingPaneForItsView(writing.document.file.paneId) } catch {
-      client.problem = error.localizedDescription
-    }
+    await client.loadWritingPaneForItsView(writing.document.file.paneId)
   }
 
   func setPreferences(font: WritingFont? = nil, focusMode: Bool? = nil, fullWidth: Bool? = nil) {
@@ -120,6 +118,23 @@ struct WritingFileNotices: View {
   }
 }
 
+/// What a writing pane shows in place of a document it does not hold yet.
+struct WritingLoadState: View {
+  let context: WritingPaneContext
+
+  var body: some View {
+    if case .failed(let reason) = context.client.writingPaneLoad(context.pane.paneId) {
+      PaneLoadFailure(
+        title: "Could not open this document", reason: reason, identifier: "writing-load-retry"
+      ) {
+        Task { await context.client.loadShownWritingPane(context.pane.paneId) }
+      }
+    } else {
+      ProgressView()
+    }
+  }
+}
+
 /// A pane whose document and layout are ready, with what its surface needs from them.
 struct WritingResolvedPane<Ready> {
   let plan: WritingLayoutPlan
@@ -182,7 +197,7 @@ struct WritingPaneChrome<Ready, Header: View, Surface: View>: View {
           VStack(spacing: PaneLayoutContentMetrics.paneStackSpacing) {
             header(nil)
             Group {
-              if let pastLimits { note(pastLimits) } else { ProgressView() }
+              if let pastLimits { note(pastLimits) } else { WritingLoadState(context: context) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
           }
