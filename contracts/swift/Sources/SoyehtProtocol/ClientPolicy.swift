@@ -268,6 +268,7 @@ public enum ClientPolicy {
     public static let uninstallProgramsNote = "The program files stay where they are. Delete their folder yourself afterwards."
     public static let uninstallHeading = "Uninstall"
     public static let uninstallOtherWindow = "Another Soyeht window is open, so nothing was changed. Close it and try again. Its process id:"
+    public static let uninstallUnregisterHelperFlag = "--unregister-power-helper"
     public static let uninstallKeep = "Keep my data"
     public static let uninstallDelete = "Delete my data"
     public static let uninstallWorking = "Uninstalling…"

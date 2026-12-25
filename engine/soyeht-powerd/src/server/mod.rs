@@ -155,6 +155,11 @@ impl Server {
         locked(&self.controller).shutdown();
     }
 
+    /// Whether the helper was asked to remove itself and has held nothing since.
+    pub fn removed(&self) -> bool {
+        locked(&self.controller).removed()
+    }
+
     /// Looks at who connected before a thread is spent on it, and serves it on a thread of its own.
     fn accepted(self: &Arc<Self>, stream: UnixStream) {
         // An accepted socket can inherit the listener's non-blocking mode.
@@ -200,6 +205,7 @@ impl Server {
                     locked(&self.controller).hold(id, floor_percent, readings)
                 }
                 Request::Release => locked(&self.controller).release(id),
+                Request::Remove => locked(&self.controller).remove(),
             };
             if writer.write_all(reply.line().as_bytes()).is_err() || reply == Reply::Busy {
                 break;

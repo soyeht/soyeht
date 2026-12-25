@@ -5,6 +5,10 @@ use std::{process::ExitCode, sync::Arc};
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    // The one thing the program does other than being the engine, and then it is not one.
+    if let Some(done) = soyeht_engine::helper_removal::asked(std::env::args().skip(1)) {
+        return done;
+    }
     match launch::run(|_| Arc::new(NoHooks)).await {
         Ok(why) => ExitCode::from(soyeht_process::leave(why)),
         Err(error) => {

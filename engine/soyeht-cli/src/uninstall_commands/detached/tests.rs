@@ -502,8 +502,11 @@ fn a_run_at_a_terminal_raises_no_alert() {
 fn an_app_that_cannot_be_moved_is_said_and_one_that_is_not_ours_stops_it_all() {
     let (rig, mut commands, executable) = mac("trash");
     commands.trash_fails = true;
+    commands.account = Some(rig.layout.home.clone());
+    commands.locked = true;
     assert!(ran(&rig, &commands, &executable, Ok(true)).is_err());
     assert!(told(&commands, UNINSTALL_APP_LEFT));
+    assert!(told(&commands, "Keychain"), "what else stayed is said too");
     assert!(!rig.layout.data.exists(), "the rest was done");
 
     let (rig, _, executable) = mac("notours");

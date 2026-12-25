@@ -1,5 +1,5 @@
 use super::*;
-use crate::fakes::{FakeFlag, FakeMarker, World};
+use crate::fakes::{FakeFlag, FakeFolders, FakeMarker, World};
 use soyeht_platform::power::{
     Source,
     helper::{Lifted, Reply},
@@ -65,6 +65,7 @@ impl Running {
             Controller::new(
                 Box::new(FakeFlag(Arc::clone(&world))),
                 Box::new(FakeMarker(Arc::clone(&world))),
+                Box::new(FakeFolders(Arc::clone(&world))),
             ),
             sensors.clone(),
             Arc::new(admit),
@@ -260,6 +261,21 @@ fn a_peer_whose_code_is_not_the_engines_gets_no_answer_and_no_flag() {
     let stream = running.connect();
     assert_eq!(say(&stream, "hold 20\n"), None);
     assert!(!running.flag());
+    assert_eq!(say(&running.connect(), "remove\n"), None);
+    assert!(running.world.lock().unwrap().folders.is_empty());
+}
+
+#[test]
+fn a_remove_on_a_second_connection_is_answered_and_ends_the_hold_of_the_first() {
+    let running = Running::start("remove", true, Duration::from_secs(30));
+    let holding = running.connect();
+    assert_eq!(say(&holding, "hold 20\n").as_deref(), Some("held"));
+    assert_eq!(
+        say(&running.connect(), "remove\n").as_deref(),
+        Some("removed")
+    );
+    assert!(!running.flag());
+    assert_eq!(running.world.lock().unwrap().folders, ["removed"]);
 }
 
 #[test]

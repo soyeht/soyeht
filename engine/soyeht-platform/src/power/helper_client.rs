@@ -17,6 +17,7 @@ use std::{
     sync::{
         Arc, Condvar, Mutex, MutexGuard,
         atomic::{AtomicBool, AtomicU8, Ordering},
+        mpsc,
     },
     thread::JoinHandle,
     time::Duration,
@@ -94,6 +95,27 @@ fn connect(socket: &Path) -> io::Result<UnixStream> {
     stream.set_read_timeout(Some(ANSWER_WITHIN))?;
     stream.set_write_timeout(Some(ANSWER_WITHIN))?;
     Ok(stream)
+}
+
+/// Says `remove` to the helper at `socket`, and succeeds only when it answers `removed`. The whole
+/// exchange ends within `within`, however slowly the other side speaks.
+pub(super) fn remove(socket: PathBuf, within: Duration) -> io::Result<()> {
+    let (answer, answered) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("soyeht-power-remove".to_owned())
+        .spawn(move || {
+            let said = connect(&socket)
+                .and_then(|mut stream| exchange(&mut stream, Request::Remove))
+                .and_then(|reply| match reply {
+                    Reply::Removed => Ok(()),
+                    _ => Err(io::Error::other("the helper did not remove itself")),
+                });
+            // ignored: a caller that gave up is no longer listening
+            let _ = answer.send(said);
+        })?;
+    answered
+        .recv_timeout(within)
+        .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
 }
 
 impl Shared {
@@ -227,7 +249,7 @@ impl Drop for Helper {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::BufRead, io::BufReader, os::unix::net::UnixListener, sync::mpsc};
+    use std::{io::BufRead, io::BufReader, os::unix::net::UnixListener};
 
     /// A helper that answers each line from `answers` and reports each line it read.
     fn serve(
@@ -367,6 +389,45 @@ mod tests {
         assert_eq!(helper.shared.floor.load(Ordering::Relaxed), 100);
         helper.set_floor(200);
         assert_eq!(helper.shared.floor.load(Ordering::Relaxed), 100);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_remove_succeeds_only_when_the_helper_says_it_removed_itself() {
+        for (name, answer, removed) in [
+            ("gone", Reply::Removed, true),
+            ("kept", Reply::Error, false),
+            ("odd", Reply::Released, false),
+        ] {
+            let directory = directory(name);
+            let (socket, lines, server) = serve(&directory, vec![answer]);
+            assert_eq!(remove(socket, ANSWER_WITHIN).is_ok(), removed, "{name}");
+            assert_eq!(lines.recv().unwrap(), "remove");
+            server.join().unwrap();
+            std::fs::remove_dir_all(directory).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_helper_that_does_not_answer_a_remove_is_given_up_on() {
+        let directory = directory("mute");
+        let socket = directory.join("power.sock");
+        assert!(
+            remove(socket.clone(), ANSWER_WITHIN).is_err(),
+            "no helper at all"
+        );
+        let listener = UnixListener::bind(&socket).unwrap();
+        let (done, hold) = mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let held = listener.accept().unwrap();
+            // ignored: the sender is dropped to end the wait
+            let _ = hold.recv();
+            drop(held);
+        });
+        let gave_up = remove(socket, Duration::from_millis(200));
+        assert_eq!(gave_up.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        drop(done);
+        server.join().unwrap();
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

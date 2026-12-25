@@ -7,7 +7,7 @@ import SwiftUI
 import UserNotifications
 import os
 
-@main @MainActor
+@MainActor
 struct SoyehtMacApp: App {
   @NSApplicationDelegateAdaptor private var quitDelegate: QuitDelegate
   @State private var client: EngineClient

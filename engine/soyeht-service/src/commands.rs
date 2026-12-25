@@ -91,6 +91,12 @@ pub trait Commands {
         folders
     }
 
+    /// The folders the Mac's power helper of the launchd label `label` writes, all root's. A test
+    /// names folders of its own.
+    fn power_helper_folders(&self, label: &str) -> Vec<PathBuf> {
+        soyeht_platform::power::helper::folders(label).to_vec()
+    }
+
     /// Waits before a command is tried again. A test waits for nothing.
     fn pause(&self, duration: Duration) {
         std::thread::sleep(duration);
