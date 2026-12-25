@@ -73,6 +73,36 @@ async fn a_command_the_host_has_not_answered_is_a_deadline_of_the_tick() {
 }
 
 #[tokio::test]
+async fn the_command_and_the_caller_past_the_contracts_waiters_are_refused() {
+    let ((mut core, root), (_host, _host_receiver), (caller, _caller_receiver), pane) =
+        hosted_pane().await;
+    let queue = |core: &mut Core, request: usize, key: &str| {
+        core.queue_web_command(
+            &caller,
+            json!(request),
+            "web.navigate",
+            &navigate_params(&pane, key),
+            command_params(&pane, key),
+        )
+    };
+    let waiters = soyeht_protocol::limits::WEB_COMMAND_WAITERS;
+    assert_eq!(waiters, 64);
+    for command in 0..waiters {
+        queue(&mut core, command, &format!("operation-{command}")).unwrap();
+    }
+    let refused = queue(&mut core, waiters, "one-more").unwrap_err();
+    assert_eq!(errors::kind(&refused), ErrorKind::PaneBusy);
+    assert_eq!(core.web_waiters.len(), waiters);
+    // The callers that wait for one command have the same cap. The first of them queued it.
+    for caller_request in 1..waiters {
+        queue(&mut core, waiters + caller_request, "operation-0").unwrap();
+    }
+    let refused = queue(&mut core, 2 * waiters, "operation-0").unwrap_err();
+    assert_eq!(errors::kind(&refused), ErrorKind::PaneBusy);
+    crate::test_paths::remove_after(core, root);
+}
+
+#[tokio::test]
 async fn one_local_host_routes_typed_bounded_results_and_disconnects_fail_waiters() {
     let root = temp_root();
     let mut core = Core::open(&root).unwrap();

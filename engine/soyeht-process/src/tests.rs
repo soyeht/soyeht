@@ -1,4 +1,5 @@
 use super::*;
+use soyeht_platform::testing::is_running;
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -82,21 +83,6 @@ fn scratch(label: &str) -> PathBuf {
 }
 
 #[cfg(unix)]
-fn alive(pid: u32) -> bool {
-    // SAFETY: signal 0 only checks that the process exists.
-    unsafe { libc::kill(pid.try_into().unwrap(), 0) == 0 }
-}
-
-#[cfg(windows)]
-fn alive(pid: u32) -> bool {
-    let listing = Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&listing.stdout).contains(&format!("\"{pid}\""))
-}
-
-#[cfg(unix)]
 fn end_process(pid: u32) {
     // SAFETY: the pid is a sleeping helper this test started and still owns.
     unsafe { libc::kill(pid.try_into().unwrap(), libc::SIGKILL) };
@@ -150,7 +136,7 @@ fn a_hung_command_is_killed_with_its_descendants_and_reported() {
     assert!(elapsed < Duration::from_secs(20), "{elapsed:?}");
     let descendant = read_pid(&pidfile);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while alive(descendant) {
+    while is_running(descendant).unwrap() {
         assert!(
             Instant::now() < deadline,
             "descendant {descendant} survived"
@@ -194,7 +180,9 @@ fn kill_starter_once_written(mode: &str, pidfile: &Path) -> u32 {
 }
 
 fn assert_ends(pid: u32) {
-    if !holds_by(Instant::now() + Duration::from_secs(30), || !alive(pid)) {
+    if !holds_by(Instant::now() + Duration::from_secs(30), || {
+        !is_running(pid).unwrap()
+    }) {
         end_process(pid);
         panic!("process {pid} outlived the killed starter");
     }
@@ -280,7 +268,7 @@ fn a_command_that_finishes_leaves_its_background_process_running() {
     // Dropping the last handle would end the job's processes if it were not released.
     thread::sleep(Duration::from_millis(500));
     let descendant = read_pid(&pidfile);
-    let survived = alive(descendant);
+    let survived = is_running(descendant).unwrap();
     end_process(descendant);
     fs::remove_file(pidfile).unwrap();
     assert!(

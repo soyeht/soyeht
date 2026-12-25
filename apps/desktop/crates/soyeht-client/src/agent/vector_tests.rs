@@ -52,7 +52,12 @@ fn the_ticker_says_what_the_vector_says() {
             view.merge(message(update)).unwrap();
         }
         let expected = strings(&case["items"]);
-        assert_eq!(view.ticker(case["title"].as_str()), expected, "{name}");
+        let root = case["root"].as_str().map(std::path::Path::new);
+        assert_eq!(
+            view.ticker(case["title"].as_str(), root),
+            expected,
+            "{name}"
+        );
     }
 }
 
