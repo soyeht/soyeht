@@ -90,7 +90,7 @@ struct AgentComposer<HarnessControl: View>: View {
       accept: acceptSlash
     )
     .onAppear { dictation.onTranscript = insert }
-    .onDisappear { dictation.cancel() }
+    .endsDictationUnderCover(dictation)
     #if os(macOS)
       .appSheet(isPresented: $showingRace) {
         if let workspaceId = pane?.workspaceId {
@@ -223,6 +223,33 @@ struct AgentComposer<HarnessControl: View>: View {
   }
 }
 
+#if os(macOS)
+  /// A composer that was asked to take the keyboard back, and whether that is why it has it. It takes
+  /// it a moment later, which is long when the app is busy; if it never does, a later click must not
+  /// have its cursor moved. A field that takes the keyboard by itself selects all its text, and a
+  /// click puts a cursor in it: that tells the two apart once the wait is over.
+  struct ComposerReturn {
+    private var asked: UUID?
+    private var overdue = false
+
+    mutating func ask() -> UUID {
+      let request = UUID()
+      (asked, overdue) = (request, false)
+      return request
+    }
+
+    mutating func waited(for request: UUID) {
+      if asked == request { overdue = true }
+    }
+
+    /// The field has the keyboard. Answers the request, if there is one.
+    mutating func took(wholeDraftSelected: Bool) -> Bool {
+      defer { asked = nil }
+      return asked != nil && (!overdue || wholeDraftSelected)
+    }
+  }
+#endif
+
 /// The composer's cursor, where dictation inserts its transcript. The selection-aware text
 /// field exists from macOS 15 and iOS 18; earlier systems append at the end.
 @MainActor @Observable final class AgentComposerCaret {
@@ -277,6 +304,12 @@ struct AgentComposer<HarnessControl: View>: View {
     /// The cursor of the field, in UTF-16, while the field has the keyboard.
     private var cursor: Int? { editor.map { NSMaxRange($0.selectedRange()) } }
 
+    /// Whether the field has the keyboard and all of its text, which is not empty, is selected.
+    var selectsAll: Bool {
+      guard let editor, !editor.string.isEmpty else { return false }
+      return editor.selectedRange().length == editor.string.utf16.count
+    }
+
     /// The composer has the keyboard back, and its cursor goes to `offset`. SwiftUI puts `selection`
     /// into the field only when it draws; until then a key would be typed, and `keep` would read, where
     /// taking the keyboard left the cursor. So it is put there at once, as a click would, and again
@@ -330,9 +363,10 @@ struct AgentComposer<HarnessControl: View>: View {
       }
     }
 
-    /// What the field is typed into while it has the keyboard.
+    /// What the field is typed into while it has the keyboard. An overlay can lie over it with a
+    /// field of its own.
     private var editor: NSTextView? {
-      guard let fieldPlace, let window = fieldPlace.window,
+      guard let fieldPlace, let window = fieldPlace.window, window.panesTakeKeys,
         let editor = window.firstResponder as? NSTextView, editor.isFieldEditor
       else { return nil }
       let typedIn = editor.delegate as? NSView ?? editor.superview ?? editor

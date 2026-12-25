@@ -4,12 +4,13 @@
 use super::refusal::{self, Refusal};
 use crate::{Error, Result, commands::key, event::Event, rpc::Rpc};
 use serde_json::Value;
+use soyeht_platform::log;
 use soyeht_protocol::{
-    EditorTabsListParams, EditorTabsListResult, FileAuthor, FileFindDirection, FileFindParams,
-    FileFindQuery, FileFindResult, FileOpenParams, FileOpenResult, FileReadParams, FileReadResult,
-    FileSaveParams, FileUndoParams, FileUndoResult, FileWriteParams, FileWriteResult,
-    ProjectTreeListParams, ProjectTreeListResult, ProjectTreeWatchParams, Request, TextEdit,
-    TextPosition,
+    EditorTabsListParams, EditorTabsListResult, ErrorKind, FileAuthor, FileFindDirection,
+    FileFindParams, FileFindQuery, FileFindResult, FileOpenParams, FileOpenResult, FileReadParams,
+    FileReadResult, FileSaveParams, FileUndoParams, FileUndoResult, FileWriteParams,
+    FileWriteResult, ProjectTreeListParams, ProjectTreeListResult, ProjectTreeWatchParams, Request,
+    TextEdit, TextPosition,
     client_policy::{EDITOR_SAVE_ATTEMPTS, EDITOR_SAVE_RETRY_MS},
 };
 use std::time::Duration;
@@ -35,8 +36,14 @@ pub enum EditorCommand {
         /// Where the file opens, when the person asked for a place in it.
         at: Option<TextPosition>,
     },
+    /// Makes the tab of a file permanent, as an open that is not a preview does. Its answer
+    /// is not taken: nothing is selected, no page changes and no jump is made.
+    Pin { workspace_id: String, path: String },
     /// Read the lines of a page.
     Read(PageRequest),
+    /// Reads the engine's text for a discard the person answered for; `ask` names that answer,
+    /// so that no other page is taken for its.
+    Current { page: PageRequest, ask: u64 },
     /// Make edits to the revision `base`: the engine refuses them when the file moved on.
     Write {
         file_id: String,
@@ -46,6 +53,11 @@ pub enum EditorCommand {
         key: String,
         /// Numbers the send, for its failure to name it.
         send: u64,
+        /// The text is shown in a writing document's field, whose line says only that the file
+        /// changed under it.
+        writing: bool,
+        /// A try before this one already failed in a way that would come again, and was said.
+        told: bool,
         /// How long to wait before it is sent: a write that got no answer is not sent again at
         /// once.
         after: Duration,
@@ -86,6 +98,21 @@ pub enum EditorCommand {
 }
 
 impl EditorCommand {
+    /// Whether the pane of the file says what `error` did to a write: the edits are kept and sent
+    /// again, or the pane's line says why the engine refused them.
+    pub(crate) fn failure_is_shown_by_the_pane(&self, error: &Error) -> bool {
+        let Self::Write { writing, told, .. } = self else {
+            return false;
+        };
+        match Unsent::of(error) {
+            Unsent::Disconnected | Unsent::Late => true,
+            Unsent::Refused(because) => !writing || because == Because::FileChanged,
+            Unsent::Recurring => {
+                *told || matches!(error, Error::Io(_) | Error::TerminalNotTakingInput)
+            }
+        }
+    }
+
     /// The wait before the command is sent, when it has one.
     pub(crate) fn delay(&self) -> Option<Duration> {
         match self {
@@ -116,6 +143,14 @@ pub enum Failure {
         file_id: String,
         send: u64,
         why: Unsent,
+        /// What the engine or the client said of it.
+        reason: String,
+    },
+    /// The read a discard waited for did not come.
+    Current {
+        file_id: String,
+        from_line: u32,
+        ask: u64,
     },
     /// An undo or redo that did not come through: the page is read again.
     Replay(String),
@@ -153,33 +188,49 @@ pub enum Failure {
     },
 }
 
-/// Why a write is still unsent.
+/// What the engine's refusal of an edit means for sending it again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Because {
+    /// The file is no longer the text the edits were typed on.
+    FileChanged,
+    /// The file is not there.
+    FileGone,
+    /// Anything else, as a full disk: the same edits may be taken later.
+    Other,
+}
+
+/// Why a write is still unsent.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unsent {
     /// The engine answered that it will not take these edits.
-    Refused,
+    Refused(Because),
     /// The connection is gone: the next one takes them.
     Disconnected,
     /// No answer came, or the request could not be queued: they are sent again shortly.
     Late,
-    /// The same request would get the same again at once: an answer this client cannot read, or
-    /// a request it does not make of this engine. Each try waits longer than the one before.
+    /// The same request would likely get the same again at once: a connection that fails as it is
+    /// written to, an answer this client cannot read, or a request it does not make of this
+    /// engine. Each try waits longer than the one before.
     Recurring,
 }
 
 impl Unsent {
     pub(crate) fn of(error: &Error) -> Self {
         match error {
-            Error::Remote(_) => Self::Refused,
+            Error::Remote(refusal) => Self::Refused(match refusal.data.kind {
+                ErrorKind::StaleVersion => Because::FileChanged,
+                ErrorKind::NotFound => Because::FileGone,
+                _ => Because::Other,
+            }),
             Error::Disconnected => Self::Disconnected,
             Error::Json(_)
             | Error::Protocol(_)
             | Error::Invalid(_)
             | Error::Pairing(_)
-            | Error::NotOffered(_) => Self::Recurring,
-            Error::Io(_) | Error::Timeout(_) | Error::Busy | Error::TerminalNotTakingInput => {
-                Self::Late
-            }
+            | Error::NotOffered(_)
+            | Error::Io(_)
+            | Error::TerminalNotTakingInput => Self::Recurring,
+            Error::Timeout(_) | Error::Busy => Self::Late,
         }
     }
 }
@@ -189,6 +240,11 @@ impl Unsent {
 pub enum EditorEvent {
     Opened(Box<FileOpenResult>),
     Page(Box<FileReadResult>),
+    /// The page a discard asked for.
+    Current {
+        ask: u64,
+        read: Box<FileReadResult>,
+    },
     Written {
         file_id: String,
         /// The idempotency key of the write.
@@ -239,7 +295,17 @@ fn request(command: &EditorCommand, author: &FileAuthor) -> Option<Request> {
             preview: preview.then_some(true),
             idempotency_key: key(),
         }),
-        EditorCommand::Read(page) => Request::FileRead(read(page)),
+        EditorCommand::Pin { workspace_id, path } => Request::FileOpen(FileOpenParams {
+            workspace_id: workspace_id.clone(),
+            path: path.clone(),
+            line: None,
+            column: None,
+            preview: None,
+            idempotency_key: key(),
+        }),
+        EditorCommand::Read(page) | EditorCommand::Current { page, .. } => {
+            Request::FileRead(read(page))
+        }
         EditorCommand::Write {
             file_id,
             base,
@@ -319,7 +385,15 @@ pub(crate) fn run(rpc: &Rpc, command: &EditorCommand) -> Result<Option<Event>> {
         return save(rpc, page).map(Some);
     }
     match request(command, &rpc.author()?) {
-        Some(request) => outcome(command, rpc.call(&request)?),
+        Some(request) => match rpc.call(&request) {
+            // The person asked for nothing: a pin that fails is logged, and the write behind it
+            // says what becomes of the text.
+            Err(error) if matches!(command, EditorCommand::Pin { .. }) => {
+                log::failure("desktop.preview_not_pinned", &error);
+                Ok(None)
+            }
+            answer => outcome(command, answer?),
+        },
         None => Ok(None),
     }
 }
@@ -333,6 +407,10 @@ fn outcome(command: &EditorCommand, result: Value) -> Result<Option<Event>> {
         EditorCommand::Read(_) | EditorCommand::Save(_) => {
             EditorEvent::Page(Box::new(serde_json::from_value(result)?))
         }
+        EditorCommand::Current { ask, .. } => EditorEvent::Current {
+            ask: *ask,
+            read: Box::new(serde_json::from_value(result)?),
+        },
         EditorCommand::Write { file_id, key, .. } => EditorEvent::Written {
             file_id: file_id.clone(),
             key: key.clone(),
@@ -346,7 +424,7 @@ fn outcome(command: &EditorCommand, result: Value) -> Result<Option<Event>> {
         EditorCommand::List { .. } => {
             EditorEvent::Listed(Box::new(serde_json::from_value(result)?))
         }
-        EditorCommand::Watch { .. } => return Ok(None),
+        EditorCommand::Pin { .. } | EditorCommand::Watch { .. } => return Ok(None),
         EditorCommand::Find { seq, file_id, .. } => EditorEvent::Found {
             seq: *seq,
             file_id: file_id.clone(),
@@ -384,8 +462,14 @@ pub(crate) fn failure(command: &EditorCommand, error: &Error) -> Option<Event> {
             file_id: file_id.clone(),
             send: *send,
             why: Unsent::of(error),
+            reason,
         },
         EditorCommand::Replay { file_id, .. } => Failure::Replay(file_id.clone()),
+        EditorCommand::Current { page, ask } => Failure::Current {
+            file_id: page.file_id.clone(),
+            from_line: page.from_line,
+            ask: *ask,
+        },
         EditorCommand::Read(PageRequest {
             file_id,
             from_line,
@@ -487,6 +571,21 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_is_pinned_by_an_open_that_is_no_preview_and_its_answer_is_not_taken() {
+        let command = EditorCommand::Pin {
+            workspace_id: "w".into(),
+            path: "a.rs".into(),
+        };
+        assert!(matches!(
+            request(&command, &author()),
+            Some(Request::FileOpen(open))
+                if open.path == "a.rs" && open.preview.is_none() && open.line.is_none()
+        ));
+        assert!(matches!(outcome(&command, Value::Null), Ok(None)));
+        assert!(failure(&command, &Error::Disconnected).is_none());
+    }
+
+    #[test]
     fn a_page_is_read_without_pinning_a_revision() {
         let command = EditorCommand::Read(PageRequest {
             file_id: "f".into(),
@@ -514,16 +613,19 @@ mod tests {
 
     #[test]
     fn a_failed_write_is_told_to_the_replica() {
-        let command = EditorCommand::Write {
+        let mut command = EditorCommand::Write {
             file_id: "f".into(),
             base: "3".into(),
             edits: Vec::new(),
             key: "k".into(),
             send: 4,
+            writing: false,
+            told: false,
             after: Duration::ZERO,
         };
-        let Some(Event::Editor(EditorEvent::Failed(Failure::Write { file_id, send, why }))) =
-            failure(&command, &Error::Disconnected)
+        let Some(Event::Editor(EditorEvent::Failed(Failure::Write {
+            file_id, send, why, ..
+        }))) = failure(&command, &Error::Disconnected)
         else {
             panic!("no failure");
         };
@@ -532,6 +634,11 @@ mod tests {
             ("f", 4, Unsent::Disconnected)
         );
         assert_eq!(Unsent::of(&Error::NotOffered("no")), Unsent::Recurring);
+        let broken = Error::Io(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
+        for error in [&broken, &Error::TerminalNotTakingInput] {
+            assert_eq!(Unsent::of(error), Unsent::Recurring);
+            assert!(command.failure_is_shown_by_the_pane(error));
+        }
         assert!(
             failure(
                 &EditorCommand::Watch {
@@ -542,5 +649,20 @@ mod tests {
             )
             .is_none()
         );
+        let unreadable = Error::NotOffered("no");
+        assert!(!command.failure_is_shown_by_the_pane(&unreadable));
+        if let EditorCommand::Write { told, .. } = &mut command {
+            *told = true;
+        }
+        assert!(command.failure_is_shown_by_the_pane(&unreadable));
+
+        // A writing pane has a line only for a file that changed under it.
+        if let EditorCommand::Write { writing, .. } = &mut command {
+            *writing = true;
+        }
+        let stale = crate::testing::refused(ErrorKind::StaleVersion);
+        assert!(command.failure_is_shown_by_the_pane(&stale));
+        let gone = crate::testing::refused(ErrorKind::NotFound);
+        assert!(!command.failure_is_shown_by_the_pane(&gone));
     }
 }

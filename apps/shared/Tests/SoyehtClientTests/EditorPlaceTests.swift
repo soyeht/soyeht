@@ -7,7 +7,7 @@
   @testable import SoyehtClient
 
   /// A text that is made anew, after another tab, another workspace or a zoom, is where the person
-  /// left it (contract 09, item 9f).
+  /// left it (contract 09, item 9g).
   @MainActor @Suite struct EditorPlaceTests {
     /// The view shows line 3,000 of the file and has the caret at line 3,010, on a page of the
     /// middle.

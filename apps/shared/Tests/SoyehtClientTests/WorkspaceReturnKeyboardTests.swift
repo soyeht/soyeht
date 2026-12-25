@@ -15,7 +15,7 @@
         ForEach(client.panes(in: client.shownWorkspaceId ?? ""), id: \.paneId) { pane in
           Group {
             if pane.mode == .terminal {
-              MacTerminal(client: client, paneId: pane.paneId)
+              MacTerminal(client: client, paneId: pane.paneId, isShown: true)
             } else {
               PaneText(paneId: pane.paneId, keeper: nil, writing: pane.mode == .writing)
             }
@@ -36,7 +36,6 @@
   @MainActor @Test(arguments: [PaneMode.writing, .editor])
   func aWorkspaceComesBackWithTheKeyboardInTheTextItWasLeftAt(mode: PaneMode) async throws {
     PaneInteriorRendering.registerFonts()
-    _ = NSApplication.shared
     let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
     for id in ["here", "there"] {
       client.upsertWorkspace(
@@ -47,10 +46,7 @@
     client.upsertPane(PaneLayoutFixture.pane("other", workspace: "there", mode: .terminal))
     client.selectWorkspace("here")
     client.select("text")
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 800, height: 400), styleMask: [.titled],
-      backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
+    let window = hiddenWindow(width: 800, height: 400)
     defer { window.close() }
     let host = NSHostingView(rootView: ShownWorkspace(client: client))
     window.contentView = host

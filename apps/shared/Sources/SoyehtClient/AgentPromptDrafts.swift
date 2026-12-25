@@ -135,6 +135,21 @@ public final class AgentPromptDrafts {
     }
   }
 
+  /// What a composer says late, when its pane is not selected any more.
+  enum LateFocus { case took, lost }
+
+  /// The composer has the keyboard, or has it no more, which it says a moment after it is so. Notes
+  /// it, and returns what it says when the keyboard is for the pane selected now. A composer that
+  /// `returned`, and was not clicked, may get the keyboard only after the person has left: it is not
+  /// noted as one that had it, and gives it up.
+  func focusChanged(
+    _ focused: Bool, returned: Bool, for paneId: String, selected: Bool
+  ) -> LateFocus? {
+    if focused, returned, !selected { return .took }
+    keepFocus(focused, for: paneId, selected: selected)
+    return focused || selected ? nil : .lost
+  }
+
   /// Another pane is selected: the composer gives the keyboard up, and its field the cursor with it.
   func leave(_ paneId: String) {
     carets[paneId]?.keep(in: text(for: paneId))

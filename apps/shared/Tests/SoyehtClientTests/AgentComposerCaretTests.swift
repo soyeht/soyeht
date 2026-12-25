@@ -40,9 +40,8 @@ import Testing
     @Test(arguments: [false, true])
     func aPlaceOfAnotherTextIsNotTheOneKept(leftFirst: Bool) throws {
       guard #available(macOS 15, *) else { return }
-      let (window, own, other, caret) = try fields()
+      let (window, own, other, caret) = try fields(typing: true)
       defer { window.close() }
-      #expect(window.makeFirstResponder(own))
       try #require(own.currentEditor()).selectedRange = NSRange(location: 3, length: 0)
       let foreign = TextSelection(insertionPoint: draft.endIndex)
       caret.take(foreign, in: draft)
@@ -87,9 +86,8 @@ import Testing
     /// The person typed before that turn, or moves the cursor after it: the cursor stays theirs.
     @Test(arguments: [(true, false), (true, true), (false, true)])
     func aPlaceGivenBackMovesNoCursorOfThePerson(typed: Bool, aTurn: Bool) async throws {
-      let (window, own, _, caret) = try fields()
+      let (window, own, _, caret) = try fields(typing: true)
       defer { window.close() }
-      #expect(window.makeFirstResponder(own))
       caret.giveBack(2, in: draft)
       let editor = try #require(own.currentEditor())
       if typed { editor.insertText("x") }
@@ -107,9 +105,8 @@ import Testing
     /// has no keyboard. SwiftUI is handed the composer's own to draw, both times.
     @Test func aPlaceOfAnotherTextIsNotDrawn() async throws {
       guard #available(macOS 15, *) else { return }
-      let (window, own, other, caret) = try fields()
+      let (window, own, other, caret) = try fields(typing: true)
       defer { window.close() }
-      #expect(window.makeFirstResponder(own))
       caret.giveBack(2, in: draft)
       await withCheckedContinuation { turn in DispatchQueue.main.async { turn.resume() } }
       let foreign = TextSelection(insertionPoint: draft.endIndex)
@@ -124,9 +121,8 @@ import Testing
     /// The person moves the cursor, selects, and types a key that is not in the draft yet.
     @Test func aPlaceOfItsOwnFieldIsTaken() throws {
       guard #available(macOS 15, *) else { return }
-      let (window, own, _, caret) = try fields()
+      let (window, own, _, caret) = try fields(typing: true)
       defer { window.close() }
-      #expect(window.makeFirstResponder(own))
       let editor = try #require(own.currentEditor())
       caret.place(at: 2, in: draft)
       editor.selectedRange = NSRange(location: 4, length: 0)
@@ -151,9 +147,8 @@ import Testing
     /// has the keyboard, and not where the cursor was in what was sent.
     @Test func aSentPromptLeavesNoPlaceForTheNextDraft() throws {
       guard #available(macOS 15, *) else { return }
-      let (window, own, other, caret) = try fields()
+      let (window, own, other, caret) = try fields(typing: true)
       defer { window.close() }
-      #expect(window.makeFirstResponder(own))
       try #require(own.currentEditor()).selectedRange = NSRange(location: 1, length: 0)
       caret.take(selection(at: 1), in: draft)
       #expect(window.makeFirstResponder(other))
@@ -161,6 +156,35 @@ import Testing
 
       #expect(caret.selection(in: "") == nil)
       #expect(caret.offset(in: draft) == nil)
+    }
+
+    /// However long the app was busy, a composer that has the keyboard because it was asked to is
+    /// known by its text, all selected; a click once the wait is over keeps the cursor it put.
+    @Test func aComposerThatTakesTheKeyboardAfterTheWaitIsStillTheOneAsked() throws {
+      let (window, own, _, caret) = try fields()
+      defer { window.close() }
+      #expect(!caret.selectsAll)
+      var returning = ComposerReturn()
+      var answers = [returning.took(wholeDraftSelected: true)]
+      #expect(answers == [false], "nothing was asked")
+
+      let first = returning.ask()
+      answers = [returning.took(wholeDraftSelected: false)]
+      let second = returning.ask()
+      returning.waited(for: first)
+      answers.append(returning.took(wholeDraftSelected: false))
+      #expect(answers == [true, true], "the wait of the first is not the second's")
+
+      returning.waited(for: second)
+      returning.waited(for: returning.ask())
+      #expect(window.makeFirstResponder(own))
+      answers = (0..<2).map { _ in returning.took(wholeDraftSelected: caret.selectsAll) }
+      #expect(answers == [true, false], "it is answered once")
+
+      returning.waited(for: returning.ask())
+      try #require(own.currentEditor()).selectedRange = NSRange(location: 3, length: 0)
+      answers = [returning.took(wholeDraftSelected: caret.selectsAll)]
+      #expect(answers == [false], "a click put the cursor there")
     }
 
     @available(macOS 15, *)
@@ -172,12 +196,11 @@ import Testing
     private var draft: String { "a\u{1F44D}cd" }
 
     /// The field of a composer and another one, each with the draft, in a window that is not shown.
-    private func fields() throws -> (NSWindow, NSTextField, NSTextField, AgentComposerCaret) {
-      _ = NSApplication.shared
-      let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled],
-        backing: .buffered, defer: false)
-      window.isReleasedWhenClosed = false
+    /// `typing`: the person types in the first.
+    private func fields(typing: Bool = false) throws
+      -> (NSWindow, NSTextField, NSTextField, AgentComposerCaret)
+    {
+      let window = hiddenWindow(width: 400, height: 200)
       let content = try #require(window.contentView)
       let own = NSTextField(frame: NSRect(x: 20, y: 20, width: 300, height: 30))
       let other = NSTextField(frame: NSRect(x: 20, y: 120, width: 300, height: 30))
@@ -186,6 +209,7 @@ import Testing
       (own.stringValue, other.stringValue) = (draft, draft)
       let caret = AgentComposerCaret()
       caret.fieldPlace = place
+      if typing { #expect(window.makeFirstResponder(own)) }
       return (window, own, other, caret)
     }
   #endif

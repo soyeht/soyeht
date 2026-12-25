@@ -8,9 +8,6 @@ import SoyehtClient
   weak var inputDelegate: EditorNativeViewport.Coordinator?
   var vimEnabled = false
   private var contextOffset = 0
-  /// Set while AppKit draws input-method marked text, which stays local until
-  /// the composition commits through `insertText` or `unmarkText`.
-  private var composing = false
 
   #if SOYEHT_PERFORMANCE_METER
     var onPerformanceKeyDownStart: (() -> Void)?
@@ -49,51 +46,15 @@ import SoyehtClient
     NSRange(location: NSNotFound, length: 0)
   }
 
-  override func insertText(_ insertString: Any, replacementRange: NSRange) {
-    #if SOYEHT_PERFORMANCE_METER
+  #if SOYEHT_PERFORMANCE_METER
+    override func insertText(_ insertString: Any, replacementRange: NSRange) {
       onPerformanceInsertText?()
-    #endif
-    // AppKit commits marked text by inserting it; that copy stays local.
-    if composing {
       super.insertText(insertString, replacementRange: replacementRange)
-      return
     }
-    let composed = takeMarkedText()
-    let targets = composed.map { [NSRange(location: $0.location, length: 0)] }
-    guard let inserted = plainString(insertString),
-      inputDelegate?.insert(inserted, ranges: targets ?? ranges(replacementRange)) == true
-    else {
-      if composed == nil { super.insertText(insertString, replacementRange: replacementRange) }
-      return
-    }
-  }
+  #endif
 
-  override func setMarkedText(
-    _ string: Any, selectedRange: NSRange, replacementRange: NSRange
-  ) {
-    if !hasMarkedText() {
-      // Drawn at a caret that is not on screen, it would be committed there.
-      if inputDelegate?.bringsCaretBack() == true { return }
-      // A composition that starts over a selection first removes it in the engine.
-      let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
-      if !selected.isEmpty { _ = inputDelegate?.delete(selected, backward: true) }
-    }
-    let wasComposing = composing
-    composing = true
-    defer { composing = wasComposing }
-    super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
-  }
-
-  override func unmarkText() {
-    // AppKit re-enters here while a commit is already taking the marked text.
-    guard !composing, let composed = takeMarkedText() else {
-      super.unmarkText()
-      return
-    }
-    if !composed.text.isEmpty {
-      _ = inputDelegate?.insert(
-        composed.text, ranges: [NSRange(location: composed.location, length: 0)])
-    }
+  override func types(_ text: String, over ranges: [NSRange]) -> Bool {
+    inputDelegate?.insert(text, ranges: ranges) == true
   }
 
   /// Paste, cut, drag and drop, and find-panel replacement reach the storage
@@ -101,7 +62,7 @@ import SoyehtClient
   override func shouldChangeText(
     inRanges affectedRanges: [NSValue], replacementStrings: [String]?
   ) -> Bool {
-    guard !composing, let replacementStrings else {
+    guard !isComposing, let replacementStrings else {
       return super.shouldChangeText(
         inRanges: affectedRanges, replacementStrings: replacementStrings)
     }
@@ -271,25 +232,6 @@ import SoyehtClient
     inputDelegate?.findReferences(at: contextOffset)
   }
 
-  /// Ends the composition and removes its marked text from the storage only;
-  /// the engine never saw it. Returns where it was and what it said.
-  private func takeMarkedText() -> (location: Int, text: String)? {
-    guard hasMarkedText() else { return nil }
-    let marked = markedRange()
-    let text = (string as NSString).substring(with: marked)
-    let wasComposing = composing
-    composing = true
-    defer { composing = wasComposing }
-    super.unmarkText()
-    textStorage?.replaceCharacters(in: marked, with: "")
-    setSelectedRange(NSRange(location: marked.location, length: 0))
-    return (marked.location, text)
-  }
-
-  private func plainString(_ value: Any) -> String? {
-    (value as? String) ?? (value as? NSAttributedString)?.string
-  }
-
   private func characterOffset(for event: NSEvent) -> Int {
     guard let layoutManager, let textContainer else { return selectedRange().location }
     var point = convert(event.locationInWindow, from: nil)
@@ -297,11 +239,6 @@ import SoyehtClient
     point.y -= textContainerOrigin.y
     let glyph = layoutManager.glyphIndex(for: point, in: textContainer)
     return min(layoutManager.characterIndexForGlyph(at: glyph), string.utf16.count)
-  }
-
-  private func ranges(_ replacement: NSRange) -> [NSRange] {
-    if replacement.location != NSNotFound { return [replacement] }
-    return selectedRanges.map(\.rangeValue)
   }
 
   private func vimKey(_ event: NSEvent) -> EditorVimKey? {

@@ -62,6 +62,10 @@ impl Workbench {
             ProseEvent::Format(kind) => this.format_selection(&owner, kind.clone(), cx),
             ProseEvent::Save => this.save_pane_file(&owner, cx),
             ProseEvent::Advance { tab } => this.screenplay_advance(&owner, *tab, cx),
+            ProseEvent::Refused => this.writing_key_refused(&owner, cx),
+            ProseEvent::Keep if this.asks_to_discard(&owner) => this.keep_refused_text(&owner, cx),
+            ProseEvent::Keep => this.writing_key_refused(&owner, cx),
+            ProseEvent::Discard => this.ask_to_discard_refused(&owner, cx),
         })
         .detach();
         self.panes.of(pane_id).writing.field = Some(field.clone());
@@ -117,6 +121,13 @@ impl Workbench {
                 self.sync_writing_field(pane_id, cx);
             }
         }
+        cx.notify();
+    }
+
+    /// A key was pressed in the field while it takes none.
+    fn writing_key_refused(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let effects = self.state.writing_key_refused(pane_id);
+        self.run_effects(effects);
         cx.notify();
     }
 
@@ -189,6 +200,9 @@ impl Workbench {
         if let Some(text) = self.state.writing_page_to_load(pane_id, &held) {
             field.update(cx, |field, cx| field.load(&text, cx));
         }
+        let file = self.state.editors.file_of_pane(pane_id);
+        let locked = file.is_some_and(|file| !file.takes_keys());
+        field.update(cx, |field, _| field.set_locked(locked));
     }
 
     /// Return or Tab in the page of a screenplay: the line stays and the next element starts
@@ -223,12 +237,17 @@ impl Workbench {
         self.menus.close();
         let selected = self.field_text(pane_id, cx);
         if let Some((text, selection)) = selected.filter(|_| self.require_connection(cx)) {
+            let file = self.state.editors.file_of_pane(pane_id);
+            let taken = file.is_some_and(|file| file.takes_keys());
             let formatting = self.state.writing_format(pane_id, kind, &text, selection);
             self.run_effects(formatting);
             // The text comes back from the engine with its marks: the selection of the old text
             // would not be the same words.
-            let field = self.writing_field(cx, pane_id);
-            field.update(cx, |field, cx| field.collapse(cx));
+            // A pane that takes no key keeps it: the person selects there to copy.
+            if taken {
+                let field = self.writing_field(cx, pane_id);
+                field.update(cx, |field, cx| field.collapse(cx));
+            }
         }
         cx.notify();
     }
@@ -416,5 +435,105 @@ impl Workbench {
         let effects = self.state.writing_create(&workspace_id, section, &draft);
         self.run_effects(effects);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::workbench::{Workbench, machines::testing};
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use serde_json::json;
+    use soyeht_client::{
+        Event, Snapshot,
+        editor::{Because, EditorEvent, Failure, Unsent},
+    };
+    use soyeht_protocol::WritingFormatKind;
+
+    fn file() -> serde_json::Value {
+        json!({
+            "fileId": "f", "paneId": "t", "workspaceId": "w", "path": "texts/essay.md",
+            "language": "markdown", "revision": "1", "diskRevision": "1", "lineCount": 1,
+            "byteCount": "2", "dirty": false, "conflicted": false, "watching": true
+        })
+    }
+
+    /// A window with the writing pane `t` showing `ab`, its field with the keyboard.
+    fn writing(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+        let workbench = testing::window(cx, false);
+        workbench.update(cx, |this, cx| {
+            let mut snapshot = testing::snapshot("writing");
+            snapshot.panes[0].writing_kind = Some(testing::typed(json!("text")));
+            let connected = Event::Connected(Snapshot {
+                files: vec![testing::typed(file())],
+                writing: vec![testing::typed(json!({
+                    "file": file(), "kind": "text", "section": "texts", "sidecarRevision": "1",
+                    "font": "reading_serif", "focusMode": false, "fullWidth": false
+                }))],
+                ..snapshot
+            });
+            let page = testing::page_of_ab(file());
+            testing::tell(this, vec![connected, page], cx);
+        });
+        let window = testing::draw(cx, &workbench);
+        window.update(|window, cx| {
+            window.activate_window();
+            workbench.update(cx, |this, cx| {
+                let focus = this.writing_focus("t", cx).unwrap();
+                window.focus(&focus, cx);
+            });
+        });
+        window.run_until_parked();
+        (workbench, window)
+    }
+
+    /// The text of the field, and whether the question of a discard is on screen (`None` when
+    /// typing is not paused).
+    fn held(
+        window: &mut VisualTestContext,
+        workbench: &Entity<Workbench>,
+    ) -> (String, Option<bool>) {
+        window.run_until_parked();
+        workbench.update(window, |this, cx| {
+            let field = this.writing_field(cx, "t");
+            let text = field.read(cx).draft().text().to_owned();
+            let file = this.state.editors.file_of_pane("t").unwrap();
+            (text, file.paused().map(|paused| paused.asks))
+        })
+    }
+
+    #[gpui::test]
+    fn a_paused_writing_pane_keeps_its_text_through_every_key_that_would_edit(
+        cx: &mut TestAppContext,
+    ) {
+        let (workbench, window) = writing(cx);
+        window.simulate_input("x");
+        let typed = held(window, &workbench);
+        assert_eq!(typed.1, None);
+        assert!(typed.0.contains('x'), "{typed:?}");
+        workbench.update(window, |this, cx| {
+            let refused = Event::Editor(EditorEvent::Failed(Failure::Write {
+                file_id: "f".into(),
+                send: 1,
+                why: Unsent::Refused(Because::FileChanged),
+                reason: "No.".into(),
+            }));
+            testing::tell(this, vec![refused], cx);
+        });
+        let paused = (typed.0.clone(), Some(false));
+        assert_eq!(held(window, &workbench), paused);
+        assert!(window.debug_bounds("paused-line").is_some());
+        window.simulate_keystrokes("secondary-a");
+        workbench.update(window, |this, cx| {
+            this.format_selection("t", WritingFormatKind::Bold, cx);
+            let field = this.writing_field(cx, "t");
+            assert!(field.read(cx).draft().has_selection());
+        });
+        window.simulate_input("y");
+        window.simulate_keystrokes("enter tab shift-tab backspace delete ctrl-z ctrl-x");
+        assert_eq!(held(window, &workbench), paused);
+        window.simulate_keystrokes("ctrl-shift-backspace");
+        assert_eq!(held(window, &workbench), (typed.0.clone(), Some(true)));
+        window.simulate_keystrokes("escape");
+        assert_eq!(held(window, &workbench), paused);
     }
 }

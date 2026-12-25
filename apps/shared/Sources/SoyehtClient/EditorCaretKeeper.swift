@@ -26,16 +26,6 @@ import SoyehtProtocol
   /// A key done on the selections the text view has when it is done.
   public typealias Key = @MainActor () -> Void
 
-  /// What the text view does with the page the client holds.
-  public enum Drawing: Sendable {
-    /// The page was read before the last key: the text stays, and the reload that key is owed
-    /// brings the next page.
-    case keepsText
-    /// Such a page, whose text is the one that was typed in: what surrounds the text follows it.
-    case follows
-    case draws
-  }
-
   /// The most keys that wait for a page: one that never comes does not grow this without end.
   static let keyLimit = 1_000
 
@@ -51,8 +41,7 @@ import SoyehtProtocol
   private var told = false
   private weak var client: EngineClient?
   private var fileId = ""
-  /// The newest page the client held when the text on screen was last edited.
-  private var editedOver: UInt64?
+  private var edits = EditorPageEdits()
   private var moves = EditorLineMoves()
 
   public init() {}
@@ -63,7 +52,7 @@ import SoyehtProtocol
     guard self.fileId != fileId else { return }
     if !waiting.isEmpty { dropWaiting() }
     self.fileId = fileId
-    (away, waiting, asking, told, editedOver) = (nil, [], nil, false, nil)
+    (away, waiting, asking, told, edits) = (nil, [], nil, false, EditorPageEdits())
     // The text on screen is another file's: nothing in it moved.
     _ = moves.take(client.editorFiles[fileId]?.lineMove)
   }
@@ -71,17 +60,12 @@ import SoyehtProtocol
   // MARK: The page and the edits
 
   /// The text on screen is about to be edited over the page the client holds now.
-  public func edited() { editedOver = client?.editorFiles[fileId]?.pageRead }
+  public func edited() { edits.edited(over: client?.editorFiles[fileId]?.pageRead) }
 
   /// Whether `page` (`EditorFileView.pageRead`) is drawn. `isOnScreen` says that the text on
-  /// screen was rendered from it. A page with every edit in it, read or typed in without a
-  /// connection, is newer than the last edit and is drawn.
-  public func drawing(of page: UInt64, isOnScreen: Bool) -> Drawing {
-    guard let edited = editedOver, page <= edited else {
-      editedOver = nil
-      return .draws
-    }
-    return isOnScreen ? .follows : .keepsText
+  /// screen was rendered from it.
+  public func drawing(of page: UInt64, isOnScreen: Bool) -> EditorPageDrawing {
+    edits.drawing(of: page, isOnScreen: isOnScreen)
   }
 
   // MARK: The caret
@@ -183,6 +167,12 @@ import SoyehtProtocol
     return true
   }
 
+  /// Asks for the caret's page without a key to do there, for a view that shows no page the person
+  /// chose by scrolling.
+  public func bringBack() {
+    if away != nil, asking == nil, readsPages { askForPage() }
+  }
+
   /// Whether a command that moves the caret moves it on the page the pane has, from where the
   /// text view shows it, because the pane asks for no other page. The caret is then there.
   public func movesOnPage(_ command: String) -> Bool {
@@ -220,7 +210,9 @@ import SoyehtProtocol
       guard asking == request else { return }
       asking = nil
       // Asked of where the caret now is: its line can have moved while the page was read.
-      if let place, client?.editorPage(fileId, holds: place) != true { dropWaiting() }
+      if !waiting.isEmpty, let place, client?.editorPage(fileId, holds: place) != true {
+        dropWaiting()
+      }
     }
   }
 

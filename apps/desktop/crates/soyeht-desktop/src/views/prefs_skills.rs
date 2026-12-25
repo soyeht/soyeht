@@ -5,7 +5,7 @@ use super::{
     cards::Role,
     form_fields::single_line,
     preferences::{flat_row, hairline_button, page},
-    sheet::role_button,
+    sheet::{self, role_button},
     ui::{OwnPress, Typeface, column, id, row, ui_text},
 };
 use crate::{
@@ -198,9 +198,7 @@ pub(super) fn form_buttons(
     (on_cancel, on_send): (WorkbenchAct, WorkbenchAct),
     cx: &mut Context<Workbench>,
 ) -> Div {
-    row()
-        .justify_end()
-        .gap(px(space::X8))
+    sheet::footer()
         .child(
             role_button(palette, cancel.into(), Role::Secondary)
                 .child("Cancel")

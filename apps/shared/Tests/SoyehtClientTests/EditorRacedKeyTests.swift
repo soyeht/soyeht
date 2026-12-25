@@ -108,22 +108,45 @@ extension RacedKey {
   #expect(engine.shown == engine.lines)
 }
 
+extension FakeFileEngine {
+  /// Another writer's text is saved and the client hears of it. Its page is not read yet, and is not
+  /// before the caller waits for something.
+  fileprivate func saveOfAnother(_ text: [String]) throws {
+    let before = shown
+    changeOnDisk(text)
+    try client.applyEditorEvent(
+      .fileSaved,
+      .encoded(
+        FileSavedEvent(
+          eventId: "1", at: "", file: document,
+          by: FileAuthor(actor: Actor(role: .human_local, client: "other"), name: "other"))))
+    #expect(view?.file.revision == "\(revision)" && shown == before)
+  }
+}
+
 /// The engine says that the file was saved before the key: the key still names the text it was
 /// typed on.
 @MainActor @Test func aKeyAfterTheNewsOfASaveKeepsTheRevisionOfItsText() async throws {
   let engine = FakeFileEngine(lines: ["one", "two"])
   try await engine.open()
-  engine.changeOnDisk(["zero", "one", "two"])
-  try engine.client.applyEditorEvent(
-    .fileSaved,
-    .encoded(
-      FileSavedEvent(
-        eventId: "1", at: "", file: engine.document,
-        by: FileAuthor(actor: Actor(role: .human_local, client: "other"), name: "other"))))
+  try engine.saveOfAnother(["zero", "one", "two"])
   engine.type("!", line: 1, column: 3)
   await engine.client.settleEditorWrites("file-1")
   #expect(engine.writes.map(\.base) == ["1", "2"])
   #expect(engine.lines == ["zero", "one", "two!"])
+}
+
+/// The same when the line of the key is the one that changed: the place it names is of the old line.
+@MainActor @Test func aKeyThatRacesASavedChangeIsNotPutInAnotherPlace() async throws {
+  let engine = FakeFileEngine(lines: ["one", "two"])
+  try await engine.open()
+  try engine.saveOfAnother(["not one", "two"])
+  engine.type("!", line: 0, column: 3)
+  await engine.client.settleEditorWrites("file-1")
+  #expect(engine.writes.map(\.base) == ["1"])
+  #expect(engine.lines == ["not one", "two"])
+  #expect(engine.shown == ["one!", "two"])
+  #expect(engine.view?.takesEdits == false)
 }
 
 /// Another writer that never stops: the edits are put on its text twice, and the third refusal
@@ -254,20 +277,17 @@ func threeRefusalsInARowPauseThePane(changes: Int) async throws {
     }
   }
 
-  @MainActor @Test func theCaretOfAWritingPaneMovesWithTheKey() async throws {
-    let engine = try TextEngine("one\ntwo")
-    var text = WritingViewportText()
-    _ = text.show(try #require(engine.view?.viewport), selection: NSRange())
-    engine.change(to: "zero\none\ntwo")
-    let typed = text.replace(NSRange(location: 7, length: 0), with: "!")
-    let made = try #require(typed)
-    engine.client.enqueueEditorEdits(fileId: "file-1", edits: [made.edit])
-    try await until { engine.isSettled }
-    #expect(engine.text == "zero\none\ntwo!")
-    let view = try #require(engine.view)
-    let caret = text.show(
-      try #require(view.viewport), selection: NSRange(location: made.cursor, length: 0),
-      lineMove: view.lineMove)
-    #expect(place(text.position(utf16Offset: caret.location)) == [2, 4])
+  @MainActor @Test(arguments: WritingSurfaceKind.allCases)
+  func theCaretOfAWritingPaneMovesWithTheKey(kind: WritingSurfaceKind) async throws {
+    let pane = try WritingSurface("one\ntwo", kind)
+    pane.engine.change(to: "zero\none\ntwo")
+    try pane.type("!")
+    try await pane.settle()
+    #expect(pane.engine.text == "zero\none\ntwo!")
+    #expect(pane.source == pane.engine.text)
+    #expect(pane.caret == [2, 4])
+    try pane.type("?")
+    try await pane.settle()
+    #expect(pane.engine.text == "zero\none\ntwo!?")
   }
 #endif

@@ -32,13 +32,57 @@ struct StreamPosition {
   var reference: UInt32
   var generation: UInt32
   var next: UInt64?
+  /// The sizes the bytes have not reached yet, by where each one begins.
+  private(set) var sizes: [(from: UInt64, grid: TerminalGrid)] = []
+  /// The most that wait: those of a replay, and one that changes meanwhile.
+  static let mostSizes = ProtocolLimits.terminalSizes + 1
+
+  init(streamId: String, reference: UInt32, generation: UInt32, next: UInt64? = nil) {
+    self.streamId = streamId
+    self.reference = reference
+    self.generation = generation
+    self.next = next
+  }
+
   mutating func start(_ event: StreamReplayStartEvent) throws -> Bool {
     guard event.streamId == streamId, event.generation == generation,
       let from = UInt64(event.fromOffset), let to = UInt64(event.toOffset), from <= to,
       event.reset || next == from
     else { throw ClientFailure.invalidStream }
     next = from
+    sizes = []
+    for size in event.sizes ?? [] { try expect(size) }
     return event.reset
+  }
+  /// The size of the output changes where `event` says.
+  mutating func resized(_ event: StreamResizedEvent) throws {
+    if event.generation == generation { try expect(event.size) }
+  }
+  /// Output of `size` begins where it says. Past the most that wait, the oldest output takes the
+  /// size of the output after it, as in the engine.
+  private mutating func expect(_ size: StreamSize) throws {
+    guard let from = UInt64(size.fromOffset) else { throw ClientFailure.invalidStream }
+    let grid = TerminalGrid(cols: Int(size.cols), rows: Int(size.rows)).clamped
+    if let last = sizes.last, last.from >= from {
+      // Nothing was written at the one before.
+      sizes[sizes.count - 1].grid = grid
+    } else {
+      sizes.append((from, grid))
+    }
+    if sizes.count > Self.mostSizes {
+      let oldest = sizes.removeFirst()
+      sizes[0].from = oldest.from
+    }
+  }
+  /// Where the size changes in the `count` bytes that end at the position now.
+  mutating func sizeChanges(inLast count: Int) -> [TerminalSizeChange] {
+    guard let end = next else { return [] }
+    let reached = sizes.prefix { $0.from < end }
+    sizes.removeFirst(reached.count)
+    return reached.map { size in
+      let rest = Int(min(end - size.from, UInt64(count)))
+      return TerminalSizeChange(at: count - rest, grid: size.grid)
+    }
   }
   mutating func accept(_ frame: Frame) throws -> Data? {
     let header = Array(frame.header)
@@ -65,6 +109,9 @@ struct StreamPosition {
 struct TerminalStreamDelivery: Equatable {
   var paneId: String
   var bytes: Data
+  var sizes: [TerminalSizeChange] = []
+  /// The bytes are of a replay that is on its way.
+  var isReplay = false
 }
 
 struct TerminalStreamReset: Equatable {
@@ -113,8 +160,12 @@ struct TerminalStreamReplica {
       return nil
     }
     let bytes = try position.accept(frame)
+    let sizes = position.sizeChanges(inLast: bytes?.count ?? 0)
     positions[paneId] = position
-    return bytes.map { TerminalStreamDelivery(paneId: paneId, bytes: $0) }
+    return bytes.map {
+      TerminalStreamDelivery(
+        paneId: paneId, bytes: $0, sizes: sizes, isReplay: replaying.contains(paneId))
+    }
   }
 
   mutating func start(_ event: StreamReplayStartEvent) throws -> TerminalStreamReset? {
@@ -126,6 +177,11 @@ struct TerminalStreamReplica {
     replaying.insert(paneId)
     if reset { gapTextByPane.removeValue(forKey: paneId) }
     return TerminalStreamReset(paneId: paneId, reset: reset)
+  }
+
+  mutating func resized(_ event: StreamResizedEvent) throws {
+    guard let paneId = paneByStream[event.streamId] else { return }
+    try positions[paneId]?.resized(event)
   }
 
   mutating func gap(_ event: StreamGapEvent) throws -> String? {

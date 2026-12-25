@@ -6,7 +6,7 @@
   @testable import SoyehtClient
 
   /// What the Mac's code view does with the keeper and the keyboard (`EditorNativeViewport`), and
-  /// its writing panes with the keyboard alone (`textTakesKeyboard`), on a plain text.
+  /// its writing panes with the keyboard alone (`takeKeyboard`), on a plain text.
   struct PaneText: NSViewRepresentable {
     @MainActor final class Coordinator {
       let text: HostFileTextView
@@ -202,6 +202,40 @@
     try await stage.draw(.nowhere)
     try await stage.draw(.beside, selected: "pane-2")
     #expect(stage.window.firstResponder !== stage.text())
+  }
+
+  /// The person went to a field outside the panes before the text of the selected one was drawn, as
+  /// a file that is still being opened. The field keeps their keys, unless it goes as the text comes.
+  @MainActor @Test(arguments: [false, true])
+  func aTextDrawnLateTakesTheKeysFromNoFieldThatStays(goes: Bool) async throws {
+    let stage = StageWindow(.beside)
+    defer { stage.window.close() }
+    try await stage.draw(.nowhere)
+    #expect(stage.window.makeFirstResponder(stage.field))
+    try stage.type("a")
+    if goes { DispatchQueue.main.async { stage.field.removeFromSuperview() } }
+    try await stage.draw(.beside)
+    await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    try stage.type("k")
+    let text = try #require(stage.text())
+    #expect(text.string.contains("k") == goes)
+    if !goes { #expect(stage.field.currentEditor()?.string == "ak") }
+  }
+
+  /// As a composer gives the keyboard up SwiftUI can draw the panes: the view of the one that is
+  /// being selected has taken the keyboard then, and loses it with the composer's.
+  @MainActor @Test func aViewThatLostTheKeyboardAsItsPaneIsSelectedTakesItAgain() {
+    let window = hiddenWindow(width: 100, height: 100)
+    defer { window.close() }
+    let text = HostFileTextView(usingTextLayoutManager: false)
+    window.contentView?.addSubview(text)
+    let keyboards = PaneKeyboards()
+    text.keyboard.update(
+      text, PaneKeyboard.State(selected: true, paneId: "a", keyboards: keyboards))
+    #expect(window.firstResponder === text)
+    window.makeFirstResponder(nil)
+    keyboards.select("a")
+    #expect(window.firstResponder === text)
   }
 
   /// The key that goes to the next tab, or pane, takes the keyboard along.

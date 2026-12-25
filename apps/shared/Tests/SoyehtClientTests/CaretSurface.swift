@@ -14,11 +14,16 @@
     let client = EngineClient(socket: "/tmp/sn-editor-caret/engine.sock")
     private(set) var lines: [String]
     private(set) var revision = 1
-    /// What every write is answered with, when the engine does not take it.
+    /// What every write, Undo and Redo is answered with, when the engine does not take it.
     var refusal: ClientFailure?
     /// Runs before a read is answered, which waits for it and fails when it throws.
     var beforeRead: ((FileReadParams) async throws -> Void)?
     private(set) var reads = 0
+    /// The text of each edit it was sent, taken or not.
+    private(set) var sent: [String] = []
+    var history = FakeEditHistory()
+    /// The Undo and Redo requests, in order.
+    private(set) var replays: [RequestMethod] = []
     /// Another program wrote the file while it had a draft.
     var conflicted = false
     private var changedByOthers = false
@@ -68,9 +73,12 @@
       changedByOthers = true
     }
 
-    /// Another program leaves only the first `count` lines, and the engine says the file changed.
-    func truncate(to count: Int) throws {
-      lines = Array(lines.prefix(count))
+    /// Another program leaves only the first `count` lines.
+    func truncate(to count: Int) throws { try rewrite(Array(lines.prefix(count))) }
+
+    /// Another program writes the file, and the engine says that it changed.
+    func rewrite(_ lines: [String]) throws {
+      self.lines = lines
       revision += 1
       try client.applyEditorEvent(
         .fileChangedOnDisk,
@@ -104,26 +112,45 @@
         return try .encoded(try page(from: asked.fromLine, count: asked.lineCount))
       case .fileWrite:
         let write = try params.decoded(FileWriteParams.self)
+        sent += write.edits.map(\.text)
         if let refusal { throw refusal }
         guard write.baseRevision == "\(revision)" else {
           #expect(changedByOthers)
           throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "File revision changed")
         }
-        for edit in write.edits.reversed() { apply(edit) }
+        guard write.edits.allSatisfy({ FakeEditHistory.fits($0, in: lines) }) else {
+          throw ClientFailure.remote(ErrorKind.invalid_params.rawValue, "outside the document")
+        }
+        history.write(write.edits, to: &lines)
         revision += 1
         return try .encoded(FileWriteResult(file: file, changedLines: []))
+      case .fileReplace:
+        // One match, the last line that holds it, which is what the tests replace.
+        let asked = try params.decoded(FileReplaceParams.self)
+        let line = try #require(lines.lastIndex { $0.contains(asked.query.text) })
+        let found = (lines[line] as NSString).range(of: asked.query.text)
+        let range = SoyehtProtocol.TextRange(
+          start: TextPosition(line: UInt32(line), column: UInt32(found.location)),
+          end: TextPosition(line: UInt32(line), column: UInt32(NSMaxRange(found))))
+        history.write([TextEdit(range: range, text: asked.replacement)], to: &lines)
+        revision += 1
+        let added = UInt32(asked.replacement.filter { $0 == "\n" }.count)
+        return try .encoded(
+          FileReplaceResult(
+            file: file, replaced: 1, changedLines: [],
+            cursor: TextPosition(line: range.start.line + added, column: 0)))
+      case .fileUndo, .fileRedo:
+        replays.append(method)
+        let asked = try params.decoded(FileUndoParams.self)
+        if let refusal { throw refusal }
+        #expect(asked.baseRevision == "\(revision)")
+        let cursor = history.replay(method == .fileUndo ? .undo : .redo, in: &lines)
+        if cursor != nil { revision += 1 }
+        return try .encoded(
+          FileUndoResult(file: file, applied: cursor != nil, changedLines: [], cursor: cursor))
       case .engineStatus: return .object([:])
       default: throw ClientFailure.disconnected
       }
-    }
-
-    private func apply(_ edit: TextEdit) {
-      let (start, end) = (edit.range.start, edit.range.end)
-      let head = (lines[Int(start.line)] as NSString).substring(to: Int(start.column))
-      let tail = (lines[Int(end.line)] as NSString).substring(from: Int(end.column))
-      lines.replaceSubrange(
-        Int(start.line)...Int(end.line),
-        with: (head + edit.text + tail).components(separatedBy: "\n"))
     }
   }
 
@@ -144,11 +171,13 @@
     /// Stands for the theme and the diagnostics: another one draws the same page again.
     var look = 0
     private(set) var drawnLook = 0
-    private var loading = false
+    private let pager = EditorPager()
+    private var loading: Bool { pager.asking != nil }
 
     init(_ text: String, wraps: Bool = false) async throws {
       engine = try TextEngine(text)
       self.wraps = wraps
+      listen()
       try await settle()
     }
 
@@ -156,7 +185,18 @@
     init(over engine: TextEngine) {
       (self.engine, wraps) = (engine, false)
       visibleFrom = kept?.top?.line ?? 0
+      listen()
       draw()
+    }
+
+    private func listen() {
+      pager.shown = { [weak self] in
+        self.flatMap { surface in
+          surface.engine.view.flatMap {
+            EditorPager.Shown(visibleFrom: surface.visibleFrom, visibleLines: 20, of: $0)
+          }
+        }
+      }
     }
 
     private var client: EngineClient { engine.client }
@@ -181,10 +221,12 @@
     func draw() {
       guard let view = engine.view, let page = view.viewport else { return }
       caret.follow("file-1", in: client)
+      pager.follow("file-1", in: client)
       let content = "\(view.pageIdentity):\(look)"
       let drawing = caret.drawing(
         of: view.pageRead, isOnScreen: drawnContent == content && drawnTo == page.toLine)
       if drawing == .keepsText { return }
+      pager.drew(page)
       let target = client.editorPlaces.jump(client.editorNavigationTarget, in: page.file)
       top =
         wraps
@@ -211,7 +253,8 @@
         let line = position(target.revealed(in: range).location)?.line ?? 0
         visibleFrom = line > 10 ? line - 10 : 0
       }
-      readAhead(view, page)
+      visibleFrom = min(visibleFrom, page.file.lineCount - 1)
+      pager.needsPage()
       remember()
     }
 
@@ -224,22 +267,6 @@
         to: EditorPlace.Top(
           y: Double(visibleFrom), left: 0, in: EditorWrapLayout(text: text, columns: nil),
           fromLine: start, lineHeight: 1), in: file)
-    }
-
-    private func readAhead(_ view: EditorFileView, _ page: FileReadResult) {
-      visibleFrom = min(visibleFrom, page.file.lineCount - 1)
-      guard !loading, client.readsEditorPages("file-1"),
-        let from = EditorViewportPaging.requestedStart(
-          visibleFrom: visibleFrom, visibleLines: 20, loadedFrom: page.fromLine,
-          loadedTo: page.toLine, totalLines: page.file.lineCount,
-          askedLines: view.viewportRequestedLines)
-      else { return }
-      loading = true
-      Task {
-        defer { loading = false }
-        try await client.loadEditorViewport(
-          fileId: "file-1", fromLine: from, scrolledOn: view.pageRead)
-      }
     }
 
     private func select(_ range: NSRange) {

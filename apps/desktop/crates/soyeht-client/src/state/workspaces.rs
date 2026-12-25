@@ -376,6 +376,7 @@ impl State {
                 workspace_id,
                 harness: None,
                 cwd,
+                size: None,
                 ticket,
             },
         };

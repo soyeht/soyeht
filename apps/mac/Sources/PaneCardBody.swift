@@ -83,7 +83,7 @@ struct PaneCardBody: View {
       if let notice = TerminalStatePresentation.notice(for: pane.state, exitCode: pane.exitCode) {
         stateBanner(notice, identifier: "terminal-state-\(pane.paneId)")
       }
-      MacTerminal(client: client, paneId: pane.paneId)
+      MacTerminal(client: client, paneId: pane.paneId, isShown: isVisible)
         .modifier(PaneShownReport(client: client, paneId: pane.paneId, isVisible: isVisible))
       if let gap = client.gapText(for: pane.paneId) {
         Label(gap, systemImage: TerminalStatePresentation.recordedGap.systemImage)

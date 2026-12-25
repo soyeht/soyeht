@@ -1,4 +1,4 @@
-use crate::{Error, Result};
+use crate::{Error, Result, unreadable::AnswerId};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -16,6 +16,32 @@ pub struct Decoder {
     #[serde(with = "base64_bytes")]
     bytes: Vec<u8>,
     body_len: Option<usize>,
+    /// The message too long to hold that is passing.
+    #[serde(default)]
+    skipped: Option<Skipped>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Skipped {
+    /// The bytes of it still to come.
+    left: usize,
+    answers: AnswerId,
+}
+
+/// The longest message that is passed over. A length above it is taken for a broken header: waiting
+/// for its end would swallow everything the server says after it.
+const PASSED_OVER_BYTES: usize = 64 * limits::JSON_BYTES;
+
+/// One message of a server.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Message {
+    Value(Value),
+    /// It was longer than `limits::JSON_BYTES`, or no JSON, and is gone.
+    Unreadable {
+        /// The request it answers, when it is an answer.
+        answers: Option<u64>,
+        kind: &'static str,
+    },
 }
 
 mod base64_bytes {
@@ -39,14 +65,26 @@ mod base64_bytes {
 }
 
 impl Decoder {
-    pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<Value>> {
-        let capacity = limits::JSON_BYTES.saturating_add(HEADER_BYTES);
-        if self.bytes.len().saturating_add(chunk.len()) > capacity {
-            return Err(Error::MessageTooLarge);
-        }
+    /// The messages that are whole with `chunk`. It fails only when the start of the next message
+    /// cannot be found any more, or not in reasonable time; a message that cannot be read is told as such.
+    pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<Message>> {
         self.bytes.extend_from_slice(chunk);
-        let mut values = Vec::new();
+        let mut messages = Vec::new();
         loop {
+            if let Some(skipped) = &mut self.skipped {
+                let passing = skipped.left.min(self.bytes.len());
+                skipped.answers.read(&self.bytes[..passing]);
+                skipped.left -= passing;
+                self.bytes.drain(..passing);
+                if skipped.left > 0 {
+                    break;
+                }
+                messages.push(Message::Unreadable {
+                    answers: skipped.answers.found(),
+                    kind: "too_large",
+                });
+                self.skipped = None;
+            }
             if self.body_len.is_none() {
                 let Some(end) = find(&self.bytes, SEPARATOR) else {
                     if self.bytes.len() > HEADER_BYTES {
@@ -57,8 +95,19 @@ impl Decoder {
                 if end > HEADER_BYTES {
                     return Err(Error::HeaderTooLarge);
                 }
-                self.body_len = Some(content_length(&self.bytes[..end])?);
+                let length = content_length(&self.bytes[..end])?;
                 self.bytes.drain(..end + SEPARATOR.len());
+                if length > PASSED_OVER_BYTES {
+                    return Err(Error::MessageTooLarge);
+                }
+                if length > limits::JSON_BYTES {
+                    self.skipped = Some(Skipped {
+                        left: length,
+                        answers: AnswerId::default(),
+                    });
+                    continue;
+                }
+                self.body_len = Some(length);
             }
             let Some(length) = self.body_len else { break };
             if self.bytes.len() < length {
@@ -66,9 +115,21 @@ impl Decoder {
             }
             let body: Vec<u8> = self.bytes.drain(..length).collect();
             self.body_len = None;
-            values.push(serde_json::from_slice(&body)?);
+            messages.push(message(&body));
         }
-        Ok(values)
+        Ok(messages)
+    }
+}
+
+fn message(body: &[u8]) -> Message {
+    if let Ok(value) = serde_json::from_slice(body) {
+        return Message::Value(value);
+    }
+    let mut answers = AnswerId::default();
+    answers.read(body);
+    Message::Unreadable {
+        answers: answers.found(),
+        kind: "invalid_json",
     }
 }
 
@@ -93,14 +154,8 @@ fn content_length(header: &[u8]) -> Result<usize> {
             if result.is_some() {
                 return Err(Error::DuplicateContentLength);
             }
-            let length = value
-                .trim()
-                .parse::<usize>()
-                .map_err(|_| Error::InvalidHeader)?;
-            if length > limits::JSON_BYTES {
-                return Err(Error::MessageTooLarge);
-            }
-            result = Some(length);
+            let length = value.trim().parse::<usize>();
+            result = Some(length.map_err(|_| Error::InvalidHeader)?);
         }
     }
     result.ok_or(Error::MissingContentLength)
@@ -127,24 +182,23 @@ mod tests {
         let mut tail = first[split..].to_vec();
         tail.extend(second);
         let values = decoder.push(&tail).unwrap();
-        assert_eq!(values.len(), 2);
-        assert_eq!(values[0]["id"], 1);
-        assert_eq!(values[1]["method"], "initialized");
+        assert_eq!(
+            values,
+            [
+                Message::Value(json!({"jsonrpc":"2.0","id":1,"result":{}})),
+                Message::Value(json!({"jsonrpc":"2.0","method":"initialized"})),
+            ]
+        );
     }
 
     #[test]
-    fn duplicate_missing_and_oversized_lengths_fail_closed() {
+    fn a_header_with_no_length_or_two_fails_closed() {
         for bytes in [
             b"Other: 1\r\n\r\n{}".as_slice(),
             b"Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}".as_slice(),
         ] {
             assert!(Decoder::default().push(bytes).is_err());
         }
-        let header = format!("Content-Length: {}\r\n\r\n", limits::JSON_BYTES + 1);
-        assert!(matches!(
-            Decoder::default().push(header.as_bytes()),
-            Err(Error::MessageTooLarge)
-        ));
     }
 
     #[test]
@@ -159,7 +213,63 @@ mod tests {
         let values = restored.push(&message[split..]).unwrap();
         assert_eq!(
             values,
-            [json!({"jsonrpc":"2.0","id":1,"result":{"text":"å"}})]
+            [Message::Value(
+                json!({"jsonrpc":"2.0","id":1,"result":{"text":"å"}})
+            )]
         );
+    }
+
+    fn frame(body: &str) -> Vec<u8> {
+        format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
+    }
+
+    #[test]
+    fn a_message_that_is_too_long_or_no_json_is_passed_over_and_the_next_is_read() {
+        let next = json!({"jsonrpc":"2.0","id":8,"result":null});
+        let long = "x".repeat(limits::JSON_BYTES);
+        for (body, answers, kind) in [
+            (
+                format!(r#"{{"jsonrpc":"2.0","result":"{long}","id":7}}"#),
+                Some(7),
+                "too_large",
+            ),
+            (r#"{"id":7,"result":}"#.into(), Some(7), "invalid_json"),
+            ("no json".into(), None, "invalid_json"),
+        ] {
+            let mut bytes = frame(&body);
+            bytes.extend(encode(&next).unwrap());
+            let mut decoder = Decoder::default();
+            let mut read = Vec::new();
+            for chunk in bytes.chunks(60_001) {
+                read.extend(decoder.push(chunk).unwrap());
+                // It is stored after each read, and does not grow with what passes.
+                let stored = serde_json::to_string(&decoder).unwrap();
+                assert!(stored.len() < 100_000, "{} bytes", stored.len());
+                decoder = serde_json::from_str(&stored).unwrap();
+            }
+            let unreadable = Message::Unreadable { answers, kind };
+            assert_eq!(read, [unreadable, Message::Value(next.clone())]);
+        }
+    }
+
+    #[test]
+    fn a_length_no_message_has_fails_and_does_not_swallow_what_follows() {
+        let header = |length: usize| format!("Content-Length: {length}\r\n\r\n");
+        for (length, read) in [(PASSED_OVER_BYTES, true), (PASSED_OVER_BYTES + 1, false)] {
+            let pushed = Decoder::default().push(header(length).as_bytes());
+            assert_eq!(pushed.is_ok(), read, "{length}: {pushed:?}");
+        }
+    }
+
+    #[test]
+    fn a_long_message_is_read_when_the_next_ones_come_with_its_end() {
+        let first = json!({"text":"x".repeat(limits::JSON_BYTES - 100)});
+        let mut bytes = encode(&first).unwrap();
+        bytes.extend(encode(&json!({"text":"y".repeat(20_000)})).unwrap());
+        let mut decoder = Decoder::default();
+        let (most, end) = bytes.split_at(limits::JSON_BYTES - 200);
+        assert_eq!(decoder.push(most).unwrap(), []);
+        let read = decoder.push(end).unwrap();
+        assert_eq!((read.len(), &read[0]), (2, &Message::Value(first)));
     }
 }

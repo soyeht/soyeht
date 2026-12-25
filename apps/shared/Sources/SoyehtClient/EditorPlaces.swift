@@ -2,7 +2,7 @@ import Foundation
 import SoyehtProtocol
 
 /// Where the person is in a file, in lines of the file: what a text view that is made anew cannot
-/// know, though its page is still held (contract 09, item 9f).
+/// know, though its page is still held (contract 09, item 9g).
 public struct EditorPlace: Sendable {
   /// What is at the top of the visible part, in points.
   public struct Top: Equatable, Sendable {

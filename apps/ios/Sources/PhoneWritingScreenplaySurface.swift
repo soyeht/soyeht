@@ -12,6 +12,9 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
   let writing: WritingDocumentView
   let file: EditorFileView
   let structure: WritingStructureResult
+  /// Where the pane was last asked to go (a scene of the list, an end of the document), which
+  /// updates it. The coordinator reads it from the client (`takePage`).
+  let target: EditorNavigationTarget?
   let viewportSize: PaneLayoutSize
   let pageSize: PaneLayoutSize
   let fitScale: Double
@@ -33,14 +36,20 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
     context.coordinator.update(scrollView)
   }
 
-  @MainActor final class Coordinator: NSObject, UIScrollViewDelegate, UITextViewDelegate {
+  @MainActor
+  final class Coordinator: NSObject, UIScrollViewDelegate, UITextViewDelegate,
+    WritingChangeCoordinator
+  {
     var parent: PhoneWritingScreenplaySurface
+    var client: EngineClient { parent.client }
+    var file: EditorFileView { parent.file }
     private let pageView = UIView()
-    private let textView = UITextView()
+    let textView = PhoneWritingTextView()
     private let elementButton = UIButton(type: .system)
     private weak var outerScrollView: UIScrollView?
-    private var text = WritingViewportText()
-    private var renderedIdentity: String?
+    let caret = EditorCaretKeeper()
+    var text = WritingViewportText()
+    private var renderedStyle: String?
     private var applying = false
 
     init(_ parent: PhoneWritingScreenplaySurface) {
@@ -67,6 +76,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       pageView.layer.borderWidth = 1 / UIScreen.main.scale
 
       textView.delegate = self
+      listen()
       textView.backgroundColor = UIColor(PhonePalette.face)
       textView.isEditable = true
       textView.isSelectable = true
@@ -110,10 +120,9 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       return scrollView
     }
 
+    func redraw() { if let outerScrollView { update(outerScrollView) } }
+
     func update(_ scrollView: UIScrollView) {
-      if textView.isEditable != parent.file.takesEdits {
-        textView.isEditable = parent.file.takesEdits
-      }
       let page = CGSize(width: parent.pageSize.width, height: parent.pageSize.height)
       if pageView.bounds.size != page {
         pageView.frame = CGRect(origin: .zero, size: page)
@@ -133,20 +142,18 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       updateTextScrolling(scrollView)
       updateAccessibilityValue(scale: desired)
 
-      guard let viewport = parent.file.viewport else { return }
-      let identity = [
-        viewport.file.revision,
-        String(viewport.fromLine),
-        String(viewport.toLine),
+      guard let (_, taken, landing) = takePage() else { return }
+      // This pane does not page as it is scrolled, so it shows the page of the caret.
+      if taken != nil { caret.bringBack() }
+      let style = [
         parent.writing.document.sidecarRevision,
         String(describing: SoyehtThemeStore.shared.activeTheme),
       ].joined(separator: ":")
-      if identity != renderedIdentity {
-        let selection = text.show(
-          viewport, selection: textView.selectedRange, lineMove: parent.file.lineMove)
-        renderedIdentity = identity
-        render(selection: selection)
+      if taken != nil || style != renderedStyle {
+        renderedStyle = style
+        render(selection: taken ?? textView.selectedRange)
       }
+      if landing != nil { textView.showLanding() }
       updateElementMenu()
     }
 
@@ -180,7 +187,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
 
     func textViewDidChangeSelection(_ textView: UITextView) {
       guard !applying else { return }
-      text.selected(textView.selectedRange)
+      placeCaret()
       parent.onSelectionActivity(textView.selectedRange.length > 0)
       updateElementMenu()
     }
@@ -189,14 +196,25 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       _ textView: UITextView, shouldChangeTextIn range: NSRange,
       replacementText: String
     ) -> Bool {
-      if !applying {
-        make(parent.file.screenplayTyping(in: text, range: range, replacement: replacementText))
-      }
-      return false
+      !applying && mayChange(range, replacementText)
+    }
+
+    func textViewDidChange(_ textView: UITextView) {
+      if !applying { sendChange() }
+    }
+
+    func textViewDidEndEditing(_ textView: UITextView) {
+      if !applying { endEditing() }
+    }
+
+    func edit(_ range: NSRange, _ replacement: String) {
+      make(parent.file.screenplayTyping(in: text, range: range, replacement: replacement))
+      textView.scrollRangeToVisible(textView.selectedRange)
     }
 
     private func updateElementMenu() {
-      guard let scrollView = outerScrollView else {
+      // The button belongs to the line of the caret.
+      guard let scrollView = outerScrollView, caret.away == nil else {
         elementButton.isHidden = true
         return
       }
@@ -278,10 +296,8 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
     }
 
     private func make(_ edit: ScreenplayTypingEdit?) {
-      guard let edit else { return }
-      text.source = edit.source
-      parent.client.enqueueEditorEdits(
-        fileId: parent.file.file.fileId, edits: [edit.wireEdit])
+      guard let edit, parent.client.type(edit, in: &text, caret: caret, of: parent.file.file.fileId)
+      else { return }
       render(selection: NSRange(location: edit.cursor, length: 0))
       parent.onEditingActivity()
       updateElementMenu()
@@ -304,7 +320,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       }
     }
 
-    private func render(selection: NSRange) {
+    func render(selection: NSRange) {
       applying = true
       textView.attributedText = PhoneScreenplayStyle.attributed(
         text, structure: parent.structure)

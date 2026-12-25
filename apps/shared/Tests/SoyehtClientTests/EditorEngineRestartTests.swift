@@ -124,28 +124,6 @@
     #expect(client.editorFiles[fileId]?.headerStatus == .saved)
   }
 
-  /// Another writer changes the line and the engine saves it; a key is typed on the old line before
-  /// its page is read again. The place it names is of the old line.
-  @MainActor @Test func aKeyThatRacesASavedChangeIsNotPutInAnotherPlace() async throws {
-    guard let (fixture, client, observer, _, fileId) = try await openNotes() else { return }
-    defer { fixture.tearDown(client, observer) }
-    let before = try #require(client.editorFiles[fileId]?.file)
-    let replaced = try await observer.replaceInEditorFile(
-      fileId, query: EditorFindOptions().query("one"), replacement: "not one", range: nil)
-    #expect(replaced.replaced == 1)
-    try await observer.saveEditorFile(fileId)
-    try await until { client.editorFiles[fileId]?.file.revision != before.revision }
-    // The page is not read yet.
-    #expect(client.shownText(fileId) == ["one", "two", ""])
-    client.type("!", after: 3, in: fileId)
-    await client.settleEditorWrites(fileId)
-
-    let engine = try await observer.previewEditorFile(fileId: fileId, source: .buffer)
-    #expect(engine.lines.map(\.text) == ["not one", "two", ""])
-    #expect(client.shownText(fileId) == ["one!", "two", ""])
-    #expect(client.editorFiles[fileId]?.takesEdits == false)
-  }
-
   /// Every answer is written twice on a real wire: the second is nobody's, so the edits after it
   /// go on from the revision of the first.
   @MainActor @Test func anAnswerThatArrivesTwiceIsTakenOnce() async throws {

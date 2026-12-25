@@ -74,9 +74,7 @@ import Testing
 @MainActor @Test func aFailureOnThisSideHoldsTheEditsOnlyUntilTheNextKeystroke() async throws {
   let engine = FakeFileEngine(lines: ["one"])
   try await engine.open()
-  engine.unreadableAnswer = ClientFailure.invalidFrame
-  engine.type("!", line: 0, column: 3)
-  await engine.client.settleEditorWrites("file-1")
+  await engine.typeWithAnUnreadableAnswer()
   #expect(engine.client.problem == ClientFailure.invalidFrame.localizedDescription)
   #expect(engine.view?.headerStatus == .unsaved)
   #expect(engine.view?.takesEdits == true)
@@ -173,8 +171,7 @@ import Testing
   await engine.client.closePaneSavingEdits("pane-1")
   #expect(engine.client.problem == "a.txt: \(ClientPolicy.editorEditsCloseConflict)")
 
-  try await engine.client.keepEditorDraft(
-    fileId: "file-1", baseRevision: engine.document.revision)
+  try await engine.keepDraft(at: engine.document.revision)
   #expect(engine.view?.takesEdits == true)
   #expect(engine.lines == [engine.fullPaste + engine.fullPaste + "one!"])
 }
@@ -382,8 +379,7 @@ import Testing
     engine.client.closeConfirmation(forPane: "pane-1")?.message
       == ClientPolicy.editorEditsLostOnClose)
 
-  try await engine.client.keepEditorDraft(
-    fileId: "file-1", baseRevision: engine.document.revision)
+  try await engine.keepDraft(at: engine.document.revision)
 
   #expect(engine.lines == ["one!?"])
   #expect(!engine.conflicted)
@@ -455,7 +451,7 @@ import Testing
   await engine.client.settleEditorWrites("file-1")
   #expect(
     engine.view?.refusal?.text
-      == "Edited file exceeds the editor size limit \(ClientPolicy.editorEditsPausedRetry)")
+      == "Edited file exceeds the editor size limit. \(ClientPolicy.editorEditsPausedRetry)")
   #expect(engine.shown == ["one!"])
   #expect(engine.client.problem == nil)
 }
@@ -466,7 +462,7 @@ import Testing
   engine.type("?", line: 0, column: 4)
   await engine.client.settleEditorWrites("file-1")
   #expect(
-    engine.view?.refusal?.text == "The disk is full \(ClientPolicy.editorEditsPausedRetry)")
+    engine.view?.refusal?.text == "The disk is full. \(ClientPolicy.editorEditsPausedRetry)")
   #expect(engine.view?.refusal?.offersRetry == true)
   #expect(engine.client.filesWithUnsentEdits.map(\.fileId) == ["file-1"])
   #expect(engine.writes.map(\.text) == ["!"])
@@ -496,7 +492,7 @@ import Testing
   #expect(EditorEditRefusal(ClientFailure.invalidFrame) == nil)
   let gone = EditorEditRefusal(ClientFailure.remote(ErrorKind.not_found.rawValue, "No such file"))
   #expect(gone?.offersRetry == false)
-  #expect(gone?.text == "No such file \(ClientPolicy.editorEditsPaused)")
+  #expect(gone?.text == "No such file. \(ClientPolicy.editorEditsPaused)")
 }
 
 /// The person agreed to lose the text: the pane closes, and nothing is said of it.
@@ -624,10 +620,7 @@ func aCloseStartsOverAfter(_ news: NewsForAClose) async throws {
 }
 
 @MainActor @Test func aPaneThatClosedMeanwhileTellsThePersonWhatWasLost() async throws {
-  let engine = FakeFileEngine(lines: ["one"])
-  try await engine.open()
-  engine.client.disconnect()
-  engine.type("!", line: 0, column: 3)
+  let engine = try await FakeFileEngine.typedOffline()
   engine.paneOpen = false
   try await engine.connect()
   #expect(engine.client.problem == "\(ClientPolicy.editorEditsLostWithPane) src/a.txt")

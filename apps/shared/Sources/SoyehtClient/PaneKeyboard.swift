@@ -7,6 +7,9 @@
   /// the keyboard up with the selection, and a view behind another tab never has it. After that it
   /// is wherever the person puts it.
   ///
+  /// An overlay that closes gives the keyboard back to what had it (`OverlayKeyboardView`), and asks
+  /// this for the pane that was chosen in it.
+  ///
   /// Each such view has one: the terminal, the text of the code editor and of a writing pane.
   @MainActor public final class PaneKeyboard {
     public struct State: Equatable, Sendable {
@@ -28,6 +31,8 @@
     private weak var view: NSView?
     /// The view has not had the keyboard since its pane was selected or it was drawn.
     private var owed = true
+    /// The view was just drawn, and something else in the window was typed into then.
+    private var waits = false
     /// What the person did last, which a test has none of.
     var lastEvent: @MainActor () -> NSEvent? = { NSApplication.shared.currentEvent }
 
@@ -38,15 +43,14 @@
       self.state = state
       self.view = view
       state.keyboards?.join(self)
-      let opens = state.allowed && !old.allowed
-      if state.selected, state.shown, !(old.selected && old.shown) { owed = true }
+      if state.selected, state.shown, !(old.selected && old.shown) { (owed, waits) = (true, false) }
       if !state.allowed, old.allowed, view.window?.firstResponder === view { owed = true }
       guard let window = view.window else { return }
       if !state.takes {
         if old.takes || !state.shown, window.firstResponder === view {
           window.makeFirstResponder(nil)
         }
-      } else if owed || (opens && !(window.firstResponder is any NSTextInputClient)) {
+      } else if owed, !(waits && isTypedElsewhere(in: window)) {
         take(view, in: window)
       }
     }
@@ -58,7 +62,25 @@
         owed = true
         return
       }
-      if owed, state.takes { take(view, in: window) }
+      guard owed, state.takes else { return }
+      guard isTypedElsewhere(in: window) else { return take(view, in: window) }
+      // A selection takes the keyboard from every field (`clear`), so the person went to this one
+      // after it, unless the field goes in the drawing that brings this view.
+      waits = true
+      DispatchQueue.main.async { [weak self] in self?.isDrawn() }
+    }
+
+    private func isDrawn() {
+      guard waits else { return }
+      waits = false
+      guard owed, state.takes, let view, let window = view.window else { return }
+      if isTypedElsewhere(in: window) { owed = false } else { take(view, in: window) }
+    }
+
+    /// Whether the person types into something that is not the view of a pane.
+    private func isTypedElsewhere(in window: NSWindow) -> Bool {
+      window.firstResponder is any NSTextInputClient
+        && !(window.firstResponder is any PaneKeyboardView)
     }
 
     /// Another pane is selected. A view with the keyboard gives it up; any other waits to be drawn.
@@ -84,11 +106,12 @@
       return view.window?.firstResponder === view
     }
 
-    /// The pane is selected now, and so shown. Its view takes the keyboard, which nothing has. It may
-    /// have taken it already and lost it: as a composer gives the keyboard up SwiftUI can draw the
-    /// panes, and the keyboard this view takes then goes with the composer's.
+    /// The pane is selected now, and so shown. Its view takes the keyboard, which nothing has, or
+    /// which was held for the pane left: one that closes, or one that asked for a field
+    /// (`fieldComing`). It may have taken it already and lost it: as a composer gives the keyboard
+    /// up SwiftUI can draw the panes, and the keyboard this view takes then goes with the composer's.
     fileprivate func enter() {
-      guard let view, let window = view.window, window.firstResponder === window else { return }
+      guard let view, view.window?.keyboardIsFree == true else { return }
       owed = true
       var entered = state
       (entered.selected, entered.shown) = (true, true)
@@ -96,11 +119,23 @@
     }
 
     /// The pane was selected before, and the composer of a pane left says only now what became of the
-    /// keyboard. The view takes it as its pane was drawn last, which can be hidden.
+    /// keyboard. The view takes it as its pane was drawn last, which can be hidden, and only from the
+    /// window itself: one that is held is for a field that comes or a pane that closes.
     fileprivate func takeBack() {
       guard let view, let window = view.window, window.firstResponder === window else { return }
       owed = true
       update(view, state)
+    }
+
+    /// The pane was chosen in an overlay that is gone, which its next drawing says too. Whether its
+    /// view has the keyboard.
+    func chosen() -> Bool {
+      guard let view, let window = view.window else { return false }
+      var chosen = state
+      (chosen.selected, chosen.shown, chosen.allowed) = (true, true, true)
+      owed = true
+      update(view, chosen)
+      return window.firstResponder === view
     }
 
     /// A view that is kept is drawn at another place, which need not take it out of its window.
@@ -120,6 +155,11 @@
       let field = editor.delegate as? NSView ?? editor
       return field.convert(field.bounds, to: nil).contains(event.locationInWindow)
     }
+  }
+
+  /// The view a pane is typed into.
+  @MainActor protocol PaneKeyboardView: NSView {
+    var keyboard: PaneKeyboard { get }
   }
 
   /// The keyboards of the panes of one client. A selection moves the keyboard here, at once: the

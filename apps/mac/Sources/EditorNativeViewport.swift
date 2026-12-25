@@ -68,6 +68,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     /// of the page before the first draw, and the editor measurements run on TextKit 1.
     let textView = EditorTextView(usingTextLayoutManager: false)
     let caret = EditorCaretKeeper()
+    let pager = EditorPager()
     private var hostView: EditorViewportHostView?
     private weak var scrollView: NSScrollView?
     private var gutter: EditorLineGutter?
@@ -92,7 +93,6 @@ struct EditorNativeViewport: NSViewRepresentable {
     private var language = EditorLanguage.plain_text
     private var vim = EditorVimMachine()
     private var wasVimEnabled = false
-    private var requestedViewportStart: UInt32?
     /// Undo and redo, and the keys that wait until the text of one is on screen.
     let history = EditorHistoryKeys()
     /// While the engine refuses what was typed the text is only read, selected and copied.
@@ -110,7 +110,6 @@ struct EditorNativeViewport: NSViewRepresentable {
 
     #if SOYEHT_PERFORMANCE_METER
       var performanceTextView: EditorTextView { textView }
-      var onPerformanceViewportRequested: ((UInt32) -> Void)?
       var isPerformanceLoadingViewport = false
     #endif
 
@@ -134,6 +133,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       let gutter = EditorLineGutter(scrollView: scroll, textView: textView)
       self.gutter = gutter
       scrollView = scroll
+      pager.shown = { [weak self] in self?.shownLines() }
       let host = EditorViewportHostView(scrollView: scroll, gutter: gutter)
       hostView = host
       DispatchQueue.main.async { [weak self] in
@@ -164,13 +164,14 @@ struct EditorNativeViewport: NSViewRepresentable {
       let content =
         "\(view.pageIdentity):\(diagnosticIdentity(view.diagnostics)):\(SoyehtThemeStore.shared.activeTheme.rawValue)"
       caret.follow(page.file.fileId, in: parent.client)
+      pager.follow(page.file.fileId, in: parent.client)
       history.follow(page.file.fileId, in: parent.client)
       let drawing = caret.drawing(
         of: view.pageRead, isOnScreen: renderedContent == content && renderedTo == page.toLine)
       if drawing == .keepsText { return }
       let viewport = placeWindow(page, content: content, diagnostics: view.diagnostics)
       viewportStart = viewport.fromLine
-      if requestedViewportStart == page.fromLine { requestedViewportStart = nil }
+      pager.drew(page)
       gutter?.update(
         startLine: viewport.fromLine, markers: parent.diffMarkers,
         agentReviewLines: parent.agentReviewLines,
@@ -199,7 +200,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       applyFind(viewport)
       history.drew(page: view.pageRead, target: parent.navigationTarget?.id)
       settleTop()
-      requestViewportIfNeeded()
+      pager.needsPage()
       if windowTop(page) != displayTop, !textView.hasMarkedText() {
         DispatchQueue.main.async { [weak self] in self?.moveWindowIfNeeded() }
       }
@@ -240,9 +241,8 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func presentFind(replace: Bool) {
-      let range = textView.selectedRange()
-      let text = range.length > 0 ? (textView.string as NSString).substring(with: range) : nil
-      parent.find?.present(replace: replace, selection: selectedTextRange(), selectedText: text)
+      guard let find = parent.find else { return }
+      textView.openFind(find, replace: replace, selection: selectedTextRange())
     }
 
     func findNext(backward: Bool) {
@@ -283,7 +283,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       guard !updating else { return }
       settleTop()
       moveWindowIfNeeded()
-      requestViewportIfNeeded()
+      pager.needsPage()
     }
 
     private var shownTop: EditorPlace.Top? {
@@ -452,13 +452,12 @@ struct EditorNativeViewport: NSViewRepresentable {
       return UInt32(clamping: Int(top / Self.lineHeight))
     }
 
-    private func requestViewportIfNeeded() {
+    private func shownLines() -> EditorPager.Shown? {
       #if SOYEHT_PERFORMANCE_METER
-        if isPerformanceLoadingViewport { return }
+        if isPerformanceLoadingViewport { return nil }
       #endif
-      guard let scrollView, let viewport = parent.view.viewport,
-        requestedViewportStart == nil, owedTop == nil
-      else { return }
+      // A view that is owed its place is not where the person left it yet.
+      guard let scrollView, let viewport = parent.view.viewport, owedTop == nil else { return nil }
       let visibleTop = max(
         0, scrollView.contentView.bounds.minY - PaneLayoutContentMetrics.editorTextInset)
       let visibleFrom = wrapLayout.logicalLine(
@@ -466,36 +465,8 @@ struct EditorNativeViewport: NSViewRepresentable {
         fromLine: shownViewport?.fromLine ?? viewport.fromLine)
       let visibleLines = UInt32(
         clamping: Int(ceil(scrollView.contentSize.height / Self.lineHeight)) + 2)
-      guard
-        let start = EditorViewportPaging.requestedStart(
-          visibleFrom: visibleFrom, visibleLines: visibleLines,
-          loadedFrom: viewport.fromLine, loadedTo: viewport.toLine,
-          totalLines: viewport.file.lineCount,
-          askedLines: parent.view.viewportRequestedLines)
-      else { return }
-      let fileId = viewport.file.fileId
-      #if SOYEHT_PERFORMANCE_METER
-        if let onPerformanceViewportRequested {
-          requestedViewportStart = start
-          onPerformanceViewportRequested(start)
-          return
-        }
-      #endif
-      guard parent.client.readsEditorPages(fileId) else { return }
-      requestedViewportStart = start
-      let page = parent.view.pageRead
-      Task { @MainActor in
-        do {
-          try await parent.client.loadEditorViewport(
-            fileId: fileId, fromLine: start, scrolledOn: page)
-        } catch {
-          parent.client.reportEditorFailure(error, fileId: fileId)
-        }
-        requestedViewportStart = nil
-        // A page drawn while this request waited its turn could not ask for the next one. The
-        // client asks again only for a command that drew nothing, on the page it was dropped on.
-        if parent.view.pageRead != page { requestViewportIfNeeded() }
-      }
+      return EditorPager.Shown(
+        visibleFrom: visibleFrom, visibleLines: visibleLines, of: parent.view)
     }
 
     func insert(_ inserted: String, ranges: [NSRange]) -> Bool {
@@ -619,6 +590,8 @@ struct EditorNativeViewport: NSViewRepresentable {
 
     private func configureTextView() {
       (textView.delegate, textView.documentEngine) = (self, parent.client)
+      // Drawn at a caret that is not on screen, a composition would be committed there.
+      textView.onCompose = { [weak self] in self?.bringsCaretBack() == true }
       textView.inputDelegate = self
       textView.isRichText = false
       textView.importsGraphics = false

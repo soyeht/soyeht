@@ -226,6 +226,26 @@ private func reply(_ paneId: String, _ text: String, complete: Bool) throws -> J
   #expect(!drafts.hadFocus("v"), "it had no keyboard when it was left")
 }
 
+/// The keyboard is for the pane the person went to, whatever the composer says late.
+@MainActor @Test func whatAComposerSaysLateIsForThePaneSelected() {
+  let drafts = AgentPromptDrafts()
+  func says(
+    _ focused: Bool, returned: Bool = false, selected: Bool
+  ) -> AgentPromptDrafts.LateFocus? {
+    drafts.focusChanged(focused, returned: returned, for: "v", selected: selected)
+  }
+  #expect(says(true, returned: true, selected: false) == .took, "it got it after the person left")
+  #expect(!drafts.hadFocus("v"))
+  #expect(says(true, returned: true, selected: true) == nil)
+  #expect(drafts.hadFocus("v"))
+  drafts.leave("v")
+  #expect(says(false, selected: false) == .lost, "the pane selected may have lost it too")
+  #expect(drafts.hadFocus("v"))
+  #expect(says(true, selected: false) == nil, "a click in it, which selects its pane")
+  #expect(says(false, selected: true) == nil, "the person left it for its own pane")
+  #expect(!drafts.hadFocus("v"))
+}
+
 /// What the field of a composer that is passed over says of its cursor is not where the person was.
 @available(macOS 15, iOS 18, *)
 @MainActor @Test func aCaretThatIsKeptStaysUntilItIsTaken() {
