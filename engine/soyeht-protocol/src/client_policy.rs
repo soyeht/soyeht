@@ -42,6 +42,7 @@ pub const CAPS_FILE_LINKS: usize = 128;
 pub const CAPS_WEB_LINKS: usize = 128;
 pub const CAPS_MODEL_PAGES: usize = 32;
 pub const CAPS_TICKER_HISTORY: usize = 3;
+pub const CAPS_TICKER_SUBJECT_CHARS: usize = 60;
 pub const CAPS_INBOX_SUMMARY_CHARS: usize = 120;
 pub const CAPS_HELD_MESSAGES: usize = 300;
 pub const CAPS_HELD_MOVE_NOTES: usize = 32;
@@ -55,6 +56,7 @@ pub const CAPS_REQUESTS_QUEUED: usize = 128;
 pub const CAPS_SERVICE_REPORT_BYTES: usize = 65536;
 pub const CAPS_BRIDGE_PREAMBLE_BYTES: usize = 65536;
 pub const CAPS_BRIDGE_STDERR_BYTES: usize = 16384;
+pub const CAPS_EDITOR_UNSENT_BYTES: usize = 4194304;
 pub const PAGE_SIZE_QUEUE: u32 = 64;
 pub const PAGE_SIZE_HARNESSES: u32 = 64;
 pub const PAGE_SIZE_MODELS: u32 = 64;
@@ -67,6 +69,15 @@ pub const TERMINAL_NOT_TAKING_INPUT: &str =
     "The terminal is not taking input. What was typed or pasted after that point was not sent.";
 pub const HARNESS_SWITCH_TITLE: &str = "Switch agent";
 pub const HARNESS_SWITCH_HANDOVER: &str = "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.";
+pub const HARNESS_SWITCH_STARTING: &str = "Starting {agent}…";
+pub const HARNESS_SWITCH_STARTING_DETAIL: &str =
+    "The conversation is being handed over. You can send a message once it has started.";
+pub const HARNESS_SWITCH_FAILED: &str = "The switch failed.";
+pub const HARNESS_SWITCH_FAILED_RESTORED: &str =
+    "The switch failed. The original agent is still running.";
+pub const SIGN_OUT_QUESTION: &str = "Sign out of the agent?";
+pub const SIGN_OUT_DETAIL: &str =
+    "The agent restarts and asks for a sign-in again. The conversation is kept.";
 pub const HARNESSES_LOADING: &str = "Loading agents…";
 pub const HARNESSES_NONE: &str = "No other agents";
 pub const HARNESSES_RESCAN: &str = "Check agents again";
@@ -85,6 +96,32 @@ pub const EDITOR_SAVE_FULL: &str =
 pub const EDITOR_SAVE_OTHER: &str =
     "Couldn't save this file. The engine keeps trying; save again to retry now.";
 pub const EDITOR_SAVE_AGAIN: &str = "Save again";
+pub const EDITOR_NOT_CONNECTED: &str = "Not connected. Your changes are kept here.";
+pub const EDITOR_NOT_CONNECTED_CARET_AWAY: &str =
+    "Not connected. Your changes are kept. Click in the text to type.";
+pub const EDITOR_KEYS_NOT_TYPED: &str = "Not everything you typed was added, because the text around the caret could not be loaded. Click in the text and type again.";
+pub const EDITOR_EDITS_STALE: &str = "The file changed before your last changes were saved.";
+pub const EDITOR_EDITS_PAUSED: &str = "Typing is paused. Copy what you need first.";
+pub const EDITOR_EDITS_PAUSED_RETRY: &str =
+    "Typing is paused. Try again, or copy what you need first.";
+pub const EDITOR_EDITS_DISCARD: &str = "Discard mine, load current text";
+pub const EDITOR_EDITS_HELD: &str = "Your last changes are not in the file yet.";
+pub const EDITOR_EDITS_LOST_ON_CLOSE: &str = "Its last changes are not saved and will be lost.";
+pub const EDITOR_EDITS_LOST_WITH_PANE: &str =
+    "An editor tab was closed before its last changes were saved:";
+pub const EDITOR_EDITS_FULL: &str = "Too much text is waiting for the connection. Typing comes back by itself once your changes are sent.";
+pub const EDITOR_EDITS_FULL_SENDING: &str = "Too much text is waiting to be sent. Typing comes back by itself once your changes are in the file.";
+pub const EDITOR_EDITS_FULL_CONFLICT: &str = "Too much text is waiting for your choice. Typing comes back once you choose which version to keep.";
+pub const EDITOR_EDITS_CLOSE_OFFLINE: &str = "The last changes are not in the file yet, so it stays open. Close it again when Soyeht is connected and has sent them.";
+pub const EDITOR_EDITS_CLOSE_HELD: &str = "The last changes are not in the file yet, so it stays open. Close it again once they are sent, or discard them first.";
+pub const EDITOR_EDITS_CLOSE_AGAIN: &str =
+    "The last changes are not in the file yet, so it stays open. Close it again to try once more.";
+pub const EDITOR_EDITS_CLOSE_CONFLICT: &str = "The last changes are not in the file yet, so it stays open. Choose which version to keep first.";
+pub const EDITOR_DISCARD_QUESTION: &str = "Discard your last changes?";
+pub const EDITOR_DISCARD_NOTE: &str =
+    "They are not in the file and cannot be brought back. Copy what you need first.";
+pub const EDITOR_DISCARD_KEEP: &str = "Keep my changes";
+pub const EDITOR_DISCARD_FAILED: &str = "Nothing was discarded, because the current text could not be loaded. Check the connection and discard again.";
 pub const DIAGNOSTICS_TITLE: &str = "Diagnostics";
 pub const DIAGNOSTICS_SUMMARY: &str = "Copies a report of this Soyeht and its recent logs, with paths, names, addresses and tokens removed, to paste into a support message.";
 pub const DIAGNOSTICS_ACTION: &str = "Copy diagnostics";
@@ -97,6 +134,7 @@ pub const KEEP_AWAKE_MODE_ALWAYS: &str = "Always";
 pub const KEEP_AWAKE_MODE_WHILE_WORKING: &str = "While an agent works";
 pub const KEEP_AWAKE_AGENT_WORKING: &str = "Awake: an agent is working.";
 pub const KEEP_AWAKE_AGENT_IDLE: &str = "Idle: no agent is working.";
+pub const KEEP_AWAKE_STAYS_UNTIL: &str = "Stays awake until {time}.";
 pub const KEEP_AWAKE_TITLE: &str = "Keep awake";
 pub const KEEP_AWAKE_HELP: &str =
     "Keep the computer awake for agents. The screen can still turn off.";
@@ -110,6 +148,8 @@ pub const KEEP_AWAKE_BATTERY_FLOOR_TITLE: &str = "On battery, keep awake down to
 pub const KEEP_AWAKE_BATTERY_FLOOR_ONLY: &str = "Never on battery";
 pub const KEEP_AWAKE_UNSUPPORTED: &str = "This computer cannot be kept awake from Soyeht.";
 pub const KEEP_AWAKE_FAILED: &str = "Soyeht could not keep the computer awake. Try again.";
+pub const KEEP_AWAKE_NEEDS_APPROVAL: &str = "To keep running with the lid closed, approve Soyeht once in System Settings > General > Login Items.";
+pub const KEEP_AWAKE_APPROVE: &str = "Open System Settings";
 pub const COPY_CODE: &str = "Copy code";
 pub const COPIED_CODE: &str = "Copied";
 pub const CRASH_NOTICE_TITLE: &str = "Soyeht closed unexpectedly";
@@ -312,6 +352,13 @@ pub const MOVE_PAUSED_CANCELLING_HERE: &str =
     "This computer did not answer the cancel, so the move is not undone here yet.";
 pub const MOVE_PAUSED_COMMITTING: &str =
     "This computer is still finishing the move to {machine}. Cancel the move again in a moment.";
+pub const MOVE_PAUSED_SOURCE_AWAY: &str = "{source} is not answering. You can close this: the move stays as it is, and it is shown here again when {source} answers.";
+pub const MOVE_PAUSED_COMPUTER_GONE: &str = "This window no longer reaches the Soyeht this move went to, on {machine}. You can close this: the move stays open on {source}, and this pane still offers to end it.";
+pub const MOVE_NOT_IN_WINDOW: &str = "The Soyeht this session moved to, on {machine}, is not in this window. You can release the session here.";
+pub const MOVE_RELEASE_QUESTION: &str = "If {machine} started the session, it is still running there. Releasing it here starts it again on {source}.";
+pub const MOVE_RELEASE_KEEP: &str = "Keep it as it is";
+pub const MOVE_RELEASE_IN: &str =
+    "It is too soon to release this session on {source}. You can do it in {duration}.";
 pub const MOVE_BRING_BACK_NEEDS_COMPUTER: &str =
     "Bring it back needs {machine}, which this window does not reach.";
 pub const MOVE_OPEN_THERE_NOT_YET: &str = "A session on {machine} can't be opened from here yet.";
@@ -432,6 +479,7 @@ pub const VOICE_BUFFERED_FINALIZE_MS_PER_AUDIO_SECOND: u64 = 500;
 pub const VOICE_BARGE_IN_MS: u64 = 350;
 pub const VOICE_PROBE_TIMEOUT_MS: u64 = 1500;
 pub const VOICE_HALF_DUPLEX_TAIL_MS: u64 = 300;
+pub const VOICE_START_DEADLINE_MS: u64 = 5000;
 pub const VOICE_WATCHDOG_MS: u64 = 3000;
 pub const VOICE_FIRST_BUFFER_MS: u64 = 10000;
 pub const VOICE_OUTPUT_TICK_MS: u64 = 16;

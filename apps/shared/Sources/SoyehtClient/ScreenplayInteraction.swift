@@ -1,27 +1,48 @@
 import Foundation
 import SoyehtProtocol
 
-public struct ScreenplayAdvanceEdit: Equatable, Sendable {
-  public let range: NSRange
-  public let replacement: String
-
-  public init(range: NSRange, replacement: String) {
-    self.range = range
-    self.replacement = replacement
-  }
+struct ScreenplayAdvanceEdit: Equatable, Sendable {
+  let range: NSRange
+  let replacement: String
 }
 
 public struct ScreenplayTypingEdit: Sendable {
+  /// The text after the edit, and the range of the text before it that `wireEdit` replaces.
   public let source: String
+  public let range: NSRange
   public let cursor: Int
   public let activeLine: UInt32
   public let wireEdit: TextEdit
+}
 
-  public init(source: String, cursor: Int, activeLine: UInt32, wireEdit: TextEdit) {
-    self.source = source
-    self.cursor = cursor
-    self.activeLine = activeLine
-    self.wireEdit = wireEdit
+/// Every edit of a screenplay's text, on each client: what is typed, what Return and Tab make and
+/// what the element menu writes. The text view's own `isEditable` stops only the first, so all
+/// three are nil while the file takes no edits, or while the text does not hold the caret.
+extension EditorFileView {
+  public func screenplayTyping(
+    in text: WritingViewportText, range: NSRange, replacement: String
+  ) -> ScreenplayTypingEdit? {
+    guard takesEdits, text.away == nil else { return nil }
+    return ScreenplayInteraction.typingEdit(
+      source: text.source, firstLine: text.firstLine, range: range, replacement: replacement)
+  }
+
+  /// Return, or Tab, at `cursor` in an element of `kind`.
+  public func screenplayAdvance(
+    in text: WritingViewportText, cursor: Int, kind: ScreenplayElementKind, tab: Bool
+  ) -> ScreenplayTypingEdit? {
+    ScreenplayInteraction.advanceEdit(source: text.source, cursor: cursor, kind: kind, tab: tab)
+      .flatMap { screenplayTyping(in: text, range: $0.range, replacement: $0.replacement) }
+  }
+
+  /// The line of `range` written as an element of `kind`: with `words`, or with its own.
+  public func screenplayLine(
+    in text: WritingViewportText, range: NSRange, words: String?, as kind: ScreenplayElementKind
+  ) -> ScreenplayTypingEdit? {
+    let source = text.source as NSString
+    guard NSMaxRange(range) <= source.length else { return nil }
+    let line = ScreenplayInteraction.formattedLine(words ?? source.substring(with: range), as: kind)
+    return screenplayTyping(in: text, range: range, replacement: line)
   }
 }
 
@@ -36,7 +57,7 @@ public struct ScreenplayLineProjection: Equatable, Sendable {
 }
 
 public enum ScreenplayInteraction {
-  public static func typingEdit(
+  static func typingEdit(
     source: String, firstLine: UInt32, range: NSRange, replacement: String
   ) -> ScreenplayTypingEdit? {
     let raw = source as NSString
@@ -52,7 +73,7 @@ public enum ScreenplayInteraction {
       EditorEditing.textPosition(
         text: updated, viewportStartLine: firstLine, utf16Offset: cursor)?.line ?? start.line
     return ScreenplayTypingEdit(
-      source: updated, cursor: cursor, activeLine: line,
+      source: updated, range: range, cursor: cursor, activeLine: line,
       wireEdit: TextEdit(range: .init(start: start, end: end), text: replacement))
   }
 
@@ -82,7 +103,7 @@ public enum ScreenplayInteraction {
     }
   }
 
-  public static func formattedLine(
+  static func formattedLine(
     _ source: String, as kind: ScreenplayElementKind
   ) -> String {
     let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -103,7 +124,7 @@ public enum ScreenplayInteraction {
     }
   }
 
-  public static func advanceEdit(
+  static func advanceEdit(
     source: String, cursor: Int, kind: ScreenplayElementKind, tab: Bool
   ) -> ScreenplayAdvanceEdit? {
     let raw = source as NSString

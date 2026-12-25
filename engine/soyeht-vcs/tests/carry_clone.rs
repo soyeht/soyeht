@@ -4,6 +4,7 @@
 mod common;
 
 use common::*;
+use soyeht_platform::git::Probe;
 use soyeht_vcs::carry::{self, Error};
 use std::{fs, path::PathBuf, time::Duration};
 
@@ -19,13 +20,21 @@ fn failing_clone(lab: &Pair, name: &str) -> carry::Result<PathBuf> {
         &lab.lab.root,
         name,
         "file",
+        Probe::system,
         limits(),
     )
 }
 
 fn clone_of(lab: &Pair, name: &str, protocols: &str) -> carry::Result<PathBuf> {
     let origin = lab.origin.to_str().unwrap();
-    carry::clone(origin, &lab.lab.root, name, protocols, limits())
+    carry::clone(
+        origin,
+        &lab.lab.root,
+        name,
+        protocols,
+        Probe::system,
+        limits(),
+    )
 }
 
 #[test]
@@ -63,7 +72,14 @@ fn a_clone_that_fails_leaves_no_folder_and_an_address_or_name_that_is_not_plain_
         let result = clone_of(&pair, name, "file");
         assert_eq!(result, Err(Error::ManifestInvalid), "{name:?}");
     }
-    let dash = carry::clone("--upload-pack=x", &pair.lab.root, "dash", "file", limits());
+    let dash = carry::clone(
+        "--upload-pack=x",
+        &pair.lab.root,
+        "dash",
+        "file",
+        Probe::system,
+        limits(),
+    );
     assert_eq!(dash, Err(Error::ManifestInvalid));
     // A folder that is there is never written into, and never removed.
     fs::create_dir_all(pair.lab.path("taken")).unwrap();

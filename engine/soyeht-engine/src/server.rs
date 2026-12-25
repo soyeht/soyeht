@@ -102,6 +102,7 @@ pub async fn run(config: Config) -> crate::errors::Result<Stop> {
     let _lock = singleton(&config.directory)?;
     let mut core = Core::open_with(&config.directory, config.hooks)?;
     core.use_port_of(config.profile);
+    core.host.power.use_helper_of(config.profile);
     if let Some(program) = config.supervisor_program {
         core.restart_supervisor_with(program);
     }
@@ -177,7 +178,7 @@ pub async fn run(config: Config) -> crate::errors::Result<Stop> {
             Ok(())
         })
         .await?;
-        crate::last_follow_ups::send(&core).await;
+        crate::last_follow_ups::finish(&core).await;
         fs::remove_file(socket)?;
         Ok::<(), Error>(())
     }
@@ -689,11 +690,13 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("soyeht-offload-timeout-{}", uuid::Uuid::new_v4()));
         let core = Arc::new(std::sync::Mutex::new(Core::open(&directory).unwrap()));
+        // The work goes on until the request has been answered.
+        let (release, gate) = std::sync::mpsc::channel::<()>();
         let offload = crate::offload::Offload::new(
             "bounded work timed out",
             Duration::from_millis(5),
-            || {
-                std::thread::sleep(Duration::from_millis(50));
+            move || {
+                gate.recv_timeout(Duration::from_secs(30)).ok();
                 Ok(())
             },
             |_, result| result.map(|()| Outcome::Queued),
@@ -703,6 +706,7 @@ mod tests {
             result,
             Err(Error::Internal(message)) if message == "bounded work timed out"
         ));
+        release.send(()).unwrap();
         drop(core);
         std::fs::remove_dir_all(directory).unwrap();
     }

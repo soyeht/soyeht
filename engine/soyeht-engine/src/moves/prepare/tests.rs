@@ -7,7 +7,7 @@ use crate::{
     ports::testing::FixedClock,
     spawn_retry::MAX_ATTEMPTS,
     supervisor_handle::Supervisor,
-    test_panes::{Answering, Spawning, core_with_agent},
+    test_panes::{Answering, Spawning, core_with_agent, handshaken_connection},
 };
 use soyeht_ptyd::{
     wire::{Instance, ProcessKind, Request, Response, Spawn},
@@ -259,5 +259,39 @@ fn a_release_starts_an_agent_that_had_stopped_and_leaves_its_attention_item() {
     release(&mut core, row);
     assert!(runs(&core), "{:?}", shown(&core));
     assert_eq!(attention(&core), stopped);
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn a_prepared_move_records_the_folder_it_captures() {
+    let (mut core, directory) = core_with_agent(&[]);
+    core.background = crate::offload::Background::inline();
+    let cwd = core.panes[AGENT].stored.pane.cwd.clone();
+    let (connection, _messages) = handshaken_connection(&mut core);
+    let request = json!({"jsonrpc":"2.0","id":"ask","method":method::MOVE_PREPARE,
+        "params":{"moveId":"move","paneId":AGENT,"idempotencyKey":"prepare",
+            "peer":{"engineId":"other","name":"Studio"}}});
+    core.dispatch(&connection, request).unwrap();
+    let row = moves::get(&core.store, "move").unwrap().unwrap();
+    assert_eq!(row.repository, Some(cwd));
+    crate::test_paths::remove_after(core, directory);
+}
+
+/// A source's row names the person's own folder, which the end of a move removes nothing from.
+#[test]
+fn a_sources_row_gives_no_worktree_and_no_folder_to_remove() {
+    let (core, directory) = core_with_agent(&[]);
+    let peer = MovePeer {
+        engine_id: "other".into(),
+        name: "Studio".into(),
+    };
+    let mut row = row_of_a_test(&core, "move", AGENT, peer).unwrap();
+    row.branch = Some("main".into());
+    for workspace in [row.workspace_id.clone(), None] {
+        row.workspace_id = workspace;
+        assert!(row.repository.is_some());
+        assert!(crate::moves::clean::of(&row).is_none());
+        assert_eq!(crate::moves::clone::abandoned(&row), None);
+    }
     crate::test_paths::remove_after(core, directory);
 }

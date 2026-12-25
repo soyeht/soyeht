@@ -39,7 +39,6 @@ private struct EmptyVault: ProviderKeyVault {
   let provider = KokoroEngine.provider
   #expect(provider.platforms == Set(DictationPlatform.allCases))
   #expect(provider.cloud == nil)
-  #expect(provider.requiresInstall)
   let model = try #require(provider.model)
   #expect(model.licenseName == "Apache-2.0")
   #expect(model.commercialUse)

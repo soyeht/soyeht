@@ -1,8 +1,9 @@
 //! `pane.prompt`: a message for the queue of an agent, and the files sent with it.
 //!
-//! The bytes are written and flushed off the Core lock (ADR 0079) before the message joins the
-//! queue, so the agent is never given a path whose file could be lost. That work belongs to the engine
-//! and not to the connection: a phone that goes away meanwhile has sent its message.
+//! The bytes are written and flushed, and a file of this computer is looked up, off the Core lock
+//! (ADR 0079) before the message joins the queue, so the agent is never given a path whose file
+//! could be lost. That work belongs to the engine and not to the connection: a phone that goes away
+//! meanwhile has sent its message.
 
 use super::{
     Changes, attachments::PreparedAttachment, methods::queued, staging::Claim, state::State,
@@ -11,26 +12,23 @@ use crate::{
     caller::Caller,
     core::Core,
     dispatch::Outcome,
-    errors::{self, Error, Result},
+    errors::{self, Result},
+    job_answer::{self, Answer},
     model::StoredPane,
     offload::Offload,
 };
 use serde_json::{Value, json};
-use soyeht_protocol::{PromptAttachment, PromptOrigin, RpcError, method};
-use std::{
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
+use soyeht_protocol::{PromptAttachment, PromptOrigin, client_policy::REQUEST_TIMEOUT_MS, method};
+use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
 
-/// How long the files of a message may take. A client gives a request up after 12 s, and then the
-/// message is refused and not sent behind its back.
+/// How long the files of a message may take. After it the message is refused, before its client gives
+/// up, and is not sent when its files are there at last.
 const FILES_WAIT: Duration = Duration::from_secs(10);
-const WAIT_SLACK: Duration = Duration::from_secs(1);
-
-/// What the request is answered with. The first answer stands: a message that was refused for the
-/// time it took is not queued when its files are there at last.
-type Answer = Arc<OnceLock<std::result::Result<Value, RpcError>>>;
+const _: () = assert!(
+    FILES_WAIT.as_millis() + job_answer::WAIT_SLACK.as_millis() < REQUEST_TIMEOUT_MS as u128,
+    "a client gives up before it is told"
+);
 
 pub(crate) fn prompt(
     core: &mut Core,
@@ -40,7 +38,7 @@ pub(crate) fn prompt(
 ) -> Result<Outcome> {
     let method = method::PANE_PROMPT;
     let caller = Caller::of(core, connection, method, params)?;
-    if files.iter().all(|file| file.sent().is_none()) {
+    if files.is_empty() {
         return queue(core, caller, params, &files).map(Outcome::Reply);
     }
     if let Some(result) = core.repeated_mutation(connection, method, params)? {
@@ -56,23 +54,30 @@ pub(crate) fn prompt(
     }
     let claim = core.agents.staging().claim(&files);
     let answer = Answer::default();
-    let end = Arc::clone(&answer);
+    let end = answer.clone();
+    let wait = core.hooks.prompt_files_wait().unwrap_or(FILES_WAIT);
     let (hooks, params) = (Arc::clone(&core.hooks), params.clone());
     core.background.run_alone(&job);
     core.spawn_prompt_background(
         job.clone(),
         move || {
             hooks.before_disk_work(method::PANE_PROMPT);
-            if let Err(error) = claim.write(&files) {
-                claim.discard();
-                return Err(error);
+            let found = files.into_iter().map(PreparedAttachment::found);
+            let stored = found
+                .collect::<Result<Vec<_>>>()
+                .and_then(|files| claim.write(&files).map(|()| files));
+            match stored {
+                Ok(files) => Ok((claim, files)),
+                Err(error) => {
+                    claim.discard();
+                    Err(error)
+                }
             }
-            Ok((claim, files))
         },
         move |core, written| {
             let result = written
                 .and_then(|(claim, files)| settle(core, caller, &params, &files, claim, &end));
-            end.get_or_init(|| result.map_err(errors::wire));
+            end.give(result);
             Ok(())
         },
         |_| true,
@@ -83,8 +88,8 @@ pub(crate) fn prompt(
     // The requests behind it on the connection wait: a second message comes after the first.
     Ok(Outcome::Offload(Offload::new(
         "The files of the message took too long",
-        FILES_WAIT + WAIT_SLACK,
-        move || Ok(done.wait(FILES_WAIT)),
+        wait + job_answer::WAIT_SLACK,
+        move || Ok(done.wait(wait)),
         move |core, _| {
             core.apply_background();
             answered(&answer)
@@ -94,14 +99,15 @@ pub(crate) fn prompt(
 
 fn answered(answer: &Answer) -> Result<Outcome> {
     let late = || {
-        errors::wire(errors::internal(
-            "The files of the message could not be written in time; it was not sent",
-        ))
+        answer.give(Err(errors::internal(
+            "The files of the message could not be stored in time; it was not sent",
+        )));
+        answer.given()
     };
-    match answer.get_or_init(|| Err(late())) {
-        Ok(result) => Ok(Outcome::Reply(result.clone())),
-        Err(error) => Err(Error::RecordedRpc(error.clone())),
-    }
+    let given = answer.given().or_else(late);
+    given
+        .ok_or_else(|| errors::internal("The message was not answered"))?
+        .map(Outcome::Reply)
 }
 
 /// The files are on the disk: queues the message, unless it was refused meanwhile or is now.
@@ -113,11 +119,9 @@ fn settle(
     claim: Claim,
     answer: &Answer,
 ) -> Result<Value> {
-    let result = match answer.get() {
-        None => queue(core, caller, params, files),
-        Some(Ok(result)) => Ok(result.clone()),
-        Some(Err(error)) => Err(Error::RecordedRpc(error.clone())),
-    };
+    let result = answer
+        .given()
+        .unwrap_or_else(|| queue(core, caller, params, files));
     if result.is_ok() {
         claim.keep();
         return result;
