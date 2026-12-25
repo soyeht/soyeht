@@ -478,7 +478,9 @@ impl Command {
                 | Self::SetProjectTrust { .. }
                 | Self::Pairing(_)
                 | Self::Avatar(_)
-        ) || matches!(self, Self::KeepAwake(power) if power.failure_is_shown_in_place())
+        ) || matches!(self, Self::Editor(crate::editor::EditorCommand::Find { .. }))
+            // The find bar says why a search has no count.
+            || matches!(self, Self::KeepAwake(power) if power.failure_is_shown_in_place())
             || matches!(self, Self::Writing(writing) if writing.failure_is_shown_in_place())
             || matches!(self, Self::Editor(editor) if crate::editor::commands::refused(editor, error).is_some())
             // The edits are kept and sent again, and the status bar says so.
