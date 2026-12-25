@@ -139,9 +139,7 @@ impl Workbench {
         self.send(Command::LoadPreferences { harnesses });
         let available: Vec<String> = self
             .state
-            .harnesses()
-            .iter()
-            .filter(|harness| harness.available)
+            .available_harnesses()
             .map(|harness| harness.id.clone())
             .collect();
         for harness in available {

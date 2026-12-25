@@ -85,7 +85,8 @@ class MoveRulesTests(unittest.TestCase):
             self.assertEqual(said(texts["moveUnfinished"], machine), case["text"])
         self.assertEqual({case["side"] for case in VECTOR["unfinished"]}, set(SCHEMA["$defs"]["MoveSide"]["enum"]))
         for case in VECTOR["warnings"]:
-            self.assertEqual(said(texts["moveWarning" + pascal(case["kind"])], case["here"]), case["text"])
+            template = texts["moveWarning" + pascal(case["kind"])].replace("{mode}", case.get("subject", ""))
+            self.assertEqual(said(template, case["here"]), case["text"])
 
     def test_a_missing_word_or_an_unknown_value_fails_the_generator(self):
         for key in ("moveRefusalTooLarge", "moveWarningFolderShared", "moveProgressPacking", "moveRefusalOther"):
@@ -115,8 +116,9 @@ class MoveRulesTests(unittest.TestCase):
     def test_the_rules_both_carriers_share_are_the_contracts(self):
         self.assertEqual(
             SCHEMA["x-clientPolicy"]["move"],
-            {"partsInFlight": 2, "partRetries": 3, "progressMs": 250, "forceReleaseAfterMs": 120000,
-             "commitWaitMs": 30000},
+            {"partsInFlight": 2, "partRetries": 3, "partPauseMs": 500, "progressMs": 250,
+             "forceReleaseAfterMs": 120000, "commitWaitMs": 30000, "retryPauseMs": 1000,
+             "updateWaitMs": 1000},
         )
 
     def test_the_carriers_cases_name_the_methods_states_and_reasons_the_schema_has(self):

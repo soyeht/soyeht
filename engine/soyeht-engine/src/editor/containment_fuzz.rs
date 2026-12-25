@@ -2,7 +2,7 @@
 //! resolution and creation, and the agents' text access. Whatever the spelling (`..`, absolute
 //! parts, links that lead out, a hard link to a file outside), nothing outside the workspace is
 //! read through, written, created or replaced.
-use super::service::{FileSystemPort, SystemFiles, resolve_in};
+use super::{FileSystemPort, SystemFiles, resolve_in};
 use crate::agents::filesystem::{self, Folder};
 use soyeht_platform::testing::scratch_dir;
 use std::collections::BTreeMap;

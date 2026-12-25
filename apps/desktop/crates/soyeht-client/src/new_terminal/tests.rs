@@ -4,9 +4,10 @@ use serde_json::{Value, json};
 
 fn state_of(vector: &Value, case: &Value) -> State {
     let mut state = testing::connected(&[]);
-    state.apply(crate::Event::Harnesses(testing::case_harnesses(
-        vector, case,
-    )));
+    state.apply(crate::Event::Harnesses(
+        testing::case_harnesses(vector, case),
+        None,
+    ));
     state
 }
 
@@ -96,7 +97,7 @@ fn a_listed_harness_that_stops_being_offered_keeps_its_row_and_creates_nothing()
     // One leaves the engine's list and the other can no longer start.
     let mut harnesses = testing::case_harnesses(&vector, &json!({"harnesses":["ready"]}));
     harnesses[0].starts_in_terminal = Some(false);
-    state.apply(crate::Event::Harnesses(harnesses));
+    state.apply(crate::Event::Harnesses(harnesses, None));
     let why = Some(Blocker::TerminalHarnessUnavailable.explanation());
     assert_eq!(
         rows(&state, &opened),
@@ -118,10 +119,10 @@ fn a_harness_offered_after_the_list_opened_comes_after_the_listed_ones() {
     let vector = testing::vector("new-pane-terminal");
     let mut state = state_of(&vector, &json!({"harnesses":["ready"]}));
     let opened = listed(state.harnesses());
-    state.apply(crate::Event::Harnesses(testing::case_harnesses(
-        &vector,
-        &json!({"harnesses":["ready","found"]}),
-    )));
+    state.apply(crate::Event::Harnesses(
+        testing::case_harnesses(&vector, &json!({"harnesses":["ready","found"]})),
+        None,
+    ));
     assert_eq!(
         rows(&state, &opened),
         [("Zeta".to_owned(), None), ("alpha".to_owned(), None)]

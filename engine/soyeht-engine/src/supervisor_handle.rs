@@ -253,6 +253,14 @@ impl Turn {
     }
 }
 
+#[cfg(test)]
+impl Turn {
+    /// Whether no send is ahead of this one any more.
+    pub(crate) fn is_next(&self) -> bool {
+        self.before.iter().all(|earlier| earlier.is_ended())
+    }
+}
+
 impl Drop for Turn {
     fn drop(&mut self) {
         self.mine.end();

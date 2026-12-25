@@ -5,7 +5,7 @@ use super::{
     save_status::{SaveStatus, text_of},
     tests::{doc, open, saved, written},
 };
-use crate::testing::{event, text, vector};
+use crate::testing::{answer, event, text, vector};
 use serde_json::{Value, json};
 use soyeht_protocol::{
     EditorSaveFailure, EventName, FileReadResult,
@@ -88,7 +88,7 @@ fn the_engine_telling_a_save_failed_shows_in_the_pane_and_typing_keeps_it() {
     assert_eq!(file.save_status.text(), Some(EDITOR_SAVE_MISSING));
 
     // A write the engine answered is not a save.
-    state.apply(written("main", "e1", 2, 1));
+    answer(&mut state, written("main", "e1", 2, 1));
     let file = state.editors.file_of_pane("e1").unwrap();
     assert_eq!(file.save_status.text(), Some(EDITOR_SAVE_MISSING));
 
