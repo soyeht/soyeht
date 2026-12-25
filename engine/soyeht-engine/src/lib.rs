@@ -10,6 +10,7 @@ mod avatars;
 mod caller;
 #[cfg(test)]
 mod close_together_tests;
+mod commit_marks;
 pub mod core;
 pub mod core_lock;
 mod device_notices;
@@ -20,6 +21,8 @@ pub mod engine_build;
 pub mod errors;
 mod experiment_build;
 mod experiment_export;
+#[cfg(test)]
+mod failed_commits_tests;
 mod file_events;
 mod frames;
 pub mod hooks;

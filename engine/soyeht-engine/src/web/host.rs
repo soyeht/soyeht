@@ -1,4 +1,5 @@
 use crate::{
+    commit_marks::Wait,
     core::Core,
     errors::{self, Result},
     model,
@@ -259,13 +260,14 @@ impl Core {
             Ok(result) => Ok(result),
             Err(error) => Err(error),
         };
+        let wait = self.marks().wait_for(self.marks().now());
         for (caller, request) in waiter.callers {
             if let Some(client) = self.clients.get(&caller) {
                 let frame = match &result {
                     Ok(value) => model::response(&waiter.method, request, value.clone())?,
                     Err(error) => model::failure(request, error.clone())?,
                 };
-                send_web_response(&client.outbox, attachment.as_ref(), frame)?;
+                send_web_response(&client.outbox, attachment.as_ref(), frame, wait)?;
             }
         }
         if refused {
@@ -546,17 +548,18 @@ fn send_web_response(
     outbox: &crate::outbox::Outbox,
     attachment: Option<&(AttachmentRef, Vec<u8>)>,
     response: Frame,
+    wait: Wait,
 ) -> Result<()> {
     let Some((reference, bytes)) = attachment else {
         outbox.send(response);
         return Ok(());
     };
     for frame in attachment_frames(reference, bytes)? {
-        if !outbox.send_ordered(frame) {
+        if !outbox.send_ordered(frame, wait) {
             return Ok(());
         }
     }
-    outbox.send_ordered(response);
+    outbox.send_ordered(response, wait);
     Ok(())
 }
 

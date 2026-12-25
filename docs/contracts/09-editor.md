@@ -91,6 +91,21 @@ watches the disk, keeps history); the app renders and edits.
     place the view draws the caret instead: in the code view and in a writing pane it waits until
     the caret's page is read and is done there. When that page does not come, or more than 1,000 keys wait for it,
     the client says once that not everything typed was added.
+9f. Undo and Redo of a writing pane (text, screenplay, presentation) are the history of item 9a,
+    asked with `file.undo` and `file.redo` as by the code view: on the Mac `Cmd+Z`, `Cmd+Shift+Z`
+    and the Edit menu, on iPhone and iPad a keyboard's keys and the system's own Undo and Redo. A
+    writing view has no undo of its own, which would show text the engine does not have. One step
+    is what the engine's history makes it: the writes at most 300 ms apart, so a burst of typing,
+    with a Return or a format that came within it; a screenplay or a presentation has no step of
+    its own for a key or an element. The engine keeps at most 200 steps and 16 MiB a file. What was
+    typed and is still on its way is written first; when the engine refuses it, nothing is undone.
+    Without a connection, or when the engine refuses, the text does not change and the person is
+    told. The caret goes where the change was made, and the pane keeps the lines above it. No key
+    is taken from the moment Undo or Redo is asked until the pane shows what it left: a key pressed
+    then is dropped, no composed text is begun, and a format or a change of take is refused. When
+    that page cannot be read, each key says so and asks for it again, as after a refused edit.
+    While text is composed no Undo or Redo is asked. The menu never dims them, and `Cmd+Shift+Z`
+    with nothing to redo zooms the pane, both as in the code view.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
@@ -133,7 +148,10 @@ watches the disk, keeps history); the app renders and edits.
     clients with its reason (`file.save_failed`, `saveFailure` of the file: the file is
     gone, permission denied, the disk is full, or another cause); the pane shows it with a
     button that saves again (`file.save`, which also creates a file that is gone). The engine
-    keeps the draft and retries with a growing wait (ADR 0107).
+    keeps the draft and retries with a growing wait (ADR 0107). A writing pane is backed by the
+    same file and says the same, with the same button, and its header stops looking saved. A
+    watched file that is removed or becomes unreadable while nothing is unsaved is not announced:
+    the pane says so only after a save fails.
 14a. Text typed without a connection to the engine stays in the pane and in the client, and the
     next connection sends it, with the revision it was typed on and the same idempotency key, so
     an edit whose answer was lost is made once. The client holds it in memory only: until the
@@ -188,9 +206,10 @@ watches the disk, keeps history); the app renders and edits.
       a preview opens as a permanent tab, so that no preview takes the place of that text. A tab
       the client does not know to be permanent counts as the preview. A preview that another
       client opens in the same workspace still takes the place of such a tab.
-    - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
-      over a conflict, and an edit the engine refuses is told and dropped, with what was typed
-      after it. The pane then shows the text the engine has, also when the refusal left the file
+    - The pane of a writing document offers no choice in a conflict and shows no refusal: it
+      says that the file changed (item 15), its draft goes on over the conflict, and an edit the
+      engine refuses is told and dropped, with what was typed after it. The pane then shows the
+      text the engine has, also when the refusal left the file
       at the same revision (`disk_full`), and takes no key until that text is on screen: a key
       typed on the refused one would go to the wrong place. When that text cannot be
       read, as after `not_found` or when no answer comes within `requestTimeoutMs`, the pane keeps
@@ -199,6 +218,8 @@ watches the disk, keeps history); the app renders and edits.
       read a key is not taken either, and nothing is said. A read that got no answer is made again
       by itself, and a key, the choice of the pane or the next connection asks again too.
       The pause and its message end when the text is read.
+      The pane's header says that the text is not saved while as much waits as the client keeps,
+      and from the refusal of an edit until the text is read.
 14b. The pane of a writing document holds one page of at most `editorViewportLines` lines, and
     says which lines those are when the document has more. "The end", "the start" and "all" mean
     the document, not the page:
@@ -217,7 +238,8 @@ watches the disk, keeps history); the app renders and edits.
       and never because of a key. The other writing panes (presentations, the iPhone and the iPad)
       show the page of the caret.
       A scene of the list, and a slide on the Mac, is a jump as in 9c: the caret goes to its first
-      line, so it is the page of the caret that is read.
+      line, so it is the page of the caret that is read. The jump is made once, also when the page
+      holds the line: no later drawing of the pane moves the caret again.
     - A writing pane has no status bar: without a connection, a key for a caret that is not on
       the page is not typed, and the client says so at each key.
     - A page does not replace text that is being composed. On the Mac an accent of a dead key and
@@ -252,6 +274,7 @@ watches the disk, keeps history); the app renders and edits.
     engine that takes `keep` lists `conflict-choice` in its `capabilities`. For
     one that does not, by its latest greeting, a client sends no `keep` and
     shows `editorConflictNotTaken` in place of the choices (ADR 0047).
+    A writing pane says that the file changed; comparing the two versions is the editor's.
 16. Local history for every file, even without git: every write becomes a
     version in the engine, with who wrote it (you or which agent); "restore
     this version".

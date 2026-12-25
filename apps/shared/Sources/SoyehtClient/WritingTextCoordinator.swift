@@ -48,7 +48,8 @@
       textView.onClick = { [weak self] in _ = self?.placeCaret() }
       textView.onCompose = { [weak self] in
         guard let self else { return false }
-        return client.keeps({}, for: caret)
+        // Composed over a hold, it would end as a key that is not taken.
+        return client.keeps({}, for: caret) || client.holdsKeyForHistory(text, of: fileId)
       }
       textView.onCommit = { [weak self] in self?.redraw() }
       textView.onComposed = { [weak self] in Task { self?.redraw() } }

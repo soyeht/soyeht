@@ -14,7 +14,7 @@ extension EngineClient {
   public func showRenderedView(_ paneId: String, owner: AnyObject) {
     guard renderedViews.attach(owner, paneId: paneId) else { return }
     // What is said of a message goes with the next change of the field, made with no view up too.
-    let draft = AgentPromptDrafts.shared.text(for: paneId)
+    let draft = drafts.text(for: paneId)
     renderedDraftChanged(draft, in: paneId)
     startRenderedViewReading(paneId)
   }
@@ -101,11 +101,11 @@ extension EngineClient {
       }
       break
     }
-    let unchanged = AgentPromptDrafts.shared.text(for: paneId) == text
+    let unchanged = drafts.text(for: paneId) == text
     // A message the person wrote over does not wait: it was not typed, and the field says so.
     if left == .waiting, !unchanged { left = .refused(.notTyped) }
     let changedUnderWay = renderedViews.finishMessage(paneId, left)
-    if left == nil, unchanged { AgentPromptDrafts.shared.set("", for: paneId) }
+    if left == nil, unchanged { drafts.set("", for: paneId) }
     // A refusal says the view is behind. A busy harness tells its change itself, and a read with
     // none told would send the message again at once.
     if left != .waiting || changedUnderWay { readRenderedView(paneId) }
@@ -115,16 +115,16 @@ extension EngineClient {
   /// field, where a tap would type it a second time.
   private func emptyArrivedMessage(_ paneId: String) {
     guard let text = renderedViews.takeArrivedMessage(paneId),
-      AgentPromptDrafts.shared.text(for: paneId) == text
+      drafts.text(for: paneId) == text
     else { return }
-    AgentPromptDrafts.shared.set("", for: paneId)
+    drafts.set("", for: paneId)
   }
 
   /// Sends the message that waited, now that the view just read says the harness takes it.
   private func sendWaitingMessage(_ paneId: String) {
     guard let text = renderedViews.takeWaitingMessage(paneId) else { return }
     // Only what the person still sees in the field.
-    let unchanged = AgentPromptDrafts.shared.text(for: paneId) == text
+    let unchanged = drafts.text(for: paneId) == text
     guard unchanged, renderedMessageBlock(paneId, message: text) == nil else {
       // The person's own change of the field needs no word; anything else does.
       renderedViews.finishMessage(paneId, unchanged ? .refused(.givenUp) : nil)
