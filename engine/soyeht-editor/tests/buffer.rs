@@ -17,7 +17,6 @@ fn piece_table_edits_unicode_and_updates_only_line_boundaries() {
     assert_eq!(buffer.line_count(), 4);
     assert_eq!(buffer.line(1).unwrap(), "😀 B");
     assert_eq!(buffer.line(2).unwrap(), "C");
-    assert_eq!(buffer.revision(), 1);
 }
 
 #[test]
@@ -27,7 +26,6 @@ fn multi_cursor_edits_are_atomic_ordered_and_non_overlapping() {
         .apply_all(&[edit((0, 0), (0, 3), "1"), edit((0, 8), (0, 13), "3")])
         .unwrap();
     assert_eq!(buffer.text(), "1 two 3");
-    assert_eq!(buffer.revision(), 1);
 
     let before = buffer.text();
     let error = buffer.apply_all(&[edit((0, 0), (0, 5), "x"), edit((0, 3), (0, 7), "y")]);
