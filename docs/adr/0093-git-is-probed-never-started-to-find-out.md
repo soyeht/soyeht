@@ -20,10 +20,13 @@ must exist in the developer directory the launcher consults (`DEVELOPER_DIR`, th
 package manager, needs nothing. Other systems are never probed. The answer is not cached, so
 installing Git later takes effect on the next request.
 
-`soyeht_process::run_git` runs the probe before `run`, and `soyeht_process::require_git` is
-the same check for a program that starts Git itself (`wt`). Every place the engine reaches
-Git goes through one of them: the `soyeht-vcs` command port, the revision snapshot of the
-task review, and the worktree commands.
+`soyeht_process::run_git_with` runs the probe before `run`, and
+`soyeht_process::require_git_with` is the same check for a program that starts Git itself
+(`wt`). Every place the engine reaches Git goes through one of them: the `soyeht-vcs` command
+port and move module, the revision snapshot of the task review, and the worktree commands.
+The engine gives all of them one probe (`agents::environment::git_probe`), whose search path
+is the launch `PATH` (ADR 0135), so Git and the programs it starts are found where the
+person's shell finds them.
 
 A refused start is `soyeht_process::Error::GitUnavailable`, reported to clients as the wire
 error kind `git_unavailable` with one message that says what is missing and that nothing was

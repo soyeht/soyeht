@@ -15,6 +15,7 @@ use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px,
     relative, rgb,
 };
+use soyeht_protocol::client_policy;
 use std::sync::Arc;
 
 const SUMMARY: &str = "What the avatar uses to hear you and to speak, on this device.";
@@ -196,7 +197,7 @@ fn failed(
 ) -> Div {
     stacked(
         caption(reason, palette.danger()),
-        offer(model, "Retry", Role::Secondary, palette, cx),
+        offer(model, client_policy::RETRY, Role::Secondary, palette, cx),
     )
 }
 

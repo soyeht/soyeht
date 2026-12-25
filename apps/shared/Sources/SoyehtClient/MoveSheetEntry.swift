@@ -146,7 +146,8 @@ public enum MoveSheetEntry {
   ) -> MoveSheetModel {
     let paneId = pane.paneId
     return MoveSheetModel(
-      paneId: paneId, harness: pane.agent.flatMap { client.harness(id: $0.harness)?.name } ?? "",
+      paneId: paneId, here: route.here,
+      harness: pane.agent.flatMap { client.harness(id: $0.harness)?.name } ?? "",
       source: route.source, computers: computers, open: open,
       ends: { [weak client] peer in
         client.map { ends(of: paneId, to: peer, in: $0) }
