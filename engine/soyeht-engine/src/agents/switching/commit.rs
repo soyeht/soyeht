@@ -1,7 +1,10 @@
 //! Ending a harness switch: the continuation package, the commit, and the failure paths.
 
 use super::*;
-use crate::agents::{configuration::MODE_CEILING_STOP, mode_ceiling::Verdict};
+use crate::agents::{
+    configuration::MODE_CEILING_STOP, continuation::PROMPT_PREFIX, mode_ceiling::Verdict,
+    purpose::Purpose,
+};
 
 impl Core {
     pub(super) fn begin_continuation_or_commit(
@@ -16,10 +19,9 @@ impl Core {
             return Ok(false);
         }
         let original = self.agent_state(pane)?;
-        let Some((package, incorporated_pending)) =
-            self.continuation_package(pane, &original, next_name)?
+        let Some((package, carried)) = self.continuation_package(pane, &original, next_name)?
         else {
-            self.commit_switch_candidate(pane, next_name, candidate, &[])?;
+            self.commit_switch_candidate(pane, next_name, candidate, None)?;
             return Ok(true);
         };
         if let Some(continuation) = candidate.state.internal_continuation.as_mut() {
@@ -29,20 +31,35 @@ impl Core {
             candidate.state.session_id.as_deref(),
             "Candidate continuation has no session",
         )?;
+        // The call has the context of the prompt it carries from the start, so that the driver of
+        // the pane recognizes the answer to it once the switch has committed.
+        let prompt = PromptItem {
+            prompt_id: format!("{PROMPT_PREFIX}{}", Uuid::new_v4()),
+            text: package,
+            origin: PromptOrigin::Automatic,
+            status: PromptStatus::Active,
+            queued_at: self.timestamp(),
+            generation: Some(candidate.saved.pane.generation),
+            attachments: None,
+            agent_message: None,
+        };
+        let sent_at_ms = self.now_ms();
         let request = candidate
             .state
             .client
             .request(
                 "session/prompt",
-                soyeht_acp::client::prompt(session_id, &package),
-                "switch:continuation",
-                self.now_ms() as u64,
+                soyeht_acp::client::prompt(session_id, &prompt.text),
+                &Purpose::identified(&prompt.prompt_id).context(),
+                sent_at_ms as u64,
             )
             .map_err(native_error)?;
         candidate.queue(request);
-        candidate.phase = CandidatePhase::Continuing {
-            incorporated_pending,
-        };
+        candidate.phase = CandidatePhase::Continuing(FirstTurn {
+            prompt,
+            carried,
+            sent_at_ms,
+        });
         Ok(false)
     }
 
@@ -68,12 +85,15 @@ impl Core {
         }
     }
 
+    /// Makes the candidate the pane's agent. With a `first_turn` the pane is working on it from
+    /// here on, and the driver reads the candidate's output from the end of what the switch took
+    /// in: the record that showed the package was taken is the first one it applies.
     pub(super) fn commit_switch_candidate(
         &mut self,
         pane: &str,
         next_name: &str,
         candidate: &mut Candidate,
-        incorporated_pending: &[String],
+        first_turn: Option<FirstTurn>,
     ) -> Result<()> {
         let original = self.agent_state(pane)?;
         let checkpoint = errors::invariant(
@@ -85,43 +105,30 @@ impl Core {
             candidate.state.session_id.clone(),
             "Candidate session did not open",
         )?;
-        self.carry_queue(candidate, &original, incorporated_pending)?;
+        let carried = first_turn.as_ref().map(|turn| turn.carried.as_slice());
+        self.carry_queue(candidate, &original, carried.unwrap_or_default())?;
+        // The original may have written to the transcript since the candidate was drafted.
+        candidate.state.next_message_seq = original
+            .next_message_seq
+            .max(candidate.state.next_message_seq);
         candidate.state.harness_switch = None;
         let avatar_choice = crate::avatars::Choice::of(&candidate.state, &checkpoint);
         candidate.state.requested_options.clear();
-        candidate.state.acknowledged_offset = candidate.decoder.next_offset();
+        candidate.state.acknowledged_offset = candidate.consumed;
         candidate.state.phase = Phase::Ready;
-        candidate.saved.instance_id = Some(candidate.instance.instance_id.clone());
-        candidate.saved.supervisor_id = Some(candidate.instance.supervisor_id.clone());
-        candidate.saved.pane.pid = Some(candidate.instance.pid);
-        candidate.saved.pane.source = StateSource::Protocol;
-        candidate.saved.pane.confidence = 1.0;
-        candidate.saved.pane.state = PaneState::Idle;
-        candidate.saved.pane.phrase = format!("Restarted with {next_name}");
-        // Keep a name the user chose, including one set while the switch ran;
-        // a default name follows the harness.
-        candidate.saved.pane.name =
-            if naming::is_default_name(&old_saved.pane.name, &original.launch) {
-                self.default_agent_name(
-                    &old_saved.pane.workspace_id,
-                    naming::harness_label(&candidate.state.launch),
-                    Some(pane),
-                )
-            } else {
-                old_saved.pane.name.clone()
-            };
-        if let Some(retired) = old_saved
-            .instance_id
-            .clone()
-            .zip(old_saved.supervisor_id.clone())
-            .map(|(instance_id, supervisor_id)| RetiredAgentProcess {
-                instance_key: old_saved.instance_key.clone(),
-                instance_id,
-                supervisor_id,
-            })
-        {
-            candidate.state.retired_processes.push(retired);
-        }
+        crate::agents::configuration::keep_harness_mode(&mut candidate.state);
+        self.fill_committed_pane(
+            pane,
+            next_name,
+            candidate,
+            &old_saved,
+            &original,
+            first_turn.is_some(),
+        );
+        candidate
+            .state
+            .retired_processes
+            .extend(retired_process(&old_saved));
         let marker_message =
             transcript::handover(&mut candidate.state, candidate.saved.pane.generation)?;
         let marker_seq = marker_message.seq.clone();
@@ -144,11 +151,27 @@ impl Core {
         // The generic pane.update event cannot carry TranscriptKind::Handover.
         // The client reloads the typed transcript on pane.harness_switch_done.
         changes.messages.push(marker_message);
-        changes.events.push((
-            event::PANE_HARNESS_SWITCH_DONE.into(),
-            json!({"paneId":pane,"fromHarness":checkpoint.from_harness,
-                "toHarness":checkpoint.to_harness,"newSessionId":session_id,"markerSeq":marker_seq}),
-        ));
+        crate::agents::carried::record(
+            &mut candidate.state,
+            candidate.saved.pane.generation,
+            &mut changes,
+        )?;
+        changes
+            .events
+            .push((event::PANE_HARNESS_SWITCH_DONE.into(), result));
+        crate::agents::held_updates::apply_held(
+            &self.store,
+            pane,
+            candidate.saved.pane.generation,
+            &mut candidate.state,
+            &self.timestamp(),
+            &mut changes,
+        )?;
+        if let Some(turn) = first_turn {
+            candidate.state.active = Some(turn.prompt);
+            candidate.state.active_output_observed = false;
+            candidate.state.active_silent_since_ms = Some(turn.sent_at_ms);
+        }
         self.hooks.before_switch_commit(
             self.panes
                 .get_mut(pane)
@@ -158,7 +181,6 @@ impl Core {
         // Anchor the candidate generation only after that output is ingested;
         // the base captured at spawn is necessarily stale in that case.
         candidate.saved.sequence_base = self.pane(pane)?.screen.next_offset();
-        let candidate_base = candidate.saved.sequence_base;
         self.commit_agent(
             candidate.saved.clone(),
             candidate.state.clone(),
@@ -169,38 +191,77 @@ impl Core {
         if let Some(choice) = avatar_choice {
             crate::avatars::follow_switch(self, &candidate.saved.pane.workspace_id, choice);
         }
+        self.follow_candidate_output(pane, candidate)
+    }
+
+    /// What the pane shows once `candidate` is its agent.
+    fn fill_committed_pane(
+        &self,
+        pane: &str,
+        next_name: &str,
+        candidate: &mut Candidate,
+        old_saved: &crate::model::StoredPane,
+        original: &State,
+        working: bool,
+    ) {
+        candidate.saved.instance_id = Some(candidate.instance.instance_id.clone());
+        candidate.saved.supervisor_id = Some(candidate.instance.supervisor_id.clone());
+        candidate.saved.pane.pid = Some(candidate.instance.pid);
+        candidate.saved.pane.source = StateSource::Protocol;
+        candidate.saved.pane.confidence = 1.0;
+        if working {
+            crate::agents::show_working(&mut candidate.saved.pane);
+        } else {
+            candidate.saved.pane.state = PaneState::Idle;
+            candidate.saved.pane.phrase = format!("Restarted with {next_name}");
+        }
+        // Keep a name the user chose, including one set while the switch ran;
+        // a default name follows the harness.
+        candidate.saved.pane.name =
+            if naming::is_default_name(&old_saved.pane.name, &original.launch) {
+                self.default_agent_name(
+                    &old_saved.pane.workspace_id,
+                    naming::harness_label(&candidate.state.launch),
+                    Some(pane),
+                )
+            } else {
+                old_saved.pane.name.clone()
+            };
+    }
+
+    /// The committed candidate is the pane's agent: gives its driver the output from the end of what
+    /// the switch took in.
+    fn follow_candidate_output(&mut self, pane: &str, candidate: &mut Candidate) -> Result<()> {
         self.agents
             .get_mut(pane)
             .ok_or_else(|| errors::internal("Candidate runtime disappeared after commit"))?
-            .decoder = std::mem::replace(&mut candidate.decoder, Decoder::new(0));
+            .decoder = Decoder::new(candidate.consumed);
         if !candidate.raw_output.is_empty() {
             self.panes
                 .get_mut(pane)
                 .ok_or_else(|| errors::internal("Candidate pane disappeared after commit"))?
                 .screen
-                .append_data(candidate_base, std::mem::take(&mut candidate.raw_output))?;
+                .append_data_deferred(
+                    candidate.saved.sequence_base,
+                    std::mem::take(&mut candidate.raw_output),
+                )?;
+            crate::terminal_writes::owe(self, pane);
         }
-        // Flow control only: a missed ack keeps output retained until the next one.
-        let seq = self.agents.require(pane)?.state.acknowledged_offset;
-        self.send_later(Request::Ack {
-            instance_id: candidate.instance.instance_id.clone(),
-            seq,
-        });
+        self.acknowledge_agent(pane);
         Ok(())
     }
 
-    /// The queue of the pane the candidate replaces, less what the continuation took in. A harness
+    /// The queue of the pane the candidate replaces, less what the continuation took in, which
+    /// waits for the turn that answers it (`agents::carried`). A harness
     /// with no system prompt of its own is owed the avatar's persona by its next prompt.
     pub(super) fn carry_queue(
         &self,
         candidate: &mut Candidate,
         original: &State,
-        incorporated_pending: &[String],
+        carried: &[String],
     ) -> Result<()> {
         candidate.state.adopt_queue(original);
-        for prompt_id in incorporated_pending {
-            candidate.state.remove(prompt_id)?;
-        }
+        candidate.state.carry(carried)?;
         crate::agents::persona::mark_pending(&mut candidate.state);
         Ok(())
     }
@@ -300,4 +361,17 @@ impl Core {
         )?;
         Ok(())
     }
+}
+
+/// The process a pane ran, for the ledger that holds it until the tick has closed it.
+fn retired_process(saved: &crate::model::StoredPane) -> Option<RetiredAgentProcess> {
+    saved
+        .instance_id
+        .clone()
+        .zip(saved.supervisor_id.clone())
+        .map(|(instance_id, supervisor_id)| RetiredAgentProcess {
+            instance_key: saved.instance_key.clone(),
+            instance_id,
+            supervisor_id,
+        })
 }

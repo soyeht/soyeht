@@ -11,7 +11,7 @@ fn line(update: Value) -> String {
     format!("{notification}\n")
 }
 
-fn text(kind: &str, text: &str) -> String {
+pub(crate) fn text(kind: &str, text: &str) -> String {
     line(json!({"sessionUpdate":kind,"content":{"type":"text","text":text}}))
 }
 
@@ -44,7 +44,7 @@ fn feed(core: &mut Core, lines: &[String]) {
     let screen = &mut core.panes.get_mut(PANE).unwrap().screen;
     let next = screen.next_offset();
     screen
-        .append_data(next, lines.concat().into_bytes())
+        .append_data_flushed(next, lines.concat().into_bytes())
         .unwrap();
 }
 
@@ -65,7 +65,7 @@ fn one_commit_per_record(core: &mut Core, lines: &[String], start: usize) {
     }
 }
 
-fn messages(core: &Core, count: u64) -> Vec<TranscriptMessage> {
+pub(crate) fn messages(core: &Core, count: u64) -> Vec<TranscriptMessage> {
     (0..count)
         .filter_map(|seq| core.store.agent_message(PANE, seq).unwrap())
         .map(|message| TranscriptMessage {

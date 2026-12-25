@@ -1,11 +1,17 @@
-use crate::model::{diagnostic, edit, location, symbol};
-use crate::{Diagnostic, Error, Location, Result, Symbol, TextEdit};
+use crate::diagnostics::publication;
+use crate::model::{cut, edit, location};
+use crate::symbols::LAST_KIND;
+use crate::{Error, Location, Message, Publication, Result, TextEdit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const PENDING_LIMIT: usize = 128;
-const RESULT_LIMIT: usize = 500;
+pub(crate) const RESULT_LIMIT: usize = 500;
+/// The longest text of an error of a server that is told, in characters.
+const ERROR_CHARS: usize = 1024;
+/// What JSON-RPC calls an answer that is no JSON.
+const PARSE_ERROR: i64 = -32700;
 const DID_CHANGE: &str = "textDocument/didChange";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,14 +41,13 @@ pub enum Incoming {
         code: i64,
         message: String,
     },
-    Diagnostics {
-        uri: String,
-        diagnostics: Vec<Diagnostic>,
-    },
+    Diagnostics(Publication),
     Notification {
         method: String,
         params: Value,
     },
+    /// A message that says nothing to us, and why: it cannot be read, or nobody asked for it.
+    Skipped(&'static str),
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -79,7 +84,10 @@ impl Client {
             "capabilities":{
                 "general":{"positionEncodings":["utf-16"]},
                 "textDocument":{
-                    "publishDiagnostics":{},"documentSymbol":{},"definition":{},
+                    "publishDiagnostics":{},"documentSymbol":{
+                        "hierarchicalDocumentSymbolSupport":true,
+                        "symbolKind":{"valueSet":(1..=LAST_KIND).collect::<Vec<_>>()}
+                    },"definition":{},
                     "references":{},"formatting":{}
                 }
             },
@@ -123,42 +131,68 @@ impl Client {
         )
     }
 
-    pub fn accept(&mut self, value: Value) -> Result<Incoming> {
+    /// Reads one message of the server. One that cannot be read, or that answers nothing that was
+    /// asked, costs nothing else: only the request it answers, if there is one.
+    pub fn read(&mut self, message: Message) -> Incoming {
+        let value = match message {
+            Message::Value(value) => value,
+            Message::Unreadable { answers, kind } => return self.unreadable(answers, kind),
+        };
+        let id = value.get("id").and_then(Value::as_u64);
+        let method = value.get("method").and_then(Value::as_str);
         if value.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-            return Err(Error::InvalidMessage);
+            return self.unreadable(id.filter(|_| method.is_none()), "not_json_rpc");
         }
-        if let Some(method) = value.get("method").and_then(Value::as_str) {
+        if let Some(method) = method {
             let params = value.get("params").cloned().unwrap_or_else(|| json!({}));
             if method == "textDocument/publishDiagnostics" {
-                return diagnostics(params);
+                return publication(&params)
+                    .map_or(Incoming::Skipped("diagnostics"), Incoming::Diagnostics);
             }
-            return Ok(Incoming::Notification {
+            return Incoming::Notification {
                 method: method.to_owned(),
                 params,
-            });
+            };
         }
-        let id = value
-            .get("id")
-            .and_then(Value::as_u64)
-            .ok_or(Error::InvalidResponseId)?;
-        let call = self.pending.remove(&id).ok_or(Error::UnmatchedResponse)?;
-        if let Some(error) = value.get("error") {
-            return Ok(Incoming::Failure {
+        if let Some(error) = value.get("error").filter(|error| !error.is_null()) {
+            let message = error.get("message").and_then(Value::as_str);
+            return self.failure(
+                id,
+                error.get("code").and_then(Value::as_i64).unwrap_or(0),
+                &cut(message.unwrap_or("no message"), ERROR_CHARS),
+                "unmatched_answer",
+            );
+        }
+        let Some(result) = value.get("result").cloned() else {
+            return self.unreadable(id, "no_result");
+        };
+        match id.and_then(|id| self.pending.remove(&id)) {
+            Some(call) => Incoming::Response { call, result },
+            None => Incoming::Skipped("unmatched_answer"),
+        }
+    }
+
+    fn unreadable(&mut self, answers: Option<u64>, kind: &'static str) -> Incoming {
+        let message = format!("its answer could not be read ({kind})");
+        self.failure(answers, PARSE_ERROR, &message, kind)
+    }
+
+    /// The failure of the request `id`, or nothing but `kind` when nobody asked it.
+    fn failure(
+        &mut self,
+        id: Option<u64>,
+        code: i64,
+        message: &str,
+        kind: &'static str,
+    ) -> Incoming {
+        match id.and_then(|id| self.pending.remove(&id)) {
+            Some(call) => Incoming::Failure {
                 call,
-                code: error
-                    .get("code")
-                    .and_then(Value::as_i64)
-                    .ok_or(Error::InvalidMessage)?,
-                message: error
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .filter(|message| message.len() <= 4096)
-                    .ok_or(Error::InvalidMessage)?
-                    .to_owned(),
-            });
+                code,
+                message: message.to_owned(),
+            },
+            None => Incoming::Skipped(kind),
         }
-        let result = value.get("result").cloned().ok_or(Error::InvalidMessage)?;
-        Ok(Incoming::Response { call, result })
     }
 
     pub fn pending(&self) -> usize {
@@ -191,6 +225,10 @@ pub fn did_open(uri: &str, language_id: &str, version: i64, text: &str) -> Value
         "uri":uri,"languageId":language_id,"version":version,"text":text}}})
 }
 
+pub fn did_close(uri: &str) -> Value {
+    json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}})
+}
+
 pub fn did_change(uri: &str, version: i64, text: &str) -> Value {
     json!({"jsonrpc":"2.0","method":DID_CHANGE,"params":{"textDocument":{
         "uri":uri,"version":version},"contentChanges":[{"text":text}]}})
@@ -203,51 +241,32 @@ pub fn changed_document(message: &Value) -> Option<&str> {
         .filter(|_| message["method"] == DID_CHANGE)
 }
 
-pub fn symbols(value: &Value) -> Result<Vec<Symbol>> {
-    array_or_null(value)?.iter().map(symbol).collect()
-}
-
+/// The places an answer names: the first [`RESULT_LIMIT`].
 pub fn locations(value: &Value) -> Result<Vec<Location>> {
     if value.is_object() {
         return Ok(vec![location(value)?]);
     }
-    array_or_null(value)?.iter().map(location).collect()
+    let values = array_or_null(value)?.iter().take(RESULT_LIMIT);
+    values.map(location).collect()
 }
 
+/// The edits of an answer. A part of them would leave the text half changed, so too many are refused.
 pub fn edits(value: &Value) -> Result<Vec<TextEdit>> {
-    array_or_null(value)?.iter().map(edit).collect()
-}
-
-fn diagnostics(params: Value) -> Result<Incoming> {
-    let uri = params
-        .get("uri")
-        .and_then(Value::as_str)
-        .filter(|value| value.len() <= 4096)
-        .ok_or(Error::InvalidPayload("diagnostic uri"))?
-        .to_owned();
-    let values = params
-        .get("diagnostics")
-        .and_then(Value::as_array)
-        .ok_or(Error::InvalidPayload("diagnostics"))?;
-    if values.len() > 500 {
-        return Err(Error::InvalidPayload("diagnostics"));
+    let values = array_or_null(value)?;
+    if values.len() > RESULT_LIMIT {
+        return Err(Error::InvalidPayload("edits"));
     }
-    let diagnostics = values.iter().map(diagnostic).collect::<Result<_>>()?;
-    Ok(Incoming::Diagnostics { uri, diagnostics })
+    values.iter().map(edit).collect()
 }
 
 fn array_or_null(value: &Value) -> Result<&[Value]> {
     if value.is_null() {
         return Ok(&[]);
     }
-    let values = value
+    value
         .as_array()
         .map(Vec::as_slice)
-        .ok_or(Error::InvalidPayload("result"))?;
-    if values.len() > RESULT_LIMIT {
-        return Err(Error::InvalidPayload("result"));
-    }
-    Ok(values)
+        .ok_or(Error::InvalidPayload("result"))
 }
 
 fn document(uri: &str) -> Value {
@@ -279,9 +298,9 @@ mod tests {
         );
         let bytes = serde_json::to_vec(&client).unwrap();
         let mut restored: Client = serde_json::from_slice(&bytes).unwrap();
-        let incoming = restored
-            .accept(json!({"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}))
-            .unwrap();
+        let incoming = restored.read(Message::Value(
+            json!({"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}),
+        ));
         assert!(matches!(
             incoming,
             Incoming::Response {
@@ -296,19 +315,13 @@ mod tests {
     }
 
     #[test]
-    fn mappings_cover_diagnostics_symbols_locations_and_edits() {
+    fn mappings_cover_diagnostics_locations_and_edits() {
         let range = json!({"start":{"line":1,"character":2},"end":{"line":1,"character":5}});
         let mut client = Client::default();
-        let event = client.accept(json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{
-            "uri":"file:///workspace/main.rs","diagnostics":[{"range":range,"severity":2,"message":"warning","source":"fake"}]}})).unwrap();
+        let event = client.read(Message::Value(json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{
+            "uri":"file:///workspace/main.rs","diagnostics":[{"range":range,"severity":2,"message":"warning","source":"fake"}]}})));
         assert!(
-            matches!(event, Incoming::Diagnostics { diagnostics, .. } if diagnostics[0].severity == soyeht_protocol::DiagnosticSeverity::Warning)
-        );
-        assert_eq!(
-            symbols(&json!([{"name":"main","kind":12,"range":range,"selectionRange":range}]))
-                .unwrap()[0]
-                .name,
-            "main"
+            matches!(event, Incoming::Diagnostics(published) if published.diagnostics[0].severity == soyeht_protocol::DiagnosticSeverity::Warning)
         );
         assert_eq!(
             locations(&json!({"uri":"file:///workspace/main.rs","range":range}))
@@ -330,10 +343,71 @@ mod tests {
             .unwrap();
         assert!(client.has_context("symbols:file-1:1"));
         assert!(!client.has_context("symbols:file-2:1"));
+        let place = json!({"line":0,"character":0});
+        let range = json!({"start":place,"end":place});
+        let many = vec![json!({"uri":"file:///a","range":range,"newText":""}); RESULT_LIMIT + 1];
+        assert_eq!(locations(&json!(many)).unwrap().len(), RESULT_LIMIT);
         assert!(matches!(
-            symbols(&json!(vec![Value::Null; RESULT_LIMIT + 1])),
-            Err(Error::InvalidPayload("result"))
+            edits(&json!(many)),
+            Err(Error::InvalidPayload("edits"))
         ));
+    }
+
+    /// A client that waits for the answers 1 and 2.
+    fn waiting() -> Client {
+        let mut client = Client::default();
+        for context in ["first", "second"] {
+            client
+                .symbols("file:///workspace/main.rs", context)
+                .unwrap();
+        }
+        client
+    }
+
+    #[test]
+    fn a_message_that_cannot_be_used_fails_only_the_request_it_answers() {
+        let unreadable = |answers| Message::Unreadable {
+            answers,
+            kind: "too_large",
+        };
+        for message in [
+            unreadable(Some(1)),
+            Message::Value(json!({"jsonrpc":"1.0","id":1,"result":[]})),
+            Message::Value(json!({"jsonrpc":"2.0","id":1})),
+            Message::Value(json!({"jsonrpc":"2.0","id":1,"error":{}})),
+        ] {
+            let mut client = waiting();
+            let incoming = client.read(message);
+            assert!(
+                matches!(&incoming, Incoming::Failure { call, .. } if call.context == "first"),
+                "{incoming:?}"
+            );
+            assert!(client.has_context("second"));
+        }
+        for message in [
+            unreadable(None),
+            Message::Value(json!({"jsonrpc":"2.0","id":9,"result":[]})),
+            Message::Value(json!({"jsonrpc":"2.0","id":null,"error":{"code":1,"message":"no"}})),
+            Message::Value(json!({"jsonrpc":"2.0","id":"1","result":[]})),
+            Message::Value(json!({"jsonrpc":"1.0","id":1,"method":"window/showMessageRequest"})),
+        ] {
+            let mut client = waiting();
+            let incoming = client.read(message);
+            assert!(matches!(incoming, Incoming::Skipped(_)), "{incoming:?}");
+            assert_eq!(client.pending(), 2);
+        }
+    }
+
+    #[test]
+    fn a_long_error_of_a_server_is_cut() {
+        let error = json!({"code":-32001,"message":"é".repeat(ERROR_CHARS + 1)});
+        let answer = json!({"jsonrpc":"2.0","id":1,"error":error});
+        let incoming = waiting().read(Message::Value(answer));
+        let cut = format!("{}…", "é".repeat(ERROR_CHARS - 1));
+        assert!(
+            matches!(&incoming, Incoming::Failure { code: -32001, message, .. } if *message == cut),
+            "{incoming:?}"
+        );
     }
 
     #[test]
@@ -342,12 +416,10 @@ mod tests {
         let request = client
             .symbols("file:///workspace/main.rs", "symbols:file-1:1")
             .unwrap();
-        let incoming = client
-            .accept(json!({
-                "jsonrpc":"2.0","id":request["id"],
-                "error":{"code":-32001,"message":"index unavailable"}
-            }))
-            .unwrap();
+        let incoming = client.read(Message::Value(json!({
+            "jsonrpc":"2.0","id":request["id"],
+            "error":{"code":-32001,"message":"index unavailable"}
+        })));
         assert!(matches!(
             incoming,
             Incoming::Failure { call, code: -32001, message }

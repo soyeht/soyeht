@@ -5,14 +5,13 @@ import SwiftUI
 /// What a pane shows under its header: the web page, the agent conversation, or the terminal.
 struct PaneCardBody: View {
   @Bindable var client: EngineClient
-  @Environment(\.terminalKeyboardInputEnabled) private var terminalKeyboardInputEnabled
   let webHost: MacWebHost
   let pane: Pane
   let isVisible: Bool
 
   var body: some View {
     if pane.mode == .web {
-      WebPaneSurface(client: client, host: webHost, pane: pane)
+      WebPaneSurface(client: client, host: webHost, pane: pane, isVisible: isVisible)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else if pane.mode == .agent {
       agentBody
@@ -38,7 +37,7 @@ struct PaneCardBody: View {
         // A moved session says where it went or came from; the agent that stopped is not news.
         if let card = MoveSheetEntry.record(for: pane.paneId, in: client) {
           MoveRecordCardView(card: card) {
-            NotificationCenter.default.post(name: .bringSoyehtPaneBack, object: pane.paneId)
+            NotificationCenter.default.post(name: .answerSoyehtMoveRecord, object: pane.paneId)
           }
         } else if let notice = AgentPaneStatusPresentation.endedNotice(
           state: pane.state, phrase: pane.phrase)
@@ -84,11 +83,7 @@ struct PaneCardBody: View {
       if let notice = TerminalStatePresentation.notice(for: pane.state, exitCode: pane.exitCode) {
         stateBanner(notice, identifier: "terminal-state-\(pane.paneId)")
       }
-      MacTerminal(client: client, paneId: pane.paneId)
-        .environment(
-          \.terminalKeyboardInputEnabled,
-          terminalKeyboardInputEnabled && client.selectedPaneId == pane.paneId
-        )
+      MacTerminal(client: client, paneId: pane.paneId, isShown: isVisible)
         .modifier(PaneShownReport(client: client, paneId: pane.paneId, isVisible: isVisible))
       if let gap = client.gapText(for: pane.paneId) {
         Label(gap, systemImage: TerminalStatePresentation.recordedGap.systemImage)

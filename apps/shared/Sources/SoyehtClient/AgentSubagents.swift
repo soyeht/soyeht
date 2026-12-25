@@ -26,7 +26,10 @@ public struct AgentSubagentGroup: Sendable {
 /// Nests each subagent's messages under its row, so nothing a subagent does
 /// reads as the parent agent's own.
 public enum AgentTranscriptGrouping {
-  public static func entries(_ messages: [TranscriptMessage]) -> [AgentTranscriptEntry] {
+  /// The rows of these messages. A usage report draws nothing (the composer's ring shows it), so it
+  /// is not a row: a transcript could be left at one, and there is no view to go back to.
+  public static func entries(_ transcript: [TranscriptMessage]) -> [AgentTranscriptEntry] {
+    let messages = transcript.filter { $0.kind != .usage }
     let owned = Dictionary(grouping: messages.filter { $0.subagentId != nil }) {
       $0.subagentId ?? ""
     }

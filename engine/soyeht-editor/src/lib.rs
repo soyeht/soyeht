@@ -19,5 +19,6 @@ pub use search::{
     ContentMatch, ContentMatcher, ContentSearch, MatchOptions, PathSearchMatch, rank_paths,
     search_content,
 };
-pub use syntax::SyntaxDocument;
+pub use syntax::{PARSED_TEXT_BYTES, SyntaxDocument, SyntaxParse, SyntaxTree};
+pub use tree_sitter::Tree;
 pub use viewport::{project, project_bounded};

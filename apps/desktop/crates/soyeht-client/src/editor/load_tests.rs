@@ -136,7 +136,7 @@ fn a_tab_list_that_cannot_be_read_fails_the_pane_and_retry_succeeds() {
     state.apply(Event::Editor(EditorEvent::Failed(Failure::Tabs {
         workspace_id: "w".into(),
         attempt: 1,
-        reason: "The engine did not answer editor.tabs.list in time.".into(),
+        reason: soyeht_protocol::client_policy::REQUEST_NOT_ANSWERED.into(),
     })));
     assert!(matches!(load(&state), PaneLoad::Failed(_)));
     assert_eq!(sent(&state.editor_retry("e1")), [tabs_request(2)]);
@@ -262,11 +262,12 @@ fn engine_answers(state: &mut State, effects: Vec<Effect>, engine: &Value) -> Ve
             continue;
         };
         let refused = |what: &str| engine[what] == "fails";
+        let silent = crate::Error::NotOffered("The engine did not answer.");
         let answer = match &command {
             EditorCommand::Tabs { .. } => {
                 requests.push(method::EDITOR_TABS_LIST.to_owned());
                 if refused("tabs") {
-                    super::commands::failure(&command, "The engine did not answer.")
+                    super::commands::failure(&command, &silent)
                 } else if engine["tabs"] == "omits" {
                     Some(tabs_of(None))
                 } else {
@@ -276,7 +277,7 @@ fn engine_answers(state: &mut State, effects: Vec<Effect>, engine: &Value) -> Ve
             EditorCommand::Read(page) => {
                 requests.push(format!("{}:{}", method::FILE_READ, page.file_id));
                 if refused("read") {
-                    super::commands::failure(&command, "The engine did not answer.")
+                    super::commands::failure(&command, &silent)
                 } else {
                     Some(read(&page.file_id, "e1", 1, 0, &["fn main() {}"], 1))
                 }

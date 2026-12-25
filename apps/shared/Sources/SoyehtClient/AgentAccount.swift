@@ -145,13 +145,16 @@ extension EngineClient {
   /// chooses; the engine restarts its session afterwards and keeps the conversation.
   public func startAgentAuthentication(_ paneId: String, methodId: String?) {
     agentPanes[paneId, default: AgentPaneView()].signInFailure = nil
+    let (asked, workspaceId) = (shownWorkspaceId, pane(paneId)?.workspaceId)
     perform {
       let result = try await self.mutation(
         .paneAuthStart,
         PaneAuthStartParams(
           paneId: paneId, authMethodId: methodId, idempotencyKey: UUID().uuidString)
       ).decoded(PaneAuthStartResult.self)
-      if let terminal = result.terminalPaneId { self.select(terminal) }
+      if let terminal = result.terminalPaneId {
+        self.selectAnswered(terminal, in: workspaceId, askedFrom: asked)
+      }
     }
   }
 

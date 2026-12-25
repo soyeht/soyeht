@@ -81,6 +81,8 @@ class LocalModelHolder<Model>: @unchecked Sendable {
 
   private func perform(report: @escaping @Sendable (DictationModelStage) -> Void) async throws {
     let installed = location.isInstalled
+    // Not installed is the person pressing Install: the only branch that downloads.
+    if !installed { location.keepOutOfBackups() }
     let model = try await load(installed, location.directory, report)
     // A stretch of the download that does not look at cancellation can end after Cancel: the
     // model is then neither marked as installed nor kept loaded.
@@ -90,4 +92,11 @@ class LocalModelHolder<Model>: @unchecked Sendable {
   }
 
   func remove() throws { try loaded.remove(files: location) }
+
+  /// The copy of this model an earlier build left, which its row offers to remove.
+  var olderCopy: OlderModelCopy {
+    OlderModelCopy(
+      find: { [location] in location.olderCopy() },
+      remove: { [location] in try location.removeOlderCopy() })
+  }
 }

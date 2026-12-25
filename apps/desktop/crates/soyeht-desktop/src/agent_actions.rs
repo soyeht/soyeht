@@ -83,11 +83,12 @@ impl Workbench {
         cx.notify();
     }
 
-    pub(crate) fn remove_queued(&mut self, pane_id: &str, prompt_id: &str) {
+    /// False when the request could not be sent, which the person is shown.
+    pub(crate) fn remove_queued(&mut self, pane_id: &str, prompt_id: &str) -> bool {
         self.send(Command::RemoveQueued {
             pane_id: pane_id.to_owned(),
             prompt_id: prompt_id.to_owned(),
-        });
+        })
     }
 
     pub(crate) fn resume_queue(&mut self, pane_id: &str) {
@@ -269,11 +270,9 @@ impl Workbench {
         value: &str,
         cx: &mut Context<Self>,
     ) {
-        self.send(Command::SetConfig {
-            pane_id: pane_id.to_owned(),
-            config_id: config_id.to_owned(),
-            value: value.to_owned(),
-        });
+        if let Some(change) = self.state.config_change(pane_id, config_id, value) {
+            self.send(change);
+        }
         self.menus.close();
         cx.notify();
     }

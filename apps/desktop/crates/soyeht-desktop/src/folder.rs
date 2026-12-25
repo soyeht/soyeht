@@ -1,11 +1,16 @@
-//! Opening a folder as a workspace: the platform's folder picker, then either the workspace the
-//! folder already has or a new one. The rules (its name, the workspace it reuses) are
+//! Opening a folder as a workspace: the platform's folder dialog, or with another machine in view
+//! the picker of that machine's folders (`folder_flow`), then either the workspace the folder
+//! already has or a new one. The rules (its name, the workspace it reuses) are
 //! `soyeht_client::state::FolderOpening`, the ones the Mac applies to a folder chosen for a pane.
 
-use crate::workbench::Workbench;
+use crate::{folder_flow, workbench::Workbench};
 use gpui::{Context, PathPromptOptions, Window, actions};
 use soyeht_client::state::problem::kind;
-use soyeht_client::{Command, Connection, machines, state::FolderOpening};
+use soyeht_client::{
+    Command, Connection,
+    machines::{self, FolderChooser},
+    state::FolderOpening,
+};
 use std::path::{Path, PathBuf};
 
 actions!(soyeht, [OpenFolder]);
@@ -32,7 +37,8 @@ impl Workbench {
 
     /// Shows the platform's folder picker and opens what it returns.
     pub(crate) fn choose_folder(&mut self, cx: &mut Context<Self>) {
-        self.pick_folder("Open", Self::open_folder_path, cx);
+        let choose = soyeht_protocol::client_policy::FOLDER_PICKER_CHOOSE;
+        self.pick_folder(choose, Self::open_folder_path, cx);
     }
 
     /// Says so and returns false while the engine is not connected: nothing that needs it can
@@ -46,15 +52,24 @@ impl Workbench {
         connected
     }
 
-    /// Why this computer's folder dialog is not shown: the machine in view is another one, and the
-    /// window has no list of its folders yet.
-    pub(crate) fn folder_refusal(&self) -> Option<&'static str> {
-        machines::folder_dialog_refusal(self.machines.in_view())
+    /// Where a folder is chosen with the machine in view.
+    fn folder_chooser(&self) -> FolderChooser {
+        machines::folder_chooser(self.machines.in_view(), self.state.lists_folders())
     }
 
-    /// Shows the platform's folder picker, labelled `prompt`, and hands the folder it returns to
-    /// `chosen`. A cancelled picker does nothing. With another machine in view it shows none and
-    /// says why (`folder_refusal`): a folder of this computer is not one of that machine.
+    /// Why no folder can be chosen: the machine in view is another one, and its engine does not
+    /// list its folders.
+    pub(crate) fn folder_refusal(&self) -> Option<&'static str> {
+        match self.folder_chooser() {
+            FolderChooser::Unavailable(words) => Some(words),
+            FolderChooser::System | FolderChooser::Engine => None,
+        }
+    }
+
+    /// Shows the picker of folders, the platform's one labelled `prompt` or, with another machine
+    /// in view, the list its engine gives, and hands the folder chosen to `chosen`. A cancelled
+    /// picker does nothing. A folder of this computer is never offered for another machine: where
+    /// its folders cannot be listed, this says so (`folder_refusal`).
     pub(crate) fn pick_folder(
         &mut self,
         prompt: &'static str,
@@ -62,12 +77,17 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.menus.close();
-        if let Some(words) = self.folder_refusal() {
+        let chooser = self.folder_chooser();
+        if let FolderChooser::Unavailable(words) = chooser {
             self.state.report(kind::FOLDER_NOT_CHOOSABLE, words);
             cx.notify();
             return;
         }
         if !self.require_connection(cx) {
+            return;
+        }
+        if chooser == FolderChooser::Engine {
+            folder_flow::open(self, chosen, cx);
             return;
         }
         let picker = cx.prompt_for_paths(PathPromptOptions {
@@ -183,6 +203,50 @@ mod tests {
             });
         });
         assert_refused(&workbench, cx);
+    }
+
+    #[gpui::test]
+    fn the_new_pane_menu_says_why_it_opens_no_web_page_for_another_machine(
+        cx: &mut TestAppContext,
+    ) {
+        for remote in [true, false] {
+            let workbench = testing::window(cx, remote);
+            workbench.update(cx, |this, cx| this.toggle_menu(Menu::NewPane, cx));
+            // Only a system that draws web panes has the row at all.
+            let said = testing::draws(cx, &workbench, "web-refusal");
+            assert_eq!(said, remote && soyeht_webview::supported());
+        }
+    }
+
+    #[gpui::test]
+    fn the_start_form_of_another_machine_names_it(cx: &mut TestAppContext) {
+        for remote in [true, false] {
+            let workbench = testing::window(cx, remote);
+            workbench.update(cx, Workbench::open_start);
+            assert_eq!(testing::draws(cx, &workbench, "start-machine-box"), remote);
+        }
+    }
+
+    #[gpui::test]
+    fn a_terminal_of_another_machine_is_not_shortened_with_this_computers_home(
+        cx: &mut TestAppContext,
+    ) {
+        let home = std::env::home_dir().unwrap().display().to_string();
+        // The selectors of the line, which `debug_bounds` takes for the whole run.
+        let whole: &'static str = format!("folder-line-{home}/proj").leak();
+        for remote in [true, false] {
+            let workbench = testing::window(cx, remote);
+            let mut under_home = testing::snapshot("terminal");
+            under_home.panes[0].cwd = format!("{home}/proj");
+            workbench.update(cx, |this, cx| {
+                testing::tell(this, vec![Event::Connected(under_home)], cx);
+            });
+            assert_eq!(testing::draws(cx, &workbench, whole), remote);
+            assert_eq!(
+                testing::draws(cx, &workbench, "folder-line-~/proj"),
+                !remote
+            );
+        }
     }
 
     /// Whether the window that `prepare` leads to draws the line that says why no folder can be

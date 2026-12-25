@@ -1,8 +1,10 @@
 use crate::{
+    agents::{self, prompt},
     auth,
     core::Core,
-    editor::project_tree,
+    editor::{self, project_tree},
     errors::{self, Result},
+    folder_list,
     model::{self, Connected},
     moves,
     outbox::Outbox,
@@ -11,7 +13,6 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use soyeht_platform::log::{Failure as _, Line};
 use soyeht_protocol::{
     Actor, AttachmentRef, ClientCapability, EngineCapability, HelloParams, Role, Welcome,
     attachment::AttachmentAssembler, client_policy, event, frame::Frame, handshake, limits, method,
@@ -19,6 +20,9 @@ use soyeht_protocol::{
 };
 use std::collections::BTreeMap;
 use uuid::Uuid;
+
+mod refused_handshake;
+pub(crate) use refused_handshake::log_refused_handshake;
 
 pub enum Outcome {
     Reply(Value),
@@ -53,27 +57,6 @@ fn requires_signed_ui(method: &str, signed_ui: bool) -> Result<()> {
         ));
     }
     Ok(())
-}
-
-/// A client that reconnects with stale credentials leaves no other trace than
-/// its refused handshakes. The record names the client it declared (only when
-/// that is a plain label) and the engine's own fixed reason, never a credential.
-fn refused_handshake_record(connection: &str, params: &Value, error: &errors::Error) -> Line {
-    let client = params["client"].as_str().filter(|name| {
-        (1..=32).contains(&name.len())
-            && name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-    });
-    Line::new("engine.handshake_refused")
-        .field("connectionId", connection)
-        .field_opt("client", client)
-        .field("kind", error.failure_kind())
-        .field("reason", error)
-}
-
-pub(crate) fn log_refused_handshake(connection: &str, params: &Value, error: &errors::Error) {
-    refused_handshake_record(connection, params, error).emit();
 }
 
 pub(crate) fn uses_native_rpc_result(method: &str) -> bool {
@@ -111,6 +94,7 @@ impl Core {
                     limits::PROMPT_ATTACHMENT_TOTAL_BYTES.max(limits::WEB_SCREENSHOT_BYTES),
                 )?,
                 terminal_instance: None,
+                process: Default::default(),
             },
         );
         Ok(id)
@@ -404,12 +388,9 @@ impl Core {
                     ));
                 }
                 let value = previous.result;
-                if uses_native_rpc_result(method) {
-                    return self
-                        .native_rpc_result(connection, request_id.clone(), method, params, value)
-                        .map(Some);
-                }
-                return Ok(Some(Outcome::Reply(value)));
+                return self
+                    .answered(connection, request_id.clone(), method, params, value)
+                    .map(Some);
             }
         }
         Ok(None)
@@ -450,9 +431,8 @@ impl Core {
             method if method_family::HARNESS_CUSTOM.contains(&method) => {
                 self.agent_custom_harness(connection, method, params)?
             }
-            method if crate::agents::methods::handles(method) => {
-                self.agent_method(connection, method, params, attachments.prompt)?
-            }
+            method::PANE_PROMPT => return prompt(self, connection, params, attachments.prompt),
+            m if agents::methods::handles(m) => self.agent_method(connection, m, params)?,
             method if crate::agents::methods::handles_peer(method) => {
                 return self.agent_peer(connection, method, params);
             }
@@ -463,7 +443,7 @@ impl Core {
             }
             method::PANE_COMMANDS_LIST => self.pane_commands_list(params)?,
             method if crate::skills::handles(method) => {
-                self.skills_request(connection, method, params)?
+                return self.skills_request(connection, method, params);
             }
             method::USAGE_LIST => self.usage_list()?,
             method::USAGE_REFRESH => return self.usage_refresh(connection, params),
@@ -488,9 +468,12 @@ impl Core {
             method::FILE_DIFF => return self.file_diff(params),
             method::WRITING_ASSET_READ => return self.writing_asset_read(params),
             method::WRITING_SECTION_LIST => return self.writing_section_list(params),
+            method::WRITING_STRUCTURE => return self.writing_structure(connection, params),
             method::FILE_SEARCH => return self.file_search(connection, params),
+            m if editor::shows_a_page(m) => return editor::file_page(self, connection, m, params),
             m if project_tree::handles(m) => return self.project_tree(connection, m, params),
             method::PROJECT_FOLDER_CREATE => project_folder::create(self, connection, params)?,
+            method::FOLDER_LIST => return folder_list::request(self, params),
             method::PROJECT_ENTRY_RENAME | method::PROJECT_ENTRY_DELETE => {
                 return self.project_entry_request(connection, method, params, None);
             }
@@ -529,10 +512,7 @@ impl Core {
             }
             _ => return Err(errors::invalid("Method unavailable")),
         };
-        if uses_native_rpc_result(method) {
-            return self.native_rpc_result(connection, request_id, method, params, result);
-        }
-        Ok(Outcome::Reply(result))
+        self.answered(connection, request_id, method, params, result)
     }
 
     fn snapshot_section(&mut self, section: &str) -> Result<Value> {
@@ -716,6 +696,8 @@ impl Core {
             EngineCapability::Avatars,
             EngineCapability::SessionMove,
             EngineCapability::ViewSay,
+            EngineCapability::ConflictChoice,
+            EngineCapability::FolderList,
         ];
         if self.push.enabled() {
             offered.push(EngineCapability::Push);
@@ -753,45 +735,5 @@ mod experiment_consent_tests {
             soyeht_protocol::ErrorKind::ForbiddenRole
         );
         assert!(requires_signed_ui("pane.focus", false).is_ok());
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn object(line: &Line) -> Value {
-        serde_json::from_str(&line.json()).unwrap()
-    }
-
-    #[test]
-    fn a_refused_handshake_names_a_plain_client_and_never_a_credential() {
-        let params = json!({
-            "client": "soyeht-mcp",
-            "binding": "secret-binding",
-            "deviceToken": "secret-token",
-            "proof": "secret-proof",
-        });
-        let record = object(&refused_handshake_record(
-            "connection",
-            &params,
-            &errors::unauthorized("Unknown agent binding"),
-        ));
-        assert_eq!(record["client"], "soyeht-mcp");
-        assert_eq!(record["kind"], "unauthorized");
-        assert_eq!(record["reason"], "Unknown agent binding");
-        assert!(!record.to_string().contains("secret"));
-    }
-
-    #[test]
-    fn a_client_label_that_is_not_plain_is_not_logged() {
-        for label in ["", "has space", "path/like", "x".repeat(33).as_str()] {
-            let record = object(&refused_handshake_record(
-                "connection",
-                &json!({"client": label}),
-                &errors::unauthorized("Unknown or revoked device"),
-            ));
-            assert!(record["client"].is_null(), "{label}");
-        }
     }
 }

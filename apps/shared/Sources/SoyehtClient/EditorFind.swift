@@ -68,16 +68,17 @@ extension EngineClient {
   public func replaceInEditorFile(
     _ fileId: String, query: FileFindQuery, replacement: String, range: SoyehtProtocol.TextRange?
   ) async throws -> FileReplaceResult {
-    try await settleEditorWritesFully(fileId)
+    try await takeEditorCommand(fileId)
     invalidateEditorRefresh(fileId)
     guard let revision = editorFiles[fileId]?.file.revision else {
       throw ClientFailure.invalidSnapshot
     }
-    let result = try await mutation(
+    let result = try await sendEditorCommand(
       .fileReplace,
       FileReplaceParams(
         fileId: fileId, baseRevision: revision, query: query, replacement: replacement,
-        range: range, idempotencyKey: UUID().uuidString)
+        range: range, idempotencyKey: UUID().uuidString),
+      of: fileId
     ).decoded(FileReplaceResult.self)
     upsertEditor(result.file) { $0.changedLines = result.changedLines }
     if result.replaced > 0 { try await reloadEditorPage(fileId, showing: result.cursor?.line) }

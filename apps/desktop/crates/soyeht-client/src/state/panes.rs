@@ -21,6 +21,7 @@ impl State {
         self.trust.forget(workspace_id);
         self.avatars.forget(workspace_id);
         self.editors.workspace_closed(workspace_id);
+        self.left_panes.remove(workspace_id);
         if self.selected_workspace.as_deref() == Some(workspace_id) {
             self.selected_workspace = workspaces::selection_after_closing(&order, workspace_id);
             self.focused_pane = None;
@@ -139,7 +140,7 @@ impl State {
         effects
     }
 
-    pub(super) fn remove_pane(&mut self, pane_id: &str) {
+    pub(super) fn remove_pane(&mut self, pane_id: &str) -> Vec<Effect> {
         self.closed.insert(pane_id.to_owned());
         let closing = self
             .panes
@@ -147,7 +148,14 @@ impl State {
             .find(|pane| pane.pane_id == pane_id)
             .filter(|pane| pane.mode == PaneMode::Editor)
             .map(|pane| pane.workspace_id.clone());
+        // The tab that was on screen hands over to the one the person was on before it.
+        let next = self
+            .pane(pane_id)
+            .filter(|pane| pane.mode == PaneMode::Editor)
+            .filter(|_| self.focused_pane.as_deref() == Some(pane_id))
+            .and_then(|pane| self.editors.successor_of(pane, &self.panes));
         self.panes.retain(|pane| pane.pane_id != pane_id);
+        self.forget_left_pane(pane_id);
         self.screens.remove(pane_id);
         self.agents.remove(pane_id);
         self.unseen.remove(pane_id);
@@ -156,7 +164,7 @@ impl State {
         self.agent_driven.remove(pane_id);
         self.agent_driving.remove(pane_id);
         self.commands.remove(pane_id);
-        self.editors.pane_closed(pane_id);
+        let lost = self.editors.pane_closed(pane_id);
         self.writings.forget_pane(pane_id);
         // The last tab closing leaves the empty editor place, which has no file to explain.
         if let Some(workspace_id) = closing.filter(|workspace_id| {
@@ -172,6 +180,9 @@ impl State {
             self.focused_pane = None;
             self.repair_selection();
         }
+        lost.into_iter()
+            .chain(next.map(Effect::FocusPane))
+            .collect()
     }
 
     pub(super) fn terminal_output(&mut self, output: StreamOutput) {
@@ -189,6 +200,16 @@ impl State {
             }
             StreamOutput::Gap { pane_id } => {
                 self.gaps.insert(pane_id);
+            }
+            StreamOutput::WrittenAt { pane_id, size } => {
+                if let Some(screen) = self.screens.get_mut(&pane_id) {
+                    screen.written_at(size);
+                }
+            }
+            StreamOutput::Resized { pane_id, size } => {
+                if let Some(screen) = self.screens.get_mut(&pane_id) {
+                    screen.resized_to(size);
+                }
             }
         }
     }

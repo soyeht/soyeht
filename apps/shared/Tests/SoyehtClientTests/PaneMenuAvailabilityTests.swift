@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtProtocol
 import Testing
 
 @testable import SoyehtClient
@@ -6,13 +7,17 @@ import Testing
 /// The view of the window that reports, unless a test has two.
 private let view = UUID()
 
+private func facts(_ change: (inout PaneWindowFacts) -> Void) -> PaneWindowFacts {
+  var facts = PaneWindowFacts(destination: .agents)
+  change(&facts)
+  return facts
+}
+
 @MainActor private func menu(
   _ change: (inout PaneWindowFacts) -> Void = { _ in }
 ) -> PaneMenuAvailability {
-  var facts = PaneWindowFacts(destination: .agents)
-  change(&facts)
   let menu = PaneMenuAvailability()
-  menu.report(facts, by: view)
+  menu.report(facts(change), by: view)
   menu.reportWindow(main: true, appActive: true, at: 0, by: view)
   return menu
 }
@@ -30,19 +35,19 @@ private let view = UUID()
 
 @MainActor @Test func everythingOverThePanesHoldsThePaneMenu() {
   let facts: [(String, WritableKeyPath<PaneWindowFacts, Bool>)] = [
-    ("pairing", \.pairing), ("preferences", \.preferences), ("closing a pane", \.closingPane),
+    ("pairing", \.pairing), ("closing a pane", \.closingPane),
     ("closing a workspace", \.closingWorkspace), ("revoking a device", \.revokingDevice),
-    ("slide show", \.slideShow), ("editor palette", \.editorPalette),
-    ("new-pane chooser", \.newPaneChooser),
   ]
   for (name, fact) in facts {
     #expect(!menu { $0[keyPath: fact] = true }.isEnabled, "\(name)")
   }
 
   let shown = menu()
-  shown.reportNeedsYou(shown: true, by: view)
-  #expect(!shown.isEnabled, "Needs You")
-  shown.reportNeedsYou(shown: false, by: view)
+  for overlay in WindowOverlay.allCases {
+    shown.open(overlay)
+    #expect(!shown.isEnabled, "\(overlay)")
+    shown.close(overlay)
+  }
   shown.reportSheet(attached: true, by: view)
   #expect(!shown.isEnabled, "a sheet, an alert or a dialog")
   shown.reportSheet(attached: false, by: view)
@@ -52,8 +57,41 @@ private let view = UUID()
   #expect(shown.isEnabled)
 }
 
+/// The menu item, its key and what carries it out all ask this.
+@MainActor @Test func aPaneCommandThatCanDoNothingIsOff() {
+  func allowed(_ change: @escaping (inout PaneWindowFacts) -> Void) -> Set<PaneShortcut> {
+    let shown = menu(change)
+    return Set(PaneShortcut.allCases.filter(shown.allows))
+  }
+  let all = Set(PaneShortcut.allCases)
+  let ofTheEngine: Set<PaneShortcut> = [.newPane, .splitRight, .splitDown, .closePane]
+  #expect(
+    allowed { ($0.engineAnswers, $0.hasPanes, $0.selectedPaneId) = (true, true, "a") } == all)
+  #expect(
+    allowed { ($0.hasPanes, $0.selectedPaneId) = (true, "a") } == all.subtracting(ofTheEngine),
+    "drawn, its engine away")
+  #expect(allowed { $0.engineAnswers = true } == [.newPane], "no pane in the workspace")
+  #expect(
+    allowed { ($0.engineAnswers, $0.hasPanes) = (true, true) }
+      == [.newPane, .nextPane, .previousPane],
+    "the selected pane closed: the keyboard still reaches the first and the last")
+  #expect(allowed { _ in } == [], "a machine that is away, with no pane")
+
+  let shown = menu { ($0.engineAnswers, $0.hasPanes, $0.selectedPaneId) = (true, true, "a") }
+  shown.open(.preferences)
+  #expect(!all.contains(where: shown.allows), "nothing under an overlay")
+}
+
+/// The top bar's "+" also works from another place, and says why when it does not.
+@MainActor @Test func theButtonOfANewPaneAsksOnlyTheEngineInView() {
+  let shown = menu { ($0.destination, $0.engineAnswers) = (.editor, true) }
+  #expect(shown.engineAnswers && shown.newPaneRefusal == nil && !shown.allows(.newPane))
+  shown.report(facts { $0.destination = .editor }, by: view)
+  #expect(!shown.engineAnswers && shown.newPaneRefusal != nil)
+}
+
 @MainActor @Test func moveToIsOfferedOnlyWhereThePaneMenuActsAndThePaneCanMove() {
-  let shown = menu()
+  let shown = menu { $0.engineAnswers = true }
   #expect(!shown.offersMove && shown.moveReason == nil, "nobody said the pane can move")
   shown.reportMove(.disabled("Why not."), by: view)
   #expect(!shown.offersMove && shown.moveReason == "Why not.")
@@ -65,12 +103,21 @@ private let view = UUID()
   shown.reportSheet(attached: true, by: view)
   #expect(!shown.offersMove, "a sheet holds the commands")
   shown.reportSheet(attached: false, by: view)
-  shown.report(PaneWindowFacts(destination: .editor), by: view)
+  shown.report(facts { ($0.destination, $0.engineAnswers) = (.editor, true) }, by: view)
   #expect(!shown.offersMove, "another place than the agents")
-  shown.report(PaneWindowFacts(destination: .agents), by: view)
+  shown.report(facts { _ in }, by: view)
+  #expect(!shown.offersMove, "the engine that would move it is away")
+  shown.report(facts { $0.engineAnswers = true }, by: view)
   // The window is rebuilt for another machine: the view that goes takes back only its own.
-  shown.reportMove(.enabled, by: UUID())
-  shown.reportMove(nil, by: view)
+  let next = UUID()
+  shown.reportMove(.disabled("Of the view that goes."), by: view)
+  shown.reportMove(nil, by: next)
+  #expect(shown.moveReason == nil, "the new view shows no pane yet")
+  shown.reportMove(.disabled("Of the new one."), by: next)
+  shown.reportMove(.enabled, by: view)
+  #expect(!shown.offersMove && shown.moveReason == "Of the new one.")
+  shown.reportMove(.enabled, by: next)
+  shown.moveReportEnded(by: view)
   #expect(shown.offersMove)
 }
 
@@ -96,20 +143,19 @@ private let view = UUID()
   #expect(!clickRightPane(shown, at: 100, visible: scrolledOut), "the part that is scrolled away")
   // The panes of the editor's place take clicks too, and so do the ones beside the chooser.
   #expect(clickRightPane(menu { $0.destination = .editor }, at: 100))
-  #expect(clickRightPane(menu { $0.newPaneChooser = true }, at: 100))
+  shown.open(.newPane)
+  #expect(clickRightPane(shown, at: 100))
 }
 
 @MainActor @Test func aClickOnWhatIsOverThePanesDoesNotSelectTheOneBeneath() {
-  let preferences = menu { $0.preferences = true }
-  let palette = menu { $0.editorPalette = true }
-  let slideShow = menu { $0.slideShow = true }
-  let needsYou = menu()
-  needsYou.reportNeedsYou(shown: true, by: view)
+  for overlay in WindowOverlay.allCases where overlay != .newPane {
+    let covered = menu()
+    covered.open(overlay)
+    #expect(!clickRightPane(covered, at: 100), "\(overlay)")
+  }
   let sheet = menu()
   sheet.reportSheet(attached: true, by: view)
-  for covered in [preferences, palette, slideShow, needsYou, sheet] {
-    #expect(!clickRightPane(covered, at: 100))
-  }
+  #expect(!clickRightPane(sheet, at: 100))
 }
 
 @MainActor @Test func theClickThatBringsTheWindowForwardSelectsNothing() {
@@ -157,13 +203,10 @@ private let view = UUID()
 func aWindowViewThatIsReplacedTakesBackOnlyItsOwnReports(newFirst: Bool) {
   let (shown, new) = (menu(), UUID())
   // What the old view said last must not outlive it.
-  shown.reportNeedsYou(shown: true, by: view)
+  shown.open(.needsYou)
   shown.reportSheet(attached: true, by: view)
   shown.report(minimized: true, by: view)
-  let old = {
-    shown.reportNeedsYou(shown: false, by: view)
-    shown.windowClosed(by: view)
-  }
+  let old = { shown.windowClosed(by: view) }
   if !newFirst { old() }
   // AppKit's reports can come before the facts.
   shown.reportWindow(main: true, appActive: true, at: 0, by: new)

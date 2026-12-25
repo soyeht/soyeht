@@ -1,13 +1,16 @@
+import contextlib
 import hmac
 import io
 import json
 import os
+import signal
 import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -365,6 +368,82 @@ class ProcessLauncherTest(unittest.TestCase):
             self.assertFalse(launcher.exists("engine"))
 
 
+@unittest.skipIf(platform.WINDOWS, "Windows has no process groups of this kind")
+class SignalGroupTest(unittest.TestCase):
+    """Only processes these tests start are signalled."""
+
+    def leader(self):
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                   start_new_session=True)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return process
+
+    def refused(self, macos=True):
+        """A system that refuses the signal, which a test cannot make it do for a child of its own."""
+        for patch in (mock.patch.object(platform, "MACOS", macos),
+                      mock.patch.object(os, "killpg", side_effect=PermissionError(1, "not permitted"))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_a_group_whose_only_process_is_dead_and_not_collected_is_done(self):
+        process = self.leader()
+        self.assertEqual(len(platform.living_members(process.pid)), 1)
+        process.kill()  # and not waited for, so it stays in its group
+        deadline = time.monotonic() + 60
+        while platform.living_members(process.pid):
+            if time.monotonic() > deadline:
+                self.fail("the killed process is still listed as living")
+        platform.signal_group(process.pid, signal.SIGKILL)
+        self.assertIsNone(process.returncode)
+        process.wait()
+        platform.signal_group(process.pid, signal.SIGKILL)  # and so is one that is gone
+
+    def test_a_refusal_for_a_group_with_a_living_process_stands_and_names_it(self):
+        process = self.leader()
+        self.refused()
+        with self.assertRaises(PermissionError) as refusal:
+            platform.signal_group(process.pid, signal.SIGKILL)
+        # The program by its short name: a path in a gate log would name the user's home folder.
+        self.assertRegex(str(refusal.exception), rf"still has {process.pid} \([^/]+\)$")
+
+    def test_a_refusal_for_a_group_with_nobody_left_is_not_an_error(self):
+        process = self.leader()
+        process.kill()
+        process.wait()
+        self.refused()
+        platform.signal_group(process.pid, signal.SIGKILL)
+
+    def test_a_refusal_stands_when_the_group_cannot_be_looked_at(self):
+        process = self.leader()
+        self.refused()
+        # The listings go through the real parser: an empty one, one that leaves processes out and
+        # one that is not a listing say nothing about the group.
+        listings = (subprocess.CompletedProcess("ps", 0, stdout=text)
+                    for text in ("", "1 1 Ss init\n", "not a listing\n"))
+        for answer in (FileNotFoundError("ps"), subprocess.CalledProcessError(1, "ps"),
+                       subprocess.TimeoutExpired("ps", 60), *listings):
+            with self.subTest(answer=answer), \
+                    mock.patch.object(subprocess, "run", side_effect=[answer]), \
+                    self.assertRaisesRegex(PermissionError, "not permitted"):
+                platform.signal_group(process.pid, signal.SIGKILL)
+
+    def test_a_refusal_is_the_truth_on_the_other_systems(self):
+        process = self.leader()
+        process.kill()
+        process.wait()
+        self.refused(macos=False)
+        with self.assertRaisesRegex(PermissionError, "not permitted"):
+            platform.signal_group(process.pid, signal.SIGKILL)
+
+    def test_a_number_that_is_not_the_group_of_a_child_is_never_signalled(self):
+        with mock.patch.object(os, "killpg") as killpg:
+            for group in (-1, 0, 1, os.getpgrp()):
+                with self.subTest(group=group), self.assertRaises(ValueError):
+                    platform.signal_group(group, signal.SIGKILL)
+        killpg.assert_not_called()
+
+
 class DatabaseHelper(unittest.TestCase):
     def test_the_connection_is_committed_and_closed_on_exit(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -521,6 +600,44 @@ class WaitEvent(unittest.TestCase):
         self.assertIsNone(self.near.gettimeout())
 
 
+class ServicesClose(unittest.TestCase):
+    def test_services_that_cannot_be_made_leave_no_folder(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                mock.patch.object(e2e, "short_temp_root", return_value=Path(temporary)), \
+                mock.patch.object(e2e, "stage_programs", side_effect=lambda programs, _: programs), \
+                self.assertRaises(FileNotFoundError):
+            try:
+                e2e.Services(Path(temporary) / "not-built")
+            finally:
+                self.assertEqual(list(Path(temporary).iterdir()), [])
+
+    def test_every_step_runs_and_the_first_failure_is_the_one_raised(self):
+        # The step that fails first; the folder is removed and `last` runs whichever it is.
+        for failing in ("client", "engine", "log", "ptyd", "last"):
+            with self.subTest(failing=failing), tempfile.TemporaryDirectory() as temporary:
+                services, ran = e2e.Services.__new__(e2e.Services), []
+
+                def step(name, *_):
+                    ran.append(name)
+                    if name in (failing, "ptyd"):
+                        raise OSError(name)
+                    return []
+
+                services.data = Path(temporary) / "run"
+                services.data.mkdir()
+                services.clients = [mock.Mock(close=lambda: step("client"))]
+                services.launcher = mock.Mock(exists=lambda _: True, stop=step)
+                services.contract_mismatches = lambda: step("log")
+                services.close_supervised_processes = lambda: step("processes")
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), self.assertRaises(OSError) as raised:
+                    services.close(lambda: step("last"))
+                self.assertEqual(ran, ["client", "engine", "log", "processes", "ptyd", "last"])
+                self.assertFalse(services.data.exists())
+                self.assertEqual(str(raised.exception), "ptyd" if failing == "last" else failing)
+                self.assertEqual(output.getvalue().count("also failed"), int(failing != "ptyd"))
+
+
 class FakeServices:
     """What `run_suite` asks of the services: start two components, then close."""
 
@@ -593,6 +710,15 @@ class SuiteReport(unittest.TestCase):
             services, lambda results: results.extend([{}, {}]))
         self.assertEqual(code, 1)
         self.assertEqual(report["error"], "cleanup failed: still running")
+
+    def test_a_failed_cleanup_does_not_hide_why_the_run_failed(self):
+        def run(results):
+            raise AssertionError("no pane")
+
+        code, report = self.run_suite(FakeServices(close_error=RuntimeError("still running")), run)
+        self.assertEqual(code, 1)
+        self.assertEqual((report["error"], report["cleanupError"]),
+                         ("AssertionError: no pane", "cleanup failed: still running"))
 
     def test_a_report_without_a_path_is_only_printed(self):
         with mock.patch("builtins.print") as printed:

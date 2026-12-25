@@ -46,24 +46,50 @@ offers exactly `Setting.powerBatteryFloorPercentChoices` (Swift) or
 - `keepAwake`: the setting `power.keepAwake`;
 - `state`: `off` (not asked), `held`, `paused` (asked, and let go for the reason in
   `pausedReason`; the engine holds again by itself), `unsupported` (this system cannot be kept
-  awake; nothing is held) or `failed` (the system said no; the engine tries again within a minute);
+  awake; nothing is held), `failed` (the system said no; the engine tries again within a minute) or
+  `needs_approval` (a Mac laptop, kept awake as in `held`, whose lid is not covered until the person
+  approves the helper once, section 4; the engine looks again every minute, and the state becomes
+  `held` with `lidCovered` once it is approved);
 - `pausedReason`, only while `paused`: `battery_floor` (the charge reached the floor),
   `battery_only` (the floor is "never on battery" and the computer runs on its battery) or
   `no_agent_working` (the lock was asked for only while an agent works and none does, section 7);
-- `releaseAt`, only while `held` with no agent at work (section 7): when the lock is let go if no
-  agent starts meanwhile (RFC 3339);
+- `releaseAt`, only while `held` or `needs_approval` with no agent at work (section 7): when the
+  lock is let go if no agent starts meanwhile (RFC 3339);
 - `lidCovered`: `true` only while `held`, and when closing the lid is covered too;
 - `batteryPercent`: the charge, when the computer runs on a battery.
 
 What a client says comes from `x-clientPolicy.texts` (`keepAwakeTitle`, `keepAwakeHelp`,
 `keepAwakeLidNote`, `keepAwakeBatteryNote`, `keepAwakePausedFloor` with `{percent}`,
 `keepAwakePausedBatteryOnly`, `keepAwakeBatteryFloorTitle`, `keepAwakeBatteryFloorOnly`,
-`keepAwakeUnsupported`, `keepAwakeFailed`). The switch reads on while the wish is on: in the accent
-colour while the state is `held`, and in the warning colour, with the reason, while the wish is on
-and the lock is not held (`paused`, `failed`, `unsupported`, or a state a build does not know). A
-`paused` switch shows the reason ("Paused: battery at 20%."), a `failed` or `unsupported` one the
-matching text, and `keepAwakeLidNote` is shown while `held` and `lidCovered` is false. The popover
-of the switch and Preferences show the same two settings.
+`keepAwakeUnsupported`, `keepAwakeFailed`, `keepAwakeNeedsApproval`, `keepAwakeApprove`,
+`keepAwakeAgentIdle`, `keepAwakeStaysUntil` with `{time}`, the last two by section 7). A `paused`
+switch shows the reason ("Paused: battery at 20%.", the floor the person chose), a `failed` or
+`unsupported` one the matching text, and `keepAwakeLidNote` is shown while `held` and `lidCovered`
+is false. The popover of the switch and Preferences show the same two settings. In the Windows and
+Linux app the switch reads on while the wish is on: in the accent colour while the state is `held`,
+and in the warning colour, with the reason, while the wish is on and the lock is not held (`paused`,
+`failed`, `unsupported`, or a state a build does not know). On the Mac the button in the window
+reads on while the state is `held` or `needs_approval`, and the switch inside its popover shows what
+the person asked for (`keepAwake`), not what the engine did, so a paused or failed request can still
+be turned off, and it is pending until the engine answers. The floor picker offers exactly the
+choices of the contract and names the largest one `keepAwakeBatteryFloorOnly`.
+
+On the Mac, while the lid waits for the helper of section 4 and the switch is on, the popover
+shows `keepAwakeNeedsApproval` with a button, `keepAwakeApprove`, that opens the place where it is
+approved. The state is the engine's `needs_approval`, or `held` while the Mac's own reading of the
+system (`PowerReplica.helperNeedsApproval`) says the helper waits, which is the faster word. The
+engine knows whether the computer has a lid, so only its `needs_approval` brings the helper in: a
+Mac with no lid never registers it and never shows the note. The helper is registered with the
+system (`PowerHelperRegistration`, off the main actor; the system shows its own notice of a
+background item) by two actions of the person's on this computer and by nothing else: turning the
+switch on, once the engine took the wish, arms the registration, and the first `needs_approval`
+after that (or one that came before the engine's reply) registers it, once, with no retry when
+`needs_approval` comes again; and a click on the button registers it when the system does not know
+it, then opens System Settings at Login Items, unless the wish went off meanwhile
+(`PowerReplica.requestHelperApproval`). A wish that was already on when the app started (set from
+the phone or the command line) only reads the system's state, so the note shows with the button,
+and nothing registers until the person clicks. Nothing registers at launch, and a client with no
+registration (the phone) never registers or opens anything.
 
 ## 3. The battery
 
@@ -94,12 +120,62 @@ the same of closing the lid. What each system gives, without administrator right
 | --- | --- | --- |
 | Linux | logind inhibitor `sleep:idle` | logind inhibitor `handle-lid-switch`, asked for in the same connection; an ordinary user may ask for it with the default policy. When the system says no, `lidCovered` is `false`. Released by the system when the engine ends. |
 | Windows | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED)` on a thread of its own, never `ES_DISPLAY_REQUIRED` | the lid action of the power plan, set to "do nothing" while the switch is on; what was there is saved and put back (ADR 0193). |
-| macOS | IOKit assertion `PreventUserIdleSystemSleep` | a helper the person approves once in System Settings sets the system's sleep-disabled flag while the switch is on and puts it back (ADR 0193). Without the approval, `lidCovered` is `false`. |
+| macOS | IOKit assertion `PreventUserIdleSystemSleep` | a helper (`soyeht-powerd`, a launchd daemon in the app) that the person approves once in System Settings sets the system's sleep-disabled flag while the switch is on and puts it back (ADR 0193). Without the approval the lid is not covered: a laptop says `needs_approval`, a Mac with no battery stays `held` with `lidCovered` `false`. |
+
+The helper checks who connects once, when the connection is made: the peer's user must be the
+console user and, in a signed app, its code the engine's. A connection that was admitted keeps its
+hold when another person takes the console with Fast User Switching, until the engine ends it or
+stops its heartbeat (the helper lets go after 20 seconds of silence); the new person at the console
+cannot connect unless it is that person's own engine, and while the first connection holds the
+helper tells it `busy`. A helper that is not found on one beat is not reported at once: the state is
+`needs_approval` only when it is missing on two beats in a row (the engine looks every minute, and
+the heartbeat is 5 seconds), so a helper that is restarting is not mistaken for one that was never
+approved. A hold that follows one that waited for the approval says `needs_approval` at its first
+miss.
 
 Closed-lid running on a battery drains it, and a laptop in a bag can heat up: `keepAwakeBatteryNote`
 says so, and the helper and the floor are what limit it. The engine never changes a system setting it
 does not put back, and it only puts back what it changed: a setting the person made themselves
 before is left as it is.
+
+### Removing the helper (macOS)
+
+`soyeht uninstall` removes the helper, after the engine and the supervisor are stopped and before the
+app goes to the Trash. Stopping the engine closes its connection, so the helper has already put the
+sleep setting back when the rest begins. The command then runs two programs of the app, each of which
+does that one thing within a deadline and prints nothing of the environment:
+
+1. `soyeht-engine --profile <profile> --remove-power-helper` says `remove` to the helper. The command
+   line cannot say it: a signed helper answers only the engine. The helper lets go of the flag first
+   (one it set and no other; unless it then reads off, the helper answers `error` and deletes
+   nothing), deletes its
+   marker folder `/var/db/<label>` and its log folder `/var/log/<label>`, and answers `removed`. Its
+   socket folder `/var/run/<label>` goes when it ends. It deletes those three folders and nothing
+   else: each only when it is root's and nobody else can write in it, with the files directly inside,
+   no link followed. A `hold` after a `remove` restores the folders only while the helper is still
+   registered; after the uninstall's helper step it is unregistered, like the services, and
+   keep-awake returns when the person turns it on again and the app registers it. An uninstall
+   refused or cancelled before the services stop never reaches this step.
+2. `<the app's program> --unregister-power-helper` (`uninstallUnregisterHelperFlag`) unregisters the
+   daemon with `SMAppService`, which only the app can, and launchd stops the helper. A helper that
+   was never registered is nothing to do. One that waits for the person's approval is unregistered;
+   it never ran, so it has no folders.
+
+What stays is said in the uninstall's report (`leftBehind`), and none of it stops the uninstall: a
+folder that is still there, with the `sudo rm -rf` command that removes it; the registration, with
+where to turn it off (System Settings, General, Login Items); and, when the helper had run and did not
+answer `removed`, how to see and to clear the sleep setting (`pmset -g`, `sudo pmset -a disablesleep
+0`). A helper that was never registered leaves nothing and the report says nothing of it.
+
+**An update and a quit remove nothing:** neither runs either program.
+
+**Dragged to the Trash, the app takes none of this with it.** The helper stays registered, with its
+entry in Login Items and its folders, and the engine's login agent stays, inert. The helper holds
+nothing: the engine and the supervisor end when their program's file has been missing for three looks
+ten seconds apart (ADR 0130), which closes the connection, and without a connection the helper holds
+no flag. Putting the app back and uninstalling it removes what stayed. A `soyeht` that is not inside
+the app of the profile (a build of the source) cannot run the two programs, and only reports the
+folders it finds.
 
 ## 5. Where it lives
 
@@ -195,16 +271,20 @@ applies first.
 computer does not go to sleep between two turns. There is no timer of its own: the engine looks
 when a pane changes, and the end of the grace and of a hold are deadlines of its tick.
 
-**What the clients are told.** While an agent is at work the state is `held`; with
-`power.keepAwakeOnlyWhileAgentsWork` on, a client says `keepAwakeAgentWorking`. When none is and
-the lock is still kept (the grace, or a question), the state is `held` with `releaseAt`, the time
-it is let go if nothing starts, and a client says `keepAwakeAgentIdle` and reads it as quiet, not
-as a warning. When it is let go, the state is `paused` with `pausedReason` `no_agent_working`, and
-a client says the same. The grace of a terminal harness reads as work, because nothing tells its
-end from a pause in its drawing, and so does the grace after a part of a move is carried, so that a
-move is told once however many parts it has. The battery rule of section 3 applies first: at the floor the
-reason is the battery's, whether an agent works or not. At the floor, and on a system that cannot
-be held, the engine also stops reading which programs the terminals run for this mode.
+**What the clients are told.** Every client says the same (the Windows and Linux app does not yet).
+While the lock is kept the state is `held` (or `needs_approval`). With
+`power.keepAwakeOnlyWhileAgentsWork` on and no agent at work (the grace, or a question) it carries
+`releaseAt`, the time the lock is let go if nothing starts, and a client says `keepAwakeStaysUntil`
+with that time as the person's own clock writes it, quietly, not as a warning; a state with no
+`releaseAt` adds nothing, and neither does a `releaseAt` that is not a time or comes with another
+state. When the lock is let go, the state is `paused` with `pausedReason` `no_agent_working`, and a
+client says `keepAwakeAgentIdle`, quietly too. The cases of
+`contracts/vectors/keep-awake-presentation.json` hold what a client shows of each state. The grace
+of a terminal harness reads as work, because nothing tells its end from a pause in its drawing, and
+so does the grace after a part of a move is carried, so that a move is told once however many parts
+it has. The battery rule of section 3 applies first: at the floor the reason is the battery's,
+whether an agent works or not. At the floor, and on a system that cannot be held, the engine also
+stops reading which programs the terminals run for this mode.
 
 **What this does not see:**
 
@@ -226,5 +306,9 @@ always the device the person holds.
 - The D-Bus call to logind is built and its reply read from bytes in the platform's tests, and on a
   machine with systemd-logind the test holds the lock and finds it in `systemd-inhibit --list`.
 - On macOS the test holds the assertion and finds it, then not, in `pmset -g assertions`.
+- The helper's words (`soyeht_platform::power::helper`), its marker and release rules, its socket,
+  heartbeat and refusal of a peer are tested without root against a fake flag; the engine's client
+  of it is tested against a fake helper on a socket. The flag itself, the console-user and code
+  checks and the engine's end-to-end run are measured on a Mac (ADR 0193).
 - The engine tests run the switch, the battery rule, the floor choices, the refusal and the restart
   against a fake port.

@@ -1,8 +1,17 @@
 //! Fixtures shared by the unit tests of this crate.
 
-use crate::Effect;
+use crate::{
+    Effect, Event, State,
+    editor::{EditorEvent, EditorFile, Failure, Unsent},
+};
 use serde_json::{Value, json};
 use soyeht_protocol::{AgentSession, Pane, Workspace, WorkspacePaneLayoutNode};
+
+/// The lines a vector lists, or none.
+pub fn texts(list: &Value) -> Vec<&str> {
+    let lines = list.as_array().into_iter().flatten();
+    lines.map(|line| line.as_str().unwrap()).collect()
+}
 
 pub fn workspace_json(id: &str) -> Value {
     json!({"workspaceId": id, "name": id, "path": "/work", "layout": {}})
@@ -50,6 +59,15 @@ pub fn screen(rows: u16, cols: u16, output: &str) -> crate::screen::TerminalScre
     screen
 }
 
+/// The rows of the view of `screen`, without the blanks that end them.
+pub fn rows(screen: &crate::screen::TerminalScreen) -> Vec<String> {
+    let (rows, _) = screen.size();
+    let runs = (0..rows).map(|row| screen.row_runs(row));
+    runs.map(|runs| runs.iter().map(|run| run.text.as_str()).collect::<String>())
+        .map(|row| row.trim_end().to_owned())
+        .collect()
+}
+
 /// The listing of the folder `path`, as `project.tree.list` answers: each entry is a name and
 /// whether it is a folder.
 pub fn listing(path: &str, entries: &[(&str, bool)]) -> soyeht_protocol::ProjectTreeListResult {
@@ -63,6 +81,21 @@ pub fn listing(path: &str, entries: &[(&str, bool)]) -> soyeht_protocol::Project
         })).collect::<Vec<_>>()
     }))
     .unwrap()
+}
+
+/// The listing of the folder `path` under `parent`, as `folder.list` answers.
+pub fn folders(
+    path: &str,
+    parent: Option<&str>,
+    names: &[&str],
+) -> soyeht_protocol::FolderListResult {
+    soyeht_protocol::FolderListResult {
+        path: path.to_owned(),
+        parent: parent.map(str::to_owned),
+        roots: None,
+        folders: names.iter().map(|name| (*name).to_owned()).collect(),
+        truncated: false,
+    }
 }
 
 /// A file of `contracts/vectors`: the cases the Mac client and this one both pass.
@@ -94,7 +127,9 @@ pub fn millis(value: &Value) -> Vec<u128> {
 
 /// The cases listed under `key` in a file of `contracts/vectors`.
 pub fn cases(file: &str, key: &str) -> Vec<Value> {
-    vector(file)[key].as_array().unwrap().clone()
+    let cases = vector(file)[key].as_array().unwrap().clone();
+    assert!(!cases.is_empty(), "{file} has no cases of {key}");
+    cases
 }
 
 /// The strings of a JSON array of strings.
@@ -147,6 +182,27 @@ pub fn agent_pane(id: &str, workspace: &str, fields: Value) -> Pane {
     serde_json::from_value(value).unwrap()
 }
 
+/// A state that lists workspace `w` with the agent pane `a`, whose session carries `session`.
+pub fn state_with_agent(session: Value) -> crate::State {
+    let mut state = crate::State::default();
+    state.apply(crate::Event::Connected(crate::Snapshot {
+        workspaces: vec![workspace("w")],
+        panes: vec![agent_pane("a", "w", session)],
+        ..crate::Snapshot::default()
+    }));
+    state
+}
+
+/// The phase of a switch that a shared vector names.
+pub fn switch_phase(name: &str) -> crate::switch::Phase {
+    match name {
+        "switching" => crate::switch::Phase::Switching,
+        "restarted" => crate::switch::Phase::Restarted,
+        "failed" => crate::switch::Phase::Failed,
+        other => panic!("unknown switch {other}"),
+    }
+}
+
 /// An avatar of the library.
 pub fn avatar(id: &str, name: &str) -> soyeht_protocol::Avatar {
     serde_json::from_value(json!({"avatarId": id, "name": name, "kind": "uploaded",
@@ -183,4 +239,30 @@ pub fn refused(kind: soyeht_protocol::ErrorKind) -> crate::Error {
             side: None,
         },
     })
+}
+
+/// The engine's answer to the write that is on its way: `event`, a `Written` made by a test,
+/// under the key that write carries.
+pub(crate) fn answer(state: &mut State, mut event: Event) -> Vec<Effect> {
+    if let Event::Editor(EditorEvent::Written { file_id, key, .. }) = &mut event
+        && let Some((sent, _)) = state.editors.file(file_id).and_then(EditorFile::on_its_way)
+    {
+        sent.clone_into(key);
+    }
+    state.apply(event)
+}
+
+/// The write of `file_id` that is on its way does not come through, for `why`.
+pub(crate) fn fail_write(state: &mut State, file_id: &str, why: Unsent) -> Vec<Effect> {
+    let send = state
+        .editors
+        .file(file_id)
+        .and_then(EditorFile::on_its_way)
+        .map_or(0, |(_, send)| send);
+    state.apply(Event::Editor(EditorEvent::Failed(Failure::Write {
+        file_id: file_id.into(),
+        send,
+        why,
+        reason: "The engine said no.".into(),
+    })))
 }

@@ -3,17 +3,27 @@
 //! without a window or a connection.
 
 use crate::{
-    agent::AgentView, avatars::Avatars, catalogue::Catalogue, editor::Editors, event::Event,
-    new_agent::NewAgent, pairing::Pairing, preferences::Preferences, screen::TerminalScreen,
-    snapshot::Snapshot, trust::Trusts, writing::Writings,
+    agent::AgentView,
+    avatars::Avatars,
+    catalogue::Catalogue,
+    editor::Editors,
+    event::Event,
+    new_agent::NewAgent,
+    pairing::Pairing,
+    preferences::Preferences,
+    screen::TerminalScreen,
+    snapshot::{Snapshot, offers},
+    trust::Trusts,
+    writing::Writings,
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AgentCommand, AttentionItem, EngineReadinessResult, EventName, HarnessInfo, LoopConfig, Pane,
-    PaneClosedEvent, PaneCreatedEvent, PaneUpdatedEvent, ProjectTrustChangedEvent,
-    SkillsListResult, Task, TaskShowResult, UsageReading, WebAgentDrivingEvent, WebNavigatedEvent,
-    Workspace, WorkspaceClosedEvent, WorkspaceCreatedEvent, WorkspaceLayoutUpdatedEvent,
-    WorkspacePaneLayoutAxis, WorkspaceRenamedEvent,
+    AgentCommand, AttentionItem, EngineCapability, EngineReadinessResult, EventName,
+    HarnessEnvironmentIssue, HarnessInfo, LoopConfig, Pane, PaneClosedEvent, PaneCreatedEvent,
+    PaneUpdatedEvent, ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult,
+    UsageReading, WebAgentDrivingEvent, WebNavigatedEvent, Workspace, WorkspaceClosedEvent,
+    WorkspaceCreatedEvent, WorkspaceLayoutUpdatedEvent, WorkspacePaneLayoutAxis,
+    WorkspaceRenamedEvent,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -49,12 +59,18 @@ pub(crate) struct Expected {
     pub(crate) arrivals: Vec<String>,
     /// The agent started from the first-run form, whose first message goes once its pane is here.
     pub(crate) start: Option<NewAgent>,
+    /// The workspace on screen when the request was made.
+    pub(crate) asked_from: Option<String>,
 }
 
 pub struct State {
     pub connection: Connection,
     /// The failure line; set only through [`State::report`], so each one is also logged.
     pub(crate) problem: Option<String>,
+    /// Whether that line is the editor's, about text of the person's (`State::request_failed`).
+    pub(crate) editor_line: bool,
+    /// The files that line names as gone with their text (`State::report_lost`).
+    pub(crate) lost: Vec<String>,
     /// What the weights of an arrangement, and the stage, are measured with, by whether the
     /// project panel of an editor is shown; the window sets it.
     sizing: fn(bool) -> crate::layout::Sizing,
@@ -64,6 +80,8 @@ pub struct State {
     pub(crate) panes: Vec<Pane>,
     selected_workspace: Option<String>,
     focused_pane: Option<String>,
+    /// The pane last focused in each workspace (`returns`).
+    left_panes: HashMap<String, String>,
     screens: HashMap<String, TerminalScreen>,
     gaps: HashSet<String>,
     pub(crate) agents: HashMap<String, AgentView>,
@@ -95,6 +113,8 @@ pub struct State {
     pub(crate) usage: Vec<UsageReading>,
     /// The avatar library and the avatar each workspace has.
     pub(crate) avatars: Avatars,
+    /// Whether the engine offers `folder.list`; none until it has sent its capabilities.
+    pub(crate) lists_folders: Option<bool>,
     /// The avatar screen of a workspace, while it is open.
     pub(crate) avatar_sheet: Option<crate::avatar_settings::Sheet>,
     /// What the engine says making a face needs: the image providers and the face models.
@@ -102,6 +122,10 @@ pub struct State {
     pub(crate) harnesses: Vec<HarnessInfo>,
     /// The engine has answered the request for the harnesses at least once.
     pub(crate) harnesses_loaded: bool,
+    /// What became of the last read of the harnesses, and the engine's trouble with the
+    /// machine's environment in the last one that arrived.
+    pub(crate) harness_reads: crate::account_events::HarnessReads,
+    pub(crate) harness_environment_issue: Option<HarnessEnvironmentIssue>,
     pub(crate) catalogues: HashMap<String, Catalogue>,
     /// Why the models of a harness could not be read, until they are.
     pub(crate) catalogue_failures: HashMap<String, String>,
@@ -147,12 +171,15 @@ impl Default for State {
         Self {
             connection: Connection::Connecting,
             problem: None,
+            editor_line: false,
+            lost: Vec::new(),
             sizing: |_| crate::layout::Sizing::default(),
             hidden_panels: HashSet::new(),
             workspaces: Vec::new(),
             panes: Vec::new(),
             selected_workspace: None,
             focused_pane: None,
+            left_panes: HashMap::new(),
             screens: HashMap::new(),
             gaps: HashSet::new(),
             agents: HashMap::new(),
@@ -169,10 +196,13 @@ impl Default for State {
             attention: HashMap::new(),
             usage: Vec::new(),
             avatars: Avatars::default(),
+            lists_folders: None,
             avatar_sheet: None,
             avatar_face: avatar_face::FaceReplica::default(),
             harnesses: Vec::new(),
             harnesses_loaded: false,
+            harness_reads: Default::default(),
+            harness_environment_issue: None,
             catalogues: HashMap::new(),
             catalogue_failures: HashMap::new(),
             preferences: Preferences::default(),
@@ -232,6 +262,12 @@ impl State {
         self.hidden_panels.retain(|id| open.contains(id.as_str()));
     }
 
+    /// Whether the engine lists the folders of its machine (`folder.list`); none while it has not
+    /// said.
+    pub fn lists_folders(&self) -> Option<bool> {
+        self.lists_folders
+    }
+
     pub fn workspaces(&self) -> &[Workspace] {
         &self.workspaces
     }
@@ -279,6 +315,23 @@ impl State {
         self.screens.get(pane_id)
     }
 
+    /// The screen of a pane a view is about to show: a replay that waited for it is drawn now
+    /// (ADR 0224).
+    pub fn shown_screen(&mut self, pane_id: &str) -> Option<&TerminalScreen> {
+        let screen = self.screens.get_mut(pane_id)?;
+        screen.draw_whole_replay();
+        Some(screen)
+    }
+
+    /// Draws the history of one pane nobody looks at, if more of it waits than may. Called once in
+    /// each turn of the loop that applies events, so that the loop is held for one history at most.
+    pub fn draw_one_overdue_history(&mut self) {
+        let overdue = self.screens.values_mut().find(|screen| screen.is_overdue());
+        if let Some(screen) = overdue {
+            screen.draw_overdue();
+        }
+    }
+
     pub fn screen_mut(&mut self, pane_id: &str) -> Option<&mut TerminalScreen> {
         self.screens.get_mut(pane_id)
     }
@@ -306,6 +359,7 @@ impl State {
                 name: EventName::PaneUpdate,
                 params,
             } => self.skipped_text(params).is_none(),
+            Event::PromptTaken { .. } | Event::RemovalFailed { .. } => false,
             _ => true,
         }
     }
@@ -328,11 +382,11 @@ impl State {
         self.forget_requests();
         // A cancel in flight is lost with the connection, and so is the pane it would close.
         self.race_closing.clear();
-        self.editors.connection_lost();
+        let effects = self.editors.connection_lost();
         self.trust.connection_lost();
         self.pairing.connection_lost();
         self.keep_awake.disconnected();
-        Vec::new()
+        effects
     }
 
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
@@ -349,6 +403,7 @@ impl State {
             }
             // Why a machine's route ended is shown where machines are listed (contract 22, F4).
             Event::RouteEnded(_) | Event::Held(_) | Event::Machine(_) => Vec::new(),
+            Event::FolderListed { .. } | Event::FolderListFailed { .. } => Vec::new(),
             Event::Notification { name, params } => self.notify(name, params),
             Event::Terminal(output) => {
                 self.terminal_output(output);
@@ -377,8 +432,18 @@ impl State {
                 self.workspace_opened(ticket, workspace)
             }
             Event::PromptReturned(returned) => self.return_prompt(returned),
+            // For the avatar's conversation, which the window tells.
+            Event::PromptTaken { .. } | Event::RemovalFailed { .. } => Vec::new(),
             Event::OpenFailed { ticket } => {
                 self.fail_request(ticket);
+                Vec::new()
+            }
+            Event::SwitchRefused {
+                pane_id,
+                cause,
+                reason,
+            } => {
+                self.switch_refused(&pane_id, &cause, reason);
                 Vec::new()
             }
             Event::TranscriptFailed { pane_id } => self.transcript_failed(&pane_id),
@@ -393,11 +458,11 @@ impl State {
             Event::Avatars(list) => self.adopt_avatar_list(list),
             Event::AvatarPackage(report) => self.package_arrived(&report),
             Event::AvatarPackagesKeptElsewhere => Vec::new(),
-            Event::Harnesses(items) => {
-                self.harnesses = items;
-                self.harnesses_loaded = true;
+            Event::Harnesses(items, environment_issue) => {
+                self.harnesses_read(items, environment_issue);
                 Vec::new()
             }
+            Event::HarnessesFailed => self.harness_read_failed(),
             Event::Catalogue { harness, catalogue } => {
                 self.catalogue_failures.remove(&harness);
                 self.catalogues.insert(harness, catalogue);
@@ -469,9 +534,11 @@ impl State {
             self.check_layout(workspace);
             self.confirm_layout(workspace);
         }
+        let neighbour = self.neighbour_of_a_workspace_gone(&snapshot.workspaces);
         self.workspaces = snapshot.workspaces;
         self.replace_restarted(&snapshot.panes);
         self.panes = snapshot.panes;
+        self.forget_unlisted_returns();
         // An "off" sent while this client was away is lost, and nothing replays what drives on
         // connect: the next command's "on" sets it again.
         self.agent_driving.clear();
@@ -491,6 +558,7 @@ impl State {
                 .or_insert_with(|| screen_for(pane));
             effects.push(Effect::SubscribeTerminal(pane.pane_id.clone()));
         }
+        self.lists_folders = Some(offers(&snapshot.capabilities, EngineCapability::FolderList));
         self.avatars.note_capabilities(&snapshot.capabilities);
         effects.extend(self.adopt_agents(&snapshot.requests));
         effects.extend(self.adopt_pairing(
@@ -503,27 +571,38 @@ impl State {
         self.adopt_moves(snapshot.moves);
         self.adopt_tasks(&snapshot.tasks, &snapshot.attention);
         effects.extend(self.editors.adopt(snapshot.files, &self.panes));
-        self.writings.adopt(snapshot.writing);
+        self.writings.adopt(snapshot.writing, &self.editors);
         self.trust.adopt(snapshot.trust);
         let focus = snapshot.focus;
         let keep =
             |id: &Option<String>, exists: &dyn Fn(&str) -> bool| id.clone().filter(|id| exists(id));
         let workspace_exists = |id: &str| self.workspaces.iter().any(|w| w.workspace_id == id);
         let pane_exists = |id: &str| self.panes.iter().any(|p| p.pane_id == id);
-        self.selected_workspace = keep(&self.selected_workspace, &workspace_exists)
-            .or_else(|| {
-                keep(
-                    &focus.as_ref().and_then(|f| f.workspace_id.clone()),
-                    &workspace_exists,
-                )
-            })
-            .or_else(|| self.workspaces.first().map(|w| w.workspace_id.clone()));
-        self.focused_pane = keep(&self.focused_pane, &pane_exists).or_else(|| {
-            keep(
+        // A window on a workspace keeps it, whatever the engine has in focus.
+        if let Some(workspace_id) = neighbour {
+            self.selected_workspace = Some(workspace_id);
+            self.focused_pane = None;
+        } else if let Some(workspace_id) = keep(&self.selected_workspace, &workspace_exists) {
+            self.selected_workspace = Some(workspace_id);
+            self.focused_pane = keep(&self.focused_pane, &pane_exists);
+        } else {
+            // The window is being placed (a first connection, or nothing it was on survives):
+            // the engine's focus chooses.
+            self.focused_pane = keep(
                 &focus.as_ref().and_then(|f| f.pane_id.clone()),
                 &pane_exists,
-            )
-        });
+            );
+            self.selected_workspace = self
+                .focused_pane()
+                .map(|pane| pane.workspace_id.clone())
+                .or_else(|| {
+                    keep(
+                        &focus.as_ref().and_then(|f| f.workspace_id.clone()),
+                        &workspace_exists,
+                    )
+                })
+                .or_else(|| self.workspaces.first().map(|w| w.workspace_id.clone()));
+        }
         self.repair_selection();
         effects
     }
@@ -531,22 +610,26 @@ impl State {
     fn default_focus(&self, workspace_id: &str) -> Option<String> {
         self.panes_of(workspace_id)
             .find(|pane| is_terminal(pane))
-            .or_else(|| self.panes_of(workspace_id).next())
+            // An editor tab behind the one shown stays there.
+            .or_else(|| {
+                self.panes_of(workspace_id)
+                    .find(|pane| self.editors.shows(pane, None, &self.panes))
+            })
             .map(|pane| pane.pane_id.clone())
     }
 
-    /// Keeps the selection pointing at things that exist and at each other.
+    /// Keeps the focus inside the workspace on screen, after something the engine did: it never
+    /// moves the window. A pane that is gone, or was moved away, gives way to the one to return
+    /// to there.
     fn repair_selection(&mut self) {
-        if let Some(pane) = self.focused_pane()
-            && self.selected_workspace.as_deref() != Some(pane.workspace_id.as_str())
-        {
-            self.selected_workspace = Some(pane.workspace_id.clone());
+        let shown = self.selected_workspace.clone();
+        let in_view = self
+            .focused_pane()
+            .is_some_and(|pane| Some(&pane.workspace_id) == shown.as_ref());
+        if !in_view {
+            self.focused_pane = shown.and_then(|id| self.pane_to_return_to(&id));
         }
-        if self.focused_pane.is_none()
-            && let Some(workspace_id) = self.selected_workspace.clone()
-        {
-            self.focused_pane = self.default_focus(&workspace_id);
-        }
+        self.remember_focus();
         self.settle_agent_windows();
     }
 
@@ -618,8 +701,7 @@ impl State {
                 self.upsert_pane(serde_json::from_value::<PaneUpdatedEvent>(params)?.pane)
             }
             EventName::PaneClosed => {
-                self.remove_pane(&serde_json::from_value::<PaneClosedEvent>(params)?.pane_id);
-                Vec::new()
+                self.remove_pane(&serde_json::from_value::<PaneClosedEvent>(params)?.pane_id)
             }
             EventName::PaneStateChanged => {
                 self.change_pane_state(serde_json::from_value(params)?);
@@ -676,8 +758,10 @@ pub use effect::Effect;
 use panes::{is_terminal, screen_for};
 mod layout_draft;
 mod moves;
+mod new_terminal;
 pub use moves::{Arrival as MoveArrival, Record as MoveRecord, Unfinished};
 pub mod problem;
+mod returns;
 mod trust;
 mod unseen;
 pub use unseen::InView;

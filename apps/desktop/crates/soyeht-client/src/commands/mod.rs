@@ -29,6 +29,7 @@ use soyeht_protocol::{
 use uuid::Uuid;
 
 pub use coalesce::coalesce;
+pub(crate) use outcome::harness_page;
 pub use outcome::outcome;
 
 /// Raw input goes out in pieces of the contract's size, as on the Mac client.
@@ -57,6 +58,10 @@ pub enum Command {
         harness: Option<String>,
         /// The folder the shell starts in; `None` is the workspace's folder.
         cwd: Option<String>,
+        /// The size `(rows, columns)` its view will have, which the window fills in
+        /// (`State::new_terminal_room`): the program writes its first lines for it. `None` is the
+        /// engine's default.
+        size: Option<(u16, u16)>,
         /// Names this request in the answer (`Event::Opened`, `Event::OpenFailed`).
         ticket: u64,
     },
@@ -105,6 +110,13 @@ pub enum Command {
     RenameWorkspace {
         workspace_id: String,
         name: String,
+    },
+    /// The folders of the engine's machine (`folder.list`): those of the folder `name` inside
+    /// `path`, both optional. The answer (`Event::FolderListed`) carries the ticket.
+    ListFolder {
+        path: Option<String>,
+        name: Option<String>,
+        ticket: u64,
     },
     RenamePane {
         pane_id: String,
@@ -395,8 +407,20 @@ impl Command {
     pub fn failure(&self, error: &crate::Error) -> Option<Event> {
         match self {
             Self::Editor(editor) => crate::editor::commands::refused(editor, error)
-                .or_else(|| crate::editor::commands::failure(editor, &error.to_string())),
+                .or_else(|| crate::editor::commands::failure(editor, error)),
             Self::Writing(writing) => writing.failure(),
+            // The lists say so and offer to read again; the failure is reported too. A read the
+            // queue refused is no answer: `Engine::send_for` has said it.
+            // Every read counted must be answered, here or by the worker: one lost answer would
+            // drop every later list of that machine.
+            Self::LoadHarnesses { .. } => {
+                (!matches!(error, crate::Error::Busy)).then_some(Event::HarnessesFailed)
+            }
+            Self::ListFolder { ticket, .. } => Some(Event::FolderListFailed {
+                ticket: *ticket,
+                // The worker says it again with what it knows of the machine.
+                why: crate::folder_picker::why(error, false),
+            }),
             Self::SetProjectTrust { .. } => Some(Event::ProjectTrustFailed {
                 refusal: match error {
                     crate::Error::Remote(refusal)
@@ -408,6 +432,19 @@ impl Command {
                     _ => None,
                 },
             }),
+            // A switch that started and failed is told by its own event, in the pane.
+            Self::SwitchHarness { pane_id, .. } => match error {
+                crate::Error::Remote(refusal)
+                    if refusal.data.kind == soyeht_protocol::ErrorKind::HarnessSwitchFailed =>
+                {
+                    None
+                }
+                _ => Some(Event::SwitchRefused {
+                    pane_id: pane_id.clone(),
+                    cause: soyeht_platform::log::Failure::failure_kind(error),
+                    reason: error.to_string(),
+                }),
+            },
             Self::MoveTask {
                 workspace_id,
                 task_id,
@@ -431,6 +468,10 @@ impl Command {
                 typed: typed.clone(),
                 attachments: attachments.clone(),
             })),
+            Self::RemoveQueued { pane_id, prompt_id } => Some(Event::RemovalFailed {
+                pane_id: pane_id.clone(),
+                prompt_id: prompt_id.clone(),
+            }),
             Self::LoadTranscript { pane_id, .. } => Some(Event::TranscriptFailed {
                 pane_id: pane_id.clone(),
             }),
@@ -453,12 +494,38 @@ impl Command {
         matches!(
             self,
             Self::SetLayout { .. }
+                | Self::SwitchHarness { .. }
                 | Self::SetProjectTrust { .. }
+                | Self::ListFolder { .. }
                 | Self::Pairing(_)
                 | Self::Avatar(_)
-        ) || matches!(self, Self::KeepAwake(power) if power.failure_is_shown_in_place())
+        ) || matches!(self, Self::Editor(crate::editor::EditorCommand::Find { .. }))
+            // The find bar says why a search has no count.
+            || matches!(self, Self::KeepAwake(power) if power.failure_is_shown_in_place())
             || matches!(self, Self::Writing(writing) if writing.failure_is_shown_in_place())
             || matches!(self, Self::Editor(editor) if crate::editor::commands::refused(editor, error).is_some())
+            // The pane's line says that nothing was discarded.
+            || matches!(self, Self::Editor(crate::editor::EditorCommand::Current { .. }))
+            || matches!(self, Self::Editor(write @ crate::editor::EditorCommand::Write { .. })
+                if write.failure_is_shown_by_the_pane(error))
+    }
+
+    /// The wait before the command is sent, when it has one.
+    pub(crate) fn delay(&self) -> Option<std::time::Duration> {
+        match self {
+            Self::Editor(editor) => editor.delay(),
+            _ => None,
+        }
+    }
+
+    /// The worker that runs the command. A folder listing has one of its own: it can wait seconds
+    /// on a question on the engine's screen, and what is fetched must not wait behind it.
+    pub(crate) fn lane(&self) -> Lane {
+        match self {
+            Self::ListFolder { .. } => Lane::Listings,
+            _ if self.is_background() => Lane::Fetches,
+            _ => Lane::Commands,
+        }
     }
 
     /// Fetches that the interface does not wait on. They run apart from the commands that carry
@@ -486,6 +553,14 @@ impl Command {
         ) || matches!(self, Self::Editor(editor) if editor.is_background())
             || matches!(self, Self::Writing(writing) if writing.is_background())
     }
+}
+
+/// Which of a connection's workers runs a command; each takes its own in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lane {
+    Commands,
+    Fetches,
+    Listings,
 }
 
 #[cfg(test)]

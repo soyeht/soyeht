@@ -64,7 +64,7 @@ extension EngineClient {
     case .other(let frame) where frame.kind == FrameKind.terminal:
       if let delivery = try terminalStreams.accept(frame) {
         if terminalStreams.isReplaying(delivery.paneId) { replayGate.progress(delivery.paneId) }
-        deliverTerminalOutput(to: delivery.paneId, bytes: delivery.bytes, reset: false)
+        deliverTerminalOutput(delivery)
       }
     case .other: break
     }
@@ -134,6 +134,7 @@ extension EngineClient {
             $0.confidence = event.confidence
             $0.phrase = event.phrase
           }
+          if let changed = self.pane(event.paneId) { renderedViews.paneChanged(changed) }
         }
         if pane.mode == .agent && event.state == .dead { refreshHarnesses() }
       }
@@ -144,6 +145,36 @@ extension EngineClient {
 
 // The route the connection takes, how it ends, and what wakes it (contract 22).
 extension EngineClient {
+  /// A web pane's command the engine asks of the client, which the web host draws.
+  func acceptWebHostRequest(_ message: JsonValue) throws -> Bool {
+    guard let method = message["method"].string, let id = message["id"].string else {
+      return false
+    }
+    guard method == RequestMethod.webCommand.rawValue, webHostTasks[id] == nil else {
+      throw ClientFailure.invalidFrame
+    }
+    // A remote engine is shown, not obeyed: nothing is drawn on its word (contract 22, section 7).
+    guard route == .local else {
+      let activeWire = wire
+      Task { [refusal = WebHostResponder.refusalOnRemote(id: id)] in
+        do { try await activeWire?.send(refusal) } catch { activeWire?.close() }
+      }
+      return true
+    }
+    let command = try message["params"].decoded(WebCommandParams.self)
+    guard webHostTasks.count < ProtocolLimits.webCommandWaiters else {
+      throw ClientFailure.invalidFrame
+    }
+    let activeWire = wire
+    let host = webHost
+    webHostTasks[id] = Task { [weak self] in
+      let response = await WebHostResponder.response(id: id, command: command, host: host)
+      guard let self, self.wire === activeWire else { return }
+      do { try await activeWire?.send(response) } catch { activeWire?.close() }
+      self.webHostTasks.removeValue(forKey: id)
+    }
+    return true
+  }
   public var route: EngineRouteKind { pairedDevice ? .paired : bridge == nil ? .local : .ssh }
 
   /// A client that reaches the engine of another machine through `ssh`.
@@ -267,24 +298,34 @@ extension EngineClient {
     // One probe at a time: a path that keeps changing is one question, not one for each change.
     guard !wake.probing else { return }
     wake.probing = true
-    let revision = connectionRevision
     Task { [weak self] in
       guard let self else { return }
       defer { self.wake.probing = false }
-      do {
-        _ = try await self.request(
-          ReconnectBackoff.liveProbe.method, .object([:]), timeoutSeconds: probe.seconds,
-          lane: .priority)
-      } catch ClientFailure.requestTimeout {
-        // Only an answer that does not come ends the line; an error the engine sent is an answer.
-        guard self.connected, self.connectionRevision == revision else { return }
-        self.wake.requested = true
-        self.wire?.close()
-      } catch {
-        // The engine answered, with an error or a lost line the connection loop already handles:
-        // the line is not silent, so there is nothing to end.
-      }
+      _ = await self.engineAnswers(within: probe)
     }
+  }
+
+  /// Asks the engine one cheap request. No answer in time ends the line, which is then dialled at
+  /// once; an error the engine sent is an answer.
+  func engineAnswers(within deadline: Duration) async -> Bool {
+    let revision = connectionRevision
+    do {
+      _ = try await request(
+        ReconnectBackoff.liveProbe.method, .object([:]), timeoutSeconds: deadline.seconds,
+        lane: .priority)
+    } catch ClientFailure.requestTimeout {
+      if connected, connectionRevision == revision {
+        wake.requested = true
+        wire?.close()
+      }
+      return false
+    } catch let failure as ClientFailure where failure.canRetry {
+      // The line was lost, which the connection loop already handles: there is nothing to end.
+      return false
+    } catch {
+      return true
+    }
+    return true
   }
 
   /// Waits `wait` before the next dial, in slices so that a wake ends it at once, or as soon as

@@ -38,13 +38,11 @@ struct PaneCardHeader: View {
       .contentShape(Rectangle())
       .paneInteriorSeparator(MacTheme.border)
       .paneHeaderDrag(dragConfiguration)
-      .alert(PaneResetPolicy.confirmation.title, isPresented: $askingToStartOver) {
-        Button("Cancel", role: .cancel) {}
-        Button(PaneResetPolicy.confirmation.confirmTitle, role: .destructive) {
-          client.startConversationOver(pane.paneId)
-        }
-      } message: {
-        Text(PaneResetPolicy.confirmation.message)
+      .questionSheet(
+        askingToStartOver ? .startingOver(about: pane.paneId) : nil
+      ) { answer in
+        askingToStartOver = false
+        if answer == .confirm { client.startConversationOver(pane.paneId) }
       }
       .raceKeepConfirmation(isPresented: $confirmingKeep, plan: keepPlan) {
         guard let plan = client.raceKeepPlan(for: pane.paneId) else { return }
@@ -263,7 +261,8 @@ struct PaneCardHeader: View {
     }
     return AgentPaneStatusPresentation.title(
       state: pane.state, needsAuthentication: pane.agent?.authMethods.isEmpty == false,
-      hasSession: pane.agent?.sessionId != nil)
+      hasSession: pane.agent?.sessionId != nil,
+      switching: HarnessSwitchModel.isSwitching(client.agentPanes[pane.paneId]?.harnessSwitch))
   }
 
   private var recordsExperiments: Bool { [.terminal, .agent].contains(pane.mode) }

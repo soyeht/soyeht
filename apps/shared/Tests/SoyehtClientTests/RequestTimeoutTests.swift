@@ -24,7 +24,7 @@ private actor TimeoutGate {
 @MainActor
 @Test func requestTimeoutNamesWhicheverMethodFailsToFinish() async {
   let client = EngineClient(socket: "/tmp/request-timeout-attribution.sock")
-  func timeoutMessage(
+  func lateMethod(
     method: RequestMethod, gate: TimeoutGate,
     registered: AsyncStream<RequestMethod>.Continuation
   ) async -> String {
@@ -34,6 +34,8 @@ private actor TimeoutGate {
         waitForTimeout: { method, _ in await gate.wait(for: method) },
         send: { _ in registered.yield(method) })
       return "request unexpectedly completed"
+    } catch ClientFailure.requestTimeout(let late) {
+      return late
     } catch {
       return error.localizedDescription
     }
@@ -47,13 +49,13 @@ private actor TimeoutGate {
     let (completions, completed) = AsyncStream.makeStream(of: (RequestMethod, String).self)
     var completion = completions.makeAsyncIterator()
     let firstTask = Task {
-      let message = await timeoutMessage(method: first, gate: gate, registered: registered)
-      completed.yield((first, message))
+      let late = await lateMethod(method: first, gate: gate, registered: registered)
+      completed.yield((first, late))
     }
     #expect(await registration.next() == first)
     let secondTask = Task {
-      let message = await timeoutMessage(method: second, gate: gate, registered: registered)
-      completed.yield((second, message))
+      let late = await lateMethod(method: second, gate: gate, registered: registered)
+      completed.yield((second, late))
     }
     #expect(await registration.next() == second)
     await gate.release(victim)
@@ -68,10 +70,18 @@ private actor TimeoutGate {
   let modelVictim = await firstTimeout(
     first: .harnessList, second: .modelList, victim: .modelList)
   #expect(modelVictim.0 == .modelList)
-  #expect(modelVictim.1 == "The engine did not respond to model.list in time.")
+  #expect(modelVictim.1 == RequestMethod.modelList.rawValue)
 
   let harnessVictim = await firstTimeout(
     first: .harnessList, second: .modelList, victim: .harnessList)
   #expect(harnessVictim.0 == .harnessList)
-  #expect(harnessVictim.1 == "The engine did not respond to harness.list in time.")
+  #expect(harnessVictim.1 == RequestMethod.harnessList.rawValue)
+}
+
+/// The method is for the log: a person does not know its name.
+@Test func aRequestThatFailsNamesNoMethodToThePerson() {
+  let method = RequestMethod.modelList.rawValue
+  for failure in [ClientFailure.requestTimeout(method), .requestLineFull(method)] {
+    #expect(!failure.localizedDescription.contains(method))
+  }
 }

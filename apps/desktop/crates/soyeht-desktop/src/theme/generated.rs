@@ -438,6 +438,7 @@ pub mod pane_layout {
     pub const NEW_PANE_FORM_HEIGHT: f32 = 150.0;
     pub const NEW_PANE_METADATA_HEIGHT: f32 = 32.0;
     pub const NEW_PANE_COMPACT_FOOTER_HEIGHT: f32 = 64.0;
+    pub const NEW_PANE_HINT_TEXT_WIDTH: f32 = 180.0;
 }
 pub mod layout {
     pub const RACE_SHEET_MIN_WIDTH: f32 = 360.0;
@@ -475,9 +476,9 @@ pub mod layout {
     pub const SWITCH_POPOVER_WIDTH: f32 = 380.0;
     pub const HARNESS_PICKER_WIDTH: f32 = 420.0;
     pub const HARNESS_LIST_HEIGHT: f32 = 260.0;
+    pub const SWITCH_CONFIGURATION_HEIGHT: f32 = 132.0;
     pub const SEARCH_FIELD_HEIGHT: f32 = 32.0;
     pub const MODEL_FIELD_HEIGHT: f32 = 30.0;
-    pub const NEW_TASK_SHEET_TOP_INSET: f32 = 47.0;
     pub const TASK_DOT: f32 = 6.0;
     pub const NEW_TASK_SHEET_WIDTH: f32 = 560.0;
     pub const TASK_LIST_MINIMUM_WIDTH: f32 = 960.0;
@@ -561,7 +562,7 @@ pub mod composer {
     pub const RING_LINE_WIDTH: f32 = 3.0;
     pub const CONTEXT_SPACING: f32 = 6.0;
     pub const CONTEXT_HORIZONTAL_PADDING: f32 = 4.0;
-    pub const CHIPS_MINIMUM_WIDTH: f32 = 112.0;
+    pub const CHIP_MINIMUM_WIDTH: f32 = 72.0;
     pub const CONTEXT_PERCENTAGE_WIDTH: f32 = 30.0;
 }
 pub mod editor {
@@ -782,6 +783,9 @@ pub mod desktop {
     pub const REFERENCE_SCREENPLAY_POINT_SIZE: f32 = 16.0;
     pub const WEB_ADDRESS_MINIMUM_WIDTH: f32 = 160.0;
     pub const PAIRING_QR_SIDE: f32 = 260.0;
+    pub const CHECKBOX_SIDE: f32 = 18.0;
+    pub const CHECKBOX_RADIUS: f32 = 4.0;
+    pub const FOLDER_LIST_HEIGHT: f32 = 336.0;
 }
 pub mod elevation {
     /// An outer shadow pair of a raised surface: light up and left, dark down and right.

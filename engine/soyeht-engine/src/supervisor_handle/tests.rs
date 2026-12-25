@@ -15,16 +15,26 @@ use std::{
     time::Instant,
 };
 
-/// How long the slow supervisor takes to answer a drain.
-const SLOW: Duration = Duration::from_millis(1_500);
+/// What a stand-in waits at until the test lets it go, which is as slow as anything can be: what
+/// happens meanwhile did not wait for it.
+type Gate = Mutex<mpsc::Receiver<()>>;
+
+fn wait_at(gate: &Gate) {
+    // A timeout only ends the wait of a test that failed; the test asserts the order.
+    gate.lock()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(30))
+        .ok();
+}
 
 /// A supervisor that says what it was asked. A drain takes `delay` to answer; a resize
-/// waits for `gate` when there is one.
+/// waits for `gate` when there is one, and a drain for `drain_gate`, after which it says so.
 pub(crate) struct Stub {
     delay: Duration,
     draining: Arc<AtomicBool>,
     asked: Arc<Mutex<Vec<String>>>,
-    gate: Option<Mutex<mpsc::Receiver<()>>>,
+    gate: Option<Gate>,
+    drain_gate: Option<Gate>,
     /// A drain fails like a lost link, after its delay.
     fail: bool,
 }
@@ -38,6 +48,7 @@ impl Stub {
             draining: Arc::clone(&draining),
             asked: Arc::clone(&asked),
             gate: None,
+            drain_gate: None,
             fail: false,
         };
         (stub, draining, asked)
@@ -53,6 +64,10 @@ impl SupervisorPort for Stub {
                 drop(asked);
                 self.draining.store(true, Ordering::SeqCst);
                 thread::sleep(self.delay);
+                if let Some(gate) = &self.drain_gate {
+                    wait_at(gate);
+                    self.asked.lock().unwrap().push("drained".into());
+                }
                 if self.fail {
                     return Err(soyeht_ptyd::Error::InvalidResponse);
                 }
@@ -83,11 +98,7 @@ impl SupervisorPort for Stub {
                 asked.push(format!("{instance_id}:{cols}"));
                 drop(asked);
                 if let Some(gate) = &self.gate {
-                    // A timeout only ends the wait; the test asserts what was sent.
-                    gate.lock()
-                        .unwrap()
-                        .recv_timeout(Duration::from_secs(30))
-                        .ok();
+                    wait_at(gate);
                 }
                 Response::Ok
             }
@@ -146,6 +157,7 @@ fn resize_of(instance: &str, cols: u16) -> Request {
         instance_id: instance.into(),
         cols,
         rows: 24,
+        read_through: None,
     }
 }
 
@@ -179,30 +191,27 @@ fn a_slow_supervisor_holds_up_neither_the_tick_nor_a_request_that_does_not_need_
     let (mut core, root, ids) = open_core();
     let (connection, pane) = ids.split_once('|').unwrap();
     let (connection, pane) = (connection.to_owned(), pane.to_owned());
-    let (stub, draining, asked) = Stub::new(SLOW);
+    let (release, gate) = mpsc::channel();
+    let (mut stub, draining, asked) = Stub::new(Duration::ZERO);
+    stub.drain_gate = Some(Mutex::new(gate));
     core.link_supervisor(Box::new(stub));
     let shared = Arc::new(Mutex::new(core));
 
     // The tick starts the read and goes on.
-    let started = Instant::now();
     core_lock::lock(&shared, "test")
         .unwrap()
         .poll_output()
         .unwrap();
-    let tick = started.elapsed();
     wait_for("the supervisor was never asked", || {
         draining.load(Ordering::SeqCst)
     });
 
-    // While the supervisor is slow, the lock is free: a request that does not need the
-    // supervisor is answered, and so is one that does, which waits off the lock.
-    let started = Instant::now();
+    // While the supervisor does not answer, the lock is free: a request that does not need it is
+    // answered, and so is one that does, which waits off the lock.
     let status = core_lock::lock(&shared, "test")
         .unwrap()
         .dispatch(&connection, request(2, "engine.status", json!({})));
-    let status_latency = started.elapsed();
     assert!(matches!(status, Ok(Outcome::Reply(_))));
-    let started = Instant::now();
     let input = core_lock::lock(&shared, "test").unwrap().dispatch(
         &connection,
         request(
@@ -211,28 +220,18 @@ fn a_slow_supervisor_holds_up_neither_the_tick_nor_a_request_that_does_not_need_
             json!({"paneId":pane,"bytes":"bHMK","idempotencyKey":"typed"}),
         ),
     );
-    let input_latency = started.elapsed();
     let Ok(Outcome::Offload(offload)) = input else {
         panic!("pane.input did not offload its wait for the supervisor")
     };
 
-    assert!(
-        tick < SLOW / 3,
-        "the tick waited for the supervisor: {tick:?}"
-    );
-    assert!(
-        status_latency < SLOW / 3,
-        "a request waited behind the supervisor: {status_latency:?}"
-    );
-    assert!(
-        input_latency < SLOW / 3,
-        "pane.input waited for the supervisor under the lock: {input_latency:?}"
-    );
+    // All of that happened before the supervisor answered the read.
+    assert_eq!(*asked.lock().unwrap(), ["drain"], "something waited for it");
+    release.send(()).unwrap();
     // The input is the next to use the connection, after the read it queued behind.
     let (_, work, _) = offload.into_parts();
     let applied = work();
     drop(applied);
-    assert_eq!(*asked.lock().unwrap(), ["drain", "input:bHMK"]);
+    assert_eq!(*asked.lock().unwrap(), ["drain", "drained", "input:bHMK"]);
     drop(shared);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -270,22 +269,17 @@ fn follow_ups_go_in_order_and_a_size_not_yet_sent_is_replaced() {
     let (mut stub, _, sizes) = Stub::new(Duration::ZERO);
     stub.gate = Some(Mutex::new(gate));
     core.link_supervisor(Box::new(stub));
-    let resize = |instance: &str, cols| Request::Resize {
-        instance_id: instance.into(),
-        cols,
-        rows: 24,
-    };
 
-    core.send_later(resize("a", 80));
+    core.send_later(resize_of("a", 80));
     let deadline = Instant::now() + Duration::from_secs(30);
     while sizes.lock().unwrap().is_empty() {
         assert!(Instant::now() < deadline, "the first size was never sent");
         thread::sleep(Duration::from_millis(1));
     }
     // The first is in flight; these wait for it. The second size of "b" replaces the first.
-    core.send_later(resize("b", 90));
-    core.send_later(resize("b", 100));
-    core.send_later(resize("a", 110));
+    core.send_later(resize_of("b", 90));
+    core.send_later(resize_of("b", 100));
+    core.send_later(resize_of("a", 110));
     for _ in 0..3 {
         release.send(()).unwrap();
     }
@@ -341,17 +335,19 @@ fn a_handle_reports_the_identity_it_was_made_with() {
 }
 
 /// A supervisor whose first answer never comes in time: it fails with the timeout of the
-/// client after `delay`. A later request it is handed gets an answer of the wrong kind,
-/// as the late answer of an earlier one would be.
+/// client, once it is let go when it has a `gate`. A later request it is handed gets an answer
+/// of the wrong kind, as the late answer of an earlier one would be.
 struct TimesOut {
-    delay: Duration,
+    gate: Option<Gate>,
     calls: Arc<AtomicUsize>,
 }
 
 impl SupervisorPort for TimesOut {
     fn request(&mut self, _: Request) -> soyeht_ptyd::Result<Response> {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
-            thread::sleep(self.delay);
+            if let Some(gate) = &self.gate {
+                wait_at(gate);
+            }
             return Err(soyeht_ptyd::Error::Io(std::io::ErrorKind::TimedOut.into()));
         }
         Ok(Response::Accepted { bytes: 999 })
@@ -369,8 +365,9 @@ impl SupervisorPort for TimesOut {
 #[test]
 fn a_call_that_times_out_breaks_the_handle_and_no_late_answer_is_read_as_another() {
     let calls = Arc::new(AtomicUsize::new(0));
+    let (time_out, gate) = mpsc::channel();
     let supervisor = Supervisor::new(Box::new(TimesOut {
-        delay: Duration::from_millis(400),
+        gate: Some(Mutex::new(gate)),
         calls: Arc::clone(&calls),
     }));
     let drain = || Request::Drain {
@@ -379,22 +376,25 @@ fn a_call_that_times_out_breaks_the_handle_and_no_late_answer_is_read_as_another
     };
 
     // The second call queues behind the first, which times out.
-    let first = {
+    let call = |request| {
         let supervisor = supervisor.clone();
-        thread::spawn(move || supervisor.call(drain()))
+        thread::spawn(move || supervisor.call(request))
     };
+    let first = call(drain());
+    wait_for("the first call was never made", || {
+        calls.load(Ordering::SeqCst) == 1
+    });
+    let second = call(Request::List);
+    // Time to get in line. One that is late finds the handle broken, which reads the same.
     thread::sleep(Duration::from_millis(100));
-    let started = Instant::now();
-    let second = supervisor.call(Request::List);
-    let waited = started.elapsed();
+    assert!(!second.is_finished(), "it did not wait for the first");
+    time_out.send(()).unwrap();
 
     assert!(first.join().unwrap().is_err());
+    let second = second.join().unwrap();
     assert!(matches!(&second, Err(error) if errors::supervisor_link_lost(error)));
-    // It failed when the first did, and never wrote to the stream.
-    assert!(waited < Duration::from_millis(600), "{waited:?}");
-    let started = Instant::now();
+    // It failed when the first did, and neither it nor a later one wrote to the stream.
     assert!(supervisor.call(Request::List).is_err());
-    assert!(started.elapsed() < Duration::from_millis(100));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(supervisor.is_broken());
 }
@@ -432,25 +432,24 @@ fn the_tick_drops_a_broken_link_at_once_and_a_request_under_the_lock_fails_fast(
     let (mut core, root, _) = open_core();
     let calls = Arc::new(AtomicUsize::new(0));
     core.link_supervisor(Box::new(TimesOut {
-        delay: Duration::ZERO,
+        gate: None,
         calls: Arc::clone(&calls),
     }));
     let link = core.supervisor().unwrap();
     assert!(link.call(Request::List).is_err());
 
-    // Nothing has settled the failed call yet: the tick does not wait for it to.
-    let started = Instant::now();
+    // Nothing has settled the failed call yet: the tick does not wait for it to. The request
+    // fails without asking the supervisor, which is all it could wait for.
     let outcome = core.pty_request(Request::List);
 
     assert!(outcome.is_err());
-    assert!(started.elapsed() < Duration::from_millis(100));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(core.ptyd.is_none());
 
     // A link that a job broke, and the tick has not met yet, is dropped before anything
     // else uses it.
     core.link_supervisor(Box::new(TimesOut {
-        delay: Duration::ZERO,
+        gate: None,
         calls: Arc::new(AtomicUsize::new(0)),
     }));
     assert!(core.supervisor().unwrap().call(Request::List).is_err());
@@ -527,10 +526,11 @@ fn a_turn_that_never_ran_does_not_hold_the_ones_after_it() {
     let next = core.turn(&[INSTANCE]);
 
     drop(abandoned);
-    let started = Instant::now();
+    // What it waits for is over, so its wait ends at once and not at its deadline.
+    assert_eq!(next.before.len(), 1);
+    assert!(next.before.iter().all(|earlier| earlier.is_ended()));
     next.wait();
 
-    assert!(started.elapsed() < Duration::from_millis(100));
     crate::test_paths::remove_after(core, root);
 }
 
@@ -554,32 +554,26 @@ fn typing_does_not_wait_for_a_free_worker() {
     // Every shared worker is busy with something that waits.
     let (release, gate) = mpsc::channel::<()>();
     let gate = Arc::new(Mutex::new(gate));
+    let free = Arc::new(AtomicUsize::new(0));
     for index in 0..8 {
-        let gate = Arc::clone(&gate);
+        let (gate, free) = (Arc::clone(&gate), Arc::clone(&free));
         core.spawn_background(
             format!("test.busy:{index}"),
             move || {
-                gate.lock()
-                    .unwrap()
-                    .recv_timeout(Duration::from_secs(30))
-                    .ok();
+                wait_at(&gate);
+                free.fetch_add(1, Ordering::SeqCst);
                 Ok(())
             },
             |_, _| Ok(()),
         )
         .unwrap();
     }
-    core.send_later(Request::Resize {
-        instance_id: INSTANCE.into(),
-        cols: 80,
-        rows: 24,
-    });
+    core.send_later(resize_of(INSTANCE, 80));
     let (_, work, _) = type_into(&mut core, &ids, "typed", "bHMK").into_parts();
 
-    let started = Instant::now();
     drop(work());
 
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(free.load(Ordering::SeqCst), 0, "it waited for a worker");
     assert_eq!(*asked.lock().unwrap(), ["shell-instance:80", "input:bHMK"]);
     for _ in 0..8 {
         release.send(()).unwrap();
@@ -678,6 +672,8 @@ fn an_input_job_waits_for_the_supervisor_off_the_lock_after_the_sends_ahead_of_i
     core.background = crate::offload::Background::default();
     let asked = Arc::new(Mutex::new(Vec::new()));
     let record = Arc::clone(&asked);
+    let (take, gate) = mpsc::channel();
+    let gate = Mutex::new(gate);
     core.link_supervisor(Box::new(crate::test_panes::Answering(move |request| {
         Ok(match request {
             Request::Resize { cols, .. } => {
@@ -685,8 +681,8 @@ fn an_input_job_waits_for_the_supervisor_off_the_lock_after_the_sends_ahead_of_i
                 Response::Ok
             }
             Request::Input { bytes, .. } => {
-                // A supervisor that takes its time to take the bytes.
-                thread::sleep(Duration::from_millis(400));
+                // A supervisor that does not take the bytes until it is let go.
+                wait_at(&gate);
                 record.lock().unwrap().push(format!("input:{bytes}"));
                 Response::Accepted { bytes: 4 }
             }
@@ -697,7 +693,6 @@ fn an_input_job_waits_for_the_supervisor_off_the_lock_after_the_sends_ahead_of_i
     let accepted = Arc::new(Mutex::new(None));
     let seen = Arc::clone(&accepted);
 
-    let started = Instant::now();
     core.start_input(
         "input-job".into(),
         INSTANCE,
@@ -726,11 +721,12 @@ fn an_input_job_waits_for_the_supervisor_off_the_lock_after_the_sends_ahead_of_i
         |_, _| Ok(()),
     )
     .unwrap();
+    let taken = |sent: &String| sent.starts_with("input:");
     assert!(
-        started.elapsed() < Duration::from_millis(250),
-        "the input waited under the lock: {:?}",
-        started.elapsed()
+        !asked.lock().unwrap().iter().any(taken),
+        "the input waited under the lock"
     );
+    take.send(()).unwrap();
 
     crate::test_panes::apply_until_done(&mut core, "input-job");
     assert_eq!(*accepted.lock().unwrap(), Some(Some(4)));

@@ -169,7 +169,7 @@ private let refused: @MainActor (RequestMethod) throws -> JsonValue = { _ in
   let client = engine(Asked(), answer: timesOut)
   client.perform { throw ClientFailure.requestTimeout("pane.close") }
   await settle { client.problem != nil }
-  #expect(client.problem == "The engine did not respond to pane.close in time.")
+  #expect(client.problem == ClientPolicy.requestNotAnswered)
   #expect(client.quietFailures == 0)
 }
 
