@@ -65,12 +65,7 @@ impl Workbench {
             cx.stop_propagation();
             return;
         }
-        // The uninstall question takes Escape as its Cancel; no key reaches a pane under it.
-        if self.uninstall.shown() {
-            if trust_sheet_key(&keystroke.key) == SheetKey::Defer {
-                uninstall_ui::act(self, crate::views::UninstallAct::Cancel, cx);
-            }
-            cx.stop_propagation();
+        if self.uninstall_takes_key(&keystroke.key, cx) {
             return;
         }
         // While "Trust this folder?" is shown the keys are the sheet's: Escape closes it like its
@@ -169,6 +164,19 @@ impl Workbench {
             self.send_input(&pane_id, bytes, cx);
             cx.stop_propagation();
         }
+    }
+
+    /// Whether the uninstall question is shown, and so takes the key: Escape is its Cancel, and no
+    /// key reaches a pane under it.
+    fn uninstall_takes_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if !self.uninstall.shown() {
+            return false;
+        }
+        if trust_sheet_key(key) == SheetKey::Defer {
+            uninstall_ui::act(self, crate::views::UninstallAct::Cancel, cx);
+        }
+        cx.stop_propagation();
+        true
     }
 
     pub(crate) fn scroll_terminal(
