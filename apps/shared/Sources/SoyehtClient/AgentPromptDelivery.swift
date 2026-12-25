@@ -2,14 +2,6 @@ import Foundation
 import SoyehtProtocol
 
 extension EngineClient {
-  public func sendPrompt(
-    _ paneId: String, text: String, attachments: [AgentAttachmentDraft] = []
-  ) {
-    perform {
-      try await self.sendPromptNow(paneId, text: text, attachments: attachments)
-    }
-  }
-
   /// Sends the first message of a pane the new-pane sheet has just made. The sheet is gone by the
   /// time the engine answers, so a message the engine does not accept comes back in the new
   /// pane's composer (see `AgentPromptDrafts.submit`) and the failure is shown.
@@ -17,10 +9,8 @@ extension EngineClient {
     drafts.sendFirst(text, to: paneId, client: self)
   }
 
-  func sendPromptNow(
-    _ paneId: String, text: String, attachments drafts: [AgentAttachmentDraft] = []
-  ) async throws {
-    try await deliverPrompt(paneId, text: text, attachments: drafts)
+  func sendPromptNow(_ paneId: String, text: String) async throws {
+    try await deliverPrompt(paneId, text: text, attachments: [])
     try await loadAgentPane(paneId, replacing: false)
   }
 

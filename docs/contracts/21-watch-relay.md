@@ -307,8 +307,11 @@ stage.
   dropped, the app left; not when it is only inactive, as it is under the system's text sheet), and a `ping` each
   `watchKeepAliveMs` while active. Nothing plays when it is in the background. Becoming active again closes
   the text input the face listened for.
-- **The face.** The stage of `SoyehtAvatar` at a side of at most `watchFaceMaxSide` and the frame intervals of
-  `watchFaceIdleMs` and `watchFaceSpeakingMs`; the package is the phone's, reduced as it loads. The stage does not draw
+- **The face.** The stage of `SoyehtAvatar` at a side of at most `watchFaceMaxSide`, moving by the rule of
+  `docs/avatar-runtime.md` ("When a face moves") with two intervals of its own: `watchFaceIdleMs` between the steps of
+  a face that listens or thinks, and of one that has just begun to wait, and `watchFaceSpeakingMs` while it speaks. A
+  face that waits goes at the idle rate of `x-clientPolicy.avatar`, or at `watchFaceIdleMs` when that is slower. The
+  package is the phone's, reduced as it loads. The stage does not draw
   while the watch is dimmed (the always-on display), and a face that cannot reach its phone is drawn still. The
   face is drawn at `watchFaceHeightShare` of the height of the scrolling area (it is not the whole screen), so that the
   name of the workspace and the button to reply are in view on every size of watch, and the first lines of a question

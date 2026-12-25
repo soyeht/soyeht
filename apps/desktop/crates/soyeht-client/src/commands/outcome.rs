@@ -120,9 +120,17 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
     })
 }
 
-/// One page of the harness list, and where the next one starts (`paging` reads them all).
-pub(crate) fn harness_page(result: Value) -> Result<(Vec<HarnessInfo>, Option<String>)> {
+/// A page of the harness list: its harnesses, where the next page starts, and the engine's
+/// trouble with the machine's environment.
+type HarnessPage = (
+    Vec<HarnessInfo>,
+    Option<String>,
+    Option<soyeht_protocol::HarnessEnvironmentIssue>,
+);
+
+/// One page of the harness list (`paging` reads them all).
+pub(crate) fn harness_page(result: Value) -> Result<HarnessPage> {
     serde_json::from_value::<HarnessListResult>(result)
-        .map(|list| (list.items, list.next_cursor))
+        .map(|list| (list.items, list.next_cursor, list.environment_issue))
         .map_err(Error::from)
 }
