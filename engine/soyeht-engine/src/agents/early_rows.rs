@@ -88,7 +88,7 @@ impl EarlyRows {
 }
 
 /// Writes `prompt` to the transcript before its turn, unless it is there.
-pub(crate) fn write(
+pub(super) fn write(
     state: &mut State,
     generation: u32,
     prompt: &PromptItem,
@@ -110,6 +110,29 @@ pub(crate) fn write(
     };
     state.early_rows.0.insert(prompt.prompt_id.clone(), written);
     Ok(())
+}
+
+/// A pane `agent` whose queue holds `texts`, each with its row in the store already.
+#[cfg(test)]
+pub(crate) fn pane_with_rows(texts: &[&str]) -> (crate::core::Core, std::path::PathBuf, State) {
+    let (mut core, root) = crate::test_panes::core_with_workspace("w");
+    crate::test_panes::insert_agent_pane(&mut core, &root, "agent", "w");
+    let saved = core.pane("agent").unwrap().stored.clone();
+    let mut state = core.agent_state("agent").unwrap();
+    let mut changes = Changes::default();
+    for text in texts {
+        let prompt = state
+            .enqueue(
+                (*text).into(),
+                soyeht_protocol::PromptOrigin::Human,
+                "now".into(),
+            )
+            .unwrap();
+        write(&mut state, 1, &prompt, &mut changes).unwrap();
+    }
+    core.commit_agent(saved, state.clone(), changes, None, serde_json::json!({}))
+        .unwrap();
+    (core, root, state)
 }
 
 #[cfg(test)]

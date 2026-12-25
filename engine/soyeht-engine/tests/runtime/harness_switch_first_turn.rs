@@ -507,9 +507,13 @@ fn the_prompts_in_the_package_come_back_when_the_agent_is_lost_in_the_first_turn
     resume_and_wait_for_both(&mut client, &pane);
 }
 
-/// The agent that keeps its sessions in `folder` was given the conversation without the two prompts,
-/// which waited in the queue then, and ran each of them once in `session`.
-fn assert_each_ran_once_after_the_package(rig: &Rig, folder: &str, session: &str) {
+/// The agent that keeps its sessions in `folder` was given the conversation without `texts`, which
+/// waited in the queue then, and ran each of them once in `session`.
+pub(super) fn assert_each_ran_once_after_the_package(
+    rig: &Rig,
+    (folder, session): (&str, &str),
+    texts: &[&str],
+) {
     let file = rig.path.join(folder).join(format!("{session}.json"));
     eventually("the prompts did not run once each", || {
         let saved: Value = fs::read(&file)
@@ -524,10 +528,10 @@ fn assert_each_ran_once_after_the_package(rig: &Rig, folder: &str, session: &str
             .collect();
         let (package, prompts) = asked.split_first().ok_or("nothing ran")?;
         assert!(package.contains("[last messages]"), "{package}");
-        for text in WAITING {
+        for text in texts {
             assert!(!package.contains(text), "{text} is delivered: {package}");
         }
-        if prompts == WAITING {
+        if prompts == texts {
             Ok(())
         } else {
             Err(format!("{prompts:?}"))
@@ -558,7 +562,7 @@ fn a_second_switch_does_not_give_the_prompts_that_came_back_as_delivered() {
     assert_back_with_their_rows(&mut client, &pane);
     resume_and_wait_for_both(&mut client, &pane);
     let session = again["newSessionId"].as_str().unwrap();
-    assert_each_ran_once_after_the_package(&rig, "chunked-native", session);
+    assert_each_ran_once_after_the_package(&rig, ("chunked-native", session), &WAITING);
 }
 
 #[test]
@@ -585,7 +589,7 @@ fn a_session_lost_in_the_first_turn_does_not_give_the_prompts_as_delivered() {
     let queue = queue_texts(&mut client, &pane);
     assert!(queue.ends_with(&WAITING.map(str::to_owned)), "{queue:?}");
     resume_and_wait_for_both(&mut client, &pane);
-    assert_each_ran_once_after_the_package(&rig, "next-native", &session);
+    assert_each_ran_once_after_the_package(&rig, ("next-native", &session), &WAITING);
 }
 
 #[test]

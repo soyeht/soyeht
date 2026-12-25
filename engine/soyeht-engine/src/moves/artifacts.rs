@@ -338,8 +338,8 @@ pub(super) fn part_get(core: &mut Core, params: &Value) -> Result<Outcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::{Changes, early_rows};
-    use soyeht_protocol::{PromptAttachmentKind, PromptOrigin};
+    use crate::agents::early_rows;
+    use soyeht_protocol::PromptAttachmentKind;
 
     #[test]
     fn an_attachment_travels_as_its_description_without_its_path_or_bytes() {
@@ -365,20 +365,8 @@ mod tests {
 
     #[test]
     fn a_prompt_goes_as_waiting_or_as_its_row_when_the_queue_has_no_room() {
-        let (mut core, root) = crate::test_panes::core_with_workspace("w");
-        crate::test_panes::insert_agent_pane(&mut core, &root, "agent", "w");
-        let saved = core.pane("agent").unwrap().stored.clone();
-        let mut state = core.agent_state("agent").unwrap();
-        let mut changes = Changes::default();
         let long = "long".repeat(500);
-        for text in [long.as_str(), "short"] {
-            let prompt = state
-                .enqueue(text.into(), PromptOrigin::Human, "now".into())
-                .unwrap();
-            early_rows::write(&mut state, 1, &prompt, &mut changes).unwrap();
-        }
-        core.commit_agent(saved, state.clone(), changes, None, serde_json::json!({}))
-            .unwrap();
+        let (core, root, state) = early_rows::pane_with_rows(&[long.as_str(), "short"]);
         let sent = |budget| {
             let bytes = transcript_within(budget, &core.store, "agent", &state).unwrap();
             let document: Value = serde_json::from_slice(&bytes).unwrap();
