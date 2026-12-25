@@ -1,7 +1,7 @@
 //! What a pane's screen puts on the disk: the pane's log, and the output taken in that is not in it
 //! yet (ADR 0095).
 //!
-//! A terminal's output is queued here under the Core lock, which waits for nothing, and
+//! The output is queued here under the Core lock, which waits for nothing, and
 //! `terminal_writes` writes it off the lock, in the order it came. The bytes are shared with the
 //! memory of the screen, which keeps them until they are written.
 
@@ -40,22 +40,9 @@ impl Recorder {
         self.waiting.push_back(record);
     }
 
-    /// Writes a record and flushes it before it returns. A log has one writer: output that waits
-    /// for the other one refuses this.
-    pub(super) fn append_flushed(&mut self, record: LiveRecord) -> Result<()> {
-        if self.has_waiting() {
-            return Err(errors::internal("Output of the screen waits to be written"));
-        }
-        let from = self.log.next_offset();
-        if from < record.from() {
-            let to = record.from();
-            self.log.append(LiveRecord::Gap { from, to })?;
-        }
-        Ok(self.log.append(record)?)
-    }
-
+    /// Whether there is a write to make: of output, or of the size of output that is written.
     pub fn has_waiting(&self) -> bool {
-        !self.waiting.is_empty()
+        !self.waiting.is_empty() || self.log.owes_size()
     }
 
     /// Where the output starts that only memory holds. A gap has nothing to hold.

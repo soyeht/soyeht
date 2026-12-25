@@ -43,12 +43,14 @@
     }
 
     @Test(arguments: [true, false])
-    func returnAndEscapeCloseItAndReachNeitherTheComposerNorAnEngine(asks: Bool) throws {
+    func returnAndEscapeCloseItAndReachNeitherTheComposerNorAnEngine(asks: Bool) async throws {
+      try await LentFieldEditor.take()
+      defer { LentFieldEditor.giveBack() }
       let rig = try scriptedRig(#"{"start": {"source": "committed", "target": "arrived"}}"#)
       let party = MoveParty(machine: rig.source, peer: MovePeer(engineId: "e1", name: "Mac"))
       let server = MovePeer(engineId: "e2", name: "server")
       let model = MoveSheetModel(
-        paneId: "p", harness: "", source: party, computers: [.unreachable(server)],
+        paneId: "p", here: "Mac", harness: "", source: party, computers: [.unreachable(server)],
         open: (0, "move-1"), ends: { _ in MoveEnds(reaches: !asks) },
         time: MoveClock(world: rig.world))
       model.askRelease()

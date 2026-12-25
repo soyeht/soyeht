@@ -18,10 +18,11 @@ use soyeht_client::r#move::{
     what_goes,
 };
 use soyeht_protocol::client_policy::{
-    MOVE_BUTTON, MOVE_CANCEL_MOVE, MOVE_CHECK_FAILED, MOVE_CHECKING, MOVE_CLONE_IT, MOVE_CONTINUE,
-    MOVE_CONTINUE_AFTER, MOVE_DATA_NOTICE, MOVE_DIFFERENT_ORIGIN, MOVE_DONE, MOVE_FINISH,
-    MOVE_FORCE, MOVE_PUSH_IT, MOVE_PUSHING, MOVE_READY, MOVE_RELEASE_KEEP, MOVE_SAME_PROJECT,
-    MOVE_SHEET_MACHINE, MOVE_SHEET_PROJECT, MOVE_STOP_TURN, MOVE_TITLE, MOVE_TRY_AGAIN, MOVE_WAIT,
+    MOVE_BUTTON, MOVE_CANCEL_MOVE, MOVE_CHECK_FAILED, MOVE_CHECKING, MOVE_CLONE_IT, MOVE_CLOSE,
+    MOVE_CONTINUE, MOVE_CONTINUE_AFTER, MOVE_DATA_NOTICE, MOVE_DIFFERENT_ORIGIN, MOVE_DONE,
+    MOVE_FINISH, MOVE_FORCE, MOVE_PUSH_IT, MOVE_PUSHING, MOVE_READY, MOVE_RELEASE_KEEP,
+    MOVE_SAME_PROJECT, MOVE_SHEET_MACHINE, MOVE_SHEET_PROJECT, MOVE_STOP_TURN, MOVE_TITLE,
+    MOVE_TRY_AGAIN, MOVE_WAIT,
 };
 
 /// The sheet over the whole window while the person has it open.
@@ -31,7 +32,6 @@ pub(super) fn move_sheet(
     palette: &'static Palette,
 ) -> Option<AnyElement> {
     let ui = wb.moving.as_ref().filter(|ui| ui.shown)?;
-    let (width, height) = super::trust_prompt::sheet_extent((wb.window.width, wb.window.height));
     let card = &ui.sheet;
     let close = close_button("move-close", palette).on_click(pressed(Act::Close, cx));
     let subtitle = match &card.stage {
@@ -50,16 +50,15 @@ pub(super) fn move_sheet(
             ended_page(ended, card, paused, palette, cx)
         }
     };
-    let panel = sheet::panel(palette, "move-sheet", (width, height))
-        .child(sheet::header(palette, MOVE_TITLE, subtitle, close))
-        .children(body);
-    Some(
-        sheet::centered_layer(palette)
-            .id("move-sheet-overlay")
-            .occlude()
-            .child(panel)
-            .into_any_element(),
-    )
+    Some(sheet::over_window(
+        wb,
+        "move-sheet-overlay",
+        |palette, extent| {
+            sheet::panel(palette, "move-sheet", extent)
+                .child(sheet::header(palette, MOVE_TITLE, subtitle, close))
+                .children(body)
+        },
+    ))
 }
 
 /// The first page: where to, what goes, and "Move".
@@ -484,7 +483,7 @@ fn ended_page(
                         found,
                         Names {
                             machine,
-                            harness: "",
+                            ..Names::default()
                         },
                     )
                 }))
@@ -600,7 +599,7 @@ fn done_button(
     let (key, text, act) = if again {
         ("move-again", MOVE_TRY_AGAIN, Act::Back)
     } else {
-        ("move-done", "Close", Act::Close)
+        ("move-done", MOVE_CLOSE, Act::Close)
     };
     button(palette, (key.into(), text), primary, act, cx)
 }

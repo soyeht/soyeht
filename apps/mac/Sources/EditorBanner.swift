@@ -2,8 +2,8 @@ import SoyehtClient
 import SoyehtProtocol
 import SwiftUI
 
-/// A line under the header with a reason and a button: a conflict to compare, or a save that
-/// failed and can be tried again, or edits the engine refused. Closing the tab is the tab bar's.
+/// A line under the header for edits the engine refused: why, and what can be done. The lines
+/// about the file on disk are `FileNoticeBanners`. Closing the tab is the tab bar's.
 struct EditorBanner: View {
   let text: String
   /// Empty when there is nothing for the person to do but wait.
@@ -65,7 +65,7 @@ private struct EditorDiscardSheet: ViewModifier {
       }
       .padding(MacTheme.Space.x18)
       .macSheetSurface(.editorDiscard)
-      .onExitCommand { answer(discards: false) }
+      .closesOnEscape { answer(discards: false) }
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("editor-discard-sheet")
     }

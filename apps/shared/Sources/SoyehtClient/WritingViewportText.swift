@@ -5,53 +5,103 @@ import SoyehtProtocol
 /// writing surface edits one of these, so the Mac and iOS panes resolve a position, clamp a
 /// selection and find a line the same way.
 public struct WritingViewportText: Sendable {
-  public var source: String
-  public var firstLine: UInt32
-  /// The caret's place in the document while `source` does not hold its line: the page is full,
-  /// and an edit pushed the line past it. Nothing is typed until the person puts the caret
-  /// somewhere, since the end of the text, where it is drawn, is not where they left it.
-  public private(set) var away: TextPosition?
+  public internal(set) var source: String
+  public internal(set) var firstLine: UInt32
+  /// The page last taken.
+  private var shown: String?
+  /// How many times edits of the file had been given up when that page was taken.
+  private(set) var discards = 0
+  /// The revision of that page.
+  private(set) var revision: UInt64 = 0
+  /// The last jump (`EngineClient.editorNavigationTarget`) that landed, or that was made before
+  /// this text existed.
+  private var landed: String?
+  private var hasLanding = false
 
   public init(source: String = "", firstLine: UInt32 = 0) {
     self.source = source
     self.firstLine = firstLine
   }
 
-  /// Shows `viewport` in place of the text, and returns `selection` where its lines now are, or
-  /// the end of the text when the viewport does not hold them (`away`).
-  public mutating func show(_ viewport: FileReadResult, selection: NSRange) -> NSRange {
-    let caret = away ?? position(utf16Offset: selection.location)
-    let carried =
-      away == nil
-      ? EditorDisplayWindow.carried([selection], text: source, from: firstLine, into: viewport)
-      : nil
-    source = EditorEditing.viewportText(viewport.lines)
-    firstLine = viewport.fromLine
-    if let range = carried?.first { return range }
-    let offset = caret.flatMap { EditorViewportPaging.localOffset($0, in: viewport) }
-    away = offset == nil ? caret ?? TextPosition(line: .max, column: 0) : nil
-    return NSRange(location: offset ?? source.utf16.count, length: 0)
+  /// Shows the page of `view` in place of the text, and returns `selection` where its lines now
+  /// are: the start of the text when the page does not hold them, and `caret` then keeps the
+  /// person's place. Nil when the text stays: it is that page already, or the page was read before
+  /// the last key and does not have it. A new font or theme is no reason to take the page again.
+  /// The caret lands at `target` once the page holds it (`landing`), also when the text stays.
+  @MainActor public mutating func take(
+    _ view: EditorFileView, selection: NSRange, target: EditorNavigationTarget? = nil,
+    caret: EditorCaretKeeper, in client: EngineClient
+  ) -> NSRange? {
+    guard let page = view.viewport else { return nil }
+    caret.follow(view.file.fileId, in: client)
+    // Also of a page drawn before: it may be what an Undo left, read again since.
+    defer { client.drewWritingPage(view.file.fileId, revision: revision) }
+    // A new view has no caret yet: it is where its first page starts.
+    if shown == nil { (landed, firstLine) = (target?.id, page.fromLine) }
+    let jump = target.flatMap { $0.id != landed && $0.fileId == view.file.fileId ? $0 : nil }
+    // Left for the next page, the jump would take the caret from where the person then types.
+    guard !holds(view) else {
+      return jump.flatMap { land($0, in: typedPage(of: page, view), caret) }
+    }
+    guard caret.drawing(of: view.pageRead, isOnScreen: false) == .draws else { return nil }
+    (shown, discards) = (Self.identity(view), view.textDiscards)
+    revision = UInt64(page.file.revision) ?? 0
+    let carried = caret.selections(
+      in: page, previous: [selection], text: source, from: firstLine, published: nil)
+    source = EditorEditing.viewportText(page.lines)
+    firstLine = page.fromLine
+    return jump.flatMap { land($0, in: page, caret) } ?? carried.first
   }
 
-  /// The person clicked: wherever the caret is drawn now, they put it there.
-  public mutating func placed() { away = nil }
+  @MainActor private mutating func land(
+    _ jump: EditorNavigationTarget, in page: FileReadResult, _ caret: EditorCaretKeeper
+  ) -> NSRange? {
+    guard let place = EditorViewportPaging.landing(jump, in: page) else { return nil }
+    (landed, hasLanding) = (jump.id, true)
+    caret.landed(on: line(utf16Offset: place.location))
+    return place
+  }
 
-  /// The text view has its selection at `range`. Off the end, the person put it there. Returns
-  /// where the selection starts in the file.
-  @discardableResult
-  public mutating func selected(_ range: NSRange) -> TextPosition? {
-    if away != nil, range.location != source.utf16.count { away = nil }
-    return position(utf16Offset: range.location)
+  /// `page`, which is on screen, with the text typed over it since.
+  private func typedPage(of page: FileReadResult, _ view: EditorFileView) -> FileReadResult {
+    let texts = source.components(separatedBy: "\n")
+    return FileReadResult(
+      file: view.file, source: page.source, fromLine: firstLine,
+      toLine: firstLine + UInt32(texts.count),
+      lines: texts.enumerated().map {
+        EditorLine(line: firstLine + UInt32($0.offset), text: $0.element, highlights: [])
+      })
+  }
+
+  /// Whether the text is the page of `view`.
+  public func holds(_ view: EditorFileView) -> Bool { shown == Self.identity(view) }
+
+  private static func identity(_ view: EditorFileView) -> String? {
+    view.viewport.map { "\(view.pageIdentity):\($0.fromLine):\($0.toLine)" }
+  }
+
+  /// Whether the page last taken put the caret somewhere to be scrolled to. Asked once.
+  public mutating func landing() -> Bool {
+    defer { hasLanding = false }
+    return hasLanding
+  }
+
+  /// The person put the caret where `range` starts, and that is its place in the file.
+  @MainActor @discardableResult
+  public func place(_ caret: EditorCaretKeeper, at range: NSRange) -> TextPosition? {
+    let position = position(utf16Offset: range.location)
+    caret.placed(on: position?.line)
+    return position
   }
 
   /// Replaces `range` of `source` with `replacement`. Returns the edit to send to the engine and
   /// the offset just after the replacement, or nil, leaving the text as it was, when `range`
-  /// does not lie in it or the caret is `away`.
-  public mutating func replace(
+  /// does not lie in it.
+  mutating func replace(
     _ range: NSRange, with replacement: String
   ) -> (edit: TextEdit, cursor: Int)? {
     let raw = source as NSString
-    guard away == nil, NSMaxRange(range) <= raw.length,
+    guard NSMaxRange(range) <= raw.length,
       let start = position(utf16Offset: range.location),
       let end = position(utf16Offset: NSMaxRange(range))
     else { return nil }
@@ -62,9 +112,45 @@ public struct WritingViewportText: Sendable {
     )
   }
 
+  /// Whether `shown` is this text as it is stored: an accent of its own is not one on a letter.
+  func isExactly(_ shown: String) -> Bool { (source as NSString).isEqual(to: shown) }
+
+  /// The edit that makes this text `shown`, which a text view has with its caret at `caret`. Nil
+  /// when `shown` is this text.
+  func change(to shown: String, caret: Int) -> (range: NSRange, text: String)? {
+    guard !isExactly(shown) else { return nil }
+    let (old, new) = (Array(source.utf16), Array(shown.utf16))
+    var (head, tail) = TextDifference.ends(source, shown)
+    // Of equal letters the new one is that before the caret.
+    while head > 0, new.count - tail > caret, old[old.count - 1 - tail] == new[new.count - 1 - tail]
+    {
+      (head, tail) = (head - 1, tail + 1)
+    }
+    (head, tail) = TextDifference.wholeCharacters((head, tail), source, shown)
+    return (
+      NSRange(location: head, length: old.count - tail - head),
+      String(decoding: new[head..<(new.count - tail)], as: UTF16.self)
+    )
+  }
+
+  /// What Backspace takes away at `selection`, or nil at the start of the text.
+  public func deletion(at selection: NSRange) -> NSRange? {
+    guard selection.length == 0 else { return selection }
+    guard selection.location > 0, selection.location <= source.utf16.count else { return nil }
+    return (source as NSString).rangeOfComposedCharacterSequence(at: selection.location - 1)
+  }
+
   /// The document position of a UTF-16 offset into `source`.
   public func position(utf16Offset: Int) -> TextPosition? {
     EditorEditing.textPosition(text: source, viewportStartLine: firstLine, utf16Offset: utf16Offset)
+  }
+
+  /// `range` of `source` in the document.
+  public func wireRange(_ range: NSRange) -> SoyehtProtocol.TextRange? {
+    guard let start = position(utf16Offset: range.location),
+      let end = position(utf16Offset: NSMaxRange(range))
+    else { return nil }
+    return TextRange(start: start, end: end)
   }
 
   /// The line holding a UTF-16 offset, or the first line when the offset is outside `source`.
@@ -78,15 +164,6 @@ public struct WritingViewportText: Sendable {
     guard range.location != NSNotFound else { return NSRange(location: length, length: 0) }
     let start = min(range.location, length)
     return NSRange(location: start, length: min(range.length, length - start))
-  }
-
-  /// The UTF-16 offset where a document line starts, if the viewport holds it.
-  public func utf16Location(ofLine line: UInt32) -> Int? {
-    guard line >= firstLine else { return nil }
-    let relative = Int(line - firstLine)
-    let lines = source.components(separatedBy: "\n")
-    guard relative < lines.count else { return nil }
-    return lines.prefix(relative).reduce(0) { $0 + $1.utf16.count + 1 }
   }
 
   /// The UTF-16 range of the document lines `start` through `end` (without the last break).

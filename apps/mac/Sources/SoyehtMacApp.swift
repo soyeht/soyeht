@@ -40,6 +40,7 @@ struct SoyehtMacApp: App {
     // The machines of this window are created once, here, with the one place the app starts `ssh`.
     _machines = State(initialValue: Self.makeMachines(local: client))
     MacTheme.registerFonts()
+    FieldEditorSelection.install()
     DictationEngineStore.shared.install(DictationCatalogue.registry)
     AvatarVoiceKit.installCatalogues()
   }
@@ -75,43 +76,31 @@ struct SoyehtMacApp: App {
       CommandGroup(replacing: .newItem) {}
       CommandGroup(after: .appInfo) {
         if appRelocation.canMove {
-          Button(ClientPolicy.appMoveMenu) { Task { await appRelocation.move() } }
+          WindowCommandItem(paneMenu, ClientPolicy.appMoveMenu, .showsSheet) {
+            Task { await appRelocation.move() }
+          }
         }
         if appUninstall.isAvailable {
-          UninstallMenuItem(uninstall: appUninstall, window: Self.mainWindow)
+          UninstallMenuItem(uninstall: appUninstall, menu: paneMenu, window: Self.mainWindow)
         }
       }
       CommandGroup(after: .toolbar) {
-        Button("Command Palette") {
-          NotificationCenter.default.post(
-            name: .showSoyehtEditorPalette, object: EditorPaletteMode.commands)
-        }
-        .keyboardShortcut("p", modifiers: [.command, .shift])
-        Button("Open File") {
-          NotificationCenter.default.post(
-            name: .showSoyehtEditorPalette, object: EditorPaletteMode.files)
-        }
-        .keyboardShortcut("p", modifiers: .command)
-        Button("Search Project") {
-          NotificationCenter.default.post(
-            name: .showSoyehtEditorPalette, object: EditorPaletteMode.project)
-        }
-        .keyboardShortcut("f", modifiers: [.command, .shift])
-        Button("Go to Line") {
-          NotificationCenter.default.post(
-            name: .showSoyehtEditorPalette, object: EditorPaletteMode.line)
-        }
-        .keyboardShortcut("g", modifiers: .control)
+        paletteCommand("Command Palette", .commands, .init("p", modifiers: [.command, .shift]))
+        paletteCommand("Open File", .files, .init("p", modifiers: .command))
+        paletteCommand("Search Project", .project, .init("f", modifiers: [.command, .shift]))
+        paletteCommand("Go to Line", .line, .init("g", modifiers: .control))
         Divider()
-        Button("Toggle App Bar") {
+        WindowCommandItem(
+          paneMenu, "Toggle App Bar", .changesWindow, .init("b", modifiers: [.command, .shift])
+        ) {
           NotificationCenter.default.post(name: .toggleSoyehtAppBar, object: nil)
         }
-        .keyboardShortcut("b", modifiers: [.command, .shift])
         // Zed's project panel key. The visible editor toggles its workspace's panel.
-        Button("Toggle Project Panel") {
+        WindowCommandItem(
+          paneMenu, "Toggle Project Panel", .changesWindow, Self.keyboardShortcut(.projectPanel)
+        ) {
           NotificationCenter.default.post(name: .toggleSoyehtProjectPanel, object: nil)
         }
-        .keyboardShortcut(Self.keyboardShortcut(.projectPanel))
         // Cmd+Option+Z: a key equivalent, never text (see `EditorShortcut.softWrap`).
         Toggle(
           "Soft Wrap",
@@ -120,13 +109,18 @@ struct SoyehtMacApp: App {
             set: { editorInputPreferences.setSoftWrap($0) })
         )
         .keyboardShortcut(Self.keyboardShortcut(.softWrap))
-        Button("Switch Dictation Engine", action: Self.switchDictationEngine)
-          .keyboardShortcut(DictationShortcut.key, modifiers: DictationShortcut.modifiers)
-        Button("Needs You") {
+        // It may open Preferences, on the install step of an engine.
+        WindowCommandItem(
+          paneMenu, "Switch Dictation Engine", .showsOverlay(.preferences),
+          .init(DictationShortcut.key, modifiers: DictationShortcut.modifiers),
+          action: Self.switchDictationEngine)
+        WindowCommandItem(
+          paneMenu, "Needs You", .showsOverlay(.needsYou),
+          .init(KeyEquivalent(NeedsYouPolicy.shortcutKey), modifiers: [.command, .shift])
+        ) {
           NotificationCenter.default.post(name: .showSoyehtNeedsYou, object: nil)
         }
-        .keyboardShortcut(KeyEquivalent(NeedsYouPolicy.shortcutKey), modifiers: [.command, .shift])
-        Button("Avatar of This Workspace…") {
+        WindowCommandItem(paneMenu, "Avatar of This Workspace…", .showsSheet) {
           NotificationCenter.default.post(name: .showSoyehtAvatarSettings, object: nil)
         }
         Divider()
@@ -140,12 +134,16 @@ struct SoyehtMacApp: App {
         workspaceViewCommand("Presentations", destination: .presentations, key: "8")
         workspaceViewCommand("Screenplays", destination: .screenplays, key: "9")
       }
+      // The app ships no help book and the contracts name no documentation address: the
+      // system's item could only say that help is not available.
+      CommandGroup(replacing: .help) {}
       PaneCommands(menu: paneMenu)
       CommandGroup(replacing: .appSettings) {
-        Button("Preferences…") {
+        WindowCommandItem(
+          paneMenu, "Preferences…", .showsOverlay(.preferences), .init(",", modifiers: .command)
+        ) {
           NotificationCenter.default.post(name: .showSoyehtPreferences, object: nil)
         }
-        .keyboardShortcut(",", modifiers: .command)
       }
     }
   }
@@ -200,10 +198,17 @@ struct SoyehtMacApp: App {
   private func workspaceViewCommand(
     _ title: String, destination: WorkspaceDestination, key: KeyEquivalent
   ) -> some View {
-    Button(title) {
+    WindowCommandItem(paneMenu, title, .changesWindow, .init(key, modifiers: .command)) {
       NotificationCenter.default.post(name: .selectSoyehtWorkspaceView, object: destination)
     }
-    .keyboardShortcut(key, modifiers: .command)
+  }
+
+  private func paletteCommand(
+    _ title: String, _ mode: EditorPaletteMode, _ shortcut: KeyboardShortcut
+  ) -> some View {
+    WindowCommandItem(paneMenu, title, .showsOverlay(.editorPalette), shortcut) {
+      NotificationCenter.default.post(name: .showSoyehtEditorPalette, object: mode)
+    }
   }
 }
 

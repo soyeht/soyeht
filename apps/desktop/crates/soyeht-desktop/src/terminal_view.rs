@@ -1,7 +1,12 @@
 //! Paints a terminal screen: backgrounds, text and the cursor, on the character grid.
 
 use crate::{
-    theme::{Palette, desktop, fonts::MONO as MONO_FAMILY, pane_layout::TERMINAL_FONT_SIZE},
+    theme::{
+        Palette, desktop,
+        fonts::MONO as MONO_FAMILY,
+        pane_layout::{HEADER_HEIGHT, PANE_CARD_INSET, TERMINAL_FONT_SIZE},
+        space,
+    },
     workbench::Workbench,
 };
 use gpui::{
@@ -9,11 +14,16 @@ use gpui::{
     MouseUpEvent, Pixels, ShapedLine, Styled, TextAlign, TextRun, UnderlineStyle, Window, canvas,
     fill, font, outline, point, px, rgb, size,
 };
-use soyeht_client::screen::{CellColor, Cursor, DIM_OPACITY, Run};
+use soyeht_client::screen::{CellColor, Cursor, DIM_OPACITY, Run, TerminalScreen};
+use soyeht_protocol::limits;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Whether the last run to paint failed: a failure is logged when it starts, not on every frame.
 static PAINT_FAILING: AtomicBool = AtomicBool::new(false);
+
+/// The space a pane keeps beside and above its terminal's screen.
+pub(crate) const SCREEN_SIDE: f32 = space::X2;
+pub(crate) const SCREEN_TOP: f32 = space::X8;
 
 /// The size of one character cell.
 #[derive(Clone, Copy)]
@@ -45,14 +55,33 @@ impl CellSize {
         }
     }
 
-    /// `(rows, columns)` that fit in `bounds`, never fewer than one of each.
+    /// `(rows, columns)` that fit in `bounds`: one of each at least, and no more than a pane is
+    /// sized to.
     pub fn grid(self, bounds: Bounds<Pixels>) -> (u16, u16) {
-        let fit = |extent: Pixels, cell: Pixels| ((extent / cell).floor().max(1.0)) as u16;
+        let fit = |extent: Pixels, cell: Pixels| {
+            (extent / cell)
+                .floor()
+                .clamp(1.0, limits::PANE_MAX_CELLS as f32) as u16
+        };
         (
             fit(bounds.size.height, self.height),
             fit(bounds.size.width, self.width),
         )
     }
+}
+
+/// The `(rows, columns)` of the screen in a pane card of `size` (width, height), as `terminal_body`
+/// lays it out under the header: with no notice over it, which a terminal that starts has not. Never
+/// below the smallest screen there is, which a smaller view keeps too.
+pub(crate) fn grid_in_card(cell: CellSize, (width, height): (f64, f64)) -> (u16, u16) {
+    let around = 2.0 * PANE_CARD_INSET;
+    let above = HEADER_HEIGHT + desktop::HAIRLINE + SCREEN_TOP;
+    let room = size(
+        px(width as f32 - around - 2.0 * SCREEN_SIDE),
+        px(height as f32 - around - above),
+    );
+    let (rows, cols) = cell.grid(Bounds::new(gpui::Point::default(), room));
+    TerminalScreen::fitted(rows, cols)
 }
 
 /// What a frame needs from the screen, copied out so painting holds no borrow of the app.

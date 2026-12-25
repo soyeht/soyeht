@@ -322,7 +322,7 @@ impl Hooks for FileHooks {
     fn before_switch_commit(&self, pane: &mut RunningPane) -> errors::Result<()> {
         if self.marker(ADVANCE_SCREEN_BEFORE_SWITCH).exists() {
             let from = pane.screen.next_offset();
-            pane.screen.append_flushed(Record::Gap {
+            pane.screen.append_deferred(Record::Gap {
                 from,
                 to: from.saturating_add(1),
             })?;
@@ -541,14 +541,19 @@ impl Hooks for FileHooks {
         self.measures_cost
     }
 
+    fn lock_taken(&self, purpose: &str) {
+        crate::measuring::lock_taken(purpose);
+    }
+
     fn lock_held(
         &self,
         purpose: &str,
         method: &str,
         held: std::time::Duration,
+        costs: &soyeht_platform::hold_cost::Costs,
         waited: std::time::Duration,
     ) {
-        crate::measuring::lock_held(purpose, method, held, waited);
+        crate::measuring::lock_held(purpose, method, held, costs, waited);
     }
 
     fn supervisor_port(&self, port: Box<dyn SupervisorPort>) -> Box<dyn SupervisorPort> {

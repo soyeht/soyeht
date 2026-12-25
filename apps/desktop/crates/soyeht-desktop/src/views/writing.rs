@@ -24,6 +24,7 @@ use soyeht_client::{
     writing::rules::{self, Counted, SelectionAction},
 };
 use soyeht_protocol::{Pane, WritingKind};
+use std::time::Duration;
 
 /// The icon of a button of the selection toolbar.
 fn glyph(action: SelectionAction) -> Icon {
@@ -120,11 +121,10 @@ impl Workbench {
         let (lines, conflicted) = (file.lines.max(1), file.doc.conflicted);
         let save_failure = file.save_status.text();
         // A document is edited whole: the lines the page does not hold yet are read, and the
-        // words of a text that settled are counted.
+        // words of a text that changed are counted.
         let reading = self.state.editors.show(&pane_id, 0, lines);
-        let counting = self.state.writing_tick();
         self.run_effects(reading);
-        self.run_effects(counting);
+        self.count_writings(cx);
         let unfit = self
             .state
             .editors
@@ -144,6 +144,32 @@ impl Workbench {
             .children(save_failure.map(|text| save_failure_banner(text, &pane_id, palette, cx)))
             .child(content)
             .into_any_element()
+    }
+
+    /// Asks for the counts that are due, and looks again when the next one is.
+    pub(crate) fn count_writings(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let due = self.state.writing_tick(now);
+        self.run_effects(due);
+        if let Some(wait) = self.state.writings.until_next_count(now) {
+            Self::count_writings_in(wait, cx);
+        }
+    }
+
+    /// The time is measured on waking: a timer that wakes early (the system's own may, on
+    /// Windows) waits again.
+    fn count_writings_in(wait: Duration, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let counted = this.update(cx, |this, cx| {
+                this.state.writings.woke();
+                this.count_writings(cx);
+            });
+            if counted.is_err() {
+                // The window closed meanwhile; there is nothing to count for.
+            }
+        })
+        .detach();
     }
 
     /// The text in its column (the page, for a screenplay), scrolled to the caret, with the
@@ -335,3 +361,6 @@ impl Workbench {
 
 /// What stands where the text would be while its document is on its way.
 const LOADING: &str = "Loading the document";
+
+#[cfg(test)]
+mod count_tests;

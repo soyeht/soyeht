@@ -19,6 +19,7 @@ pub const BRIDGE_GREETING_MS: u64 = 45000;
 pub const MACHINE_PROBE_MS: u64 = 3000;
 pub const WAKE_DIAL_FLOOR_MS: u64 = 5000;
 pub const RENDERED_VIEW_KEEP_ALIVE_MS: u64 = 10000;
+pub const RENDERED_SAY_RETRY_MS: u64 = 300;
 pub const WEB_READ_SETTLE_POLL_MS: u64 = 80;
 pub const WEB_READ_DEADLINE_SHARE: f64 = 0.8;
 pub const TERMINAL_INPUT_CHUNK_BYTES: usize = 16384;
@@ -37,6 +38,7 @@ pub const RENDERED_INPUT_PASTE_START: &str = "\u{001b}[200~";
 pub const RENDERED_INPUT_PASTE_END: &str = "\u{001b}[201~";
 pub const RENDERED_INPUT_SUBMIT: &str = "\r";
 pub const RENDERED_INPUT_INTERRUPT: &str = "\u{001b}";
+pub const RENDERED_INPUT_INTERRUPT_REPORTED: &str = "\u{001b}[27u";
 pub const CAPS_WAITING_MESSAGES: usize = 1000;
 pub const CAPS_FILE_LINKS: usize = 128;
 pub const CAPS_WEB_LINKS: usize = 128;
@@ -48,6 +50,7 @@ pub const CAPS_HELD_MESSAGES: usize = 300;
 pub const CAPS_HELD_MOVE_NOTES: usize = 32;
 pub const CAPS_OFFSCREEN_MESSAGES: usize = 50;
 pub const CAPS_FOLLOWED_READ_TRIES: usize = 3;
+pub const CAPS_RENDERED_SAY_TRIES: usize = 3;
 pub const CAPS_DIAGNOSTICS_REPORT_BYTES: usize = 4194304;
 pub const CAPS_INCOMING_QUEUE_BYTES: usize = 33554432;
 pub const CAPS_REQUEST_WINDOWS: usize = 2;
@@ -67,6 +70,35 @@ pub const WEB_AGENT_DRIVING: &str = "Agent driving · {host}";
 pub const WEB_AGENT_DRIVING_NO_HOST: &str = "web pane";
 pub const TERMINAL_NOT_TAKING_INPUT: &str =
     "The terminal is not taking input. What was typed or pasted after that point was not sent.";
+pub const RENDERED_BLOCK_DISCONNECTED: &str = "Not connected to the computer.";
+pub const RENDERED_BLOCK_ENDED: &str = "The program has ended.";
+pub const RENDERED_BLOCK_QUESTION: &str = "Answer the question first.";
+pub const RENDERED_BLOCK_NOT_LIVE: &str =
+    "This conversation is not live: a dialog could be waiting on the terminal.";
+pub const RENDERED_BLOCK_READING: &str = "Still reading the conversation. Send again.";
+pub const RENDERED_BLOCK_UNREPORTED_HARNESS: &str = "A dialog of this program would not show here.";
+pub const RENDERED_BLOCK_TOO_LONG: &str = "Too long to type from here in one piece.";
+pub const RENDERED_BLOCK_OLDER_ENGINE: &str =
+    "This computer's Soyeht is older and takes no message from here.";
+pub const RENDERED_BLOCK_NOT_STARTED: &str = "The program was not seen at its prompt yet.";
+pub const RENDERED_BLOCK_NOT_TYPABLE: &str =
+    "This computer cannot type a message into this program from here.";
+pub const RENDERED_SENDING: &str = "Sending…";
+pub const RENDERED_WAITING: &str = "The program is busy. This is sent when it is ready.";
+pub const RENDERED_TERMINAL_ONLY: &str =
+    "The computer cannot type into what the program shows now.";
+pub const RENDERED_NOT_READ: &str = "The computer could not take the message just now. Send again.";
+pub const RENDERED_VIEW_CHANGED: &str = "The conversation changed. Read it, then send again.";
+pub const RENDERED_INVALID: &str = "This message cannot be typed from here.";
+pub const RENDERED_NOT_TYPED: &str = "Nothing was typed. Send again.";
+pub const RENDERED_NO_ENTER: &str =
+    "Not sent. The text may be in the program's input line: open the terminal to send or clear it.";
+pub const RENDERED_INPUT_LEFT: &str = "An earlier message may still be in the input line. Open the terminal and press Enter to send it, or erase it.";
+pub const RENDERED_UNKNOWN: &str =
+    "It may not have arrived. Look at the conversation before sending again.";
+pub const RENDERED_GIVEN_UP: &str = "Your message was not sent.";
+pub const RENDERED_DO_NOT_SEND: &str = "Don't send";
+pub const RENDERED_TYPE_IN_TERMINAL: &str = "Type in the terminal";
 pub const HARNESS_SWITCH_TITLE: &str = "Switch agent";
 pub const HARNESS_SWITCH_HANDOVER: &str = "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.";
 pub const HARNESS_SWITCH_STARTING: &str = "Starting {agent}…";
@@ -323,6 +355,7 @@ pub const PAIRING_CODE_TITLE: &str = "Type this code on your computer";
 pub const PAIRING_CODE_INSTRUCTION: &str = "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:";
 pub const PAIRING_CODE_MISMATCH: &str = "If it shows another one, or none, tap Cancel.";
 pub const PAIRING_CODE_REFUSED: &str = "The code was not accepted. Start again on the computer.";
+pub const PAIRING_UNAVAILABLE: &str = "This computer cannot pair a phone yet.";
 pub const DEVICE_REVOKED: &str = "The computer no longer accepts this device.";
 pub const DEVICE_CONNECTION_LIMIT: &str =
     "This device has too many connections open to the computer. Soyeht keeps trying.";
@@ -358,6 +391,20 @@ pub const MACHINE_NO_WEB_PANE: &str =
     "A web pane opens on the machine itself. This window cannot show one from another machine yet.";
 pub const MACHINE_FOLDER_NOT_CHOOSABLE: &str =
     "A folder of another machine cannot be chosen here yet.";
+pub const FOLDER_PICKER_TITLE: &str = "Choose a folder";
+pub const FOLDER_PICKER_MACHINE: &str = "On {machine}";
+pub const FOLDER_PICKER_UP: &str = "Up";
+pub const FOLDER_PICKER_CHOOSE: &str = "Choose";
+pub const FOLDER_PICKER_HINT: &str = "Enter opens a folder. {shortcut} chooses the one shown.";
+pub const FOLDER_PICKER_HINT_EMPTY: &str = "{shortcut} chooses this folder.";
+pub const FOLDER_PICKER_LOADING: &str = "Reading folders…";
+pub const FOLDER_PICKER_EMPTY: &str = "No folders here.";
+pub const FOLDER_PICKER_CUT: &str = "Not every folder here is listed.";
+pub const FOLDER_PICKER_GONE: &str = "This folder is no longer there.";
+pub const FOLDER_PICKER_UNREADABLE: &str = "This folder cannot be read.";
+pub const FOLDER_PICKER_FAILED: &str = "The folders of this machine could not be read.";
+pub const FOLDER_PICKER_NO_ANSWER: &str =
+    "The machine did not answer. It may be asking for permission on its own screen.";
 pub const MACHINE_LOCAL_ADDRESS: &str = "This address is on that machine, not on this computer.";
 pub const MACHINE_LINK_NOT_OPENED: &str = "This link was not opened. From another machine, only a web or mail address that can be checked opens here.";
 pub const MACHINE_REMOVE_STILL_LISTED: &str =
@@ -411,6 +458,7 @@ pub const MOVE_AGO: &str = "{duration} ago";
 pub const MOVE_UNFINISHED: &str = "A move to {machine} didn't finish.";
 pub const MOVE_FINISH: &str = "Finish";
 pub const MOVE_CANCEL_MOVE: &str = "Cancel the move";
+pub const MOVE_CLOSE: &str = "Close";
 pub const MOVE_CANCELLED: &str = "The move was cancelled.";
 pub const MOVE_NOTHING_LOST: &str = "Nothing was lost: the session is still here.";
 pub const MOVE_FORCED: &str =
@@ -426,18 +474,17 @@ pub const MOVE_STAYS_SECRET: &str = "{name} may hold a secret and stays here";
 pub const MOVE_TRY_AGAIN: &str = "Try again";
 pub const MOVE_FORCE: &str = "Release it here anyway";
 pub const MOVE_PAUSED_COPYING: &str = "The move to {machine} stopped part of the way.";
-pub const MOVE_PAUSED_NOWHERE: &str =
-    "The session left this computer, but {machine} did not start it.";
+pub const MOVE_PAUSED_NOWHERE: &str = "The session left {source}, but {machine} did not start it.";
 pub const MOVE_PAUSED_CANNOT_FINISH: &str =
     "This move cannot be finished from here. You can cancel it.";
 pub const MOVE_PAUSED_CANCELLING: &str =
     "{machine} did not answer the cancel, so the move is not undone there yet.";
 pub const MOVE_PAUSED_CANCELLING_HERE: &str =
-    "This computer did not answer the cancel, so the move is not undone here yet.";
+    "{source} did not answer the cancel, so the move is not undone yet.";
 pub const MOVE_PAUSED_COMMITTING: &str =
-    "This computer is still finishing the move to {machine}. Cancel the move again in a moment.";
+    "{source} is still finishing the move to {machine}. Cancel the move again in a moment.";
 pub const MOVE_PAUSED_SOURCE_AWAY: &str = "{source} is not answering. You can close this: the move stays as it is, and it is shown here again when {source} answers.";
-pub const MOVE_PAUSED_COMPUTER_GONE: &str = "This window no longer reaches the Soyeht this move went to, on {machine}. You can close this: the move stays open on {source}, and this pane still offers to end it.";
+pub const MOVE_PAUSED_COMPUTER_GONE: &str = "This window does not reach the Soyeht this move went to, on {machine}. You can close this: the move stays open on {source}, and this pane still offers to end it.";
 pub const MOVE_NOT_IN_WINDOW: &str = "The Soyeht this session moved to, on {machine}, is not in this window. You can release the session here.";
 pub const MOVE_RELEASE_QUESTION: &str = "If {machine} started the session, it is still running there. Releasing it here starts it again on {source}.";
 pub const MOVE_RELEASE_KEEP: &str = "Keep it as it is";
@@ -446,9 +493,10 @@ pub const MOVE_RELEASE_IN: &str =
 pub const MOVE_BRING_BACK_NEEDS_COMPUTER: &str =
     "Bring it back needs {machine}, which this window does not reach.";
 pub const MOVE_OPEN_THERE_NOT_YET: &str = "A session on {machine} can't be opened from here yet.";
-pub const MOVE_WAITING_SOURCE: &str = "Waiting for this computer to finish the move.";
+pub const MOVE_WAITING_SOURCE: &str = "Waiting for {source} to finish the move.";
 pub const MOVE_WAITING_TARGET: &str = "Waiting for {machine} to finish.";
 pub const MOVE_UNREACHABLE: &str = "{machine} is not answering. Soyeht keeps trying.";
+pub const MOVE_SOURCE_SILENT: &str = "{source} isn't answering. The session hasn't moved.";
 pub const MOVE_CLONE_IT: &str = "Clone it there";
 pub const MOVE_PUSH_IT: &str = "Push the branch";
 pub const MOVE_PUSHING: &str = "Pushing the branch to its origin";
@@ -459,7 +507,7 @@ pub const MOVE_REFUSAL_REPOSITORY_NOT_FOUND: &str =
     "{machine} doesn't have this project open. Open it there first, then move.";
 pub const MOVE_REFUSAL_NO_ORIGIN: &str =
     "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one.";
-pub const MOVE_REFUSAL_BASE_MISSING: &str = "{machine} can't get the commits this branch is built on. Push the branch from this computer, then move.";
+pub const MOVE_REFUSAL_BASE_MISSING: &str = "{machine} can't get the commits this branch is built on. Push the branch from {source}, then move.";
 pub const MOVE_REFUSAL_HARNESS_NOT_INSTALLED: &str =
     "{harness} isn't installed on {machine}. Set it up there, then move.";
 pub const MOVE_REFUSAL_HARNESS_NEEDS_LOGIN: &str =
@@ -499,7 +547,7 @@ pub const MOVE_REFUSAL_CHANGED_SINCE_PREPARE: &str =
     "Files changed while the session was moving, so it stayed here. Try again.";
 pub const MOVE_REFUSAL_ALREADY_MOVING: &str = "This session is already being moved.";
 pub const MOVE_REFUSAL_ALREADY_MOVED: &str = "This session already moved to {machine}.";
-pub const MOVE_REFUSAL_PUSH_FAILED: &str = "The branch could not be pushed. Check that this computer can reach the origin with its own access, and that origin has not moved the branch elsewhere, then try again.";
+pub const MOVE_REFUSAL_PUSH_FAILED: &str = "The branch could not be pushed. Check that {source} can reach the origin with its own access, and that origin has not moved the branch elsewhere, then try again.";
 pub const MOVE_REFUSAL_CLONE_FAILED: &str = "{machine} couldn't clone the project. Check that it can reach the origin with its own access, then move.";
 pub const MOVE_REFUSAL_LEASE_RUNNING: &str = "It is too soon to release this session by force: {machine} may still be starting it. Try again in a few minutes.";
 pub const MOVE_REFUSAL_OTHER: &str = "This session can't be moved right now.";
@@ -510,7 +558,7 @@ pub const MOVE_WARNING_MODEL_NOT_OFFERED: &str =
 pub const MOVE_WARNING_EFFORT_NOT_OFFERED: &str =
     "{machine} doesn't offer the effort this session used, so the agent uses its own default.";
 pub const MOVE_WARNING_MODE_NOT_CARRIED: &str =
-    "Permissions are back to {mode} on this computer. Change them here if you want more.";
+    "Permissions are back to {mode} on {machine}. Change them here if you want more.";
 pub const MOVE_WARNING_WORKTREE_UNTRUSTED: &str = "This folder isn't trusted on {machine} yet, so its language features stay off until you trust it there.";
 pub const MOVE_WARNING_BRANCH_IN_USE: &str =
     "Arrived on the branch {branch} because {original} is in use here.";
@@ -550,6 +598,8 @@ pub const EDITOR_SAVE_ATTEMPTS: u32 = 30;
 pub const EDITOR_SAVE_RETRY_MS: u32 = 100;
 pub const EDITOR_INDENT_UNIT: &str = "    ";
 pub const EDITOR_INDENT_OPENERS: &str = "{[(";
+pub const WRITING_COUNT_STILL_MS: u64 = 240;
+pub const WRITING_COUNT_EVERY_MS: u64 = 1000;
 pub const VOICE_FRAME_MS: u64 = 32;
 pub const VOICE_SAMPLE_RATE: u64 = 16000;
 pub const VOICE_TURN_WINDOW_SECONDS: u64 = 8;
@@ -657,9 +707,12 @@ pub const RACE_CANCEL_REASON: &str = "Another harness was kept.";
 pub const PERMISSION_FULL_ACCESS_KIND: &str = "full_access";
 pub const MOVE_PARTS_IN_FLIGHT: u64 = 2;
 pub const MOVE_PART_RETRIES: u64 = 3;
+pub const MOVE_PART_PAUSE_MS: u64 = 500;
 pub const MOVE_PROGRESS_MS: u64 = 250;
 pub const MOVE_FORCE_RELEASE_AFTER_MS: u64 = 120000;
 pub const MOVE_COMMIT_WAIT_MS: u64 = 30000;
+pub const MOVE_RETRY_PAUSE_MS: u64 = 1000;
+pub const MOVE_UPDATE_WAIT_MS: u64 = 1000;
 /// The harnesses whose question dialogs the engine reports (contract 28, section 7).
 pub const RENDERED_DIALOG_HARNESSES: &[&str] = &["registry.claude-acp", "registry.codex-acp"];
 /// Image types that claude-agent-acp and codex-acp forward as model input and that both

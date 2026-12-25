@@ -19,6 +19,7 @@ struct MoveSheetView: View {
     }
     .padding(MacTheme.Space.x18)
     .macSheetSurface(.moveSession)
+    .closesOnEscape(close)
     .interactiveDismissDisabled(!sheet.canDismiss)
     .task { model.check() }
     .accessibilityElement(children: .contain)
@@ -248,7 +249,7 @@ struct MoveSheetView: View {
   }
 
   private func closeButton(primary: Bool) -> some View {
-    button("Close", id: "move-done", primary: primary, action: close)
+    button(ClientPolicy.moveClose, id: "move-done", primary: primary, action: close)
   }
 
   private func close() {

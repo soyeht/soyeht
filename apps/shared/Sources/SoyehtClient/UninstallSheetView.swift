@@ -46,7 +46,6 @@
         HStack(spacing: DesignTokens.Space.x10) {
           Button(ClientPolicy.cancel) { uninstall.cancel() }
             .buttonStyle(.floatingSecondary)
-            .keyboardShortcut(.cancelAction)
           Spacer()
           Button(ClientPolicy.uninstallDelete) { answer(deletingData: true) }
             .buttonStyle(.floatingDanger)
@@ -55,6 +54,7 @@
         }
         .disabled(uninstall.phase == .working)
       }
+      .closesOnEscape { uninstall.cancel() }
       .task { await uninstall.listProjects() }
     }
 
