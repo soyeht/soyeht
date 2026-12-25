@@ -279,3 +279,32 @@ private func file(_ name: String) -> AgentAttachmentDraft {
   #expect(engine.prompts.first?.text == "build the login page")
   #expect(AgentPromptDrafts.shared.text(for: paneId).isEmpty)
 }
+
+@MainActor @Test func aPromptOnItsWayIsKeptOverAQuitUntilTheEngineHasIt() async throws {
+  let folder = try makeDraftFolder()
+  // ignored: a folder left in the temporary directory changes no result
+  defer { try? FileManager.default.removeItem(at: folder) }
+  /// What the composer shows after the app was quit now and opened again.
+  func afterAQuit() -> String {
+    drafts.flush()
+    let next = AgentPromptDrafts()
+    next.keep(in: folder)
+    return next.text(for: paneId)
+  }
+  let engine = FakePromptEngine()
+  engine.held = true
+  let (client, drafts) = try composer(engine: engine)
+  drafts.keep(in: folder)
+  drafts.set("on its way", for: paneId)
+
+  send(drafts, client)
+  try await waitForPrompt(engine)
+  #expect(drafts.text(for: paneId).isEmpty)
+  #expect(afterAQuit() == "on its way")
+  drafts.set("and the next one", for: paneId)
+  #expect(afterAQuit() == "on its way\n\nand the next one")
+
+  engine.held = false
+  try await settle(engine)
+  #expect(afterAQuit() == "and the next one")
+}

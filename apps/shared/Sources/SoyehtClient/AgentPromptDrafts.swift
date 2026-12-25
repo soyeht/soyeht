@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SoyehtProtocol
 
 /// The text a person has typed in each agent pane's composer and not sent yet, and the files
 /// attached to it.
@@ -13,8 +14,19 @@ import Observation
 @MainActor @Observable
 public final class AgentPromptDrafts {
   public static let shared = AgentPromptDrafts()
+  static let fileName = "composer-drafts.json"
+  private static let maxPersistedCount = 100
+  private static let saveDelay = Duration.milliseconds(500)
 
   private var texts: [String: String] = [:]
+  /// Prompts on their way: the file has them until the engine does, so a quit loses none.
+  @ObservationIgnored private var inFlight: [String: [(id: UUID, text: String)]] = [:]
+  @ObservationIgnored private var fileURL: URL?
+  @ObservationIgnored private var dirty = false
+  @ObservationIgnored private var unreadableFile = false
+  @ObservationIgnored private var writeFailureLogged = false
+  @ObservationIgnored private var lastWritten: [String: String]?
+  @ObservationIgnored private var saveTask: Task<Void, Never>?
   /// Not observed: a view asks for the pane's attachments while it is built, and the object
   /// is observable on its own.
   @ObservationIgnored private var staged: [String: AgentComposerAttachments] = [:]
@@ -28,10 +40,81 @@ public final class AgentPromptDrafts {
 
   init() {}
 
+  /// Reads kept drafts from `directory` and writes later changes there without creating it.
+  public func keep(in directory: URL) {
+    let url = directory.appending(path: Self.fileName)
+    fileURL = url
+    saveTask?.cancel()
+    saveTask = nil
+    dirty = false
+    writeFailureLogged = false
+    guard FileManager.default.fileExists(atPath: url.path) else {
+      unreadableFile = false
+      lastWritten = [:]
+      return
+    }
+    do {
+      let loaded = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
+      unreadableFile = false
+      lastWritten = loaded
+      for (paneId, text) in loaded where !text.isEmpty && texts[paneId] == nil {
+        texts[paneId] = text
+      }
+    } catch {
+      unreadableFile = true
+      lastWritten = nil
+      ClientDiagnostics.failed("composer_drafts_unreadable", kind: error)
+    }
+  }
+
+  /// Writes pending draft changes to disk at once.
+  public func flush() {
+    saveTask?.cancel()
+    saveTask = nil
+    guard dirty, !unreadableFile, let url = fileURL else { return }
+    let payload = persistedTexts()
+    if payload == lastWritten {
+      dirty = false
+      return
+    }
+    do {
+      let data = try JSONEncoder().encode(payload)
+      try writeOwnerOnly(data, to: url, createDirectory: false)
+      dirty = false
+      writeFailureLogged = false
+      lastWritten = payload
+    } catch {
+      if !writeFailureLogged {
+        writeFailureLogged = true
+        ClientDiagnostics.failed("composer_drafts_not_saved", kind: error)
+      }
+    }
+  }
+
   func text(for paneId: String) -> String { texts[paneId] ?? "" }
 
   func set(_ text: String, for paneId: String) {
-    texts[paneId] = text.isEmpty ? nil : text
+    let next = text.isEmpty ? nil : text
+    guard texts[paneId] != next else { return }
+    texts[paneId] = next
+    unreadableFile = false
+    noteChanged()
+  }
+
+  /// Forgets the drafts of panes this computer's engine no longer has. Only where drafts are kept
+  /// in a file: the iPhone's drafts are of every Mac it is paired with, not of one snapshot.
+  func retainOnly(_ paneIds: Set<String>) {
+    guard fileURL != nil else { return }
+    var removed = false
+    for paneId in texts.keys where !paneIds.contains(paneId) {
+      texts.removeValue(forKey: paneId)
+      removed = true
+    }
+    for paneId in inFlight.keys where !paneIds.contains(paneId) {
+      inFlight.removeValue(forKey: paneId)
+      removed = true
+    }
+    if removed { noteChanged() }
   }
 
   /// The files attached to the pane's next prompt, the same object for as long as the pane lives.
@@ -66,7 +149,10 @@ public final class AgentPromptDrafts {
     guard !text.isEmpty,
       !HarnessSwitchModel.isSwitching(client.agentPanes[paneId]?.harnessSwitch)
     else { return false }
-    set("", for: paneId)
+    let flight = UUID()
+    inFlight[paneId, default: []].append((flight, typed))
+    texts[paneId] = nil
+    noteChanged()
     beforeSend()
     let sent = (
       prompt: expanding(text),
@@ -76,10 +162,12 @@ public final class AgentPromptDrafts {
       do {
         try await client.deliverPrompt(paneId, text: sent.prompt, attachments: sent.files)
       } catch {
+        finishFlight(flight, for: paneId)
         restore(typed: typed, files: sent.files, to: paneId, client: client)
         client.tell(error)
         return
       }
+      finishFlight(flight, for: paneId)
       do { try await client.loadAgentPane(paneId, replacing: false) } catch {
         // The prompt was delivered: only the reading of what it brought failed. A modal here
         // takes the Return of the next prompt.
@@ -109,10 +197,46 @@ public final class AgentPromptDrafts {
   }
 
   func discard(_ paneId: String) {
-    texts[paneId] = nil
+    let hadText = texts.removeValue(forKey: paneId) != nil
+    let hadFlight = inFlight.removeValue(forKey: paneId) != nil
     staged[paneId] = nil
     _ = takeFocus(for: paneId)
     carets[paneId] = nil
+    if hadText || hadFlight { noteChanged() }
+  }
+
+  private func finishFlight(_ flight: UUID, for paneId: String) {
+    guard var list = inFlight[paneId] else { return }
+    let before = list.count
+    list.removeAll { $0.id == flight }
+    guard list.count != before else { return }
+    inFlight[paneId] = list.isEmpty ? nil : list
+    noteChanged()
+  }
+
+  private func noteChanged() {
+    guard fileURL != nil, !unreadableFile else { return }
+    dirty = true
+    saveTask?.cancel()
+    saveTask = Task { [weak self] in
+      do { try await Task.sleep(for: Self.saveDelay) } catch { return }
+      self?.flush()
+    }
+  }
+
+  private func persistedTexts() -> [String: String] {
+    var merged: [String: String] = [:]
+    for paneId in Set(texts.keys).union(inFlight.keys) {
+      var parts = (inFlight[paneId] ?? []).map(\.text)
+      if let typed = texts[paneId], !typed.isEmpty { parts.append(typed) }
+      let combined = parts.joined(separator: "\n\n")
+      if !combined.isEmpty, combined.utf8.count <= ProtocolLimits.promptBytes {
+        merged[paneId] = combined
+      }
+    }
+    guard merged.count > Self.maxPersistedCount else { return merged }
+    let kept = Set(merged.keys.sorted().prefix(Self.maxPersistedCount))
+    return merged.filter { kept.contains($0.key) }
   }
 
   /// The cursor of the pane's composer, the same object for as long as the pane lives.

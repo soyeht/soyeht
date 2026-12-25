@@ -596,8 +596,8 @@ public final class EngineClient {
     let previousOrder = self.workspaces.map(\.workspaceId)
     self.workspaces = workspaces
     paneLayouts.retainOnly(workspaceIds: Set(workspaces.map(\.workspaceId)))
-    workspaceReturns.retain(
-      workspaceIds: Set(workspaces.map(\.workspaceId)), paneIds: Set(panes.map(\.paneId)))
+    let paneIds = Set(panes.map(\.paneId))
+    workspaceReturns.retain(workspaceIds: Set(workspaces.map(\.workspaceId)), paneIds: paneIds)
     for workspace in workspaces { synchronizePaneLayout(workspace) }
     try applyAgentSnapshot(sections, panes: panes)
     try applyTaskSnapshot(sections, panes: panes)
@@ -606,6 +606,7 @@ public final class EngineClient {
     try applyProjectTrustSnapshot(sections)
     try openMoves.load(sections)
     applyWebSnapshot(panes: panes)
+    drafts.retainOnly(paneIds)
     pairRequests = requests
     cursor = UInt64(result.cursor)!
     settleWindowWorkspace(previousOrder: previousOrder, engineFocus: result.focus?.paneId)

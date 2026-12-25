@@ -31,6 +31,7 @@ struct SoyehtMacApp: App {
   init() {
     OverlayScrollers.preferInThisProcess()
     SheetsNeverPreventQuit.install()
+    AgentPromptDrafts.shared.keep(in: ActiveProfile.dataDirectory)
     let host = MacWebHost()
     let client = EngineClient(webHost: host)
     host.bind(client)
