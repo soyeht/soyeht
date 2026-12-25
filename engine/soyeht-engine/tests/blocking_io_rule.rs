@@ -8,6 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "blocking_io_rule/git_probe.rs"]
+mod git_probe;
 #[path = "blocking_io_rule/segments.rs"]
 mod segments;
 
@@ -184,13 +186,9 @@ fn every_engine_command_runs_through_the_bounded_runner() {
         if runs_process_directly(&shipped) {
             violations.push(format!("{relative}: runs a process directly"));
         }
-        // `run_git` and `run_git_with` are `run` behind the check that git can start without a
-        // system prompt (ADR 0093).
-        let bounded = [
-            "soyeht_process::run(",
-            "soyeht_process::run_git(",
-            "soyeht_process::run_git_with(",
-        ];
+        // `run_git_with` is `run` behind the check that git can start without a system prompt
+        // (ADR 0093).
+        let bounded = ["soyeht_process::run(", "soyeht_process::run_git_with("];
         if shipped.contains("Command::new(") && !bounded.iter().any(|call| shipped.contains(call)) {
             violations.push(format!(
                 "{relative}: builds a Command but never runs it through soyeht_process::run"
@@ -706,11 +704,16 @@ const CALLS_THAT_WALK: &[(&str, &str, usize, &str)] = &[
 /// The shipped source of every file of the crates that run inside the engine, by its path from the
 /// engine's root, with forward slashes, in order.
 fn shipped_sources() -> Vec<(String, String)> {
+    shipped_sources_of(ENGINE_CRATES.iter().map(|krate| engine_root().join(krate)))
+}
+
+/// [`shipped_sources`] of the crates in `folders`.
+fn shipped_sources_of(folders: impl Iterator<Item = PathBuf>) -> Vec<(String, String)> {
     let root = engine_root();
     let mut sources = Vec::new();
-    for krate in ENGINE_CRATES {
+    for folder in folders {
         let mut files = Vec::new();
-        rust_files(&root.join(krate).join("src"), &mut files);
+        rust_files(&folder.join("src"), &mut files);
         let test_modules = test_modules(&files);
         files.retain(|file| !is_test_module(file, &test_modules));
         sources.extend(files.iter().map(|file| {
