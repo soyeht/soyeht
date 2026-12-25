@@ -111,8 +111,7 @@ private func addition(_ item: JsonValue) throws -> (leaf: PaneLayoutLeaf, axis: 
   let all = try vector()
   let policy = try sizing(all)
   for item in ContractVector.cases(all, "minimumWidth") {
-    let size = try PaneLayoutMinimumSize.require(
-      for: tree(item["tree"]), floors: policy.floors, gaps: policy.gaps)
+    let size = try policy.minimumSize(for: tree(item["tree"]))
     #expect(size.width == item["minimumWidth"].double, "\(item["name"].string ?? "")")
   }
 }
@@ -126,8 +125,7 @@ private func expectSpans(of section: String, along axis: PaneLayoutAxis) throws 
     let name = item["name"].string ?? ""
     let node = try tree(item["tree"])
     let policy = try sizing(all, floors: item["floors"])
-    let minimum = try PaneLayoutMinimumSize.require(
-      for: node, floors: policy.floors, gaps: policy.gaps)
+    let minimum = try policy.minimumSize(for: node)
     let viewport =
       axis == .horizontal
       ? PaneLayoutSize(width: minimum.width, height: 5000)

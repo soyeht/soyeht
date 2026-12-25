@@ -1,26 +1,41 @@
 //! The loudspeaker: the default output device of the system, playing one sentence at a time.
 
-use crate::device::{StreamThread, ends_stream, open_error};
+use crate::device::{ends_stream, open_error, open_stream};
+use crate::line::OpenStream;
 use crate::playback::Player;
 use crate::resample::Resampler;
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 use soyeht_voice::{AudioError, PlaybackDone, Speaker, SynthesizedSpeech};
 use std::sync::Arc;
 
+/// How the loudspeaker asks for a stream that plays what a player holds.
+type OpenOutput = Box<dyn Fn(Arc<Player>) -> Result<OpenStream, AudioError> + Send>;
+
 /// The default loudspeaker. The device opens at the first sentence and stays open until `stop`,
 /// so the sentences of a reply follow one another with no gap of the device's own.
-#[derive(Default)]
 pub struct CpalSpeaker {
+    /// The player of the open stream. Each stream has its own: what one still calls while it
+    /// closes says nothing of the next.
     player: Arc<Player>,
-    running: Option<StreamThread>,
-    rate: u32,
+    running: Option<OpenStream>,
+    open: OpenOutput,
+}
+
+impl Default for CpalSpeaker {
+    fn default() -> Self {
+        Self::on(Box::new(|player| {
+            open_stream(AudioError::NoOutput, || true, move || build_output(player))
+        }))
+    }
 }
 
 impl CpalSpeaker {
-    fn close(&mut self) {
-        if let Some(mut thread) = self.running.take() {
-            thread.stop();
+    pub(crate) fn on(open: OpenOutput) -> Self {
+        Self {
+            player: Arc::default(),
+            running: None,
+            open,
         }
     }
 }
@@ -34,15 +49,14 @@ impl Speaker for CpalSpeaker {
         // A stream that ended (the default device changed, the device went away) is closed and a
         // new one is opened on the device that is the default now.
         if self.player.take_failed() {
-            self.close();
+            self.running = None;
         }
         if self.running.is_none() {
-            let player = self.player.clone();
-            let (thread, rate) = StreamThread::start("soyeht-voice-speaker", move || open(player))?;
-            self.running = Some(thread);
-            self.rate = rate;
+            let player = Arc::<Player>::default();
+            self.running = Some((self.open)(Arc::clone(&player))?);
+            self.player = player;
         }
-        let mut resampler = Resampler::new(speech.sample_rate, self.rate);
+        let mut resampler = Resampler::new(speech.sample_rate, self.player.rate());
         let mut samples = resampler.process(&speech.samples);
         samples.extend(resampler.finish());
         self.player.load(samples, done);
@@ -50,7 +64,7 @@ impl Speaker for CpalSpeaker {
         // handled: the sentence would be in a stream that is gone and never said. It is failed, as if
         // the error had come after it, and the next sentence opens a new stream.
         if self.player.take_failed() {
-            self.close();
+            self.running = None;
             self.player.fail(AudioError::Stream);
         }
         Ok(())
@@ -58,7 +72,7 @@ impl Speaker for CpalSpeaker {
 
     fn stop(&mut self) {
         self.player.clear();
-        self.close();
+        self.running = None;
     }
 
     fn position(&self) -> f64 {
@@ -66,7 +80,7 @@ impl Speaker for CpalSpeaker {
     }
 }
 
-fn open(player: Arc<Player>) -> Result<(cpal::Stream, u32), AudioError> {
+fn build_output(player: Arc<Player>) -> Result<cpal::Stream, AudioError> {
     let device = cpal::default_host()
         .default_output_device()
         .ok_or(AudioError::NoOutput)?;
@@ -75,17 +89,15 @@ fn open(player: Arc<Player>) -> Result<(cpal::Stream, u32), AudioError> {
         .map_err(|error| open_error(&error, AudioError::NoOutput))?;
     let format = config.sample_format();
     let config = config.config();
-    let rate = config.sample_rate;
-    player.set_rate(rate);
-    let stream = match format {
+    player.set_rate(config.sample_rate);
+    match format {
         SampleFormat::F32 => build::<f32>(&device, config, player),
         SampleFormat::I16 => build::<i16>(&device, config, player),
         SampleFormat::I32 => build::<i32>(&device, config, player),
         SampleFormat::U16 => build::<u16>(&device, config, player),
         SampleFormat::F64 => build::<f64>(&device, config, player),
         _ => Err(AudioError::Open),
-    }?;
-    Ok((stream, rate))
+    }
 }
 
 fn build<T>(
@@ -99,7 +111,7 @@ where
     let channels = usize::from(config.channels.max(1));
     let failing = player.clone();
     let mut mono: Vec<f32> = Vec::new();
-    let stream = device
+    device
         .build_output_stream(
             config,
             move |data: &mut [T], _| {
@@ -116,9 +128,116 @@ where
             },
             None,
         )
-        .map_err(|error| open_error(&error, AudioError::NoOutput))?;
-    stream
-        .play()
-        .map_err(|error| open_error(&error, AudioError::NoOutput))?;
-    Ok(stream)
+        .map_err(|error| open_error(&error, AudioError::NoOutput))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::line::testing::*;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+
+    /// A speaker over a test's line, whose first open is held when `held` is there, with the
+    /// players its streams were given. The first stream reports a failure as it closes, and it
+    /// closes no sooner than the next one is asked for.
+    fn speaker(held: Option<Held>) -> (CpalSpeaker, Clock, Arc<Mutex<Vec<Arc<Player>>>>) {
+        let (line, clock) = line();
+        let players = Arc::new(Mutex::new(Vec::<Arc<Player>>::new()));
+        let (seen, held) = (Arc::clone(&players), Mutex::new(held));
+        let (next_is_asked, closes) = hold();
+        let closes = Mutex::new(Some(closes));
+        let speaker = CpalSpeaker::on(Box::new(move |player| {
+            let first = seen.lock().unwrap().first().cloned();
+            seen.lock().unwrap().push(Arc::clone(&player));
+            let held = held.lock().unwrap().take();
+            let closes = closes.lock().unwrap().take();
+            if first.is_some() {
+                next_is_asked.release();
+            }
+            line.open(
+                AudioError::NoOutput,
+                || true,
+                move || {
+                    if let Some(held) = held {
+                        held.wait();
+                    }
+                    player.set_rate(8);
+                    let stream = FakeStream::new("speaker", &Calls::default());
+                    Ok(match closes {
+                        None => stream,
+                        Some(closes) => stream.on_close(move || {
+                            closes.wait();
+                            player.fail(AudioError::Stream);
+                        }),
+                    })
+                },
+                |_| Ok(()),
+            )
+        }));
+        (speaker, clock, players)
+    }
+
+    fn sentence() -> Arc<SynthesizedSpeech> {
+        Arc::new(SynthesizedSpeech {
+            samples: vec![0.5; 4],
+            sample_rate: 8,
+            timings: Vec::new(),
+        })
+    }
+
+    fn done() -> (PlaybackDone, Arc<AtomicBool>) {
+        let said = Arc::new(AtomicBool::new(false));
+        let inner = said.clone();
+        (
+            PlaybackDone::new(move |_| inner.store(true, Ordering::Relaxed)),
+            said,
+        )
+    }
+
+    fn heard(player: &Player) -> [f32; 4] {
+        let mut out = [9.0; 4];
+        player.fill(&mut out);
+        out
+    }
+
+    #[test]
+    fn a_held_loudspeaker_is_no_loudspeaker_and_the_sentence_is_never_said_late() {
+        let (system, held) = hold();
+        let (mut speaker, clock, players) = speaker(Some(held));
+        let (finished, said) = done();
+        let (answer, answered) = mpsc::channel();
+        std::thread::spawn(move || {
+            let played = speaker.play(sentence(), finished);
+            drop(answer.send((speaker, played)));
+        });
+        system.entered();
+        clock.next().expire();
+        let (speaker, played) = answered.recv_timeout(patience()).expect("an answer");
+        assert_eq!(played, Err(AudioError::NoOutput));
+        system.release();
+        let late = Arc::clone(&players.lock().unwrap()[0]);
+        eventually(|| late.rate() == 8);
+        assert_eq!(heard(&late), [0.0; 4]);
+        assert!(!said.load(Ordering::Relaxed));
+        assert!(speaker.running.is_none());
+    }
+
+    #[test]
+    fn a_stream_that_fails_while_it_closes_says_nothing_of_the_next_sentence() {
+        let (mut speaker, _clock, players) = speaker(None);
+        speaker.play(sentence(), done().0).unwrap();
+        speaker.stop();
+        let (finished, said) = done();
+        speaker.play(sentence(), finished).unwrap();
+        let next = Arc::clone(&players.lock().unwrap()[1]);
+        assert!(!said.load(Ordering::Relaxed), "the sentence was failed");
+        // The resampler's filter leaves the values a little off.
+        assert!(
+            heard(&next)
+                .iter()
+                .all(|sample| (sample - 0.5).abs() < 0.01)
+        );
+    }
 }

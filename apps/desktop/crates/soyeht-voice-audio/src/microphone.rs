@@ -1,35 +1,60 @@
 //! The microphone: the default input device of the system, as 16 kHz mono samples.
 
 use crate::capture::Capture;
-use crate::device::{StreamThread, ends_stream, open_error};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use crate::device::{ends_stream, open_error, open_stream};
+use crate::line::OpenStream;
+use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
-use soyeht_voice::{AudioError, MicSink, Microphone};
+use soyeht_voice::{AudioError, Cutoff, MicSink, Microphone};
 
-/// The default microphone. Its stream lives on a thread of its own until `stop`.
-#[derive(Default)]
+/// How the microphone asks for a stream that delivers to a sink, unless it is cut first.
+type OpenInput = Box<dyn Fn(MicSink, Cutoff) -> Result<OpenStream, AudioError> + Send>;
+
+/// The default microphone. Its stream lives on the audio line until `stop`, or until its sink is
+/// cut, which a Stop does from its own thread.
 pub struct CpalMicrophone {
-    running: Option<StreamThread>,
+    running: Option<OpenStream>,
+    open: OpenInput,
+}
+
+impl Default for CpalMicrophone {
+    fn default() -> Self {
+        Self::on(Box::new(|sink, cutoff| {
+            open_stream(
+                AudioError::NoInput,
+                move || !cutoff.is_cut(),
+                move || build_input(sink),
+            )
+        }))
+    }
+}
+
+impl CpalMicrophone {
+    pub(crate) fn on(open: OpenInput) -> Self {
+        Self {
+            running: None,
+            open,
+        }
+    }
 }
 
 impl Microphone for CpalMicrophone {
     fn start(&mut self, sink: MicSink) -> Result<(), AudioError> {
         self.stop();
-        let (thread, ()) = StreamThread::start("soyeht-voice-microphone", move || {
-            open(sink).map(|stream| (stream, ()))
-        })?;
-        self.running = Some(thread);
+        let cutoff = sink.cutoff().clone();
+        // A start the system holds as it plays may already record: what it hears goes nowhere.
+        let stream = (self.open)(sink, cutoff.clone()).inspect_err(|_| cutoff.cut())?;
+        cutoff.on_cut(stream.closer());
+        self.running = Some(stream);
         Ok(())
     }
 
     fn stop(&mut self) {
-        if let Some(mut thread) = self.running.take() {
-            thread.stop();
-        }
+        self.running = None;
     }
 }
 
-fn open(sink: MicSink) -> Result<cpal::Stream, AudioError> {
+fn build_input(sink: MicSink) -> Result<cpal::Stream, AudioError> {
     let device = cpal::default_host()
         .default_input_device()
         .ok_or(AudioError::NoInput)?;
@@ -59,7 +84,7 @@ where
 {
     let mut capture = Capture::new(config.channels, config.sample_rate);
     let failed = sink.clone();
-    let stream = device
+    device
         .build_input_stream(
             config,
             move |data: &[T], _| {
@@ -75,9 +100,5 @@ where
             },
             None,
         )
-        .map_err(|error| open_error(&error, AudioError::NoInput))?;
-    stream
-        .play()
-        .map_err(|error| open_error(&error, AudioError::NoInput))?;
-    Ok(stream)
+        .map_err(|error| open_error(&error, AudioError::NoInput))
 }

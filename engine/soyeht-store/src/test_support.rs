@@ -3,7 +3,10 @@
 //! This feature keeps driver access and query text inside the persistence
 //! crate while letting process-level tests inspect durable boundaries.
 
-use crate::database::{Error, Result};
+use crate::{
+    database::{Error, Result},
+    segments::{Log, SharedRecord},
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use std::{
@@ -33,6 +36,13 @@ pub(crate) fn segment_flushed(path: &Path) {
 /// how long a flush takes is the machine's.
 pub fn take_flushed() -> Vec<PathBuf> {
     FLUSHED.replace(Some(Vec::new())).unwrap_or_default()
+}
+
+/// Writes `record` to the log without flushing it, as the engine's writer does off its lock.
+pub fn append_unsynced(log: &mut Log, record: SharedRecord) -> Result<()> {
+    let append = log.prepare(vec![record])?;
+    append.write()?;
+    log.commit(&append)
 }
 
 /// Counts a statement the engine's connection starts, per thread, so a test can assert that a
@@ -276,6 +286,17 @@ impl DatabaseProbe {
             state["active_output_observed"].as_bool().unwrap_or(true),
             state["active_silent_since_ms"].as_i64(),
         ))
+    }
+
+    /// Makes the database refuse every new version of a file, or take them again.
+    pub fn refuse_file_versions(&self, refuse: bool) -> Result<()> {
+        self.connection.execute_batch(if refuse {
+            "CREATE TRIGGER refuse_file_versions BEFORE INSERT ON editor_file_versions \
+             BEGIN SELECT RAISE(ABORT, 'refused by a test'); END;"
+        } else {
+            "DROP TRIGGER refuse_file_versions;"
+        })?;
+        Ok(())
     }
 
     pub fn editor_draft(&self, file_id: &str) -> Result<Option<String>> {
