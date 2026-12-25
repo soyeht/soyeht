@@ -415,7 +415,9 @@ impl State {
             event @ (Event::Task(_) | Event::TaskMoveFailed { .. } | Event::TaskPane { .. }) => {
                 self.task_event(event)
             }
-            Event::LoopSet { pane_id, config } => {
+            Event::LoopSet {
+                pane_id, config, ..
+            } => {
                 self.set_loop(pane_id, config);
                 Vec::new()
             }
@@ -432,8 +434,10 @@ impl State {
                 self.workspace_opened(ticket, workspace)
             }
             Event::PromptReturned(returned) => self.return_prompt(returned),
-            // For the avatar's conversation, which the window tells.
-            Event::PromptTaken { .. } | Event::RemovalFailed { .. } => Vec::new(),
+            // For the avatar's conversation or an open form, which the window tells.
+            Event::PromptTaken { .. }
+            | Event::RemovalFailed { .. }
+            | Event::SkillCreated { .. } => Vec::new(),
             Event::OpenFailed { ticket } => {
                 self.fail_request(ticket);
                 Vec::new()
@@ -463,15 +467,8 @@ impl State {
                 Vec::new()
             }
             Event::HarnessesFailed => self.harness_read_failed(),
-            Event::Catalogue { harness, catalogue } => {
-                self.catalogue_failures.remove(&harness);
-                self.catalogues.insert(harness, catalogue);
-                Vec::new()
-            }
-            Event::CatalogueFailed { harness, reason } => {
-                self.catalogue_failures.insert(harness, reason);
-                Vec::new()
-            }
+            Event::Catalogue { harness, catalogue } => self.catalogue_read(harness, Ok(catalogue)),
+            Event::CatalogueFailed { harness, reason } => self.catalogue_read(harness, Err(reason)),
             Event::Skills {
                 workspace_id,
                 listing,

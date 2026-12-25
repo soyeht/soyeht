@@ -17,6 +17,8 @@ struct PhoneWritingTextSurface: View {
 
   @State private var destinationRequest: PhoneWritingDestinationRequest?
   @State private var destination = ""
+  @State private var applyingDestination: UUID?
+  @State private var sheetFailure = SheetFailure()
 
   private var plan: WritingLayoutPlan? {
     try? WritingLayoutPolicy(
@@ -46,6 +48,7 @@ struct PhoneWritingTextSurface: View {
             onScrollActivity: onScrollActivity,
             onFormat: { kind, range in apply(kind, range: range) },
             onDestination: { kind, range in
+              sheetFailure.close()
               destination = ""
               destinationRequest = PhoneWritingDestinationRequest(kind: kind, range: range)
             }
@@ -75,18 +78,19 @@ struct PhoneWritingTextSurface: View {
           .phoneWritingSheetNavigation(request.kind == .image ? "Insert image" : "Add link")
           .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-              Button("Cancel") { destinationRequest = nil }
+              Button("Cancel") { sheetFailure.close { destinationRequest = nil } }
             }
             ToolbarItem(placement: .confirmationAction) {
-              Button("Apply") {
-                apply(request.kind, range: request.range, value: destination)
-                destinationRequest = nil
-              }
-              .disabled(destination.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+              Button("Apply") { applyDestination(request) }
+                .disabled(
+                  destination.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || applyingDestination == request.id
+                )
             }
           }
         }
         .phoneWritingSheet(sheetKind)
+        .saysFailure(sheetFailure)
       }
     }
   }
@@ -101,13 +105,39 @@ struct PhoneWritingTextSurface: View {
         PhonePalette.face, in: RoundedRectangle(cornerRadius: DesignTokens.Radius.compact))
   }
 
+  private func format(
+    _ kind: WritingFormatKind, range: SoyehtProtocol.TextRange, value: String? = nil
+  ) async throws {
+    _ = try await client.formatWritingDocument(
+      fileId: writing.document.file.fileId, range: range, kind: kind, value: value)
+  }
+
   private func apply(
     _ kind: WritingFormatKind, range: SoyehtProtocol.TextRange, value: String? = nil
   ) {
-    let fileId = writing.document.file.fileId
     client.perform {
-      _ = try await client.formatWritingDocument(
-        fileId: fileId, range: range, kind: kind, value: value)
+      try await format(kind, range: range, value: value)
+    }
+  }
+
+  private func applyDestination(_ request: PhoneWritingDestinationRequest) {
+    let trimmed = destination.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, applyingDestination != request.id,
+      request.range.start.line != request.range.end.line
+        || request.range.start.column != request.range.end.column
+    else { return }
+    let value = destination
+    applyingDestination = request.id
+    sheetFailure.run(in: client) {
+      do {
+        try await format(request.kind, range: request.range, value: value)
+        if destinationRequest?.id == request.id {
+          sheetFailure.close { destinationRequest = nil }
+        }
+      } catch {
+        if applyingDestination == request.id { applyingDestination = nil }
+        throw error
+      }
     }
   }
 
