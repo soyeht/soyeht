@@ -43,7 +43,11 @@ impl Log {
     /// Gives `records`, which go on from the end of the log, their place in the segment files.
     /// Retention is applied here: what it lets go of is not read any more, and the write removes
     /// its files. The records are the log's once [`Log::commit`] has the write that succeeded.
+    /// A log whose files take no write refuses them (see [`Log::is_writable`]).
     pub fn prepare(&mut self, records: Vec<SharedRecord>) -> Result<Append> {
+        if !self.is_writable() {
+            return Err(Error::SegmentsNotWritable);
+        }
         let mut parts: Vec<Part> = Vec::new();
         let mut open = self.segments.back().map(|last| (last.number, last.size));
         let mut next = self.next;
@@ -73,6 +77,7 @@ impl Log {
                 position,
                 from: record.from(),
                 end: next,
+                gap: matches!(record, Record::Gap { .. }),
             };
             part.records.push((entry, record));
             part.end = position + size;
@@ -216,7 +221,7 @@ impl Part {
     }
 }
 
-fn put(file: &mut File, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn put(file: &mut File, bytes: &[u8]) -> io::Result<()> {
     #[cfg(feature = "test-support")]
     if let Some(room) = super::full_disk::room_for(bytes.len()) {
         file.write_all(&bytes[..room])?;
@@ -224,6 +229,9 @@ fn put(file: &mut File, bytes: &[u8]) -> io::Result<()> {
     }
     file.write_all(bytes)
 }
+
+/// The size of a gap in a segment file.
+pub(super) const GAP_SIZE: u64 = (HEADER + size_of::<u64>() + CHECKSUM) as u64;
 
 /// The size of `record` in a segment file.
 fn encoded_size(record: &SharedRecord) -> Result<u64> {
@@ -234,13 +242,13 @@ fn encoded_size(record: &SharedRecord) -> Result<u64> {
         {
             bytes.len()
         }
-        Record::Gap { .. } => size_of::<u64>(),
+        Record::Gap { .. } => return Ok(GAP_SIZE),
         Record::Data { .. } => return Err(Error::TerminalRecordTooLarge),
     };
     Ok((HEADER + payload + CHECKSUM) as u64)
 }
 
-fn encode(record: &SharedRecord, into: &mut Vec<u8>) {
+pub(super) fn encode(record: &SharedRecord, into: &mut Vec<u8>) {
     let start = into.len();
     let gap_end;
     let (kind, payload): (u8, &[u8]) = match record {

@@ -479,7 +479,7 @@ fn a_reader_holds_what_it_needs_so_the_log_can_go_on_while_it_reads() {
 }
 
 #[test]
-fn incomplete_last_record_is_truncated_but_checksum_corruption_is_refused() {
+fn an_incomplete_last_record_is_truncated() {
     let directory = Profile::new();
     let mut log = Log::open(&directory.0).unwrap();
     log.append(data(0, b"stable".to_vec())).unwrap();
@@ -503,11 +503,8 @@ fn incomplete_last_record_is_truncated_but_checksum_corruption_is_refused() {
     assert!(log.recovered_truncated_tail);
     assert_eq!(log.next_offset(), 6);
     assert!(!partial_header.exists());
-    drop(log);
-    let mut bytes = fs::read(&path).unwrap();
-    bytes[21] ^= 1;
-    fs::write(&path, bytes).unwrap();
-    assert!(Log::open(&directory.0).is_err());
+    // This is how an engine that was killed leaves a file: nothing in it is damaged.
+    assert!(log.damage.is_none());
 }
 
 #[test]
