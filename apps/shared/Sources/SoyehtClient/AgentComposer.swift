@@ -227,6 +227,8 @@ struct AgentComposer<HarnessControl: View>: View {
 /// field exists from macOS 15 and iOS 18; earlier systems append at the end.
 @MainActor @Observable final class AgentComposerCaret {
   private var selection: Any?
+  /// Where it was when the person went to another pane, for as long as the field stays drawn.
+  @ObservationIgnored private var kept: Int?
 
   @ViewBuilder func textField(text: Binding<String>) -> some View {
     if #available(macOS 15, iOS 18, *) {
@@ -237,7 +239,15 @@ struct AgentComposer<HarnessControl: View>: View {
   }
 
   /// Forgets the cursor: a field drawn again starts without one.
-  func reset() { selection = nil }
+  func reset() { (selection, kept) = (nil, nil) }
+
+  func keep(in text: String) { kept = offset(in: text) }
+
+  /// The place kept, once.
+  func takeKept() -> Int? {
+    defer { kept = nil }
+    return kept
+  }
 
   func offset(in text: String) -> Int? {
     guard #available(macOS 15, iOS 18, *), let selection = selection as? TextSelection,

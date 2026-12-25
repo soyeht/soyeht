@@ -18,8 +18,8 @@ public final class AgentPromptDrafts {
   /// Not observed: a view asks for the pane's attachments while it is built, and the object
   /// is observable on its own.
   @ObservationIgnored private var staged: [String: AgentComposerAttachments] = [:]
-  /// The panes whose composer had the keyboard when its view went away. The view is drawn again
-  /// when a tab is opened, and the keyboard goes back to the composer that had it.
+  /// The panes whose composer had the keyboard when its view went away, or when a pane beside it
+  /// was selected. The keyboard goes back to the composer that had it.
   @ObservationIgnored private var composersWithFocus: Set<String> = []
   @ObservationIgnored private var carets: [String: AgentComposerCaret] = [:]
 
@@ -131,6 +131,10 @@ public final class AgentPromptDrafts {
     }
   }
 
-  /// Whether the composer had the keyboard when it went away; asking takes the note back.
+  /// Another pane is selected: the composer gives the keyboard up, and its field the cursor with it.
+  func keepCaret(for paneId: String) { carets[paneId]?.keep(in: text(for: paneId)) }
+
+  /// Whether the composer had the keyboard when it went away, or when another pane was selected;
+  /// asking takes the note back.
   func takeFocus(for paneId: String) -> Bool { composersWithFocus.remove(paneId) != nil }
 }

@@ -169,7 +169,11 @@ extension AgentConversationView where HarnessControl == EmptyView {
   @State private var subagents = AgentRowDisclosure()
   @State private var thoughts = AgentRowDisclosure()
   @FocusState private var promptFocused: Bool
-  @State private var placeCaretAtEnd = false
+  /// Where the cursor goes when the field takes the keyboard back; past its end is after the draft.
+  @State private var caretToPlace: Int?
+  #if os(macOS)
+    @Environment(\.paneKeyboard) private var keyboard
+  #endif
 
   public init(
     client: EngineClient, paneId: String, isVisible: Bool = true,
@@ -253,7 +257,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
     }
     .modifier(PaneShownReport(client: client, paneId: paneId, isVisible: isVisible))
     #if os(macOS)
-      .onChange(of: isVisible, initial: true) { _, shown in restoreKeyboard(shown) }
+      .onChange(of: keyboard.takes, initial: true) { _, takes in restoreKeyboard(takes) }
       .onChange(of: client.selectedPaneId == paneId && isVisible, initial: true) { _, selected in
         if InitialComposerFocus.shared.claim(selectedAndShown: selected) {
           Task { @MainActor in promptFocused = true }
@@ -262,11 +266,10 @@ extension AgentConversationView where HarnessControl == EmptyView {
       .onChange(of: promptFocused) { _, focused in
         client.drafts.keepFocus(
           focused, for: paneId, selected: client.selectedPaneId == paneId)
-        // The field was drawn anew and took the keyboard: it selects what is typed, and the next
-        // key would replace it. The cursor goes after the draft.
-        guard focused, placeCaretAtEnd else { return }
-        placeCaretAtEnd = false
-        client.drafts.caret(for: paneId).place(at: prompt.count, in: prompt)
+        // A field that takes the keyboard selects what is typed, and the next key would replace it.
+        guard focused, let place = caretToPlace else { return }
+        caretToPlace = nil
+        client.drafts.caret(for: paneId).place(at: min(place, prompt.count), in: prompt)
       }
     #endif
     .onDisappear {
@@ -613,20 +616,21 @@ extension AgentConversationView where HarnessControl == EmptyView {
   }
 
   #if os(macOS)
-    /// A tab closed with the keyboard in this composer gives it back when it is opened again. Only
-    /// on the Mac: a phone or a tablet raises its software keyboard when a field takes focus, which
+    /// A composer that had the keyboard when its tab was closed, or when a pane beside it was
+    /// selected, has it back when its pane is selected and shown again, with nothing over the
+    /// panes. The cursor is where it was, or after the draft when the field is drawn anew. Only on
+    /// the Mac: a phone or a tablet raises its software keyboard when a field takes focus, which
     /// the person asks for by tapping.
-    private func restoreKeyboard(_ shown: Bool) {
-      guard shown, client.drafts.takeFocus(for: paneId),
-        client.selectedPaneId == paneId
-      else { return }
-      placeCaretAtEnd = true
+    private func restoreKeyboard(_ takes: Bool) {
+      // One that kept the keyboard all the while keeps its note too.
+      guard takes, !promptFocused, client.drafts.takeFocus(for: paneId) else { return }
+      caretToPlace = client.drafts.caret(for: paneId).takeKept() ?? .max
       Task { @MainActor in
         promptFocused = true
         // The cursor is placed when the field takes the keyboard; if it never does, a later click
         // must not be moved.
         do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
-        placeCaretAtEnd = false
+        caretToPlace = nil
       }
     }
   #endif
