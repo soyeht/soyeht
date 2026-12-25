@@ -83,11 +83,12 @@ impl Workbench {
         cx.notify();
     }
 
-    pub(crate) fn remove_queued(&mut self, pane_id: &str, prompt_id: &str) {
+    /// False when the request could not be sent, which the person is shown.
+    pub(crate) fn remove_queued(&mut self, pane_id: &str, prompt_id: &str) -> bool {
         self.send(Command::RemoveQueued {
             pane_id: pane_id.to_owned(),
             prompt_id: prompt_id.to_owned(),
-        });
+        })
     }
 
     pub(crate) fn resume_queue(&mut self, pane_id: &str) {

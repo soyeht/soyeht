@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /work
+
+
+❯ answer-slowlymake-it-fail
+
+∷ Switched to Opus 5.5 because Opus 5.6 returned an error that could not be retried (400 probe)
+
+∷ Switched to Opus 5 because Opus 5.5 returned an error that could not be retried (400 probe)
+
+∷ API Error: 400 probe
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ a draft left in the line
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
