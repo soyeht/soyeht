@@ -16,8 +16,7 @@
     func whatIsTypedRightAfterFindGoesIntoItsField(selected: Int) async throws {
       let desk = try await Desk()
       defer { desk.close() }
-      let text = try #require(desk.editor("a"))
-      desk.window.makeFirstResponder(text)
+      let text = try desk.edit("a")
       text.setSelectedRange(NSRange(location: 0, length: selected))
       text.openFind(desk.findBar, replace: false, selection: nil)
       #expect(desk.window.firstResponder === desk.keyboard, "in the same turn, before its field")
@@ -40,9 +39,8 @@
     @Test func theKeysThatWaitForAFieldGoNowhereElse() async throws {
       let desk = try await Desk()
       defer { desk.close() }
-      let (text, other) = (try #require(desk.editor("a")), try #require(desk.editor("b")))
-      let keyboard = try #require(desk.keyboard)
-      desk.window.makeFirstResponder(text)
+      let (text, keyboard) = try desk.editWatched("a")
+      let other = try #require(desk.editor("b"))
       keyboard.fieldComing()
       try desk.press("4")
       try desk.press("\u{1B}", code: escape)
@@ -70,10 +68,7 @@
     @Test func noKeyReachesAPaneOnceASheetIsAskedFor() async throws {
       let desk = try await Desk()
       defer { desk.close() }
-      let text = try #require(desk.editor("a"))
-      desk.window.makeFirstResponder(text)
-      desk.select("a")
-      let keyboard = try #require(desk.keyboard)
+      let (text, keyboard) = try desk.editWatched("a", chosen: true)
       #expect(keyboard.monitor == nil, "nothing is asked for")
       desk.menu.asks(for: \.closingPane)
       #expect(keyboard.monitor != nil, "in the same turn")
@@ -91,9 +86,7 @@
     @Test func aFieldThatNeverComesGivesTheTextItsKeyboardBack() async throws {
       let desk = try await Desk()
       defer { desk.close() }
-      let text = try #require(desk.editor("a"))
-      let keyboard = try #require(desk.keyboard)
-      desk.window.makeFirstResponder(text)
+      let (text, keyboard) = try desk.editWatched("a")
       keyboard.fieldComing()
       try desk.press("4")
       #expect(await desk.until { desk.clock.begun == 1 })
@@ -114,10 +107,7 @@
     @Test func aSheetThatNeverComesGivesThePaneItsKeysBackUntilTheNextIsAskedFor() async throws {
       let desk = try await Desk()
       defer { desk.close() }
-      let text = try #require(desk.editor("a"))
-      let keyboard = try #require(desk.keyboard)
-      desk.window.makeFirstResponder(text)
-      desk.select("a")
+      let (text, keyboard) = try desk.editWatched("a", chosen: true)
       for earlier in 0...1 {
         desk.menu.asks(for: \.closingPane)
         #expect(keyboard.monitor != nil)

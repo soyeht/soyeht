@@ -113,14 +113,13 @@ public final class PaneMenuAvailability {
   /// The window still says it asked for a sheet, and has waited for it long enough.
   private var sheetNeverCame = false
 
-  /// A test passes a clock of its own. Time the computer slept is no wait.
-  public init(
-    wait: @escaping @Sendable (Duration) async throws -> Void = {
-      try await Task.sleep(for: $0, clock: .suspending)
-    }
-  ) {
-    self.wait = wait
+  /// Time the computer slept is no wait.
+  public convenience init() {
+    self.init(wait: { try await Task.sleep(for: $0, clock: .suspending) })
   }
+
+  /// A test passes a clock of its own.
+  init(wait: @escaping @Sendable (Duration) async throws -> Void) { self.wait = wait }
 
   /// Runs `work` when what the window waits for is late, unless the task is cancelled first.
   func whenLate(_ work: @escaping @MainActor () -> Void) -> Task<Void, Never> {

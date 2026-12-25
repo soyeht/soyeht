@@ -306,6 +306,16 @@
       return text
     }
 
+    /// The text of an editor pane, with the keyboard, and what watches the keys of the window. The
+    /// window knows the pane as the selected one if it is `chosen`.
+    func editWatched(
+      _ paneId: String, chosen: Bool = false
+    ) throws -> (EditorText, OverlayKeyboardView) {
+      let text = try edit(paneId)
+      if chosen { select(paneId) }
+      return (text, try #require(keyboard))
+    }
+
     /// The editor palette over a pane whose text had the keyboard.
     @discardableResult func openPaletteOverText(_ paneId: String) async throws -> EditorText {
       let text = try edit(paneId)
