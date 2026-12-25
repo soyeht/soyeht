@@ -110,6 +110,8 @@
       throw ClientFailure.timeout
     }
     try await until { read.isAsked }
+    // The read has no answer yet, and the refused letter is still on screen.
+    #expect(client.editorFiles["file-1"]?.headerStatus == .notSaved)
     client.problem = nil
     #expect(try !pane.takes("e"))
     #expect(client.problem == nil)
