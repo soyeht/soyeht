@@ -133,7 +133,7 @@ import SoyehtProtocol
   /// The person put the caret on `line` of the text on screen.
   public func placed(on line: @autoclosure () -> UInt32?) {
     // The page on its way would bring the caret back to where it was.
-    if let left = leave(for: line()) { client?.forgetEditorTarget(fileId, at: left) }
+    if leave(for: line()) { client?.forgetCaretTarget(fileId) }
   }
 
   /// A jump put the caret on `line`, while the view was drawn. Its target took the place of the
@@ -141,17 +141,17 @@ import SoyehtProtocol
   public func landed(on line: @autoclosure () -> UInt32?) { _ = leave(for: line()) }
 
   /// The caret is on `line` now. Keys that waited to be done elsewhere are dropped: this is not
-  /// the place they were typed for. Returns where the caret was when its page is on its way.
-  private func leave(for line: @autoclosure () -> UInt32?) -> TextPosition? {
-    guard let caret = away else { return nil }
+  /// the place they were typed for. Returns whether the page of where it was is on its way.
+  private func leave(for line: @autoclosure () -> UInt32?) -> Bool {
+    guard let caret = away else { return false }
     (away, told) = (nil, false)
     if caret.line == line() {
       releaseSoon()
-      return nil
+      return false
     }
     waiting = []
     defer { asking = nil }
-    return asking == nil ? nil : caret
+    return asking != nil
   }
 
   /// Takes a key whose place is the caret when the text on screen does not hold the caret, or
@@ -167,7 +167,7 @@ import SoyehtProtocol
     // key, it would send them again each time.
     if told, client?.holdsEditorEdits(fileId) == true { return true }
     if waiting.count < Self.keyLimit { waiting.append(key) } else { tell() }
-    if let caret = away, asking == nil { ask(for: caret) }
+    if away != nil, asking == nil { askForPage() }
     return true
   }
 
@@ -183,13 +183,27 @@ import SoyehtProtocol
 
   private var readsPages: Bool { client?.readsEditorPages(fileId) == true }
 
-  private func ask(for caret: TextPosition) {
+  /// Where the caret is in the text the client holds, whose lines the view may not have moved yet.
+  private var place: TextPosition? {
+    let move = moves.pending(client?.editorFiles[fileId]?.lineMove)
+    return away.map { move?.moved($0) ?? $0 }
+  }
+
+  private func askForPage() {
     asked &+= 1
     let request = asked
     asking = request
     Task {
       // The caret was put elsewhere before this began: a jump would take it back from there.
       guard asking == request else { return }
+      // An edit on its way can be put on another writer's text, where the caret has another line.
+      await client?.settleEditorWrites(fileId)
+      guard asking == request else { return }
+      // Its page can have come meanwhile.
+      guard let caret = place else {
+        asking = nil
+        return
+      }
       let came = await client?.bringEditorCaret(fileId, to: caret) == true
       guard asking == request else { return }
       asking = nil

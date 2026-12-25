@@ -512,9 +512,8 @@ extension EngineClient {
   public func goToEditorLine(_ fileId: String, line: UInt32, column: UInt32 = 0) async throws {
     await settleEditorWrites(fileId)
     guard let file = editorFiles[fileId]?.file else { throw ClientFailure.invalidSnapshot }
-    let position = TextPosition(line: min(line, max(file.lineCount, 1) - 1), column: column)
     try await showEditorTarget(
-      EditorNavigationTarget(id: UUID().uuidString, fileId: fileId, position: position))
+      EditorNavigationTarget(caret: TextPosition(line: line, column: column), in: file))
   }
 
   /// Names the target before its page is read, so the view gets both together: a page without

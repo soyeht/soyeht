@@ -176,8 +176,10 @@ extension EngineClient {
   /// Reads the page that holds the caret's line. False when it could not be read, or when a later
   /// request for another page won.
   func bringEditorCaret(_ fileId: String, to caret: TextPosition) async -> Bool {
+    guard let file = editorFiles[fileId]?.file else { return false }
     do {
-      try await goToEditorLine(fileId, line: caret.line, column: caret.column)
+      try await showEditorTarget(
+        EditorNavigationTarget(caret: caret, in: file, followsLine: true))
     } catch {
       ClientDiagnostics.reportOnce("editor_caret_page_failed", key: fileId, error: error)
       return false
@@ -197,11 +199,11 @@ extension EngineClient {
     return page.holds(min(caret.line, max(page.file.lineCount, 1) - 1))
   }
 
-  /// Drops the jump to `place`, which the person moved the caret away from before it landed.
-  func forgetEditorTarget(_ fileId: String, at place: TextPosition) {
-    guard let target = editorNavigationTarget, target.fileId == fileId,
-      (target.position.line, target.position.column) == (place.line, place.column)
-    else { return }
+  /// Drops the jump to a caret that the person put elsewhere before it landed.
+  func forgetCaretTarget(_ fileId: String) {
+    guard let target = editorNavigationTarget, target.fileId == fileId, target.followsLine else {
+      return
+    }
     editorNavigationTarget = nil
   }
 

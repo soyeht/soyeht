@@ -230,6 +230,45 @@
 
   @MainActor private func letRun() async { for _ in 0..<200 { await Task.yield() } }
 
+  /// Another writer adds lines above the caret while an edit is on its way, such as a drop: before
+  /// the caret's page is asked for, or while it is read.
+  @MainActor @Test(arguments: [false, true])
+  func keysThatWaitGoWithTheirLine(reading: Bool) async throws {
+    let surface = try await CaretSurface(numberedLines(9_000))
+    let engine = surface.engine
+    surface.scroll(to: 4_990)
+    try await surface.settle()
+    try surface.click(line: 5_000, column: 0)
+    surface.scroll(to: 3)
+    try await surface.settle()
+    #expect(surface.caret.away?.line == 5_000)
+    let read = HeldRead()
+    if reading {
+      engine.beforeRead = { if $0.fromLine > 2_000 { try await read.hold() } }
+      surface.type("A")
+      try await until { read.isAsked }
+    }
+    var lines = engine.lines
+    lines.insert(contentsOf: ["a", "b"], at: 10)
+    engine.change(to: lines.joined(separator: "\n"))
+    let drop = TextPosition(line: 50, column: 0)
+    engine.client.enqueueEditorEdits(
+      fileId: "file-1", edits: [TextEdit(range: TextRange(start: drop, end: drop), text: "drop ")])
+    if reading {
+      try await until { engine.revision == 3 && engine.client.editorWriteTasks["file-1"] == nil }
+      engine.beforeRead = nil
+      read.resume()
+    } else {
+      surface.type("A")
+    }
+    try await surface.settle(revision: 4)
+    lines[52] = "drop line 51"
+    lines[5_002] = "Aline 5001"
+    #expect(engine.lines == lines)
+    #expect(surface.position == [5_002, 1])
+    #expect(engine.client.problem == nil)
+  }
+
   @MainActor @Test func aCaretPutElsewhereDropsTheKeysThatWaited() async throws {
     let surface = try await scrolledAway()
     let read = HeldRead()

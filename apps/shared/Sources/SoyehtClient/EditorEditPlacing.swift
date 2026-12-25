@@ -20,8 +20,13 @@ struct EditorLineMoves {
   private var followed: UInt64 = 0
 
   /// `move` when the view has not made it yet.
+  func pending(_ move: EditorLineMove?) -> EditorLineMove? {
+    move.flatMap { $0.page > followed ? $0 : nil }
+  }
+
+  /// The same, for a view that makes it now.
   mutating func take(_ move: EditorLineMove?) -> EditorLineMove? {
-    guard let move, move.page > followed else { return nil }
+    guard let move = pending(move) else { return nil }
     followed = move.page
     return move
   }

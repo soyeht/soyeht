@@ -275,6 +275,9 @@ extension EngineClient {
       let move = EditorLineMove(page: $0.pageRead, from: placed.from, by: placed.by)
       $0.lineMove = move
       editorPlaces.move($0.file, by: move)
+      if let target = editorNavigationTarget?.following(move, in: $0.file) {
+        editorNavigationTarget = target
+      }
     }
     return true
   }
