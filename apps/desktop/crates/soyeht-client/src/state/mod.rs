@@ -18,11 +18,12 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AgentCommand, AttentionItem, EngineCapability, EngineReadinessResult, EventName, HarnessInfo,
-    LoopConfig, Pane, PaneClosedEvent, PaneCreatedEvent, PaneUpdatedEvent,
-    ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult, UsageReading,
-    WebNavigatedEvent, Workspace, WorkspaceClosedEvent, WorkspaceCreatedEvent,
-    WorkspaceLayoutUpdatedEvent, WorkspacePaneLayoutAxis, WorkspaceRenamedEvent,
+    AgentCommand, AttentionItem, EngineCapability, EngineReadinessResult, EventName,
+    HarnessEnvironmentIssue, HarnessInfo, LoopConfig, Pane, PaneClosedEvent, PaneCreatedEvent,
+    PaneUpdatedEvent, ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult,
+    UsageReading, WebAgentDrivingEvent, WebNavigatedEvent, Workspace, WorkspaceClosedEvent,
+    WorkspaceCreatedEvent, WorkspaceLayoutUpdatedEvent, WorkspacePaneLayoutAxis,
+    WorkspaceRenamedEvent,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -76,17 +77,29 @@ pub struct State {
     screens: HashMap<String, TerminalScreen>,
     gaps: HashSet<String>,
     pub(crate) agents: HashMap<String, AgentView>,
+    /// What the person has not seen of each pane's last turn, and the panes the window draws
+    /// (`unseen`).
+    pub(crate) unseen: HashMap<String, crate::needs_you::Unseen>,
+    in_view: InView<'static>,
     /// The message each pane sent or received a moment ago, for its header.
     pub(crate) message_flows: crate::message_flow::MessageFlows,
     /// The question an agent put to the person about a web pane (may it use the signed-in
     /// session of this site?), by pane: a web pane has no agent view to hold it.
     pub(crate) web_permissions: HashMap<String, soyeht_protocol::PermissionRequest>,
+    /// The web panes the engine has said an agent drove since this client started. A snapshot
+    /// says nothing of it, so it outlives one.
+    pub(crate) agent_driven: HashSet<String>,
+    /// The web panes an agent drives now, each with the site the engine named.
+    pub(crate) agent_driving: HashMap<String, Option<String>>,
     /// The loop of each pane that has one.
     pub(crate) loops: HashMap<String, LoopConfig>,
     /// The tasks of every workspace, in the order they arrived.
     pub(crate) tasks: Vec<Task>,
     /// The detail of each task the person opened, by workspace and task id.
     pub(crate) task_details: HashMap<(String, String), TaskShowResult>,
+    /// The panes of the race tasks being cancelled, which close once the engine says so
+    /// (`race`): the workspace and task, and the pane.
+    pub(crate) race_closing: HashMap<(String, String), String>,
     /// What needs the person's attention, by workspace.
     pub(crate) attention: HashMap<String, Vec<AttentionItem>>,
     pub(crate) usage: Vec<UsageReading>,
@@ -101,6 +114,10 @@ pub struct State {
     pub(crate) harnesses: Vec<HarnessInfo>,
     /// The engine has answered the request for the harnesses at least once.
     pub(crate) harnesses_loaded: bool,
+    /// What became of the last read of the harnesses, and the engine's trouble with the
+    /// machine's environment in the last one that arrived.
+    pub(crate) harness_reads: crate::account_events::HarnessReads,
+    pub(crate) harness_environment_issue: Option<HarnessEnvironmentIssue>,
     pub(crate) catalogues: HashMap<String, Catalogue>,
     /// Why the models of a harness could not be read, until they are.
     pub(crate) catalogue_failures: HashMap<String, String>,
@@ -155,11 +172,16 @@ impl Default for State {
             screens: HashMap::new(),
             gaps: HashSet::new(),
             agents: HashMap::new(),
+            unseen: HashMap::new(),
+            in_view: InView::default(),
             message_flows: crate::message_flow::MessageFlows::default(),
             web_permissions: HashMap::new(),
+            agent_driven: HashSet::new(),
+            agent_driving: HashMap::new(),
             loops: HashMap::new(),
             tasks: Vec::new(),
             task_details: HashMap::new(),
+            race_closing: HashMap::new(),
             attention: HashMap::new(),
             usage: Vec::new(),
             avatars: Avatars::default(),
@@ -168,6 +190,8 @@ impl Default for State {
             avatar_face: avatar_face::FaceReplica::default(),
             harnesses: Vec::new(),
             harnesses_loaded: false,
+            harness_reads: Default::default(),
+            harness_environment_issue: None,
             catalogues: HashMap::new(),
             catalogue_failures: HashMap::new(),
             preferences: Preferences::default(),
@@ -280,6 +304,23 @@ impl State {
         self.screens.get(pane_id)
     }
 
+    /// The screen of a pane a view is about to show: a replay that waited for it is drawn now
+    /// (ADR 0224).
+    pub fn shown_screen(&mut self, pane_id: &str) -> Option<&TerminalScreen> {
+        let screen = self.screens.get_mut(pane_id)?;
+        screen.draw_whole_replay();
+        Some(screen)
+    }
+
+    /// Draws the history of one pane nobody looks at, if more of it waits than may. Called once in
+    /// each turn of the loop that applies events, so that the loop is held for one history at most.
+    pub fn draw_one_overdue_history(&mut self) {
+        let overdue = self.screens.values_mut().find(|screen| screen.is_overdue());
+        if let Some(screen) = overdue {
+            screen.draw_overdue();
+        }
+    }
+
     pub fn screen_mut(&mut self, pane_id: &str) -> Option<&mut TerminalScreen> {
         self.screens.get_mut(pane_id)
     }
@@ -307,6 +348,7 @@ impl State {
                 name: EventName::PaneUpdate,
                 params,
             } => self.skipped_text(params).is_none(),
+            Event::PromptTaken { .. } | Event::RemovalFailed { .. } => false,
             _ => true,
         }
     }
@@ -327,6 +369,8 @@ impl State {
     fn disconnected(&mut self, reason: String) -> Vec<Effect> {
         self.connection = Connection::Disconnected(reason);
         self.forget_requests();
+        // A cancel in flight is lost with the connection, and so is the pane it would close.
+        self.race_closing.clear();
         self.editors.connection_lost();
         self.trust.connection_lost();
         self.pairing.connection_lost();
@@ -346,7 +390,7 @@ impl State {
                 self.connection = Connection::Starting;
                 Vec::new()
             }
-            // Shown by the window, not kept here: a machine's route (contract 22) and a listing.
+            // Why a machine's route ended is shown where machines are listed (contract 22, F4).
             Event::RouteEnded(_) | Event::Held(_) | Event::Machine(_) => Vec::new(),
             Event::FolderListed { .. } | Event::FolderListFailed { .. } => Vec::new(),
             Event::Notification { name, params } => self.notify(name, params),
@@ -356,20 +400,9 @@ impl State {
             }
             Event::Problem { cause, message } => self.request_failed(&cause, message),
             event @ Event::Transcript { .. } => self.transcript_page(event),
-            Event::Task(update) => self.apply_task_update(update),
-            Event::TaskPane {
-                task,
-                ticket,
-                pane_id,
-            } => {
-                self.upsert_task(task);
-                match pane_id {
-                    Some(pane_id) => self.opened(ticket, pane_id),
-                    None => {
-                        self.expected.retain(|expected| expected.ticket != ticket);
-                        Vec::new()
-                    }
-                }
+            Event::ConversationStartedOver { pane_id } => self.conversation_started_over(&pane_id),
+            event @ (Event::Task(_) | Event::TaskMoveFailed { .. } | Event::TaskPane { .. }) => {
+                self.task_event(event)
             }
             Event::LoopSet { pane_id, config } => {
                 self.set_loop(pane_id, config);
@@ -388,8 +421,18 @@ impl State {
                 self.workspace_opened(ticket, workspace)
             }
             Event::PromptReturned(returned) => self.return_prompt(returned),
+            // For the avatar's conversation, which the window tells.
+            Event::PromptTaken { .. } | Event::RemovalFailed { .. } => Vec::new(),
             Event::OpenFailed { ticket } => {
                 self.fail_request(ticket);
+                Vec::new()
+            }
+            Event::SwitchRefused {
+                pane_id,
+                cause,
+                reason,
+            } => {
+                self.switch_refused(&pane_id, &cause, reason);
                 Vec::new()
             }
             Event::TranscriptFailed { pane_id } => self.transcript_failed(&pane_id),
@@ -404,11 +447,11 @@ impl State {
             Event::Avatars(list) => self.adopt_avatar_list(list),
             Event::AvatarPackage(report) => self.package_arrived(&report),
             Event::AvatarPackagesKeptElsewhere => Vec::new(),
-            Event::Harnesses(items) => {
-                self.harnesses = items;
-                self.harnesses_loaded = true;
+            Event::Harnesses(items, environment_issue) => {
+                self.harnesses_read(items, environment_issue);
                 Vec::new()
             }
+            Event::HarnessesFailed => self.harness_read_failed(),
             Event::Catalogue { harness, catalogue } => {
                 self.catalogue_failures.remove(&harness);
                 self.catalogues.insert(harness, catalogue);
@@ -468,7 +511,7 @@ impl State {
             return Vec::new();
         };
         if let Some(view) = self.agents.get_mut(&pane_id)
-            && let Err(error) = view.merge_transcript(items, next_cursor, newest.then_some(epoch))
+            && let Err(error) = view.merge_transcript(items, next_cursor, newest, epoch)
         {
             self.report(problem::kind::TRANSCRIPT_UNREADABLE, error.to_string());
         }
@@ -481,7 +524,12 @@ impl State {
             self.confirm_layout(workspace);
         }
         self.workspaces = snapshot.workspaces;
+        self.replace_restarted(&snapshot.panes);
         self.panes = snapshot.panes;
+        // An "off" sent while this client was away is lost, and nothing replays what drives on
+        // connect: the next command's "on" sets it again.
+        self.agent_driving.clear();
+        self.adopt_unseen();
         self.forget_requests();
         self.screens.retain(|id, _| {
             self.panes
@@ -644,6 +692,10 @@ impl State {
                 self.web_navigated(serde_json::from_value::<WebNavigatedEvent>(params)?);
                 Vec::new()
             }
+            EventName::WebAgentDriving => {
+                self.web_driving(serde_json::from_value::<WebAgentDrivingEvent>(params)?);
+                Vec::new()
+            }
             // The engine lost the supervisor that holds the terminals and is getting it back
             // (ADR 0108): the terminals look alive and take no input until it does.
             EventName::PtydLost => self.supervisor_link(false),
@@ -679,9 +731,12 @@ pub use effect::Effect;
 use panes::{is_terminal, screen_for};
 mod layout_draft;
 mod moves;
+mod new_terminal;
 pub use moves::{Arrival as MoveArrival, Record as MoveRecord, Unfinished};
 pub mod problem;
 mod trust;
+mod unseen;
+pub use unseen::InView;
 mod writing;
 pub(crate) use layout_draft::same_panes;
 pub use writing::Companion;

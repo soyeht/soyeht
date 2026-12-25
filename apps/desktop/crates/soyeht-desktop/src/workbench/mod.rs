@@ -24,7 +24,8 @@ use crate::{
 use gpui::{Context, FocusHandle, Task, actions};
 use soyeht_client::{
     Command, Event, PackageOutcome, State, diagnostics, login_start::LoginStart, loops,
-    machines::Set, screen::TerminalScreen, state::problem::kind, update::Updates,
+    machines::Set, screen::TerminalScreen, state::problem::kind, uninstall::Uninstall,
+    update::Updates,
 };
 use soyeht_platform::log::Failure;
 
@@ -44,6 +45,8 @@ pub(crate) use pane_keys::{
     SplitDown, SplitRight, ZoomPane, bindings as pane_key_bindings, handlers as pane_key_handlers,
 };
 pub(crate) use text_input::input_surface;
+#[cfg(test)]
+pub(crate) use web::noted;
 
 actions!(
     soyeht,
@@ -70,6 +73,8 @@ pub struct Workbench {
     pub(crate) menus: OpenMenu,
     /// What the open harness switch popover has chosen so far.
     pub(crate) switch: Option<SwitchDraft>,
+    /// What a harness race keeps: the popover's choices and the question "Keep this one" asks.
+    pub(crate) race: crate::race_flow::RaceUi,
     /// What the open needs-you picker holds: its search, its filter and its choice.
     pub(crate) inbox: Option<Inbox>,
     /// The size of the window as the last frame saw it, for popovers that fit inside it.
@@ -100,7 +105,7 @@ pub struct Workbench {
     /// The first field of a form that just opened, which takes the keyboard on the next frame
     /// before any pane does.
     pub(crate) field_request: Option<FocusHandle>,
-    /// Whether a sheet that takes every key holds the keyboard (`hold_sheet_keys`).
+    /// Whether a sheet that owns the keys holds the keyboard (`hold_sheet_keys`).
     pub(crate) sheet_holds_keys: bool,
     /// The picker of another machine's folders while it is open.
     pub(crate) folder_choice: Option<crate::folder_flow::FolderChoice>,
@@ -126,6 +131,8 @@ pub struct Workbench {
     pub(crate) login_start: LoginStart,
     /// How the last "Copy diagnostics" went (contract 14, section 4).
     pub(crate) diagnostics: diagnostics::Phase,
+    /// How this copy of the app is removed, and the question while it is open (ADR 0118).
+    pub(crate) uninstall: Uninstall,
     /// What the pairing sheet and the list of devices keep: the field of each code.
     pub(crate) pairing_ui: PairingUi,
     /// Makes the voice loop of an avatar pane when one starts. The window has none until the voice
@@ -143,6 +150,16 @@ pub struct Workbench {
     /// The crash reports the notice "Soyeht closed unexpectedly" shows, none when it is not on
     /// screen (contract 16).
     pub(crate) crash_notice: Vec<String>,
+    /// The open move of the machine in view and its sheet, when there is one (contract 26).
+    pub(crate) moving: Option<soyeht_client::r#move::Held>,
+    /// The task that hears the carrier of the open move.
+    pub(crate) move_updates: Option<Task<()>>,
+    /// The computers a session of the machine in view can move between, as the machines of the
+    /// window last changed (`machines::hand_to_moves`).
+    pub(crate) computers: crate::move_ui::Computers,
+    /// What the window asked the engine in view for, in this order.
+    #[cfg(test)]
+    pub(crate) sent: Vec<Command>,
     _web_signals: Option<Task<()>>,
     /// Repaints once a second while an agent runs a turn, so the time in its header counts.
     _clock: Task<()>,
@@ -193,6 +210,7 @@ impl Workbench {
             rail_open: true,
             menus: OpenMenu::default(),
             switch: None,
+            race: crate::race_flow::RaceUi::default(),
             inbox: None,
             window: WindowSize::default(),
             prefs: Prefs::default(),
@@ -225,8 +243,14 @@ impl Workbench {
             update_loop: None,
             login_start: LoginStart::default(),
             diagnostics: diagnostics::Phase::default(),
+            uninstall: Uninstall::here(),
             pairing_ui: PairingUi::default(),
             crash_notice: Vec::new(),
+            moving: None,
+            move_updates: None,
+            computers: crate::move_ui::Computers::default(),
+            #[cfg(test)]
+            sent: Vec::new(),
             _web_signals: None,
             _clock: clock,
         };
@@ -273,15 +297,32 @@ impl Workbench {
             if let Event::PromptReturned(returned) = &event {
                 crate::avatar_actions::prompt_returned(self, &returned.pane_id, &returned.typed);
             }
+            if let Event::PromptTaken {
+                pane_id,
+                typed,
+                prompt_id,
+            } = &event
+            {
+                crate::avatar_actions::prompt_taken(self, pane_id, typed, prompt_id);
+            }
+            if let Event::RemovalFailed { pane_id, prompt_id } = &event {
+                crate::avatar_actions::removal_failed(self, pane_id, prompt_id);
+            }
             if let Event::AvatarPackage(report) = &event
                 && report.outcome == PackageOutcome::Kept
             {
                 self.panes.face_changed(&report.avatar_id);
             }
             repaint |= self.state.changes_view(&event);
+            let of_an_editor = matches!(event, Event::Editor(_));
             let effects = self.state.apply(event);
+            if of_an_editor {
+                // A count that is due goes before the next write.
+                self.count_writings(cx);
+            }
             self.run_effects(effects);
         }
+        self.state.draw_one_overdue_history();
         if web_panes_may_change {
             self.sync_web();
         }
@@ -294,6 +335,7 @@ impl Workbench {
         }
         crate::pairing_ui::settle(self, cx);
         if self.switch.is_some() {
+            self.settle_switch();
             self.choose_first_harness(cx);
         }
         if repaint {
@@ -304,8 +346,11 @@ impl Workbench {
     /// Queues a command for the engine. Typing and clicking never wait for the engine, so a
     /// command the queue cannot take is reported to the user instead; false means it was not taken.
     pub(crate) fn send(&mut self, command: Command) -> bool {
+        let command = self.sized(command);
+        #[cfg(test)]
+        self.sent.push(command.clone());
         let sent = match self.machines.engine() {
-            Some(engine) => engine.send(command),
+            Some(engine) => engine.send_for(&mut self.state, command),
             None => Err(soyeht_client::Error::Disconnected),
         };
         match sent {

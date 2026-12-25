@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use soyeht_protocol::{device_auth, method};
 // The bytes both sides sign are written once, in the protocol crate (ADR 0134).
-pub use device_auth::{engine_hello_bytes, engine_pair_bytes, hello_bytes};
+pub use device_auth::{engine_hello_bytes, engine_pair_bytes, hello_bytes, pair_code_id};
 
 pub fn random_bytes() -> Result<[u8; 32]> {
     let mut bytes = [0; 32];
@@ -21,10 +21,17 @@ pub fn random_bytes() -> Result<[u8; 32]> {
 /// store (ADR 0164).
 pub fn call_fingerprint(call: &str, params: &Value) -> String {
     let mut params = params.clone();
-    if call == method::DEVICE_PAIR_DECIDE
-        && let Some(fields) = params.as_object_mut()
-    {
-        fields.remove("approvalCode");
+    // Left out: a secret typed by the person, and the cursor a message was written after, which
+    // says when it may be typed and not what it is (a retry that read the view again is the same).
+    let left_out: &[&str] = match call {
+        method::DEVICE_PAIR_DECIDE => &["approvalCode"],
+        method::PANE_VIEW_SAY => &["epoch", "afterSeq"],
+        _ => &[],
+    };
+    if let Some(fields) = params.as_object_mut() {
+        for name in left_out {
+            fields.remove(*name);
+        }
     }
     STANDARD.encode(token_hash(&json!([call, params]).to_string()))
 }

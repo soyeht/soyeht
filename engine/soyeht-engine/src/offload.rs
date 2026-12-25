@@ -15,9 +15,13 @@ use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
+    slow_holds::job_step,
     streak::Streak,
 };
-use soyeht_platform::log::{self, Failure as _};
+use soyeht_platform::{
+    hold_cost::step_named,
+    log::{self, Failure as _},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Condvar, Mutex, PoisonError, mpsc},
@@ -25,10 +29,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+mod inline;
+
 /// Background jobs run concurrently on this many threads; more wait in line.
 const BACKGROUND_WORKERS: usize = 4;
 /// A job whose apply failed is not started again for this long.
-const BACKGROUND_RETRY_AFTER: Duration = Duration::from_secs(1);
+pub(crate) const BACKGROUND_RETRY_AFTER: Duration = Duration::from_secs(1);
 
 type ApplyOutcome = Box<dyn FnOnce(&mut Core) -> Result<Outcome> + Send>;
 type ApplyJob = Box<dyn FnOnce(&mut Core) -> Result<()> + Send>;
@@ -109,7 +116,8 @@ impl Offload {
 
     /// Lets the connection go on with the requests behind this one while the work runs, so
     /// a slow read does not hold back the ones that follow it (ADR 0095). Only for a request
-    /// that no later request on the connection depends on: a read whose reply carries its id.
+    /// that no later request on the connection depends on: a read whose reply carries its id, or a
+    /// change that refuses the requests it would clash with.
     pub(crate) fn concurrent(mut self) -> Self {
         self.concurrent = true;
         self
@@ -117,17 +125,6 @@ impl Offload {
 
     pub(crate) fn is_concurrent(&self) -> bool {
         self.concurrent
-    }
-
-    /// Runs both steps on this thread, for callers that hold no lock.
-    #[cfg(test)]
-    pub(crate) fn run_inline(self, core: &mut Core) -> Result<Outcome> {
-        let mut outcome = (self.work)()(core);
-        // A request may ask to wait again (see `resolve_offload`).
-        while let Ok(Outcome::Offload(next)) = outcome {
-            outcome = (next.work)()(core);
-        }
-        outcome
     }
 
     /// The deadline, the work, and the answer used when the work is late.
@@ -212,6 +209,8 @@ pub struct Background {
     /// Unit tests run work and apply in the caller, for determinism.
     #[cfg(test)]
     inline: bool,
+    #[cfg(test)]
+    unstartable: bool,
     pool: Option<mpsc::Sender<Task>>,
     active: BTreeSet<String>,
     finished: Arc<Mutex<Vec<(String, ApplyJob)>>>,
@@ -219,7 +218,7 @@ pub struct Background {
     failures: BTreeMap<String, Streak>,
     /// The kind the last job of a key ended with, for a screen that asks (`last_failure`).
     outcomes: BTreeMap<String, &'static str>,
-    /// How many times each key began or stopped being active: a job that starts and ends is two.
+    /// The answers of `turns`, for the keys it was asked for: many others name one message.
     turned: BTreeMap<String, u64>,
     /// Keys a request holds while its work runs as an `Offload`, each until the time it gives: a
     /// request whose connection ends is dropped without its last step, which would never let go.
@@ -308,13 +307,11 @@ impl Background {
         }
     }
 
-    /// Background work that cannot start: its workers are gone, so every job fails to submit.
+    /// Background work that cannot start: there are no threads, so every job fails to submit.
     #[cfg(test)]
     pub(crate) fn unstartable() -> Self {
-        let (sender, receiver) = mpsc::channel::<Task>();
-        drop(receiver);
         Self {
-            pool: Some(sender),
+            unstartable: true,
             ..Self::default()
         }
     }
@@ -327,12 +324,17 @@ impl Background {
 
     fn activate(&mut self, key: &str) {
         self.active.insert(key.to_owned());
-        *self.turned.entry(key.to_owned()).or_default() += 1;
+        self.turn(key);
     }
 
     fn deactivate(&mut self, key: &str) {
         self.active.remove(key);
-        *self.turned.entry(key.to_owned()).or_default() += 1;
+        self.turn(key);
+    }
+
+    fn turn(&mut self, key: &str) {
+        let turned = self.turned.get_mut(key);
+        turned.into_iter().for_each(|turns| *turns += 1);
     }
 
     /// The count of folder reads, for one more to take its place in.
@@ -361,6 +363,14 @@ impl Background {
         self.active.contains(key)
     }
 
+    /// Whether a job or a hold whose key begins with `prefix` is under way.
+    pub(crate) fn any_under(&self, prefix: &str) -> bool {
+        let now = Instant::now();
+        let mut held = self.held.iter();
+        self.active.iter().any(|key| key.starts_with(prefix))
+            || held.any(|(key, until)| *until > now && key.starts_with(prefix))
+    }
+
     /// Remembers how the last job of `key` ended: the stable kind it failed with, or none.
     pub(crate) fn remember_outcome(&mut self, key: &str, failure: Option<&'static str>) {
         match failure {
@@ -369,10 +379,10 @@ impl Background {
         };
     }
 
-    /// A number that changes whenever a job of `key` starts or ends, so
+    /// A number that changes whenever a job of `key` starts or ends from now on, so
     /// that a read made off the lock can tell a job came and went while it ran.
-    pub(crate) fn turns(&self, key: &str) -> u64 {
-        self.turned.get(key).copied().unwrap_or(0)
+    pub(crate) fn turns(&mut self, key: &str) -> u64 {
+        *self.turned.entry(key.to_owned()).or_default()
     }
 
     /// The kind the last job of `key` failed with, when it did.
@@ -415,6 +425,10 @@ impl Background {
     }
 
     fn submit(&mut self, task: Task, own_thread: bool) -> Result<()> {
+        #[cfg(test)]
+        if self.unstartable {
+            return Err(errors::internal("Background workers stopped"));
+        }
         if own_thread {
             // A job that may block for as long as a disk does must not take one of the shared
             // workers, which the terminal path also needs.
@@ -511,7 +525,7 @@ fn start_pool() -> Result<mpsc::Sender<Task>> {
 }
 
 /// The subsystem of a key, without task or workspace identifiers.
-fn subsystem(key: &str) -> &str {
+pub(crate) fn subsystem(key: &str) -> &str {
     key.split(':').next().unwrap_or(key)
 }
 
@@ -552,8 +566,8 @@ impl Core {
         self.background.activate(&key);
         #[cfg(test)]
         if self.background.inline {
-            let result = run_caught(work);
-            let applied = apply(self, result);
+            let result = inline::off_the_lock(|| run_caught(work));
+            let applied = inline::under_the_lock(|| apply(self, result));
             self.background.deactivate(&key);
             return applied;
         }
@@ -616,7 +630,7 @@ impl Core {
                 .unwrap_or_else(PoisonError::into_inner),
         );
         for (key, apply) in finished {
-            let result = apply(self);
+            let result = step_named(|| job_step(&key), || apply(self));
             self.background.settle(&key, &result, Instant::now());
         }
     }

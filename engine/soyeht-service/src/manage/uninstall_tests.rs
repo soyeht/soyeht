@@ -5,7 +5,11 @@ use super::{
     tests::{BOTH, installed, programs, task_scheduler},
     *,
 };
-use crate::commands::fake::{Recorder, no, ok};
+use crate::{
+    commands::fake::{Recorder, no, ok},
+    layout::test_layout,
+    testing::Scratch,
+};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -21,6 +25,38 @@ fn running_programs(layout: &Layout) -> Held {
         held.borrow_mut().push((component, lock));
     }
     held
+}
+
+/// An uninstall after which a program still runs, which it says.
+fn left_running(layout: &Layout, recorder: &Recorder) {
+    let error = Manager::new(layout, recorder).uninstall(&BOTH).unwrap_err();
+    assert!(matches!(error, Error::StillRunning), "{error}");
+}
+
+/// A manager that answers no to everything, so that only the programs' end can be asked for, which
+/// works: what `held` holds is let go.
+fn unreachable(held: &Held) -> Recorder {
+    let held = held.clone();
+    Recorder::answering(|_| no()).ending_programs_with(move |_| held.borrow_mut().clear())
+}
+
+/// Both units installed on Linux and both programs running.
+fn installed_and_running(name: &str) -> (Scratch, Layout, Held) {
+    let (scratch, layout) = installed(System::Linux, name, &Recorder::default(), &BOTH);
+    let held = running_programs(&layout);
+    (scratch, layout, held)
+}
+
+/// A systemd manager that refuses to disable the engine's unit and does everything else.
+fn engine_stays_enabled(layout: &Layout) -> Recorder {
+    let engine = layout.profile.engine_systemd_unit;
+    Recorder::answering(move |line| {
+        if line.join(" ").contains(&format!("disable --now {engine}")) {
+            no()
+        } else {
+            ok("")
+        }
+    })
 }
 
 #[test]
@@ -83,10 +119,7 @@ fn uninstall_says_so_when_a_program_does_not_end_and_still_asks_the_other() {
     let held = running_programs(&layout);
     // Nothing lets go of its lock.
     let recorder = Recorder::default().ending_programs_with(|_| {});
-    let error = Manager::new(&layout, &recorder)
-        .uninstall(&BOTH)
-        .unwrap_err();
-    assert!(matches!(error, Error::StillRunning), "{error}");
+    left_running(&layout, &recorder);
     assert_eq!(recorder.terminated.borrow().len(), 2);
     // The services are unregistered all the same.
     assert!(!layout.definition_file(Component::Ptyd).exists());
@@ -165,14 +198,7 @@ fn uninstall_unregisters_the_other_service_when_one_registration_cannot_be_remov
         &Recorder::default(),
         &BOTH,
     );
-    let engine = layout.profile.engine_systemd_unit;
-    let recorder = Recorder::answering(move |line| {
-        if line.join(" ").contains(&format!("disable --now {engine}")) {
-            no()
-        } else {
-            ok("")
-        }
-    });
+    let recorder = engine_stays_enabled(&layout);
     let error = Manager::new(&layout, &recorder)
         .uninstall(&BOTH)
         .unwrap_err();
@@ -280,4 +306,93 @@ fn uninstall_puts_the_power_settings_back_after_the_engine_is_ended() {
     assert!(Manager::new(&layout, &recorder).uninstall(&BOTH).is_err());
     assert!(recorder.power_put_back.borrow().is_empty());
     drop(held);
+}
+
+/// From a shell with no user bus `systemctl --user` fails, which stops no uninstall: the units'
+/// files and links are removed here.
+#[test]
+fn uninstall_removes_the_units_itself_when_the_service_manager_cannot_be_asked() {
+    let (_scratch, layout, held) = installed_and_running("uninstall-unreachable");
+    // The link `systemctl enable` makes, which a plain file stands in for.
+    let wants = layout
+        .definition_file(Component::Engine)
+        .with_file_name("default.target.wants");
+    std::fs::create_dir_all(&wants).unwrap();
+    let link = wants.join(layout.name(Component::Engine));
+    std::fs::write(&link, "").unwrap();
+    let recorder = unreachable(&held);
+    let manager = Manager::new(&layout, &recorder);
+    assert!(
+        manager.require_manager(&BOTH).is_err(),
+        "for a run inside Soyeht"
+    );
+    assert!(manager.uninstall(&BOTH).unwrap(), "removed unseen");
+    let probe = "systemctl --user show-environment";
+    assert_eq!(
+        recorder.lines(),
+        [probe, probe],
+        "nobody was asked to do anything"
+    );
+    assert_eq!(recorder.terminated.borrow().len(), 1);
+    assert!(!link.exists());
+    for component in BOTH {
+        assert!(!layout.definition_file(component).exists());
+    }
+}
+
+/// A login with no user manager, and programs a window started: there is nothing to ask.
+#[test]
+fn with_no_units_and_no_service_manager_the_programs_are_ended_and_that_is_all() {
+    let scratch = Scratch::new("uninstall-no-manager");
+    let layout = test_layout(System::Linux, &scratch.0);
+    ensure_private_dir(&layout.data).unwrap();
+    let held = running_programs(&layout);
+    let recorder = unreachable(&held);
+    let manager = Manager::new(&layout, &recorder);
+    assert!(!manager.uninstall(&BOTH).unwrap());
+    assert_eq!(recorder.lines(), ["systemctl --user show-environment"]);
+    assert_eq!(recorder.terminated.borrow().len(), 1);
+    assert!(recorder.pauses.borrow().is_empty());
+}
+
+/// A manager that runs and could not be told starts an ended program again.
+#[test]
+fn a_program_an_unreached_manager_starts_again_is_reported() {
+    let (_scratch, layout, held) = installed_and_running("uninstall-restarted");
+    let recorder = Recorder::answering(|_| no()).ending_programs_with({
+        let (held, data) = (held.clone(), layout.data.clone());
+        move |_| {
+            let mut held = held.borrow_mut();
+            let engine_runs = held.iter().any(|(c, _)| *c == Component::Engine);
+            if engine_runs {
+                held.retain(|(c, _)| *c != Component::Engine);
+            } else {
+                // The supervisor is asked last, and by then the engine is back.
+                held.clear();
+                let lock = Component::Engine.lock();
+                let lock = soyeht_platform::fs::lock_singleton(&data, lock).unwrap();
+                held.push((Component::Engine, lock));
+            }
+        }
+    });
+    left_running(&layout, &recorder);
+    assert_eq!(*recorder.pauses.borrow(), [RESTART_WAIT]);
+}
+
+/// A unit that could not be disabled starts its program again: no record stays for it to run
+/// under, which an open window would read as "do not start it".
+#[test]
+fn an_uninstall_that_failed_leaves_no_record() {
+    let (_scratch, layout) = installed(
+        System::Linux,
+        "uninstall-failed-record",
+        &Recorder::default(),
+        &BOTH,
+    );
+    let recorder = engine_stays_enabled(&layout);
+    assert!(Manager::new(&layout, &recorder).uninstall(&BOTH).is_err());
+    assert_eq!(
+        soyeht_platform::fs::uninstall_record(&layout.data).unwrap(),
+        None
+    );
 }

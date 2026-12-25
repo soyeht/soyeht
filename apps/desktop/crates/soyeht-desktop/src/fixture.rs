@@ -138,6 +138,7 @@ pub fn events(fixture: &Value) -> Result<Vec<Event>, String> {
     ));
     events.push(Event::Harnesses(
         serde_json::from_value(Value::Array(list("harnesses"))).map_err(describe("harnesses"))?,
+        None,
     ));
     events.extend(catalogues(&section("catalogues"))?);
     if let Value::Object(settings) = section("settings") {
@@ -303,6 +304,7 @@ pub fn menu(spec: &str) -> Option<Menu> {
         ("settings", Some(panel), None) => section(panel).map(|_| Menu::Settings),
         ("harness", Some(pane), None) => Some(Menu::Harness(pane.to_owned())),
         ("loop", Some(pane), None) => Some(Menu::Loop(pane.to_owned())),
+        ("more", Some(pane), None) => Some(Menu::More(pane.to_owned())),
         ("config", Some(pane), Some(config)) => Some(Menu::Config {
             pane_id: pane.to_owned(),
             config_id: config.to_owned(),
@@ -367,6 +369,9 @@ pub(crate) struct Replay {
     panel: Option<Section>,
     destination: Option<Destination>,
     avatar_sheet: Option<String>,
+    move_sheet: Option<soyeht_client::r#move::Held>,
+    /// The machines the replay says the window has (`move_fixture::add_computers`).
+    computers: Value,
     menu: Option<Menu>,
     theme: ThemeName,
     size: Option<(f32, f32)>,
@@ -396,8 +401,17 @@ pub(crate) fn replay(
             .unwrap_or_default()
             .to_owned()
     });
+    // The sheet of "Move to..." at a page of it (`--open move:ready`).
+    let move_sheet = match open.and_then(|spec| spec.strip_prefix("move:")) {
+        Some(page) => Some(
+            crate::move_fixture::sheet(page, "Claude")
+                .ok_or_else(|| format!("no page of the move sheet is named {page}"))?,
+        ),
+        None => None,
+    };
     let menu = match (open, &tasks, destination) {
         (Some("avatar"), None, None) => None,
+        (Some(spec), None, None) if spec.starts_with("move:") => None,
         (Some(spec), None, None) => {
             Some(menu(spec).ok_or_else(|| format!("no menu is named {spec}"))?)
         }
@@ -411,29 +425,38 @@ pub(crate) fn replay(
         panel,
         destination,
         avatar_sheet,
+        move_sheet,
+        computers: fixture["computers"].clone(),
         menu,
         theme,
         size,
     })
 }
 
+/// An engine with nothing to reach. Its threads stop when nobody listens, and then every command
+/// would fail: the window keeps the receiver for as long as the process lives.
+pub(crate) fn unreached_engine() -> Engine {
+    let (engine, unreached) = Engine::start(PathBuf::from("no-engine.sock"));
+    std::mem::forget(unreached);
+    engine
+}
+
 impl Replay {
     /// What the window starts from. The engine it holds has nothing to reach: the window draws
     /// the replay only.
     pub(crate) fn into_setup(self) -> app::Setup {
-        let (engine, unreached) = Engine::start(PathBuf::from("no-engine.sock"));
-        // Its threads stop when nobody listens, and then every command would fail: the window
-        // keeps the receiver for as long as the process lives.
-        std::mem::forget(unreached);
+        let engine = unreached_engine();
         let (sender, inbox) = async_channel::unbounded();
         for event in self.events {
             if sender.try_send(event).is_err() {
                 break;
             }
         }
+        let mut set = Set::replay(engine, inbox);
+        crate::move_fixture::add_computers(&mut set, &self.computers);
         app::Setup {
             app_id: soyeht_protocol::profile::DEV.linux_app_id,
-            set: Set::replay(engine, inbox),
+            set,
             theme: self.theme,
             preferences: None,
             menu: self.menu,
@@ -444,6 +467,7 @@ impl Replay {
             tasks: self.tasks,
             destination: self.destination,
             avatar_sheet: self.avatar_sheet,
+            move_sheet: self.move_sheet,
             web: None,
             login_start: false,
             update_checks: false,
@@ -472,6 +496,15 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The state a window holds after the events of `fixture`.
+    fn state_of(fixture: &Value) -> soyeht_client::State {
+        let mut state = soyeht_client::State::default();
+        for event in events(fixture).unwrap() {
+            state.apply(event);
+        }
+        state
+    }
+
     #[test]
     fn a_fixture_with_an_undecided_folder_asks_whether_to_trust_it() {
         let fixture = json!({
@@ -479,10 +512,7 @@ mod tests {
             "panes": [],
             "trust": [{"workspaceId": "w", "trust": "undecided"}],
         });
-        let mut state = soyeht_client::State::default();
-        for event in events(&fixture).unwrap() {
-            state.apply(event);
-        }
+        let state = state_of(&fixture);
         assert_eq!(
             state
                 .trust_prompt()
@@ -520,7 +550,8 @@ mod tests {
                 Event::Terminal(StreamOutput::Bytes { .. }) => "terminal",
                 Event::Terminal(_) => "gap",
                 Event::Usage(_) => "usage",
-                Event::Harnesses(_) => "harnesses",
+                Event::Harnesses(..) => "harnesses",
+                Event::HarnessesFailed => "harnesses-failed",
                 _ => "other",
             })
             .collect();
@@ -542,6 +573,49 @@ mod tests {
         let text = include_str!("../examples/design_audit.json");
         let events = events(&serde_json::from_str(text).unwrap()).unwrap();
         assert!(events.len() > 5);
+    }
+
+    #[test]
+    fn the_moves_fixture_is_made_of_the_wires_shapes_and_names_its_computers() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../examples/design_audit_move.json")).unwrap();
+        assert!(events(&fixture).unwrap().len() > 5);
+        let set = replay(&fixture, ThemeName::DEFAULT, None, None);
+        let set = set.unwrap().into_setup().set;
+        let computers = set.computers(&soyeht_client::machines::MachineId::local());
+        assert_eq!(computers.source.unwrap().peer.name, "This computer");
+        assert_eq!(computers.others[0].peer.name, "Studio");
+    }
+
+    #[test]
+    fn the_arrival_of_the_moves_fixture_is_drawn_from_the_pane_the_engine_kept_it_on() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../examples/design_audit_move.json")).unwrap();
+        let state = state_of(&fixture);
+        // The engine clears `Pane.move` when the agent starts and writes `Pane.arrival`.
+        assert!(state.pane("aria").unwrap().r#move.is_none());
+        assert!(state.move_arrival("aria", "This computer").is_some());
+    }
+
+    #[test]
+    fn a_page_of_the_move_sheet_is_named_by_a_short_spec() {
+        let named = |page: &str| {
+            replay(
+                &json!({"panes": [], "workspaces": []}),
+                ThemeName::DEFAULT,
+                None,
+                Some(&format!("move:{page}")),
+            )
+        };
+        for page in [
+            "checking", "ready", "moving", "refused", "stopped", "paused", "done",
+        ] {
+            assert!(
+                named(page).unwrap().into_setup().move_sheet.is_some(),
+                "{page}"
+            );
+        }
+        assert!(named("nonsense").is_err());
     }
 
     #[test]
@@ -603,6 +677,7 @@ mod tests {
                 config_id: "model".into()
             })
         );
+        assert_eq!(menu("more:p1"), Some(Menu::More("p1".into())));
         assert_eq!(menu("settings:usage"), Some(Menu::Settings));
         assert_eq!(menu("keep-awake"), Some(Menu::KeepAwake));
         assert_eq!(panel("settings:usage"), Some(Section::Usage));

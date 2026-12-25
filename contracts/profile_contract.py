@@ -122,9 +122,30 @@ def _validate_service_names(names, what, noun, pattern):
         _next_marked(value, f"{what} {component}")
 
 
+# The fields that name a Keychain service.
+KEYCHAIN_SERVICES = ("macVoiceKeyService", "pairedCredentialService")
+
+
 def validate_profiles(document):
-    if set(document) != {"version", "selection", "sockets", "logs", "profiles"} or document["version"] != 2:
-        raise ValueError("Profiles document must have version 2, selection, sockets, logs and profiles")
+    expected = {
+        "version",
+        *KEYCHAIN_SERVICES,
+        "pairedMachineAccountPrefix",
+        "selection",
+        "sockets",
+        "logs",
+        "profiles",
+    }
+    if set(document) != expected or document["version"] != 2:
+        raise ValueError(f"Profiles document must have exactly {sorted(expected)}, version 2")
+    for field in KEYCHAIN_SERVICES:
+        service = _text(document[field], field)
+        if not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)+", service):
+            raise ValueError(f"{field} must be a reverse-DNS name")
+        _next_marked(service, field)
+    prefix = _text(document["pairedMachineAccountPrefix"], "pairedMachineAccountPrefix")
+    if not re.fullmatch(r"[a-z][a-z-]*-", prefix):
+        raise ValueError("pairedMachineAccountPrefix must be lowercase words ending in a hyphen")
     selection = _keys(document["selection"], ("environment", "buildEnvironment"), "selection")
     for field, value in selection.items():
         if not re.fullmatch(r"SOYEHT_[A-Z0-9_]+", _text(value, f"selection {field}")):
@@ -173,6 +194,8 @@ def profile_values(document):
             "engine_label": labels["engine"],
             "ptyd_label": labels["ptyd"],
             "label_prefix": labels["engine"].removesuffix(".engine"),
+            # The Mac's power helper, a launchd daemon inside the app (ADR 0193).
+            "powerd_label": labels["engine"].removesuffix(".engine") + ".powerd",
             "engine_unit": profile["systemdUnits"]["engine"],
             "ptyd_unit": profile["systemdUnits"]["ptyd"],
             "engine_task": profile["windowsTasks"]["engine"],
@@ -187,6 +210,9 @@ def profile_values(document):
         "desktop_log": document["logs"]["desktop"],
         "environment": document["selection"]["environment"],
         "build_environment": document["selection"]["buildEnvironment"],
+        "mac_voice_key_service": document["macVoiceKeyService"],
+        "paired_credential_service": document["pairedCredentialService"],
+        "paired_machine_account_prefix": document["pairedMachineAccountPrefix"],
     }
 
 
@@ -207,6 +233,7 @@ def _rust_profile(profile):
     linux_app_id: {json.dumps(apps["linux"])},
     engine_launchd_label: {json.dumps(profile["engine_label"])},
     ptyd_launchd_label: {json.dumps(profile["ptyd_label"])},
+    powerd_launchd_label: {json.dumps(profile["powerd_label"])},
     engine_systemd_unit: {json.dumps(profile["engine_unit"])},
     ptyd_systemd_unit: {json.dumps(profile["ptyd_unit"])},
     engine_windows_task: {json.dumps(profile["engine_task"])},
@@ -224,9 +251,43 @@ def _swift_profile(profile):
         windowTitle: {json.dumps(profile["window_title"], ensure_ascii=False)},
         appBundleId: {json.dumps(profile["app_ids"]["macos"])},
         engineLaunchdLabel: {json.dumps(profile["engine_label"])},
-        ptydLaunchdLabel: {json.dumps(profile["ptyd_label"])}
+        ptydLaunchdLabel: {json.dumps(profile["ptyd_label"])},
+        powerdLaunchdLabel: {json.dumps(profile["powerd_label"])}
     )
 '''
+
+
+def _python_profile(profile):
+    return {
+        "dataDirectory": profile["data"],
+        "tcpPort": profile["port"],
+        "displayNames": {
+            "macApp": profile["mac_app_name"],
+            "window": profile["window_title"],
+            "windowsFolder": profile["windows_folder"],
+        },
+        "appIds": profile["app_ids"],
+        "launchdLabels": {"engine": profile["engine_label"], "ptyd": profile["ptyd_label"]},
+        "launchdPrefix": profile["label_prefix"],
+        "powerdLabel": profile["powerd_label"],
+        "systemdUnits": {"engine": profile["engine_unit"], "ptyd": profile["ptyd_unit"]},
+        "windowsTasks": {"engine": profile["engine_task"], "ptyd": profile["ptyd_task"]},
+    }
+
+
+def _python_profiles(header, value, profiles):
+    python_profiles = {profile["name"]: _python_profile(profile) for profile in profiles}
+    python = f'''# {header}
+PROFILES = {json.dumps(python_profiles, indent=4)}
+SELECTION_ENVIRONMENT = {value["environment"]!r}
+BUILD_ENVIRONMENT = {value["build_environment"]!r}
+ENGINE_SOCKET = {value["engine_socket"]!r}
+PTYD_SOCKET = {value["ptyd_socket"]!r}
+ENGINE_LOG = {value["engine_log"]!r}
+PTYD_LOG = {value["ptyd_log"]!r}
+DESKTOP_LOG = {value["desktop_log"]!r}
+'''
+    return python
 
 
 def render_profiles(document):
@@ -271,6 +332,7 @@ pub struct Profile {{
     pub linux_app_id: &'static str,
     pub engine_launchd_label: &'static str,
     pub ptyd_launchd_label: &'static str,
+    pub powerd_launchd_label: &'static str,
     pub engine_systemd_unit: &'static str,
     pub ptyd_systemd_unit: &'static str,
     pub engine_windows_task: &'static str,
@@ -286,6 +348,13 @@ pub const SELECTION_ENV: &str = {json.dumps(value["environment"])};
 pub const BUILD_PROFILE: Option<&str> = option_env!({json.dumps(value["build_environment"])});
 pub const ENGINE_SOCKET: &str = {json.dumps(value["engine_socket"])};
 pub const PTYD_SOCKET: &str = {json.dumps(value["ptyd_socket"])};
+/// The Keychain service of the voice provider keys the Apple apps save, one for both profiles.
+pub const MAC_VOICE_KEY_SERVICE: &str = {json.dumps(value["mac_voice_key_service"])};
+/// The Keychain service of the access a device keeps for an engine it paired with, one for both
+/// profiles: the phone's one, and a computer's for each saved machine (contract 22, section 5).
+pub const PAIRED_CREDENTIAL_SERVICE: &str = {json.dumps(value["paired_credential_service"])};
+/// Before a saved machine's id, the account of its item in that service.
+pub const PAIRED_MACHINE_ACCOUNT_PREFIX: &str = {json.dumps(value["paired_machine_account_prefix"])};
 /// The file the engine's output is appended to, in the `logs` folder of the data directory.
 pub const ENGINE_LOG: &str = {json.dumps(value["engine_log"])};
 /// The file the supervisor's output is appended to, beside [`ENGINE_LOG`].
@@ -303,43 +372,23 @@ public struct ProfileValues: Sendable {{
     public let appBundleId: String
     public let engineLaunchdLabel: String
     public let ptydLaunchdLabel: String
+    public let powerdLaunchdLabel: String
 
 {"".join(_swift_profile(profile) for profile in profiles)}
     public static let all = [{", ".join(p["name"] for p in profiles)}]
     public static let selectionEnvironment = {json.dumps(value["environment"])}
     public static let engineSocketName = {json.dumps(value["engine_socket"])}
     public static let ptydSocketName = {json.dumps(value["ptyd_socket"])}
+    /// The Keychain service of the voice provider keys, one for both profiles.
+    public static let voiceKeyService = {json.dumps(value["mac_voice_key_service"])}
+    /// The Keychain service of the access a device keeps for an engine it paired with.
+    public static let pairedCredentialService = {json.dumps(value["paired_credential_service"])}
+    /// Before a saved machine's id, the account of its item in that service.
+    public static let pairedMachineAccountPrefix = {json.dumps(value["paired_machine_account_prefix"])}
 }}
-'''
-    python_profiles = {
-        profile["name"]: {
-            "dataDirectory": profile["data"],
-            "tcpPort": profile["port"],
-            "displayNames": {
-                "macApp": profile["mac_app_name"],
-                "window": profile["window_title"],
-                "windowsFolder": profile["windows_folder"],
-            },
-            "appIds": profile["app_ids"],
-            "launchdLabels": {"engine": profile["engine_label"], "ptyd": profile["ptyd_label"]},
-            "launchdPrefix": profile["label_prefix"],
-            "systemdUnits": {"engine": profile["engine_unit"], "ptyd": profile["ptyd_unit"]},
-            "windowsTasks": {"engine": profile["engine_task"], "ptyd": profile["ptyd_task"]},
-        }
-        for profile in profiles
-    }
-    python = f'''# {header}
-PROFILES = {json.dumps(python_profiles, indent=4)}
-SELECTION_ENVIRONMENT = {value["environment"]!r}
-BUILD_ENVIRONMENT = {value["build_environment"]!r}
-ENGINE_SOCKET = {value["engine_socket"]!r}
-PTYD_SOCKET = {value["ptyd_socket"]!r}
-ENGINE_LOG = {value["engine_log"]!r}
-PTYD_LOG = {value["ptyd_log"]!r}
-DESKTOP_LOG = {value["desktop_log"]!r}
 '''
     return {
         "engine/soyeht-protocol/src/profile.rs": rustfmt(rust),
         "contracts/swift/Sources/SoyehtProtocol/Profile.swift": swift,
-        "scripts/generated_profile.py": python,
+        "scripts/generated_profile.py": _python_profiles(header, value, profiles),
     }

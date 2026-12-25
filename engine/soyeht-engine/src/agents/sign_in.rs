@@ -4,7 +4,7 @@
 //! Soyeht recovers without closing the pane.
 
 use super::{
-    Changes,
+    Changes, early_rows,
     purpose::Purpose,
     state::{Phase, State},
     transcript,
@@ -67,7 +67,7 @@ pub(super) fn prompt_arrived(
 }
 
 /// Whether a sign-in terminal or a protocol sign-in is still running.
-fn signing_in(state: &State) -> bool {
+pub(super) fn signing_in(state: &State) -> bool {
     state.login_pane_id.is_some()
         || state.unconfirmed_login_pane_id.is_some()
         || state
@@ -78,7 +78,8 @@ fn signing_in(state: &State) -> bool {
 }
 
 /// Writes each queued prompt of the person that the transcript does not hold
-/// yet, then the notice that says why none of them runs.
+/// yet, then the notice that says why none of them runs. A prompt that a switch
+/// gave back has its row, and still needs the notice.
 fn record_waiting_prompts(
     state: &mut State,
     saved: &StoredPane,
@@ -89,7 +90,7 @@ fn record_waiting_prompts(
         .iter()
         .filter(|prompt| {
             prompt.origin == PromptOrigin::Human
-                && !state.transcribed_prompts.contains(&prompt.prompt_id)
+                && !state.early_rows.is_explained(&prompt.prompt_id)
         })
         .cloned()
         .collect();
@@ -98,8 +99,8 @@ fn record_waiting_prompts(
     }
     let generation = saved.pane.generation;
     for prompt in &waiting {
-        transcript::user_prompt(state, generation, prompt, changes)?;
-        state.transcribed_prompts.insert(prompt.prompt_id.clone());
+        early_rows::write(state, generation, prompt, changes)?;
+        state.early_rows.explain(&prompt.prompt_id);
     }
     let notice = transcript::new_message(
         state,
@@ -120,7 +121,7 @@ pub(super) fn record_started(
     prompt: &PromptItem,
     changes: &mut Changes,
 ) -> Result<()> {
-    if state.transcribed_prompts.remove(&prompt.prompt_id) {
+    if state.early_rows.forget(&prompt.prompt_id) {
         return Ok(());
     }
     transcript::user_prompt(state, generation, prompt, changes)

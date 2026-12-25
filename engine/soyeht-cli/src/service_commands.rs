@@ -8,7 +8,9 @@ use soyeht_protocol::{
     profile::Profile,
     service_report::{ServiceReport, ServiceState},
 };
-use soyeht_service::{Commands, Component, Definition, Layout, Manager, Real, System, render};
+use soyeht_service::{
+    Commands, Component, Definition, Layout, Manager, Real, Status, System, render,
+};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -35,7 +37,7 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
             let components = components(&flags)?;
             let layout = Layout::current(profile, directory)?;
             let manager = Manager::new(&layout, &Real);
-            let mut result = report(&manager, &components)?;
+            let mut result = status_report(&manager, &components)?;
             if let Some(programs) = flags.get("--programs") {
                 add_current(&manager, &mut result, Path::new(programs))?;
             }
@@ -47,7 +49,10 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
             let layout = Layout::current(profile, directory)?;
             let manager = Manager::new(&layout, &Real);
             match *action {
-                "uninstall" => manager.uninstall(&components)?,
+                "uninstall" => {
+                    let unseen = manager.uninstall(&components)?;
+                    return report_uninstalled(&manager, &components, unseen);
+                }
                 "start" => manager.start(&components)?,
                 _ => manager.stop(&components)?,
             }
@@ -78,26 +83,78 @@ fn components(flags: &Flags) -> Result<Vec<Component>> {
     }
 }
 
-/// What the system says about each component after the command.
+/// What the system says about each component. No answer is an error, never a no.
+fn status_report(manager: &Manager<'_, impl Commands>, components: &[Component]) -> Result<Value> {
+    let statuses: soyeht_service::Result<Vec<Status>> = reported(components)
+        .map(|component| manager.status(component))
+        .collect();
+    written(statuses?, None)
+}
+
+/// The report that closes a command that worked. A service manager that does not say how things
+/// are now does not undo the command: the report is then what the app's own files say, with the
+/// reason as its warning.
 pub(crate) fn report(
     manager: &Manager<'_, impl Commands>,
     components: &[Component],
 ) -> Result<Value> {
-    let mut services = Vec::new();
-    for component in Component::START_ORDER {
-        if components.contains(&component) {
-            let status = manager.status(component)?;
-            services.push(ServiceState {
-                component: status.component.name().to_owned(),
-                name: status.name.to_owned(),
-                registered: status.registered,
-                running: status.running,
-                current: None,
-            });
-        }
+    let mut warning = None;
+    let statuses = reported(components)
+        .map(|component| {
+            manager.status(component).unwrap_or_else(|error| {
+                warning.get_or_insert_with(|| after_the_command(&error));
+                manager.seen(component)
+            })
+        })
+        .collect();
+    written(statuses, warning)
+}
+
+/// What a report warns of when unit files were removed with no service manager to tell.
+const UNSEEN_UNITS: &str = "the command worked; the user service manager cannot be reached from \
+     here, so the unit files and their links were removed, and the manager drops the units when it \
+     next starts";
+
+/// [`report`] of an uninstall, which says so when `unseen`
+/// (what [`Manager::uninstall`] answered).
+pub(crate) fn report_uninstalled(
+    manager: &Manager<'_, impl Commands>,
+    components: &[Component],
+    unseen: bool,
+) -> Result<Value> {
+    let mut result = report(manager, components)?;
+    if unseen {
+        result["warning"] = serde_json::json!(UNSEEN_UNITS);
     }
+    Ok(result)
+}
+
+/// One line: a tool can print a page.
+fn after_the_command(error: &soyeht_service::Error) -> String {
+    let error = error.to_string();
+    let reason = error.lines().next().unwrap_or_default();
+    format!("the command worked; {reason}")
+}
+
+fn reported(components: &[Component]) -> impl Iterator<Item = Component> {
+    Component::START_ORDER
+        .into_iter()
+        .filter(|component| components.contains(component))
+}
+
+fn written(statuses: Vec<Status>, warning: Option<String>) -> Result<Value> {
+    let services = statuses
+        .into_iter()
+        .map(|status| ServiceState {
+            component: status.component.name().to_owned(),
+            name: status.name.to_owned(),
+            registered: status.registered,
+            running: status.running,
+            current: None,
+        })
+        .collect();
     // The window of the Linux and Windows app reads this with the same type.
-    serde_json::to_value(ServiceReport { services })
+    serde_json::to_value(ServiceReport { services, warning })
         .map_err(|_| invalid("The report of the services could not be written"))
 }
 
@@ -145,6 +202,8 @@ fn render_text(args: &[&str]) -> Result<Value> {
         files: Vec::new(),
         after: None,
         user: None,
+        // A disposable service (what this command is for) belongs to no app.
+        app: None,
     };
     let mut options = options.iter();
     while let Some(flag) = options.next() {
@@ -174,3 +233,6 @@ fn render_text(args: &[&str]) -> Result<Value> {
     let system = system.ok_or_else(|| invalid("Missing required option: --system"))?;
     Ok(json!({ "text": render(system, &definition)? }))
 }
+
+#[cfg(test)]
+mod tests;

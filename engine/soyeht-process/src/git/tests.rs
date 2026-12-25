@@ -55,7 +55,11 @@ impl Launcher {
         let root = env::temp_dir().join(format!("soyeht-run-git-{label}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("usr/bin")).unwrap();
-        let script = format!("#!/bin/sh\ntouch '{}'\n", root.join("ran").display());
+        // `command -p`: the search path a probe gives the launcher holds only its own folder.
+        let script = format!(
+            "#!/bin/sh\ncommand -p touch '{}'\n",
+            root.join("ran").display()
+        );
         write_executable(&root.join("usr/bin/git"), &script);
         Self { root }
     }
@@ -164,6 +168,11 @@ fn git_in(root: &Path, arguments: &[&str]) {
     assert!(status.success(), "{arguments:?}");
 }
 
+/// [`ReadOnlyGit::prepare_with`] the `git` of this process's own search path.
+fn prepare(repository: &Path, limits: Limits) -> Result<ReadOnlyGit> {
+    ReadOnlyGit::prepare_with(&Probe::system(), repository, limits)
+}
+
 /// Adds the worktree `name` to the repository at `root`, with the settings of
 /// [`ReadOnlyGit::harden_environment`] when `hardened`.
 fn add_worktree(root: &Path, name: &str, hardened: bool) {
@@ -175,7 +184,7 @@ fn add_worktree(root: &Path, name: &str, hardened: bool) {
         .arg(root.join(name));
     if hardened {
         let limits = Limits::new(Duration::from_secs(30), 1 << 20);
-        ReadOnlyGit::prepare(root, limits)
+        prepare(root, limits)
             .unwrap()
             .harden_environment(&mut command)
             .unwrap();
@@ -269,9 +278,9 @@ fn a_read_only_command_starts_none_of_the_programs_a_repository_names() {
     }
 
     for arguments in commands {
-        let mut command = ReadOnlyGit::prepare(&root, limits).unwrap().command();
+        let mut command = prepare(&root, limits).unwrap().command();
         command.args(arguments);
-        let output = run_git(command, limits).unwrap();
+        let output = run_git_with(&Probe::system(), command, limits).unwrap();
         assert!(output.success(), "{arguments:?}: {}", output.stderr_text());
     }
     let ran = programs_that_ran(&root);
@@ -301,7 +310,7 @@ fn the_environment_carries_the_settings_to_a_git_another_program_starts() {
     add_worktree(&root, "hardened", true);
     let mut status = Command::new("git");
     status.arg("-C").arg(&root).args(["status", "--porcelain"]);
-    ReadOnlyGit::prepare(&root, limits)
+    prepare(&root, limits)
         .unwrap()
         .harden_environment(&mut status)
         .unwrap();
@@ -389,7 +398,7 @@ fn a_repository_without_drivers_of_its_own_clears_none() {
             .args(["init", "-q"]),
     );
     assert!(status.success());
-    let git = ReadOnlyGit::prepare(&root, limits).unwrap();
+    let git = prepare(&root, limits).unwrap();
     fs::remove_dir_all(&root).unwrap();
     assert_eq!(
         git.settings
@@ -407,6 +416,7 @@ fn the_settings_come_after_the_ones_the_environment_carries() {
     let git = ReadOnlyGit {
         repository: PathBuf::from("/r"),
         settings: vec!["core.fsmonitor=false".to_owned()],
+        environment: &[],
     };
     let mut command = Command::new("true");
     git.harden_environment(&mut command).unwrap();
@@ -449,6 +459,53 @@ fn cleared(git: &ReadOnlyGit, driver: &str) -> bool {
     git.settings.contains(&format!("filter.{driver}.clean="))
 }
 
+/// A probe whose `git` is a script of its own: its system configuration names the filter `driver`,
+/// and it says it is `version`.
+fn another_git(root: &Path, driver: &str, version: &str) -> Probe {
+    let folder = root.join(driver);
+    fs::create_dir_all(&folder).unwrap();
+    let listing = format!(
+        "system\\000file:/etc/gitconfig\\000filter.{driver}.smudge\\ncat\\000\
+         local\\000file:.git/config\\000core.bare\\nfalse\\000"
+    );
+    write_executable(
+        &folder.join("git"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *--version*) echo 'git version {version}' ;;\n  \
+             *rev-parse*) echo .git ;;\n  *) printf '{listing}' ;;\nesac\n"
+        ),
+    );
+    Probe {
+        launcher: None,
+        path: folder.into_os_string(),
+        developer_dir: None,
+        select_link: PathBuf::new(),
+        default_tools: PathBuf::new(),
+    }
+}
+
+/// A program started with another search path (`wt`) runs the `git` found there, whose system
+/// configuration and version are not those of this process's `git`: they are the ones asked.
+#[test]
+fn the_git_of_the_probes_search_path_is_the_one_that_is_asked() {
+    let root = env::temp_dir().join(format!("soyeht-other-git-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    for driver in ["one", "two"] {
+        let probe = another_git(&root, driver, "2.50.0");
+        let git = ReadOnlyGit::prepare_arrival(&probe, &root, lists()).unwrap();
+        assert!(cleared(&git, driver), "{:?}", git.settings);
+        let fed = run_git_with_input(&probe, Command::new("git"), Vec::new(), lists()).unwrap();
+        assert!(String::from_utf8_lossy(&fed.stdout).contains(driver));
+    }
+    let old = another_git(&root, "old", "2.20.0");
+    assert!(matches!(
+        require_config_environment(&old, lists()),
+        Err(Error::GitTooOld { .. })
+    ));
+    fs::remove_dir_all(&root).unwrap();
+}
+
 fn lists() -> Limits {
     Limits::new(Duration::from_secs(30), 1 << 20)
 }
@@ -472,10 +529,10 @@ fn more_includes_than_the_cap_fail_instead_of_being_dropped() {
     )
     .unwrap();
     append(&config, &includes(INCLUDE_FILES));
-    let at_the_cap = ReadOnlyGit::prepare(&root, lists()).unwrap();
+    let at_the_cap = prepare(&root, lists()).unwrap();
     assert!(cleared(&at_the_cap, "late"));
     append(&config, "[include]\n\tpath = one-too-many.cfg\n");
-    let over = ReadOnlyGit::prepare(&root, lists());
+    let over = prepare(&root, lists());
     fs::remove_dir_all(&root).unwrap();
     assert!(over.is_err(), "65 includes were prepared");
 }
@@ -519,8 +576,8 @@ fn the_worktree_config_of_every_worktree_is_read() {
     )
     .unwrap();
     let second = root.with_file_name("second-worktree");
-    let from_main = ReadOnlyGit::prepare(&root, lists()).unwrap();
-    let from_other = ReadOnlyGit::prepare(&second, lists()).unwrap();
+    let from_main = prepare(&root, lists()).unwrap();
+    let from_other = prepare(&second, lists()).unwrap();
     fs::remove_dir_all(&root).unwrap();
     fs::remove_dir_all(&second).unwrap();
     let _ = fs::remove_dir_all(root.with_file_name("first-worktree"));
@@ -535,7 +592,7 @@ fn the_worktree_config_of_every_worktree_is_read() {
 fn prepare_with_file(label: &str, file: &str, text: &str) -> Result<ReadOnlyGit> {
     let root = plain_repository(label);
     fs::write(root.join(".git").join(file), text).unwrap();
-    let prepared = ReadOnlyGit::prepare(&root, lists());
+    let prepared = prepare(&root, lists());
     fs::remove_dir_all(&root).unwrap();
     prepared
 }
@@ -547,7 +604,7 @@ fn a_folder_outside_any_repository_prepares_with_no_drivers() {
     let root = env::temp_dir().join(format!("soyeht-read-only-none-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
-    let prepared = ReadOnlyGit::prepare(&root, lists());
+    let prepared = prepare(&root, lists());
     fs::remove_dir_all(&root).unwrap();
     assert_eq!(
         prepared
@@ -595,6 +652,7 @@ fn a_count_in_the_environment_that_cannot_be_added_to_fails() {
     let git = ReadOnlyGit {
         repository: PathBuf::from("/r"),
         settings: vec!["a=b".to_owned(), "c=d".to_owned()],
+        environment: &[],
     };
     let hardened = |inherited: Option<&str>| {
         let mut command = Command::new("true");

@@ -3,23 +3,9 @@
 //! `MIN_ROWS`).
 
 use super::{MIN_COLUMNS, MIN_ROWS, TerminalScreen};
-use crate::testing::screen;
+use crate::testing::{rows, screen};
 
 const WIDE: &str = "\u{4f60}";
-
-fn rows(screen: &TerminalScreen) -> Vec<String> {
-    let (rows, _) = screen.size();
-    (0..rows)
-        .map(|row| {
-            screen
-                .row_runs(row)
-                .iter()
-                .map(|run| run.text.as_str())
-                .collect::<String>()
-        })
-        .map(|row| row.trim_end().to_owned())
-        .collect()
-}
 
 #[test]
 fn a_screen_is_never_smaller_than_the_parser_holds() {

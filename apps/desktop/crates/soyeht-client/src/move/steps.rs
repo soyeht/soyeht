@@ -151,8 +151,8 @@ impl Call<'_, '_> {
         }
     }
 
-    /// `move.receive` of the run's manifest into the project the person chose. The desktop does not
-    /// yet offer to clone the repository on the target, so it never sends `clone`.
+    /// `move.receive` of the run's manifest into the project the person chose, or with `clone` when
+    /// the person chose to clone it on the target (never both, section 5.6).
     pub(super) fn receive_request(
         &self,
         run: &Run,
@@ -163,8 +163,8 @@ impl Call<'_, '_> {
             move_id: run.move_id.clone(),
             manifest,
             peer: self.source.peer.clone(),
-            workspace_id: Some(run.choice.workspace_id.clone()),
-            clone: None,
+            workspace_id: (!run.choice.clone_project).then(|| run.choice.workspace_id.clone()),
+            clone: run.choice.clone_project.then_some(true),
             confirm_same_repository: run.choice.confirm_same_repository.then_some(true),
             idempotency_key,
         })
@@ -299,13 +299,7 @@ impl Call<'_, '_> {
         // (section 8.1): it answers `pane_busy` until then.
         match self.ask_through_busy::<MoveStateResult>(End::Source, &released, tries) {
             Ok(_) => Next::End(outcome),
-            Err(Halt::Failed(error)) if is_busy(&error) => {
-                Next::End(Outcome::Paused(Pause::Committing))
-            }
-            Err(Halt::Failed(error)) if is_lost(&error) => {
-                Next::End(Outcome::Paused(Pause::CancellingHere))
-            }
-            Err(halt) => Next::End(self.ended_by(End::Source, halt, Cause::Cancelled)),
+            Err(halt) => Next::End(self.unreleased(halt)),
         }
     }
 
@@ -327,7 +321,8 @@ impl Call<'_, '_> {
     /// does not answer its cancel is given up on when the source is cancelled too, as it is when
     /// the person cancels a move that has not committed (section 8.3): the source, which never
     /// started the move on the target, is released alone, so it is not left fenced; what the
-    /// target holds ends with its own cleanup.
+    /// target holds ends with its own cleanup. A source that does not take its own cancel still
+    /// holds the move ([`Self::unreleased`]).
     pub(super) fn release(&self, run: &Run, undo: Undo, outcome: Outcome) -> Next {
         let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
         if undo != Undo::Source
@@ -341,7 +336,18 @@ impl Call<'_, '_> {
         }
         match self.cancel(End::Source, run, tries) {
             Ok(()) => Next::End(outcome),
-            Err(failure) => Next::End(self.ended_by(End::Source, failure, Cause::Cancelled)),
+            Err(failure) => Next::End(self.unreleased(failure)),
+        }
+    }
+
+    /// How a cancel ends that the source did not take. One that did not answer still holds the move,
+    /// and so does one that is busy, where the commit began after it was read. The person is told and
+    /// can cancel again: "Try again" would begin another move of a session that this one still holds.
+    pub(super) fn unreleased(&self, halt: Halt) -> Outcome {
+        match halt {
+            Halt::Failed(error) if is_lost(&error) => Outcome::Paused(Pause::CancellingHere),
+            Halt::Failed(error) if is_busy(&error) => Outcome::Paused(Pause::Committing),
+            halt => self.ended_by(End::Source, halt, Cause::Cancelled),
         }
     }
 

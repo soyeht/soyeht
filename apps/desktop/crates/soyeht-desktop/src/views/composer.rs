@@ -52,7 +52,9 @@ impl Workbench {
             .and_then(|agent| self.state.harness_name(&agent.harness))
             .map(str::to_owned);
         let has_draft = !field.read(cx).draft().is_blank();
-        let controls = Controls::new(pane, context, harness_name.as_deref(), has_draft, connected);
+        let switching = self.state.switch_status(&pane_id);
+        let controls = Controls::new(pane, context, harness_name.as_deref(), has_draft, connected)
+            .map(|controls| controls.during_switch(switching.as_ref()));
         let placeholder = controls.as_ref().map_or_else(
             || "Starting the agent\u{2026}".to_owned(),
             |c| c.placeholder.clone(),
@@ -126,11 +128,13 @@ impl Workbench {
     }
 
     /// Whether the model, effort and permission menus of the pane take a click: the engine is
-    /// connected and no change of configuration is waiting for the harness. The composer's chips
+    /// connected, is not switching the pane's agent, and no change of configuration is waiting
+    /// for the harness. The composer's chips
     /// and the header's mode chip share this rule, so a second request is never sent while one
     /// is pending.
     pub(super) fn config_enabled(&self, pane: &Pane) -> bool {
         self.state.connection == soyeht_client::Connection::Connected
+            && !self.state.is_switching(&pane.pane_id)
             && !pane
                 .agent
                 .as_ref()
@@ -272,26 +276,64 @@ impl Workbench {
             Action::Send { enabled } => (false, enabled),
             Action::Stop { enabled } => (true, enabled),
         };
-        ink_button(id("composer-send", &pane_id), enabled, palette)
-            .own_press()
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if enabled {
-                    if stopping {
-                        this.cancel_turn(&pane_id);
+        // The secondary button races the prompt on several harnesses, as the Mac's menu of this
+        // button does (contract 30).
+        let race = Menu::Race(pane_id.clone());
+        let racing = (!stopping && enabled).then(|| race.clone());
+        let can_race = racing.is_some();
+        let popup = self
+            .menus
+            .is_open(&race)
+            .then(|| super::race_popover::popover(self, &pane_id, palette, cx));
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                ink_button(id("composer-send", &pane_id), enabled, palette)
+                    .own_press()
+                    .on_click(cx.listener({
+                        let pane_id = pane_id.clone();
+                        move |this, _: &ClickEvent, _, cx| {
+                            if enabled {
+                                if stopping {
+                                    this.cancel_turn(&pane_id);
+                                } else {
+                                    this.submit_prompt(&pane_id, cx);
+                                }
+                            }
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _, _, cx| {
+                            if let Some(menu) = racing.clone() {
+                                this.toggle_menu(menu, cx);
+                            }
+                        }),
+                    )
+                    .when(can_race, |button| {
+                        button.tooltip(hint("Right-click to race this prompt", palette))
+                    })
+                    .child(if stopping {
+                        div()
+                            .size(px(composer::STOP_SIZE))
+                            .rounded(px(composer::STOP_RADIUS))
+                            .bg(rgb(palette.face))
+                            .into_any_element()
                     } else {
-                        this.submit_prompt(&pane_id, cx);
-                    }
-                }
+                        icon(Icon::ArrowUp, desktop::COMPOSER_GLYPH, palette.face)
+                            .into_any_element()
+                    }),
+            )
+            .children(popup.map(|body| {
+                menus::popup(
+                    palette,
+                    Anchor::BottomRight,
+                    (composer::SEND_WIDTH, -desktop::POPUP_GAP),
+                    body,
+                    cx,
+                )
             }))
-            .child(if stopping {
-                div()
-                    .size(px(composer::STOP_SIZE))
-                    .rounded(px(composer::STOP_RADIUS))
-                    .bg(rgb(palette.face))
-                    .into_any_element()
-            } else {
-                icon(Icon::ArrowUp, desktop::COMPOSER_GLYPH, palette.face).into_any_element()
-            })
             .into_any_element()
     }
 

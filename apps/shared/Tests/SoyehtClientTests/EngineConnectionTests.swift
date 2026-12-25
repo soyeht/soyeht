@@ -28,7 +28,7 @@
       if reset { screen.removeAll() }
       screen.append(bytes)
     }
-    let paneId = try await client.createTerminalPane(directory: directory)
+    let paneId = try await client.createTerminalPane(directory: directory.path)
     try await until { client.selectedPane?.pid != nil }
     #expect(client.selectedPane?.paneId == paneId)
     let pid = try #require(client.selectedPane?.pid)
@@ -64,9 +64,9 @@
     #expect(resized.viewport.width == 393)
     #expect(resized.viewport.height == 852)
     #expect(webHost.commands.map(\.command) == [.navigate, .resize])
-    client.closePane(web.paneId)
+    await client.closePaneSavingEdits(web.paneId)
     try await until { !client.panes.contains { $0.paneId == web.paneId } }
-    client.closePane(paneId)
+    await client.closePaneSavingEdits(paneId)
     try await until { client.panes.isEmpty }
   }
 
@@ -143,6 +143,13 @@
     }
   }
 
+  /// Puts `text` in place of the number of the sample's one line.
+  private func value(_ text: String) -> [TextEdit] {
+    let number = TextRange(
+      start: TextPosition(line: 0, column: 12), end: TextPosition(line: 0, column: 13))
+    return [TextEdit(range: number, text: text)]
+  }
+
   @MainActor private func exerciseEditor(_ client: EngineClient, directory: URL) async throws {
     let source = directory.appendingPathComponent("sample.swift")
     try "let value = 1\n".write(to: source, atomically: true, encoding: .utf8)
@@ -156,34 +163,16 @@
     #expect(client.editorNavigationTarget?.position.column == 4)
     _ = try await client.writeEditorFile(
       fileId: opened.file.fileId, baseRevision: opened.file.revision,
-      edits: [
-        TextEdit(
-          range: TextRange(
-            start: TextPosition(line: 0, column: 12),
-            end: TextPosition(line: 0, column: 13)),
-          text: "2")
-      ])
+      edits: value("2"))
     let edited = try await client.readEditorFile(
       fileId: opened.file.fileId, fromLine: 0, lineCount: 1)
     #expect(edited.lines.first?.text == "let value = 2")
     client.enqueueEditorEdits(
       fileId: opened.file.fileId,
-      edits: [
-        TextEdit(
-          range: TextRange(
-            start: TextPosition(line: 0, column: 12),
-            end: TextPosition(line: 0, column: 13)),
-          text: "3")
-      ])
+      edits: value("3"))
     client.enqueueEditorEdits(
       fileId: opened.file.fileId,
-      edits: [
-        TextEdit(
-          range: TextRange(
-            start: TextPosition(line: 0, column: 12),
-            end: TextPosition(line: 0, column: 13)),
-          text: "4")
-      ])
+      edits: value("4"))
     try await until { client.editorFiles[opened.file.fileId]?.file.revision == "4" }
     let queued = try await client.readEditorFile(
       fileId: opened.file.fileId, fromLine: 0, lineCount: 1)
@@ -203,16 +192,14 @@
     let historical = try await client.previewEditorFile(
       fileId: opened.file.fileId, source: .history, versionId: savedFour.versionId)
     #expect(historical.lines.first?.text == "let value = 4")
-    _ = try await client.writeEditorFile(
-      fileId: opened.file.fileId,
-      baseRevision: try #require(client.editorFiles[opened.file.fileId]?.file.revision),
-      edits: [
-        TextEdit(
-          range: TextRange(
-            start: TextPosition(line: 0, column: 12),
-            end: TextPosition(line: 0, column: 13)),
-          text: "5")
-      ])
+    /// Over the revision the client has.
+    func write(_ text: String) async throws {
+      _ = try await client.writeEditorFile(
+        fileId: opened.file.fileId,
+        baseRevision: try #require(client.editorFiles[opened.file.fileId]?.file.revision),
+        edits: value(text))
+    }
+    try await write("5")
     try await until { client.editorFiles[opened.file.fileId]?.file.dirty == false }
     _ = try await client.revertEditorFile(
       opened.file.fileId, versionId: savedFour.versionId,
@@ -220,16 +207,7 @@
     try await until { client.editorFiles[opened.file.fileId]?.file.dirty == false }
     #expect(try String(contentsOf: source, encoding: .utf8) == "let value = 4\n")
 
-    _ = try await client.writeEditorFile(
-      fileId: opened.file.fileId,
-      baseRevision: try #require(client.editorFiles[opened.file.fileId]?.file.revision),
-      edits: [
-        TextEdit(
-          range: TextRange(
-            start: TextPosition(line: 0, column: 12),
-            end: TextPosition(line: 0, column: 13)),
-          text: "6")
-      ])
+    try await write("6")
     try "let value = 7\n".write(to: source, atomically: true, encoding: .utf8)
     try await until { client.editorFiles[opened.file.fileId]?.file.conflicted == true }
     let draft = try await client.previewEditorFile(fileId: opened.file.fileId, source: .draft)
@@ -241,7 +219,7 @@
       baseRevision: try #require(client.editorFiles[opened.file.fileId]?.file.revision))
     try await until { client.editorFiles[opened.file.fileId]?.file.dirty == false }
     #expect(try String(contentsOf: source, encoding: .utf8) == "let value = 6\n")
-    client.closePane(opened.pane.paneId)
+    await client.closePaneSavingEdits(opened.pane.paneId)
     try await until { !client.panes.contains { $0.paneId == opened.pane.paneId } }
   }
 
@@ -288,14 +266,14 @@
     stale.document.file.revision = created.document.file.revision
     client.writingDocuments[fileId] = stale
     #expect(try await client.listWritingBeats(fileId: fileId).beats.isEmpty)
-    let structure = try await client.loadWritingStructure(fileId: fileId)
+    let structure = try #require(try await client.loadWritingStructure(fileId: fileId))
     #expect(structure.scenes.map(\.heading) == ["INT. COFFEE SHOP - DAY"])
     #expect(structure.elements.map(\.kind) == [.scene_heading, .character])
     let saved = try await client.putWritingBeat(
       fileId: fileId, title: "Opening", body: "BOB enters", category: .story, order: 0,
       sceneId: structure.scenes.first?.sceneId)
     #expect(saved.beat?.title == "Opening")
-    client.closePane(created.pane.paneId)
+    await client.closePaneSavingEdits(created.pane.paneId)
     try await until { !client.panes.contains { $0.paneId == created.pane.paneId } }
   }
 #endif

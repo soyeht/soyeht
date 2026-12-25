@@ -4,8 +4,9 @@ use super::{Paste, Workbench};
 use crate::{
     composer_field::{chord_with_text, edit_of},
     destination::Destination,
+    uninstall_ui,
 };
-use gpui::{App, Context, KeyDownEvent, ScrollWheelEvent, Window};
+use gpui::{App, Context, KeyDownEvent, Keystroke, ScrollWheelEvent, Window};
 use soyeht_client::{
     editor::keys::types_text,
     keys::{self, Modifiers},
@@ -45,6 +46,22 @@ impl Workbench {
         self.paste_terminal(&pane_id, cx);
     }
 
+    /// Gives the key to the sheet the window keeps that takes all of them, "Move to..." or the
+    /// folder picker, and says whether one did. "Move to..." is drawn over the picker, so it is
+    /// asked first; its close button hides a running move.
+    fn window_sheet_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if crate::move_ui::has_keys(self) {
+            if crate::move_ui::closes(self, &keystroke.key) {
+                crate::move_ui::act(self, crate::move_ui::Act::Close, cx);
+            }
+        } else if self.folder_choice.is_some() {
+            crate::folder_flow::key(self, keystroke, cx);
+        } else {
+            return false;
+        }
+        true
+    }
+
     pub(crate) fn key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -64,6 +81,9 @@ impl Workbench {
             cx.stop_propagation();
             return;
         }
+        if self.uninstall_takes_key(&keystroke.key, cx) {
+            return;
+        }
         // While "Trust this folder?" is shown the keys are the sheet's: Escape closes it like its
         // close button (the question is put off and the folder stays restricted), and the others
         // reach no pane.
@@ -74,9 +94,7 @@ impl Workbench {
             cx.stop_propagation();
             return;
         }
-        // The keys are the folder picker's while it is open.
-        if self.folder_choice.is_some() {
-            crate::folder_flow::key(self, keystroke, cx);
+        if self.window_sheet_key(keystroke, cx) {
             cx.stop_propagation();
             return;
         }
@@ -160,6 +178,19 @@ impl Workbench {
         }
     }
 
+    /// Whether the uninstall question is shown, and so takes the key: Escape is its Cancel, and no
+    /// key reaches a pane under it.
+    fn uninstall_takes_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if !self.uninstall.shown() {
+            return false;
+        }
+        if trust_sheet_key(key) == SheetKey::Defer {
+            uninstall_ui::act(self, crate::views::UninstallAct::Cancel, cx);
+        }
+        cx.stop_propagation();
+        true
+    }
+
     pub(crate) fn scroll_terminal(
         &mut self,
         pane_id: &str,
@@ -180,13 +211,18 @@ impl Workbench {
         }
     }
 
+    /// Whether the form that starts an agent is open in this place.
+    pub(crate) fn start_shown(&self) -> bool {
+        self.start.as_ref().is_some_and(|start| start.shown)
+    }
+
     /// The pane that takes the keys, the paste and the typed text: the editor or the terminal in
     /// front. It takes them only while the stage shows it: a sheet or a place in front of it, or
     /// a form that has not yet taken the keyboard, keep them, as does a field that holds the
     /// keyboard (the title of a new task, a search line). What is typed there never reaches the
     /// pane behind.
     pub(crate) fn keys_target(&self, window: &Window, cx: &App) -> Option<KeyTarget> {
-        let start_shown = self.start.as_ref().is_some_and(|start| start.shown);
+        let start_shown = self.start_shown();
         let free = panes_take_keys(
             (self.destination, start_shown),
             self.field_request.is_some(),

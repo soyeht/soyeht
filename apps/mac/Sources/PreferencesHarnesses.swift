@@ -25,18 +25,11 @@ struct PreferencesHarnesses: View {
       }
       ScrollView {
         VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
-          ForEach(client.harnesses, id: \.id) { harness in
-            HarnessPreferenceRow(
-              harness: harness, catalogue: client.agentCatalogues[harness.id],
-              isDefault: harness.id
-                == HarnessPickerModel.defaultHarness(
-                  in: client.harnesses, preferredId: client.preferredHarnessId)?.id,
-              customLaunch: client.customHarnesses.first { $0.id == harness.id },
-              defaultMode: Binding(
-                get: { client.defaultPermissionMode(harness: harness.id) },
-                set: { setDefaultMode($0, harness: harness.id) }),
-              makeDefault: { makeDefault(harness.id) },
-              edit: edit, remove: { pendingRemoval = $0 })
+          // The settings stay beside the names while every row holds them whole; else they go
+          // under the name in every row, so that nothing is cut and the columns stay aligned.
+          ViewThatFits(in: .horizontal) {
+            agentRows(wraps: false)
+            agentRows(wraps: true)
           }
           HarnessListLoadRows(client: client)
           Text("Raw terminal")
@@ -54,20 +47,32 @@ struct PreferencesHarnesses: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
     .onAppear { client.refreshCustomHarnesses() }
-    .sheet(isPresented: $showingEditor) {
+    .appSheet(isPresented: $showingEditor) {
       CustomHarnessEditor(
         client: client, original: editingHarness, isPresented: $showingEditor)
     }
-    .confirmationDialog(
-      "Remove \(pendingRemoval?.name ?? "custom agent")?",
-      isPresented: Binding(
-        get: { pendingRemoval != nil },
-        set: { if !$0 { pendingRemoval = nil } })
-    ) {
-      Button("Remove", role: .destructive) { removePendingHarness() }
-      Button("Cancel", role: .cancel) { pendingRemoval = nil }
-    } message: {
-      Text("Open panes using this agent must be closed first.")
+    .questionSheet(
+      pendingRemoval.map { .removingHarness(name: $0.name, about: $0.id) }
+    ) { answer in
+      if answer == .confirm { removePendingHarness() } else { pendingRemoval = nil }
+    }
+  }
+
+  private func agentRows(wraps: Bool) -> some View {
+    VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
+      ForEach(client.harnesses, id: \.id) { harness in
+        HarnessPreferenceRow(
+          harness: harness, catalogue: client.agentCatalogues[harness.id],
+          isDefault: harness.id
+            == HarnessPickerModel.defaultHarness(
+              in: client.harnesses, preferredId: client.preferredHarnessId)?.id,
+          customLaunch: client.customHarnesses.first { $0.id == harness.id },
+          defaultMode: Binding(
+            get: { client.defaultPermissionMode(harness: harness.id) },
+            set: { setDefaultMode($0, harness: harness.id) }),
+          makeDefault: { makeDefault(harness.id) },
+          edit: edit, remove: { pendingRemoval = $0 }, wraps: wraps)
+      }
     }
   }
 
@@ -110,14 +115,14 @@ struct PreferencesHarnesses: View {
 
   private func environmentIssueText(_ issue: HarnessEnvironmentIssue) -> String {
     switch issue {
-    case .missing_shell: return "No login shell is configured; using the app environment."
-    case .unsupported_shell: return "The configured login shell is not supported."
-    case .unavailable_shell: return "The configured login shell could not be started."
-    case .probe_failed: return "The login-shell environment could not be read."
-    case .probe_timed_out: return "Reading the login-shell environment timed out."
-    case .output_too_large: return "The login shell produced too much startup output."
-    case .invalid_output: return "The login shell returned an invalid environment."
-    case .unknown: return "The login-shell environment has a problem this version does not know."
+    case .missing_shell: return ClientPolicy.harnessEnvironmentMissingShell
+    case .unsupported_shell: return ClientPolicy.harnessEnvironmentUnsupportedShell
+    case .unavailable_shell: return ClientPolicy.harnessEnvironmentUnavailableShell
+    case .probe_failed: return ClientPolicy.harnessEnvironmentProbeFailed
+    case .probe_timed_out: return ClientPolicy.harnessEnvironmentProbeTimedOut
+    case .output_too_large: return ClientPolicy.harnessEnvironmentOutputTooLarge
+    case .invalid_output: return ClientPolicy.harnessEnvironmentInvalidOutput
+    case .unknown: return ClientPolicy.harnessEnvironmentUnknown
     }
   }
 
@@ -147,64 +152,89 @@ private struct HarnessPreferenceRow: View {
   let makeDefault: () -> Void
   let edit: (HarnessLaunch) -> Void
   let remove: (HarnessLaunch) -> Void
+  /// The settings go on a second line, under the name.
+  let wraps: Bool
   @State private var showingStatus = false
 
   var body: some View {
-    HStack(spacing: MacTheme.Space.x10) {
-      identity
-      HStack(spacing: MacTheme.Space.x8) {
-        PreferenceChip(icon: "cpu", text: modelLabel).fixedSize()
-        PreferenceChip(icon: "gauge.with.dots.needle.50percent", text: effortLabel).fixedSize()
-        FloatingMenuPopover {
-          PreferenceChip(
-            icon: "checkmark.shield",
-            text: defaultMode == nil
-              ? "Default"
-              : PermissionModeChoices.title(
-                modes: permissionModes, selection: defaultMode, preferred: nil))
-        } choices: { dismiss in
-          [
-            FloatingMenuChoice("Agent default", selected: defaultMode == nil) {
-              defaultMode = nil
-              dismiss()
-            }
-          ]
-            + (permissionModes?.modes ?? []).map { mode in
-              FloatingMenuChoice(
-                mode.name, detail: mode.detail,
-                systemImage: mode.fullAccess ? "exclamationmark.shield" : "shield",
-                selected: mode.id == defaultMode
-              ) {
-                defaultMode = mode.id
-                dismiss()
-              }
-            }
-        }
-        .help("Permission mode new \(harness.name) panes start in")
-        .accessibilityLabel("Default permission mode for \(harness.name)")
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      status
-      // A slot of its own on every row, so the columns line up whether or not the row has the menu.
-      Group {
-        if let customLaunch {
-          Menu {
-            Button("Edit") { edit(customLaunch) }
-            Button("Remove", role: .destructive) { remove(customLaunch) }
-          } label: {
-            Image(systemName: "ellipsis")
-              .font(.system(size: MacTheme.TypeScale.label, weight: .semibold))
-              .foregroundStyle(MacTheme.muted)
+    Group {
+      if wraps {
+        VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
+          HStack(spacing: MacTheme.Space.x10) {
+            identity
+            Spacer()
+            status
+            manageSlot
           }
-          .menuStyle(.borderlessButton)
-          .accessibilityLabel("Manage \(harness.name)")
-        } else {
-          Color.clear
+          settings
+        }
+        .padding(.vertical, MacTheme.Space.x8)
+      } else {
+        HStack(spacing: MacTheme.Space.x10) {
+          identity
+          settings.frame(maxWidth: .infinity, alignment: .leading)
+          status
+          manageSlot
         }
       }
-      .frame(width: DesignTokens.Control.height)
     }
     .preferenceRowSurface()
+  }
+
+  /// The model, the effort and the permission mode. A name that does not fit is cut at its tail.
+  private var settings: some View {
+    HStack(spacing: MacTheme.Space.x8) {
+      PreferenceChip(icon: "cpu", text: modelLabel)
+      PreferenceChip(icon: "gauge.with.dots.needle.50percent", text: effortLabel)
+      FloatingMenuPopover {
+        PreferenceChip(
+          icon: "checkmark.shield",
+          text: defaultMode == nil
+            ? "Default"
+            : PermissionModeChoices.title(
+              modes: permissionModes, selection: defaultMode, preferred: nil))
+      } choices: { dismiss in
+        [
+          FloatingMenuChoice("Agent default", selected: defaultMode == nil) {
+            defaultMode = nil
+            dismiss()
+          }
+        ]
+          + (permissionModes?.modes ?? []).map { mode in
+            FloatingMenuChoice(
+              mode.name, detail: mode.detail,
+              systemImage: mode.fullAccess ? "exclamationmark.shield" : "shield",
+              selected: mode.id == defaultMode
+            ) {
+              defaultMode = mode.id
+              dismiss()
+            }
+          }
+      }
+      .help("Permission mode new \(harness.name) panes start in")
+      .accessibilityLabel("Default permission mode for \(harness.name)")
+    }
+  }
+
+  /// A slot of its own on every row, so the columns line up whether or not the row has the menu.
+  private var manageSlot: some View {
+    Group {
+      if let customLaunch {
+        Menu {
+          Button("Edit") { edit(customLaunch) }
+          Button("Remove", role: .destructive) { remove(customLaunch) }
+        } label: {
+          Image(systemName: "ellipsis")
+            .font(.system(size: MacTheme.TypeScale.label, weight: .semibold))
+            .foregroundStyle(MacTheme.muted)
+        }
+        .menuStyle(.borderlessButton)
+        .accessibilityLabel("Manage \(harness.name)")
+      } else {
+        Color.clear
+      }
+    }
+    .frame(width: DesignTokens.Control.height)
   }
 
   private var identity: some View {
@@ -328,36 +358,25 @@ private struct CustomHarnessEditor: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
-      HStack {
-        VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
-          Text(original == nil ? "Add custom agent" : "Edit custom agent")
-            .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
-          Text("Use an installed ACP-compatible command. No install command is ever run.")
-            .font(MacTheme.ui(MacTheme.TypeScale.caption))
-            .foregroundStyle(MacTheme.secondary)
-        }
-        Spacer()
-        Button("Cancel") { isPresented = false }.buttonStyle(.floatingSecondary)
-      }
-      field("Display name · required", text: $name, prompt: "My agent")
-      field("Command · required", text: $command, prompt: "agent-command")
-      field("Version · required", text: $version, prompt: "custom")
-      editor(
-        "Arguments · one per line", text: $arguments,
-        prompt: "acp\n--optional-flag")
-      editor(
-        "Environment · key=value per line", text: $environment,
-        prompt: "OPTION=value")
+      PreferenceSheetHeader(
+        title: original == nil ? "Add custom agent" : "Edit custom agent",
+        summary: "Use an installed ACP-compatible command. No install command is ever run."
+      ) { isPresented = false }
+      PreferenceSheetField(client, "Display name · required", text: $name, prompt: "My agent")
+      PreferenceSheetField(client, "Command · required", text: $command, prompt: "agent-command")
+      PreferenceSheetField(client, "Version · required", text: $version, prompt: "custom")
+      PreferenceSheetField(
+        client, "Arguments · one per line", text: $arguments,
+        prompt: "acp\n--optional-flag", lines: true)
+      PreferenceSheetField(
+        client, "Environment · key=value per line", text: $environment,
+        prompt: "OPTION=value", lines: true)
       Text(
         "The command inherits your login environment. PATH, HOME, USER and Soyeht profile variables cannot be overridden."
       )
       .font(MacTheme.ui(MacTheme.TypeScale.small))
       .foregroundStyle(MacTheme.muted)
-      if let failure {
-        Text(failure)
-          .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
-          .foregroundStyle(MacTheme.danger)
-      }
+      PreferenceSheetFailure(text: failure)
       HStack {
         Spacer()
         Button(original == nil ? "Add agent" : "Save changes") { save() }
@@ -368,7 +387,7 @@ private struct CustomHarnessEditor: View {
     .padding(MacTheme.Space.x24)
     .macSheetSurface(.harnessEditor)
     .foregroundStyle(MacTheme.ink)
-    .onExitCommand { isPresented = false }
+    .closesOnEscape { isPresented = false }
   }
 
   private var parsedEnvironment: [HarnessEnvironmentVariable]? {
@@ -388,32 +407,6 @@ private struct CustomHarnessEditor: View {
       && !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && !version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && parsedEnvironment != nil
-  }
-
-  private func field(_ label: String, text: Binding<String>, prompt: String) -> some View {
-    VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
-      Text(label).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
-        .foregroundStyle(MacTheme.secondary)
-      TextField(prompt, text: text).textFieldStyle(.plain).floatingField()
-    }
-  }
-
-  private func editor(_ label: String, text: Binding<String>, prompt: String) -> some View {
-    VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
-      Text(label).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
-        .foregroundStyle(MacTheme.secondary)
-      TextEditor(text: text).font(MacTheme.mono(MacTheme.TypeScale.small)).scrollContentBackground(
-        .hidden
-      )
-      .overlay(alignment: .topLeading) {
-        if text.wrappedValue.isEmpty {
-          Text(prompt).font(MacTheme.mono(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.muted)
-            .padding(.horizontal, MacTheme.Space.x4).padding(.vertical, MacTheme.Space.x8)
-            .allowsHitTesting(false)
-        }
-      }
-      .floatingField(textArea: true).frame(height: 72)
-    }
   }
 
   private func save() {

@@ -351,9 +351,10 @@ fn pairing_operations_expire_requests_and_bind_then_revoke_a_device() {
         Ok(())
     });
     assert_eq!(
-        store.active_pair_window_expiry("123456", 0).unwrap(),
-        Some(100)
+        store.active_pair_windows(0).unwrap(),
+        vec![("123456".to_owned(), 100)]
     );
+    assert!(store.active_pair_windows(100).unwrap().is_empty());
     assert!(store.pair_window_active("123456", 0).unwrap());
     assert_eq!(
         store.active_pair_requests::<Value>(0).unwrap(),

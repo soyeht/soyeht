@@ -10,6 +10,8 @@ public enum ProtocolLimits {
     public static let segmentBytes = 524288
     public static let paneRetentionBytes = 33554432
     public static let tailBytes = 2097152
+    /// The most sizes the engine keeps for the output of one terminal pane, and a replay carries (ADR 0224): each one makes the client lay out again all it has drawn so far. Older output has the oldest size kept.
+    public static let terminalSizes = 3
     public static let eventCount = 10000
     public static let eventDays = 7
     public static let deviceConnections = 8
@@ -24,6 +26,12 @@ public enum ProtocolLimits {
     public static let agentMessagesPerWindow = 6
     public static let agentMessageWindowSec = 60
     public static let agentMessageBytes = 60000
+    /// The most messages one terminal pane has open, from every sender together. `agent.message` beyond it is `pane_busy` with the count.
+    public static let terminalMessagesPending = 50
+    /// The most of those messages that one sender has. The next is `pane_busy` too, so one sender cannot fill the queue for the others.
+    public static let terminalMessagesPerSender = 10
+    /// How long a message waits for a terminal pane before the engine gives up on it (`expired`), in seconds. A message that ended is kept as long again.
+    public static let terminalMessageTtlSec = 86400
     /// The longest name (in characters) the engine puts in the header of a message between agents, and the longest it compares when a message names its recipient. A longer name is cut.
     public static let agentNameChars = 40
     public static let transcriptPageMessages = 200
@@ -51,6 +59,8 @@ public enum ProtocolLimits {
     /// The longest path a client links as a file reference in text (`path:line`). It bounds the clients' detector; the engine does not enforce it, and `file.open` takes the path the schema allows.
     public static let editorPathBytes = 4096
     public static let diagnosticMessageChars = 4096
+    /// The longest name (in characters) of a symbol of a file: the `maxLength` of `FileSymbol.name`. The engine cuts a longer one, with a `…` as its last character.
+    public static let fileSymbolNameChars = 512
     public static let editorSearchResults = 500
     public static let editorHistoryVersions = 200
     public static let editorHistoryBytes = 52428800
@@ -229,8 +239,14 @@ public enum ProtocolLimits {
     public static let renderedViewPollMs = 500
     /// How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.
     public static let renderedViewIdlePollMs = 2000
+    /// How often a conversation a harness keeps in a server is listed for a client that reads a pane which has written nothing since the last listing, in milliseconds. A listing is a process: output of the pane is what brings the next one back to the poll cadence.
+    public static let renderedViewServedIdleMs = 10000
     /// How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.
     public static let renderedViewWatchSec = 30
+    /// With `power.keepAwakeOnlyWhileAgentsWork`, how long after the last sign of an agent at work the engine keeps the computer awake, so that it does not sleep between two turns (contract 27, section 7).
+    public static let powerAgentGraceSec = 120
+    /// With `power.keepAwakeOnlyWhileAgentsWork`, how long after the question was asked a pane that waits for the person keeps the computer awake, so that it can be answered from another device (contract 27, section 7).
+    public static let powerAgentWaitingHoldSec = 1800
     /// The most answers one `permission_request` of the rendered view offers; the ones after it are dropped.
     public static let renderedViewChoices = 8
     /// The most bytes (UTF-8) of the text one answer types into the pane (its `optionId`). An answer with more is dropped whole, never cut, because cut keys would type something else.
@@ -239,12 +255,22 @@ public enum ProtocolLimits {
     public static let renderedViewChoiceLabelChars = 80
     /// The most characters of the one line that says what a tool call or a `permission_request` of the rendered view does (a command, a path). A longer line is cut, and a `permission_request` whose line was cut, or is not one plain line, is shown with no answers and `truncated` set: a person never answers a question about a command they were not shown as it runs.
     public static let renderedViewSummaryChars = 200
-    /// The most columns, and the most rows, a terminal pane is sized to (`pane.resize` and `pane.size.claim`).
+    /// The most columns, and the most rows, a terminal pane is sized to (`pane.create`, `pane.resize` and `pane.size.claim`).
     public static let paneMaxCells = 1000
     /// The most characters of a device's name that `sizedBy` of a pane carries.
     public static let paneSizedByNameChars = 64
     /// How long the engine keeps a language server that nothing needs (no editor of its language open, no work unfinished) before it stops it, in milliseconds. Three minutes: enough to look at another file and come back without the server indexing the project again, short enough that an abandoned one gives its memory back.
     public static let lspIdleGraceMs = 180000
+    /// The longest status sequence (`OSC 7501`) of a terminal's output that the engine reads, its two ends included; a longer one is dropped.
+    public static let statusSequenceBytes = 4096
+    /// The most reports of a harness the engine holds for one terminal pane; the least recently changed goes first.
+    public static let statusReports = 64
+    /// The longest `id` of a status report; a report with a longer one is dropped.
+    public static let statusIdBytes = 128
+    /// The most parts, joined by `/`, of the `id` of a status report.
+    public static let statusIdParts = 8
+    /// The longest program name (`app`) of a status report, and the longest part of its `id`.
+    public static let statusNameBytes = 32
 }
 
 public enum ProtocolVersion {

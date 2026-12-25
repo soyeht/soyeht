@@ -6,6 +6,7 @@ pub mod attachments;
 pub mod authentication;
 pub(crate) mod auto_mode;
 pub mod batch;
+mod carried;
 pub mod catalog;
 pub(crate) mod chief_panes;
 pub mod commands;
@@ -14,7 +15,9 @@ pub mod continuation;
 pub mod custom;
 pub mod delivery;
 mod digest;
+pub(crate) mod draft;
 pub mod driver;
+pub(crate) mod early_rows;
 pub mod effects;
 pub mod environment;
 pub mod failures;
@@ -29,6 +32,7 @@ pub mod idle;
 pub(crate) mod launch_refresh;
 pub mod lifecycle;
 pub mod mcp;
+pub(crate) mod message_rate;
 pub mod methods;
 pub(crate) mod mode_ceiling;
 pub mod naming;
@@ -40,24 +44,35 @@ pub mod peer;
 pub mod pending;
 pub(crate) mod persona;
 mod pinned_adapter;
+pub(crate) mod preparation;
 mod problem;
 mod prompt_errors;
+mod prompt_files;
+mod prompt_request;
 pub mod purpose;
 pub mod questions;
+pub(crate) mod queued_cancel;
 pub mod recovery;
 pub mod registry;
+mod reset;
 pub mod responses;
 pub mod roster;
+pub mod sender_line;
 mod sign_in;
+mod staging;
 pub mod state;
 pub mod subagents;
 pub mod switching;
 pub mod terminals;
+mod tool_outcome;
 pub mod transcript;
 pub mod updates;
 pub(crate) mod user_cli;
 
+pub(crate) use prompt_request::prompt;
+
 use crate::{
+    caller::Caller,
     core::{Core, persist_pane},
     errors::{self, Result},
     model::StoredPane,
@@ -66,8 +81,8 @@ use crate::{
 use serde_json::Value;
 use soyeht_acp::Message;
 use soyeht_protocol::{
-    HarnessSetupReason, HarnessSetupState, ProbeCapability, PromptItem, TranscriptMessage,
-    Workspace, event, ndjson::Decoder,
+    HarnessSetupReason, HarnessSetupState, Pane, PaneState, ProbeCapability, PromptItem,
+    TranscriptMessage, Workspace, event, ndjson::Decoder,
 };
 use soyeht_store::{
     agents::{self, AgentModelRefusal, NativeRequest, Outgoing},
@@ -81,6 +96,11 @@ pub struct Running {
     pub state: State,
     pub decoder: Decoder,
     pub(crate) idle: idle::Idle,
+    /// The disk work of its file requests that is out, off the lock (see `effects`).
+    files_under_way: Option<effects::file_work::UnderWay>,
+    /// The folder its files are held to, once it asked for one.
+    folder: Option<std::sync::Arc<filesystem::Folder>>,
+    prompt_files: Option<prompt_files::Read>,
 }
 impl Running {
     pub fn new(state: State) -> Self {
@@ -88,6 +108,9 @@ impl Running {
             decoder: Decoder::new(state.acknowledged_offset),
             state,
             idle: Default::default(),
+            files_under_way: None,
+            folder: None,
+            prompt_files: None,
         }
     }
 }
@@ -101,6 +124,8 @@ pub struct Changes {
     pub completed_user: Option<pending::Completion>,
     pub replay_messages: bool,
     pub clear_replay: bool,
+    /// The stored transcript goes: the person starts the conversation over.
+    pub clear_transcript: bool,
     pub publish_replay: bool,
     pub retire_instance: Option<(String, String)>,
     pub messages: Vec<TranscriptMessage>,
@@ -140,6 +165,12 @@ pub fn native_error(error: soyeht_acp::Error) -> errors::Error {
     errors::invalid(error.to_string())
 }
 
+/// The pane runs a turn that waits for nobody.
+fn show_working(pane: &mut Pane) {
+    pane.state = PaneState::Working;
+    pane.phrase = "Agent is working".into();
+}
+
 fn outgoing_messages(
     pane: &str,
     saved: &StoredPane,
@@ -177,6 +208,8 @@ struct AgentPersistence<'a> {
     id: &'a str,
     saved: &'a StoredPane,
     state: &'a State,
+    /// The agent had stopped before this commit.
+    stopped_before: bool,
     old_queue: &'a VecDeque<PromptItem>,
     changes: &'a Changes,
     outgoing: &'a [Outgoing],
@@ -205,9 +238,12 @@ fn persist_agent_metadata(
 fn persist_harness_readiness(
     tx: &Change<'_>,
     state: &State,
+    stopped_before: bool,
     changes: &Changes,
 ) -> soyeht_store::database::Result<()> {
-    if changes.setup_unaffected {
+    // The commit that stops an agent says what became of its harness. A later one on the stopped
+    // agent (a move's row, a task's notice) says nothing of it.
+    if changes.setup_unaffected || (stopped_before && state.phase == state::Phase::Faulted) {
         return Ok(());
     }
     if let Some((status, reason)) = readiness_after_changes(state, changes) {
@@ -253,11 +289,11 @@ fn persist_agent_checkpoint(
     tx: &Change<'_>,
     id: &str,
     generation: u32,
-    state: &State,
+    (state, stopped_before): (&State, bool),
     changes: &Changes,
 ) -> soyeht_store::database::Result<()> {
     agents::save_runtime(tx, id, generation, state)?;
-    persist_harness_readiness(tx, state, changes)
+    persist_harness_readiness(tx, state, stopped_before, changes)
 }
 
 fn persist_completion(
@@ -288,6 +324,17 @@ fn persist_workspace_layout(
 }
 
 impl AgentPersistence<'_> {
+    /// The replay being read is discarded, or the whole conversation is.
+    fn drop_transcripts(&self, tx: &Change<'_>) -> soyeht_store::database::Result<()> {
+        if self.changes.clear_replay {
+            agents::discard_replay(tx, self.id)?;
+        }
+        if self.changes.clear_transcript {
+            agents::clear_transcript(tx, self.id)?;
+        }
+        Ok(())
+    }
+
     fn apply(
         self,
         tx: &Change<'_>,
@@ -337,7 +384,7 @@ impl AgentPersistence<'_> {
             tx,
             self.id,
             self.saved.pane.generation,
-            self.state,
+            (self.state, self.stopped_before),
             self.changes,
         )?;
         let attention_changed = self.changes.clear_attention
@@ -362,9 +409,7 @@ impl AgentPersistence<'_> {
         if self.changes.clear_failed_probes {
             tx.clear_failed_probes(&self.state.fingerprint)?;
         }
-        if self.changes.clear_replay {
-            agents::discard_replay(tx, self.id)?;
-        }
+        self.drop_transcripts(tx)?;
         for prompt in self.old_queue {
             if !self
                 .state
@@ -436,6 +481,8 @@ impl Core {
         pane.stored = saved;
         if pane.stored.closed {
             pane.screen.release();
+            self.remove_damaged_history(id);
+            self.supervisor_retry.dispatch_retries.forget_lost_tasks(id);
         }
         let model_before = self
             .agents
@@ -445,6 +492,10 @@ impl Core {
         // A pane moved to another provider changes what the OpenCode meter follows.
         let model_changed = model_before.as_deref() != crate::usage::opencode_model(&state);
         if let Some(running) = self.agents.get_mut(id) {
+            // A hold that is over takes with it what ending it failed: the next starts afresh.
+            if state.draft_until_ms == 0 {
+                running.idle.draft_end.succeeded();
+            }
             running.state = state;
             running.idle.touch();
         } else {
@@ -460,10 +511,25 @@ impl Core {
     /// commits. `user` retains the existing client idempotency and actor scope.
     pub fn commit_agent(
         &mut self,
-        mut saved: StoredPane,
+        saved: StoredPane,
         state: State,
         changes: Changes,
         user: Option<(&str, &str, &Value)>,
+        result: Value,
+    ) -> Result<Mutation> {
+        let caller = user
+            .map(|(connection, method, params)| Caller::of(self, connection, method, params))
+            .transpose()?;
+        self.commit_agent_as(saved, state, changes, caller, result)
+    }
+
+    /// The same, for a request whose connection may be gone.
+    pub(crate) fn commit_agent_as(
+        &mut self,
+        mut saved: StoredPane,
+        state: State,
+        changes: Changes,
+        caller: Option<Caller>,
         result: Value,
     ) -> Result<Mutation> {
         let id = saved.pane.pane_id.clone();
@@ -482,11 +548,9 @@ impl Core {
                     })
         }) && saved.pane.source
             == soyeht_protocol::StateSource::Protocol;
-        let old_queue = self
-            .agents
-            .get(&id)
-            .map(|a| a.state.queue.clone())
-            .unwrap_or_default();
+        let before = self.agents.get(&id).map(|agent| &agent.state);
+        let old_queue = before.map(|state| state.queue.clone()).unwrap_or_default();
+        let stopped_before = before.is_some_and(|state| state.phase == state::Phase::Faulted);
         let outgoing = outgoing_messages(&id, &saved, &changes.outgoing)?;
         let mut events = changes.events.clone();
         // A closing commit already carries `pane.closed`; a client that applied a state or pane
@@ -513,13 +577,14 @@ impl Core {
             id: &id,
             saved: &saved,
             state: &state,
+            stopped_before,
             old_queue: &old_queue,
             changes: &changes,
             outgoing: &outgoing,
         };
         let change = |tx: &Change<'_>| persistence.apply(tx, events, result);
-        let mutation = if let Some((connection, method, params)) = user {
-            self.mutate(connection, method, params, change)?
+        let mutation = if let Some(caller) = caller {
+            caller.mutate(self, change)?
         } else {
             let mutation = StorePort::mutate(
                 &mut self.store,
@@ -565,6 +630,7 @@ mod readiness_tests {
         Changes, readiness_after_changes,
         state::{Phase, State},
     };
+    use crate::{core::Core, ports::StorePort};
     use serde_json::json;
     use soyeht_protocol::{HarnessLaunch, HarnessSetupReason, HarnessSetupState};
 
@@ -605,6 +671,33 @@ mod readiness_tests {
             readiness_after_changes(&state, &authenticated),
             Some((HarnessSetupState::Ready, None))
         );
+    }
+
+    /// The commit that stops an agent says its harness failed. A later commit on the stopped agent
+    /// (a move's row, a task's notice) says nothing new of it, and must not undo what another
+    /// agent of the harness proved since.
+    #[test]
+    fn a_later_commit_on_a_stopped_agent_leaves_what_is_known_of_its_harness() {
+        let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+        let harness = core.agent_state("agent").unwrap().launch.id;
+        let known = |core: &Core| {
+            let recorded = core.store.harness_readiness(&harness);
+            recorded.unwrap().unwrap().state
+        };
+        core.fail_agent("agent", "The agent crashed").unwrap();
+        assert_eq!(known(&core), HarnessSetupState::CheckSetup);
+        StorePort::mutate(&mut core.store, "test", "ready", "ready", |change| {
+            let ready = HarnessSetupState::Ready;
+            soyeht_store::agents::save_harness_readiness(change, &harness, ready, None, 1)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+        let saved = core.pane("agent").unwrap().stored.clone();
+        let state = core.agent_state("agent").unwrap();
+        core.commit_agent(saved, state, Changes::default(), None, json!({}))
+            .unwrap();
+        assert_eq!(known(&core), HarnessSetupState::Ready);
+        crate::test_paths::remove_after(core, directory);
     }
 }
 

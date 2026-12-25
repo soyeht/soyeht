@@ -141,14 +141,20 @@ extension EngineClient: TerminalStreamControl {
   func settleConnection(followsEveryTerminal: Bool = EngineClient.followsEveryTerminal) async throws
   {
     connectionRevision &+= 1
-    connected = true
+    (connected, remote.dialling) = (true, false)
     connectionText = ActiveProfile.values.connectedText
+    if problemIsLostConnection { problem = nil }
+    resumeEditorWrites()
     resumeRenderedViews()
+    paneSizes.resume()
     if selectedPaneId == nil { selectedPaneId = panes.first?.paneId }
+    // Set with the revision, before any suspension, so that the pane's own load finds it.
+    let promised = selectedPane?.mode == .writing ? selectedPaneId : nil
+    writingPaneReadByConnection = promised
     guard followsEveryTerminal else {
       // A paired device follows its selected terminal and the terminals its views show.
       try await subscribeShownTerminals()
-      try await loadSelectedPane()
+      try await loadSelectedPane(promised: promised)
       return
     }
     // The tmux-style Mac surface keeps every terminal it has current, including hidden ones.
@@ -156,14 +162,24 @@ extension EngineClient: TerminalStreamControl {
     // `macTerminalsToFollow` puts the selected terminal first when it has a surface.
     let selected = shown.first { $0 == selectedPaneId }
     if let selected { try await subscribeWithoutFailingTheSession(selected) }
-    try await loadSelectedPane()
+    try await loadSelectedPane(promised: promised)
     // A pane that was subscribed meanwhile (the person clicked it) is not replayed again.
     for paneId in shown.filter({ $0 != selected }) + others where connected && !hasStream(paneId) {
       try await subscribeWithoutFailingTheSession(paneId)
     }
   }
 
-  private func loadSelectedPane() async throws {
+  /// `promised` is the writing pane whose own load may have left the read to this connection.
+  private func loadSelectedPane(promised: String?) async throws {
+    // The selection moved while the streams came back. A pane that already skipped its load is
+    // read here; one that has not asked yet reads itself when it does.
+    if let promised, promised != selectedPaneId {
+      let skipped = writingPaneReadByConnection != promised
+      writingPaneReadByConnection = nil
+      if skipped, writingDocuments.values.contains(where: { $0.document.file.paneId == promised }) {
+        try await loadWritingPane(promised)
+      }
+    }
     guard let pane = selectedPane else { return }
     switch pane.mode {
     case .agent:
@@ -246,14 +262,18 @@ extension EngineClient: TerminalStreamControl {
     perform { try await self.subscribe(paneId) }
   }
   public func gapText(for paneId: String) -> String? { terminalGapTexts[paneId] }
-  func claimTerminalOutput(owner: AnyObject, sink: @escaping (Data, Bool) -> Void) {
-    terminalSinks.claimSelected(owner: owner, sink: sink)
+  func claimTerminalOutput(
+    owner: AnyObject, sizes: TerminalOutputSinks.Sizes? = nil,
+    sink: @escaping (Data, Bool) -> Void
+  ) {
+    terminalSinks.claimSelected(owner: owner, sizes: sizes, sink: sink)
   }
   func releaseTerminalOutput(owner: AnyObject) { terminalSinks.releaseSelected(owner: owner) }
   func claimTerminalOutput(
-    paneId: String, owner: AnyObject, sink: @escaping (Data, Bool) -> Void
+    paneId: String, owner: AnyObject, sizes: TerminalOutputSinks.Sizes? = nil,
+    sink: @escaping (Data, Bool) -> Void
   ) {
-    terminalSinks.claim(paneId: paneId, owner: owner, sink: sink)
+    terminalSinks.claim(paneId: paneId, owner: owner, sizes: sizes, sink: sink)
   }
   /// Whether `owner` held the pane's sink, which is now released.
   @discardableResult func releaseTerminalOutput(paneId: String, owner: AnyObject) -> Bool {
@@ -263,6 +283,23 @@ extension EngineClient: TerminalStreamControl {
     let taken = terminalSinks.deliver(
       to: paneId, bytes: bytes, reset: reset, selectedPaneId: selectedPaneId)
     if !taken && !bytes.isEmpty { terminalsWithDroppedOutput.insert(paneId) }
+  }
+  /// Delivers output, telling its surface where the size it was written at changes.
+  func deliverTerminalOutput(_ delivery: TerminalStreamDelivery) {
+    var rest = delivery.bytes
+    for change in delivery.sizes {
+      let head = rest.prefix(max(0, change.at - (delivery.bytes.count - rest.count)))
+      if !head.isEmpty {
+        deliverTerminalOutput(to: delivery.paneId, bytes: Data(head), reset: false)
+        rest = rest.dropFirst(head.count)
+      }
+      tellTerminalSize(
+        delivery.isReplay ? .replayed(change.grid) : .live(change.grid), paneId: delivery.paneId)
+    }
+    deliverTerminalOutput(to: delivery.paneId, bytes: Data(rest), reset: false)
+  }
+  func tellTerminalSize(_ size: TerminalOutputSize, paneId: String) {
+    terminalSinks.tell(size, paneId: paneId, selectedPaneId: selectedPaneId)
   }
   var terminalOutputSinkCount: Int { terminalSinks.count }
   /// The pane's stream is gone: a subscribe waiting for its replay stops waiting.
@@ -293,12 +330,19 @@ extension EngineClient: TerminalStreamControl {
     input(data, paneId: pane)
   }
   func input(_ data: Data, paneId pane: String) {
-    guard connected, selectedPaneId == pane,
-      panes.contains(where: { $0.paneId == pane && $0.mode == .terminal }), !data.isEmpty
-    else { return }
-    if !terminalInput.enqueue(data, paneId: pane) {
-      problem = "Input is too large. Wait for the keyboard queue to empty."
-    }
+    guard selectedPaneId == pane else { return }
+    type(data, into: pane)
+  }
+  /// Queues `data` for a terminal pane's `pane.input`, the one way anything is typed into it.
+  /// False when nothing was queued: no connection, no such terminal, or too much waiting.
+  @discardableResult
+  func type(_ data: Data, into pane: String) -> Bool {
+    guard connected, panes.contains(where: { $0.paneId == pane && $0.mode == .terminal }),
+      !data.isEmpty
+    else { return false }
+    let queued = terminalInput.enqueue(data, paneId: pane)
+    if !queued { problem = "Input is too large. Wait for the keyboard queue to empty." }
+    return queued
   }
   public func resize(cols: Int, rows: Int) {
     guard let pane = selectedPaneId else { return }
@@ -320,11 +364,40 @@ extension EngineClient: TerminalStreamControl {
             paneId: pane,
             cols: UInt32(min(cols, 1000)), rows: UInt32(min(rows, 1000)),
             idempotencyKey: UUID().uuidString))
-      } catch is CancellationError {} catch { problem = error.localizedDescription }
+      } catch is CancellationError {} catch { tell(error) }
       if resizeGenerations[pane] == generation {
         resizeTasks.removeValue(forKey: pane)
         resizeGenerations.removeValue(forKey: pane)
       }
     }
+  }
+}
+
+/// The paired device's size of a pane (contract 28, section 6).
+extension EngineClient: PaneSizeControl {
+  var canClaimPaneSizes: Bool { connected && pairedDevice }
+
+  func claimPaneSize(_ paneId: String, _ grid: TerminalGrid) async throws {
+    _ = try await mutation(
+      .paneSizeClaim,
+      PaneSizeClaimParams(
+        paneId: paneId, cols: UInt32(grid.cols), rows: UInt32(grid.rows),
+        idempotencyKey: UUID().uuidString))
+  }
+
+  func releasePaneSize(_ paneId: String) async throws {
+    _ = try await mutation(
+      .paneSizeRelease,
+      PaneSizeReleaseParams(paneId: paneId, idempotencyKey: UUID().uuidString))
+  }
+
+  func paneSizeHeldElsewhere(_ paneId: String) -> Bool {
+    guard let holder = pane(paneId)?.sizedBy else { return false }
+    return holder.deviceId != connectionActor?.deviceId
+  }
+
+  func paneSizeHeldHere(_ paneId: String) -> Bool {
+    guard let holder = pane(paneId)?.sizedBy else { return false }
+    return holder.deviceId == connectionActor?.deviceId
   }
 }

@@ -224,6 +224,22 @@ pub(super) fn row_frame(
         .when(!enabled, |row| row.opacity(pane_interior::DISABLED_OPACITY))
 }
 
+/// [`row_frame`] for a row of several lines: as tall as they make it, and at least a row, with
+/// its parts at the top. A row that cannot be picked is not dimmed: its lines say why, and they
+/// are to be read.
+pub(super) fn tall_row_frame(
+    palette: &Palette,
+    key: &str,
+    (checked, enabled): (bool, bool),
+) -> Stateful<Div> {
+    row_frame(palette, key, (menu::ROW_HEIGHT, checked, enabled))
+        .h_auto()
+        .min_h(px(menu::ROW_HEIGHT))
+        .items_start()
+        .py(px(space::X6))
+        .when(!enabled, |row| row.opacity(1.0).cursor_default())
+}
+
 /// The slot at the trailing edge of a row of a list that has a check: the check in the accent
 /// on the chosen row, empty on the others, so that the values line up.
 pub(super) fn check_slot(palette: &Palette, checked: bool) -> Div {
@@ -247,6 +263,28 @@ pub(super) fn row_chevron(palette: &Palette) -> Svg {
 /// The label of a row: it takes the room that is left and is cut short when it does not fit.
 pub(super) fn label_cell(label: SharedString) -> Div {
     div().flex_1().min_w_0().truncate().child(label)
+}
+
+/// The column the mark before a row's label is centered in.
+fn mark_slot() -> Div {
+    div()
+        .w(px(menu::ICON_SIZE))
+        .flex_none()
+        .flex()
+        .justify_center()
+}
+
+/// A row of one line with a mark before its label, when there is one; rows without keep the room.
+/// One that is not `enabled` is drawn as off.
+pub fn marked_item(
+    palette: &Palette,
+    key: &str,
+    mark: Option<AnyElement>,
+    (label, enabled): (impl Into<SharedString>, bool),
+) -> Stateful<Div> {
+    row_frame(palette, key, (menu::ROW_HEIGHT, false, enabled))
+        .child(mark_slot().children(mark))
+        .child(label_cell(label.into()))
 }
 
 /// A row of a menu that does something when it is pressed.
@@ -300,14 +338,7 @@ pub fn detail_item(
     (checked, enabled): (bool, bool),
 ) -> Stateful<Div> {
     row_frame(palette, key, (menu::ROW_HEIGHT_DETAIL, checked, enabled))
-        .child(
-            div()
-                .w(px(menu::ICON_SIZE))
-                .flex_none()
-                .flex()
-                .justify_center()
-                .child(mark),
-        )
+        .child(mark_slot().child(mark))
         .child(
             column()
                 .flex_1()
@@ -382,8 +413,17 @@ pub fn on_pick(
     cx: &mut Context<Workbench>,
     handler: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
 ) -> AnyElement {
+    on_click(item, cx, move |this, _, cx| handler(this, cx))
+}
+
+/// [`on_pick`] for a row that has to know which click of a double click it got.
+pub fn on_click(
+    item: Stateful<Div>,
+    cx: &mut Context<Workbench>,
+    handler: impl Fn(&mut Workbench, &ClickEvent, &mut Context<Workbench>) + 'static,
+) -> AnyElement {
     item.own_press()
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| handler(this, cx)))
+        .on_click(cx.listener(move |this, click: &ClickEvent, _, cx| handler(this, click, cx)))
         .into_any_element()
 }
 

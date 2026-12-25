@@ -20,9 +20,9 @@ use std::path::Path;
 /// `Rules::fold_case` is `None` the module asks the file system by writing and removing a hidden
 /// file in the folder above the repository. A caller that knows the answer passes it.
 pub fn apply(worktree: &Path, rules: &Rules, received: &Received) -> Result<()> {
-    require_modern_git(rules.limits.command)?;
+    require_modern_git(rules.environment, rules.limits.command)?;
     let worktree = soyeht_platform::fs::canonicalize(worktree)?;
-    let git = Git::open(&worktree, rules.limits.command)?;
+    let git = Git::open_arrival(&worktree, rules.environment, rules.limits.command)?;
     check_trees(&git, rules, received)?;
     ensure_clean(&git, received)?;
     let Some(work) = &received.work else {

@@ -29,6 +29,7 @@ use soyeht_protocol::{
 use uuid::Uuid;
 
 pub use coalesce::coalesce;
+pub(crate) use outcome::harness_page;
 pub use outcome::outcome;
 
 /// Raw input goes out in pieces of the contract's size, as on the Mac client.
@@ -53,8 +54,14 @@ pub enum Command {
     },
     CreateTerminal {
         workspace_id: String,
+        /// The harness the terminal runs (see `new_terminal::offered`); `None` is a plain shell.
+        harness: Option<String>,
         /// The folder the shell starts in; `None` is the workspace's folder.
         cwd: Option<String>,
+        /// The size `(rows, columns)` its view will have, which the window fills in
+        /// (`State::new_terminal_room`): the program writes its first lines for it. `None` is the
+        /// engine's default.
+        size: Option<(u16, u16)>,
         /// Names this request in the answer (`Event::Opened`, `Event::OpenFailed`).
         ticket: u64,
     },
@@ -141,6 +148,8 @@ pub enum Command {
     LoadOlder {
         pane_id: String,
         before: String,
+        /// The pane's read epoch when it was asked for.
+        epoch: u64,
     },
     /// The messages waiting for an agent, all of their pages.
     LoadQueue {
@@ -284,6 +293,10 @@ pub enum Command {
     ResumeQueue {
         pane_id: String,
     },
+    /// Start the avatar pane's conversation over, once the person confirmed it.
+    ResetConversation {
+        pane_id: String,
+    },
     /// Answer the agent's question with the fields the person filled in, or decline it.
     AnswerElicitation {
         pane_id: String,
@@ -338,6 +351,8 @@ pub struct NewTask {
     pub dependencies: Vec<String>,
     /// Dispatch it to an agent as soon as it exists.
     pub dispatch: bool,
+    /// The harness race this task belongs to (contract 30), when it was made for one.
+    pub race_id: Option<String>,
 }
 
 pub(crate) fn key() -> String {
@@ -392,8 +407,15 @@ impl Command {
     pub fn failure(&self, error: &crate::Error) -> Option<Event> {
         match self {
             Self::Editor(editor) => crate::editor::commands::refused(editor, error)
-                .or_else(|| crate::editor::commands::failure(editor, &error.to_string())),
+                .or_else(|| crate::editor::commands::failure(editor, error)),
             Self::Writing(writing) => writing.failure(),
+            // The lists say so and offer to read again; the failure is reported too. A read the
+            // queue refused is no answer: `Engine::send_for` has said it.
+            // Every read counted must be answered, here or by the worker: one lost answer would
+            // drop every later list of that machine.
+            Self::LoadHarnesses { .. } => {
+                (!matches!(error, crate::Error::Busy)).then_some(Event::HarnessesFailed)
+            }
             Self::ListFolder { ticket, .. } => Some(Event::FolderListFailed {
                 ticket: *ticket,
                 // The worker says it again with what it knows of the machine.
@@ -410,6 +432,27 @@ impl Command {
                     _ => None,
                 },
             }),
+            // A switch that started and failed is told by its own event, in the pane.
+            Self::SwitchHarness { pane_id, .. } => match error {
+                crate::Error::Remote(refusal)
+                    if refusal.data.kind == soyeht_protocol::ErrorKind::HarnessSwitchFailed =>
+                {
+                    None
+                }
+                _ => Some(Event::SwitchRefused {
+                    pane_id: pane_id.clone(),
+                    cause: soyeht_platform::log::Failure::failure_kind(error),
+                    reason: error.to_string(),
+                }),
+            },
+            Self::MoveTask {
+                workspace_id,
+                task_id,
+                ..
+            } => Some(Event::TaskMoveFailed {
+                workspace_id: workspace_id.clone(),
+                task_id: task_id.clone(),
+            }),
             Self::Pairing(pairing) => Some(Event::Pairing(pairing.failure(error))),
             Self::Avatar(avatar) => Some(Event::Avatar(avatar.failure(error))),
             Self::KeepAwake(power) => power.failure().map(Event::KeepAwake),
@@ -425,6 +468,10 @@ impl Command {
                 typed: typed.clone(),
                 attachments: attachments.clone(),
             })),
+            Self::RemoveQueued { pane_id, prompt_id } => Some(Event::RemovalFailed {
+                pane_id: pane_id.clone(),
+                prompt_id: prompt_id.clone(),
+            }),
             Self::LoadTranscript { pane_id, .. } => Some(Event::TranscriptFailed {
                 pane_id: pane_id.clone(),
             }),
@@ -447,13 +494,28 @@ impl Command {
         matches!(
             self,
             Self::SetLayout { .. }
+                | Self::SwitchHarness { .. }
                 | Self::SetProjectTrust { .. }
                 | Self::ListFolder { .. }
                 | Self::Pairing(_)
                 | Self::Avatar(_)
-        ) || matches!(self, Self::KeepAwake(power) if power.failure_is_shown_in_place())
+        ) || matches!(self, Self::Editor(crate::editor::EditorCommand::Find { .. }))
+            // The find bar says why a search has no count.
+            || matches!(self, Self::KeepAwake(power) if power.failure_is_shown_in_place())
             || matches!(self, Self::Writing(writing) if writing.failure_is_shown_in_place())
             || matches!(self, Self::Editor(editor) if crate::editor::commands::refused(editor, error).is_some())
+            // The pane's line says that nothing was discarded.
+            || matches!(self, Self::Editor(crate::editor::EditorCommand::Current { .. }))
+            || matches!(self, Self::Editor(write @ crate::editor::EditorCommand::Write { .. })
+                if write.failure_is_shown_by_the_pane(error))
+    }
+
+    /// The wait before the command is sent, when it has one.
+    pub(crate) fn delay(&self) -> Option<std::time::Duration> {
+        match self {
+            Self::Editor(editor) => editor.delay(),
+            _ => None,
+        }
     }
 
     /// The worker that runs the command. A folder listing has one of its own: it can wait seconds

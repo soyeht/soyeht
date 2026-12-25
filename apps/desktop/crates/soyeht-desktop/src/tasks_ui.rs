@@ -308,6 +308,7 @@ impl Workbench {
             create_worktree: form.create_worktree,
             dependencies: form.dependencies.iter().cloned().collect(),
             dispatch,
+            race_id: None,
         };
         let ticket = self.next_ticket();
         if dispatch {

@@ -26,7 +26,7 @@ struct EditorHistorySheet: View {
       }
       footer
     }
-    .padding(MacTheme.Space.x14).macSheetSurface(.editorHistory)
+    .padding(MacTheme.Space.x14).macSheetSurface(.editorHistory).closesOnEscape { dismiss() }
     .task(id: file.fileId) { await loadFirstPage() }
   }
 
@@ -172,7 +172,7 @@ struct EditorConflictSheet: View {
       }
       conflictFooter
     }
-    .padding(MacTheme.Space.x14).macSheetSurface(.editorConflict)
+    .padding(MacTheme.Space.x14).macSheetSurface(.editorConflict).closesOnEscape { dismiss() }
     .task(id: file.diskRevision) { await load() }
   }
 
@@ -199,7 +199,7 @@ struct EditorConflictSheet: View {
       }
       Spacer()
       Button("Return to editing") { dismiss() }.buttonStyle(.floatingSecondary)
-      Button("Keep my draft") { Task { await keepDraft() } }
+      Button(ClientPolicy.editorConflictKeepDraft) { Task { await keepDraft() } }
         .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
         .buttonStyle(.floatingPrimary).disabled(draft == nil || disk == nil)
     }
@@ -207,7 +207,7 @@ struct EditorConflictSheet: View {
 
   private func load() async {
     do {
-      draft = try await client.previewEditorFile(fileId: file.fileId, source: .draft)
+      draft = try await client.previewEditorDraft(file.fileId)
       disk = try await client.previewEditorFile(fileId: file.fileId, source: .disk)
     } catch { problem = error.localizedDescription }
   }

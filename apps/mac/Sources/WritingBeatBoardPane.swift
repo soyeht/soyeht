@@ -17,16 +17,17 @@ struct WritingBeatBoardPane: View {
 
   private var fileId: String { document.file.fileId }
   private var title: String {
-    URL(fileURLWithPath: document.file.path).deletingPathExtension().lastPathComponent
+    (WorkspaceFolderPolicy.name(of: document.file.path) as NSString).deletingPathExtension
   }
 
   var body: some View {
     VStack(spacing: 0) {
       header
+      WritingFileNotices(context: WritingPaneContext(client: client, pane: pane))
       board
     }
     .task(id: "\(fileId):\(document.sidecarRevision)") { await reload() }
-    .sheet(item: $editor) { draft in
+    .appSheet(item: $editor) { draft in
       BeatEditorSheet(client: client, fileId: fileId, scenes: structure.scenes, draft: draft) {
         editor = nil
         Task { await reload() }
@@ -42,7 +43,7 @@ struct WritingBeatBoardPane: View {
         Image(systemName: "lightbulb")
           .foregroundStyle(MacTheme.secondary)
         Text("Idea board — \(title)")
-          .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
+          .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
           .lineLimit(1)
           .truncationMode(.middle)
         Spacer(minLength: MacTheme.Space.x4)
@@ -59,7 +60,7 @@ struct WritingBeatBoardPane: View {
         } label: {
           headerActionLabel("Idea", icon: "plus", plan: plan)
         }
-        .buttonStyle(NeoPillButtonStyle())
+        .buttonStyle(.panePrimary)
         .accessibilityLabel("New idea")
         .accessibilityIdentifier("writing-new-beat")
       }
@@ -77,7 +78,7 @@ struct WritingBeatBoardPane: View {
   ) -> some View {
     if plan.showsActionTitles {
       Label(title, systemImage: icon)
-        .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .bold))
+        .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .bold))
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
     } else {
@@ -103,14 +104,13 @@ struct WritingBeatBoardPane: View {
         .padding(.horizontal, 34).padding(.top, 30).padding(.bottom, 76)
       }
       Text("Drag an idea over another card to reorganize it. Link it to a scene in its details.")
-        .font(MacTheme.chrome(MacTheme.TypeScale.control))
+        .font(MacTheme.ui(MacTheme.TypeScale.control))
         .foregroundStyle(MacTheme.muted)
         .padding(.horizontal, MacTheme.Space.x14).frame(height: 34)
         .background(MacTheme.canvas.opacity(0.92), in: Capsule())
         .padding(.bottom, MacTheme.Space.x12)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(MacTheme.well)
     .overlay {
       if loading && beats.isEmpty { ProgressView() }
     }
@@ -124,15 +124,15 @@ struct WritingBeatBoardPane: View {
         HStack(spacing: MacTheme.Space.x7) {
           Circle().fill(beat.category.tint).frame(width: 8, height: 8)
           Text(beat.category.label.uppercased())
-            .font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .bold))
+            .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
             .foregroundStyle(MacTheme.secondary).tracking(0.7)
           Spacer()
         }
         Text(beat.title)
-          .font(MacTheme.chrome(MacTheme.TypeScale.subheading, weight: .bold))
+          .font(MacTheme.ui(MacTheme.TypeScale.subheading, weight: .bold))
           .foregroundStyle(MacTheme.ink).lineLimit(2)
         Text(beat.body.isEmpty ? "Add a note to this idea." : beat.body)
-          .font(MacTheme.chrome(MacTheme.TypeScale.caption))
+          .font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(beat.body.isEmpty ? MacTheme.muted : MacTheme.secondary)
           .lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
         Spacer(minLength: 0)
@@ -140,7 +140,7 @@ struct WritingBeatBoardPane: View {
       }
       .padding(MacTheme.Space.x14)
       .frame(maxWidth: .infinity, minHeight: 172, alignment: .topLeading)
-      .neoRaised(radius: MacTheme.Radius.control, elevation: .taskCard)
+      .paneCard()
     }
     .buttonStyle(.plain)
     .draggable(beat.beatId)
@@ -158,7 +158,7 @@ struct WritingBeatBoardPane: View {
       scene.map { "Scene \($0.ordinal + 1)" } ?? "No scene",
       systemImage: scene == nil ? "link.badge.plus" : "arrow.turn.down.right"
     )
-    .font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .bold))
+    .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
     .foregroundStyle(scene == nil ? MacTheme.muted : MacTheme.accent)
     .padding(.horizontal, MacTheme.Space.x8).frame(height: 24)
     .background(scene == nil ? MacTheme.well : MacTheme.selection, in: Capsule())
@@ -170,7 +170,7 @@ struct WritingBeatBoardPane: View {
     } label: {
       VStack(spacing: MacTheme.Space.x8) {
         Image(systemName: "plus").font(.system(size: 20, weight: .light))
-        Text("New idea").font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
+        Text("New idea").font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
       }
       .foregroundStyle(MacTheme.muted)
       .frame(maxWidth: .infinity, minHeight: 172)
@@ -256,6 +256,7 @@ private struct BeatEditorSheet: View {
   @State private var category: BeatCategory
   @State private var sceneId: String?
   @State private var saving = false
+  @State private var failure = SheetFailure()
 
   init(
     client: EngineClient, fileId: String, scenes: [ScreenplayScene], draft: BeatDraft,
@@ -278,11 +279,11 @@ private struct BeatEditorSheet: View {
         .font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
       TextField("Idea title", text: $title)
         .textFieldStyle(.plain).font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
-        .floatingField()
+        .floatingField().keepsHostPathsOut(of: $title, for: client)
       TextEditor(text: $bodyText)
         .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .scrollContentBackground(.hidden).floatingField(textArea: true)
-        .frame(height: 112)
+        .frame(height: 112).keepsHostPathsOut(of: $bodyText, for: client)
       ViewThatFits(in: .horizontal) {
         HStack(spacing: MacTheme.Space.x10) {
           categoryPicker
@@ -294,14 +295,16 @@ private struct BeatEditorSheet: View {
         }
       }
       .font(MacTheme.ui(MacTheme.TypeScale.control))
+      SheetFailureText(failure, style: MacTheme.agentConversation)
       HStack {
-        Button("Cancel") { dismiss() }.buttonStyle(.floatingSecondary)
+        Button("Cancel") { failure.close { dismiss() } }.buttonStyle(.floatingSecondary)
         Spacer()
         Button("Save idea") { save() }
           .buttonStyle(.floatingPrimary).disabled(!valid || saving)
       }
     }
     .padding(MacTheme.Space.x18).macSheetSurface(.ideaEditor)
+    .closesOnEscape { failure.close { dismiss() } }.onDisappear { failure.close() }
   }
 
   private var categoryPicker: some View {
@@ -326,19 +329,15 @@ private struct BeatEditorSheet: View {
 
   private func save() {
     saving = true
-    Task { @MainActor in
-      do {
-        _ = try await client.putWritingBeat(
-          fileId: fileId, beatId: draft.beatId,
-          title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-          body: bodyText.trimmingCharacters(in: .whitespacesAndNewlines),
-          category: category, order: draft.order, sceneId: sceneId)
-        dismiss()
-        complete()
-      } catch {
-        saving = false
-        client.problem = error.localizedDescription
-      }
+    failure.run(in: client) {
+      defer { saving = false }
+      _ = try await client.putWritingBeat(
+        fileId: fileId, beatId: draft.beatId,
+        title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+        body: bodyText.trimmingCharacters(in: .whitespacesAndNewlines),
+        category: category, order: draft.order, sceneId: sceneId)
+      dismiss()
+      complete()
     }
   }
 }

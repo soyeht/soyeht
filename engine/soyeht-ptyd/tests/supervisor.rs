@@ -5,7 +5,6 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use soyeht_ptyd::{client::Client, wire::*};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -67,6 +66,17 @@ fn reconnect_adopts_the_same_shell_and_spawn_and_close_are_idempotent() {
             & 0o777,
         0o700
     );
+}
+
+/// An orderly end leaves no socket behind in the data directory, which an uninstall may keep.
+#[test]
+fn a_supervisor_asked_to_stop_takes_its_socket_and_secret_with_it() {
+    let (mut daemon, _client) = Daemon::start();
+    let files = ["ptyd.sock", "ptyd.sock.secret"].map(|name| daemon.directory.join(name));
+    assert!(files.iter().all(|file| file.exists()));
+    soyeht_platform::process::terminate(daemon.child.id()).unwrap();
+    assert!(daemon.child.wait().unwrap().success());
+    assert!(!files.iter().any(|file| file.exists()));
 }
 
 #[test]
@@ -336,7 +346,7 @@ fn pipes_recover_native_requests_after_ack_and_reconnect_without_echoing_stdin()
     assert!(items.is_empty());
     assert!(!recovery_gap);
     assert!(
-        matches!(client.request(Request::Resize { instance_id: instance.instance_id.clone(), cols: 80, rows: 24 }).unwrap(), Response::Error { kind, .. } if kind == "wrong_process_kind")
+        matches!(client.request(Request::Resize { instance_id: instance.instance_id.clone(), cols: 80, rows: 24, read_through: None }).unwrap(), Response::Error { kind, .. } if kind == "wrong_process_kind")
     );
     assert_private_diagnostic(&daemon, &instance.instance_id);
     close(&mut client, &instance);
@@ -377,11 +387,43 @@ fn lsp_pipes_preserve_framed_bytes_and_do_not_apply_acp_request_tracking() {
             .request(Request::Resize {
                 instance_id: instance.instance_id,
                 cols: 80,
-                rows: 24
-            })
+                rows: 24, read_through: None })
             .unwrap(),
         Response::Error { kind, .. } if kind == "wrong_process_kind"
     ));
+}
+
+#[test]
+fn a_size_is_answered_with_the_output_written_before_it() {
+    let (daemon, mut client) = Daemon::start();
+    let mut config = daemon.shell();
+    // The size is changed while the program waits for a line, and it writes again after that.
+    config.argv = vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty -echo; printf before; read line; printf after; sleep 60".into(),
+    ];
+    let instance = spawn(&mut client, config);
+    let mut cursor = 0;
+    wait_text(&mut client, &instance.instance_id, &mut cursor, "before");
+    let mut resize = |read_through| {
+        client
+            .request(Request::Resize {
+                instance_id: instance.instance_id.clone(),
+                cols: 56,
+                rows: 24,
+                read_through,
+            })
+            .unwrap()
+    };
+    // An engine from before this answer asks as it always did, and gets the answer it knows.
+    assert!(matches!(resize(None), Response::Ok));
+    assert!(matches!(resize(Some(0)), Response::Resized { end_seq: 6 }));
+    input(&mut client, &instance.instance_id, "\n");
+    let after = wait_text(&mut client, &instance.instance_id, &mut cursor, "after");
+    assert!(after.ends_with("after"));
+    assert!(cursor > 6);
+    close(&mut client, &instance);
 }
 
 #[test]
@@ -407,23 +449,8 @@ fn killing_ptyd_kills_a_pipe_harness_that_ignores_stdin_eof() {
     assert_ne!(guardian, instance.pid);
     daemon.child.kill().unwrap();
     daemon.child.wait().unwrap();
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
     for pid in [instance.pid, guardian] {
-        loop {
-            let status = Command::new("ps")
-                .args(["-o", "stat=", "-p", &pid.to_string()])
-                .output()
-                .unwrap();
-            let state = String::from_utf8(status.stdout).unwrap();
-            if state.trim().is_empty() || state.trim().starts_with('Z') {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "pipe process {pid} survived ptyd: {state}"
-            );
-            thread::sleep(Duration::from_millis(10));
-        }
+        wait_until_ended(pid);
     }
 }
 
@@ -449,32 +476,10 @@ fn pipe_guard_preserves_native_exit_code_and_reports_spawn_failure() {
     ));
 }
 
-/// An adapter whose child starts its own session, as a shell tool does. The
-/// child leaves the adapter's process group, so killing the group misses it.
-fn adapter_with_escaped_child(daemon: &Daemon, kind: ProcessKind) -> (Spawn, PathBuf) {
-    let marker = daemon.directory.join("escaped.pid");
-    let mut config = daemon.shell();
-    config.kind = kind;
-    config.argv = vec![
-        "/usr/bin/perl".into(),
-        "-e".into(),
-        r#"use POSIX qw(setsid);
-        if (fork() == 0) {
-            setsid();
-            open(my $file, '>', $ARGV[0]); print $file $$; close $file;
-            exec('sleep', '300');
-        }
-        sleep 300;"#
-            .into(),
-        marker.to_string_lossy().into_owned(),
-    ];
-    (config, marker)
-}
-
 #[test]
 fn closing_an_agent_adapter_ends_children_that_left_its_process_group() {
     let (daemon, mut client) = Daemon::start();
-    let (config, marker) = adapter_with_escaped_child(&daemon, ProcessKind::PipesAcp);
+    let (config, marker) = shell_with_escaped_child(&daemon, ProcessKind::PipesAcp);
     let instance = spawn(&mut client, config);
     let escaped = wait_for_pid(&marker);
     assert!(is_running(escaped) && is_running(instance.pid));
@@ -488,7 +493,7 @@ fn closing_an_agent_adapter_ends_children_that_left_its_process_group() {
 #[test]
 fn closing_a_terminal_keeps_the_group_only_rule() {
     let (daemon, mut client) = Daemon::start();
-    let (config, marker) = adapter_with_escaped_child(&daemon, ProcessKind::Pty);
+    let (config, marker) = shell_with_escaped_child(&daemon, ProcessKind::Pty);
     let instance = spawn(&mut client, config);
     let escaped = wait_for_pid(&marker);
 

@@ -6,6 +6,7 @@ use super::{
     preferences::{hairline_button, page},
     switch_popover::well_row,
     ui::{Typeface, chrome_text, column, icon, icon_button, id, row, section, section_label},
+    uninstall,
 };
 use crate::{
     assets::Icon,
@@ -16,6 +17,7 @@ use gpui::{AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, Shar
 use gpui::{div, prelude::*, px, rgb};
 use soyeht_client::{
     Command,
+    machines::EngineInView,
     readiness::{Row, RowKind, RowState},
 };
 
@@ -25,7 +27,16 @@ const SUMMARY: &str =
 impl Workbench {
     pub(super) fn setup_page(&mut self, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
         let local = self.machines.in_view_is_local();
-        let mut content = self.readiness_list(palette, cx);
+        let away = self.machines.engine_in_view(&self.state) == EngineInView::MachineAway;
+        let mut content = if away {
+            let name = SharedString::from(self.machines.in_view_name());
+            column()
+                .gap(px(space::X8))
+                .child(chrome_text(FontWeight::BOLD, type_scale::SUBHEADING).child(name))
+                .child(super::machines::away_lines(self, palette))
+        } else {
+            self.readiness_list(palette, cx)
+        };
         // Starting at login, the app's updates, the diagnostics and the graphics note are of this
         // computer, whatever machine is in view; keeping the computer awake is what the engine in
         // view says of its own computer.
@@ -37,6 +48,7 @@ impl Workbench {
             content = content
                 .child(self.updates_section(palette, cx))
                 .child(self.diagnostics_section(palette, cx))
+                .children(uninstall::block(&self.uninstall, cx, palette))
                 .children(
                     self.graphics_note
                         .as_deref()

@@ -11,6 +11,7 @@ use crate::{
     screen::Screen,
     supervisor_link::tests::short_directory,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::json;
 use soyeht_pane_state::{EngineBuild, HarnessIdentity, ObservationPaneKind, RecordedRow};
 use soyeht_protocol::{Actor, Pane, PaneMode, Role, Workspace};
@@ -19,7 +20,12 @@ use soyeht_ptyd::{
     wire::{Instance, ProcessKind, Request, Response, Spawn},
     wire_kind,
 };
-use std::{collections::VecDeque, path::Path, sync::Arc};
+use std::{
+    collections::VecDeque,
+    path::Path,
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 /// Adds the pane `{label}-pane` to `core`, with its experiment capture `capture`, and returns
 /// its id. Its screen is kept under `root`.
@@ -56,6 +62,19 @@ pub(crate) fn insert_terminal_pane(
     pane_id
 }
 
+/// A connection of the person at a device, and what it receives.
+pub(crate) fn human_client(core: &mut Core) -> (String, crate::outbox::Receiver) {
+    let (outbox, received) = crate::outbox::channel();
+    let connection = core.connect(true, false, outbox).unwrap();
+    core.clients.get_mut(&connection).unwrap().actor = Some(Actor {
+        role: Role::HumanDevice,
+        client: "test".into(),
+        device_id: None,
+        pane_id: None,
+    });
+    (connection, received)
+}
+
 /// A core in a new short folder, with a fixed clock and background work run inline, and the
 /// workspace `workspace_id` at that folder.
 pub(crate) fn core_with_workspace(workspace_id: &str) -> (Core, std::path::PathBuf) {
@@ -63,10 +82,16 @@ pub(crate) fn core_with_workspace(workspace_id: &str) -> (Core, std::path::PathB
     let mut core = Core::open(&directory).unwrap();
     core.clock = Arc::new(FixedClock(1_000_000));
     core.background = crate::offload::Background::inline();
+    insert_workspace(&mut core, workspace_id, &directory);
+    (core, directory)
+}
+
+/// Stores the workspace `workspace_id` at `folder`.
+pub(crate) fn insert_workspace(core: &mut Core, workspace_id: &str, folder: &Path) {
     let workspace = Workspace {
         workspace_id: workspace_id.into(),
         name: "Tasks".into(),
-        path: directory.to_string_lossy().into(),
+        path: folder.to_string_lossy().into(),
         layout: json!({}),
     };
     StorePort::mutate(&mut core.store, "test", "workspace", "seed", |change| {
@@ -74,7 +99,6 @@ pub(crate) fn core_with_workspace(workspace_id: &str) -> (Core, std::path::PathB
         Ok((json!({}), Vec::new()))
     })
     .unwrap();
-    (core, directory)
 }
 
 /// Adds the idle agent pane `id`, ready for work and with no process, to `core` and to its
@@ -192,6 +216,90 @@ impl<F: FnMut(Request) -> soyeht_ptyd::Result<Response> + Send> SupervisorPort f
     }
 }
 
+/// How long a [`Gate`] is waited at before the wait is called a hang. No test proves anything by
+/// it. It is shorter than the time the engine gives a request to the supervisor
+/// (`supervisor_handle::DEADLINE`), so a caller that waits for a held request is found even
+/// though the engine would give up on the request by itself.
+pub(crate) const GATE_HANG: Duration = Duration::from_secs(20);
+const _: () = assert!(GATE_HANG.as_secs() < crate::supervisor_handle::DEADLINE.as_secs());
+
+/// A gate that a test double waits at until the test opens it. A call that returns while the gate
+/// is closed did not wait for the double, however slow the host is.
+#[derive(Clone)]
+pub(crate) struct Gate {
+    /// The double that waits at it, as a failure names it.
+    double: &'static str,
+    state: Arc<(Mutex<GateState>, Condvar)>,
+}
+
+#[derive(Default)]
+struct GateState {
+    open: bool,
+    arrived: usize,
+    gave_up: bool,
+}
+
+impl Gate {
+    /// A closed gate for the double `double`.
+    pub(crate) fn new(double: &'static str) -> Self {
+        Self {
+            double,
+            state: Arc::default(),
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, GateState> {
+        self.state.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits, with `state`, while `held` says so. True when it gave up.
+    fn wait_while(
+        &self,
+        state: MutexGuard<'_, GateState>,
+        held: impl Fn(&GateState) -> bool,
+    ) -> bool {
+        let (mut state, waited) = self
+            .state
+            .1
+            .wait_timeout_while(state, GATE_HANG, |state| held(state))
+            .unwrap_or_else(PoisonError::into_inner);
+        state.gave_up |= waited.timed_out();
+        waited.timed_out()
+    }
+
+    /// The double's side: returns when the gate is open.
+    pub(crate) fn wait(&self) {
+        let mut state = self.state();
+        state.arrived += 1;
+        self.state.1.notify_all();
+        let gave_up = self.wait_while(state, |state| !state.open);
+        assert!(!gave_up, "hung: nothing opened the gate of {}", self.double);
+    }
+
+    /// Returns when `count` calls have reached the gate.
+    pub(crate) fn wait_for_arrivals(&self, count: usize) {
+        let gave_up = self.wait_while(self.state(), |state| state.arrived < count);
+        assert!(
+            !gave_up,
+            "hung: {count} calls never reached the gate of {}",
+            self.double
+        );
+    }
+
+    /// Lets through the calls that wait and the ones to come. It fails when a wait was given up:
+    /// something waited for the gate before the test could get here to open it.
+    pub(crate) fn open(&self) {
+        let mut state = self.state();
+        assert!(
+            !state.gave_up,
+            "hung: a call waited at the closed gate of {} until it gave up",
+            self.double
+        );
+        state.open = true;
+        self.state.1.notify_all();
+    }
+}
+
 /// A supervisor port that lists `features` in its welcome and otherwise is the one it wraps.
 pub(crate) struct Featured(pub(crate) Box<dyn SupervisorPort>, pub(crate) Vec<String>);
 
@@ -248,7 +356,7 @@ pub(crate) fn apply_until_idle(core: &mut Core) {
 }
 
 /// A supervisor that fails the next spawns with the kinds it is given, starts the one
-/// after them, reports `instance-0` as missing when drained, and answers the rest with `Ok`.
+/// after them, reports `instance-0` as missing when drained, takes every input, and answers the rest with `Ok`.
 pub(crate) struct Spawning {
     pub(crate) failures: VecDeque<&'static str>,
     pub(crate) spawns: usize,
@@ -276,6 +384,9 @@ impl SupervisorPort for Spawning {
                     exit_code: None,
                 }))
             }
+            Request::Input { bytes, .. } => Ok(Response::Accepted {
+                bytes: STANDARD.decode(bytes).unwrap().len(),
+            }),
             // The agent's process is gone from the registry: the first drain says so.
             Request::Drain { instance_id, .. } if instance_id == "instance-0" => {
                 Err(PtydError::Remote {
@@ -504,9 +615,8 @@ pub(crate) fn connect_as(core: &mut Core, role: Role, device: Option<&str>) -> S
     connection
 }
 
-/// The notifications (the method and the params of each) a connection was sent, until it has been
-/// quiet for a moment.
-pub(crate) fn notifications(receiver: &mut outbox::Receiver) -> Vec<(String, serde_json::Value)> {
+/// The messages a connection was sent, until it has been quiet for a moment.
+pub(crate) fn messages(receiver: &mut outbox::Receiver) -> Vec<serde_json::Value> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
@@ -520,11 +630,18 @@ pub(crate) fn notifications(receiver: &mut outbox::Receiver) -> Vec<(String, ser
             return found;
         };
         if let soyeht_protocol::frame::Frame::Json(bytes) = packet.frame {
-            let message: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-            found.push((
-                message["method"].as_str().unwrap_or("").to_owned(),
-                message["params"].clone(),
-            ));
+            found.push(serde_json::from_slice(&bytes).unwrap());
         }
     }
+}
+
+/// The method and the params of each of its [`messages`].
+pub(crate) fn notifications(receiver: &mut outbox::Receiver) -> Vec<(String, serde_json::Value)> {
+    messages(receiver)
+        .into_iter()
+        .map(|message| {
+            let method = message["method"].as_str().unwrap_or("");
+            (method.to_owned(), message["params"].clone())
+        })
+        .collect()
 }

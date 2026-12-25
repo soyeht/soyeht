@@ -70,7 +70,7 @@ struct PhoneNewPaneSheet: View {
           .listRowBackground(Color.clear)
           .accessibilityIdentifier("new-pane-kind")
         }
-        Section("Folder on the Mac") { folderRow }
+        Section("Folder on the computer") { folderRow }
           .listRowBackground(PhonePalette.face)
         switch form.kind {
         case .agent: agentSections
@@ -167,7 +167,18 @@ struct PhoneNewPaneSheet: View {
 
   private var terminalSection: some View {
     Section {
-      Text("Opens a shell on the Mac in this folder.").foregroundStyle(PhonePalette.secondary)
+      Picker(TerminalHarnessModel.controlLabel, selection: $form.terminalHarness) {
+        ForEach(
+          TerminalHarnessModel.choices(client.harnesses, chosen: form.terminalHarness)
+        ) { Text($0.title).tag($0.id) }
+      }
+      .accessibilityIdentifier("new-pane-terminal-harness")
+    } footer: {
+      // While the chosen harness blocks, the section below already says why.
+      if blocker != .terminalHarnessUnavailable {
+        Text(form.terminalNote(harnesses: client.harnesses))
+          .foregroundStyle(PhonePalette.secondary)
+      }
     }
     .listRowBackground(PhonePalette.face)
   }

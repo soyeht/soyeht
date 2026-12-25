@@ -17,6 +17,14 @@ public enum ClientDiagnostics {
     return true
   }
 
+  /// Logs that `event` failed and what kind of error it was, never its words, which can carry
+  /// paths.
+  static func failed(_ event: String, kind error: any Error) {
+    let error = error as NSError
+    clientLogger.error(
+      "\(event, privacy: .public) kind=\(error.domain, privacy: .public):\(error.code)")
+  }
+
   /// Decodes `data`, logging why it could not be decoded instead of dropping the reason.
   static func decoded<T: Decodable>(_ type: T.Type, from data: Data, event: String) -> T? {
     do {

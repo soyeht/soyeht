@@ -2,18 +2,28 @@ use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
-    model::{self, Subscription},
+    model::{self, Connected, Subscription},
     outbox::{CloseReason, Outbox},
     replay::{ROOM_LEVEL, SLICE_BYTES, Slice, settle},
     screen::ReplayRead,
+    terminal_sizes,
 };
 use serde_json::{Value, json};
 use soyeht_platform::log::{self, Failure as _};
-use soyeht_protocol::{event, frame::Frame, limits, method};
+use soyeht_protocol::{StreamReplayStartEvent, event, frame::Frame, limits, method};
 use soyeht_store::segments::{Reader, Record};
 use std::sync::{Arc, atomic::AtomicBool};
 
 impl Core {
+    /// The client of a connection that is still open, which everything a connection sends is asked
+    /// for: a request, an attachment frame, a web host's response.
+    pub(crate) fn open_client(&self, connection: &str) -> Result<&Connected> {
+        self.clients
+            .get(connection)
+            .filter(|client| !client.outbox.is_closed())
+            .ok_or_else(|| errors::unauthorized("Connection closed"))
+    }
+
     /// Routes `pane.stream.subscribe` and `pane.stream.unsubscribe`.
     pub fn stream_request(
         &mut self,
@@ -72,6 +82,12 @@ impl Core {
             }
             offset
         };
+        let sizes: Vec<_> = running
+            .screen
+            .sizes_since(from)
+            .into_iter()
+            .map(terminal_sizes::on_the_wire)
+            .collect();
         let current = Arc::new(AtomicBool::new(true));
         let client = errors::invariant(
             self.clients.get_mut(connection),
@@ -85,7 +101,18 @@ impl Core {
         // while holding the same engine lock used by output ingestion.
         client.streams.remove(pane_id);
         client.outbox.send(model::response(method::PANE_STREAM_SUBSCRIBE,id,json!({"streamId":stream_id,"paneId":pane_id,"generation":generation,"firstRetainedOffset":running.screen.first_offset().to_string(),"nextOffset":high.to_string(),"binaryPaneRef":binary_ref}))?);
-        client.outbox.send_stream(model::notification(event::STREAM_REPLAY_START,json!({"streamId":stream_id,"generation":generation,"fromOffset":from.to_string(),"toOffset":high.to_string(),"reset":tail}))?,Arc::clone(&current));
+        let start = StreamReplayStartEvent {
+            stream_id: stream_id.clone(),
+            generation,
+            from_offset: from.to_string(),
+            to_offset: high.to_string(),
+            reset: tail,
+            sizes: (!sizes.is_empty()).then_some(sizes),
+        };
+        client.outbox.send_stream(
+            model::notification(event::STREAM_REPLAY_START, model::to_value(&start)?)?,
+            Arc::clone(&current),
+        );
         client.streams.insert(
             pane_id.into(),
             Subscription {
@@ -110,7 +137,7 @@ impl Core {
         let fed = self.feed_replays();
         let mut behind = false;
         let pumped = self.pump_each_stream(&mut behind);
-        self.note_streams_behind(behind);
+        self.tick_state_mut().streams_behind = behind;
         fed.and(pumped)
     }
 

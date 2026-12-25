@@ -7,17 +7,22 @@ pub mod agents;
 pub mod auth;
 pub mod avatar_builder;
 mod avatars;
+mod caller;
 #[cfg(test)]
 mod close_together_tests;
+mod commit_marks;
 pub mod core;
 pub mod core_lock;
 mod device_notices;
+mod disk_walk;
 pub mod dispatch;
 pub mod editor;
 pub mod engine_build;
 pub mod errors;
 mod experiment_build;
 mod experiment_export;
+#[cfg(test)]
+mod failed_commits_tests;
 mod file_events;
 mod folder_list;
 mod frames;
@@ -26,13 +31,13 @@ mod immutable_file;
 pub mod ink;
 pub mod input;
 mod input_receipts;
+mod job_answer;
 pub mod keep_awake;
 pub mod languages;
 mod last_follow_ups;
 pub mod launch;
 mod listeners;
 mod lock_usage;
-pub mod log_rotation;
 mod machine;
 #[cfg(feature = "test-hooks")]
 mod measuring;
@@ -40,6 +45,7 @@ pub mod model;
 mod moves;
 pub use moves::native::{Layout, SessionFile, same_version};
 pub mod network;
+mod npm_manifest;
 pub mod offload;
 mod operation_log;
 pub mod outbox;
@@ -69,6 +75,10 @@ pub mod settings;
 pub mod skills;
 mod slow_holds;
 mod spawn_retry;
+#[cfg(test)]
+mod stage_laps;
+mod store_backups;
+mod store_checkpoint;
 pub use soyeht_platform::log::streak;
 pub mod streams;
 pub mod supervisor_handle;
@@ -80,7 +90,11 @@ mod terminal_capture;
 mod terminal_drain;
 mod terminal_foreground;
 mod terminal_harness;
+mod terminal_inbox;
 pub mod terminal_projection;
+mod terminal_sizes;
+mod terminal_status;
+mod terminal_writes;
 #[cfg(feature = "test-hooks")]
 pub mod test_hooks;
 #[cfg(test)]

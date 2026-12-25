@@ -1,14 +1,19 @@
 mod launch;
 
+pub(crate) use launch::GEMINI as GEMINI_HARNESS_ID;
+pub(crate) use launch::tells_turns;
+
 use crate::{
-    agents::{registry, state::Binding},
+    agents::{naming, registry, state::Binding},
     core::Core,
     errors::{self, Result},
+    model::TerminalInstance,
+    pane_binding::require_current,
 };
 use serde::{Deserialize, Serialize};
 use soyeht_pane_state::HarnessIdentity;
 use soyeht_platform::log;
-use soyeht_protocol::HarnessLaunch;
+use soyeht_protocol::{HarnessLaunch, Pane};
 use soyeht_ptyd::wire::{ProcessKind, Spawn};
 use std::path::{Path, PathBuf};
 
@@ -16,6 +21,14 @@ const LAUNCH_TYPE: &str = "terminal_harness";
 
 /// The log event of a harness log that could not be removed when its pane closed.
 const LOG_REMOVE_FAILED: &str = "engine.harness_log_remove_failed";
+
+/// Whether a terminal pane started with `entry` would start bound now: there is a way to make it
+/// tell its session on this system, and its own program is on this machine. `harness.list` says it
+/// (`startsInTerminal`), so a client offers no harness that `pane.create` would refuse or that
+/// would run untold. It reads the disk: call it off the Core lock.
+pub(crate) fn can_start(entry: &registry::RegistryEntry) -> bool {
+    launch::starts_bound(&entry.launch.id, || registry::terminal_program(entry))
+}
 
 /// Removes the logs in `directory` of harness processes no pane holds any more: a pane that closed
 /// while the engine was down, or whose removal failed. Run once, when the engine opens, before
@@ -59,6 +72,19 @@ pub(crate) fn sweep_logs<'a>(directory: &Path, kept: impl Iterator<Item = &'a Pa
             log::failure(LOG_REMOVE_FAILED, &error);
         }
     }
+}
+
+/// The harness in the foreground of `pane`, when Soyeht started it as the pane's process.
+pub(crate) fn started<'a>(core: &'a Core, pane: &Pane) -> Option<&'a str> {
+    let session = core.terminal_harnesses.get(&pane.pane_id)?;
+    let started = TerminalInstance {
+        pane_id: pane.pane_id.clone(),
+        instance_key: session.spawn.instance_key.clone(),
+        generation: session.spawn.generation,
+    };
+    let harness = session.harness.id()?;
+    let running = pane.terminal_harness.as_ref()?;
+    (require_current(&core.panes, &started).is_ok() && running.id == harness).then_some(harness)
 }
 
 /// What the engine keeps for the harness of a pane that closed: the log the harness wrote for
@@ -120,9 +146,14 @@ impl TerminalHarnessSession {
             .map(Path::new)
     }
 
+    /// Finds the harness's program and writes the files it starts with: it reads and writes the
+    /// disk, so it never runs under the Core lock (ADR 0079). `claude_managed` replaces the place
+    /// of the administrator's file (`Hooks`).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare(
         data_directory: &Path,
         harness_id: &str,
+        claude_managed: Option<PathBuf>,
         instance_key: String,
         generation: u32,
         cwd: String,
@@ -130,10 +161,12 @@ impl TerminalHarnessSession {
         rows: u16,
     ) -> Result<(Self, String)> {
         let (launch, command) = registry::prepare_local_terminal(data_directory, harness_id)?;
+        let tools = launch::Tools::of(data_directory, &launch.id, claude_managed);
         Self::prepare_resolved(
             data_directory,
             launch,
             command,
+            &tools,
             instance_key,
             generation,
             cwd,
@@ -147,6 +180,7 @@ impl TerminalHarnessSession {
         data_directory: &Path,
         launch: HarnessLaunch,
         command: PathBuf,
+        tools: &launch::Tools,
         instance_key: String,
         generation: u32,
         cwd: String,
@@ -154,11 +188,20 @@ impl TerminalHarnessSession {
         rows: u16,
     ) -> Result<(Self, String)> {
         let hook_binding = Binding::generate()?;
-        let started = launch::start(data_directory, &launch.id, &instance_key, &hook_binding)?;
+        let started = launch::start(
+            data_directory,
+            &launch.id,
+            &command,
+            &instance_key,
+            &hook_binding,
+            tools,
+        )?;
         let command = command
             .to_str()
             .ok_or_else(|| errors::internal("Terminal harness path must be UTF-8"))?
             .to_owned();
+        // The label the pickers show ("Claude"), which the pane is named after.
+        let name = naming::harness_label(&launch).to_owned();
         let harness = HarnessIdentity::known(launch.id, None)?;
         let mut argv = vec![command];
         argv.extend(started.args);
@@ -180,7 +223,7 @@ impl TerminalHarnessSession {
                 session_id: started.session_id,
                 log: started.log,
             },
-            launch.name,
+            name,
         ))
     }
 
@@ -294,6 +337,7 @@ mod tests {
             &directory,
             launch(),
             PathBuf::from("/test/bin/claude"),
+            &launch::tests::tools(directory.join("no-managed-servers")),
             "instance-one".into(),
             7,
             "/workspace".into(),
@@ -302,17 +346,18 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(name, "Claude Agent");
+        assert_eq!(name, "Claude");
         assert_eq!(session.spawn.argv[0], "/test/bin/claude");
-        assert_eq!(session.spawn.argv[1], "--settings");
+        assert_eq!(session.spawn.argv[1], "--mcp-config");
+        assert_eq!(session.spawn.argv[3], "--settings");
         // The session id is Soyeht's, so the record the harness writes is found by it.
-        assert_eq!(session.spawn.argv[3], "--session-id");
+        assert_eq!(session.spawn.argv[5], "--session-id");
         assert_eq!(
             session.record_session(),
-            Some(session.spawn.argv[4].as_str())
+            Some(session.spawn.argv[6].as_str())
         );
-        assert_eq!(session.spawn.argv.len(), 5);
-        let settings: Value = serde_json::from_str(&session.spawn.argv[2]).unwrap();
+        assert_eq!(session.spawn.argv.len(), 7);
+        let settings: Value = serde_json::from_str(&session.spawn.argv[4]).unwrap();
         let handler = &settings["hooks"]["PermissionRequest"][0]["hooks"][0];
         assert_eq!(handler["args"][0], "--data-dir");
         assert_eq!(handler["args"][1], directory.to_string_lossy().as_ref());
@@ -322,9 +367,8 @@ mod tests {
         let start = &settings["hooks"]["SessionStart"][0]["hooks"][0];
         assert_eq!(start["args"][2], "__session-hook");
         assert_eq!(start["args"][3], CLAUDE_HARNESS_ID);
-        // Nothing configures the Soyeht server for a terminal session yet, so it is told nothing
-        // about it (`auto_mode`).
-        assert!(settings.get("autoMode").is_none());
+        // The session has the Soyeht server, so its auto mode is told about it (`auto_mode`).
+        assert!(settings.get("autoMode").is_some());
         assert_eq!(session.harness.id(), Some(CLAUDE_HARNESS_ID));
         assert_eq!(session.spawn.generation, 7);
 
@@ -340,6 +384,7 @@ mod tests {
         let error = TerminalHarnessSession::prepare(
             Path::new("/unused"),
             "registry.unsupported",
+            None,
             "instance".into(),
             1,
             "/workspace".into(),

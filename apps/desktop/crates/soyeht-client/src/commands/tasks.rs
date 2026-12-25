@@ -28,6 +28,7 @@ pub(super) fn request(command: &Command) -> Option<Request> {
             permission_mode: None,
             dependencies: Some(task.dependencies.clone()),
             dispatch: Some(task.dispatch),
+            race_id: task.race_id.clone(),
             idempotency_key: key(),
         }),
         Command::MoveTask {

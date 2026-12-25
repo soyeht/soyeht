@@ -36,12 +36,23 @@ public final class EngineClient {
   public internal(set) var harnessDefaultModes: [String: String?] = [:]
   public internal(set) var agentCatalogues: [String: AgentCatalogue] = [:]
   public internal(set) var agentCatalogueLoadCounts: [String: Int] = [:]
-  public internal(set) var tasks: [TaskRecord] = []
+  public internal(set) var tasks: [TaskRecord] = [] { didSet { raceIndex = .init(tasks) } }
+  var raceIndex = HarnessRace.Index()
   public internal(set) var taskDetails: [String: TaskShowResult] = [:]
   public internal(set) var attentionByWorkspace: [String: [AttentionItem]] = [:]
   public internal(set) var paneLoops: [String: LoopConfig] = [:]
   /// The usage readings of the providers; the client asks the engine, the replica keeps them.
   public let usage = UsageReplica()
+  /// Whether this computer is kept awake for the agents (contract 27); the client asks the engine,
+  /// the replica keeps the answers.
+  public let power = PowerReplica()
+  /// The `move.updated` events this connection received, for the carrier of a move to read.
+  public let moves = MoveInbox()
+  /// The moves that are not final, for the banner of one that did not finish (contract 26).
+  public internal(set) var openMoves = MoveOpenMoves()
+  /// The computers a session of this engine could move to: `MachineRegistry` gives it to every
+  /// client it holds, and what it reads there is observed. With none, "Move to…" is not offered.
+  public internal(set) var moveRoute: (@MainActor () -> MoveRoute?)?
   /// The trust of each open workspace's folder; the client asks the engine, the replica keeps it.
   public let projectTrust = ProjectTrustReplica()
   /// The avatars: the library and the avatar each workspace has (contract 19).
@@ -49,6 +60,8 @@ public final class EngineClient {
   /// What making a face needs on the engine: the image providers and the face models.
   public let avatarFace = AvatarFaceReplica()
   public let renderedViews = RenderedViewReplica()
+  /// The panes this paired device sizes to its own screen (contract 28, section 6).
+  @ObservationIgnored public private(set) lazy var paneSizes = PaneSizeClaims(control: self)
   /// The conversations with the avatars, one per avatar pane.
   public let avatarPanes = AvatarPanes()
   /// The packages of the avatars this device keeps and relays.
@@ -62,6 +75,8 @@ public final class EngineClient {
   public internal(set) var localServers: [LocalServer] = []
   public internal(set) var connected = false
   public internal(set) var connectionRevision: UInt64 = 0
+  /// The writing pane the current connection reads, until that pane's own load has asked.
+  @ObservationIgnored var writingPaneReadByConnection: String?
   /// Per agent pane, how many times the engine loaded its session again: it replays the stored
   /// transcript with ids of its own, so what a follower reads then is not news.
   var agentSessionStarts: [String: UInt64] = [:]
@@ -70,12 +85,16 @@ public final class EngineClient {
   func agentReadEpoch(of paneId: String) -> AvatarReadEpoch {
     AvatarReadEpoch(connection: connectionRevision, replays: agentSessionStarts[paneId] ?? 0)
   }
-  public private(set) var credentialRejected = false
+  /// The refusal that made the saved access no good, when one did (`credentialRejected`).
+  public internal(set) var credentialRejection: CredentialRefusal?
   /// Why the route stopped and waits for the person ("Try again", or confirming a changed engine);
   /// `nil` while it is connected, connecting, or dialled again by a timer.
   public internal(set) var routeProblem: ClientFailure?
   public internal(set) var connectionText = ActiveProfile.values.connectingText
-  public var problem: String?
+  public var problem: String? { didSet { problemIsLostConnection = false } }
+  /// Whether `problem` says that the connection was lost (`tell`), which stops being true when it
+  /// returns. Any other problem waits for the person to dismiss it.
+  @ObservationIgnored private(set) var problemIsLostConnection = false
   /// How many failures of loads nobody asked for were only logged (`settleUnrequested`).
   @ObservationIgnored var quietFailures = 0
   /// The reads of a pane that wait for one another (`refresh(onPane:coalescing:)`).
@@ -92,10 +111,21 @@ public final class EngineClient {
       livePanes: self.layoutPanes(self.panes.filter { $0.workspaceId == workspaceId }))
   }
   public internal(set) var pairCode: DevicePairStartResult?
+  /// What the pairing sheet says when one of its calls did not succeed.
+  @ObservationIgnored public let pairingFailure = SheetFailure()
+  /// What became of the pairing window: its own, so no other call of the sheet clears it.
+  @ObservationIgnored public let pairingStart = SheetFailure()
+  @ObservationIgnored var pairingStarts = 0
   /// Whether paired devices can reach the engine; `nil` until the engine says.
   public internal(set) var reachability: EngineReachability?
   public internal(set) var connectionActor: Actor?
+  public internal(set) var machineName: String?
+  public internal(set) var remote = RemoteMachineState()
+  public internal(set) var drafts: AgentPromptDrafts = .shared
   public internal(set) var engineCapabilities: Set<String> = []
+  /// What the engine offered when it last greeted this client, kept when the connection drops;
+  /// none while it has not answered.
+  public internal(set) var lastOffered: Set<String>?
   @ObservationIgnored let terminalSinks = TerminalOutputSinks()
   #if os(macOS)
     @ObservationIgnored let terminalViewRegistry = MacTerminalViewRegistry()
@@ -134,7 +164,7 @@ public final class EngineClient {
     })
   @ObservationIgnored var resizeTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var resizeGenerations: [String: UInt64] = [:]
-  @ObservationIgnored private var webHostTasks: [String: Task<Void, Never>] = [:]
+  @ObservationIgnored var webHostTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var responseAttachments = ResponseAttachmentAssembly()
   /// Panes the engine closed since the last snapshot; a late event about one never brings it back.
   @ObservationIgnored var closedPaneIds: Set<String> = []
@@ -144,12 +174,22 @@ public final class EngineClient {
   @ObservationIgnored var agentTranscriptLoadsInFlight: [String: UInt64] = [:]
   @ObservationIgnored var harnessRefreshGeneration: UInt64 = 0
   @ObservationIgnored var modelRefreshGenerations: [String: UInt64] = [:]
-  @ObservationIgnored var editorWriteQueues: [String: [[TextEdit]]] = [:]
+  @ObservationIgnored var editorWriteQueues: [String: EditorWriteQueue] = [:]
   @ObservationIgnored var editorWriteTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var editorRefreshTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var editorRefreshGeneration: [String: UInt64] = [:]
-  @ObservationIgnored var writingRefreshTasks: [String: Task<Void, Never>] = [:]
-  @ObservationIgnored var writingRefreshGeneration: [String: UInt64] = [:]
+  /// Moves when a page of a file is asked for and when it is taken.
+  @ObservationIgnored var editorPageTurns: [String: UInt64] = [:]
+  /// What the turns and generations above are numbered from: a number is never given out twice.
+  @ObservationIgnored var editorReadClock: UInt64 = 0
+  /// How many pages a command of the person is waiting for, by file.
+  @ObservationIgnored var editorCommandReads: [String: Int] = [:]
+  /// The line a scroll asked for while a command was reading, and the page it was worked out from.
+  @ObservationIgnored var editorDroppedScrolls: [String: (line: UInt32, page: UInt64)] = [:]
+  @ObservationIgnored var writingHistoryHolds: [String: WritingHistoryHold] = [:]
+  /// How many times an Undo or a Redo of a writing pane was asked, by file.
+  @ObservationIgnored var writingHistoryAsks: [String: Int] = [:]
+  @ObservationIgnored lazy var writingCounts = WritingCounts(self)
   @ObservationIgnored let socket: String
   @ObservationIgnored let credential: DeviceCredential?
   @ObservationIgnored let webHost: (any WebHostPort)?
@@ -158,8 +198,8 @@ public final class EngineClient {
   @ObservationIgnored let bridge: SSHBridge?
   /// Decides whether the engine id this connection claims may be used (`EngineGate`).
   @ObservationIgnored public var identityGate: EngineGate?
-  /// The system woke while the route was waiting to be dialled (`systemWoke`).
-  @ObservationIgnored var wakeRequested = false
+  /// What the client holds of the wakes it was told of (`systemWoke`).
+  @ObservationIgnored var wake = WakeState()
   /// True for a paired iPhone or iPad. A paired device is a full remote control of the Mac;
   /// this only selects its transport, handshake and background behavior, never fewer powers.
   public var pairedDevice: Bool { credential != nil }
@@ -206,10 +246,9 @@ public final class EngineClient {
           if case ClientFailure.remote(let kind, _, _) = error {
             // Another Mac app already hosts the browser: connect without claiming it.
             if kind == ErrorKind.web_host_unavailable.rawValue { self.webHostRefused = true }
-            if self.pairedDevice
-              && ClientFailure.refusesCredential(kind: kind)
-            {
-              self.credentialRejected = true
+            if self.pairedDevice && ClientFailure.refusesCredential(kind: kind) {
+              self.credentialRejection = CredentialRefusal(
+                kind: kind, said: error.localizedDescription)
               self.disconnect()
               return
             }
@@ -232,17 +271,16 @@ public final class EngineClient {
     disconnect()
   }
   func disconnect() {
-    (connected, engineCapabilities) = (false, [])
+    (connected, engineCapabilities, remote.hasEnded, remote.dialling) = (false, [], true, false)
     resetAgentSession()
-    for task in editorWriteTasks.values { task.cancel() }
-    editorWriteTasks.removeAll()
-    editorWriteQueues.removeAll()
+    holdEditorWrites()
     for task in editorRefreshTasks.values { task.cancel() }
     editorRefreshTasks.removeAll()
     editorRefreshGeneration.removeAll()
-    for task in writingRefreshTasks.values { task.cancel() }
-    writingRefreshTasks.removeAll()
-    writingRefreshGeneration.removeAll()
+    editorPageTurns.removeAll()
+    editorCommandReads.removeAll()
+    editorDroppedScrolls.removeAll()
+    writingCounts.stop()
     for replica in replicas { replica.cancelInFlight() }
     for task in webHostTasks.values { task.cancel() }
     webHostTasks.removeAll()
@@ -252,7 +290,8 @@ public final class EngineClient {
     terminalSubscriptionsInFlight.removeAll()
     terminalsWithDroppedOutput.removeAll()
     replayGate.reset()
-    if pairedDevice {
+    // A machine out of reach keeps its last-known workspaces; the phone's Mac does not (section 2).
+    if pairedDevice && !remote.isRemote {
       panes = []
       workspaces = []
       paneLayouts.removeAll()
@@ -280,26 +319,20 @@ public final class EngineClient {
     snapshot = SnapshotAssembly()
   }
   private func session() async throws {
-    wakeRequested = false
+    (wake.requested, wake.pressed, remote.dialling) = (false, false, true)
     let wire = makeWire()
     channel.dial(wire)
-    // A wire that is not attached yet is still the connection's: it ends with this session, whatever
-    // stopped it, so no `ssh` is left running (contract 22, section 4.5).
-    defer {
-      wire.close()
-      channel.endDial(of: wire)
-    }
+    // The wire ends with this session, attached or not: no `ssh` is left running (section 4.5).
+    defer { channel.close(dialled: wire) }
     try Task.checkCancellation()
     try await wire.open()
     let challenge = try await wire.next()
     guard challenge.kind == 1 else { throw ClientFailure.invalidFrame }
     let first = try JSONDecoder().decode(JsonValue.self, from: challenge.payload)
     guard first["method"].eventName == .authChallenge else { throw ClientFailure.invalidFrame }
-    // What the engine says it is is a claim, and the owner of this client may refuse it before
-    // anything is sent (a paired engine proves it in `welcome`).
+    // What the engine says it is is a claim the owner may refuse before anything is sent.
     if credential == nil, identityGate != nil { try admit(claim: first["params"]) }
-    // Nothing a caller asks reaches the engine before that verdict: the channel writes to the wire
-    // only once it is attached here.
+    // Nothing a caller asks reaches the engine before that verdict: the wire is attached only now.
     try Task.checkCancellation()
     channel.attach(wire)
     channel.endDial(of: wire)
@@ -334,12 +367,14 @@ public final class EngineClient {
     _ = try await request(
       .eventsSubscribe, .object(["since": .string(String(cursor))]), lane: .priority)
     try await loadUsage()
+    await power.load(through: self)
     try await avatars.load(from: self)
     await avatarFace.load(from: self)
     avatarPanes.settle(in: self)
     avatarPackages.settle(in: self, listed: true)
     if route == .local { try await loadLocalServers() }
     try await settleConnection()
+    if remote.isRemote { await checkLogoutBehaviour() }
     await applier.value
   }
   func request(
@@ -354,11 +389,13 @@ public final class EngineClient {
     _ method: RequestMethod, _ params: JsonValue, timeoutSeconds: Double = defaultRequestTimeout,
     lane requested: RequestLane = .normal, attachments: [WebHostAttachment] = []
   ) async throws -> EngineResponse {
-    if let stubbed = try await stubbedResponse(method, params) { return stubbed }
-    // A request given longer than the usual wait can hold its place for long: it is not counted.
-    let lane: RequestLane = timeoutSeconds > defaultRequestTimeout ? .priority : requested
-    return try await channel.response(
-      method, params, timeoutSeconds: timeoutSeconds, lane: lane, attachments: attachments)
+    try await refusalsShown(of: method) {
+      if let stubbed = try await stubbedResponse(method, params) { return stubbed }
+      // A request given longer than the usual wait can hold its place for long: it is not counted.
+      let lane: RequestLane = timeoutSeconds > defaultRequestTimeout ? .priority : requested
+      return try await channel.response(
+        method, params, timeoutSeconds: timeoutSeconds, lane: lane, attachments: attachments)
+    }
   }
   func pendingResponse(
     _ method: RequestMethod, _ params: JsonValue, timeoutSeconds: Double,
@@ -375,10 +412,11 @@ public final class EngineClient {
         }
       })
   }
-  /// Retry only connection loss, with the same mutation parameters and idempotency key.
+  /// Retry only connection loss, with the same mutation parameters and idempotency key. `stalled`
+  /// hears of each try that failed and is followed by another.
   func mutation<T: Encodable>(
     _ method: RequestMethod, _ params: T, timeoutSeconds: Double = defaultRequestTimeout,
-    attachments: [WebHostAttachment] = []
+    attachments: [WebHostAttachment] = [], stalled: () -> Void = {}
   ) async throws -> JsonValue {
     let value = try JsonValue.encoded(params)
     for attempt in 0..<3 {
@@ -389,6 +427,7 @@ public final class EngineClient {
         as ClientFailure
         where error.canRetry && attempt < 2
       {
+        stalled()
         for _ in 0..<120 {
           if connected { break }
           try await Task.sleep(for: .milliseconds(100))
@@ -396,35 +435,6 @@ public final class EngineClient {
       }
     }
     throw ClientFailure.disconnected
-  }
-  private func acceptWebHostRequest(_ message: JsonValue) throws -> Bool {
-    guard let method = message["method"].string, let id = message["id"].string else {
-      return false
-    }
-    guard method == RequestMethod.webCommand.rawValue, webHostTasks[id] == nil else {
-      throw ClientFailure.invalidFrame
-    }
-    // A remote engine is shown, not obeyed: nothing is drawn on its word (contract 22, section 7).
-    guard route == .local else {
-      let activeWire = wire
-      Task { [refusal = WebHostResponder.refusalOnRemote(id: id)] in
-        do { try await activeWire?.send(refusal) } catch { activeWire?.close() }
-      }
-      return true
-    }
-    let command = try message["params"].decoded(WebCommandParams.self)
-    guard webHostTasks.count < ProtocolLimits.webCommandWaiters else {
-      throw ClientFailure.invalidFrame
-    }
-    let activeWire = wire
-    let host = webHost
-    webHostTasks[id] = Task { [weak self] in
-      let response = await WebHostResponder.response(id: id, command: command, host: host)
-      guard let self, self.wire === activeWire else { return }
-      do { try await activeWire?.send(response) } catch { activeWire?.close() }
-      self.webHostTasks.removeValue(forKey: id)
-    }
-    return true
   }
   func receive(message: JsonValue) throws {
     guard message["jsonrpc"].string == "2.0" else { throw ClientFailure.invalidFrame }
@@ -461,15 +471,17 @@ public final class EngineClient {
       if let paneId = try terminalStreams.gap(params.decoded(StreamGapEvent.self)) {
         replayGate.progress(paneId)
       }
+    case .streamResized: try terminalStreams.resized(params.decoded(StreamResizedEvent.self))
     case .streamReplayDone:
       if let paneId = try terminalStreams.finish(params.decoded(StreamReplayDoneEvent.self)) {
+        tellTerminalSize(.replayOver, paneId: paneId)
         replayGate.replayEnded(paneId)
       }
     case .devicePairRequested, .devicePaired, .deviceRevoked:
       try applyDeviceEvent(eventName, params)
     case .paneUpdate, .panePermissionRequested, .panePermissionAnswered,
       .paneElicitationRequested, .paneElicitationAnswered, .paneQueued,
-      .paneQueuePaused, .paneQueueResumed, .paneSessionStarted, .paneTurnEnded,
+      .paneQueuePaused, .paneQueueResumed, .paneSessionStarted, .paneSessionReset, .paneTurnEnded,
       .paneSessionLost, .paneNeedsLogin, .paneAuthFinished, .paneConfigFailed,
       .paneHarnessSwitchStarted, .paneHarnessSwitchDone, .paneHarnessSwitchFailed:
       try applyAgentEvent(eventName, params)
@@ -479,7 +491,8 @@ public final class EngineClient {
       try applyTaskEvent(eventName, params)
     case .attentionChanged: try applyAttentionEvent(params)
     case .loopTick, .loopStopped: try applyLoopEvent(eventName, params)
-    case .usageChanged, .projectTrustChanged, .paneViewChanged: try applyReplica(eventName, params)
+    case .usageChanged, .projectTrustChanged, .powerChanged, .paneViewChanged:
+      try applyReplica(eventName, params)
     case .skillsChanged, .paneCommandsChanged: try applySlashEvent(eventName, params)
     case .fileChangedOnDisk, .fileSaved, .fileSaveFailed, .fileConflict, .lspDiagnostics,
       .editorAgentCursor, .editorReviewRequested, .editorTabsUpdated, .projectEntryRenamed,
@@ -500,46 +513,20 @@ public final class EngineClient {
     case .avatarModelsProgress: try avatarFace.applyProgress(params)
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
-      // The carrier of a move (contract 26) reads these; nothing draws them before it exists.
-      .moveUpdated, .moveProgress,
-      // The keep-awake switch (contract 27) reads this later.
-      .powerChanged:
+      // The progress of a move is told by the phases of its updates (contract 26).
+      .moveProgress:
       break
     case .writingChanged: try applyWritingEvent(params)
+    case .moveUpdated:
+      moves.accept(eventName, params)
+      openMoves.accept(eventName, params)
     }
   }
+
   func applyWorkspaceClosed(_ params: JsonValue) {
     let workspaceId = params["workspaceId"].string
     workspaces.removeAll { $0.workspaceId == workspaceId }
     forgetWorkspace(workspaceId)
-  }
-  func applyPaneEvent(_ eventName: EventName, _ params: JsonValue) throws {
-    switch eventName {
-    case .paneCreated:
-      try applyPaneCreated(params.decoded(PaneCreatedEvent.self))
-    case .paneUpdated, .paneRenamed:
-      let pane = try params["pane"].decoded(Pane.self)
-      acceptPane(pane)
-    case .paneClosed: removePane(params["paneId"].string)
-    case .paneStateChanged:
-      let event = try params.decoded(PaneStateChangedEvent.self)
-      if let pane = pane(event.paneId) {
-        // The engine sends the pane and then its state: a state the pane holds already is not a
-        // change for any view.
-        if pane.state != event.state || pane.source != event.source
-          || pane.confidence != event.confidence || pane.phrase != event.phrase
-        {
-          paneStore.update(event.paneId) {
-            $0.state = event.state
-            $0.source = event.source
-            $0.confidence = event.confidence
-            $0.phrase = event.phrase
-          }
-        }
-        if pane.mode == .agent && event.state == .dead { refreshHarnesses() }
-      }
-    default: break
-    }
   }
 
   func acceptPane(_ pane: Pane) {
@@ -594,6 +581,7 @@ public final class EngineClient {
     try applyEditorSnapshot(sections, panes: panes)
     try applyWritingSnapshot(sections, panes: panes)
     try applyProjectTrustSnapshot(sections)
+    try openMoves.load(sections)
     applyWebSnapshot(panes: panes)
     pairRequests = requests
     cursor = UInt64(result.cursor)!
@@ -671,14 +659,18 @@ public final class EngineClient {
     paneLayouts.synchronize(
       workspaceId: workspace.workspaceId, confirmed: paneLayoutState(for: workspace))
   }
-  public func closePane(_ id: String) {
-    perform {
-      _ = try await self.mutation(
-        .paneClose, PaneCloseParams(paneId: id, idempotencyKey: UUID().uuidString))
-    }
+  func closePane(_ id: String, stalled: () -> Void) async throws {
+    _ = try await mutation(
+      .paneClose, PaneCloseParams(paneId: id, idempotencyKey: UUID().uuidString), stalled: stalled)
   }
   /// Runs `action` without waiting for it; a failure becomes the visible `problem`.
   public func perform(_ action: @escaping @MainActor () async throws -> Void) {
-    Task { do { try await action() } catch { self.problem = error.localizedDescription } }
+    Task { do { try await action() } catch { self.tell(error) } }
+  }
+
+  /// Shows the person a failure of something they asked for.
+  func tell(_ error: any Error) {
+    problem = error.localizedDescription
+    if case ClientFailure.disconnected = error { problemIsLostConnection = true }
   }
 }

@@ -10,7 +10,10 @@ use crate::{
     wire_kind,
 };
 use soyeht_platform::log;
-use std::sync::{Arc, atomic::Ordering};
+use std::{
+    io,
+    sync::{Arc, atomic::Ordering},
+};
 
 /// The log event of a terminal whose foreground could not be read.
 const UNREADABLE: &str = "ptyd.foreground_unreadable";
@@ -60,6 +63,23 @@ fn fit(programs: Vec<Program>, room: &mut usize) -> (Vec<Program>, bool) {
     (kept, false)
 }
 
+/// What was read of the terminal of `live`, or `None` when the read failed. The first failure of a
+/// terminal is logged; the ones that follow are not until a read succeeds again.
+pub(super) fn readable<T>(live: &Live, read: io::Result<T>) -> Option<T> {
+    match read {
+        Ok(found) => {
+            live.foreground_unreadable.store(false, Ordering::Relaxed);
+            Some(found)
+        }
+        Err(failure) => {
+            if !live.foreground_unreadable.swap(true, Ordering::Relaxed) {
+                log::failure(UNREADABLE, &failure);
+            }
+            None
+        }
+    }
+}
+
 /// The programs of each terminal `asked`, within [`MAX_FOREGROUND_BYTES`]: a terminal whose
 /// programs do not all fit comes with those that do and `truncated`, and once the budget is spent
 /// the terminals after it are left out (the engine keeps what it knew of them). A terminal whose
@@ -87,19 +107,8 @@ pub(super) fn answer(asked: Asked) -> Response {
                     return error(wire_kind::OPERATION_FAILED, &failure.to_string());
                 }
             };
-            match read {
-                Some(Ok(programs)) => {
-                    live.foreground_unreadable.store(false, Ordering::Relaxed);
-                    programs.into_iter().map(Into::into).collect()
-                }
-                Some(Err(failure)) => {
-                    // The first failure of a terminal is logged; the ones that follow are not
-                    // until a read succeeds again.
-                    if !live.foreground_unreadable.swap(true, Ordering::Relaxed) {
-                        log::failure(UNREADABLE, &failure);
-                    }
-                    continue;
-                }
+            match read.and_then(|read| readable(&live, read)) {
+                Some(programs) => programs.into_iter().map(Into::into).collect(),
                 None => continue,
             }
         };

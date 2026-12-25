@@ -25,8 +25,9 @@ use std::collections::BTreeMap;
 /// The delay after the first failed attempt is twice this; the delay doubles up to the cap.
 const RETRY_BASE_MS: i64 = 250;
 const RETRY_CAP_MS: i64 = 4_000;
-/// Failed starts of one pane (the first included) after which the pane is stopped.
-const MAX_ATTEMPTS: u32 = 5;
+/// Failed starts of one pane (the first included) after which the pane is stopped, and failed reads
+/// of its harness after which a dispatched task goes back to the list.
+pub(crate) const MAX_ATTEMPTS: u32 = 5;
 /// The event of a failed start in the log, once per change of kind and at growing intervals.
 const SPAWN_FAILED_EVENT: &str = "engine.pane_spawn_failed";
 /// Why a pane that could not be started says it stopped; it names no path or command.
@@ -35,13 +36,14 @@ const NOT_STARTED: &str = "The pane's process could not be started";
 /// cause, which closing a pane may cure.
 const NOT_STARTED_OPEN_FILES: &str = "The pane's process could not be started: Soyeht reached the system's limit of open files. Close a pane and open this one again.";
 
-struct Pending {
+/// The failed tries of one thing that is tried [`MAX_ATTEMPTS`] times, and when the next is due.
+pub(crate) struct Pending {
     streak: Streak,
     due_ms: i64,
 }
 
 impl Pending {
-    fn new(now: i64) -> Self {
+    pub(crate) fn new(now: i64) -> Self {
         Self {
             streak: Streak::retrying(RETRY_BASE_MS, RETRY_CAP_MS),
             due_ms: now,
@@ -50,10 +52,14 @@ impl Pending {
 
     /// Counts one more failed attempt and schedules the next. Returns false when the attempts
     /// are used up.
-    fn failed(&mut self, now: i64) -> bool {
+    pub(crate) fn failed(&mut self, now: i64) -> bool {
         self.streak.fail("failed");
         self.due_ms = now.saturating_add(self.streak.next_delay_ms());
         self.streak.attempts() < MAX_ATTEMPTS
+    }
+
+    pub(crate) fn is_due(&self, now: i64) -> bool {
+        self.due_ms <= now
     }
 }
 
@@ -683,24 +689,22 @@ mod tests {
         core.background = crate::offload::Background::default();
         let closed = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&closed);
-        // A supervisor that takes a second to close a process.
+        let gate = crate::test_panes::Gate::new("the supervisor's close");
+        let held = gate.clone();
+        // A supervisor that does not close a process until the test lets it.
         core.link_supervisor(Box::new(crate::test_panes::Answering(move |request| {
             if matches!(request, Request::Close { .. }) {
-                std::thread::sleep(std::time::Duration::from_secs(1));
+                held.wait();
                 count.fetch_add(1, Ordering::SeqCst);
             }
             Ok(Response::Ok)
         })));
 
-        let started = std::time::Instant::now();
+        // Both calls return while the supervisor cannot answer: it does once the gate opens.
         core.close_process("process");
         // A second close of the same process while one is on its way sends nothing more.
         core.close_process("process");
-        assert!(
-            started.elapsed() < std::time::Duration::from_millis(300),
-            "the close waited for the supervisor: {:?}",
-            started.elapsed()
-        );
+        gate.open();
 
         crate::test_panes::apply_until_done(&mut core, "close:process");
         assert_eq!(closed.load(Ordering::SeqCst), 1);

@@ -12,7 +12,7 @@ struct PaneCardBody: View {
 
   var body: some View {
     if pane.mode == .web {
-      WebPaneSurface(client: client, host: webHost, pane: pane)
+      WebPaneSurface(client: client, host: webHost, pane: pane, isVisible: isVisible)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else if pane.mode == .agent {
       agentBody
@@ -35,11 +35,18 @@ struct PaneCardBody: View {
           - 2 * PaneLayoutContentMetrics.paneCardInset),
       task: { taskRow },
       banner: {
-        // A dead agent says why, in the engine's words, as the phone does.
-        if let notice = AgentPaneStatusPresentation.endedNotice(
+        // A moved session says where it went or came from; the agent that stopped is not news.
+        if let card = MoveSheetEntry.record(for: pane.paneId, in: client) {
+          MoveRecordCardView(card: card) {
+            NotificationCenter.default.post(name: .answerSoyehtMoveRecord, object: pane.paneId)
+          }
+        } else if let notice = AgentPaneStatusPresentation.endedNotice(
           state: pane.state, phrase: pane.phrase)
         {
+          // The reason an agent ended comes before the arrival, which only says how it began.
           stateBanner(notice, identifier: "agent-ended-\(pane.paneId)")
+        } else if let arrival = MoveSheetEntry.arrival(for: pane.paneId, in: client) {
+          MoveArrivalCardView(arrival: arrival)
         }
       },
       stage: { session in MacAvatarStage(session: session, isVisible: isVisible) },
@@ -77,10 +84,12 @@ struct PaneCardBody: View {
       if let notice = TerminalStatePresentation.notice(for: pane.state, exitCode: pane.exitCode) {
         stateBanner(notice, identifier: "terminal-state-\(pane.paneId)")
       }
-      MacTerminal(client: client, paneId: pane.paneId)
+      MacTerminal(client: client, paneId: pane.paneId, isShown: isVisible)
         .environment(
           \.terminalKeyboardInputEnabled,
-          terminalKeyboardInputEnabled && client.selectedPaneId == pane.paneId)
+          terminalKeyboardInputEnabled && client.selectedPaneId == pane.paneId
+        )
+        .modifier(PaneShownReport(client: client, paneId: pane.paneId, isVisible: isVisible))
       if let gap = client.gapText(for: pane.paneId) {
         Label(gap, systemImage: TerminalStatePresentation.recordedGap.systemImage)
           .font(MacTheme.ui(MacTheme.TypeScale.control))

@@ -1,10 +1,11 @@
 //! The views the audit renders, and the sizes it renders them at.
 
 use super::{Render, capture::Frame};
-use crate::{fixture, theme::ThemeName, workbench::Workbench};
+use crate::{fixture, open_menu::Menu, theme::ThemeName, workbench::Workbench};
 use gpui::Context;
 use serde_json::{Value, json};
 use soyeht_client::{Event, keep_awake::Event as KeepAwakeEvent, login_start::Registration};
+use soyeht_protocol::{EventName, HarnessEnvironmentIssue};
 use std::path::{Path, PathBuf};
 
 /// The sizes of a window people use, and the smallest the window can be.
@@ -44,6 +45,8 @@ impl Drop for Scratch {
 pub(super) struct Scene {
     pub name: String,
     pub features: bool,
+    /// The recorded state is the one with moves in it: a chip, a record, an arrival and the banner.
+    pub moves: bool,
     pub workspace: &'static str,
     pub open: Option<&'static str>,
     /// The workspace's panes stacked in a column, as many as it holds up to this number.
@@ -54,6 +57,8 @@ pub(super) struct Scene {
     /// How many panes the audit must find laid out in their slots, to know the check of a pane's
     /// body ran (0 for a scene that does not claim it).
     pub bodies: usize,
+    /// Text the frame must paint, to know the scene drew the state it is named after.
+    pub shows: &'static [&'static str],
 }
 
 impl Scene {
@@ -61,13 +66,20 @@ impl Scene {
         Scene {
             name: name.into(),
             features,
+            moves: false,
             workspace,
             open: None,
             stacked: None,
             undecided_trust: false,
             prepare: None,
             bodies: 0,
+            shows: &[],
         }
+    }
+
+    fn with_moves(mut self) -> Scene {
+        self.moves = true;
+        self
     }
 
     fn opened(mut self, open: &'static str) -> Scene {
@@ -90,6 +102,11 @@ impl Scene {
         self
     }
 
+    fn showing(mut self, shows: &'static [&'static str]) -> Scene {
+        self.shows = shows;
+        self
+    }
+
     fn prepared(
         mut self,
         prepare: impl Fn(&mut Workbench, &Path, &mut Context<Workbench>) + 'static,
@@ -99,8 +116,10 @@ impl Scene {
     }
 }
 
-fn recorded(features: bool) -> Value {
-    let text = if features {
+fn recorded(features: bool, moves: bool) -> Value {
+    let text = if moves {
+        include_str!("../../examples/design_audit_move.json")
+    } else if features {
         include_str!("../../examples/design_audit_features.json")
     } else {
         include_str!("../../examples/design_audit.json")
@@ -191,8 +210,8 @@ fn power_scenes() -> Vec<Scene> {
     scenes
 }
 
-/// The views of the audit.
-pub(super) fn all() -> Vec<Scene> {
+/// Each workspace of the recorded state as it opens.
+fn workspace_scenes() -> Vec<Scene> {
     let mut scenes = Vec::new();
     for features in [false, true] {
         for workspace in workspaces(features) {
@@ -203,6 +222,12 @@ pub(super) fn all() -> Vec<Scene> {
             ));
         }
     }
+    scenes
+}
+
+/// Panes that share a workspace's height or one slot, with their bodies checked.
+fn pane_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
     // The cinema workspace holds terminals and an agent (a fourth pane is scrolled out of the
     // window); the CI workspace two agents; the editor workspace two editors, which share one
     // slot, so it paints one shell.
@@ -227,6 +252,12 @@ pub(super) fn all() -> Vec<Scene> {
             .stacked(2)
             .with_bodies(2),
     );
+    scenes
+}
+
+/// Each menu, sheet and section that opens by name, over two workspaces.
+fn opened_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
     for open in [
         "new-pane",
         "overflow",
@@ -246,17 +277,185 @@ pub(super) fn all() -> Vec<Scene> {
         scenes.push(Scene::new(format!("open {open}"), true, "ws-tasks").opened(open));
         scenes.push(Scene::new(format!("open {open} on the agents"), false, "ws-ci").opened(open));
     }
+    scenes
+}
+
+/// What a move of a session leaves in a workspace, and each page of its sheet.
+fn move_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
+    // The moves: the cards of a pane that moved or arrived, and the banner of a move that did not
+    // finish, over the two workspaces that hold them; and every page of the sheet.
+    for workspace in ["ws-ci", "ws-mix"] {
+        scenes.push(Scene::new(format!("moves in {workspace}"), false, workspace).with_moves());
+    }
+    for open in [
+        "move:checking",
+        "move:ready",
+        "move:moving",
+        "move:stopped",
+        "move:paused",
+        "move:done",
+    ] {
+        scenes.push(
+            Scene::new(format!("open {open}"), false, "ws-ci")
+                .with_moves()
+                .opened(open),
+        );
+    }
+    scenes
+}
+
+/// The avatar settings of a workspace.
+fn avatar_scene() -> Scene {
+    Scene::new("avatar of the workspace", false, "ws-ci").prepared(|wb, scratch, cx| {
+        // The lists of hearing and voice, as a device with nothing installed offers them: made
+        // at once from an empty folder of the run's own, so the frame is the same every time.
+        let models = crate::voice_models::VoiceModels::over(scratch, wb.avatar_wake());
+        models.look_now();
+        wb.voice_models = Some(models);
+        crate::avatar_settings_ui::open(wb, "ws-ci", cx)
+    })
+}
+
+const LONG_HARNESS_NAME: &str = "A harness whose name is far longer than a menu or a header holds";
+
+/// Opens the "+" menu with its list of harnesses unfolded.
+fn unfold_harnesses(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    wb.toggle_menu(Menu::NewPane, cx);
+    wb.toggle_terminal_harnesses(cx);
+}
+
+/// The harness choice of a new terminal: offered, gone while the list is open, and a name too
+/// long for the menu and the header.
+fn new_terminal_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
     scenes.push(
-        Scene::new("avatar of the workspace", false, "ws-ci").prepared(|wb, scratch, cx| {
-            // The lists of hearing and voice, as a device with nothing installed offers them: made
-            // at once from an empty folder of the run's own, so the frame is the same every time.
-            let models = crate::voice_models::VoiceModels::over(scratch, wb.avatar_wake());
-            models.look_now();
-            wb.voice_models = Some(models);
-            crate::avatar_settings_ui::open(wb, "ws-ci", cx)
-        }),
+        Scene::new("the harnesses of a new terminal", false, "ws-ci")
+            .prepared(|wb, _, cx| unfold_harnesses(wb, cx)),
     );
-    scenes.extend(power_scenes());
+    scenes.push(
+        Scene::new(
+            "a new terminal's harnesses, no longer offered",
+            false,
+            "ws-ci",
+        )
+        .prepared(|wb, _, cx| {
+            unfold_harnesses(wb, cx);
+            // With the list open, one harness leaves the engine's list and one cannot start.
+            let mut harnesses = wb.state.harnesses().to_vec();
+            harnesses.retain(|harness| harness.id != "registry.codex-acp");
+            for harness in &mut harnesses {
+                if harness.id == "registry.cursor-acp" {
+                    harness.starts_in_terminal = Some(false);
+                }
+            }
+            wb.state.apply(Event::Harnesses(harnesses, None));
+        })
+        .showing(&[
+            "Codex (unavailable)",
+            "Cursor (unavailable)",
+            // The sentence wraps in the menu: its first words.
+            "This harness cannot start",
+        ]),
+    );
+    scenes.push(
+        Scene::new("a long harness name", false, "ws-cinema")
+            .prepared(|wb, _, cx| {
+                let mut harnesses = wb.state.harnesses().to_vec();
+                for harness in &mut harnesses {
+                    if harness.id == "registry.claude-acp" {
+                        harness.name = LONG_HARNESS_NAME.into();
+                    }
+                }
+                wb.state.apply(Event::Harnesses(harnesses, None));
+                // The same name in the header of the terminal that runs it.
+                if let Some(mut pane) = wb.state.pane("t1").cloned()
+                    && let Some(running) = &mut pane.terminal_harness
+                {
+                    running.name = LONG_HARNESS_NAME.into();
+                    wb.state.apply(Event::Notification {
+                        name: EventName::PaneUpdated,
+                        params: json!({"eventId": "9", "at": "now", "pane": pane}),
+                    });
+                }
+                unfold_harnesses(wb, cx);
+            })
+            .showing(&["A harness whose"]),
+    );
+    scenes
+}
+
+/// Reads of the harness list a scene may have sent by the time it is drawn: opening a menu or a
+/// panel asks for the list, and only the answer to the newest read is taken.
+const READS_OF_A_SCENE: usize = 4;
+
+/// A place that asks for the list of harnesses when `open` shows it, with that read failed.
+fn unlisted_scene(
+    name: &str,
+    open: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
+) -> Scene {
+    Scene::new(name, false, "ws-ci")
+        .prepared(move |wb, _, cx| {
+            open(wb, cx);
+            fail_the_harness_list(wb);
+        })
+        .showing(&["Could not load", "Retry"])
+}
+
+/// A list of harnesses that could not be read, as the window holds it.
+fn fail_the_harness_list(wb: &mut Workbench) {
+    for _ in 0..READS_OF_A_SCENE {
+        wb.state.apply(Event::Harnesses(Vec::new(), None));
+        wb.state.apply(Event::HarnessesFailed);
+    }
+}
+
+/// What the lists of harnesses say when they could not be read, and when the engine had trouble
+/// with the machine's environment.
+fn harness_list_scenes() -> Vec<Scene> {
+    vec![
+        Scene::new(
+            "the agents that could not be read, in Preferences",
+            false,
+            "ws-ci",
+        )
+        .opened("settings:agents")
+        .prepared(|wb, _, _| fail_the_harness_list(wb))
+        .showing(&["Could not load", "Retry"]),
+        unlisted_scene(
+            "the agents that could not be read, in the + menu",
+            |wb, cx| wb.toggle_menu(Menu::NewPane, cx),
+        ),
+        Scene::new(
+            "trouble with the login shell, in Preferences",
+            false,
+            "ws-ci",
+        )
+        .opened("settings:agents")
+        .prepared(|wb, _, _| {
+            let harnesses = wb.state.harnesses().to_vec();
+            for _ in 0..READS_OF_A_SCENE {
+                let issue = HarnessEnvironmentIssue::ProbeTimedOut;
+                wb.state
+                    .apply(Event::Harnesses(harnesses.clone(), Some(issue)));
+            }
+        })
+        .showing(&["Reading the login-shell environment timed out."]),
+        unlisted_scene("the agents to race on that could not be read", |wb, cx| {
+            wb.toggle_menu(Menu::Race("claude".into()), cx)
+        }),
+        unlisted_scene("the runners of a task that could not be read", |wb, cx| {
+            wb.edit_new_task(cx, |form| {
+                form.choice = Some(crate::tasks_ui::NewChoice::Runner)
+            })
+        })
+        .opened("new-task"),
+    ]
+}
+
+/// Questions, notices and sheets the window puts up by itself or on request.
+fn window_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
     scenes.push(Scene::new("trust this folder", false, "ws-ci").untrusted());
     scenes.push(
         Scene::new("pairing", false, "ws-ci").prepared(|wb, _, cx| crate::pairing_ui::open(wb, cx)),
@@ -292,25 +491,42 @@ pub(super) fn all() -> Vec<Scene> {
         Scene::new("the question closing a workspace", false, "ws-ci")
             .prepared(|wb, _, _| wb.closing_workspace = Some("ws-ci".to_owned())),
     );
-    scenes.push(
-        Scene::new("the folder picker of another machine", false, "ws-ci").prepared(|wb, _, cx| {
+    scenes
+}
+
+/// The views of the audit. The audit reports them in this order.
+pub(super) fn all() -> Vec<Scene> {
+    let mut scenes = workspace_scenes();
+    scenes.extend(pane_scenes());
+    scenes.extend(opened_scenes());
+    scenes.extend(move_scenes());
+    scenes.push(avatar_scene());
+    scenes.extend(new_terminal_scenes());
+    scenes.extend(harness_list_scenes());
+    scenes.extend(power_scenes());
+    scenes.extend(window_scenes());
+    scenes.extend(picker_scenes());
+    scenes
+}
+
+/// The picker of another machine's folders, with a listing and with none.
+fn picker_scenes() -> [Scene; 2] {
+    let listed = Scene::new("the folder picker of another machine", false, "ws-ci");
+    let failed = Scene::new("the folder picker that could list nothing", false, "ws-ci");
+    [
+        listed.prepared(|wb, _, cx| {
             picker(wb, cx, |wb, ticket| {
                 crate::folder_flow::listed(wb, ticket, long_folders())
             });
         }),
-    );
-    scenes.push(
-        Scene::new("the folder picker that could list nothing", false, "ws-ci").prepared(
-            |wb, _, cx| {
-                picker(wb, cx, |wb, ticket| {
-                    // The longest of its sentences.
-                    let why = soyeht_protocol::client_policy::FOLDER_PICKER_NO_ANSWER_MACOS;
-                    crate::folder_flow::not_listed(wb, ticket, why);
-                });
-            },
-        ),
-    );
-    scenes
+        failed.prepared(|wb, _, cx| {
+            picker(wb, cx, |wb, ticket| {
+                // The longest of its sentences.
+                let why = soyeht_protocol::client_policy::FOLDER_PICKER_NO_ANSWER_MACOS;
+                crate::folder_flow::not_listed(wb, ticket, why);
+            });
+        }),
+    ]
 }
 
 /// Opens the folder picker and has `hear` answer what it asked for.
@@ -339,7 +555,7 @@ fn long_folders() -> soyeht_protocol::FolderListResult {
 
 /// Renders `scene` at `size` and returns the frame it settles on.
 pub(super) fn render(scene: &Scene, size: (f32, f32)) -> Result<Frame, String> {
-    let mut fixture = recorded(scene.features);
+    let mut fixture = recorded(scene.features, scene.moves);
     fixture["focus"] = json!({"workspaceId": scene.workspace});
     if scene.undecided_trust {
         fixture["trust"] = json!([{"workspaceId": scene.workspace, "trust": "undecided"}]);
@@ -351,6 +567,9 @@ pub(super) fn render(scene: &Scene, size: (f32, f32)) -> Result<Frame, String> {
     let mut render = Render::open(replay.into_setup(), size)?;
     let scratch = Scratch::new();
     if let Some(prepare) = &scene.prepare {
+        // The recorded state reaches the window only once it runs: without this first round the
+        // replay would undo what the scene changes.
+        render.settled()?;
         render.update(|wb, _, cx| prepare(wb, &scratch.0, cx))?;
     }
     let mut frame = render.settled()?;
@@ -393,4 +612,11 @@ fn stack(fixture: &mut Value, workspace: &str, count: usize) {
             "tree": {"axis": "vertical", "children": panes}
         });
     }
+}
+
+/// The window on the recorded state with moves, at `size`, the way a scene opens it.
+pub(super) fn moves_window(size: (f32, f32)) -> Result<super::Render, String> {
+    let fixture = recorded(false, true);
+    let replay = fixture::replay(&fixture, ThemeName::DEFAULT, Some(size), None)?;
+    super::Render::open(replay.into_setup(), size)
 }

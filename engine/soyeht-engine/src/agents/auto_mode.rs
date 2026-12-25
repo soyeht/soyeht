@@ -43,13 +43,18 @@ fn is_claude_adapter(state: &State) -> bool {
         })
 }
 
+/// The `autoMode` value of the settings of a Claude Code that has the Soyeht server: an agent
+/// pane's session here, and a terminal pane's launch (`terminal_harness::launch`).
+pub(crate) fn setting() -> Value {
+    json!({"environment": [DEFAULTS, environment()]})
+}
+
 /// The parameters of a production `session/new` or `session/load`, with the setting added to a
 /// Claude Code session that has the Soyeht server: the session settings of the adapter's
 /// `_meta.claudeCode.options`.
 pub(crate) fn session_parameters(state: &State, mut request: Value) -> Value {
     if state.mcp_enabled && is_claude_adapter(state) {
-        request["_meta"]["claudeCode"]["options"]["settings"]["autoMode"] =
-            json!({"environment": [DEFAULTS, environment()]});
+        request["_meta"]["claudeCode"]["options"]["settings"]["autoMode"] = setting();
     }
     request
 }

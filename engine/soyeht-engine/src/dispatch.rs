@@ -1,6 +1,8 @@
 use crate::{
+    agents::{self, prompt},
     auth,
     core::Core,
+    editor::{self, project_tree},
     errors::{self, Result},
     folder_list,
     model::{self, Connected},
@@ -11,7 +13,6 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use soyeht_platform::log::{Failure as _, Line};
 use soyeht_protocol::{
     Actor, AttachmentRef, ClientCapability, EngineCapability, HelloParams, Role, Welcome,
     attachment::AttachmentAssembler, client_policy, event, frame::Frame, handshake, limits, method,
@@ -19,6 +20,9 @@ use soyeht_protocol::{
 };
 use std::collections::BTreeMap;
 use uuid::Uuid;
+
+mod refused_handshake;
+pub(crate) use refused_handshake::log_refused_handshake;
 
 pub enum Outcome {
     Reply(Value),
@@ -55,25 +59,11 @@ fn requires_signed_ui(method: &str, signed_ui: bool) -> Result<()> {
     Ok(())
 }
 
-/// A client that reconnects with stale credentials leaves no other trace than
-/// its refused handshakes. The record names the client it declared (only when
-/// that is a plain label) and the engine's own fixed reason, never a credential.
-fn refused_handshake_record(connection: &str, params: &Value, error: &errors::Error) -> Line {
-    let client = params["client"].as_str().filter(|name| {
-        (1..=32).contains(&name.len())
-            && name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-    });
-    Line::new("engine.handshake_refused")
-        .field("connectionId", connection)
-        .field_opt("client", client)
-        .field("kind", error.failure_kind())
-        .field("reason", error)
-}
-
-pub(crate) fn log_refused_handshake(connection: &str, params: &Value, error: &errors::Error) {
-    refused_handshake_record(connection, params, error).emit();
+pub(crate) fn uses_native_rpc_result(method: &str) -> bool {
+    matches!(
+        method,
+        method::PANE_CONFIG_SET | method::PANE_HARNESS_SWITCH
+    )
 }
 
 impl Core {
@@ -104,6 +94,7 @@ impl Core {
                     limits::PROMPT_ATTACHMENT_TOTAL_BYTES.max(limits::WEB_SCREENSHOT_BYTES),
                 )?,
                 terminal_instance: None,
+                process: Default::default(),
             },
         );
         Ok(id)
@@ -172,9 +163,12 @@ impl Core {
             .values()
             .filter(|c| c.actor.as_ref().and_then(|a| a.device_id.as_ref()) == Some(&id))
             .count()
-            >= 8
+            >= limits::DEVICE_CONNECTIONS
         {
-            return Err(errors::unauthorized("Device connection limit reached"));
+            // Only a device that has just proved who it is reads this code.
+            return Err(errors::connection_limit_reached(
+                client_policy::DEVICE_CONNECTION_LIMIT,
+            ));
         }
         Ok((id, engine_proof))
     }
@@ -314,11 +308,7 @@ impl Core {
     }
 
     fn authenticated_scope(&self, connection: &str, method: &str) -> Result<String> {
-        let client = self
-            .clients
-            .get(connection)
-            .filter(|c| !c.outbox.is_closed())
-            .ok_or_else(|| errors::unauthorized("Connection closed"))?;
+        let client = self.open_client(connection)?;
         let actor = client
             .actor
             .as_ref()
@@ -430,11 +420,10 @@ impl Core {
             method::PANE_EXPERIMENT_EXPORT => self.export_experiment(connection, params)?,
             method::PANE_EXPERIMENT_HOOK => return self.pane_experiment_hook(connection, params),
             method::PANE_INPUT => return self.pane_input(connection, params),
-            method::PANE_VIEW_READ => return rendered_view::read(self, params),
-            method::PANE_VIEW_BIND => rendered_view::bind(self, connection, params)?,
-            method::PANE_VIEW_ASK => rendered_view::ask(self, connection, params)?,
-            method::PANE_VIEW_ANSWER => return rendered_view::answer(self, connection, params),
-            method::PANE_HARNESS_SWITCH => self.agent_harness_switch(connection, params)?,
+            m if rendered_view::handles(m) => {
+                return rendered_view::request(self, connection, m, params);
+            }
+            method::PANE_HARNESS_SWITCH => return self.pane_switch(connection, request_id, params),
             method::PANE_ROLE_SET => self.pane_role_set(connection, params)?,
             method::PANE_AUTH_START | method::PANE_AUTH_CANCEL | method::PANE_AUTH_LOGOUT => {
                 return self.agent_auth(connection, method, params);
@@ -442,9 +431,8 @@ impl Core {
             method if method_family::HARNESS_CUSTOM.contains(&method) => {
                 self.agent_custom_harness(connection, method, params)?
             }
-            method if crate::agents::methods::handles(method) => {
-                self.agent_method(connection, method, params, attachments.prompt)?
-            }
+            method::PANE_PROMPT => return prompt(self, connection, params, attachments.prompt),
+            m if agents::methods::handles(m) => self.agent_method(connection, m, params)?,
             method if crate::agents::methods::handles_peer(method) => {
                 return self.agent_peer(connection, method, params);
             }
@@ -455,7 +443,7 @@ impl Core {
             }
             method::PANE_COMMANDS_LIST => self.pane_commands_list(params)?,
             method if crate::skills::handles(method) => {
-                self.skills_request(connection, method, params)?
+                return self.skills_request(connection, method, params);
             }
             method::USAGE_LIST => self.usage_list()?,
             method::USAGE_REFRESH => return self.usage_refresh(connection, params),
@@ -480,8 +468,10 @@ impl Core {
             method::FILE_DIFF => return self.file_diff(params),
             method::WRITING_ASSET_READ => return self.writing_asset_read(params),
             method::WRITING_SECTION_LIST => return self.writing_section_list(params),
+            method::WRITING_STRUCTURE => return self.writing_structure(connection, params),
             method::FILE_SEARCH => return self.file_search(connection, params),
-            method::PROJECT_TREE_WATCH => return self.project_tree_watch(connection, params),
+            m if editor::shows_a_page(m) => return editor::file_page(self, connection, m, params),
+            m if project_tree::handles(m) => return self.project_tree(connection, m, params),
             method::PROJECT_FOLDER_CREATE => project_folder::create(self, connection, params)?,
             method::FOLDER_LIST => return folder_list::request(self, params),
             method::PROJECT_ENTRY_RENAME | method::PROJECT_ENTRY_DELETE => {
@@ -564,6 +554,7 @@ impl Core {
         let mut params = request.get("params").cloned().unwrap_or(json!({}));
         soyeht_protocol::validate::parameters(method, &params)
             .map_err(|error| errors::invalid(error.to_string()))?;
+        self.open_client(connection)?;
         if method == method::HELLO {
             return crate::pairing_gate::hello_request(self, connection, &request["id"], params);
         }
@@ -703,6 +694,9 @@ impl Core {
             EngineCapability::WorkspaceTasks,
             EngineCapability::SubscriptionUsage,
             EngineCapability::Avatars,
+            EngineCapability::SessionMove,
+            EngineCapability::ViewSay,
+            EngineCapability::ConflictChoice,
             EngineCapability::FolderList,
         ];
         if self.push.enabled() {
@@ -741,45 +735,5 @@ mod experiment_consent_tests {
             soyeht_protocol::ErrorKind::ForbiddenRole
         );
         assert!(requires_signed_ui("pane.focus", false).is_ok());
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn object(line: &Line) -> Value {
-        serde_json::from_str(&line.json()).unwrap()
-    }
-
-    #[test]
-    fn a_refused_handshake_names_a_plain_client_and_never_a_credential() {
-        let params = json!({
-            "client": "soyeht-mcp",
-            "binding": "secret-binding",
-            "deviceToken": "secret-token",
-            "proof": "secret-proof",
-        });
-        let record = object(&refused_handshake_record(
-            "connection",
-            &params,
-            &errors::unauthorized("Unknown agent binding"),
-        ));
-        assert_eq!(record["client"], "soyeht-mcp");
-        assert_eq!(record["kind"], "unauthorized");
-        assert_eq!(record["reason"], "Unknown agent binding");
-        assert!(!record.to_string().contains("secret"));
-    }
-
-    #[test]
-    fn a_client_label_that_is_not_plain_is_not_logged() {
-        for label in ["", "has space", "path/like", "x".repeat(33).as_str()] {
-            let record = object(&refused_handshake_record(
-                "connection",
-                &json!({"client": label}),
-                &errors::unauthorized("Unknown or revoked device"),
-            ));
-            assert!(record["client"].is_null(), "{label}");
-        }
     }
 }

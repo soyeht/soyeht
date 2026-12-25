@@ -52,6 +52,7 @@ struct PaneGrid: View {
     subsystem: "com.soyeht.next.dev.mac", category: "pane-layout")
 
   @Bindable var client: EngineClient
+  let machines: MachineRegistry
   let webHost: MacWebHost
   let workspaceId: String?
   let mode: PaneMode?
@@ -69,13 +70,14 @@ struct PaneGrid: View {
   @State private var interaction = PaneLayoutInteractionState()
 
   init(
-    client: EngineClient, webHost: MacWebHost, workspaceId: String?, mode: PaneMode?,
-    viewportSize: CGSize, layoutPersistenceEnabled: Bool = true,
+    client: EngineClient, machines: MachineRegistry, webHost: MacWebHost, workspaceId: String?,
+    mode: PaneMode?, viewportSize: CGSize, layoutPersistenceEnabled: Bool = true,
     newPane: NewPanePlaceholderPresentation? = nil, zoomedPaneId: String? = nil,
     onClose: @escaping (String) -> Void, onNewPane: @escaping () -> Void,
     onSplit: @escaping (String, PaneSplitAxis) -> Void, onTasks: @escaping () -> Void
   ) {
     self.client = client
+    self.machines = machines
     self.webHost = webHost
     self.workspaceId = workspaceId
     self.mode = mode
@@ -114,21 +116,13 @@ struct PaneGrid: View {
         .task(id: layout.repairTaskID) {
           persistRepairIfNeeded(layout)
         }
-      } else if panes.isEmpty, mode == .editor, let workspaceId {
+      } else if panes.isEmpty, mode == .editor, let workspaceId,
+        case .answers = machines.engineInView
+      {
         EditorEmptySurface(client: client, workspaceId: workspaceId, openFile: openEditorFile)
           .padding(PaneLayoutContentMetrics.paneCardInset)
       } else if panes.isEmpty {
-        VStack(spacing: MacTheme.Space.x18) {
-          SoyehtMark()
-          Text("Your space to begin")
-            .font(MacTheme.chrome(MacTheme.TypeScale.heading, weight: .bold))
-          Button("New pane", action: onNewPane).buttonStyle(NeoPillButtonStyle(accent: true))
-          if !client.readinessChecklist.complete {
-            ReadinessChecklistView(client: client, offersDiagnostics: true)
-              .frame(maxWidth: DesignTokens.Layout.readinessWidth)
-          }
-        }
-        .frame(width: viewportSize.width, height: viewportSize.height)
+        emptyStage.frame(width: viewportSize.width, height: viewportSize.height)
       }
     }
     .frame(width: viewportSize.width, height: viewportSize.height)
@@ -149,17 +143,46 @@ struct PaneGrid: View {
     .onAppear { handleLayoutFailure(client.paneLayouts.failure) }
   }
 
-  private func openEditorFile() {
-    guard let workspace = client.workspaces.first(where: { $0.workspaceId == workspaceId }) else {
-      return
+  /// What stands where the panes would be, for the engine in view (`EngineInView`).
+  @ViewBuilder private var emptyStage: some View {
+    let engine = machines.engineInView
+    switch engine {
+    case .machineAway(let name, _): MachineAwayStage(machines: machines, name: name)
+    case .thisComputerDown: beginStage(engine, offersNewPane: false, showsSetup: true)
+    case .answers(let needsSetup): beginStage(engine, offersNewPane: true, showsSetup: needsSetup)
     }
+  }
+
+  private func beginStage(
+    _ engine: EngineInView, offersNewPane: Bool, showsSetup: Bool
+  ) -> some View {
+    VStack(spacing: MacTheme.Space.x18) {
+      SoyehtMark()
+      Text("Your space to begin")
+        .font(MacTheme.chrome(MacTheme.TypeScale.heading, weight: .bold))
+      if offersNewPane {
+        Button("New pane", action: onNewPane).buttonStyle(NeoPillButtonStyle(accent: true))
+      }
+      if showsSetup {
+        ReadinessChecklistView(
+          client: client, engine: engine, offersDiagnostics: true, onPane: true
+        )
+        .frame(maxWidth: DesignTokens.Layout.readinessWidth)
+      }
+    }
+  }
+
+  private func openEditorFile() {
+    guard let workspace = client.workspaces.first(where: { $0.workspaceId == workspaceId }),
+      let root = client.hostFile(workspace.path, isDirectory: true)
+    else { return }
     let panel = NSOpenPanel()
-    panel.directoryURL = URL(fileURLWithPath: workspace.path, isDirectory: true)
+    panel.directoryURL = root
     panel.canChooseDirectories = false
     panel.canChooseFiles = true
     panel.allowsMultipleSelection = false
-    guard panel.runModal() == .OK, let file = panel.url,
-      let relative = relativePath(file, within: URL(fileURLWithPath: workspace.path))
+    guard panel.runModalLettingQuit() == .OK, let file = panel.url,
+      let relative = relativePath(file, within: root)
     else { return }
     Task { @MainActor in
       do {
@@ -345,6 +368,7 @@ private struct PaneLayoutTreeSurface: View {
 }
 
 struct PaneLayoutNodeSurface: View {
+  @Environment(EditorInputPreferences.self) private var editorPreferences
   @Bindable var client: EngineClient
   let webHost: MacWebHost
   let panesById: [String: PaneOutline]
@@ -363,6 +387,7 @@ struct PaneLayoutNodeSurface: View {
   let onTasks: () -> Void
   let onSplit: (String, PaneSplitAxis) -> Void
   let onPaneDrop: (String, String, PaneLayoutDropZone) -> Void
+  @Environment(PaneMenuAvailability.self) private var menu
 
   @ViewBuilder var body: some View {
     if let geometry = plan.nodes[path] {
@@ -409,6 +434,9 @@ struct PaneLayoutNodeSurface: View {
     return NewPaneSheet(
       client: client, workspaceId: presentation.draft.workspaceId,
       slotWorkspaceId: presentation.draft.slotWorkspaceId,
+      room: MacPaneLayoutMetrics.newTerminalRoom(
+        viewport: viewportSize, projectPanel: editorPreferences.projectPanel(for: workspaceId)),
+      slot: presentation.draft.insertion,
       mode: Binding(
         get: {
           presentation.draft.insertion.placeholder.kind == .agent ? .agent : .terminal
@@ -416,6 +444,7 @@ struct PaneLayoutNodeSurface: View {
         set: { presentation.onKindChange(PaneLayoutKind(mode: $0)) }),
       onCancel: presentation.onCancel, onCreated: presentation.onCreated
     )
+    .newPaneOverlay(in: menu)
     .paneSlot(CGSize(width: max(0, width - 2 * halo), height: max(0, height - 2 * halo)))
     .frame(width: max(0, width - 2 * halo), height: max(0, height - 2 * halo))
     .padding(halo)

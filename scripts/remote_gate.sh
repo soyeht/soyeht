@@ -64,8 +64,8 @@ if [[ -f "$env_file" ]]; then
         echo "remote_gate: $env_file must be owned by this account and not writable by others" >&2
         exit 2
     fi
-    # shellcheck disable=SC1090
-    if ! (set -eu; . "$env_file") >/dev/null 2>&1; then
+    # In a process of its own: bash 4 and later ignore `set -e` in a subshell that `if` tests.
+    if ! bash -euc '. "$1"' _ "$env_file" >/dev/null 2>&1; then
         echo "remote_gate: $env_file failed; it must hold only assignments that succeed" >&2
         exit 2
     fi
@@ -262,6 +262,9 @@ run_gate() {
     # The seed of the long fuzz run, which the post-merge gate chooses per main commit. It is the
     # gate's variable: only `security:fuzz-long` turns it into `SOYEHT_FUZZ_SEED`.
     [[ -z "$fuzz_seed" ]] || export SOYEHT_GATE_FUZZ_SEED="$fuzz_seed"
+    # `e2e:terminal-messaging` fetches pinned harness programs and runs them with no account and no
+    # network beyond the loopback address: this host is where they run.
+    export SOYEHT_TERMINAL_RIG=1
     local gate='exec nice -n "${SOYEHT_GATE_NICE:-15}" bash scripts/check_all.sh --tier full --only "$SOYEHT_GATE_STEPS" ${SOYEHT_GATE_BASE:+--base "$SOYEHT_GATE_BASE"}'
     local -a launcher=(bash -c "$gate")
     if [[ -n "${SOYEHT_REMOTE_GATE_SHELL:-}" ]]; then

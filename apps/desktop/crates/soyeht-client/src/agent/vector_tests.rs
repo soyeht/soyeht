@@ -52,7 +52,12 @@ fn the_ticker_says_what_the_vector_says() {
             view.merge(message(update)).unwrap();
         }
         let expected = strings(&case["items"]);
-        assert_eq!(view.ticker(case["title"].as_str()), expected, "{name}");
+        let root = case["root"].as_str().map(std::path::Path::new);
+        assert_eq!(
+            view.ticker(case["title"].as_str(), root),
+            expected,
+            "{name}"
+        );
     }
 }
 
@@ -189,7 +194,8 @@ fn the_cursor_after_a_page_is_the_older_of_the_one_held_and_the_pages() {
         view.merge_transcript(
             Vec::new(),
             case["page"].as_str().map(str::to_owned),
-            Some(0),
+            true,
+            0,
         )
         .unwrap();
         assert_eq!(

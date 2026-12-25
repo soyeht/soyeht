@@ -25,9 +25,9 @@ struct WritingScreenplayPane: View {
   let onSplit: (String, PaneSplitAxis) -> Void
   let layoutActionsDisabled: Bool
   @State private var activeLine: UInt32 = 0
-  @State private var targetLine: UInt32?
   @State private var headerPopover: ScreenplayHeaderPopover?
   @State private var chrome = WritingChromeModel()
+  @Environment(\.askToClosePane) private var askToClosePane
   @State private var elementMenuAnchor: PaneLayoutPoint?
   @State private var showingElementMenu = false
   @State private var showingElementKindPicker = false
@@ -47,11 +47,12 @@ struct WritingScreenplayPane: View {
           client: client, pane: pane, document: writing.document, structure: structure,
           showScreenplay: { showingBeatBoard = false }
         )
-        .paneShell()
         .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.card))
+        .paneShell()
       } else {
         WritingPaneChrome(
-          chrome: chrome, clipsPage: true,
+          chrome: chrome, context: context, clipsPage: true, footnote: context.footnote,
+          pastLimits: context.pastLimits,
           resolve: { size -> WritingResolvedPane<ScreenplayReady>? in
             guard let writing = context.writing, let file = context.file, file.viewport != nil,
               let structure = writing.structure, let plan = layoutPlan(size: size),
@@ -75,7 +76,7 @@ struct WritingScreenplayPane: View {
         )
       }
     }
-    .writingPaneLifecycle(context, chrome: chrome)
+    .writingPaneLifecycle(context)
     .onChange(of: headerPopover != nil) { _, value in
       chrome.send(.menuChanged(value))
     }
@@ -112,7 +113,7 @@ struct WritingScreenplayPane: View {
     document: WritingDocument?, structure: WritingStructureResult?
   ) -> some View {
     WritingChromeHeader(
-      paneId: pane.paneId, title: context.documentFileName,
+      context: context,
       metadata: structure.map { WritingDisplayText.count($0.scenes.count, kind: .scene) },
       companionLinked: companionLinked, opacity: chrome.opacity,
       headerDrag: headerDrag,
@@ -149,7 +150,7 @@ struct WritingScreenplayPane: View {
       ).menuGroups,
       connected: client.connected, layoutActionsDisabled: layoutActionsDisabled,
       dismiss: { headerPopover = nil }, onSplit: onSplit,
-      onClose: { chrome.requestClose(context) },
+      onClose: { askToClosePane(pane.paneId) },
       specific: { action in
         switch action {
         case .ideaBoard:
@@ -184,7 +185,8 @@ struct WritingScreenplayPane: View {
       ScreenplayViewport(
         client: client, view: file, document: document, structure: structure,
         pageSize: plan.pageSize, scale: plan.scale,
-        activeLine: $activeLine, targetLine: $targetLine, editRequest: $editRequest,
+        activeLine: $activeLine, navigationTarget: client.editorNavigationTarget,
+        editRequest: $editRequest,
         hoveredLine: $hoveredLine, hoverY: $hoverY,
         elementMenuAnchor: $elementMenuAnchor, showingElementMenu: $showingElementMenu,
         smartTypeKind: $smartTypeKind, smartTypeSuggestions: $smartTypeSuggestions,
@@ -214,8 +216,8 @@ struct WritingScreenplayPane: View {
         .allowsHitTesting(true)
       }
     }
-    .neoRaised(radius: MacTheme.Radius.control, elevation: .panel)
     .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.control))
+    .floatingHairline(in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
     .onHover { inside in
       if !inside { hoveredLine = nil }
     }
@@ -243,8 +245,7 @@ struct WritingScreenplayPane: View {
               .foregroundStyle(MacTheme.ink)
               .padding(.horizontal, PaneLayoutContentMetrics.screenplayInlineElementMenuInset)
               .frame(height: PaneLayoutContentMetrics.screenplayInlineElementMenuHeight)
-              .background(MacTheme.face, in: Capsule())
-              .neoRaised(radius: MacTheme.Radius.pill)
+              .background(MacTheme.well, in: Capsule())
               .accessibilityLabel("Use SmartType suggestion \(suggestion)")
           }
         }
@@ -269,15 +270,14 @@ struct WritingScreenplayPane: View {
         Spacer(minLength: 0)
         Image(systemName: "chevron.down")
       }
-      .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .bold))
+      .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .bold))
       .foregroundStyle(MacTheme.ink)
       .padding(.horizontal, PaneLayoutContentMetrics.screenplayInlineElementMenuInset)
       .frame(
         width: PaneLayoutContentMetrics.screenplayInlineElementMenuWidth,
         height: PaneLayoutContentMetrics.screenplayInlineElementMenuHeight
       )
-      .background(MacTheme.face, in: Capsule())
-      .neoRaised(radius: MacTheme.Radius.pill)
+      .background(MacTheme.well, in: Capsule())
     }
     .buttonStyle(.plain)
     .focusable(false)
@@ -289,7 +289,7 @@ struct WritingScreenplayPane: View {
             requestEdit(kind: kind)
           } label: {
             Text(WritingDisplayText.screenplayElementName(kind))
-              .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .semibold))
+              .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
               .foregroundStyle(MacTheme.ink)
               .frame(
                 maxWidth: .infinity,
@@ -308,6 +308,7 @@ struct WritingScreenplayPane: View {
       .background(MacTheme.face)
       .accessibilityElement(children: .contain)
       .accessibilityLabel("Screenplay elements")
+      .ignoresStrayKeys()
     }
     .accessibilityLabel("Screenplay element")
     .accessibilityIdentifier("writing-screenplay-element-\(pane.paneId)")
@@ -327,8 +328,8 @@ struct WritingScreenplayPane: View {
   }
 
   private func selectScene(_ scene: ScreenplayScene) {
-    targetLine = scene.line
-    context.revealLine(scene.line)
+    activeLine = scene.line
+    context.jump(toLine: scene.line)
   }
 }
 
@@ -364,11 +365,11 @@ private struct ScreenplaySceneRail: View {
             .foregroundStyle(MacTheme.ink).lineLimit(2)
           Spacer(minLength: 2)
           Text("p. \(identifier: page(for: scene))")
-            .font(MacTheme.chrome(MacTheme.TypeScale.micro)).foregroundStyle(MacTheme.muted)
+            .font(MacTheme.ui(MacTheme.TypeScale.micro)).foregroundStyle(MacTheme.muted)
         }
         if let summary = summary(for: scene) {
           Text(summary)
-            .font(MacTheme.chrome(MacTheme.TypeScale.small))
+            .font(MacTheme.ui(MacTheme.TypeScale.small))
             .foregroundStyle(MacTheme.secondary).lineLimit(2)
         }
         if !scene.linkedBeatIds.isEmpty {
@@ -376,7 +377,7 @@ private struct ScreenplaySceneRail: View {
             "\(scene.linkedBeatIds.count) \(scene.linkedBeatIds.count == 1 ? "idea" : "ideas")",
             systemImage: "link"
           )
-          .font(MacTheme.chrome(MacTheme.TypeScale.micro, weight: .bold))
+          .font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .bold))
           .foregroundStyle(MacTheme.accent)
         }
       }
@@ -418,7 +419,7 @@ private struct ScreenplayVariantControl: View {
     VStack(alignment: .trailing, spacing: MacTheme.Space.x6) {
       if let selected {
         Text("✨ \(selected.author.name) wrote \(variants.alternates.count) versions")
-          .font(MacTheme.chrome(MacTheme.TypeScale.micro, weight: .bold))
+          .font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .bold))
           .foregroundStyle(MacTheme.face)
           .padding(.horizontal, MacTheme.Space.x8).frame(height: 24)
           .background(MacTheme.ink, in: Capsule())
@@ -437,7 +438,7 @@ private struct ScreenplayVariantControl: View {
           .disabled(variants.alternates.count <= 1)
       }
       .padding(.horizontal, MacTheme.Space.x8).frame(height: 34)
-      .background(MacTheme.face, in: Capsule()).neoRaised(radius: MacTheme.Radius.pill)
+      .background(MacTheme.well, in: Capsule())
     }
   }
 

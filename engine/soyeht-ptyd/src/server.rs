@@ -4,18 +4,18 @@ use crate::{
     io::Output,
     pending::Pending,
     pipe_guard::Guard,
-    process,
     pty::Resizer,
     registry::Registry,
     retention::Retention,
+    session::Session,
     wire::*,
     wire_kind,
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use soyeht_platform::{
     fs::{LockError, PTYD_LOCK, lock_singleton},
     local::{BindError, ProvedListener, Stream, peer_is_same_user, remove_proved},
-    log,
+    log::{self, repeats::Repeats},
+    program::Stop,
 };
 use soyeht_protocol::{
     frame::{read_json, write_json},
@@ -24,20 +24,21 @@ use soyeht_protocol::{
 };
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::net::Shutdown;
 use std::path::{Path, PathBuf};
-use std::sync::{
-    Arc, Mutex, MutexGuard, Weak,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex, MutexGuard, Weak, atomic::AtomicBool};
 use std::thread;
 use std::time::Duration;
 use uuid::Uuid;
 
 mod close;
 mod foreground;
+mod input;
 mod linger;
+mod spawn;
+#[cfg(all(test, unix))]
+mod test_rig;
 mod watch;
 
 use close::{close_answer, close_many_answer, record_exit};
@@ -58,6 +59,19 @@ struct Live {
     /// Whether the last read of what the terminal runs failed, so a failure that repeats is logged
     /// once and its end is noticed (AGENTS.md, logging).
     foreground_unreadable: AtomicBool,
+    /// Whether anything still holds the descriptors of the process ([`Closing::held`]). The last
+    /// field, because fields are dropped in order: it goes once the descriptors above are closed.
+    /// True once a start has waited for them as long as one may, in vain (`close::waited_out`).
+    held: Arc<AtomicBool>,
+}
+
+/// A process a close is ending or has ended.
+struct Closing {
+    live: Weak<Live>,
+    /// Alive until every descriptor the supervisor had for the process is closed. That is later
+    /// than the answer of the close: the threads that read its output and waited for its exit let
+    /// go of theirs when they next run.
+    held: Weak<AtomicBool>,
 }
 
 struct OutputState {
@@ -75,7 +89,7 @@ struct State {
     registry: Registry,
     live: BTreeMap<String, Arc<Live>>,
     /// The processes a close is ending, until nothing holds them any more.
-    closing: BTreeMap<String, Weak<Live>>,
+    closing: BTreeMap<String, Closing>,
     active: Option<(String, Stream)>,
     inputs: BTreeMap<String, (String, String, usize)>,
     watchers: Arc<Watchers>,
@@ -117,12 +131,21 @@ fn refuse(stream: &mut Stream, kind: &str, message: &str) -> Result<()> {
     send(stream, &error(kind, message))
 }
 
-pub fn run(directory: &Path) -> Result<()> {
+/// Serves the engine until it fails. `when_alone` is called once no other supervisor serves
+/// `directory`, before anything else is done there: what they share, the log, is this one's from
+/// then on. `before_exit` is called before the process ends any other way than by returning from
+/// here.
+pub fn run(
+    directory: &Path,
+    when_alone: impl FnOnce(),
+    before_exit: impl FnOnce() + Send + 'static,
+) -> Result<()> {
     let _lock = match lock_singleton(directory, PTYD_LOCK) {
         Ok(lock) => lock,
         Err(LockError::Held) => return Err(Error::AlreadyRunning),
         Err(LockError::Io(error)) => return Err(error.into()),
     };
+    when_alone();
     let endpoint = directory.join(PTYD_SOCKET);
     // Every connection proves that it can read the secret file beside the socket before the first
     // frame is read (ADR 0160); the engine is the one client that can.
@@ -132,18 +155,21 @@ pub fn run(directory: &Path) -> Result<()> {
         Err(BindError::Io(error)) => return Err(error.into()),
     };
     let gone_endpoint = endpoint.clone();
+    // A supervisor the system asks to stop takes its socket with it too (not on Windows,
+    // `stop_request::on_asked`).
+    end_when_asked(endpoint.clone());
     let _endpoint = EndpointFile(endpoint);
-    // The app that holds this program was deleted: end, with the terminals, as the registration
-    // of the program no longer restarts it (ADR 0130; macOS only, `program::on_gone`).
+    // The app or package that holds this program was deleted: end, with the terminals, as the
+    // registration of the program no longer restarts it (ADR 0130; not on Windows,
+    // `program::on_gone`).
     end_when_program_is_gone(soyeht_platform::program::on_gone, gone_endpoint, || {
-        std::process::exit(0)
+        let status = soyeht_process::leave(Stop::ProgramGone);
+        before_exit();
+        std::process::exit(i32::from(status))
     });
     let registry = Registry::load(directory)?;
     let state = Arc::new(Mutex::new(State::new(directory.to_owned(), registry)));
-    println!(
-        "{}",
-        log::record("ptyd.ready", &[("version", &VERSION.to_string())])
-    );
+    log::event("ptyd.ready", &[("version", &VERSION.to_string())]);
     loop {
         let stream = listener.accept()?;
         // The socket's mode and directory keep other users out; this does not depend on them.
@@ -154,11 +180,15 @@ pub fn run(directory: &Path) -> Result<()> {
         let state = Arc::clone(&state);
         thread::spawn(move || {
             if let Err(error) = linger::after(stream, |stream| connection(stream, state)) {
-                log::failure("ptyd.connection_failed", &error);
+                CONNECTION_FAILURES.failure(&error);
             }
         });
     }
 }
+
+/// The connections that ended with an error. A client can open one after another, so they are
+/// counted and not logged one by one.
+static CONNECTION_FAILURES: Repeats = Repeats::new("ptyd.connection_failed");
 
 /// The `reason` of `ptyd.connection_refused` for a peer that runs as another user. These are log
 /// reasons, not wire kinds (`wire_kind` is what `Response::Error` carries).
@@ -189,6 +219,18 @@ fn end_when_program_is_gone(
     });
     if let Err(error) = start(action) {
         log::failure("ptyd.program_watch_failed", &error);
+    }
+}
+
+/// When the person or the system asks the supervisor to stop, removes the endpoint and ends. A
+/// supervisor that cannot listen for that is ended by the signal, as before.
+fn end_when_asked(endpoint: PathBuf) {
+    let action = move || {
+        drop(EndpointFile(endpoint));
+        std::process::exit(0);
+    };
+    if let Err(error) = soyeht_platform::stop_request::on_asked(action) {
+        log::failure("ptyd.stop_watch_failed", &error);
     }
 }
 
@@ -257,11 +299,12 @@ fn connection(stream: &mut Stream, shared: Arc<Mutex<State>>) -> Result<()> {
     }
     let result: Result<()> = (|| {
         stream.set_read_timeout(None)?;
+        let mut session = Session::default();
         while let Some(request) = read_json(&mut *stream)? {
+            // Asked with the state released: it can wait for the user's service manager.
+            session.before(&request);
             let mut state = lock(&shared, "state")?;
-            if state.active.as_ref().map(|(id, _)| id.as_str()) != Some(connection_id.as_str()) {
-                return Err(Error::ConnectionSuperseded);
-            }
+            still_active(&state, &connection_id)?;
             let response = match request {
                 // What the terminals run is read with the state released: on Windows it opens a
                 // handle per process of a job, which must not stall the terminals' input and output.
@@ -274,8 +317,13 @@ fn connection(stream: &mut Stream, shared: Arc<Mutex<State>>) -> Result<()> {
                 // and output, and every other request, go on meanwhile.
                 Request::Close { instance_id } => close_answer(state, &[instance_id]),
                 Request::CloseMany { instance_ids } => close_many_answer(state, &instance_ids),
+                // A start that finds no descriptor waits, with the state released, for the ones a
+                // close is giving back.
+                Request::Spawn(config) => {
+                    spawn::answer(state, &shared, &connection_id, &config, &session)?
+                }
                 request => {
-                    let response = execute(&mut state, &shared, request)
+                    let response = execute(&mut state, request)
                         .unwrap_or_else(|e| error(wire_kind::OPERATION_FAILED, &e.to_string()));
                     drop(state);
                     response
@@ -286,17 +334,28 @@ fn connection(stream: &mut Stream, shared: Arc<Mutex<State>>) -> Result<()> {
         Ok(())
     })();
     let mut state = lock(&shared, "state")?;
-    if state.active.as_ref().map(|(id, _)| id.as_str()) == Some(connection_id.as_str()) {
+    if still_active(&state, &connection_id).is_ok() {
         state.active = None;
     }
     result
 }
 
-fn execute(state: &mut State, shared: &Arc<Mutex<State>>, request: Request) -> Result<Response> {
+/// Refuses to go on for a connection that a newer engine's has replaced.
+fn still_active(state: &State, connection_id: &str) -> Result<()> {
+    match &state.active {
+        Some((active, _)) if active == connection_id => Ok(()),
+        _ => Err(Error::ConnectionSuperseded),
+    }
+}
+
+fn execute(state: &mut State, request: Request) -> Result<Response> {
     match request {
         Request::Hello { .. } => execute_hello(),
         Request::List => execute_list(state),
-        Request::Spawn(config) => execute_spawn(state, shared, config),
+        Request::Spawn(_) => Ok(error(
+            wire_kind::OPERATION_FAILED,
+            "a start is answered outside the state",
+        )),
         Request::Kill { instance_id } => execute_kill(state, &instance_id),
         Request::Close { .. } | Request::CloseMany { .. } => Ok(error(
             wire_kind::OPERATION_FAILED,
@@ -319,12 +378,27 @@ fn execute(state: &mut State, shared: &Arc<Mutex<State>>, request: Request) -> R
             bytes,
             operation_key,
             fingerprint,
-        } => execute_input(state, instance_id, bytes, operation_key, fingerprint),
+        } => input::write(state, instance_id, bytes, operation_key, fingerprint, None),
+        Request::GuardedInput {
+            instance_id,
+            bytes,
+            operation_key,
+            fingerprint,
+            expected_pid,
+        } => input::write(
+            state,
+            instance_id,
+            bytes,
+            operation_key,
+            fingerprint,
+            Some(expected_pid),
+        ),
         Request::Resize {
             instance_id,
             cols,
             rows,
-        } => execute_resize(state, &instance_id, cols, rows),
+            read_through,
+        } => execute_resize(state, &instance_id, (cols, rows), read_through.is_some()),
         Request::Drain {
             instance_id,
             from_seq,
@@ -354,92 +428,6 @@ fn execute_list(state: &State) -> Result<Response> {
             .cloned()
             .collect(),
     ))
-}
-
-fn execute_spawn(state: &mut State, shared: &Arc<Mutex<State>>, config: Spawn) -> Result<Response> {
-    if let Some(existing) = state.registry.instances.get(&config.instance_key) {
-        return Ok(if existing.spawn == config {
-            Response::Instance(existing.clone())
-        } else {
-            error(
-                wire_kind::IDEMPOTENCY_CONFLICT,
-                "spawn key has different parameters",
-            )
-        });
-    }
-    let instance_id = Uuid::new_v4().to_string();
-    let process::Spawned {
-        child,
-        input,
-        output: reader,
-        pid,
-        resizer,
-        guard,
-    } = match process::spawn(&config, &state.directory, &instance_id) {
-        Ok(spawned) => spawned,
-        Err(failure) if failure.out_of_descriptors() => {
-            return Ok(error(wire_kind::TOO_MANY_OPEN_FILES, &failure.to_string()));
-        }
-        Err(failure) if failure.spawn_refused() => {
-            // Setup either never starts a child or kills and reaps it before returning an
-            // error. No process needs adoption.
-            return Ok(error(wire_kind::SPAWN_REFUSED, &failure.to_string()));
-        }
-        Err(failure) if config.kind == ProcessKind::Pty => {
-            // Terminal setup also leaves no process behind, whatever the cause.
-            return Ok(error(wire_kind::SPAWN_FAILED, &failure.to_string()));
-        }
-        Err(failure) => return Err(failure),
-    };
-    let pipes = config.kind == ProcessKind::PipesAcp;
-    let instance = Instance {
-        instance_id,
-        supervisor_id: state.supervisor_id.clone(),
-        pid,
-        spawn: config,
-        closed: false,
-        exit_code: None,
-    };
-    let live = Arc::new(Live {
-        master: Mutex::new(input),
-        resizer,
-        child: Mutex::new(child),
-        output: Mutex::new(OutputState {
-            retention: Retention::new(limits::PTY_RETENTION_BYTES)?,
-            pending: pipes.then(Pending::default),
-            told: false,
-        }),
-        guard: guard.map(Mutex::new),
-        exited: AtomicBool::new(false),
-        read_done: AtomicBool::new(false),
-        instance_id: instance.instance_id.clone(),
-        watchers: Arc::clone(&state.watchers),
-        exit_announced: AtomicBool::new(false),
-        foreground_unreadable: AtomicBool::new(false),
-    });
-    state
-        .registry
-        .instances
-        .insert(instance.spawn.instance_key.clone(), instance.clone());
-    if let Err(failure) = state.registry.save(&state.directory) {
-        state
-            .registry
-            .instances
-            .remove(&instance.spawn.instance_key);
-        let mut child = lock(&live.child, "child")?;
-        child.end(reach(&live));
-        return Err(failure);
-    }
-    state
-        .live
-        .insert(instance.instance_id.clone(), Arc::clone(&live));
-    start_readers(
-        reader,
-        live,
-        Arc::clone(shared),
-        instance.spawn.instance_key.clone(),
-    );
-    Ok(Response::Instance(instance))
 }
 
 /// How far ending an instance's process reaches. A guarded process is an agent adapter or a
@@ -510,60 +498,8 @@ fn execute_confirm_input(state: &mut State, operation_key: &str) -> Result<Respo
     Ok(Response::Ok)
 }
 
-fn execute_input(
-    state: &mut State,
-    instance_id: String,
-    bytes: String,
-    operation_key: String,
-    fingerprint: String,
-) -> Result<Response> {
-    if operation_key.is_empty() || operation_key.len() > 128 || fingerprint.len() > 128 {
-        return Ok(error(wire_kind::INVALID_PARAMS, "invalid input identity"));
-    }
-    if let Some((prior_instance, prior_fingerprint, accepted)) = state.inputs.get(&operation_key) {
-        return Ok(
-            if prior_instance == &instance_id && prior_fingerprint == &fingerprint {
-                Response::Accepted { bytes: *accepted }
-            } else {
-                error(wire_kind::IDEMPOTENCY_CONFLICT, "input identity reused")
-            },
-        );
-    }
-    if state.inputs.len() >= 1024 {
-        return Ok(error(
-            "input_pending_limit",
-            "confirm previous input receipts before submitting more",
-        ));
-    }
-    let Some(live) = state.live.get(&instance_id) else {
-        return Ok(error(wire_kind::NOT_FOUND, "process not found"));
-    };
-    if live.exited.load(Ordering::Acquire) {
-        return Ok(error(wire_kind::PROCESS_EXITED, "process has exited"));
-    }
-    let bytes = STANDARD
-        .decode(bytes)
-        .map_err(|_| Error::InvalidBase64Input)?;
-    if bytes.len() > limits::TERMINAL_PAYLOAD_BYTES {
-        return Ok(error(wire_kind::INPUT_TOO_LARGE, "input exceeds 64 KiB"));
-    }
-    let mut output = lock(&live.output, "output")?;
-    let count = match lock(&live.master, "master")?.write(&bytes) {
-        Ok(count) => count,
-        Err(failure) if failure.kind() == io::ErrorKind::WouldBlock => 0,
-        Err(failure) => return Err(failure.into()),
-    };
-    if let Some(pending) = &mut output.pending {
-        pending.input(&bytes[..count]);
-    }
-    state
-        .inputs
-        .insert(operation_key, (instance_id, fingerprint, count));
-    Ok(Response::Accepted { bytes: count })
-}
-
-fn execute_resize(state: &State, instance_id: &str, cols: u16, rows: u16) -> Result<Response> {
-    let Some(live) = state.live.get(instance_id) else {
+fn execute_resize(state: &State, id: &str, size: (u16, u16), tell: bool) -> Result<Response> {
+    let Some(live) = state.live.get(id) else {
         return Ok(error(wire_kind::NOT_FOUND, "process not found"));
     };
     let Some(resizer) = &live.resizer else {
@@ -572,8 +508,21 @@ fn execute_resize(state: &State, instance_id: &str, cols: u16, rows: u16) -> Res
             "terminal PTY required",
         ));
     };
-    resizer.resize(cols, rows)?;
-    Ok(Response::Ok)
+    // No output is taken in while the size changes: what is in is of the old size. The thread that
+    // reads the terminal holds nothing while it reads, and at most waits here to put in what it read.
+    // Meanwhile a program or, on Windows, the console host can be stopped by a full output pipe, and
+    // this call waits for neither: on Unix it is one ioctl, and `ResizePseudoConsole` writes a few
+    // bytes to the host's signal pipe and returns. The host takes the size a moment later, so there
+    // some output after this position can still be of the old size.
+    let output = lock(&live.output, "output")?;
+    resizer.resize(size.0, size.1)?;
+    Ok(if tell {
+        Response::Resized {
+            end_seq: output.retention.end_seq(),
+        }
+    } else {
+        Response::Ok
+    })
 }
 
 fn execute_drain(state: &State, instance_id: &str, from_seq: u64) -> Result<Response> {
@@ -651,6 +600,9 @@ fn start_readers(mut reader: Output, live: Arc<Live>, shared: Arc<Mutex<State>>,
                 Err(_) => break,
             }
         }
+        // Closed before the thread lets go of the process, which says that nothing holds it
+        // (`Live::held`).
+        drop(reader);
         reading.mark_read_done();
     });
     thread::spawn(move || {

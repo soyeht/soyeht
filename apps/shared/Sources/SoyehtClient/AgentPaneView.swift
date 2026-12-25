@@ -9,18 +9,25 @@ public struct AgentPaneView: Sendable {
   /// counter lives outside the view, so a revision is never reused: not after a replaced page,
   /// and not when a disconnect drops the view and a new one is made for the same pane.
   public internal(set) var revisions: [String: UInt64] = [:]
+  /// The newest revision given out to this view: it moves with every message written.
+  private(set) var latestRevision: UInt64 = 0
   private static let revisionClock = OSAllocatedUnfairLock(initialState: UInt64(0))
   public var permission: PermissionRequest?
   public var elicitation: ElicitationRequest?
   public var queue: [PromptItem] = []
   public var queuePaused = false
   public internal(set) var nextTranscriptCursor: String?
+  /// How many times the conversation was started over: a page asked for before one is not of
+  /// this conversation.
+  private(set) var conversation = 0
   public var hasOlderMessages: Bool { nextTranscriptCursor != nil }
   public var notice: String?
   public var authMethods: [AuthMethod] = []
   /// Why the last sign-in did not finish; cleared when the next one starts or succeeds.
   public var signInFailure: String?
   public var harnessSwitch: AgentHarnessSwitchView?
+  /// How many switches of the pane were started while it was held here.
+  public internal(set) var switchesStarted = 0
   /// Where the transcript was left; a reference, so scrolling does not redraw every pane.
   public let scroll = AgentTranscriptScroll()
 
@@ -34,6 +41,14 @@ public struct AgentPaneView: Sendable {
 
   public func revision(of localId: String) -> UInt64 { revisions[localId] ?? 0 }
 
+  /// The engine dropped the transcript (`pane.session_reset`): nothing held belongs to the pane.
+  mutating func clearConversation() {
+    messages = []
+    revisions = [:]
+    nextTranscriptCursor = nil
+    conversation += 1
+  }
+
   private static func order(_ message: TranscriptMessage) -> (UInt64, String) {
     (UInt64(message.seq) ?? 0, message.localId)
   }
@@ -43,10 +58,11 @@ public struct AgentPaneView: Sendable {
   private var tracksEveryMessage: Bool { revisions.count == messages.count }
 
   private mutating func stamp(_ localId: String) {
-    revisions[localId] = Self.revisionClock.withLock { clock in
+    latestRevision = Self.revisionClock.withLock { clock in
       clock &+= 1
       return clock
     }
+    revisions[localId] = latestRevision
   }
 
   @discardableResult mutating func merge(_ incoming: TranscriptMessage) -> MergeCost {
@@ -137,15 +153,15 @@ extension TranscriptMessage {
 }
 
 extension ToolStatus {
-  /// Whether a tool call is over, whichever way: a failed call is a finished one.
-  var isFinished: Bool { self == .completed || self == .failed }
+  /// Whether a tool call is over, whichever way: a failed or cancelled call is a finished one.
+  var isFinished: Bool { self == .completed || self == .failed || self == .cancelled }
 
-  /// How far a tool call has got: waiting, running, or finished (completed or failed).
+  /// How far a tool call has got: waiting, running, or finished.
   fileprivate var progress: Int {
     switch self {
     case .pending: 0
     case .in_progress, .unknown: 1
-    case .completed, .failed: 2
+    case .completed, .failed, .cancelled: 2
     }
   }
 }

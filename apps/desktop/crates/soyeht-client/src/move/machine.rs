@@ -2,7 +2,9 @@
 
 use crate::{Result, attachments::Upload};
 use serde_json::Value;
-use soyeht_protocol::{EventName, MoveManifest, MoveState, MoveUpdatedEvent, Request};
+use soyeht_protocol::{
+    EngineCapability, EventName, MoveManifest, MoveState, MoveUpdatedEvent, Request,
+};
 use std::{
     collections::VecDeque,
     sync::{Condvar, Mutex, OnceLock, PoisonError},
@@ -19,14 +21,22 @@ pub trait Machine: Sync {
     fn upload(&self, request: &Request, upload: &Upload) -> Result<Value>;
     /// As `call`, for a request whose answer carries an attachment (`move.part.get`).
     fn download(&self, request: &Request) -> Result<(Value, Vec<u8>)>;
-    /// The `capabilities` of the engine, as its snapshot lists them.
-    fn capabilities(&self) -> Vec<Value>;
+    /// The `capabilities` of the engine, as its last snapshot lists them; none while it has not
+    /// answered.
+    fn capabilities(&self) -> Option<Vec<Value>>;
     /// The next `move.updated` of `move_id` this connection has received and the carrier has not
     /// read, waiting up to `within`.
     fn next_update(&self, move_id: &str, within: Duration) -> Option<MoveUpdatedEvent>;
     /// The manifest of the last `prepared` this connection saw for `move_id`: what a carrier that
     /// takes up a move needs to send it, until `move.status` holds it (slice M4).
     fn prepared_manifest(&self, move_id: &str) -> Option<MoveManifest>;
+}
+
+/// Whether the engine offers `session-move` (contract 26, section 9.1); none while it has not said.
+pub(super) fn offers_session_move(machine: &dyn Machine) -> Option<bool> {
+    machine
+        .capabilities()
+        .map(|offered| crate::snapshot::offers(&offered, EngineCapability::SessionMove))
 }
 
 /// The time the carrier tells and waits by.

@@ -70,6 +70,8 @@ pub(crate) struct Setup {
     pub destination: Option<crate::destination::Destination>,
     /// The workspace whose avatar screen is open from the first frame, for a replay.
     pub avatar_sheet: Option<String>,
+    /// The sheet of "Move to..." open from the first frame, for a replay.
+    pub move_sheet: Option<soyeht_client::r#move::Held>,
     /// The web view of the window and the signals its pages raise; none where the system has
     /// no web view (a replay has none either).
     pub web: Option<(std::sync::Arc<WebRegistry>, async_channel::Receiver<Signal>)>,
@@ -101,6 +103,8 @@ pub fn run(notice: Notice) {
             std::process::exit(2);
         }
     };
+    // Held until the program ends: an uninstall asked from another window refuses while it is.
+    let _window = soyeht_client::uninstall::announce();
     launch(notice, move || {
         let preferences = local_preferences::directory(&socket);
         // Read before the window opens, so the first frame is already in the chosen theme.
@@ -134,6 +138,7 @@ pub fn run(notice: Notice) {
             tasks: None,
             destination: None,
             avatar_sheet: None,
+            move_sheet: None,
             web,
             login_start,
             update_checks: true,
@@ -142,43 +147,48 @@ pub fn run(notice: Notice) {
     });
 }
 
+/// Binds the keys of every action of the application.
+pub(crate) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new(&shortcuts::QUIT.binding(), Quit, None),
+        KeyBinding::new(
+            &shortcuts::OPEN_FOLDER.binding(),
+            OpenFolder,
+            Some("Workbench"),
+        ),
+        KeyBinding::new(
+            &shortcuts::NEW_TERMINAL.binding(),
+            NewTerminal,
+            Some("Workbench"),
+        ),
+        KeyBinding::new(
+            &shortcuts::NEEDS_YOU.binding(),
+            ToggleInbox,
+            Some("Workbench"),
+        ),
+        KeyBinding::new(&shortcuts::PASTE.binding(), Paste, Some("Workbench")),
+        KeyBinding::new(&shortcuts::COPY.binding(), CopySelection, Some("Workbench")),
+        KeyBinding::new(
+            &shortcuts::CREATE_TASK.binding(),
+            CreateTask,
+            Some("Workbench"),
+        ),
+        KeyBinding::new(
+            &shortcuts::CREATE_AND_DISPATCH_TASK.binding(),
+            CreateAndDispatchTask,
+            Some("Workbench"),
+        ),
+    ]);
+    cx.bind_keys(crate::workbench::pane_key_bindings());
+}
+
 /// Opens the window on what `setup` says, once the application is running.
 pub(crate) fn launch(notice: Notice, setup: impl FnOnce() -> Setup + 'static) {
     application().with_assets(Assets).run(move |cx: &mut App| {
         fonts::register(cx);
         let setup = setup();
         cx.on_action(|_: &Quit, cx| cx.quit());
-        cx.bind_keys([
-            KeyBinding::new(&shortcuts::QUIT.binding(), Quit, None),
-            KeyBinding::new(
-                &shortcuts::OPEN_FOLDER.binding(),
-                OpenFolder,
-                Some("Workbench"),
-            ),
-            KeyBinding::new(
-                &shortcuts::NEW_TERMINAL.binding(),
-                NewTerminal,
-                Some("Workbench"),
-            ),
-            KeyBinding::new(
-                &shortcuts::NEEDS_YOU.binding(),
-                ToggleInbox,
-                Some("Workbench"),
-            ),
-            KeyBinding::new(&shortcuts::PASTE.binding(), Paste, Some("Workbench")),
-            KeyBinding::new(&shortcuts::COPY.binding(), CopySelection, Some("Workbench")),
-            KeyBinding::new(
-                &shortcuts::CREATE_TASK.binding(),
-                CreateTask,
-                Some("Workbench"),
-            ),
-            KeyBinding::new(
-                &shortcuts::CREATE_AND_DISPATCH_TASK.binding(),
-                CreateAndDispatchTask,
-                Some("Workbench"),
-            ),
-        ]);
-        cx.bind_keys(crate::workbench::pane_key_bindings());
+        bind_keys(cx);
         cx.set_menus([
             Menu::new("Soyeht").items([MenuItem::action("Quit Soyeht", Quit)]),
             Menu::new("File").items([MenuItem::action("Open Folder\u{2026}", OpenFolder)]),
@@ -264,7 +274,11 @@ fn open_window(cx: &mut App, setup: Setup, notice: Notice) {
         }),
         ..WindowOptions::default()
     };
-    let opened = cx.open_window(options, |window, cx| build_workbench(setup, window, cx));
+    let opened = cx.open_window(options, |window, cx| {
+        let workbench = build_workbench(setup, window, cx);
+        workbench.update(cx, |_, cx| crate::motion::follow(window, cx));
+        workbench
+    });
     if let Err(error) = opened {
         logging::announce_fatal(
             notice,
@@ -333,6 +347,7 @@ pub(crate) fn build_workbench(
         if let Some(menu) = setup.menu {
             workbench.toggle_menu(menu, cx);
         }
+        workbench.moving = setup.move_sheet;
         if let Some(workspace_id) = setup.avatar_sheet {
             crate::avatar_settings_ui::open_sheet(&mut workbench, &workspace_id, cx);
         }

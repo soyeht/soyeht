@@ -14,12 +14,11 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use soyeht_protocol::{PaneState, Role, method};
+use soyeht_protocol::{PaneState, Role, handshake::HOOK_TIMEOUT_SECONDS, method};
 use std::path::Path;
 
 pub(crate) const CLAUDE_HARNESS_ID: &str = "registry.claude-acp";
 const HOOK_CLIENT: &str = "soyeht-hook";
-const HOOK_TIMEOUT_SECONDS: u64 = 5;
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 enum HookEvent {
@@ -86,29 +85,40 @@ pub(crate) fn terminal_hook_settings(
     }))
 }
 
-/// The events of Claude Code's question dialog (contract 28, section 7): the one that shows it, and
-/// the ones after which it is over. They are the events the settings of a pane already hook.
-const DIALOG_EVENTS: [&str; 5] = [
+/// The events the engine is told of in a Claude Code pane (contract 28, sections 5 and 7): the one
+/// that shows its question dialog, the ones after which it is over, and the start of a tool or of a
+/// subagent, which says it is at work again, a turn that goes on after its end included.
+const DIALOG_EVENTS: [&str; 7] = [
+    "PreToolUse",
+    "SubagentStart",
     "PermissionRequest",
     "PostToolUse",
     "PostToolUseFailure",
     "Stop",
     "UserPromptSubmit",
 ];
+/// What a turn that an API error ends runs, and no `Stop`. A release that does not know the event
+/// shows a settings warning at its start, so it is written only for one known to have it.
+const TURN_FAILURE_EVENT: &str = "StopFailure";
 
 /// Adds to the hooks of a Claude Code in a terminal pane the one that says which session it is, at
 /// its start and when the person resumes or clears it (`pane.view.bind`, contract 28), and the same
 /// command on the events of its question dialog (`pane.view.ask`). The command speaks for the pane
 /// by the binding in its environment, so a harness in an agent pane, which has none, does not get
 /// it.
-pub(crate) fn add_view_hooks(settings: &mut Value, data_directory: &Path) -> Result<()> {
+pub(crate) fn add_view_hooks(
+    settings: &mut Value,
+    data_directory: &Path,
+    turn_failure: bool,
+) -> Result<()> {
     let handler = hook_handler(data_directory, ["__session-hook", CLAUDE_HARNESS_ID])?;
     set_hook_event(
         settings,
         "SessionStart",
         json!([{"hooks":[handler.clone()]}]),
     )?;
-    for event in DIALOG_EVENTS {
+    let failure = turn_failure.then_some(TURN_FAILURE_EVENT);
+    for event in DIALOG_EVENTS.into_iter().chain(failure) {
         // The group of the event holds the hook of the experiment already; this one runs beside it.
         let group = settings
             .get_mut("hooks")
@@ -352,17 +362,23 @@ pub(crate) mod tests {
             ),
         ] {
             let mut settings = held;
-            add_view_hooks(&mut settings, Path::new("/data")).unwrap();
+            add_view_hooks(&mut settings, Path::new("/data"), true).unwrap();
             let group = &settings["hooks"]["PermissionRequest"][0]["hooks"];
             assert_eq!(group.as_array().map(Vec::len), Some(hooks), "{settings}");
-            assert!(settings["hooks"]["SessionStart"][0]["hooks"][0]["args"].is_array());
+            // The start of a tool and of a subagent is told as well, to the pane's own hook.
+            for event in ["SessionStart", "PreToolUse", "SubagentStart", "StopFailure"] {
+                assert_eq!(
+                    settings["hooks"][event][0]["hooks"][0]["args"][2], "__session-hook",
+                    "{event}"
+                );
+            }
         }
     }
 
     #[test]
     fn view_hooks_are_refused_for_settings_they_cannot_be_put_in_not_panicked_at() {
         for mut settings in [json!(5), json!([]), json!({"hooks":5}), json!({"hooks":[]})] {
-            assert!(add_view_hooks(&mut settings, Path::new("/data")).is_err());
+            assert!(add_view_hooks(&mut settings, Path::new("/data"), false).is_err());
         }
     }
 

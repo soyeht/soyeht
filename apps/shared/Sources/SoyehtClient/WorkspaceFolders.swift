@@ -22,7 +22,7 @@ public enum FolderPathProblem: Error, Equatable, Sendable {
 
   public var explanation: String {
     switch self {
-    case .empty: "Type the folder's full path on the Mac."
+    case .empty: "Type the folder's full path on the computer."
     case .notAbsolute:
       "Use the full path from the top of the disk, such as /Users/you/project. A ~ is not expanded."
     }
@@ -61,10 +61,22 @@ public enum WorkspaceFolderPolicy {
     return .success(trimmed)
   }
 
-  /// The last component of a path, which names a workspace made for it.
+  /// The last component of a path an engine sent, written with either separator: it names a
+  /// workspace made for a folder and is how a file or a folder is shown. A path that starts with
+  /// `/` is read by `/` alone, since a backslash is a character of its names. Foundation's path
+  /// methods read only this computer's separator, and are not for an engine's path.
   public static func name(of path: String) -> String {
-    let parts = path.split(whereSeparator: { $0 == "/" || $0 == "\\" })
+    let posix = path.hasPrefix("/")
+    let parts = path.split(whereSeparator: { $0 == "/" || (!posix && $0 == "\\") })
     return parts.last.map(String.init) ?? path
+  }
+
+  /// `tail`, a path written with `/`, inside the folder `path` of an engine, written with the
+  /// separator that folder's path uses.
+  public static func join(_ path: String, _ tail: String) -> String {
+    let separator = path.contains("\\") && !path.contains("/") ? "\\" : "/"
+    let tail = tail.replacingOccurrences(of: "/", with: separator)
+    return path.hasSuffix(separator) ? path + tail : path + separator + tail
   }
 
   /// The workspace already rooted at `path`, which a new one reuses.
@@ -96,10 +108,7 @@ public struct WorkspaceFolderBrowser: Hashable, Sendable {
 
   /// The folder shown, as the path the engine takes for a new workspace.
   public var path: String {
-    guard !relativePath.isEmpty else { return root.path }
-    let separator = root.path.contains("\\") && !root.path.contains("/") ? "\\" : "/"
-    let tail = relativePath.replacingOccurrences(of: "/", with: separator)
-    return root.path.hasSuffix(separator) ? root.path + tail : root.path + separator + tail
+    relativePath.isEmpty ? root.path : WorkspaceFolderPolicy.join(root.path, relativePath)
   }
 
   public var name: String { WorkspaceFolderPolicy.name(of: path) }
@@ -108,18 +117,6 @@ public struct WorkspaceFolderBrowser: Hashable, Sendable {
   public func entering(_ entry: ProjectEntry) -> WorkspaceFolderBrowser {
     var next = self
     next.relativePath = entry.path
-    return next
-  }
-
-  /// The folder above this one, or `nil` at the root.
-  public func leaving() -> WorkspaceFolderBrowser? {
-    guard !relativePath.isEmpty else { return nil }
-    var next = self
-    if let slash = relativePath.lastIndex(of: "/") {
-      next.relativePath = String(relativePath[..<slash])
-    } else {
-      next.relativePath = ""
-    }
     return next
   }
 
@@ -141,6 +138,11 @@ public enum WorkspaceNaming {
 }
 
 extension EngineClient {
+  /// The folder of the workspace of the pane `paneId`: the root its paths are shown against.
+  func workspaceFolder(ofPane paneId: String) -> String? {
+    pane(paneId).flatMap { pane in workspaces.first { $0.workspaceId == pane.workspaceId }?.path }
+  }
+
   /// The workspace for a folder on the Mac. A folder that already has one gets that one back;
   /// otherwise the engine makes it, named `name` or after the folder.
   @discardableResult

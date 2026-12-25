@@ -2,19 +2,18 @@
 //! surface; the header and everything under it are flat.
 
 use super::{
-    cards::{Role, button},
     chip_menu::header_mode_chip,
-    editor::strip,
     menus,
     message_flow::{message_chip, message_rim},
-    ui::{
-        OwnPress, Typeface, column, grow, header_bar, hint, icon, id, pane_card_shell, pressable,
-        row, rule,
-    },
+    pane_questions::{close_question_strip, question_line},
+    race_keep,
+    terminal_harness::running_harness,
+    ui::{OwnPress, Typeface, column, header_bar, hint, icon, id, pane_card_shell, row, rule},
 };
 use crate::{
     assets::Icon,
     open_menu::Menu,
+    pane_ui::PaneUi,
     rename::RenameTarget,
     shortcuts, terminal_view,
     theme::{Palette, desktop, pane_interior, pane_layout, radius, space, type_scale},
@@ -30,8 +29,8 @@ use gpui::{
 use soyeht_client::{
     agent::{TICKER_SEPARATOR, elapsed_text, status_word},
     message_flow::Direction,
-    pane_close::Closing,
     pane_header::cwd_label,
+    pane_reset,
     safe_defaults::permission_chip,
     terminal_state::{self, Severity},
 };
@@ -45,6 +44,8 @@ use std::time::Instant;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
     Loop,
+    /// Start the conversation of an avatar pane over.
+    NewConversation,
     /// Start the slide show of a presentation.
     Present,
     /// Open an agent beside a document.
@@ -61,6 +62,7 @@ impl Action {
     fn icon(self) -> Icon {
         match self {
             Self::Loop => Icon::Timer,
+            Self::NewConversation => Icon::Plus,
             Self::Present => Icon::Play,
             Self::Companion => Icon::Cpu,
             Self::Tasks => Icon::List,
@@ -74,6 +76,7 @@ impl Action {
     fn name(self) -> &'static str {
         match self {
             Self::Loop => "loop",
+            Self::NewConversation => "new-conversation",
             Self::Present => "present",
             Self::Companion => "companion",
             Self::Tasks => "tasks",
@@ -88,6 +91,7 @@ impl Action {
     fn title(self) -> &'static str {
         match self {
             Self::Loop => "Loop and lead controls",
+            Self::NewConversation => pane_reset::ACTION,
             Self::Present => "Present",
             Self::Companion => "Open an agent beside this document",
             Self::Tasks => "Open workspace tasks",
@@ -158,8 +162,9 @@ impl Workbench {
         let question = self
             .panes
             .get(&pane.pane_id)
-            .and_then(|ui| ui.closing.clone())
-            .map(|closing| self.close_question(&pane.pane_id, &closing, palette, cx));
+            .and_then(PaneUi::question)
+            .map(|asked| question_line(&pane.pane_id, asked, palette, cx));
+        let keep_question = race_keep::question(self, &pane.pane_id, cx);
         let received = self
             .state
             .message_flow(&pane.pane_id)
@@ -174,25 +179,11 @@ impl Workbench {
             .child(header)
             .child(rule(palette.well, desktop::HAIRLINE))
             .children(question)
+            .children(keep_question)
             .child(body)
             .when(received, |card| card.child(message_rim(palette)));
         self.drop_target(card, &pane.pane_id, palette, cx)
             .into_any_element()
-    }
-
-    /// The question closing a pane asks, in a line under its header: the Mac's alert, with the
-    /// same words, and Cancel and the close word for answers.
-    fn close_question(
-        &mut self,
-        pane_id: &str,
-        closing: &Closing,
-        palette: &'static Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let owner = pane_id.to_owned();
-        close_question_strip(pane_id, closing, palette, cx, move |this, close, cx| {
-            this.answer_close(&owner, close, cx);
-        })
     }
 
     /// The question closing a workspace asks, in a line under the top bar, while the person has
@@ -234,14 +225,18 @@ impl Workbench {
             &pane.state,
             session.is_some_and(|agent| !agent.auth_methods.is_empty()),
             session.is_some_and(|agent| agent.session_id.is_some()),
+            self.state.is_switching(&pane.pane_id),
         );
         let ticker = view
-            .map(|view| view.ticker(pane.title.as_deref()))
+            .map(|view| view.ticker(pane.title.as_deref(), self.pane_folder(&pane.pane_id)))
             .unwrap_or_default();
         let elapsed = view
             .filter(|_| pane.state.is_turn_running())
             .and_then(|view| view.turn.elapsed(Instant::now()))
             .map(elapsed_text);
+        let keep = is_agent
+            .then(|| race_keep::button(self, pane, cx))
+            .flatten();
         let mode_chip = session.and_then(|agent| {
             let option = agent
                 .options
@@ -273,7 +268,9 @@ impl Workbench {
                 self.state.message_flow(&pane.pane_id),
                 palette,
             ))
+            .children(running_harness(pane, palette))
             .child(doing)
+            .children(super::move_cards::move_chip(pane, cx, self, palette))
             .children(mode_chip.map(|chip| header_mode_chip(self, pane, &chip, palette, cx)))
             .when(is_agent, |header| {
                 header.child(
@@ -289,6 +286,7 @@ impl Workbench {
                         .child(SharedString::from(status)),
                 )
             })
+            .children(keep)
             .children(buttons)
     }
 
@@ -410,7 +408,7 @@ impl Workbench {
                                 Action::Present => this.present(&pane_id, cx),
                                 Action::Companion => this.open_companion(&pane_id, cx),
                                 Action::Tasks => this.open_tasks(cx),
-                                Action::Loop | Action::More => {}
+                                Action::Loop | Action::NewConversation | Action::More => {}
                             }
                         }
                     }))
@@ -441,6 +439,9 @@ impl Workbench {
     fn more_list(&mut self, pane: &Pane, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
         let pane_id = pane.pane_id.clone();
         let connected = self.state.connection == soyeht_client::Connection::Connected;
+        // A terminal shows the row too, dimmed, with the reason (contract 26, section 10.2).
+        let move_row = matches!(pane.mode, PaneMode::Agent | PaneMode::Terminal)
+            .then(|| super::move_cards::move_row(self, cx, palette, pane));
         let mut row = |(action, key, shortcut): (Action, &str, Option<PaneShortcut>),
                        enabled: bool,
                        act: MoreAct| {
@@ -460,12 +461,22 @@ impl Workbench {
             })
         };
         let mut rows = Vec::new();
+        rows.extend(move_row);
         if pane.mode == PaneMode::Agent {
             let loop_menu = Menu::Loop(pane.pane_id.clone());
             rows.push(row(
                 (Action::Loop, "loop", None),
                 true,
                 Box::new(move |this, cx| this.toggle_menu(loop_menu.clone(), cx)),
+            ));
+        }
+        let avatar = self.state.avatar_binding_of(pane).is_some();
+        if pane_reset::offered(&pane.mode, avatar) {
+            let asked = pane.pane_id.clone();
+            rows.push(row(
+                (Action::NewConversation, "new-conversation", None),
+                connected && pane_reset::available(pane),
+                Box::new(move |this, cx| this.ask_before_starting_over(&asked, cx)),
             ));
         }
         let split = pane.pane_id.clone();
@@ -515,8 +526,8 @@ impl Workbench {
                     .id(super::ui::id("terminal", &pane.pane_id))
                     .flex_1()
                     .min_h_0()
-                    .px(px(space::X2))
-                    .pt(px(space::X8))
+                    .px(px(terminal_view::SCREEN_SIDE))
+                    .pt(px(terminal_view::SCREEN_TOP))
                     .on_scroll_wheel(cx.listener({
                         let id = id.clone();
                         move |this, event, _, cx| this.scroll_terminal(&id, event, cx)
@@ -615,6 +626,7 @@ fn ticker_line(
             // The line is cut at the pane's width: the whole of it is in the tooltip.
             div()
                 .id(id("ticker", pane_id))
+                .flex_1()
                 .min_w_0()
                 .truncate()
                 .when(!all.is_empty(), |line| {
@@ -702,42 +714,6 @@ pub(super) fn dot_color(dot: StateDot, palette: &Palette) -> u32 {
     }
 }
 
-/// The line that asks `closing` and takes Cancel or the close word for an answer; `answer`
-/// gets whether to close. `key` tells its buttons from those of other questions on the screen.
-pub(super) fn close_question_strip(
-    key: &str,
-    closing: &Closing,
-    palette: &'static Palette,
-    cx: &mut Context<Workbench>,
-    answer: impl Fn(&mut Workbench, bool, &mut Context<Workbench>) + Clone + 'static,
-) -> AnyElement {
-    let Closing::Confirm {
-        title,
-        message,
-        confirm_title,
-    } = closing
-    else {
-        return div().into_any_element();
-    };
-    let mut answers = Vec::new();
-    for (close, role, text) in [
-        (false, Role::Secondary, "Cancel"),
-        (true, Role::Destructive, confirm_title.as_str()),
-    ] {
-        let answer = answer.clone();
-        answers.push(pressable(
-            button(id(text, key), role, text, palette),
-            true,
-            cx,
-            move |this, cx| answer(this, close, cx),
-        ));
-    }
-    strip(palette)
-        .child(grow().child(SharedString::from(format!("{title} {message}"))))
-        .children(answers)
-        .into_any_element()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -778,6 +754,7 @@ mod tests {
             ["Split pane into columns", "More", "Close this pane"]
         );
         assert_eq!(Action::Loop.title(), "Loop and lead controls");
+        assert_eq!(Action::NewConversation.title(), "New conversation");
         assert_eq!(Action::Tasks.title(), "Open workspace tasks");
         assert_eq!(Action::SplitRows.title(), "Split pane into rows");
     }

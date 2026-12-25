@@ -3,6 +3,7 @@
 use super::Workbench;
 use crate::{destination::Destination, open_menu::Menu};
 use gpui::Context;
+use soyeht_client::new_terminal;
 use std::time::Instant;
 
 impl Workbench {
@@ -18,6 +19,7 @@ impl Workbench {
             if self.menus.is_open(&menu) {
                 match &menu {
                     Menu::Harness(pane_id) => self.begin_switch(pane_id, cx),
+                    Menu::Race(pane_id) => self.begin_race(pane_id, cx),
                     Menu::Settings => self.begin_prefs(cx),
                     Menu::Inbox => crate::inbox_flow::begin(self, cx),
                     _ => {}
@@ -53,6 +55,13 @@ impl Workbench {
             self.forget_cloud_forms_when_prefs_closed();
             cx.notify();
         }
+    }
+
+    /// Lists or folds the harnesses a new terminal can run, in the "+" menu.
+    pub(crate) fn toggle_terminal_harnesses(&mut self, cx: &mut Context<Self>) {
+        let listed = new_terminal::listed(self.state.harnesses());
+        self.menus.toggle_terminal_harnesses(listed);
+        cx.notify();
     }
 
     /// Opens or closes the "More agents" entry of the open harness picker.

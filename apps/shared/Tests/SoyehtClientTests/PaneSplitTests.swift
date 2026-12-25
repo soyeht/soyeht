@@ -12,17 +12,46 @@ private func pane(_ id: String, mode: PaneMode = .terminal, cwd: String = "/repo
   return pane
 }
 
-@Test func aSplitOpensWhatTheSourcePaneIs() {
-  #expect(PaneSplitPolicy.kind(splitting: pane("a")) == .terminal)
-  #expect(PaneSplitPolicy.kind(splitting: pane("a", mode: .editor)) == .terminal)
-  #expect(PaneSplitPolicy.kind(splitting: pane("a", mode: .web)) == .terminal)
+/// The cases of `contracts/vectors/pane-split.json`, which the desktop client passes too.
+@Test func aSplitOpensWhatTheSharedCasesSay() throws {
+  let vector = try ContractVector.load("pane-split")
+  for entry in ContractVector.cases(vector, "cases") {
+    try ContractVector.expectKeys(entry, ["name", "place", "pane", "opens"], "a split case")
+    let name = try need(entry["name"].string, "name")
+    let source = entry["pane"]
+    try ContractVector.expectKeys(
+      source, ["mode", "harness", "url", "private", "projectPath"], name)
+    let mode = try need(source["mode"].string.flatMap(PaneMode.init(rawValue:)), name)
+    var anchor = pane("a", mode: mode)
+    anchor.url = source["url"].string
+    anchor.incognito = source["private"].bool
+    anchor.projectPath = source["projectPath"].string
+    anchor.agent = source["harness"].string.map {
+      AgentSession(
+        harness: $0, version: "1", fingerprint: "f", options: [], authMethods: [], queue: [],
+        draft: false, role: .worker)
+    }
+    let place = try need(entry["place"].string.flatMap(WorkspaceDestination.init), name)
+    let expected = try opened(entry["opens"], name)
+    #expect(PaneSplitPolicy.kind(splitting: anchor, in: place) == expected, "\(name)")
+  }
+}
+
+private func opened(_ expected: JsonValue, _ name: String) throws -> PaneSplitKind {
+  try ContractVector.expectKeys(expected, ["kind", "harness", "url", "private"], name)
+  switch expected["kind"].string {
+  case "terminal": return .terminal
+  case "agent": return .agent(harness: try need(expected["harness"].string, name))
+  case "web":
+    return .web(
+      url: expected["url"].string, incognito: try need(expected["private"].bool, name))
+  default: throw ContractVectorError(description: "\(name) opens no known kind")
+  }
+}
+
+/// The Mac alone asks: its case is not in the shared file.
+@Test func aWritingPaneAsksForItsCompanion() {
   #expect(PaneSplitPolicy.kind(splitting: pane("a", mode: .writing)) == .chooser)
-  var agent = pane("a", mode: .agent)
-  #expect(PaneSplitPolicy.kind(splitting: agent) == .terminal)  // no session yet
-  agent.agent = AgentSession(
-    harness: "claude", version: "1", fingerprint: "f", options: [], authMethods: [], queue: [],
-    draft: false, role: .worker)
-  #expect(PaneSplitPolicy.kind(splitting: agent) == .agent(harness: "claude"))
 }
 
 @Test func theNewPaneStartsInTheSourcePanesFolderElseTheWorkspaces() {
@@ -47,7 +76,8 @@ private func pane(_ id: String, mode: PaneMode = .terminal, cwd: String = "/repo
     case .paneCreate:
       seen.created += 1
       let id = "n\(seen.created)"
-      client.panes.append(pane(id))
+      let mode = params["mode"].string.flatMap(PaneMode.init(rawValue:))
+      client.panes.append(pane(id, mode: mode ?? .terminal))
       return .object(["paneId": .string(id)])
     case .workspaceLayoutSet:
       seen.layoutSets += 1
@@ -101,6 +131,50 @@ private func pane(_ id: String, mode: PaneMode = .terminal, cwd: String = "/repo
   #expect(tree.paneIdsInCanonicalOrder == ["a", "n1"])
 }
 
+/// The shell must start at the width of its own half: what it writes first is kept in the history.
+@MainActor @Test func aSplitStartsTheShellAtTheSizeItsHalfIsThenLaidOutAt() async throws {
+  let room = NewTerminalRoom(
+    stage: PaneLayoutSize(width: 1_400, height: 900), sizing: sizing,
+    halo: PaneLayoutFixture.halo,
+    cell: PaneLayoutFontMetric(characterWidth: 8, lineHeight: 17, pointSize: 13), scrollerWidth: 16)
+  var sizes: [TerminalGrid] = []
+  for axis in [PaneLayoutAxis.horizontal, .vertical] {
+    let seen = Seen()
+    let client = splitClient(workspacePath: "/repo", panes: [pane("a")], seen: seen)
+
+    try await client.split("a", axis: axis, sizing: sizing, room: room)
+
+    let request = try #require(seen.requests(.paneCreate).first)
+    let sent = try TerminalGrid(
+      cols: #require(request["cols"].int), rows: #require(request["rows"].int))
+    let tree = try #require(await storedTree(seen, client))
+    #expect(try room.grid(of: "n1", in: tree) == sent)
+    sizes.append(sent)
+  }
+  #expect(sizes[0].cols < sizes[1].cols)
+  #expect(sizes[0].rows > sizes[1].rows)
+}
+
+@MainActor @Test func aSplitOfARemoteWindowsPaneStartsInItsFolderAsTheEngineGaveIt() async throws {
+  let folder = #"C:\Users\ana\app"#
+  for mode in [PaneMode.terminal, .agent] {
+    let seen = Seen()
+    var anchor = pane("a", mode: mode, cwd: folder)
+    if mode == .agent {
+      anchor.agent = AgentSession(
+        harness: "h", version: "1", fingerprint: "f", options: [], authMethods: [], queue: [],
+        draft: false, role: .worker)
+    }
+    let client = splitClient(workspacePath: folder, panes: [anchor], seen: seen)
+    client.remote = RemoteMachineState(scope: "m1")
+
+    try await client.split("a", axis: .horizontal, sizing: sizing)
+
+    #expect(seen.requests(.workspaceCreate).isEmpty)
+    #expect(seen.requests(.paneCreate).first?["cwd"].string == folder)
+  }
+}
+
 @MainActor @Test func splittingAnAgentOpensAnAgentOfTheSameHarnessInTheSameWorkspace() async throws
 {
   let seen = Seen()
@@ -118,6 +192,32 @@ private func pane(_ id: String, mode: PaneMode = .terminal, cwd: String = "/repo
   #expect(request["mode"].string == PaneMode.agent.rawValue)
   #expect(request["harness"].string == "claude")
   #expect(request["cwd"].string == "/private/tmp/loadtest")
+}
+
+@MainActor @Test func splittingInTheWebPlaceOpensAWebPaneNoAgentHasTouched() async throws {
+  let seen = Seen()
+  var page = pane("a", mode: .web)
+  page.url = "https://example.test/page"
+  page.incognito = true
+  let client = splitClient(workspacePath: "/repo", panes: [page], seen: seen)
+  client.webPanes["a"] = WebPaneView(
+    agentDriving: true, drivingDomain: "example.test", agentHasDriven: true)
+
+  let made = try await client.split("a", axis: .horizontal, sizing: sizing, in: .web)
+
+  #expect(seen.requests(.paneCreate).count == 1)
+  guard case .object(let request)? = seen.requests(.paneCreate).first else {
+    Issue.record("no pane was asked for")
+    return
+  }
+  #expect(request.keys.sorted() == ["idempotencyKey", "incognito", "mode", "url", "workspaceId"])
+  #expect(request["mode"]?.string == PaneMode.web.rawValue)
+  #expect(request["url"]?.string == "https://example.test/page")
+  #expect(request["incognito"] == .bool(true))
+  #expect(client.webPanes[made]?.agentDriving != true)
+  #expect(client.webPanes[made]?.agentHasDriven != true)
+  let tree = try #require(await storedTree(seen, client))
+  #expect(tree.paneIdsInCanonicalOrder == ["a", made])
 }
 
 @MainActor @Test func aWritingPaneIsNotSplitWithoutTheChooser() async throws {

@@ -4,6 +4,7 @@ import SwiftUI
 
 struct WebWorkspace: View {
   @Bindable var client: EngineClient
+  let machines: MachineRegistry
   let webHost: MacWebHost
   let workspaceId: String?
   let viewportSize: CGSize
@@ -18,14 +19,14 @@ struct WebWorkspace: View {
   }
 
   var body: some View {
-    if panes.isEmpty {
+    if panes.isEmpty, case .answers = machines.engineInView {
       WebEmptyState(client: client, workspaceId: workspaceId)
         .padding(EdgeInsets(top: 8, leading: 6, bottom: 6, trailing: 6))
     } else {
       PaneGrid(
-        client: client, webHost: webHost, workspaceId: workspaceId, mode: .web,
-        viewportSize: viewportSize, onClose: onClose, onNewPane: onNewPane, onSplit: onSplit,
-        onTasks: onTasks)
+        client: client, machines: machines, webHost: webHost, workspaceId: workspaceId,
+        mode: .web, viewportSize: viewportSize, onClose: onClose, onNewPane: onNewPane,
+        onSplit: onSplit, onTasks: onTasks)
     }
   }
 }
@@ -40,7 +41,7 @@ private struct WebEmptyState: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
       Text("Open a local server")
         .font(MacTheme.ui(MacTheme.TypeScale.subheading, weight: .bold))
-      Text("Choose a server detected on this Mac, or enter an address.")
+      Text("Choose a server detected on the computer, or enter an address.")
         .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(MacTheme.secondary)
       serverList
@@ -100,6 +101,7 @@ private struct WebEmptyState: View {
         .textFieldStyle(.plain)
         .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .onSubmit { open(address) }
+        .keepsHostPathsOut(of: $address, for: client)
     }
     .padding(.horizontal, MacTheme.Space.x12)
     .frame(height: 28)

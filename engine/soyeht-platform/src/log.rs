@@ -5,7 +5,9 @@
 //! assembled by hand and every value is escaped the same way. A line that is built where
 //! it cannot be written (under a lock, or for a test to read) is a [`Line`].
 
+pub mod repeats;
 pub mod rotating;
+pub mod stderr_rotation;
 pub mod streak;
 
 use crate::fs::set_private_dir;

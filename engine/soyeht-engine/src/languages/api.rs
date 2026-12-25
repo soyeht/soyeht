@@ -1,4 +1,4 @@
-use super::state::Query;
+use super::{retry, state::Query};
 use crate::{
     core::Core,
     dispatch::Outcome,
@@ -33,17 +33,31 @@ impl Core {
         if let Some(result) = self.language_result(&key, &context)? {
             return Ok(Outcome::Reply(result));
         }
+        self.ask_language_server(&key, query, &context, connection, (request_id, method))
+    }
+
+    /// Sends `query` to the server `key`, or keeps it until the server is ready, and leaves the
+    /// request waiting for the answer.
+    pub(super) fn ask_language_server(
+        &mut self,
+        key: &str,
+        query: Query,
+        context: &str,
+        connection: &str,
+        (request_id, method): (Value, &str),
+    ) -> Result<Outcome> {
+        retry::require_process(self, key)?;
         let outbound = self
             .languages
-            .get_mut(&key)
+            .get_mut(key)
             .ok_or_else(|| errors::internal("Language server disappeared"))?
-            .queue(&context, query)?;
+            .queue(context, query)?;
         if let Some(value) = outbound {
-            self.send_language_value(&key, &value)?;
+            self.send_language_value(key, &value)?;
         } else {
-            self.persist_language_server(&key, Vec::new())?;
+            self.persist_language_server(key, Vec::new())?;
         }
-        self.add_language_waiter(&context, connection, request_id, method)?;
+        self.add_language_waiter(context, connection, request_id, method)?;
         Ok(Outcome::Queued)
     }
 
@@ -250,8 +264,8 @@ impl Core {
             let item = FileSymbol {
                 name: symbol.name,
                 kind: symbol.kind,
-                range: super::runtime::wire_range(symbol.range),
-                selection_range: super::runtime::wire_range(symbol.selection_range),
+                range: super::incoming::wire_range(symbol.range),
+                selection_range: super::incoming::wire_range(symbol.selection_range),
             };
             if !push_bounded(&mut items, item, &mut bytes)? {
                 break;
@@ -300,7 +314,7 @@ impl Core {
         Ok(Some(FileLocation {
             workspace_id: workspace.workspace_id.clone(),
             path: resolved.relative,
-            range: super::runtime::wire_range(location.range),
+            range: super::incoming::wire_range(location.range),
         }))
     }
 }

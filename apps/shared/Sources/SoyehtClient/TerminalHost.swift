@@ -15,9 +15,13 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
   private var openFile: (String, FilePathReference) -> Void
   private var openWeb: (String, URL) -> Void
   private var feeding = false
+  /// The replays of a view that has no rule of its own for them, as the Mac's surface has.
+  private var history: TerminalHistoryDrawing?
   private var selection: String?
   private var applyingRemoteSize = false
   private var sizeMode: TerminalSizeMode
+  /// The pane this screen sizes by claim (contract 28, section 6) instead of `pane.resize`.
+  private var claimedPane: String?
   private var requestedSize: (grid: TerminalGrid, at: ContinuousClock.Instant)?
   /// How long a size asked of the engine is waited for before the pane's size is trusted again.
   private static let requestGrace = Duration.seconds(2)
@@ -74,32 +78,57 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
     return true
   }
 
+  /// A paired device's terminal sizes `paneId` to itself while it shows it, or (`nil`) does not.
+  func updateSizeClaim(_ paneId: String?) {
+    guard paneId != claimedPane else { return }
+    claimedPane = paneId
+    selection = nil
+    requestedSize = nil
+  }
+
   func attach(_ view: TerminalView, refresh: Bool = true) {
     view.terminalDelegate = self
-    let sink: (Data, Bool) -> Void = { [weak self, weak view] bytes, reset in
-      guard let self, let view else { return }
-      feeding = true
-      defer { feeding = false }
-      if reset { view.getTerminal().resetToInitialState() }
-      view.feed(byteArray: Array(bytes)[...])
+    guard let paneId else {
+      let output = output(to: view)
+      client.claimTerminalOutput(owner: self, sizes: output.sizes, sink: output.sink)
+      if refresh { client.refreshTerminal() }
+      return
     }
-    if paneId == nil {
-      client.claimTerminalOutput(owner: self, sink: sink)
-    } else {
-      #if !os(macOS)
-        // A board draws several terminals, each taking its own pane's output, and asks for the
-        // pane's screen itself. The Mac surface claims its pane itself.
-        if let paneId {
-          client.claimTerminalOutput(paneId: paneId, owner: self, sink: sink)
-          client.attachBoardTerminal(paneId: paneId, owner: self)
-          return
-        }
-      #endif
-    }
-    if refresh {
-      if let paneId { client.refreshTerminal(paneId) } else { client.refreshTerminal() }
-    }
+    #if os(macOS)
+      // The Mac's surface claims its pane itself, with a history of its own.
+      if refresh { client.refreshTerminal(paneId) }
+    #else
+      // A board draws several terminals, each taking its own pane's output, and asks for the
+      // pane's screen itself.
+      let output = output(to: view)
+      client.claimTerminalOutput(
+        paneId: paneId, owner: self, sizes: output.sizes, sink: output.sink)
+      client.attachBoardTerminal(paneId: paneId, owner: self)
+    #endif
   }
+
+  /// What feeds `view` the output of its pane.
+  private func output(
+    to view: TerminalView
+  ) -> (sizes: TerminalOutputSinks.Sizes, sink: (Data, Bool) -> Void) {
+    let history = TerminalHistoryDrawing(view)
+    history.isShown = view.window != nil
+    self.history = history
+    return (
+      sizes: { history.written($0) },
+      sink: { [weak self, weak view] bytes, reset in
+        guard let self, let view else { return }
+        feeding = true
+        defer { feeding = false }
+        if reset { view.getTerminal().resetToInitialState() }
+        if !history.keeps(bytes, reset: reset) { view.feed(byteArray: Array(bytes)[...]) }
+      }
+    )
+  }
+
+  /// The view came on screen or left it. On a phone and a tablet that is having a window: the
+  /// board makes a card for the open tab only, and a screen that is left loses its views' window.
+  func shown(_ isShown: Bool) { history?.isShown = isShown }
 
   /// Replays the screen after the view changed its grid, so the lines are laid out again from
   /// the pane's own bytes instead of reflowed in place.
@@ -143,7 +172,11 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
       break
     case .request(let grid):
       requestedSize = (grid, .now)
-      resizeTerminal(paneId, grid.cols, grid.rows)
+      if let claimedPane {
+        client.paneSizes.report(claimedPane, grid: grid)
+      } else {
+        resizeTerminal(paneId, grid.cols, grid.rows)
+      }
     case .adopt(let grid):
       applyingRemoteSize = true
       terminal.resize(cols: grid.cols, rows: grid.rows)
@@ -169,7 +202,9 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
   }
 
   public func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-    guard !applyingRemoteSize else { return }
+    // A size the view takes while it draws a history is that of the history, and no pane has it. A
+    // program that sets its own terminal to 80 or 132 columns is asked of the engine as before.
+    guard !applyingRemoteSize, drawnHistory(of: source)?.isDrawing != true else { return }
     perform(
       TerminalSizePolicy.layoutChanged(
         mode: sizeMode, pane: representedPane.map(grid(of:)),
@@ -179,16 +214,30 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
 
   public func send(source: TerminalView, data: ArraySlice<UInt8>) {
     // Replayed control sequences must not become new input to the shell.
-    #if os(macOS)
-      let isReceivingOutput = (source as? TerminalSurface)?.isReceivingOutput == true
-    #else
-      let isReceivingOutput = false
-    #endif
-    guard acceptsInput && !feeding && !isReceivingOutput else { return }
+    guard acceptsInput && !isReceiving(source) else { return }
     #if os(macOS)
       (source as? TerminalSurface)?.noteUserInput()
     #endif
+    if let claimedPane { client.paneSizes.used(claimedPane) }
     sendInput(Data(data))
+  }
+
+  /// Whether the view is being fed output now: what it says then is no act of the person.
+  private func isReceiving(_ view: TerminalView) -> Bool {
+    #if os(macOS)
+      return feeding || (view as? TerminalSurface)?.isReceivingOutput == true
+        || drawnHistory(of: view)?.isDrawing == true
+    #else
+      return feeding || drawnHistory(of: view)?.isDrawing == true
+    #endif
+  }
+
+  private func drawnHistory(of view: TerminalView) -> TerminalHistoryDrawing? {
+    #if os(macOS)
+      return (view as? TerminalSurface)?.history ?? history
+    #else
+      return history
+    #endif
   }
 
   public func setTerminalTitle(source: TerminalView, title: String) {}
@@ -196,7 +245,9 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
   public func scrolled(source: TerminalView, position: Double) {}
   public func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
     guard let workspaceId = representedPane?.workspaceId else { return }
-    if let reference = FilePathReference.parse(link) {
+    if let dialect = client.filePathDialect,
+      let reference = FilePathReference.parse(link, dialect: dialect)
+    {
       openFile(workspaceId, reference)
     } else if let destination = WebLinkRouting.destination(
       for: link, openExternalLinksInSoyeht: true)

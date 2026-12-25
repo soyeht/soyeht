@@ -26,7 +26,10 @@ public struct AgentSubagentGroup: Sendable {
 /// Nests each subagent's messages under its row, so nothing a subagent does
 /// reads as the parent agent's own.
 public enum AgentTranscriptGrouping {
-  public static func entries(_ messages: [TranscriptMessage]) -> [AgentTranscriptEntry] {
+  /// The rows of these messages. A usage report draws nothing (the composer's ring shows it), so it
+  /// is not a row: a transcript could be left at one, and there is no view to go back to.
+  public static func entries(_ transcript: [TranscriptMessage]) -> [AgentTranscriptEntry] {
+    let messages = transcript.filter { $0.kind != .usage }
     let owned = Dictionary(grouping: messages.filter { $0.subagentId != nil }) {
       $0.subagentId ?? ""
     }
@@ -73,17 +76,23 @@ public enum AgentTranscriptGrouping {
   }
 }
 
-/// Which subagent rows are open. Rows start closed so parallel subagents stay
-/// one line each; opening one shows its activity.
-public struct AgentSubagentDisclosure: Equatable, Sendable {
+/// Which rows of a transcript are open: subagents and thoughts. Rows start closed, so that
+/// parallel subagents stay one line each. The conversation view holds it, not the row, which is
+/// made anew when it stops being the newest.
+public struct AgentRowDisclosure: Equatable, Sendable {
   private var expanded: Set<String> = []
 
   public init() {}
 
-  public func isExpanded(_ subagentId: String) -> Bool { expanded.contains(subagentId) }
+  public func isExpanded(_ id: String) -> Bool { expanded.contains(id) }
 
-  public mutating func toggle(_ subagentId: String) {
-    if expanded.remove(subagentId) == nil { expanded.insert(subagentId) }
+  public mutating func toggle(_ id: String) {
+    if expanded.remove(id) == nil { expanded.insert(id) }
+  }
+
+  subscript(open id: String) -> Bool {
+    get { isExpanded(id) }
+    set { if newValue != isExpanded(id) { toggle(id) } }
   }
 }
 
@@ -191,7 +200,7 @@ struct AgentSubagentWaitingStatus: View {
 struct AgentSubagentRow<Entry: View>: View {
   let group: AgentSubagentGroup
   let style: AgentConversationStyle
-  @Binding var disclosure: AgentSubagentDisclosure
+  @Binding var disclosure: AgentRowDisclosure
   let entry: (AgentTranscriptEntry) -> Entry
 
   private var expanded: Bool { disclosure.isExpanded(group.subagentId) }

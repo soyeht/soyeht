@@ -11,6 +11,8 @@ pub const PTY_RETENTION_BYTES: usize = 8388608;
 pub const SEGMENT_BYTES: usize = 524288;
 pub const PANE_RETENTION_BYTES: usize = 33554432;
 pub const TAIL_BYTES: usize = 2097152;
+/// The most sizes the engine keeps for the output of one terminal pane, and a replay carries (ADR 0224): each one makes the client lay out again all it has drawn so far. Older output has the oldest size kept.
+pub const TERMINAL_SIZES: usize = 3;
 pub const EVENT_COUNT: usize = 10000;
 pub const EVENT_DAYS: usize = 7;
 pub const DEVICE_CONNECTIONS: usize = 8;
@@ -25,6 +27,12 @@ pub const PROMPT_QUEUE_COUNT: usize = 64;
 pub const AGENT_MESSAGES_PER_WINDOW: usize = 6;
 pub const AGENT_MESSAGE_WINDOW_SEC: usize = 60;
 pub const AGENT_MESSAGE_BYTES: usize = 60000;
+/// The most messages one terminal pane has open, from every sender together. `agent.message` beyond it is `pane_busy` with the count.
+pub const TERMINAL_MESSAGES_PENDING: usize = 50;
+/// The most of those messages that one sender has. The next is `pane_busy` too, so one sender cannot fill the queue for the others.
+pub const TERMINAL_MESSAGES_PER_SENDER: usize = 10;
+/// How long a message waits for a terminal pane before the engine gives up on it (`expired`), in seconds. A message that ended is kept as long again.
+pub const TERMINAL_MESSAGE_TTL_SEC: usize = 86400;
 /// The longest name (in characters) the engine puts in the header of a message between agents, and the longest it compares when a message names its recipient. A longer name is cut.
 pub const AGENT_NAME_CHARS: usize = 40;
 pub const TRANSCRIPT_PAGE_MESSAGES: usize = 200;
@@ -52,6 +60,8 @@ pub const EDITOR_EDIT_BYTES: usize = 262144;
 /// The longest path a client links as a file reference in text (`path:line`). It bounds the clients' detector; the engine does not enforce it, and `file.open` takes the path the schema allows.
 pub const EDITOR_PATH_BYTES: usize = 4096;
 pub const DIAGNOSTIC_MESSAGE_CHARS: usize = 4096;
+/// The longest name (in characters) of a symbol of a file: the `maxLength` of `FileSymbol.name`. The engine cuts a longer one, with a `…` as its last character.
+pub const FILE_SYMBOL_NAME_CHARS: usize = 512;
 pub const EDITOR_SEARCH_RESULTS: usize = 500;
 pub const EDITOR_HISTORY_VERSIONS: usize = 200;
 pub const EDITOR_HISTORY_BYTES: usize = 52428800;
@@ -230,8 +240,14 @@ pub const RENDERED_VIEW_READ_BYTES: usize = 4194304;
 pub const RENDERED_VIEW_POLL_MS: usize = 500;
 /// How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.
 pub const RENDERED_VIEW_IDLE_POLL_MS: usize = 2000;
+/// How often a conversation a harness keeps in a server is listed for a client that reads a pane which has written nothing since the last listing, in milliseconds. A listing is a process: output of the pane is what brings the next one back to the poll cadence.
+pub const RENDERED_VIEW_SERVED_IDLE_MS: usize = 10000;
 /// How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.
 pub const RENDERED_VIEW_WATCH_SEC: usize = 30;
+/// With `power.keepAwakeOnlyWhileAgentsWork`, how long after the last sign of an agent at work the engine keeps the computer awake, so that it does not sleep between two turns (contract 27, section 7).
+pub const POWER_AGENT_GRACE_SEC: usize = 120;
+/// With `power.keepAwakeOnlyWhileAgentsWork`, how long after the question was asked a pane that waits for the person keeps the computer awake, so that it can be answered from another device (contract 27, section 7).
+pub const POWER_AGENT_WAITING_HOLD_SEC: usize = 1800;
 /// The most answers one `permission_request` of the rendered view offers; the ones after it are dropped.
 pub const RENDERED_VIEW_CHOICES: usize = 8;
 /// The most bytes (UTF-8) of the text one answer types into the pane (its `optionId`). An answer with more is dropped whole, never cut, because cut keys would type something else.
@@ -240,12 +256,22 @@ pub const RENDERED_VIEW_CHOICE_KEYS_BYTES: usize = 16;
 pub const RENDERED_VIEW_CHOICE_LABEL_CHARS: usize = 80;
 /// The most characters of the one line that says what a tool call or a `permission_request` of the rendered view does (a command, a path). A longer line is cut, and a `permission_request` whose line was cut, or is not one plain line, is shown with no answers and `truncated` set: a person never answers a question about a command they were not shown as it runs.
 pub const RENDERED_VIEW_SUMMARY_CHARS: usize = 200;
-/// The most columns, and the most rows, a terminal pane is sized to (`pane.resize` and `pane.size.claim`).
+/// The most columns, and the most rows, a terminal pane is sized to (`pane.create`, `pane.resize` and `pane.size.claim`).
 pub const PANE_MAX_CELLS: usize = 1000;
 /// The most characters of a device's name that `sizedBy` of a pane carries.
 pub const PANE_SIZED_BY_NAME_CHARS: usize = 64;
 /// How long the engine keeps a language server that nothing needs (no editor of its language open, no work unfinished) before it stops it, in milliseconds. Three minutes: enough to look at another file and come back without the server indexing the project again, short enough that an abandoned one gives its memory back.
 pub const LSP_IDLE_GRACE_MS: usize = 180000;
+/// The longest status sequence (`OSC 7501`) of a terminal's output that the engine reads, its two ends included; a longer one is dropped.
+pub const STATUS_SEQUENCE_BYTES: usize = 4096;
+/// The most reports of a harness the engine holds for one terminal pane; the least recently changed goes first.
+pub const STATUS_REPORTS: usize = 64;
+/// The longest `id` of a status report; a report with a longer one is dropped.
+pub const STATUS_ID_BYTES: usize = 128;
+/// The most parts, joined by `/`, of the `id` of a status report.
+pub const STATUS_ID_PARTS: usize = 8;
+/// The longest program name (`app`) of a status report, and the longest part of its `id`.
+pub const STATUS_NAME_BYTES: usize = 32;
 pub const FRAME_KIND_JSON: u8 = 1;
 pub const FRAME_KIND_TERMINAL: u8 = 2;
 pub const FRAME_KIND_ATTACHMENT: u8 = 3;

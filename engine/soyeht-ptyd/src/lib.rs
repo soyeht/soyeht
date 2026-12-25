@@ -15,6 +15,8 @@ pub mod pty;
 mod registry;
 pub mod retention;
 pub mod server;
+mod session;
+pub use session::terminal_environment;
 pub mod shell;
 pub mod wire;
 pub mod wire_kind;

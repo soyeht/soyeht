@@ -7,6 +7,9 @@ import SwiftUI
 struct WorkspaceTrustChip: View {
   @Bindable var client: EngineClient
   let workspaceId: String?
+  /// False in a narrow window (`TopBarLayoutPolicy`): the glyph alone, which its help and its
+  /// accessibility label put in words.
+  var showsLabel = true
 
   var body: some View {
     if let workspaceId,
@@ -17,14 +20,20 @@ struct WorkspaceTrustChip: View {
       } label: {
         HStack(spacing: MacTheme.Space.x4) {
           Image(systemName: chip.restricted ? "lock.shield" : "checkmark.shield")
-          Text(chip.label)
+          if showsLabel { Text(chip.label) }
         }
         .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .semibold))
         .foregroundStyle(MacTheme.secondary)
+        .fixedSize()
+        .frame(
+          minWidth: showsLabel ? nil : MacPaneLayoutMetrics.topBarControlHeight,
+          minHeight: showsLabel ? nil : MacPaneLayoutMetrics.topBarControlHeight
+        )
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .disabled(!client.connected)
+      .paletteFocusRing(Capsule())
       .help(chip.help)
       .accessibilityLabel(chip.help)
       .accessibilityValue(chip.label)

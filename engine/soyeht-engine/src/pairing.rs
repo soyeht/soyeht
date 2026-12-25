@@ -116,6 +116,32 @@ fn refusal(local_human: bool, approval: Approval) -> errors::Error {
     )
 }
 
+/// The window among `windows` that a `pair.begin` names, by `codeId` or, from a device that was
+/// not told of it, by the code. Each window comes with what the caller wants back of it. Every one
+/// is compared, each in constant time.
+pub(crate) fn named_window<'a, T>(
+    code: Option<&str>,
+    code_id: Option<&str>,
+    windows: impl Iterator<Item = (&'a str, T)>,
+) -> Result<(String, T)> {
+    let (given, named_by): (&str, fn(&str) -> String) = match (code, code_id) {
+        (Some(code), None) => (code, str::to_owned),
+        (None, Some(id)) => (id, auth::pair_code_id),
+        _ => {
+            return Err(errors::invalid(
+                "pair.begin names its window by exactly one of code and codeId",
+            ));
+        }
+    };
+    windows
+        .fold(None, |found, (window, of)| {
+            let named = auth::same_token(&named_by(window), given);
+            if named { Some((window, of)) } else { found }
+        })
+        .map(|(window, of)| (window.to_owned(), of))
+        .ok_or_else(|| errors::unauthorized("Pairing code expired or invalid"))
+}
+
 /// What a device reads when its request was denied where the person is.
 fn denial_text(approval: Approval) -> &'static str {
     if approval.asks_for_code() {
@@ -240,6 +266,7 @@ impl Core {
     ) -> Result<Value> {
         let PairBeginParams {
             code,
+            code_id,
             device_name: name,
             device_public_key: key,
             idempotency_key: idem,
@@ -271,6 +298,14 @@ impl Core {
             self.pairing_client_mut(connection)?.pair_request = Some(id.into());
             return Ok(result);
         }
+        let open = StorePort::active_pair_windows(&self.store, self.now_unix())
+            .map_err(errors::storage)?;
+        let (code, expires) = named_window(
+            code.as_deref(),
+            code_id.as_deref(),
+            open.iter()
+                .map(|(window, expires)| (window.as_str(), *expires)),
+        )?;
         if self.approval().asks_for_code() {
             // A window nobody holds (its connection ended, or the engine restarted) has no one
             // to decide for it.
@@ -278,10 +313,6 @@ impl Core {
                 return Err(errors::unauthorized("Pairing code expired or invalid"));
             }
         }
-        let expires = StorePort::active_pair_window_expiry(&self.store, &code, self.now_unix())
-            .map_err(errors::storage)?;
-        let expires =
-            expires.ok_or_else(|| errors::unauthorized("Pairing code expired or invalid"))?;
         let pending = Pending {
             id: Uuid::new_v4().to_string(),
             code,

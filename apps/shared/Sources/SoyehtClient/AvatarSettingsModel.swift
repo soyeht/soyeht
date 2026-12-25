@@ -26,7 +26,7 @@ import SoyehtVoice
 
   var draft: AvatarSettingsDraft
   private var saved: AvatarSettingsDraft
-  @ObservationIgnored private let client: EngineClient
+  @ObservationIgnored let client: EngineClient
   @ObservationIgnored private let kit: AvatarVoiceKit
   @ObservationIgnored private let cache: AvatarPictureCache
   /// The languages whose voice a new choice starts from, most wanted first.
@@ -263,7 +263,7 @@ import SoyehtVoice
 
   /// What the bar under the screen says: a failure, that the connection is down, or what stops Save.
   public var statusText: String? {
-    failure ?? (client.connected ? blocker?.explanation : "Reconnecting to the engine…")
+    failure ?? (client.connected ? blocker?.explanation : PaneMenuAvailability.waitsForEngine)
   }
 
   public var canSave: Bool { blocker == nil && hasChanges && !isSaving && client.connected }

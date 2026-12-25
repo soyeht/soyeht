@@ -55,7 +55,11 @@ struct WebPaneKey: Hashable {
   /// Makes the session of a pane a view is showing, if `reconcile` has not: a net for a page
   /// that draws a web pane without `WebSessionLifecycle.needed` knowing it. Called when the view
   /// appears or the pane changes, never from a body.
-  func ensureSession(for pane: Pane) { synchronize(pane) }
+  /// A remote engine's pane gets none: this computer draws no page on that engine's word.
+  func ensureSession(for pane: Pane, of client: EngineClient) {
+    guard client.drawsWebPanes else { return }
+    synchronize(pane)
+  }
 
   @discardableResult
   private func synchronize(_ pane: Pane) -> MacWebSession {
@@ -68,6 +72,9 @@ struct WebPaneKey: Hashable {
     let session = MacWebSession(
       paneId: pane.paneId, incognito: pane.incognito == true,
       navigationGeneration: pane.generation, viewport: pane.viewport,
+      agentHasDriven: { [weak self] in
+        self?.client?.webPanes[pane.paneId]?.agentHasDriven == true
+      },
       onNavigated: { [weak self] generation, url, title in
         await self?.reportNavigation(
           paneId: pane.paneId, generation: generation, url: url, title: title)
@@ -149,14 +156,22 @@ struct WebPaneKey: Hashable {
   private let pageObservation: WebPageObservation
   @ObservationIgnored
   private var inputMonitor: Any?
+  @ObservationIgnored
+  private var menuObserver: (any NSObjectProtocol)?
+  /// Whether the page is drawn where the person sees it. A pane behind another in a tab group
+  /// stays mounted at the same place, and takes no input.
+  @ObservationIgnored
+  var onScreen = false
   let elementPicker: WebElementPicker
   @ObservationIgnored
   private let reader: WebPageReader
   private var control = WebControlHandoff()
+  @ObservationIgnored
+  private let agentHasDriven: () -> Bool
 
   init(
     paneId: String, incognito: Bool, navigationGeneration: UInt32,
-    viewport: WebViewport?,
+    viewport: WebViewport?, agentHasDriven: @escaping () -> Bool,
     onNavigated: @escaping (UInt64, String, String) async -> Void,
     onConsoleCounts: @escaping (UInt32, UInt32) async -> Void
   ) {
@@ -164,6 +179,7 @@ struct WebPaneKey: Hashable {
     self.incognito = incognito
     self.navigationGeneration = UInt64(navigationGeneration)
     self.viewport = viewport
+    self.agentHasDriven = agentHasDriven
     self.onNavigated = onNavigated
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = incognito ? .nonPersistent() : .default()
@@ -176,11 +192,16 @@ struct WebPaneKey: Hashable {
     elementPicker = WebElementPicker(webView: view)
     reader = WebPageReader(webView: view)
     super.init()
-    inputMonitor = NSEvent.addLocalMonitorForEvents(
-      matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel]
-    ) { [weak self, weak view] event in
+    inputMonitor = NSEvent.addLocalMonitorForEvents(matching: WebPagePersonInput.watched) {
+      [weak self, weak view] event in
       self?.observeHumanInput(event, in: view)
       return event
+    }
+    menuObserver = NotificationCenter.default.addObserver(
+      forName: NSMenu.didSendActionNotification, object: nil, queue: .main
+    ) { [weak self] notification in
+      let action = (notification.userInfo?["MenuItem"] as? NSMenuItem)?.action
+      MainActor.assumeIsolated { self?.observeMenu(action) }
     }
     pageObservation.bind(view)
     webView.navigationDelegate = self
@@ -198,7 +219,10 @@ struct WebPaneKey: Hashable {
 
   var agentCommandRunning: Bool { control.agentCommandRunning }
 
-  func noteHumanInput() { control.noteHumanInput() }
+  func noteHumanInput() {
+    if agentHasDriven() { control.noteAgentDriving() }
+    control.noteHumanInput()
+  }
 
   func handBack() { control.handBack() }
 
@@ -275,7 +299,7 @@ struct WebPaneKey: Hashable {
     else {
       throw ClientFailure.webHost(.internal_error, "The web command access is invalid.")
     }
-    let agentCommand = access != "human"
+    let agentCommand = WebCommandAccess.isAgents(command)
     if agentCommand && !control.beginAgentCommand() {
       throw ClientFailure.webHost(
         .human_took_over, "A person has control of this web pane. Wait for hand-back.")
@@ -386,6 +410,8 @@ struct WebPaneKey: Hashable {
   func stop() {
     if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
     inputMonitor = nil
+    if let menuObserver { NotificationCenter.default.removeObserver(menuObserver) }
+    menuObserver = nil
     elementPicker.navigationStarted()
     webView.stopLoading()
     webView.navigationDelegate = nil
@@ -576,16 +602,15 @@ struct WebPaneKey: Hashable {
   }
 
   private func observeHumanInput(_ event: NSEvent, in view: WKWebView?) {
-    guard let view, event.window === view.window else { return }
-    if event.type == .keyDown {
-      guard let responder = view.window?.firstResponder as? NSView,
-        responder === view || responder.isDescendant(of: view)
-      else { return }
-      noteHumanInput()
-      return
-    }
-    let point = view.convert(event.locationInWindow, from: nil)
-    if view.bounds.contains(point) { noteHumanInput() }
+    guard let view, WebPagePersonInput.takes(event, page: view, onScreen: onScreen) else { return }
+    noteHumanInput()
+  }
+
+  private func observeMenu(_ action: Selector?) {
+    guard
+      WebPagePersonInput.takes(menuAction: action, page: webView, keyWindow: NSApp.keyWindow)
+    else { return }
+    noteHumanInput()
   }
 }
 

@@ -369,6 +369,21 @@ fn engine_feedback_is_durable_prioritized_deduplicated_and_enters_attention() {
 }
 
 #[test]
+fn a_poll_that_finds_nothing_new_writes_and_publishes_nothing() {
+    let profile = FeedbackProfile::new();
+    let red = snapshot(TaskCheckState::Red, TaskReviewState::None, "red-1");
+    let mut core = feedback_core(&profile, vec![red.clone(), red.clone(), red]);
+    core.advance_task_feedback().unwrap();
+    let (writes, cursor) = (core.store.change_counter(), core.store.replay(0).unwrap().0);
+    for _ in 0..2 {
+        core.task_revision_due.clear();
+        core.advance_task_feedback().unwrap();
+    }
+    assert_eq!(core.store.change_counter(), writes);
+    assert_eq!(core.store.replay(0).unwrap().0, cursor);
+}
+
+#[test]
 fn a_log_longer_than_the_prompt_room_keeps_its_last_lines_and_says_it_was_cut() {
     let log = format!("first line\n{}last line", "é".repeat(100));
     let whole = log_end(&log, log.len());

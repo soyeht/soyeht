@@ -8,6 +8,7 @@
 //! clone takes the template of no one (`--template=`: no hook is copied into the new repository).
 
 use super::{Error, Result, git::Git};
+use crate::GitEnvironment;
 use std::path::{Component, Path, PathBuf};
 
 /// Clones `origin` into the new folder `name` under `parent`, which must exist, and returns the
@@ -20,6 +21,7 @@ pub fn clone(
     parent: &Path,
     name: &str,
     protocols: &str,
+    environment: GitEnvironment,
     limits: soyeht_process::Limits,
 ) -> Result<PathBuf> {
     // One plain component: the folder is made by git, under `parent`, and nowhere else.
@@ -35,8 +37,8 @@ pub fn clone(
     if folder.exists() {
         return Err(Error::Io(std::io::ErrorKind::AlreadyExists));
     }
-    super::git::require_modern_git(limits)?;
-    let git = Git::open(parent, limits)?;
+    super::git::require_modern_git(environment, limits)?;
+    let git = Git::open_arrival(parent, environment, limits)?;
     git.call([
         "clone",
         "--quiet",

@@ -53,6 +53,23 @@ pub(super) fn terminate(pid: u32) -> std::io::Result<()> {
     }
 }
 
+/// Whether there is a process `pid`, which [`super::wait_for_exit`] has checked is neither 0, 1
+/// nor this process. One of another account is there too.
+pub(super) fn running(pid: u32) -> std::io::Result<bool> {
+    let pid = libc::pid_t::try_from(pid)
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    // SAFETY: signal 0 sends nothing; it only asks whether the process could be signalled.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return Ok(true);
+    }
+    let error = std::io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::ESRCH) => Ok(false),
+        Some(libc::EPERM) => Ok(true),
+        _ => Err(error),
+    }
+}
+
 /// Whether the child `pid` of this process has ended, without reaping it: until it is reaped
 /// its number, and the group it leads, cannot be given to another process.
 ///
@@ -143,6 +160,12 @@ pub fn kill_trees(leaders: &[u32]) {
     }
 }
 
+/// The parent of each process that runs now.
+pub(super) fn parent_of() -> impl Fn(u32) -> Option<u32> {
+    let parents: BTreeMap<u32, u32> = parent_links().into_iter().collect();
+    move |pid| parents.get(&pid).copied()
+}
+
 /// Every running process, by its parent.
 fn children_by_parent() -> BTreeMap<u32, Vec<u32>> {
     let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
@@ -185,22 +208,46 @@ fn parent_links() -> Vec<(u32, u32)> {
     pids.into_iter()
         .filter(|pid| *pid > 0)
         .filter_map(|pid| {
-            // SAFETY: proc_bsdinfo is plain data that the call fills.
-            let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-            let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-            // SAFETY: the buffer is a proc_bsdinfo of `size` bytes.
-            let read = unsafe {
-                libc::proc_pidinfo(
-                    pid,
-                    libc::PROC_PIDTBSDINFO,
-                    0,
-                    std::ptr::from_mut(&mut info).cast(),
-                    size,
-                )
-            };
-            (read == size).then_some((pid as u32, info.pbi_ppid))
+            // ignored: the process may have exited since the listing
+            let info = bsd_info(pid).ok()?;
+            Some((pid as u32, info.pbi_ppid))
         })
         .collect()
+}
+
+/// What the system's process table says of `pid`: its state, its parent and the rest. A process
+/// that has ended is not found, although its parent has not collected it.
+#[cfg(target_os = "macos")]
+pub(super) fn bsd_info(pid: libc::pid_t) -> std::io::Result<libc::proc_bsdinfo> {
+    // SAFETY: proc_bsdinfo is plain data that the call fills.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: the buffer is a proc_bsdinfo of `size` bytes.
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            std::ptr::from_mut(&mut info).cast(),
+            size,
+        )
+    };
+    match read {
+        _ if read == size => Ok(info),
+        // The call worked and gave another record than the one asked for, so it set no error.
+        1.. => Err(std::io::ErrorKind::InvalidData.into()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+/// What `/proc/PID/stat` says of a process after its name: the state, the parent and the rest. The
+/// name stands in parentheses and can contain any character, a parenthesis included.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(super) fn stat_after_name(pid: u32) -> std::io::Result<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    stat.rsplit_once(')')
+        .map(|(_, after)| after.to_owned())
+        .ok_or_else(|| std::io::ErrorKind::InvalidData.into())
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -213,10 +260,8 @@ fn parent_links() -> Vec<(u32, u32)> {
             // ignored: processes exit during the scan, so an entry that cannot be read is skipped
             let pid: u32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
             // ignored: the process may have exited since the listing
-            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-            // The command name is parenthesized and may contain whitespace.
-            let after_name = stat.rsplit_once(')')?.1;
-            let parent = after_name.split_whitespace().nth(1)?.parse().ok()?;
+            let stat = stat_after_name(pid).ok()?;
+            let parent = stat.split_whitespace().nth(1)?.parse().ok()?;
             Some((pid, parent))
         })
         .collect()
@@ -225,6 +270,7 @@ fn parent_links() -> Vec<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{eventually, is_running};
     use std::{
         io::{BufRead, BufReader},
         os::unix::process::CommandExt,
@@ -233,15 +279,10 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    fn alive(pid: u32) -> bool {
-        // SAFETY: signal 0 only checks that the process exists.
-        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
-    }
-
     fn wait_gone(pid: u32) -> bool {
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
-            if !alive(pid) {
+            if !is_running(pid).unwrap() {
                 return true;
             }
             thread::sleep(Duration::from_millis(20));
@@ -250,7 +291,7 @@ mod tests {
     }
 
     /// A shell that leads a group, with one sleeper in the group and one in a session of its own,
-    /// and the ids of the two sleepers.
+    /// and the ids of the two sleepers. The second has left the group when this returns.
     fn tree_with_an_escaped_child() -> (std::process::Child, [u32; 2]) {
         let mut leader = Command::new("sh")
             .args([
@@ -264,13 +305,17 @@ mod tests {
         let mut lines = BufReader::new(leader.stdout.take().unwrap()).lines();
         let mut next_pid = || lines.next().unwrap().unwrap().parse::<u32>().unwrap();
         let sleepers = [next_pid(), next_pid()];
+        let escaped = sleepers[1] as libc::pid_t;
+        eventually("the second sleeper never left the group", || {
+            // SAFETY: only reads the group of a process this test started.
+            unsafe { libc::getpgid(escaped) == escaped }
+        });
         (leader, sleepers)
     }
 
     #[test]
     fn a_child_that_ended_is_seen_without_being_reaped() {
         let _serial = crate::testing::serialize_processes();
-        let _forks = crate::spawning();
         let mut child = Command::new("sh")
             .args(["-c", "read line"])
             .stdin(Stdio::piped())
@@ -294,11 +339,8 @@ mod tests {
     #[test]
     fn kill_tree_ends_the_group_and_a_descendant_that_left_it() {
         let _serial = crate::testing::serialize_processes();
-        let _forks = crate::spawning();
         let (mut leader, [in_group, escaped]) = tree_with_an_escaped_child();
-        // Give perl time to leave the group before the tree is read.
-        thread::sleep(Duration::from_millis(500));
-        assert!(alive(in_group) && alive(escaped));
+        assert!(is_running(in_group).unwrap() && is_running(escaped).unwrap());
 
         kill_tree(leader.id());
 
@@ -313,10 +355,7 @@ mod tests {
     #[test]
     fn kill_trees_ends_every_tree_it_is_given_and_refuses_pid_zero_and_one() {
         let _serial = crate::testing::serialize_processes();
-        let _forks = crate::spawning();
         let trees: Vec<_> = (0..3).map(|_| tree_with_an_escaped_child()).collect();
-        // Give perl time to leave the groups before the trees are read.
-        thread::sleep(Duration::from_millis(500));
         let mut ids: Vec<u32> = trees.iter().map(|(leader, _)| leader.id()).collect();
         ids.extend([0, 1]);
 
@@ -333,13 +372,15 @@ mod tests {
     #[test]
     fn the_descendants_of_a_process_are_found_by_parent_links() {
         let _serial = crate::testing::serialize_processes();
-        let _forks = crate::spawning();
         let mut shell = Command::new("sh")
             .args(["-c", "sleep 60 & wait"])
             .spawn()
             .unwrap();
-        thread::sleep(Duration::from_millis(300));
-        let found = descendants(&children_by_parent(), shell.id());
+        let mut found = Vec::new();
+        eventually("the shell started nothing", || {
+            found = descendants(&children_by_parent(), shell.id());
+            !found.is_empty()
+        });
         for pid in &found {
             // SAFETY: SIGKILL to a process this test just found below its own child.
             unsafe { libc::kill(*pid as libc::pid_t, libc::SIGKILL) };

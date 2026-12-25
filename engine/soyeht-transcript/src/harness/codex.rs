@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Answer, Dialog, Harness};
+use super::{Answer, Dialog, Harness, Prompt, ShownPrompt};
 use crate::{
     draft::{Decoder, Draft},
     locate,
@@ -24,12 +24,12 @@ pub(super) const HARNESS: Harness = Harness {
     locate: find,
     decoder: || Box::new(Codex),
     dialog: Dialog {
+        told_by_every_release: true,
         // Seen in the program's own dialog (ADR 0194): `y` proceeds and Esc declines, in the
         // dialog of a command. Its hotkeys need no Enter. A patch, a tool of a server and a
-        // permission request are other dialogs. No tool is listed: two calls of one reply are
-        // told together while the first is the one on the screen, so the question held can be
-        // the other one. Answers return when the dialog is bound to the screen.
-        tools: &[],
+        // permission request are other dialogs. Two calls of one reply are told together while
+        // the first one's dialog is on the screen, so the dialog is told from the screen.
+        tools: &["Bash"],
         answers: &[
             Answer {
                 keys: "y",
@@ -42,6 +42,38 @@ pub(super) const HARNESS: Harness = Harness {
                 kind: PermissionOptionKind::RejectOnce,
             },
         ],
+        shown: Some(&crate::shown::ShownDialog::Listed {
+            title: "Would you like to run the following command?",
+            above: &["Environment: ", "Reason: "],
+            mark: "$ ",
+            allow: "1. Yes, proceed (y)",
+            footer: "Press enter to confirm or esc to cancel",
+        }),
+        at_once: false,
+    },
+    // The prompt turns bracketed paste on. When its start hook runs, against the screens before
+    // the prompt, was not seen, so no start counts.
+    prompt: Prompt {
+        bracketed_paste: true,
+        ready_starts: &[],
+        seen_in: "0.169.0",
+        shown: Some(&ShownPrompt {
+            mark: '›',
+            ruled: false,
+            empty: "› Ask Codex to do anything",
+            dialog: &[
+                "esc to cancel",
+                "esc to go back",
+                "esc back",
+                "enter to confirm",
+                "enter select",
+                "enter continue",
+                "press enter to",
+            ],
+            working: &["esc to interrupt"],
+            spinner: &[],
+            status: &['•', '◦'],
+        }),
     },
 };
 

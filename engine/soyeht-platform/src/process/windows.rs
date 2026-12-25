@@ -38,29 +38,59 @@ use windows_sys::Win32::{
             DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
             GetExitCodeProcess, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
             OpenProcess, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-            PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, PROCESS_TERMINATE,
-            STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
-            WaitForSingleObject,
+            PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, PROCESS_SYNCHRONIZE,
+            PROCESS_TERMINATE, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess,
+            UpdateProcThreadAttribute, WaitForSingleObject,
         },
     },
 };
 
 mod programs;
 
+pub(crate) use programs::executable_of;
+pub(super) use programs::parent_of_process;
+
 /// Ends the process `pid` at once, which [`super::terminate`] has checked is neither 0, 1 nor this
 /// process. A process that does not exist is `NotFound`.
 pub(super) fn terminate(pid: u32) -> io::Result<()> {
-    // SAFETY: the call returns an owned handle or null; `owned` takes it over.
-    let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
-    let process = match owned(handle) {
-        Ok(process) => process,
-        Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER.cast_signed()) => {
-            return Err(io::Error::from(io::ErrorKind::NotFound));
-        }
-        Err(error) => return Err(error),
-    };
+    let process = open_process(pid, PROCESS_TERMINATE)?;
     // SAFETY: the handle stays open for the call.
     check(unsafe { TerminateProcess(process.as_raw_handle() as HANDLE, 1) })
+}
+
+/// Opens the process `pid` for `access`. A process that does not exist is `NotFound`.
+fn open_process(pid: u32, access: u32) -> io::Result<OwnedHandle> {
+    // SAFETY: the call returns an owned handle or null; `owned` takes it over.
+    owned(unsafe { OpenProcess(access, 0, pid) }).map_err(|error| {
+        if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER.cast_signed()) {
+            io::ErrorKind::NotFound.into()
+        } else {
+            error
+        }
+    })
+}
+
+/// [`open_process`], where a process that does not exist is `None`: what a caller that asks
+/// whether it runs reads as "no".
+fn open_existing(pid: u32, access: u32) -> io::Result<Option<OwnedHandle>> {
+    match open_process(pid, access) {
+        Ok(process) => Ok(Some(process)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether the process `pid` has not ended yet, for [`super::wait_for_exit`].
+pub(super) fn running(pid: u32) -> io::Result<bool> {
+    let Some(process) = open_existing(pid, PROCESS_SYNCHRONIZE)? else {
+        return Ok(false);
+    };
+    // SAFETY: the handle stays open for the call, which does not wait.
+    match unsafe { WaitForSingleObject(process.as_raw_handle() as HANDLE, 0) } {
+        WAIT_OBJECT_0 => Ok(false),
+        WAIT_TIMEOUT => Ok(true),
+        _ => Err(io::Error::last_os_error()),
+    }
 }
 
 /// How often an ending job is asked whether it is empty.

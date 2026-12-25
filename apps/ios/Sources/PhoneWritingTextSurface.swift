@@ -105,13 +105,9 @@ struct PhoneWritingTextSurface: View {
     _ kind: WritingFormatKind, range: SoyehtProtocol.TextRange, value: String? = nil
   ) {
     let fileId = writing.document.file.fileId
-    Task { @MainActor in
-      do {
-        _ = try await client.formatWritingDocument(
-          fileId: fileId, range: range, kind: kind, value: value)
-      } catch {
-        client.problem = "Could not format the selected text."
-      }
+    client.perform {
+      _ = try await client.formatWritingDocument(
+        fileId: fileId, range: range, kind: kind, value: value)
     }
   }
 

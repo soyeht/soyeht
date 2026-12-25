@@ -6,7 +6,7 @@
 //! or a new column (auxiliary, to its right). In the automatic mode every branch then takes the
 //! share of the minimum size its subtree needs; an arrangement the person made keeps its shares.
 
-use super::{Axis, Branch, Kind, Node, contains, leaf, normalize};
+use super::{Axis, Branch, Kind, Leaf, Node, contains, normalize};
 use soyeht_protocol::Pane;
 
 /// What the weights of an arrangement are measured with: the smallest width and height of a
@@ -146,17 +146,17 @@ fn replace_last(tree: &Node, primary: bool, transform: &dyn Fn(&Node) -> Node) -
     }
 }
 
-/// `tree` with `pane` added. `reweigh` is the automatic mode: every branch takes its share
-/// afterwards.
-pub fn insert(tree: Option<Node>, pane: &Pane, reweigh: bool, sizing: &Sizing) -> Node {
-    let added = leaf(pane);
+/// `tree` with the pane of `added` in it. `reweigh` is the automatic mode: every branch takes its
+/// share afterwards.
+pub fn insert(tree: Option<Node>, added: Leaf, reweigh: bool, sizing: &Sizing) -> Node {
     let Some(tree) = tree else {
-        return added;
+        return Node::V0(added);
     };
-    if contains(&tree, &pane.pane_id) {
+    if contains(&tree, &added.pane_id) {
         return tree;
     }
-    let primary = matches!(&added, Node::V0(only) if is_primary(&only.kind));
+    let primary = is_primary(&added.kind);
+    let added = Node::V0(added);
     let axis = if primary {
         Axis::Horizontal
     } else {

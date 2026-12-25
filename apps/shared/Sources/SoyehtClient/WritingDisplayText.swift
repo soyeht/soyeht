@@ -29,7 +29,7 @@ public enum WritingDisplayText {
   /// pane's own name while the pane has no document yet.
   public static func fileName(path: String?, fallback: String) -> String {
     guard let path else { return fallback }
-    return URL(fileURLWithPath: path).lastPathComponent
+    return WorkspaceFolderPolicy.name(of: path)
   }
 
   /// What a section's list says when it shows no document: the heading, and under it the line
@@ -51,6 +51,68 @@ public enum WritingDisplayText {
   /// The line under the new-document form's fields.
   public static func newDocumentNote(_ section: WritingSection) -> String {
     "The document is created inside the \(section.folderLabel) folder."
+  }
+
+  /// Which lines of the document a pane has, when it does not have all of them.
+  public static func part(_ page: FileReadResult?) -> String? {
+    guard let page, page.isPart else { return nil }
+    return "Lines \(lines(of: page))"
+  }
+
+  /// The line under the page of a writing pane: which part of the document it is, and that the
+  /// document will not open again.
+  public static func footnote(_ page: FileReadResult?, of writing: WritingDocumentView?) -> String?
+  {
+    if let writing, writing.isPastLimits, writing.structure != nil, writing.document.kind != .text {
+      let limits = pastLimits(writing.document.kind, isOpen: true)
+      return part(page).map { "\($0). \(limits)" } ?? limits
+    }
+    return part(page)
+  }
+
+  /// What the person is told when an edit names the whole text and the pane has a part of it.
+  static func editOfPart(_ page: FileReadResult) -> String {
+    "Nothing was changed: only lines \(lines(of: page)) are loaded, not the whole text."
+  }
+
+  static let historyOnItsWay =
+    "Nothing was changed: an Undo or a Redo is still on its way. Try again."
+
+  static func formatOfPart(_ page: FileReadResult) -> String {
+    "\(editOfPart(page)) Select fewer lines to format them."
+  }
+
+  static func copyOfPart(_ page: FileReadResult) -> String {
+    "Copied lines \(lines(of: page))."
+  }
+
+  static func selectionPastPart(_ page: FileReadResult) -> String {
+    "The selection stays as it was: only lines \(lines(of: page)) are loaded."
+  }
+
+  private static func lines(of page: FileReadResult) -> String {
+    let (first, last) = (Int(page.fromLine) + 1, Int(page.toLine))
+    return "\(number(first)) to \(number(last)) of \(number(Int(page.file.lineCount)))"
+  }
+
+  /// What a pane says in place of a document whose structure is past what the engine reads, or
+  /// under one that passed it while it was open.
+  public static func pastLimits(_ kind: WritingKind, isOpen: Bool = false) -> String {
+    let fate = isOpen ? "to open again" : "to show"
+    switch kind {
+    case .screenplay:
+      let (elements, scenes) = (ProtocolLimits.writingElements, ProtocolLimits.writingScenes)
+      return "This screenplay is too long \(fate). "
+        + "It can have \(number(elements)) elements and \(number(scenes)) scenes."
+    case .presentation:
+      return "This presentation is too long \(fate). "
+        + "It can have \(number(ProtocolLimits.writingSlides)) slides."
+    case .text: return "This document is too long \(fate)."
+    }
+  }
+
+  private static func number(_ value: Int) -> String {
+    value.formatted(.number.locale(Locale(identifier: "en_US")))
   }
 
   public static func fontName(_ font: WritingFont) -> String {

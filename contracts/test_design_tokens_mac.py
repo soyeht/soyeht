@@ -26,10 +26,16 @@ ADDED_AFTER_GENERATION = {
     ("paneShell", "flowRimWidth"),
     ("paneShell", "flowRimFadeSeconds"),
     ("paneLayout", "headerTickerMinimumWidth"),
+    # The least width of the list of machines a window can show (contract 22), on the Mac, and the
+    # widest the strip that names the machine on show grows.
+    ("layout", "machineListMinWidth"),
+    ("layout", "machineStripMaxWidth"),
     # The widest the permission mode chip of an agent pane header grows before its name truncates.
     ("paneLayout", "headerModeChipWidth"),
     # The height of the avatar's stage above the conversation, which the Mac and the phone draw.
     ("layout", "avatarStageHeight"),
+    # The narrowest the sheet "Race this prompt" is drawn, on the Mac (contract 30).
+    ("layout", "raceSheetMinWidth"),
     # The side of the avatar's square at the left of, or above, its conversation, on the Mac and in
     # the Windows and Linux app.
     ("layout", "avatarDockSide"),
@@ -43,10 +49,16 @@ ADDED_AFTER_GENERATION = {
     ("layout", "needsYouPickerWidth"),
     ("layout", "needsYouRowHeight"),
     ("layout", "needsYouListMaximumHeight"),
+    # The least the model and effort block of the popover that switches a pane's agent takes, so it
+    # keeps its place while the models load, on the Mac and in the Windows and Linux app.
+    ("layout", "switchConfigurationHeight"),
     ("paneLayout", "terminalFontSizeMinimum"),
     ("paneLayout", "terminalFontSizeMaximum"),
     ("paneLayout", "terminalFontSizeStep"),
-    ("composer", "chipsMinimumWidth"),
+    # The narrowest the composer's model and harness chips are cut to.
+    ("composer", "chipMinimumWidth"),
+    # The least the new-pane prompt's text keeps beside its shortcut hint, on the Mac.
+    ("paneLayout", "newPaneHintTextWidth"),
     ("composer", "contextPercentageWidth"),
     ("glyph", "taskToolbarIcon"),
     ("glyph", "taskToolbarChevron"),
@@ -69,6 +81,13 @@ ADDED_AFTER_GENERATION = {
     ("typeScale", "label"),
 }
 ADDED_AFTER_GENERATION |= {("space", "x24")}
+# The Mac's window at its minimum size: the crash notice came after the generation, and the two
+# least widths of the top bar's names are new.
+ADDED_AFTER_GENERATION |= {
+    ("layout", "crashNoticeWidth"),
+    ("layout", "topBarMachineNameMinimumWidth"),
+    ("layout", "workspaceTabTitleMinimumCharacters"),
+}
 # Floating surfaces (proposal C, ADR 0191): the menu, popover, tooltip, sheet and Preferences share one
 # flat look. Their shadows, sizes and rows are new, so the contract is their only source.
 ADDED_AFTER_GENERATION |= {
@@ -329,6 +348,9 @@ NUMERIC_SOURCES = [
 
 # Metrics the views spelled inline: the old text with the token's number in place.
 INLINE_LITERALS = [
+    (SHARED + "MacPresentationPolicy.swift", "windowInset: {},", "layout", "coverWindowInset"),
+    (MAC + "EditorNavigationPalette.swift", ".frame(width: {})", "layout", "editorPaletteWidth"),
+    (MAC + "WorkspaceWindow.swift", ".frame(width: {}).neoRaised", "layout", "pairRequestWidth"),
     (MAC + "WorkspaceTabBar.swift", "Color.clear.frame(width: {}, height:", "layout", "topBarLeadingInset"),
     (MAC + "AppRail.swift", ".frame(width: {}, height: 1)", "layout", "railDividerWidth"),
     (MAC + "AppRail.swift", ".font(.system(size: {}, weight: .medium))", "glyph", "rail"),
@@ -448,7 +470,6 @@ INLINE_LITERALS = [
         "layout",
         "taskSheetHeight",
     ),
-    (MAC + "TaskWorkspaceViews.swift", ".padding(.top, {})", "layout", "newTaskSheetTopInset"),
     (
         MAC + "TaskWorkspaceViews.swift",
         "Circle().fill(indicatorColor).frame(width: {0}, height: {0})",

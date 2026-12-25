@@ -12,7 +12,7 @@ use crate::{
         interfered_files::{InterferedFiles, Interference},
     },
     errors,
-    hooks::Hooks,
+    hooks::{Hooks, days_in_seconds},
     model::RunningPane,
     pairing_approval::Approval,
     pairing_peers::PairingPeers,
@@ -22,6 +22,7 @@ use crate::{
 mod avatar_packages;
 mod peers;
 mod session_layout;
+mod wake_lock;
 pub use peers::{
     FIXTURE_COMPUTER_NODE, FIXTURE_NODE_KEY, FIXTURE_PHONE_ADDRESS, FIXTURE_PHONE_NODE,
     FIXTURE_TAILNET, FixturePeers, fixture_identity, fixture_node_name,
@@ -42,6 +43,8 @@ const FAIL_AGENT_POLL: &str = "test-fail-agent-poll";
 const DROP_AGENT_BEFORE_POLL: &str = "test-drop-current-agent-before-poll";
 /// Appends one gap to the candidate's screen just before a harness switch commits.
 const ADVANCE_SCREEN_BEFORE_SWITCH: &str = "test-advance-screen-before-harness-switch-commit";
+/// The time of every harness switch is over while this file exists.
+const SWITCH_TIME_IS_OVER: &str = "test-harness-switch-time-is-over";
 /// Makes closing the process a harness switch retired fail.
 const FAIL_OLD_CLOSE: &str = "test-fail-harness-switch-old-close";
 /// Makes the stand-in avatar builder say the face models are not installed while it holds `missing`
@@ -53,6 +56,8 @@ const AVATAR_HOLD: &str = "test-avatar-hold";
 const AVATAR_FACE_FAIL: &str = "test-avatar-face-fail";
 /// Milliseconds the second read of a move's commit waits before it reads the folder.
 const MOVE_COMMIT_DELAY: &str = "test-move-commit-delay-ms";
+/// Starting the second read of a move's commit fails while this file exists.
+const FAIL_MOVE_COMMIT_START: &str = "test-fail-move-commit-start";
 /// Milliseconds the packing of a move waits before it reads the folder.
 const MOVE_PACK_DELAY: &str = "test-move-pack-delay-ms";
 /// Milliseconds the last step of an arrival waits before it writes the work in the worktree.
@@ -69,13 +74,33 @@ const CLONE_LOCAL_ORIGINS: &str = "test-clone-local-origins";
 const MOVE_CLONE_DELAY: &str = "test-move-clone-delay-ms";
 /// Written when that wait starts: git has exited, so a test can stop the engine.
 const MOVE_CLONE_REACHED: &str = "test-move-clone-reached";
+/// While it exists, `pane.view.say` waits before its paste.
+const SAY_HOLD_BEFORE_PASTE: &str = "test-say-hold-before-paste";
+/// While it exists, `pane.view.say` waits after its paste, before it checks for its Enter.
+const SAY_HOLD_AFTER_PASTE: &str = "test-say-hold-after-paste";
 const MOVE_PUSH_DELAY: &str = "test-move-push-delay-ms";
 /// Where the test agent keeps its sessions: the declaration `session_layout::of` reads.
 const SESSION_LAYOUT: &str = "test-session-layout";
 /// The folder the harnesses' records are looked for in: the path this file holds.
 const RECORD_HOME: &str = "test-record-home";
-/// A question of Claude Code about a command gets answers while this file exists.
-const ANSWER_CLAUDE_DIALOG: &str = "test-answer-claude-dialog";
+/// An administrator manages the servers of Claude Code while this file exists.
+const CLAUDE_MANAGED_SERVERS: &str = "test-claude-managed-servers";
+/// Holds the request whose method this file names at its disk work, until the file is gone.
+const HOLD_DISK_WORK: &str = "test-hold-disk-work";
+/// Milliseconds the files of a message may take.
+const PROMPT_FILES_WAIT: &str = "test-prompt-files-wait-ms";
+/// Has a line for each request held there until one goes on, so a test knows they got there and
+/// are there still.
+const DISK_WORK_HELD: &str = "test-disk-work-held";
+/// The line of a request whose thread holds the Core lock while it does its disk work: it is not held
+/// there, for nobody could be served meanwhile, and the file stays.
+const HELD_UNDER_THE_LOCK: &[u8] = b"under the lock\n";
+/// The line a request adds there when it went on because it was held for too long, not because the
+/// test let it go. The file then stays.
+const HOLD_GIVEN_UP: &[u8] = b"given up\n";
+/// How long a held request waits for the marker to go: a test that fails does not hold the engine
+/// for ever. It stays under the deadline of the request's `Offload`.
+const HOLD_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// Recording what an arrival's step made fails when this file holds the step's name (`branch` or
 /// `worktree`).
 const FAIL_MOVE_RECORD: &str = "test-fail-move-record";
@@ -105,15 +130,18 @@ const USAGE_FIXTURES_VARIABLE: &str = "SOYEHT_TEST_USAGE_READER_DIR";
 /// Reads skill folders on the probe instead of by file events, which a loaded machine delivers
 /// late.
 const POLL_SKILLS_VARIABLE: &str = "SOYEHT_TEST_SKILL_POLL";
-/// Milliseconds every flush of a terminal segment to the disk takes, as on a busy machine.
-const SLOW_DISK_VARIABLE: &str = "SOYEHT_TEST_SLOW_DISK_MS";
+/// Set, the disk does not answer while the marker [`HOLD_DISK`] exists: a flush of a terminal
+/// segment and a write of the editor wait for it to go.
+const HELD_DISK_VARIABLE: &str = "SOYEHT_TEST_HELD_DISK";
+/// See [`HELD_DISK_VARIABLE`].
+const HOLD_DISK: &str = "test-hold-disk";
 
 /// Replaces the system's handwriting recognizer with one that reads every writing as one word
 /// after pausing this many milliseconds, as a slow recognizer would.
 const INK_RECOGNIZER_VARIABLE: &str = "SOYEHT_TEST_INK_RECOGNIZER_MS";
 
-/// Milliseconds starting a file-event stream takes, as on a busy machine.
-const SLOW_WATCH_VARIABLE: &str = "SOYEHT_TEST_SLOW_WATCH_MS";
+/// No file-event stream starts while it exists, as when the system's service does not answer.
+const HOLD_WATCH_START: &str = "test-hold-watch-start";
 
 /// Writes one log line for every hold of the Core lock and every request to the supervisor, with
 /// the commits the stores have made so far (see [`crate::measuring`]).
@@ -121,6 +149,10 @@ const MEASURE_COST_VARIABLE: &str = "SOYEHT_TEST_MEASURE_COST";
 
 /// Milliseconds the tick may sleep with no deadline and no event, in place of its second.
 const TICK_CEILING_VARIABLE: &str = "SOYEHT_TEST_TICK_CEILING_MS";
+
+/// Milliseconds of grace after an agent's work; set, the engine holds a stand-in wake lock in
+/// place of the system's (see [`wake_lock`]).
+const KEEP_AWAKE_VARIABLE: &str = "SOYEHT_TEST_KEEP_AWAKE_GRACE_MS";
 
 /// Takes the scan of the local servers out of the engine: it cannot list, so it is never run.
 const NO_PORT_SCAN_VARIABLE: &str = "SOYEHT_TEST_NO_PORT_SCAN";
@@ -147,11 +179,12 @@ impl PortScanPort for NoPortScan {
 
 pub struct FileHooks {
     directory: PathBuf,
-    slow_disk: bool,
+    held_disk: bool,
     usage_fixtures: Option<PathBuf>,
     poll_skills: bool,
     ink_pause: Option<std::time::Duration>,
     tick_ceiling: Option<std::time::Duration>,
+    keep_awake_grace: Option<std::time::Duration>,
     no_port_scan: bool,
     no_user_skills: bool,
     builds_avatars: bool,
@@ -161,23 +194,22 @@ pub struct FileHooks {
 impl FileHooks {
     /// The hooks of an engine whose data lives in `directory`, with the environment it started in.
     pub fn from_environment(directory: &Path) -> Self {
-        let mut slow_disk = false;
-        if let Ok(value) = std::env::var(SLOW_DISK_VARIABLE)
-            && let Ok(pause) = value.parse()
-        {
-            soyeht_store::segments::slow_disk::set(std::time::Duration::from_millis(pause));
-            slow_disk = true;
+        let held_disk = std::env::var_os(HELD_DISK_VARIABLE).is_some();
+        if held_disk {
+            soyeht_store::segments::slow_disk::hold_while(directory.join(HOLD_DISK));
         }
-        if let Ok(value) = std::env::var(SLOW_WATCH_VARIABLE)
-            && let Ok(pause) = value.parse()
-        {
-            crate::file_events::slow_start::set(pause);
-        }
+        crate::file_events::slow_start::hold_while(directory.join(HOLD_WATCH_START));
         let mut ink_pause = None;
         if let Ok(value) = std::env::var(INK_RECOGNIZER_VARIABLE)
             && let Ok(pause) = value.parse()
         {
             ink_pause = Some(std::time::Duration::from_millis(pause));
+        }
+        let mut keep_awake_grace = None;
+        if let Ok(value) = std::env::var(KEEP_AWAKE_VARIABLE)
+            && let Ok(milliseconds) = value.parse()
+        {
+            keep_awake_grace = Some(std::time::Duration::from_millis(milliseconds));
         }
         let mut tick_ceiling = None;
         if let Ok(value) = std::env::var(TICK_CEILING_VARIABLE)
@@ -187,8 +219,9 @@ impl FileHooks {
         }
         Self {
             directory: directory.into(),
-            slow_disk,
+            held_disk,
             tick_ceiling,
+            keep_awake_grace,
             no_port_scan: std::env::var_os(NO_PORT_SCAN_VARIABLE).is_some(),
             no_user_skills: std::env::var_os(NO_USER_SKILLS_VARIABLE).is_some(),
             builds_avatars: std::env::var_os(AVATAR_BUILDER_VARIABLE).is_some(),
@@ -210,6 +243,24 @@ impl FileHooks {
         };
         // A marker that holds no number is the same as no marker: the hook then does nothing.
         text.trim().parse().ok()
+    }
+
+    /// Waits while the marker `name` exists, at most as long as a request may take, and writes
+    /// `<name>-reached` when it starts to.
+    fn held(&self, name: &str) -> Box<dyn FnOnce() + Send> {
+        let held = self.marker(name);
+        let reached = self.marker(&format!("{name}-reached"));
+        Box::new(move || {
+            if !held.exists() {
+                return;
+            }
+            // A marker that cannot be written leaves the test waiting for it, which it reports.
+            std::fs::write(reached, "").unwrap_or_default();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while held.exists() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        })
     }
 }
 
@@ -271,7 +322,7 @@ impl Hooks for FileHooks {
     fn before_switch_commit(&self, pane: &mut RunningPane) -> errors::Result<()> {
         if self.marker(ADVANCE_SCREEN_BEFORE_SWITCH).exists() {
             let from = pane.screen.next_offset();
-            pane.screen.append(Record::Gap {
+            pane.screen.append_deferred(Record::Gap {
                 from,
                 to: from.saturating_add(1),
             })?;
@@ -309,6 +360,10 @@ impl Hooks for FileHooks {
             .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
     }
 
+    fn fail_move_commit_start(&self) -> bool {
+        self.marker(FAIL_MOVE_COMMIT_START).is_file()
+    }
+
     fn move_pack_delay(&self) -> std::time::Duration {
         self.number(MOVE_PACK_DELAY)
             .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
@@ -327,11 +382,6 @@ impl Hooks for FileHooks {
         session_layout::of(&self.marker(SESSION_LAYOUT), harness)
     }
 
-    fn answering_tools(&self, id: &str) -> Option<&'static [&'static str]> {
-        let asked = id == "registry.claude-acp" && self.marker(ANSWER_CLAUDE_DIALOG).is_file();
-        asked.then_some(&["Bash"])
-    }
-
     fn record_home(&self) -> Option<PathBuf> {
         // A marker with no path, or one that does not read, is no marker: the hook then does nothing.
         let Ok(text) = std::fs::read_to_string(self.marker(RECORD_HOME)) else {
@@ -340,8 +390,58 @@ impl Hooks for FileHooks {
         Some(PathBuf::from(text.trim())).filter(|home| home.is_absolute())
     }
 
+    fn before_disk_work(&self, method: &str) {
+        let holds = || {
+            std::fs::read_to_string(self.marker(HOLD_DISK_WORK))
+                .is_ok_and(|text| text.trim() == method)
+        };
+        if !holds() {
+            return;
+        }
+        let held = self.marker(DISK_WORK_HELD);
+        let note = |line: &[u8]| {
+            // A marker that cannot be written leaves the test waiting for it, which it reports.
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&held)
+                .and_then(|mut file| std::io::Write::write_all(&mut file, line))
+                .unwrap_or_default();
+        };
+        if soyeht_process::forbidden().is_some() {
+            return note(HELD_UNDER_THE_LOCK);
+        }
+        note(b"held\n");
+        let limit = std::time::Instant::now() + HOLD_LIMIT;
+        while holds() && std::time::Instant::now() < limit {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if holds() {
+            return note(HOLD_GIVEN_UP);
+        }
+        std::fs::remove_file(&held).unwrap_or_default();
+    }
+
+    fn prompt_files_wait(&self) -> Option<std::time::Duration> {
+        self.number(PROMPT_FILES_WAIT)
+            .map(std::time::Duration::from_millis)
+    }
+
+    fn before_segment_write(&self, pane: &str) -> errors::Result<()> {
+        self.before_disk_work(&format!("pane.write:{pane}"));
+        Ok(())
+    }
+
+    fn claude_managed_servers(&self) -> Option<PathBuf> {
+        Some(self.marker(CLAUDE_MANAGED_SERVERS))
+    }
+
     fn fail_move_arrival(&self) -> bool {
         self.marker(FAIL_MOVE_ARRIVAL).is_file()
+    }
+
+    fn switch_time_is_over(&self) -> bool {
+        self.marker(SWITCH_TIME_IS_OVER).is_file()
     }
 
     fn placed_session_load_ms(&self) -> u64 {
@@ -352,6 +452,14 @@ impl Hooks for FileHooks {
     fn move_push_delay(&self) -> std::time::Duration {
         self.number(MOVE_PUSH_DELAY)
             .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
+    }
+
+    fn view_say_before_paste(&self) -> Box<dyn FnOnce() + Send> {
+        self.held(SAY_HOLD_BEFORE_PASTE)
+    }
+
+    fn view_say_after_paste(&self) -> Box<dyn FnOnce() + Send> {
+        self.held(SAY_HOLD_AFTER_PASTE)
     }
 
     fn move_clone_whole(&self) -> Box<dyn FnOnce() + Send> {
@@ -385,11 +493,21 @@ impl Hooks for FileHooks {
 
     fn move_stage_sec(&self) -> u64 {
         self.number(MOVE_STAGE)
-            .unwrap_or(soyeht_protocol::limits::MOVE_STAGE_DAYS as u64 * 86400)
+            .unwrap_or(days_in_seconds(soyeht_protocol::limits::MOVE_STAGE_DAYS))
     }
 
     fn tick_ceiling(&self) -> Option<std::time::Duration> {
         self.tick_ceiling
+    }
+
+    fn keep_awake_port(&self) -> Option<Box<dyn crate::keep_awake::AwakePort>> {
+        self.keep_awake_grace
+            .is_some()
+            .then(|| Box::new(wake_lock::StandIn) as Box<dyn crate::keep_awake::AwakePort>)
+    }
+
+    fn keep_awake_grace(&self) -> Option<std::time::Duration> {
+        self.keep_awake_grace
     }
 
     fn follows_user_skills(&self) -> bool {
@@ -406,8 +524,8 @@ impl Hooks for FileHooks {
     }
 
     fn editor_disk(&self) -> Option<Box<dyn FileSystemPort>> {
-        self.slow_disk
-            .then(|| Box::new(InterferedFiles(SlowWrites)) as Box<dyn FileSystemPort>)
+        self.held_disk
+            .then(|| Box::new(InterferedFiles(HeldWrites)) as Box<dyn FileSystemPort>)
     }
 
     fn ink_recognizer(&self) -> Option<Box<dyn Recognizer>> {
@@ -423,14 +541,19 @@ impl Hooks for FileHooks {
         self.measures_cost
     }
 
+    fn lock_taken(&self, purpose: &str) {
+        crate::measuring::lock_taken(purpose);
+    }
+
     fn lock_held(
         &self,
         purpose: &str,
         method: &str,
         held: std::time::Duration,
+        costs: &soyeht_platform::hold_cost::Costs,
         waited: std::time::Duration,
     ) {
-        crate::measuring::lock_held(purpose, method, held, waited);
+        crate::measuring::lock_held(purpose, method, held, costs, waited);
     }
 
     fn supervisor_port(&self, port: Box<dyn SupervisorPort>) -> Box<dyn SupervisorPort> {
@@ -473,13 +596,13 @@ impl Recognizer for PausedRecognizer {
     }
 }
 
-/// Makes every write of the editor take as long as the slow-disk setting says (the pause that
-/// delays the flush of a terminal segment), so a test can show what waits for a save.
-struct SlowWrites;
+/// Makes every write of the editor wait for the held disk (as the flush of a terminal segment
+/// does), so a test can show what waits for a save.
+struct HeldWrites;
 
-impl Interference for SlowWrites {
+impl Interference for HeldWrites {
     fn before_write(&self, _path: &Path) -> io::Result<()> {
-        soyeht_store::segments::slow_disk::wait();
+        soyeht_store::segments::slow_disk::wait("save");
         Ok(())
     }
 }

@@ -270,9 +270,11 @@ public enum DesignTokens {
     public static let newPaneFormHeight: CGFloat = 150
     public static let newPaneMetadataHeight: CGFloat = 32
     public static let newPaneCompactFooterHeight: CGFloat = 64
+    public static let newPaneHintTextWidth: CGFloat = 180
   }
 
   public enum Layout {
+    public static let raceSheetMinWidth: CGFloat = 360
     public static let railWidth: CGFloat = 56
     public static let railButtonSize: CGFloat = 36
     public static let railDividerWidth: CGFloat = 24
@@ -282,8 +284,12 @@ public enum DesignTokens {
     public static let workspaceTabHeight: CGFloat = 36
     public static let workspaceTabFace: CGFloat = 28
     public static let workspaceTabMaximumWidth: CGFloat = 216
+    public static let workspaceTabTitleMinimumCharacters: CGFloat = 6
+    public static let topBarMachineNameMinimumWidth: CGFloat = 40
     public static let workspaceOverflowButtonWidth: CGFloat = 44
     public static let workspaceOverflowPopoverWidth: CGFloat = 340
+    public static let machineListMinWidth: CGFloat = 280
+    public static let machineStripMaxWidth: CGFloat = 640
     public static let workspaceOverflowPopoverMaximumHeight: CGFloat = 420
     public static let readinessWidth: CGFloat = 480
     public static let readinessRowHeight: CGFloat = 30
@@ -293,15 +299,19 @@ public enum DesignTokens {
     public static let taskSheetWidth: CGFloat = 460
     public static let taskSheetHeight: CGFloat = 826
     public static let attentionPopoverWidth: CGFloat = 340
+    public static let coverWindowInset: CGFloat = 12
+    public static let editorPaletteWidth: CGFloat = 620
+    public static let pairRequestWidth: CGFloat = 420
+    public static let crashNoticeWidth: CGFloat = 380
     public static let needsYouPickerWidth: CGFloat = 560
     public static let needsYouRowHeight: CGFloat = 48
     public static let needsYouListMaximumHeight: CGFloat = 336
     public static let switchPopoverWidth: CGFloat = 380
     public static let harnessPickerWidth: CGFloat = 420
     public static let harnessListHeight: CGFloat = 260
+    public static let switchConfigurationHeight: CGFloat = 132
     public static let searchFieldHeight: CGFloat = 32
     public static let modelFieldHeight: CGFloat = 30
-    public static let newTaskSheetTopInset: CGFloat = 47
     public static let taskDot: CGFloat = 6
     public static let newTaskSheetWidth: CGFloat = 560
     public static let taskListMinimumWidth: CGFloat = 960
@@ -389,7 +399,7 @@ public enum DesignTokens {
     public static let ringLineWidth: CGFloat = 3
     public static let contextSpacing: CGFloat = 6
     public static let contextHorizontalPadding: CGFloat = 4
-    public static let chipsMinimumWidth: CGFloat = 112
+    public static let chipMinimumWidth: CGFloat = 72
     public static let contextPercentageWidth: CGFloat = 30
   }
 

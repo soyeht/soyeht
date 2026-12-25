@@ -6,7 +6,7 @@ use super::{
     harness_menu::{Pick, Picker},
     keep_awake,
     machines::status_dot,
-    menus,
+    menus, terminal_harness,
     top_bar_popup::{inbox_button, popup_button, with_body},
     ui::{
         ChromeBold, HoverFill, OwnPress, Typeface, chrome_text, edge_fades, folder_row,
@@ -28,7 +28,9 @@ use gpui::{
     ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage,
     Window, div, img, point, prelude::FluentBuilder, px, rgb,
 };
-use soyeht_client::{Connection, avatar_settings::initial, machines, safe_defaults::TrustChip};
+use soyeht_client::{
+    Connection, avatar_settings::initial, machines, safe_defaults::TrustChip, state::name_of,
+};
 use soyeht_protocol::client_policy::PaneShortcut;
 use std::rc::Rc;
 
@@ -102,10 +104,7 @@ impl Workbench {
             .iter()
             .map(|w| (w.workspace_id.clone(), w.name.clone()))
             .collect();
-        let folders: Vec<String> = workspaces
-            .iter()
-            .map(|w| folder_name(&w.path).to_owned())
-            .collect();
+        let folders: Vec<String> = workspaces.iter().map(|w| name_of(&w.path)).collect();
         let selected = self
             .state
             .selected_workspace()
@@ -502,6 +501,9 @@ impl Workbench {
 
 type PaneOpener = fn(&mut Workbench, &mut Context<Workbench>);
 
+/// The row that opens a terminal, which the harnesses of a new terminal are listed under.
+const TERMINAL_ROW: &str = "terminal";
+
 /// The kinds the "+" button opens besides an agent, each with the row's id, its words and what
 /// opens it. A kind the desktop client cannot draw has no row: its place says so instead
 /// (`views::ui::not_available`), so the menu never leads to a pane that is only a notice. A web
@@ -509,7 +511,9 @@ type PaneOpener = fn(&mut Workbench, &mut Context<Workbench>);
 /// pane at all.
 fn open_pane_entries() -> Vec<(&'static str, &'static str, PaneOpener)> {
     let mut entries: Vec<(&'static str, &'static str, PaneOpener)> = vec![
-        ("terminal", "Terminal", |this, cx| this.open_pane(None, cx)),
+        (TERMINAL_ROW, "Terminal", |this, cx| {
+            this.open_pane(None, cx)
+        }),
         ("editor", "Editor", Workbench::open_editor_place),
         ("text", "Text", Workbench::open_new_text),
         (
@@ -546,11 +550,13 @@ impl Workbench {
             cx,
             Workbench::open_start,
         );
+        let machine = super::machines::add_row(cx, palette);
         let mut rows = vec![
             menus::heading(palette, "Start").into_any_element(),
             start,
             menus::heading(palette, "Open a workspace").into_any_element(),
             folder,
+            machine,
         ];
         let recent = menus::folder_rows(
             ("recent-folder", ""),
@@ -574,6 +580,9 @@ impl Workbench {
                     .into_any_element(),
                 None => menus::on_pick(menus::item(palette, id, label), cx, open),
             });
+            if id == TERMINAL_ROW {
+                rows.extend(terminal_harness::menu_rows(self, palette, cx));
+            }
         }
         rows.extend(self.harness_rows(Picker::default(), palette, &pick, cx));
         // The avatar of the workspace, from an engine that has avatars: a workspace with none has no
@@ -733,14 +742,6 @@ enum Beside {
 
 /// The room a strip that clips its tabs leaves around them.
 const TAB_CLEARANCE: f32 = space::X2;
-
-/// The last folder of a workspace's path.
-fn folder_name(path: &str) -> &str {
-    path.trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path)
-}
 
 fn reconnecting_note(palette: &Palette) -> AnyElement {
     row()

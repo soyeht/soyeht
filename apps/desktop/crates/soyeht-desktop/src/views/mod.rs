@@ -32,11 +32,15 @@ mod login_start;
 mod loop_panel;
 mod markdown;
 mod message_flow;
+mod move_cards;
+mod move_sheet;
+mod pane_questions;
 pub(crate) use markdown::Replies;
 mod avatar_face;
 mod avatar_settings;
 mod avatar_voice_sections;
 mod folder_picker;
+mod machine_sheet;
 mod machines;
 pub(crate) mod menus;
 mod option_row;
@@ -56,6 +60,8 @@ mod prefs_voice_cloud;
 mod prefs_voice_runtime;
 mod prelude;
 mod presentation;
+mod race_keep;
+mod race_popover;
 mod rail;
 mod readiness;
 mod resize_handles;
@@ -66,10 +72,13 @@ mod slash;
 mod start;
 mod switch_popover;
 mod tasks;
+mod terminal_harness;
 mod terminal_menu;
 mod theme_swatch;
 mod tiles;
 mod trust_prompt;
+mod uninstall;
+pub(crate) use uninstall::Act as UninstallAct;
 mod web;
 
 pub(crate) use tiles::sizing;
@@ -87,6 +96,8 @@ mod writing;
 use crate::{
     assets::Icon,
     avatar_settings_ui::{self, OpenAvatarSettings},
+    stage::Room,
+    terminal_view::CellSize,
     theme::{desktop, fonts, glyph, pane_layout, space, type_scale},
     workbench::{ToggleInbox, Workbench},
 };
@@ -96,6 +107,7 @@ use gpui::{
     prelude::FluentBuilder, px, relative, rgb,
 };
 use soyeht_client::Connection;
+use soyeht_protocol::client_policy::ENGINE_CONNECTING;
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -108,6 +120,7 @@ impl Render for Workbench {
         self.hold_sheet_keys(window, cx);
         crate::inbox_flow::settle(self, window, cx);
         self.apply_focus_request(window, cx);
+        let on_stage = self.set_stage();
         self.settle_preedit(window, cx);
         self.settle_rename(window, cx);
         self.window.height = f32::from(window.viewport_size().height);
@@ -167,15 +180,25 @@ impl Render for Workbench {
                         row.pl(px(pane_layout::SCREEN_PADDING))
                     })
                     .children(self.rail_open.then(|| self.rail(palette, cx)))
-                    .child(self.stage(palette, cx)),
+                    .child(self.stage(on_stage, palette, cx)),
             )
             .children(
                 self.prefs_open()
                     .then(|| self.preferences_overlay(palette, window.viewport_size(), cx)),
             )
-            .children(folder_picker::sheet(self, cx, palette))
+            .children(folder_picker::sheet(self, cx))
             .children(self.trust_prompt_sheet(cx, palette))
+            .children(move_sheet::move_sheet(self, cx, palette))
+            .children(uninstall::question(
+                palette,
+                cx,
+                &self.uninstall,
+                soyeht_client::uninstall::open_sessions(self.state.panes()),
+                (self.window.width, self.window.height),
+                crate::uninstall_ui::act,
+            ))
             .children(pairing::pairing_sheet(self, cx, palette))
+            .children(machine_sheet::machine_sheet(self, cx))
             .children(avatar_settings::sheet(self, palette, cx))
             .children(resize_handles::handles(window))
             .child(crate::workbench::input_surface(&self.focus, cx));
@@ -198,6 +221,7 @@ impl Workbench {
     ) -> Option<AnyElement> {
         self.workspace_close_question(cx)
             .or_else(|| self.problem_line(cx, palette))
+            .or_else(|| move_cards::unfinished_banner(palette, self, cx))
             .or_else(|| {
                 self.crash_notice_row(palette, cx)
                     .map(IntoElement::into_any_element)
@@ -237,8 +261,36 @@ impl Workbench {
     /// The panes of the selected workspace, tiled as its layout says. The outermost panes keep
     /// the margin the design gives them from the window and the top bar (24); beside the open
     /// rail the first one follows it after the grid's padding.
-    fn stage(&mut self, palette: &'static crate::theme::Palette, cx: &mut Context<Self>) -> Div {
+    fn stage(
+        &mut self,
+        on_stage: tiles::OnStage,
+        palette: &'static crate::theme::Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let outer = pane_layout::SCREEN_PADDING + pane_layout::GRID_PADDING;
+        let left = if self.rail_open {
+            pane_layout::GRID_PADDING
+        } else {
+            outer
+        };
+        // What the panes have is measured whatever the stage shows: a new terminal starts at it.
+        let workbench = cx.entity();
+        let room = gpui::canvas(
+            move |bounds, _, cx| {
+                let size = (
+                    f64::from(f32::from(bounds.size.width)),
+                    f64::from(f32::from(bounds.size.height)),
+                );
+                let cell = CellSize::measure(cx);
+                workbench.update(cx, |this, _| this.stage.room = Some(Room { size, cell }));
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .top(px(outer))
+        .bottom(px(outer))
+        .right(px(outer))
+        .left(px(left));
         let stage = div()
             .flex_1()
             .min_w_0()
@@ -248,12 +300,12 @@ impl Workbench {
             .pt(px(outer))
             .pb(px(outer))
             .pr(px(outer))
-            .pl(px(if self.rail_open {
-                pane_layout::GRID_PADDING
-            } else {
-                outer
-            }));
-        stage.child(self.tiles(palette, cx))
+            .pl(px(left));
+        // The room is placed in the stage, over the same area as the panes.
+        stage
+            .relative()
+            .child(room)
+            .child(self.tiles(on_stage, palette, cx))
     }
 }
 
@@ -261,11 +313,12 @@ impl Workbench {
 /// live connection with no workspace shows the welcome instead.
 pub(crate) fn connection_hint(connection: &Connection) -> Option<&'static str> {
     match connection {
-        Connection::Connecting => Some("Connecting to the engine\u{2026}"),
+        Connection::Connecting => Some(ENGINE_CONNECTING),
         Connection::Starting => Some("Starting the engine\u{2026}"),
         Connection::Connected => None,
-        Connection::Disconnected(_) => {
-            Some("The engine is not running. Start it and this window reconnects.")
-        }
+        Connection::Disconnected(_) => Some(ENGINE_NOT_RUNNING),
     }
 }
+
+/// This computer's engine does not answer, for no reason that is known.
+const ENGINE_NOT_RUNNING: &str = "The engine is not running. Start it and this window reconnects.";

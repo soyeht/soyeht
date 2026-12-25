@@ -46,12 +46,19 @@ private enum PreferencesNavigationItem: CaseIterable, Identifiable {
 
 struct PreferencesPanel: View {
   @Bindable var client: EngineClient
+  let machines: MachineRegistry
+  let onClose: () -> Void
   @State private var section: PreferencesNavigationItem
   @State private var compactSection: PreferencesNavigationItem?
   @State private var selectedUsageProvider: UsageProvider?
 
-  init(client: EngineClient, initialUsageProvider: UsageProvider? = nil) {
+  init(
+    client: EngineClient, machines: MachineRegistry, initialUsageProvider: UsageProvider? = nil,
+    onClose: @escaping () -> Void
+  ) {
     self.client = client
+    self.machines = machines
+    self.onClose = onClose
     _section = State(initialValue: initialUsageProvider == nil ? .harnesses : .usage)
     _compactSection = State(initialValue: initialUsageProvider == nil ? nil : .usage)
     _selectedUsageProvider = State(initialValue: initialUsageProvider)
@@ -64,7 +71,7 @@ struct PreferencesPanel: View {
           compactPreferences
         } else {
           HStack(spacing: 0) {
-            PreferencesSidebar(client: client, selection: $section)
+            PreferencesSidebar(client: client, selection: $section, onClose: onClose)
             Rectangle().fill(MacTheme.well).frame(width: 1)
             preferenceDetail(section)
           }
@@ -102,6 +109,7 @@ struct PreferencesPanel: View {
           Spacer()
           Text(compactSection.title)
             .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
+          closeButton
         }
         .padding(.horizontal, MacTheme.Space.x8)
         preferenceDetail(compactSection)
@@ -109,9 +117,13 @@ struct PreferencesPanel: View {
     } else {
       ScrollView(.vertical) {
         VStack(alignment: .leading, spacing: MacTheme.Space.x6) {
-          Text("Preferences")
-            .font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
-            .padding(.horizontal, MacTheme.Space.x8)
+          HStack {
+            Text("Preferences")
+              .font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
+            Spacer()
+            closeButton
+          }
+          .padding(.horizontal, MacTheme.Space.x8)
           ForEach(PreferencesNavigationItem.allCases) { item in
             compactButton(item)
           }
@@ -120,6 +132,10 @@ struct PreferencesPanel: View {
       }
       .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
     }
+  }
+
+  private var closeButton: some View {
+    SheetCloseButton(action: onClose).accessibilityIdentifier("preferences-close")
   }
 
   private func compactButton(_ candidate: PreferencesNavigationItem) -> some View {
@@ -148,7 +164,7 @@ struct PreferencesPanel: View {
 
   @ViewBuilder private func preferenceDetail(_ selected: PreferencesNavigationItem) -> some View {
     switch selected {
-    case .general: GeneralPreferencesPanel(client: client)
+    case .general: GeneralPreferencesPanel(client: client, machines: machines)
     case .appearance: ThemePreferencesPanel()
     case .harnesses: PreferencesHarnesses(client: client)
     case .usage:
@@ -173,12 +189,18 @@ struct PreferencesPanel: View {
 private struct PreferencesSidebar: View {
   @Bindable var client: EngineClient
   @Binding var selection: PreferencesNavigationItem
+  let onClose: () -> Void
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
-      Text("Preferences")
-        .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
-        .padding(.horizontal, MacTheme.Space.x4)
+      HStack {
+        Text("Preferences")
+          .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
+        Spacer()
+        SheetCloseButton(action: onClose).accessibilityIdentifier("preferences-close")
+      }
+      .padding(.leading, MacTheme.Space.x4)
+      .padding(.trailing, MacTheme.Space.x12)
       Color.clear.frame(height: MacTheme.Space.x8)
       ForEach(PreferencesNavigationItem.allCases) { item in
         sidebarButton(item)

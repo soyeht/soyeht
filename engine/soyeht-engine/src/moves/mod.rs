@@ -21,6 +21,7 @@
 //! - `materialize`, `arrival` and `start`: the worktree, the pane that is not started and the
 //!   start of its agent after the source committed;
 //! - `clean`: the worktree a move made, and its removal;
+//! - `references`: the end of the references a move made in a repository, on either side;
 //! - `stage`: the parts on disk, the end of a target's move and its expiries.
 
 mod arrival;
@@ -37,6 +38,7 @@ mod prepare;
 mod push;
 mod put;
 mod receive;
+mod references;
 mod repo_key;
 mod stage;
 mod start;
@@ -50,7 +52,7 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    ErrorData, ErrorKind, MoveRefusal, MoveSide, RpcError, error_code, limits, method,
+    ErrorData, ErrorKind, MoveRefusal, MoveSide, MoveState, RpcError, error_code, limits, method,
     move_rules::SECRET_NAMES,
 };
 use soyeht_vcs::carry::{Author, Limits, Rules};
@@ -79,6 +81,10 @@ pub(crate) struct Progress {
     expiry_ms: i64,
     /// When `clone::sweep` last looked for a clone no move owns; none since the engine started.
     sweep_ms: Option<i64>,
+    /// The pace of a commit's give-back the store would not take.
+    give_back: commit::Retry,
+    /// The looks for references that stayed long enough.
+    references: references::Looks,
 }
 
 impl Progress {
@@ -107,18 +113,22 @@ impl Progress {
     /// Whether the sweep of clones is due at `now_ms`: at the first look and then `every`
     /// seconds after the last, and if so, that it was made.
     fn sweep_due(&mut self, now_ms: i64, every: i64) -> bool {
-        let due = self
-            .sweep_ms
-            .is_none_or(|last| now_ms.saturating_sub(last) >= every.saturating_mul(1000));
-        if due {
-            self.sweep_ms = Some(now_ms);
-        }
-        due
+        first_and_every(&mut self.sweep_ms, now_ms, every)
     }
 
     fn forget(&mut self, move_id: &str) {
         self.last_ms.remove(move_id);
     }
+}
+
+/// Whether a periodic look is due at `now_ms`: the first one, and then `every` seconds after the
+/// last. If so, `last_ms` says it was made.
+fn first_and_every(last_ms: &mut Option<i64>, now_ms: i64, every: i64) -> bool {
+    let due = last_ms.is_none_or(|last| now_ms.saturating_sub(last) >= every.saturating_mul(1000));
+    if due {
+        *last_ms = Some(now_ms);
+    }
+    due
 }
 
 pub(crate) fn handles(method: &str) -> bool {
@@ -139,13 +149,33 @@ pub(crate) fn handles(method: &str) -> bool {
     )
 }
 
-/// The work of the tick: the packing and the fences of the moves that begin here, and the end of
-/// the moves nobody carries on.
+/// Whether the engine is at a step of a move: every job and hold of one has a key that begins so.
+pub(crate) fn working(core: &Core) -> bool {
+    core.background.any_under("move-")
+}
+
+/// Whether an open pane says its move is in `state`, which the tick asks before the store.
+fn any_pane_is(core: &Core, state: MoveState) -> bool {
+    core.panes.values().any(|running| {
+        running
+            .stored
+            .pane
+            .r#move
+            .as_ref()
+            .is_some_and(|held| held.state == state)
+    })
+}
+
+/// The work of the tick: the packing and the fences of the moves that begin here, the commits no
+/// read is under way for, and the end of the moves nobody carries on.
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
+    // First, so that no other step's failure keeps a row `committing`.
+    commit::advance(core);
     prepare::advance(core)?;
     native::settle::settle(core)?;
     stage::expire(core)?;
-    clone::sweep(core)
+    clone::sweep(core)?;
+    references::expire(core)
 }
 
 /// Routes a request of the `move` family, but `move.part.put`, which comes with the bytes of its
@@ -220,7 +250,13 @@ pub(crate) fn rules() -> Rules {
         email: "move@soyeht.invalid".into(),
     };
     // The module asks the file system whether names fold case, in the folder it works in.
-    Rules::new(limits, author, SECRET_NAMES, None)
+    Rules::new(
+        limits,
+        author,
+        SECRET_NAMES,
+        None,
+        crate::agents::environment::git_probe,
+    )
 }
 
 /// A refusal of a step of a move, which a client reads as `move_refused` with the reason and the

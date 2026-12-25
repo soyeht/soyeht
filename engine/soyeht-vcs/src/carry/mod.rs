@@ -36,12 +36,13 @@ mod submodule;
 
 pub use apply::apply;
 pub use branch::{BranchKind, BranchPlan, expect_branch, plan_branch};
-pub use capture::{Capture, CaptureRequest, Manifest, capture, expire};
+pub use capture::{Capture, CaptureRequest, Manifest, capture, delete_references};
 pub use clone::clone;
 pub use error::{Error, Operation, Refusal, Result};
 pub use git::{is_move_id, is_object_id};
 pub use identify::{Identity, identify};
 pub use inspect::{Inspection, inspect};
+pub use lfs::{LfsLeft, pointers_left};
 pub use paths::check_paths;
 pub use plan::LeftBehind;
 pub use push::{Pushed, push};

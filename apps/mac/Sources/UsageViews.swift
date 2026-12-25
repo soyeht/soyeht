@@ -141,6 +141,9 @@ struct UsageRing: View {
       .frame(width: DesignTokens.UsageRing.diameter, height: DesignTokens.UsageRing.height)
     }
     .buttonStyle(.plain)
+    .paletteFocusRing(
+      RoundedRectangle(cornerRadius: MacTheme.Radius.compact, style: .continuous)
+    )
     .help("\(reading.provider.displayName) usage")
     .accessibilityLabel("\(reading.provider.displayName) usage \(presentation.percentage)")
     .accessibilityValue(presentation.isStale ? "Last known reading" : "")
@@ -266,7 +269,7 @@ struct UsageSettingsDetail: View {
         }
         .buttonStyle(.floatingSecondary)
       }
-      Text("Subscription windows reported by the provider tools signed in on this Mac.")
+      Text("Subscription windows reported by the provider tools signed in on the computer.")
         .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(MacTheme.secondary)
       ViewThatFits(in: .horizontal) {

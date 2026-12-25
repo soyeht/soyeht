@@ -219,6 +219,7 @@ pub(super) fn create_schema() -> Value {
             ("permissionMode", id()),
             ("dependencies", strings()),
             ("dispatch", json!({"type":"boolean"})),
+            ("raceId", id()),
         ]),
         &["title", "mustNotChange"],
     )
@@ -524,6 +525,11 @@ pub(super) fn web_since_schema() -> Value {
     )
 }
 
+/// One side of a web pane's viewport, in pixels.
+fn extent() -> Value {
+    integer(1, soyeht_protocol::limits::WEB_EXTENT_MAX as i64)
+}
+
 pub(super) fn web_resize_schema() -> Value {
     object(
         fields(&[
@@ -532,8 +538,8 @@ pub(super) fn web_resize_schema() -> Value {
                 "preset",
                 json!({"type":"string","enum":["iphone_se","iphone_15_pro","ipad","responsive"]}),
             ),
-            ("width", integer(1, 16_384)),
-            ("height", integer(1, 16_384)),
+            ("width", extent()),
+            ("height", extent()),
             ("rotate", boolean()),
         ]),
         &["paneId"],

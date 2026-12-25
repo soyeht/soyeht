@@ -10,8 +10,11 @@ No build, no restricted vocabulary needed. When there is one (FORBIDDEN_TERMS, e
 1. `git fetch origin main`: the ratchets compare with the merge-base and fail without it.
 2. The cheap `always` checks of the gate. The list is read from `check_all.sh --list --tier
    fast` and each step runs through `check_all.sh --only ID`, so the commands live in one place
-   and a new `always` check joins the precheck by being added to the gate. A `:unit` step (the
-   tests of a gate script) runs only when the script it tests, or the test, changed.
+   and a new `always` check joins the precheck by being added to the gate. That includes its
+   `:unit` steps, whatever changed: many of those tests read the sources of the engine and the
+   apps, so a change to a source can fail them. The unit steps of the `gate_scripts` area join
+   when the gate lists them (a script changed), and the slow ones among them (`SLOW_UNITS`) only
+   when the script they test, or the test, changed.
 3. The commit messages of `BASE..HEAD` (and `--pr-text FILE`, the title and body you are about
    to give `gh pr create`) for AI attribution; with the vocabulary, the full scan too. The same
    text is the event of the gate steps, so its `Verification change:` and `Test growth
@@ -26,11 +29,17 @@ No build, no restricted vocabulary needed. When there is one (FORBIDDEN_TERMS, e
 Every failing check is reported, not only the first. Exit code 1 when any failed, 2 when the
 precheck itself could not run. The merge gate is `check_all.sh --tier fast`; this is not a
 substitute for it, only what to run first.
+
+The checks of 2 to 5 run several at a time: 4, or `SOYEHT_PRECHECK_JOBS` (a whole number from 1
+to 16; anything else is an error). The report keeps the order above, each check's output whole. With 1
+they run one after another. The checks of `RUN_ALONE` run after the others, one at a time, and
+those of `NOT_TOGETHER` never beside each other.
 """
 
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import re
@@ -38,12 +47,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
+import gate_timings
 from forbidden_terms import VocabularyMissing, load_vocabulary
 from gate_base import BaseError, resolve_base
 
@@ -60,16 +72,37 @@ IMPORT = re.compile(r"^\s*(?:import|from)\s+(\w+)", re.MULTILINE)
 # Swift are not among them and fail `--strict`).
 FORMAT_STEP = re.compile(r"^\s*step\s+swift\s+\S+\s+swift:format-lint\s+swift format lint --strict "
                          r"--recursive (.+)$", re.MULTILINE)
-# Unit steps that take minutes: they run only when the script they test, or a module that
-# script imports (at any depth), changed. The other unit steps take seconds and all run when
-# any gate tooling changed.
+# Unit steps that build repositories and take from several seconds to minutes: they run only when the
+# script they test, or a module that script imports (at any depth), changed. The other unit steps run
+# whenever the gate lists them. The area of a step says what can break it, so an `always` step is never here:
+# its test may read any file of the repository.
 SLOW_UNITS = ("post-merge:unit", "post-merge-editor:unit", "post-merge-flakes:unit",
-              "post-merge-remote:unit", "post-merge-halves:unit", "post-merge-load:unit", "main-watch:unit")
-GATE_TOOLING = ("scripts/", ".githooks/", ".github/")
+              "post-merge-remote:unit", "post-merge-halves:unit", "post-merge-load:unit",
+              "post-merge-control:unit", "main-watch:unit", "main-watch-baseline:unit")
+GATE_TOOLING = ("scripts/", ".githooks/")
 FETCH_TIMEOUT_SECONDS = 60
 # The checks that are not run as cheap steps: the precheck does them itself, or last.
 OWN_STEPS = ("forbidden-terms:scan",)
 QUALITY_STEP = "quality:check"
+JOBS_ENV = "SOYEHT_PRECHECK_JOBS"
+DEFAULT_JOBS = 4
+# The longest check sets the wall time long before this many; each one started beyond the cores only
+# slows tests that have deadlines of their own.
+MAX_JOBS = 16
+# Checks that never run beside another one, each with its reason. They close the report.
+RUN_ALONE = {
+    QUALITY_STEP: "its scan runs many processes under a deadline, and `quality:unit` and `quality-ratchet:unit` "
+                  "install the same jscpd",
+    "contracts:unit": "in a clone without the commit its token tests compare with, it fetches it into the repository",
+}
+# Checks that never run beside each other, though they do beside the rest, each with its reason.
+NOT_TOGETHER = {
+    "quality:unit": "in a fresh checkout it installs the duplication scanner under scripts/quality",
+    "quality-ratchet:unit": "the same install into the same folder, which `npm ci` empties first",
+}
+# Started before the others, though reported in their place: with the vocabulary, the scan of the whole
+# tree is the longest check, and the end would wait for it alone if it started where it is listed.
+START_FIRST = ("messages",)
 # What a passing step says that an author wants to see before the push: the test code the change
 # adds against the limit of `growth_gate.py` and the allowance that covers it, the tests the change
 # removes, the steps it changes and the weakening a `Verification change:` line waives.
@@ -100,6 +133,16 @@ def git(*arguments: str) -> str:
     if result.returncode:
         raise RuntimeError(f"git {' '.join(arguments)}: {result.stderr.strip()}")
     return result.stdout
+
+
+def parallel_jobs(environment=os.environ) -> int:
+    """How many checks run at a time."""
+    value = environment.get(JOBS_ENV)
+    if value is None:
+        return DEFAULT_JOBS
+    if not (value.isascii() and value.isdigit() and 1 <= int(value) <= MAX_JOBS):
+        raise RuntimeError(f"{JOBS_ENV} must be a whole number from 1 to {MAX_JOBS}, not {value!r}")
+    return int(value)
 
 
 def fetch_main() -> str | None:
@@ -157,7 +200,7 @@ def affected_by(test: str, changed: list[str], read=lambda path: path.read_text(
 
     The test file, a script module it imports at any depth, or a file it names (check_all.sh,
     a baseline) counts."""
-    names = {Path(path).name for path in changed if path.startswith(GATE_TOOLING[:2])}
+    names = {Path(path).name for path in changed if path.startswith(GATE_TOOLING)}
     closure = import_closure(test, read)
     if not closure:
         return True  # a test that cannot be read cannot be ruled out
@@ -179,14 +222,7 @@ def select_steps(steps: list[tuple[str, str]], units: dict[str, str], changed: l
             quality = True
         elif step_id.startswith("contracts:"):
             contracts.append(step_id)
-        elif step_id in units:
-            if step_id in SLOW_UNITS:
-                wanted = affected_by(units[step_id], changed, read)
-            else:
-                wanted = any(path.startswith(GATE_TOOLING) for path in changed)
-            if wanted:
-                cheap.append(step_id)
-        else:
+        elif step_id not in SLOW_UNITS or affected_by(units[step_id], changed, read):
             cheap.append(step_id)
     return cheap, contracts, quality
 
@@ -212,9 +248,43 @@ def pull_request_event(texts: list[Path]):
         yield event
 
 
-def gate_step(step_id: str, event: Path | None = None) -> Result:
+@contextmanager
+def step_timings(step_ids: list[str], workers: int) -> Iterator[Callable[[str], Path]]:
+    """The timings file of each of `step_ids`. `check_all.sh` rewrites the file it is given with no
+    lock, so calls that run together each get their own, added to `TIMINGS` in order at the end."""
+    if workers == 1:
+        yield lambda step_id: TIMINGS
+        return
+    with tempfile.TemporaryDirectory() as directory:
+        def own(step_id: str) -> Path:
+            return Path(directory) / f"{step_id.replace(':', '_')}.json"
+
+        try:
+            yield own
+        finally:
+            keep_timings([(step_id, own(step_id)) for step_id in step_ids])
+
+
+def keep_timings(parts: list[tuple[str, Path]]) -> None:
+    """Add the timings each call left to `TIMINGS`. They are bookkeeping: a failure to keep them is a
+    warning, as it is in `check_all.sh`, and never the outcome of the run."""
+    lost = []
+    for step_id, part in parts:
+        try:
+            if not part.exists():
+                continue  # a step that never started
+            entry = gate_timings.load(part)["latest"]
+            gate_timings.finalize(entry["steps"], entry["tier"], entry["exit_code"], " ".join(entry["areas"]),
+                                  TIMINGS, time.time())
+        except Exception as error:  # noqa: BLE001 - whatever is wrong with a file, the checks' outcome stands
+            lost.append(f"{step_id} ({type(error).__name__}: {error})")
+    if lost:
+        print(f"precheck: warning: the timings of {len(lost)} checks were not kept, first {lost[0]}", flush=True)
+
+
+def gate_step(step_id: str, event: Path | None = None, timings: Path = TIMINGS) -> Result:
     # check_all.sh asks for the vocabulary on any run; the steps chosen here never read it.
-    env = {"SOYEHT_GATE_TIMINGS": str(TIMINGS)}
+    env = {"SOYEHT_GATE_TIMINGS": str(timings)}
     # With a vocabulary from the file too, the run is a real one: only no list at all skips.
     # A required-but-missing list is left for check_all.sh to refuse.
     try:
@@ -280,18 +350,57 @@ def report(result: Result) -> None:
                 print(f"    {line}")
 
 
+def in_order(jobs: list[tuple[str, Callable[[], list[Result]]]], workers: int) -> Iterator[Result]:
+    """The results of the (name, job) pairs in the order of the list, `workers` of the jobs running
+    at a time. With one, or for a name of `RUN_ALONE`, a job starts only when the report before it
+    is out, so nothing else is running. No two jobs of `NOT_TOGETHER` run at once. Once a job cannot
+    run (it raises), no job listed after it starts."""
+    one_of_them = threading.Lock()
+    could_not_run: list[int] = []  # positions in `jobs`
+
+    def in_the_pool(position: int, name: str, job: Callable[[], list[Result]]) -> Callable[[], list[Result]]:
+        def attempt() -> list[Result]:
+            with one_of_them if name in NOT_TOGETHER else nullcontext():
+                if could_not_run and position > min(could_not_run):
+                    return []  # never reported: the job that raised is listed, and raises here, before it
+                try:
+                    return job()
+                except BaseException:
+                    could_not_run.append(position)
+                    raise
+
+        return attempt
+
+    for alone, group in itertools.groupby(enumerate(jobs), key=lambda entry: entry[1][0] in RUN_ALONE):
+        if alone or workers == 1:
+            for _, (_, job) in group:
+                yield from job()
+            continue
+        listed = list(group)
+        pool = ThreadPoolExecutor(max_workers=workers)
+        try:
+            futures = {position: pool.submit(in_the_pool(position, name, job))
+                       for position, (name, job) in sorted(listed, key=lambda entry: entry[1][0] not in START_FIRST)}
+            for position, _ in listed:
+                yield from futures[position].result()
+        finally:
+            pool.shutdown(cancel_futures=True)
+
+
 def checks(cheap: list[str], contracts: list[str], with_quality: bool, base: str,
-           changed: list[str], pr_text: list[Path], roots: list[str]) -> Iterator[Result]:
-    """The checks in order, each run when the caller asks for it, so its report comes at once."""
-    with pull_request_event(pr_text) as event:
-        for step_id in cheap:
-            yield gate_step(step_id, event)
-        yield from message_checks(base, pr_text)
-        yield from swift_format(changed, roots)
-        for step_id in contracts:
-            yield gate_step(step_id, event)
-        if with_quality:
-            yield gate_step(QUALITY_STEP, event)
+           changed: list[str], pr_text: list[Path], roots: list[str], workers: int) -> Iterator[Result]:
+    """The checks in the order they are reported, each given as soon as it and those before it
+    have run."""
+    last = [QUALITY_STEP] if with_quality else []
+    with pull_request_event(pr_text) as event, step_timings([*cheap, *contracts, *last], workers) as timings:
+        def steps(step_ids: list[str]) -> list[tuple[str, Callable[[], list[Result]]]]:
+            return [(step_id, lambda step_id=step_id: [gate_step(step_id, event, timings(step_id))])
+                    for step_id in step_ids]
+
+        yield from in_order([*steps(cheap),
+                             ("messages", lambda: message_checks(base, pr_text)),
+                             ("swift-format", lambda: swift_format(changed, roots)),
+                             *steps(contracts), *steps(last)], workers)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -313,6 +422,7 @@ def run_precheck(argv: list[str] | None) -> int:
                         help="the title and body you will give `gh pr create`: scanned for attribution, and read for\n"
                              "the `Verification change:` and `Test growth allowance:` lines")
     arguments = parser.parse_args(argv)
+    workers = parallel_jobs()
     warning = fetch_main()
     base = resolve_base(ROOT)
     changed = changed_files(base)
@@ -329,7 +439,7 @@ def run_precheck(argv: list[str] | None) -> int:
     print(f"precheck: base {base[:12]}, {len(changed)} changed files", flush=True)
     results: list[Result] = []
     for outcome in checks(cheap, contracts, quality and not arguments.quick, base, changed,
-                          arguments.pr_text, roots):
+                          arguments.pr_text, roots, workers):
         report(outcome)
         results.append(outcome)
     failed = [result.name for result in results if not result.ok]

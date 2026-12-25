@@ -1,3 +1,5 @@
+import SoyehtProtocol
+
 /// What the Mac and the paired devices call each other while pairing. A paired device is an
 /// iPhone or an iPad, so the Mac names both and a device names itself (`DictationPlatform` is the
 /// one place that knows which device this is).
@@ -10,7 +12,11 @@ public enum PairingCopy {
   public static let pairedDevicesTitle = "Paired devices"
   public static let noPairedDevice = "No paired device"
   public static let continueTitle = "Continue on \(devices)"
+  /// What takes a device's access away: the button of its row, and the one that agrees.
+  public static let revoke = "Revoke"
   public static let revokeQuestion = "Revoke this device's access?"
+  /// What revoking does, said under the question.
+  public static let revokeNote = "Connections will close. Access will require pairing again."
   /// The line under the QR code on the Mac.
   public static var scanInstruction: String {
     "Open \(AppName.display()) on your \(devices) and scan this code.\nBoth devices must be on the same tailnet."
@@ -19,7 +25,7 @@ public enum PairingCopy {
   /// The onboarding line of a device that has no Mac yet: where to find the QR code and what to
   /// do with it. `device` is the name of the device the person holds (`DictationPlatform.title`).
   public static func onboarding(on device: String) -> String {
-    "On your Mac, open \(AppName.display()) and choose “\(pairButton)”. Then scan the code with this \(device) and confirm access on the Mac."
+    "On your computer, open \(AppName.display()) and choose “\(pairButton)”. Then scan the code with this \(device) and confirm access on the computer."
   }
 
   /// The short code a pairing shows on the new device and on the Mac, for the person to compare
@@ -42,16 +48,50 @@ public enum PairingCopy {
   private static let comparisonDigits = 16
   private static let comparisonGroup = 4
 
-  /// The device's line while it waits for the person to allow it on the Mac: the code is the thing
-  /// to look at, not a fingerprint.
-  public static let waitingForTheMac = "Compare the code and allow access on the Mac."
+  /// The device's lines while it pairs with a computer, which is a Mac or a Linux computer: the
+  /// code is the thing to look at, not a fingerprint.
+  public static let connecting = "Connecting to the computer…"
+  public static let reconnecting = "Reconnecting to the computer…"
+  public static let waitingForTheComputer = "Compare the code and allow access on that computer."
+  public static let notProven =
+    "This computer cannot prove who it is. Update Soyeht on it, then pair again."
+  public static let notAllowed = "The computer did not allow access."
   /// What the new device says while the person compares the code with the Mac's.
   public static let compareOnDevice =
-    "Check that the Mac shows this code, then allow it there. If the Mac shows another code or none, tap Cancel."
+    "Check that the computer shows this code, then allow it there. If it shows another code or none, tap Cancel."
   /// The Mac's question for a request to pair, wherever it is shown.
-  public static func allowQuestion(_ deviceName: String) -> String {
-    "Allow access for \(deviceName)?"
+  public static func allowQuestion(_ deviceName: String, kind: DeviceKind? = nil) -> String {
+    guard let word = kindWord(kind) else { return "Allow \u{201C}\(deviceName)\u{201D}?" }
+    return "Allow access for the \(word) \u{201C}\(deviceName)\u{201D}?"
   }
+  /// What a device says it is, in the words of the clients; none for a device that says nothing
+  /// or a kind this build does not know.
+  public static func kindWord(_ kind: DeviceKind?) -> String? {
+    switch kind {
+    case .phone?: ClientPolicy.deviceKindPhone
+    case .tablet?: ClientPolicy.deviceKindTablet
+    case .computer?: ClientPolicy.deviceKindComputer
+    default: nil
+    }
+  }
+  /// The system symbol of a row of the list of devices; a device that says nothing is a phone,
+  /// as every paired device was before devices said what they are.
+  public static func symbol(for kind: DeviceKind?) -> String {
+    switch kind {
+    case .computer?: "laptopcomputer"
+    case .tablet?: "ipad"
+    default: "iphone"
+    }
+  }
+  /// A line of the list of devices with what the device says it is in front of it, and no
+  /// separator when there is nothing after it.
+  public static func withKind(_ kind: DeviceKind?, _ note: String?) -> String {
+    let note = note?.isEmpty == false ? note : nil
+    return [kindWord(kind), note].compactMap { $0 }.joined(separator: " \u{B7} ")
+  }
+  /// What an allowed device can do, said under the question (a paired device is a full remote
+  /// control, contract 06).
+  public static let fullControl = ClientPolicy.pairingFullControl
   /// What the Mac says about a request whose key has no code to compare.
   public static let noComparisonCode =
     "This request has no code to compare, so it cannot be checked. Deny it."

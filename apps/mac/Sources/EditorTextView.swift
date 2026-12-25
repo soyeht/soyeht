@@ -8,9 +8,6 @@ import SoyehtClient
   weak var inputDelegate: EditorNativeViewport.Coordinator?
   var vimEnabled = false
   private var contextOffset = 0
-  /// Set while AppKit draws input-method marked text, which stays local until
-  /// the composition commits through `insertText` or `unmarkText`.
-  private var composing = false
 
   #if SOYEHT_PERFORMANCE_METER
     var onPerformanceKeyDownStart: (() -> Void)?
@@ -25,49 +22,39 @@ import SoyehtClient
     }
   #endif
 
-  override func insertText(_ insertString: Any, replacementRange: NSRange) {
-    #if SOYEHT_PERFORMANCE_METER
+  /// A code editor wants none of the system's typing aids. The text belongs to the engine, and an
+  /// aid that completes, corrects or rewrites it would put in the file what the person did not
+  /// type.
+  func turnOffSystemTypingAids() {
+    isAutomaticQuoteSubstitutionEnabled = false
+    isAutomaticDashSubstitutionEnabled = false
+    isAutomaticTextReplacementEnabled = false
+    isAutomaticSpellingCorrectionEnabled = false
+    isContinuousSpellCheckingEnabled = false
+    isGrammarCheckingEnabled = false
+    isAutomaticTextCompletionEnabled = false
+    isAutomaticLinkDetectionEnabled = false
+    isAutomaticDataDetectionEnabled = false
+    smartInsertDeleteEnabled = false
+    inlinePredictionType = .no
+    mathExpressionCompletionType = .no
+    writingToolsBehavior = .none
+  }
+
+  /// No word to complete, so AppKit shows no completion list on F5, Option-Escape or Escape.
+  override var rangeForUserCompletion: NSRange {
+    NSRange(location: NSNotFound, length: 0)
+  }
+
+  #if SOYEHT_PERFORMANCE_METER
+    override func insertText(_ insertString: Any, replacementRange: NSRange) {
       onPerformanceInsertText?()
-    #endif
-    // AppKit commits marked text by inserting it; that copy stays local.
-    if composing {
       super.insertText(insertString, replacementRange: replacementRange)
-      return
     }
-    let composed = takeMarkedText()
-    let targets = composed.map { [NSRange(location: $0.location, length: 0)] }
-    guard let inserted = plainString(insertString),
-      inputDelegate?.insert(inserted, ranges: targets ?? ranges(replacementRange)) == true
-    else {
-      if composed == nil { super.insertText(insertString, replacementRange: replacementRange) }
-      return
-    }
-  }
+  #endif
 
-  override func setMarkedText(
-    _ string: Any, selectedRange: NSRange, replacementRange: NSRange
-  ) {
-    if !hasMarkedText() {
-      // A composition that starts over a selection first removes it in the engine.
-      let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
-      if !selected.isEmpty { _ = inputDelegate?.delete(selected, backward: true) }
-    }
-    let wasComposing = composing
-    composing = true
-    defer { composing = wasComposing }
-    super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
-  }
-
-  override func unmarkText() {
-    // AppKit re-enters here while a commit is already taking the marked text.
-    guard !composing, let composed = takeMarkedText() else {
-      super.unmarkText()
-      return
-    }
-    if !composed.text.isEmpty {
-      _ = inputDelegate?.insert(
-        composed.text, ranges: [NSRange(location: composed.location, length: 0)])
-    }
+  override func types(_ text: String, over ranges: [NSRange]) -> Bool {
+    inputDelegate?.insert(text, ranges: ranges) == true
   }
 
   /// Paste, cut, drag and drop, and find-panel replacement reach the storage
@@ -75,7 +62,7 @@ import SoyehtClient
   override func shouldChangeText(
     inRanges affectedRanges: [NSValue], replacementStrings: [String]?
   ) -> Bool {
-    guard !composing, let replacementStrings else {
+    guard !isComposing, let replacementStrings else {
       return super.shouldChangeText(
         inRanges: affectedRanges, replacementStrings: replacementStrings)
     }
@@ -103,6 +90,31 @@ import SoyehtClient
   override func selectAll(_ sender: Any?) {
     inputDelegate?.holdWholePage()
     super.selectAll(sender)
+  }
+
+  /// Cmd+Up, Cmd+Down and their Shift forms: AppKit stops at the ends of the text held.
+  override func moveToBeginningOfDocument(_ sender: Any?) {
+    move(to: .start) { super.moveToBeginningOfDocument(sender) }
+  }
+
+  override func moveToEndOfDocument(_ sender: Any?) {
+    move(to: .end) { super.moveToEndOfDocument(sender) }
+  }
+
+  override func moveToBeginningOfDocumentAndModifySelection(_ sender: Any?) {
+    move(to: .start, extending: true) {
+      super.moveToBeginningOfDocumentAndModifySelection(sender)
+    }
+  }
+
+  override func moveToEndOfDocumentAndModifySelection(_ sender: Any?) {
+    move(to: .end, extending: true) { super.moveToEndOfDocumentAndModifySelection(sender) }
+  }
+
+  private func move(
+    to boundary: EditorDocumentBoundary, extending: Bool = false, by appKit: () -> Void
+  ) {
+    if inputDelegate?.reach(boundary, extending: extending, by: appKit) == nil { appKit() }
   }
 
   @objc func undo(_ sender: Any?) {
@@ -172,9 +184,9 @@ import SoyehtClient
     #endif
     if event.keyCode == 53, inputDelegate?.closeFind() == true { return }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-    guard vimEnabled, !flags.contains(.command), !flags.contains(.control),
+    guard vimEnabled, isEditable, !flags.contains(.command), !flags.contains(.control),
       !flags.contains(.option), let key = vimKey(event),
-      inputDelegate?.handleVim(key, ranges: selectedRanges.map(\.rangeValue)) == true
+      inputDelegate?.handleVim(key, ranges: selectedRanges.map(\.rangeValue), event: event) == true
     else {
       super.keyDown(with: event)
       return
@@ -186,8 +198,11 @@ import SoyehtClient
       inputDelegate?.goToDefinition(at: characterOffset(for: event))
       return
     }
-    guard event.modifierFlags.contains(.option) else {
+    // Shift would select from a caret that is not on screen.
+    let extends = event.modifierFlags.contains(.shift) && inputDelegate?.caret.away != nil
+    guard event.modifierFlags.contains(.option) || extends else {
       super.mouseDown(with: event)
+      inputDelegate?.caretWasPlaced()
       return
     }
     inputDelegate?.addCursor(at: characterOffset(for: event))
@@ -216,25 +231,6 @@ import SoyehtClient
     inputDelegate?.findReferences(at: contextOffset)
   }
 
-  /// Ends the composition and removes its marked text from the storage only;
-  /// the engine never saw it. Returns where it was and what it said.
-  private func takeMarkedText() -> (location: Int, text: String)? {
-    guard hasMarkedText() else { return nil }
-    let marked = markedRange()
-    let text = (string as NSString).substring(with: marked)
-    let wasComposing = composing
-    composing = true
-    defer { composing = wasComposing }
-    super.unmarkText()
-    textStorage?.replaceCharacters(in: marked, with: "")
-    setSelectedRange(NSRange(location: marked.location, length: 0))
-    return (marked.location, text)
-  }
-
-  private func plainString(_ value: Any) -> String? {
-    (value as? String) ?? (value as? NSAttributedString)?.string
-  }
-
   private func characterOffset(for event: NSEvent) -> Int {
     guard let layoutManager, let textContainer else { return selectedRange().location }
     var point = convert(event.locationInWindow, from: nil)
@@ -242,11 +238,6 @@ import SoyehtClient
     point.y -= textContainerOrigin.y
     let glyph = layoutManager.glyphIndex(for: point, in: textContainer)
     return min(layoutManager.characterIndexForGlyph(at: glyph), string.utf16.count)
-  }
-
-  private func ranges(_ replacement: NSRange) -> [NSRange] {
-    if replacement.location != NSNotFound { return [replacement] }
-    return selectedRanges.map(\.rangeValue)
   }
 
   private func vimKey(_ event: NSEvent) -> EditorVimKey? {

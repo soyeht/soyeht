@@ -76,6 +76,11 @@ impl Child {
         self.spawned.programs()
     }
 
+    /// Whether the process `pid` is in the child's job and has not ended.
+    pub(crate) fn holds_running(&self, pid: u32) -> io::Result<bool> {
+        self.spawned.holds_running(pid)
+    }
+
     /// Ends the child and everything it started: the job holds all of it, so both reaches are
     /// the same.
     pub fn kill(&self, _: Reach) {

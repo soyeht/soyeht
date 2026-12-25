@@ -46,7 +46,7 @@ and status word of every pane state, `vectors/reconnect.json` the waits between 
 lines a text takes, and `vectors/editor.json` when the visible lines need another page of a file,
 which editor tab shows and which takes over, what a keystroke changes and sends, and how the
 project tree answers the keys, and `vectors/workspaces.json` how a folder is named, resolved and reused as a
-workspace, which folders are offered again, what a rename sends and which workspace is selected when one closes, and `vectors/agent-message-flow.json` the two chips of a message between agents (Mac and desktop), and `vectors/agent-attention.json` which requests an agent waits on, which are new, the text of the system notification, when one is raised and whether a click still has a target; the Mac, iOS and desktop clients all pass them (the notification: the Mac and the desktop). `vectors/agent-transcript.json` holds what an agent pane's replica keeps when updates and fetched pages are folded in, which messages it lets go of when it holds more than its window and what the header's ticker says, `vectors/harness-switch.json` when a pane may switch harness, and the `surfaces` of `vectors/editor.json` `markdownPreview` what a click on a link opens in a reply and in the preview (a file's content is not trusted to open anything); the Mac and the desktop pass them. The editor's
+workspace, which folders are offered again, what a rename sends and which workspace is selected when one closes, and `vectors/agent-message-flow.json` the two chips of a message between agents (Mac and desktop), and `vectors/agent-attention.json` which requests an agent waits on, which are new, the text of the system notification, when one is raised and whether a click still has a target; the Mac, iOS and desktop clients all pass them (the notification: the Mac and the desktop). `vectors/agent-transcript.json` holds what an agent pane's replica keeps when updates and fetched pages are folded in, which messages it lets go of when it holds more than its window and what the header's ticker says, `vectors/harness-switch.json` when a pane may switch harness, and the `surfaces` of `vectors/editor.json` `markdownPreview` what a click on a link opens in a reply and in the preview (a file's content is not trusted to open anything); the Mac and the desktop pass them. `vectors/terminal-history.json` holds what a screen shows of output that was written at other sizes than its own (ADR 0224), which the desktop passes and the Mac's terminal passes through `TerminalHistory`, the rule the iPhone and iPad draw with too. The editor's
 constants (`editor`: the read-ahead, the tab width, the bounded tab history, the save wait, the
 indent), the pairs it closes (`editorPairs`) and the palette role of each syntax highlight
 (`highlightRoles`) are generated with the rest, and the editor's metrics (`editor` in
@@ -135,7 +135,8 @@ the Rust and Swift clients pass it from the slices that start `ssh`.
 
 `vectors/move.json` holds the rules of moving a live session to another computer (contract 26): the
 repository key of an origin, which file names look like secrets and stay behind (the list is
-`x-moveSecretNames`, generated into `soyeht_protocol::move_rules`), and the words of each refusal.
+`x-moveSecretNames`, generated into `soyeht_protocol::move_rules`), and the words of each refusal, of
+the banner of a move that did not finish and of the warnings that name a computer.
 `contracts/test_move_rules.py` and the engine crate pass the secret names and the words; the
 repository keys are passed from M3 (the engine) and the carriers add the order of their steps.
 
@@ -152,6 +153,10 @@ window a usage ring follows, its band and percentage, the sentences for a missin
 spans of time) and `vectors/agent-account.json` (the account section of a signed-in agent pane:
 switch account and sign out). The Mac passes them in `SharedVectorsTests.swift`, the desktop client
 in the tests of `harness_picker`, `usage` and `account` (`apps/desktop/crates/soyeht-client`).
+
+`vectors/new-pane-terminal.json` says which harnesses a new terminal can be started with, that it
+starts a plain shell unless one is picked, and that a picked one that stops being offered starts
+nothing. `TerminalHarnessTests.swift` and `soyeht_client::new_terminal` pass it.
 
 `vectors/slash-completion.json` fixes the composer's "/" list: which skills and harness commands
 are offered and in which order, how typing filters them, what choosing one leaves in the composer,

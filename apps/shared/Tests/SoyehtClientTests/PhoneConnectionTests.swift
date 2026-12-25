@@ -4,7 +4,7 @@
   import Testing
   @testable import SoyehtClient
 
-  private func preparePhoneFixture() throws -> (bins: URL, data: URL, output: FileHandle) {
+  func preparePhoneFixture() throws -> (bins: URL, data: URL, output: FileHandle) {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent()
@@ -49,7 +49,7 @@
     return (bins, data, try FileHandle(forWritingTo: log))
   }
 
-  private func launchPhoneProcess(
+  func launchPhoneProcess(
     _ name: String, bins: URL, data: URL, output: FileHandle
   ) throws -> Process {
     let process = Process()
@@ -63,7 +63,7 @@
     return process
   }
 
-  @MainActor private func cleanPhoneFixture(
+  @MainActor func cleanPhoneFixture(
     phone: EngineClient?, local: EngineClient, engine: Process?, supervisor: Process,
     bins: URL, data: URL, output: FileHandle
   ) {
@@ -92,6 +92,8 @@
     try await phoneWait { local.pairCode != nil }
     let pairing = PairingSession()
     let uri = try #require(local.pairCode?.uri)
+    // This engine takes the window's id: what follows pairs without the code on the wire.
+    #expect(try PairingLink(uri).codeId != nil)
     let pair = Task { try await pairing.pair(uri, deviceName: "Test iPhone") }
     defer {
       pair.cancel()
@@ -123,7 +125,7 @@
     local: EngineClient, reader: EngineClient, data: URL
   ) async throws {
     _ = try await local.createAgentPaneNow(
-      directory: data, harness: "swift-test", model: nil, effort: nil)
+      directory: data.path, harness: "swift-test", model: nil, effort: nil)
     try await phoneWait(
       "local agent session did not open",
       details: local.panes.first { $0.mode == .agent }?.phrase ?? "no agent pane"
@@ -150,7 +152,7 @@
     try await phoneWait("remote effort selection did not converge") {
       [local, reader].allSatisfy { selectedAgentValue($0, pane: agent, option: "effort") == "high" }
     }
-    reader.sendPrompt(agent, text: "hello from phone")
+    try await reader.sendPromptNow(agent, text: "hello from phone")
     try await phoneWait("two Swift clients did not receive the completed reply") {
       [local, reader].allSatisfy { replica in
         replica.agentPanes[agent]?.messages.contains {
@@ -169,7 +171,7 @@
     #expect(
       try canonicalTranscript(local.agentPanes[agent]?.messages ?? [])
         == canonicalTranscript(reader.agentPanes[agent]?.messages ?? []))
-    local.sendPrompt(agent, text: "permission")
+    try await local.sendPromptNow(agent, text: "permission")
     try await phoneWait("permission did not reach both Swift clients") {
       local.agentPanes[agent]?.permission != nil && reader.agentPanes[agent]?.permission != nil
     }
@@ -205,7 +207,7 @@
     reader.stop()
     #expect(reader.panes.isEmpty)
     let paneCount = local.panes.count
-    _ = try await local.createTerminalPane(directory: data)
+    _ = try await local.createTerminalPane(directory: data.path)
     try await phoneWait("local client did not receive the added pane") {
       local.panes.count == paneCount + 1
     }
@@ -223,6 +225,9 @@
     }
     #expect(!reader.connected)
     #expect(reader.panes.isEmpty)
+    #expect(
+      PairedDeviceScreens(reader, selection: "pane").detail
+        == .status(.pairAgain(ClientPolicy.deviceRevoked)))
   }
 
   @MainActor @Test func phonePairsByConsentReadsFreshStateAndLosesRevokedAccess() async throws {
@@ -244,7 +249,7 @@
       "soyeht-engine-test", bins: fixture.bins, data: fixture.data, output: fixture.output)
     local.start()
     try await phoneWait("local client did not connect") { local.connected }
-    _ = try await local.createTerminalPane(directory: fixture.data)
+    _ = try await local.createTerminalPane(directory: fixture.data.path)
     try await phoneWait("local terminal pane has no pid") { local.selectedPane?.pid != nil }
     let credential = try await pairCredential(local)
     let reader = EngineClient(credential: credential)
@@ -272,12 +277,43 @@
     try await phoneWait("phone screen has no writer output") {
       String(decoding: screen, as: UTF8.self).contains("PHONE_WRITER_OK")
     }
+    let shell = try #require(reader.selectedPane?.paneId)
+    // A shell has no live session, so the conversation types nothing into it: its Enter would run
+    // the message as a command. The terminal face is how a phone types there.
+    #expect(!reader.sendRenderedMessage("printf 'PHONE_REFUSED_%s\\n' RAN", to: shell))
+    #expect(reader.renderedInputBlock(shell) == .notLive)
+    reader.input(Data("printf 'PHONE_MESSAGE_%s\\n' OK\r".utf8), paneId: shell)
+    try await phoneWait("the phone's keys were not typed") {
+      String(decoding: screen, as: UTF8.self).contains("PHONE_MESSAGE_OK")
+    }
+    #expect(!String(decoding: screen, as: UTF8.self).contains("PHONE_REFUSED_RAN"))
+    try await exerciseSizeClaim(local: local, reader: reader, paneId: shell)
     try await exerciseAgentPane(local: local, reader: reader, data: fixture.data)
     try await reconnectAndRevoke(
       local: local, reader: reader, credential: credential, data: fixture.data)
   }
 
-  @MainActor private func phoneWait(
+  /// The phone sizes the pane to itself while it shows the terminal, and the engine gives the
+  /// computer its size back when it stops (contract 28, section 6).
+  @MainActor private func exerciseSizeClaim(
+    local: EngineClient, reader: EngineClient, paneId: String
+  ) async throws {
+    let before = try #require(local.pane(paneId))
+    let terminal = NSObject()
+    reader.paneSizes.hold(paneId, owner: terminal)
+    reader.paneSizes.report(paneId, grid: TerminalGrid(cols: 47, rows: 19))
+    try await phoneWait("the pane was not sized to the phone") {
+      let pane = local.pane(paneId)
+      return pane?.cols == 47 && pane?.rows == 19 && pane?.sizedBy != nil
+    }
+    reader.paneSizes.letGo(paneId, owner: terminal)
+    try await phoneWait("the computer's size did not come back") {
+      let pane = local.pane(paneId)
+      return pane?.cols == before.cols && pane?.rows == before.rows && pane?.sizedBy == nil
+    }
+  }
+
+  @MainActor func phoneWait(
     _ message: String = "condition did not become true", details: @autoclosure () -> String = "",
     _ condition: @MainActor () -> Bool
   ) async throws {

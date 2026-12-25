@@ -25,6 +25,9 @@ use std::{
     },
 };
 
+/// What a connection still carries once its device revoked itself.
+mod revoked_tests;
+
 const OTHER_NODE: &str = "node-other";
 const OTHER_ADDRESS: &str = "100.100.0.3";
 const PHONE_V6: &str = "fd7a:115c:a1e0::2";
@@ -58,7 +61,7 @@ fn refused_with(answer: &Answer, expected: Refusal) {
 }
 
 /// The hello of a paired device on `connection`: its signed proof and its own nonce.
-fn device_hello(rig: &mut Rig, connection: &str, seed: u8, token: &str) -> Answer {
+fn signed_hello(rig: &Rig, connection: &str, seed: u8, token: &str) -> Value {
     let nonce = rig.core.clients[connection].nonce;
     let client_nonce = [9u8; 32];
     let proof = key(seed).sign(&auth::hello_bytes(
@@ -67,9 +70,13 @@ fn device_hello(rig: &mut Rig, connection: &str, seed: u8, token: &str) -> Answe
         &rig.core.store.db_id,
         token,
     ));
-    let hello = json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
+    json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
         "client":"phone","clientVersion":"1","protocolVersion":1,"deviceToken":token,
-        "proof":STANDARD.encode(proof.to_bytes()),"clientNonce":STANDARD.encode(client_nonce)}});
+        "proof":STANDARD.encode(proof.to_bytes()),"clientNonce":STANDARD.encode(client_nonce)}})
+}
+
+fn device_hello(rig: &mut Rig, connection: &str, seed: u8, token: &str) -> Answer {
+    let hello = signed_hello(rig, connection, seed, token);
     rig.core
         .dispatch_inline(connection, hello)
         .map(|outcome| match outcome {
@@ -294,6 +301,45 @@ async fn a_begin_replayed_from_another_node_is_refused_and_binds_nothing() {
 }
 
 #[tokio::test]
+async fn a_window_named_by_its_id_pairs_with_the_persons_code() {
+    let (mut rig, app, window) = rig_with_window();
+    let begin = |id: &str| {
+        json!({"codeId":id,"deviceName":"Test phone",
+            "devicePublicKey":STANDARD.encode(key(23).verifying_key().to_bytes()),
+            "idempotencyKey":"begin-23"})
+    };
+    let phone = tailnet_peer(&mut rig, &phone_address().to_string());
+    // The id of no window this engine holds: refused before the system is asked.
+    let unknown = rig.call(
+        &phone,
+        "pair.begin",
+        begin(&auth::pair_code_id("no-window")),
+    );
+    assert_eq!(text(&unknown), "Pairing code expired or invalid");
+    assert_eq!(rig.peers.asked(), 0);
+    let named = begin(&auth::pair_code_id(&window));
+    let begun = rig.call(&phone, "pair.begin", named.clone()).unwrap();
+    let proof = prove_params(&window, 23, "Test phone", &begun);
+    let proved = rig.call(&phone, "pair.prove", proof).unwrap();
+    let device = Device {
+        connection: phone,
+        request: begun["requestId"].as_str().unwrap().to_owned(),
+        proved,
+        prove_params: Value::Null,
+    };
+    let code = code_of(&device);
+    decide(&mut rig, &app, &device.request, Some(&code)).unwrap();
+    assert_eq!(
+        pair_result(&mut rig, &device.connection).await["approved"],
+        true
+    );
+    // The window is consumed and stays held, so the same call passes the check for a window and
+    // is refused by what refuses it with the code: the node is a device now.
+    let again = tailnet_peer(&mut rig, &phone_address().to_string());
+    refused_with(&rig.call(&again, "pair.begin", named), Refusal::DeviceNode);
+}
+
+#[tokio::test]
 async fn a_call_for_no_window_or_request_of_this_engine_never_asks_the_system() {
     let (mut rig, _app, window) = rig_with_window();
     let phone = tailnet_peer(&mut rig, &phone_address().to_string());
@@ -373,6 +419,64 @@ async fn a_paired_device_s_node_cannot_pair_another_over_either_family() {
     assert!(begin(&mut rig, &other, &window, "Second phone", 8).is_ok());
 }
 
+/// The requests a device sends on `phone` after its revocation are refused and change nothing.
+fn assert_asks_for_nothing_more(rig: &mut Rig, app: &str, phone: &str) {
+    let folder = rig.core.directory.to_str().unwrap().to_owned();
+    for (method, params) in [
+        ("workspace.create", json!({"name":"Late","path":folder})),
+        ("pane.create", json!({"workspaceId":"w","mode":"terminal"})),
+        ("pane.input", json!({"paneId":"p","bytes":"bHMK"})),
+    ] {
+        let answer = rig.call(phone, method, params);
+        assert_eq!(kind(&answer), ErrorKind::Unauthorized, "{method}");
+        assert_eq!(text(&answer), "Connection closed", "{method}");
+    }
+    let workspaces = rig.call(app, "workspace.list", json!({})).unwrap();
+    assert_eq!(workspaces["items"], json!([]));
+}
+
+/// The app, the id of a device it approved, and the device's signed-in connection.
+async fn signed_in(seed: u8) -> (Rig, String, String, String) {
+    let (mut rig, app, window) = rig_with_window();
+    let (token, id) = paired(&mut rig, &app, &window, seed).await;
+    let phone = tailnet_peer(&mut rig, &phone_address().to_string());
+    device_hello(&mut rig, &phone, seed, &token).unwrap();
+    (rig, app, id, phone)
+}
+
+#[tokio::test]
+async fn a_device_the_person_revoked_asks_for_nothing_more_on_its_connection() {
+    let (mut rig, app, id, phone) = signed_in(31).await;
+    rig.call(&app, "device.revoke", json!({"deviceId":id}))
+        .unwrap();
+    assert_asks_for_nothing_more(&mut rig, &app, &phone);
+}
+
+/// Its connection stays open until the answer is written, which a slow reader can put off.
+#[tokio::test]
+async fn a_device_that_revoked_itself_is_answered_and_asks_for_nothing_more() {
+    let (mut rig, app, id, phone) = signed_in(32).await;
+    let answer = rig.call(&phone, "device.revoke", json!({"deviceId":id}));
+    assert_eq!(answer.unwrap()["deviceId"], id);
+    assert_eq!(rig.core.clients[&phone].outbox.close_reason(), None);
+    assert_asks_for_nothing_more(&mut rig, &app, &phone);
+}
+
+#[tokio::test]
+async fn a_hello_that_waits_for_its_node_is_refused_when_the_device_is_revoked_meanwhile() {
+    let (mut rig, app, window) = rig_with_window();
+    let (token, id) = paired(&mut rig, &app, &window, 33).await;
+    let phone = tailnet_peer(&mut rig, &phone_address().to_string());
+    let hello = signed_hello(&rig, &phone, 33, &token);
+    let Outcome::Offload(lookup) = rig.core.dispatch(&phone, hello).unwrap() else {
+        panic!("the hello did not look its node up")
+    };
+    rig.call(&app, "device.revoke", json!({"deviceId":id}))
+        .unwrap();
+    let refused = lookup.run_inline(&mut rig.core).map(|_| json!({}));
+    assert_eq!(kind(&refused), ErrorKind::Unauthorized);
+}
+
 #[tokio::test]
 async fn a_revoked_device_s_node_is_refused_for_a_day_and_allowed_after() {
     let (mut rig, app, window) = rig_with_window();
@@ -389,6 +493,39 @@ async fn a_revoked_device_s_node_is_refused_for_a_day_and_allowed_after() {
     refused_with(&begin_from_phone(&mut rig, &app, 10), Refusal::RevokedNode);
     skew.store(24 * 60 * 60 + 60, Ordering::Relaxed);
     assert!(begin_from_phone(&mut rig, &app, 10).is_ok());
+}
+
+#[tokio::test]
+async fn a_second_revocation_of_a_device_does_not_restart_the_day_of_its_node() {
+    const DAY: i64 = 24 * 60 * 60;
+    let (mut rig, app, window) = rig_with_window();
+    let skew = Arc::new(AtomicI64::new(0));
+    rig.core.clock = Arc::new(Skewed(Arc::clone(&skew)));
+    let at = |seconds: i64| skew.store(seconds, Ordering::Relaxed);
+    let revoke = |rig: &mut Rig, id: &str| {
+        let answer = rig.call(&app, "device.revoke", json!({"deviceId":id}));
+        assert_eq!(answer.unwrap()["deviceId"], id);
+        let events = rig.core.store.replay(0).unwrap().1.into_iter();
+        events
+            .filter(|event| event.method == "device.revoked")
+            .count()
+    };
+    let (_, first) = paired(&mut rig, &app, &window, 24).await;
+    assert_eq!(revoke(&mut rig, &first), 1);
+    // Asked again an hour before the day ends: answered the same, told to nobody.
+    at(DAY - 60 * 60);
+    assert_eq!(revoke(&mut rig, &first), 1);
+    refused_with(&begin_from_phone(&mut rig, &app, 25), Refusal::RevokedNode);
+    at(DAY + 60);
+    let window = rig.open_window(&app);
+    let (_, second) = paired(&mut rig, &app, &window, 25).await;
+    // Another device of the same node: its own revocation starts a day of its own.
+    assert_eq!(revoke(&mut rig, &second), 2);
+    at(2 * DAY);
+    assert_eq!(revoke(&mut rig, &first), 2);
+    refused_with(&begin_from_phone(&mut rig, &app, 26), Refusal::RevokedNode);
+    at(2 * DAY + 120);
+    assert!(begin_from_phone(&mut rig, &app, 26).is_ok());
 }
 
 #[tokio::test]

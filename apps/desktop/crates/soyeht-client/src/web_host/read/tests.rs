@@ -1,5 +1,5 @@
 use super::*;
-use crate::web_host::{Handoff, PageInfo, Target};
+use crate::web_host::{Handoff, PageInfo, PersonInput, Target};
 use std::sync::Mutex;
 
 /// The width of the pane in logical pixels, and how many device pixels one of them is.
@@ -31,13 +31,16 @@ struct Model {
 
 impl Model {
     fn new(height: f64) -> Self {
+        // A read is an agent's command, admitted before the walk starts.
+        let handoff = Handoff::default();
+        handoff.agent_may_drive().unwrap();
         Self {
             height,
             view: Mutex::new((WIDTH, 600.0)),
             scroll: Mutex::new(0.0),
             fixed_top: 0.0,
             inner_top: None,
-            handoff: Handoff::default(),
+            handoff,
             take_over_at: None,
             resize_at: None,
             scrolls: Mutex::new(0),
@@ -127,7 +130,7 @@ impl Page for Model {
             *scrolls
         };
         if self.take_over_at == Some(count) {
-            self.handoff.note_person();
+            self.handoff.note(PersonInput::Press);
         }
         if self.resize_at == Some(count) {
             self.view.lock().unwrap().1 = 480.0;
@@ -219,7 +222,7 @@ fn a_person_who_takes_the_pane_stops_the_read_and_is_not_scrolled_again() {
 #[test]
 fn the_person_is_looked_for_before_the_first_scroll_of_the_return_too() {
     let page = Model::new(2_000.0);
-    page.handoff.note_person();
+    page.handoff.note(PersonInput::Press);
     assert!(matches!(
         walk(&page, 12, true, soon()),
         Err(HostError::HumanTookOver(_))

@@ -43,6 +43,17 @@ private func harness(_ id: String, name: String? = nil, available: Bool = true) 
   #expect(!form.canCreate(harnesses: [], submitting: true))
 }
 
+@Test func theFormSaysWhyItCannotCreateThePane() {
+  func refusal(_ directory: String, answers: Bool = true, folders: Bool = true) -> String? {
+    NewPaneForm(kind: .terminal, directory: directory)
+      .refusal(harnesses: [], engineAnswers: answers, choosesFolders: folders)
+  }
+  #expect(refusal("/w") == nil)
+  #expect(refusal("") == NewPaneBlocker.noFolder.explanation)
+  #expect(refusal("", folders: false) == ClientPolicy.machineFolderNotChoosable)
+  #expect(refusal("/w", answers: false) == PaneMenuAvailability.waitsForEngine)
+}
+
 @Test func choosingAnotherHarnessDropsTheModelEffortAndModeOfTheOldOne() {
   var form = NewPaneForm()
   form.chooseHarness("a")
@@ -82,23 +93,29 @@ private func harness(_ id: String, name: String? = nil, available: Bool = true) 
   #expect(form.agentLabel(harnesses: harnesses, catalogue: catalogue) == "Model One")
 }
 
-@MainActor @Test func createPaneSendsTheFormsFolderHarnessAndChoices() async throws {
-  let client = EngineClient(socket: "/tmp/new-pane-form.sock")
-  var seen: [(RequestMethod, JsonValue)] = []
+/// The requests an engine was sent.
+@MainActor private final class Sent {
+  var requests: [(RequestMethod, JsonValue)] = []
+}
+
+/// A client whose engine makes the workspace at `folder` and the pane "p1", and nothing else.
+@MainActor private func creatingEngine(folder: String, name: String) -> (EngineClient, Sent) {
+  let (client, sent) = (EngineClient(socket: "/tmp/new-pane-form.sock"), Sent())
   client.requestStub = { method, params in
-    seen.append((method, params))
+    sent.requests.append((method, params))
     switch method {
     case .workspaceCreate:
-      return try .object([
-        "workspace": .encoded(
-          Workspace(
-            workspaceId: "w1", name: "project", path: "/Users/me/project",
-            layout: .object([:])))
-      ])
+      let workspace = Workspace(workspaceId: "w1", name: name, path: folder, layout: .object([:]))
+      return try .object(["workspace": .encoded(workspace)])
     case .paneCreate: return .object(["paneId": .string("p1")])
     default: throw ClientFailure.invalidFrame
     }
   }
+  return (client, sent)
+}
+
+@MainActor @Test func createPaneSendsTheFormsFolderHarnessAndChoices() async throws {
+  let (client, sent) = creatingEngine(folder: "/Users/me/project", name: "project")
   var form = NewPaneForm(kind: .agent, directory: "/Users/me/project")
   form.harness = "h"
   form.model = "m"
@@ -107,8 +124,8 @@ private func harness(_ id: String, name: String? = nil, available: Bool = true) 
   let paneId = try await client.createPane(form)
 
   #expect(paneId == "p1")
-  #expect(seen.map(\.0) == [.workspaceCreate, .paneCreate])
-  let created = seen[1].1
+  #expect(sent.requests.map(\.0) == [.workspaceCreate, .paneCreate])
+  let created = sent.requests[1].1
   #expect(created["workspaceId"].string == "w1")
   #expect(created["mode"].string == PaneMode.agent.rawValue)
   #expect(created["cwd"].string == "/Users/me/project")
@@ -116,6 +133,40 @@ private func harness(_ id: String, name: String? = nil, available: Bool = true) 
   #expect(created["model"].string == "m")
   #expect(created["effort"].string == nil)
   #expect(created["permissionMode"].string == "plan")
+}
+
+/// The first pane of a workspace made for it, the next one the arrangement places beside it, and one
+/// made where no stage is known (a phone), whose size stays the engine's default.
+@MainActor @Test func aNewTerminalStartsAtTheSizeOfThePlaceItWillHave() async throws {
+  let (client, sent) = creatingEngine(folder: "/repo", name: "repo")
+  let room = NewTerminalRoom(
+    stage: PaneLayoutSize(width: 1_400, height: 900), sizing: PaneLayoutFixture.sizing,
+    halo: PaneLayoutFixture.halo,
+    cell: PaneLayoutFontMetric(characterWidth: 8, lineHeight: 17, pointSize: 13), scrollerWidth: 16)
+  var form = NewPaneForm(kind: .terminal, directory: "/repo")
+  func created() throws -> TerminalGrid {
+    let request = try #require(sent.requests.last { $0.0 == .paneCreate }).1
+    return try TerminalGrid(
+      cols: #require(request["cols"].int), rows: #require(request["rows"].int))
+  }
+
+  _ = try await client.createPane(form, room: room)
+  let first = try PaneLayoutFixture.workspace([.terminal])
+  #expect(try room.grid(of: "\(PaneLayoutKind.terminal)-0", in: first) == created())
+
+  client.panes = [PaneLayoutFixture.pane("p1", workspace: "w1", mode: .terminal)]
+  _ = try await client.createPane(form, room: room)
+  let second = try PaneLayoutFixture.workspace([.terminal, .terminal])
+  #expect(try room.grid(of: "\(PaneLayoutKind.terminal)-1", in: second) == created())
+
+  // A harness that runs in the terminal has the place of a shell.
+  form.terminalHarness = "h"
+  _ = try await client.createPane(form, room: room)
+  #expect(try room.grid(of: "\(PaneLayoutKind.terminal)-1", in: second) == created())
+  #expect(sent.requests.last?.1["harness"].string == "h")
+
+  _ = try await client.createPane(form)
+  #expect(sent.requests.last?.1["cols"].int == nil)
 }
 
 /// The cases of `contracts/vectors/new-pane-form.json`, which the desktop client passes as well.
@@ -192,7 +243,35 @@ private func vectorHarnesses(_ vector: JsonValue, _ item: JsonValue) throws -> [
     #expect(paneId == "p1")
     #expect(seen.map(\.0) == [.paneCreate], "\(folder)")
     #expect(seen[0].1["workspaceId"].string == "w1")
-    #expect(seen[0].1["cwd"].string == URL(fileURLWithPath: folder).path)
+    #expect(seen[0].1["cwd"].string == folder)
+  }
+}
+
+/// A Windows path is not absolute on this computer: read as one of its files, it would be resolved
+/// against the folder the app runs in (contract 22, section 7).
+@MainActor @Test func aRemoteEnginesFolderGoesBackToItAsItGaveIt() async throws {
+  for (folder, name) in [
+    (#"C:\Users\ana\my app"#, "my app"), (#"\\server\share\site"#, "site"),
+    ("/home/ana/app", "app"),
+  ] {
+    for kind in [NewPaneKind.terminal, .agent, .writing(.texts)] {
+      let (client, sent) = creatingEngine(folder: folder, name: name)
+      client.remote = RemoteMachineState(scope: "m1")
+      var form = NewPaneForm(kind: kind, directory: folder)
+      form.harness = "h"
+      form.title = "Notes"
+
+      // The stub makes no document: only the folder's workspace is what a writing pane shows here.
+      if case .writing = kind {
+        await #expect(throws: ClientFailure.self) { try await client.createPane(form) }
+      } else {
+        #expect(try await client.createPane(form) == "p1")
+        #expect(sent.requests.last?.1["cwd"].string == folder)
+      }
+      #expect(sent.requests.first?.0 == .workspaceCreate)
+      #expect(sent.requests.first?.1["path"].string == folder)
+      #expect(sent.requests.first?.1["name"].string == name)
+    }
   }
 }
 
@@ -206,4 +285,14 @@ private func vectorHarnesses(_ vector: JsonValue, _ item: JsonValue) throws -> [
     baseTree: base, placeholder: placeholder, placement: .arranged(rule: .initialByType))
   #expect(split.fillsSlot)
   #expect(!arranged.fillsSlot)
+}
+
+/// The hint that names the shortcut to the message is drawn only where the text keeps its width
+/// beside it, so the two are never drawn over each other.
+@Test func aNarrowNewPanePromptGivesUpTheShortcutHint() {
+  let room = PaneLayoutContentMetrics.newPanePromptTrailingInset
+  let narrowest = PaneLayoutContentMetrics.newPaneHintTextWidth + room
+  #expect(NewPanePromptLayout.shortcutHintRoom(fieldWidth: narrowest) == room)
+  #expect(NewPanePromptLayout.shortcutHintRoom(fieldWidth: narrowest - 1) == nil)
+  #expect(NewPanePromptLayout.shortcutHintRoom(fieldWidth: 0) == nil)
 }

@@ -88,9 +88,11 @@ fn is_absolute(path: &str) -> bool {
     )
 }
 
-/// The last component of a path, which names the workspace made for it.
+/// The last component of a path, which names the workspace made for it. A path that starts with
+/// `/` is read by `/` alone, since a backslash is a character of its names.
 pub fn name_of(path: &str) -> String {
-    path.split(is_separator)
+    let posix = path.starts_with('/');
+    path.split(|character: char| character == '/' || (!posix && is_separator(character)))
         .rfind(|part| !part.is_empty())
         .unwrap_or(path)
         .to_owned()
@@ -144,8 +146,13 @@ impl State {
         }
     }
 
-    /// Tells each agent's replica whether its conversation is on screen: the panes of the
-    /// selected workspace are, and the rest hold the small window.
+    /// Tells each agent's replica whether it keeps its whole conversation: the panes of the
+    /// selected workspace do, and the rest hold the small window.
+    ///
+    /// This is wider than what the person has seen (`State::is_seen`, the panes the window draws)
+    /// on purpose. A look at another place, or at one zoomed pane, must not drop the transcripts of
+    /// the workspace and read them again on the way back, while a reply that ends there was not
+    /// seen.
     pub(crate) fn settle_agent_windows(&mut self) {
         let selected = self.selected_workspace.as_deref();
         for pane in &self.panes {
@@ -153,6 +160,7 @@ impl State {
                 view.set_shown(selected == Some(pane.workspace_id.as_str()) || view.is_followed());
             }
         }
+        self.settle_unseen();
     }
 
     /// The request that renames `target` to `typed`, or `None` when that is blank or the name it
@@ -362,7 +370,9 @@ impl State {
             }
             None => Command::CreateTerminal {
                 workspace_id,
+                harness: None,
                 cwd,
+                size: None,
                 ticket,
             },
         };

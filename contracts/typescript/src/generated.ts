@@ -19,7 +19,7 @@ export type StateSource = "protocol" | "hook" | "osc" | "screen" | "none";
 
 export type SnapshotSection = "workspaces" | "panes" | "tasks" | "requests" | "attention" | "loops" | "devices" | "capabilities" | "streams" | "files" | "writing" | "trust" | "moves" | (string & {});
 
-export type ErrorKind = "not_found" | "invalid_params" | "unauthorized" | "forbidden_role" | "pane_busy" | "task_has_owner" | "transition_refused" | "stale_version" | "idempotency_conflict" | "harness_unavailable" | "needs_login" | "cursor_too_old" | "resync_required" | "slow_consumer" | "protocol_version_unsupported" | "disk_full" | "ptyd_unavailable" | "stale_engine_generation" | "internal_error" | "snapshot_too_large" | "engine_identity_changed" | "stale_attempt" | "dependency_cycle" | "dependency_open" | "rate_limited" | "stale_reference" | "human_took_over" | "web_host_unavailable" | "navigation_refused" | "writing_kind_refused" | "writing_limit_exceeded" | "writing_sidecar_conflict" | "writing_line_not_found" | "writing_scene_not_found" | "writing_section_refused" | "harness_switch_failed" | "attachment_limit_exceeded" | "platform_unsupported" | "git_unavailable" | "file_not_text" | "file_too_large" | "adapter_not_acknowledged" | "workspace_folder_missing" | "push_unavailable" | "ink_unsupported" | "ink_language_unavailable" | "ink_limit_exceeded" | "ink_recognition_failed" | "pairing_code_invalid" | "too_many_open_files" | "move_refused" | "folder_unanswered" | (string & {});
+export type ErrorKind = "not_found" | "invalid_params" | "unauthorized" | "forbidden_role" | "pane_busy" | "task_has_owner" | "transition_refused" | "stale_version" | "idempotency_conflict" | "harness_unavailable" | "needs_login" | "cursor_too_old" | "resync_required" | "slow_consumer" | "protocol_version_unsupported" | "disk_full" | "ptyd_unavailable" | "stale_engine_generation" | "internal_error" | "snapshot_too_large" | "engine_identity_changed" | "stale_attempt" | "dependency_cycle" | "dependency_open" | "rate_limited" | "stale_reference" | "human_took_over" | "web_host_unavailable" | "navigation_refused" | "writing_kind_refused" | "writing_limit_exceeded" | "writing_sidecar_conflict" | "writing_line_not_found" | "writing_scene_not_found" | "writing_section_refused" | "harness_switch_failed" | "attachment_limit_exceeded" | "platform_unsupported" | "git_unavailable" | "file_not_text" | "file_too_large" | "adapter_not_acknowledged" | "workspace_folder_missing" | "push_unavailable" | "ink_unsupported" | "ink_language_unavailable" | "ink_limit_exceeded" | "ink_recognition_failed" | "pairing_code_invalid" | "too_many_open_files" | "move_refused" | "terminal_only" | "harness_busy" | "folder_unanswered" | "sender_unidentified" | "connection_limit_reached" | "input_left" | (string & {});
 
 export interface RpcError {
   "code": number;
@@ -113,6 +113,7 @@ export interface Pane {
   "writingSection"?: WritingSection;
   "terminalHarness"?: TerminalHarness;
   "move"?: PaneMove;
+  "arrival"?: PaneArrival;
   "sizedBy"?: PaneSizedBy;
 }
 
@@ -505,7 +506,8 @@ export interface PushUnregisterResult {
 }
 
 export interface PairBeginParams {
-  "code": string;
+  "code"?: string;
+  "codeId"?: ByteString;
   "deviceName": string;
   "devicePublicKey": ByteString;
   "idempotencyKey": Id;
@@ -598,14 +600,15 @@ export interface PowerStatusParams {
 
 }
 
-export type PowerState = "off" | "held" | "paused" | "unsupported" | "failed" | (string & {});
+export type PowerState = "off" | "held" | "paused" | "unsupported" | "failed" | "needs_approval" | (string & {});
 
-export type PowerPauseReason = "battery_floor" | "battery_only" | (string & {});
+export type PowerPauseReason = "battery_floor" | "battery_only" | "no_agent_working" | (string & {});
 
 export interface PowerStatus {
   "keepAwake": boolean;
   "state": PowerState;
   "pausedReason"?: PowerPauseReason;
+  "releaseAt"?: string;
   "lidCovered": boolean;
   "batteryPercent"?: number;
 }
@@ -638,6 +641,8 @@ export interface PaneViewBindParams {
   "harness": string;
   "sessionId": string;
   "transcriptPath"?: string;
+  "source"?: string;
+  "attemptId"?: string;
 }
 
 export interface PaneViewBindResult {
@@ -645,7 +650,7 @@ export interface PaneViewBindResult {
   "harness": string;
 }
 
-export type PaneViewAskEvent = "asked" | "settled";
+export type PaneViewAskEvent = "asked" | "settled" | "working";
 
 export interface PaneViewAskParams {
   "harness": string;
@@ -653,6 +658,8 @@ export interface PaneViewAskParams {
   "tool"?: string;
   "summary"?: string;
   "truncated"?: boolean;
+  "turnEnded"?: boolean;
+  "promptSent"?: boolean;
 }
 
 export interface PaneViewAskResult {
@@ -667,6 +674,20 @@ export interface PaneViewAnswerParams {
   "idempotencyKey": Id;
 }
 
+export interface PaneViewSayParams {
+  "paneId": Id;
+  "epoch": string;
+  "afterSeq": Decimal;
+  "text": string;
+  "idempotencyKey": Id;
+}
+
+export interface PaneViewSayResult {
+  "acceptedBytes": number;
+  "complete": boolean;
+  "refused"?: ErrorKind;
+}
+
 export interface PaneViewPage {
   "paneId": Id;
   "harness"?: string;
@@ -678,6 +699,9 @@ export interface PaneViewPage {
   "earlier": boolean;
   "reset": boolean;
   "ignoredRecords": number;
+  "reportsQuestions"?: boolean;
+  "started"?: boolean;
+  "idle"?: boolean;
 }
 
 export interface PaneViewChangedEvent {
@@ -762,12 +786,25 @@ export interface PaneStateChangedEvent {
   "source": StateSource;
 }
 
+export interface StreamSize {
+  "fromOffset": Decimal;
+  "cols": number;
+  "rows": number;
+}
+
+export interface StreamResizedEvent {
+  "streamId": Id;
+  "generation": number;
+  "size": StreamSize;
+}
+
 export interface StreamReplayStartEvent {
   "streamId": Id;
   "generation": number;
   "fromOffset": Decimal;
   "toOffset": Decimal;
   "reset": boolean;
+  "sizes"?: Array<StreamSize>;
 }
 
 export interface StreamReplayDoneEvent {
@@ -933,7 +970,7 @@ export type ProbeResult = "worked" | "unsupported" | "unauthenticated" | "inconc
 
 export type ConfigType = "select" | "boolean";
 
-export type ToolStatus = "pending" | "in_progress" | "completed" | "failed" | (string & {});
+export type ToolStatus = "pending" | "in_progress" | "completed" | "failed" | "cancelled" | (string & {});
 
 export type PlanStatus = "pending" | "in_progress" | "completed";
 
@@ -998,8 +1035,18 @@ export interface AgentListParams {
 
 }
 
+export interface AgentListItem {
+  "paneId": Id;
+  "name": string;
+  "harness": string;
+  "kind"?: AgentMessageKind;
+  "workspaceName"?: string;
+  "canReceive"?: boolean;
+  "reason"?: AgentMessageReason;
+}
+
 export interface AgentListResult {
-  "items": Array<AgentMessageSource>;
+  "items": Array<AgentListItem>;
 }
 
 export interface AgentMessageParams {
@@ -1014,7 +1061,13 @@ export interface AgentMessageResult {
   "promptId": Id;
   "queued": boolean;
   "messageId"?: string;
+  "delivery"?: AgentMessageDelivery;
+  "reason"?: AgentMessageReason;
 }
+
+export type AgentMessageDelivery = "typing_now" | "waiting" | "held" | (string & {});
+
+export type AgentMessageReason = "busy" | "draft" | "question" | "starting" | "behind" | "not_running" | "turn_end" | "by_hand" | "unverified" | "no_paste" | (string & {});
 
 export type AgentProblemKind = "tool_failed" | "limit_reached" | "instruction_unclear" | "environment_broken" | "other";
 
@@ -1251,6 +1304,7 @@ export interface HarnessInfo {
   "lastReadyAtMs"?: Decimal;
   "package"?: string;
   "packageLocked"?: boolean;
+  "startsInTerminal"?: boolean;
 }
 
 export interface ModelRefusal {
@@ -1456,6 +1510,15 @@ export interface PaneConfigSetResult {
   "sessionPreserved": boolean;
 }
 
+export interface PaneSessionResetParams {
+  "paneId": Id;
+  "idempotencyKey": Id;
+}
+
+export interface PaneSessionResetResult {
+  "paneId": Id;
+}
+
 export interface PaneHarnessSwitchParams {
   "paneId": Id;
   "harness": Id;
@@ -1610,6 +1673,14 @@ export interface ModelListResult {
   "options": Array<ConfigOption>;
   "source": ModelListSource;
   "nextCursor"?: Id;
+}
+
+export interface PaneSessionResetEvent {
+  "eventId": Decimal;
+  "at": string;
+  "actor"?: Actor;
+  "paneId": Id;
+  "generation": number;
 }
 
 export interface PaneSessionStartedEvent {
@@ -1890,6 +1961,7 @@ export interface ConfigOptionUpdate {
   "seq": Decimal;
   "localId": Id;
   "options": Array<ConfigOption>;
+  "text"?: string;
 }
 
 export type PaneUpdateEvent = AgentMessageUpdate | AgentThoughtUpdate | ToolCallUpdate | ToolProgressUpdate | PlanUpdate | UsageUpdate | TerminalOutputUpdate | ConfigOptionUpdate | SubagentUpdate;
@@ -2067,6 +2139,7 @@ export interface Task {
   "createdBy": string;
   "version": number;
   "phrase": string;
+  "raceId"?: Id;
   "reviewBadge"?: TaskReviewBadge;
   "summary"?: string;
   "contractChanges"?: Array<ContractChange>;
@@ -2085,6 +2158,7 @@ export interface TaskCreateParams {
   "permissionMode"?: Id;
   "dependencies"?: Array<string>;
   "dispatch"?: boolean;
+  "raceId"?: Id;
   "idempotencyKey": Id;
 }
 
@@ -2660,6 +2734,9 @@ export interface FileWriteResult {
 
 export interface FileSaveParams {
   "fileId": Id;
+  "keep"?: FileConflictChoice;
+  "baseRevision"?: Decimal;
+  "diskRevision"?: Decimal;
 }
 
 export interface FileSaveResult {
@@ -3095,6 +3172,8 @@ export interface FileSaveFailedEvent {
   "reason": EditorSaveFailure;
 }
 
+export type FileConflictChoice = "draft" | "disk";
+
 export interface FileConflictEvent {
   "eventId": Decimal;
   "at": string;
@@ -3136,7 +3215,7 @@ export interface EditorReviewRequestedEvent {
 
 export type ClientCapability = "web_host";
 
-export type EngineCapability = "terminal" | "workspaces" | "snapshot-parts" | "event-replay" | "terminal-replay" | "device-pairing" | "workspace-tasks" | "subscription-usage" | "push" | "ink-recognition" | "pairing-code" | "avatars" | "session-move" | "folder-list";
+export type EngineCapability = "terminal" | "workspaces" | "snapshot-parts" | "event-replay" | "terminal-replay" | "device-pairing" | "workspace-tasks" | "subscription-usage" | "push" | "ink-recognition" | "pairing-code" | "avatars" | "session-move" | "view-say" | "conflict-choice" | "folder-list";
 
 export type WebInteractionMode = "structured" | "human";
 
@@ -4221,6 +4300,15 @@ export interface PaneMove {
   "state": MoveState;
   "peer": MovePeer;
   "at"?: string;
+  "warnings"?: Array<MoveWarning>;
+}
+
+export interface PaneArrival {
+  "moveId": Id;
+  "peer": MovePeer;
+  "at"?: string;
+  "continuation": MoveContinuation;
+  "warnings"?: Array<MoveWarning>;
 }
 
 export interface MoveCheckParams {
@@ -4430,6 +4518,7 @@ export interface Methods {
   "pane.view.bind": { params: PaneViewBindParams; result: PaneViewBindResult };
   "pane.view.ask": { params: PaneViewAskParams; result: PaneViewAskResult };
   "pane.view.answer": { params: PaneViewAnswerParams; result: PaneInputResult };
+  "pane.view.say": { params: PaneViewSayParams; result: PaneViewSayResult };
   "agent.list": { params: AgentListParams; result: AgentListResult };
   "agent.message": { params: AgentMessageParams; result: AgentMessageResult };
   "agent.report_problem": { params: AgentReportProblemParams; result: AgentReportProblemResult };
@@ -4441,6 +4530,7 @@ export interface Methods {
   "pane.elicitation.answer": { params: PaneElicitationAnswerParams; result: PaneElicitationAnswerResult };
   "pane.config.set": { params: PaneConfigSetParams; result: PaneConfigSetResult };
   "pane.harness.switch": { params: PaneHarnessSwitchParams; result: PaneHarnessSwitchResult };
+  "pane.session.reset": { params: PaneSessionResetParams; result: PaneSessionResetResult };
   "pane.auth.start": { params: PaneAuthStartParams; result: PaneAuthStartResult };
   "pane.auth.cancel": { params: PaneAuthCancelParams; result: PaneAuthCancelResult };
   "pane.auth.logout": { params: PaneAuthLogoutParams; result: PaneAuthLogoutResult };
@@ -4589,6 +4679,7 @@ export interface Events {
   "pane.state_changed": PaneStateChangedEvent;
   "stream.replay_start": StreamReplayStartEvent;
   "stream.replay_done": StreamReplayDoneEvent;
+  "stream.resized": StreamResizedEvent;
   "stream.gap": StreamGapEvent;
   "device.pair_requested": DevicePairRequestedEvent;
   "device.paired": DevicePairedEvent;
@@ -4605,6 +4696,7 @@ export interface Events {
   "power.changed": PowerStatus;
   "project.trust_changed": ProjectTrustChangedEvent;
   "pane.session_started": PaneSessionStartedEvent;
+  "pane.session_reset": PaneSessionResetEvent;
   "pane.turn_ended": PaneTurnEndedEvent;
   "pane.queued": PaneQueuedEvent;
   "pane.permission_requested": PanePermissionRequestedEvent;
@@ -4681,6 +4773,7 @@ export const eventRegistry = {
   "pane.state_changed": { paramsType: "PaneStateChangedEvent", durable: true },
   "stream.replay_start": { paramsType: "StreamReplayStartEvent", durable: false },
   "stream.replay_done": { paramsType: "StreamReplayDoneEvent", durable: false },
+  "stream.resized": { paramsType: "StreamResizedEvent", durable: false },
   "stream.gap": { paramsType: "StreamGapEvent", durable: false },
   "device.pair_requested": { paramsType: "DevicePairRequestedEvent", durable: true },
   "device.paired": { paramsType: "DevicePairedEvent", durable: true },
@@ -4697,6 +4790,7 @@ export const eventRegistry = {
   "power.changed": { paramsType: "PowerStatus", durable: false },
   "project.trust_changed": { paramsType: "ProjectTrustChangedEvent", durable: true },
   "pane.session_started": { paramsType: "PaneSessionStartedEvent", durable: true },
+  "pane.session_reset": { paramsType: "PaneSessionResetEvent", durable: true },
   "pane.turn_ended": { paramsType: "PaneTurnEndedEvent", durable: true },
   "pane.queued": { paramsType: "PaneQueuedEvent", durable: true },
   "pane.permission_requested": { paramsType: "PanePermissionRequestedEvent", durable: true },

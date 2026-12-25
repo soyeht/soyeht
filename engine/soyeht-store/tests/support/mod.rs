@@ -1,6 +1,9 @@
 //! Fixtures shared by the store's integration tests.
 #![allow(dead_code)] // each test binary uses a different part of this module
 
+#[cfg(feature = "test-support")]
+pub mod segments;
+
 use rusqlite::Connection;
 use serde_json::json;
 use soyeht_protocol::{Pane, PaneMode, PaneState, StateSource, Workspace};
@@ -140,6 +143,7 @@ pub fn pane(id: &str, workspace_id: &str, mode: PaneMode, cwd: &str) -> Pane {
         writing_kind: None,
         writing_section: None,
         r#move: None,
+        arrival: None,
         sized_by: None,
         terminal_harness: None,
     }

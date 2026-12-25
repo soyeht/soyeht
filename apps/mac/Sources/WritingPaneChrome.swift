@@ -20,24 +20,25 @@ import SwiftUI
     return client.editorFiles[fileId]
   }
 
-  var loadKey: String { writing?.loadIdentity ?? "missing" }
+  /// The line under the page (`WritingDisplayText.footnote`).
+  var footnote: String? { WritingDisplayText.footnote(file?.viewport, of: writing) }
+
+  /// What the pane says in place of a document that no structure will come for.
+  var pastLimits: String? {
+    writing.flatMap { $0.isPastLimits ? WritingDisplayText.pastLimits($0.document.kind) : nil }
+  }
+
+  var loadKey: String { client.writingLoadKey(pane.paneId) }
 
   var documentFileName: String {
     WritingDisplayText.fileName(path: writing?.document.file.path, fallback: pane.name)
-  }
-
-  /// Closes the pane after what was typed in it has reached the engine.
-  func close() {
-    let client = client
-    let paneId = pane.paneId
-    Task { @MainActor in await client.closePaneSavingEdits(paneId) }
   }
 
   /// Loads the document's first viewport. A pane that only needs the text once passes
   /// `onlyWithoutViewport`.
   func loadIfNeeded(onlyWithoutViewport: Bool = false) async {
     guard let writing, !onlyWithoutViewport || file?.viewport == nil else { return }
-    do { try await client.loadWritingPane(writing.document.file.paneId) } catch {
+    do { try await client.loadWritingPaneForItsView(writing.document.file.paneId) } catch {
       client.problem = error.localizedDescription
     }
   }
@@ -50,22 +51,17 @@ import SwiftUI
     }
   }
 
-  /// Loads the viewport that holds `line` when the one on screen does not.
-  func revealLine(_ line: UInt32) {
-    guard let fileId = writing?.document.file.fileId, let viewport = file?.viewport,
-      line < viewport.fromLine || line >= viewport.toLine
-    else { return }
-    client.perform { try await client.loadEditorViewport(fileId: fileId, fromLine: line) }
+  /// A click in the side list (a scene, a slide) is one jump, also when the page holds the line:
+  /// the drawing that takes it moves the caret there, and no later one moves it again.
+  func jump(toLine line: UInt32) {
+    guard let fileId = writing?.document.file.fileId else { return }
+    client.perform { try await client.goToEditorLine(fileId, line: line) }
   }
 }
 
-/// What the chrome of one writing pane shows right now: how far it has faded and whether a
-/// close waits for the person's answer.
+/// What the chrome of one writing pane shows right now: how far it has faded.
 @MainActor @Observable final class WritingChromeModel {
   private(set) var activity = WritingChromeActivityState()
-  private(set) var closePrompt: (title: String, message: String)?
-  var isConfirmingClose = false
-
   var opacity: Double { WritingChromeMetrics.standard.opacity(for: activity.visibility) }
 
   func send(_ event: WritingChromeActivityEvent) {
@@ -74,22 +70,10 @@ import SwiftUI
     let duration = WritingChromeMetrics.standard.fadeDuration(into: next.visibility)
     withAnimation(.easeOut(duration: duration)) { activity = next }
   }
-
-  /// Closes the pane at once, or asks first when its file has unsaved changes
-  /// (`PaneClosePolicy`, shared with the iPhone).
-  func requestClose(_ context: WritingPaneContext) {
-    if let question = context.client.closeConfirmation(forPane: context.pane.paneId) {
-      closePrompt = (question.title, question.message)
-      isConfirmingClose = true
-    } else {
-      context.close()
-    }
-  }
 }
 
 private struct WritingPaneLifecycle: ViewModifier {
   let context: WritingPaneContext
-  @Bindable var chrome: WritingChromeModel
   let loadsOnlyWithoutViewport: Bool
 
   func body(content: Content) -> some View {
@@ -97,24 +81,40 @@ private struct WritingPaneLifecycle: ViewModifier {
       .task(id: context.loadKey) {
         await context.loadIfNeeded(onlyWithoutViewport: loadsOnlyWithoutViewport)
       }
-      .alert(chrome.closePrompt?.title ?? "", isPresented: $chrome.isConfirmingClose) {
-        Button("Cancel", role: .cancel) {}
-        Button("Close", role: .destructive) { context.close() }
-      } message: {
-        Text(chrome.closePrompt?.message ?? "")
-      }
   }
 }
 
 extension View {
-  /// Loads the pane's document when it appears or changes, and shows its close question.
+  /// Loads the pane's document when it appears or changes and after a reconnect.
   func writingPaneLifecycle(
-    _ context: WritingPaneContext, chrome: WritingChromeModel,
-    loadsOnlyWithoutViewport: Bool = false
+    _ context: WritingPaneContext, loadsOnlyWithoutViewport: Bool = false
   ) -> some View {
     modifier(
-      WritingPaneLifecycle(
-        context: context, chrome: chrome, loadsOnlyWithoutViewport: loadsOnlyWithoutViewport))
+      WritingPaneLifecycle(context: context, loadsOnlyWithoutViewport: loadsOnlyWithoutViewport))
+  }
+}
+
+/// The banners of a writing pane's document, the ones the editor pane shows for a file. They sit
+/// above the page, so they stay while it scrolls and do not fade with the chrome.
+struct WritingFileNotices: View {
+  let context: WritingPaneContext
+
+  var body: some View {
+    if let file = context.file {
+      let notices = file.notices(canCompare: false)
+      if !notices.isEmpty {
+        VStack(spacing: PaneLayoutContentMetrics.paneStackSpacing) {
+          FileNoticeBanners(notices, paneId: context.pane.paneId, style: .mac) { action in
+            switch action {
+            // Not offered here: a writing pane has no view of both versions.
+            case .compareVersions: break
+            case .saveAgain: context.client.saveEditorFileAgain(file.file.fileId)
+            }
+          }
+        }
+        .padding([.horizontal, .top], PaneLayoutContentMetrics.paneCardInset)
+      }
+    }
   }
 }
 
@@ -124,42 +124,69 @@ struct WritingResolvedPane<Ready> {
   let ready: Ready
 }
 
-/// The frame of every writing pane: the planned page inside a scroll view that only scrolls
-/// along the axes the plan overflows, the header at the plan's header rect, and a progress
-/// placeholder until `resolve` has a plan.
+/// The frame of every writing pane: the banners of its document, then the planned page inside a
+/// scroll view that only scrolls along the axes the plan overflows, the header at the plan's
+/// header rect, and a progress placeholder until `resolve` has a plan.
 struct WritingPaneChrome<Ready, Header: View, Surface: View>: View {
   let chrome: WritingChromeModel
+  let context: WritingPaneContext
   /// Whether the planned page is clipped to the card's corners as well as the scroll view.
   var clipsPage = false
+  /// The line under the page.
+  var footnote: String?
+  /// What the placeholder says when no plan will come.
+  var pastLimits: String?
   let resolve: (CGSize) -> WritingResolvedPane<Ready>?
   /// The header; `nil` while the placeholder is showing.
   @ViewBuilder let header: (Ready?) -> Header
   @ViewBuilder let surface: (WritingLayoutPlan, Ready) -> Surface
+  @State private var footnoteHeight = WritingChromeMetrics.standard.headerHeight
 
   var body: some View {
-    GeometryReader { proxy in
-      if let resolved = resolve(proxy.size) {
-        ScrollView(
-          Axis.Set(overflow: resolved.plan.overflowAxes),
-          showsIndicators: !resolved.plan.overflowAxes.isEmpty
-        ) {
-          page(resolved.plan, ready: resolved.ready)
-            .forceEnclosingOverlayScrollers()
+    VStack(spacing: 0) {
+      WritingFileNotices(context: context)
+      GeometryReader { proxy in
+        let size = CGSize(
+          width: proxy.size.width,
+          height: max(0, proxy.size.height - (footnote == nil ? 0 : CGFloat(footnoteHeight))))
+        if let resolved = resolve(size) {
+          VStack(spacing: 0) {
+            ScrollView(
+              Axis.Set(overflow: resolved.plan.overflowAxes),
+              showsIndicators: !resolved.plan.overflowAxes.isEmpty
+            ) {
+              page(resolved.plan, ready: resolved.ready)
+                .forceEnclosingOverlayScrollers()
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDisabled(resolved.plan.overflowAxes.isEmpty)
+            .frame(width: size.width, height: size.height)
+            if let footnote {
+              note(footnote).writingFootnote(height: $footnoteHeight)
+            }
+          }
+          .background(MacTheme.face)
+        } else {
+          VStack(spacing: PaneLayoutContentMetrics.paneStackSpacing) {
+            header(nil)
+            Group {
+              if let pastLimits { note(pastLimits) } else { ProgressView() }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+          }
+          .padding(PaneLayoutContentMetrics.paneCardInset)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollDisabled(resolved.plan.overflowAxes.isEmpty)
-        .frame(width: proxy.size.width, height: proxy.size.height)
-        .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.card))
-        .paneShell()
-      } else {
-        VStack(spacing: PaneLayoutContentMetrics.paneStackSpacing) {
-          header(nil)
-          ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .padding(PaneLayoutContentMetrics.paneCardInset)
-        .paneShell()
       }
     }
+    .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.card))
+    .paneShell()
+  }
+
+  private func note(_ words: String) -> some View {
+    Text(words)
+      .font(MacTheme.ui(WritingChromeMetrics.standard.headerFontPointSize))
+      .foregroundStyle(MacTheme.secondary)
+      .multilineTextAlignment(.center)
   }
 
   private func page(_ plan: WritingLayoutPlan, ready: Ready) -> some View {
@@ -194,21 +221,11 @@ extension View {
       self
     }
   }
-
-  /// Takes the view out of the keyboard focus order.
-  @ViewBuilder fileprivate func skippingKeyboardFocus(_ skips: Bool) -> some View {
-    if skips {
-      focusable(false)
-    } else {
-      self
-    }
-  }
 }
 
 /// The accepted P5/P2 writing header: the file name, its count, and the pane's trailing control.
 struct WritingChromeHeader<Trailing: View>: View {
-  let paneId: String
-  let title: String
+  let context: WritingPaneContext
   let metadata: String?
   let companionLinked: Bool
   let opacity: Double
@@ -216,12 +233,17 @@ struct WritingChromeHeader<Trailing: View>: View {
   let onHover: (Bool) -> Void
   @ViewBuilder let trailing: () -> Trailing
 
+  private var paneId: String { context.pane.paneId }
+  private var title: String { context.documentFileName }
+  /// Where the text stands with the disk: the header says it only while it is not there.
+  private var fileState: FileState { FileState(context.file) }
+
   var body: some View {
     HStack(spacing: WritingChromeMetrics.standard.headerActionGap) {
       HStack(spacing: MacTheme.Space.x6) {
         Text(title)
           .font(
-            MacTheme.chrome(
+            MacTheme.ui(
               WritingChromeMetrics.standard.headerFontPointSize, weight: .semibold)
           )
           .foregroundStyle(MacTheme.secondary)
@@ -238,9 +260,19 @@ struct WritingChromeHeader<Trailing: View>: View {
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
+      if let word = fileState.wordWhileOffDisk {
+        Text(word)
+          .font(
+            MacTheme.ui(WritingChromeMetrics.standard.headerFontPointSize, weight: .semibold)
+          )
+          .foregroundStyle(fileState.tone.color)
+          .lineLimit(1)
+          .fixedSize()
+          .accessibilityIdentifier("writing-file-state-\(paneId)")
+      }
       if let metadata {
         Text(metadata)
-          .font(MacTheme.chrome(WritingChromeMetrics.standard.headerFontPointSize))
+          .font(MacTheme.ui(WritingChromeMetrics.standard.headerFontPointSize))
           .foregroundStyle(MacTheme.muted)
           .lineLimit(1)
       }
@@ -249,7 +281,7 @@ struct WritingChromeHeader<Trailing: View>: View {
     .padding(.horizontal, WritingChromeMetrics.standard.headerHorizontalInset)
     .frame(height: WritingChromeMetrics.standard.headerHeight)
     .background(MacTheme.face)
-    .opacity(opacity)
+    .opacity(fileState.tone == .attention ? 1 : opacity)
     .onHover(perform: onHover)
     .paneHeaderDrag(headerDrag)
     .accessibilityElement(children: .contain)
@@ -291,7 +323,7 @@ struct WritingOptionLabel: View {
 
   var body: some View {
     Label(title, systemImage: icon)
-      .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .semibold))
+      .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
       .foregroundStyle(active ? MacTheme.accent : MacTheme.ink)
       .frame(
         maxWidth: .infinity,
@@ -418,7 +450,7 @@ struct WritingRail<Content: View>: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
       HStack {
         Text(title)
-          .font(MacTheme.chrome(titleSize, weight: .bold))
+          .font(MacTheme.ui(titleSize, weight: .bold))
           .tracking(titleTracking).foregroundStyle(MacTheme.secondary)
         Spacer()
         Text("\(count)")

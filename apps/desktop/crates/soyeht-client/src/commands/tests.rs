@@ -95,7 +95,9 @@ fn requests_use_the_generated_method_names_and_wire_shapes() {
     );
     let create = body(Command::CreateTerminal {
         workspace_id: "w".into(),
+        harness: None,
         cwd: None,
+        size: None,
         ticket: 7,
     });
     assert_eq!(create["method"], "pane.create");
@@ -113,7 +115,9 @@ fn a_pane_is_created_in_the_folder_it_is_asked_for() {
         |command: Command| -> Value { serde_json::to_value(request(&command).unwrap()).unwrap() };
     let terminal = body(Command::CreateTerminal {
         workspace_id: "w".into(),
+        harness: None,
         cwd: Some("/home/ana/notes".into()),
+        size: None,
         ticket: 1,
     });
     assert_eq!(terminal["params"]["cwd"], "/home/ana/notes");
@@ -139,10 +143,37 @@ fn a_pane_is_created_in_the_folder_it_is_asked_for() {
     );
     let default = body(Command::CreateTerminal {
         workspace_id: "w".into(),
+        harness: None,
         cwd: None,
+        size: None,
         ticket: 3,
     });
     assert!(default["params"].get("cwd").is_none());
+}
+
+#[test]
+fn a_terminal_names_the_harness_it_runs_and_a_plain_shell_names_none() {
+    let params = |harness: Option<&str>| -> Value {
+        let command = Command::CreateTerminal {
+            workspace_id: "w".into(),
+            harness: harness.map(str::to_owned),
+            cwd: None,
+            size: Some((30, 90)),
+            ticket: 1,
+        };
+        serde_json::to_value(request(&command).unwrap()).unwrap()["params"].clone()
+    };
+    assert!(params(None).get("harness").is_none());
+    let running = params(Some("registry.claude-acp"));
+    assert_eq!(running["mode"], "terminal");
+    assert_eq!(running["harness"], "registry.claude-acp");
+    assert_eq!(
+        (running["cols"].as_u64(), running["rows"].as_u64()),
+        (Some(90), Some(30))
+    );
+    for unused in ["model", "effort", "permissionMode", "acknowledgedPackage"] {
+        assert!(running.get(unused).is_none(), "{unused}");
+    }
 }
 
 #[test]
@@ -238,6 +269,11 @@ fn the_queue_the_question_and_the_sign_in_use_the_engines_methods() {
         pane_id: "p".into(),
     });
     assert_eq!(resume["method"], "pane.queue.resume");
+    let reset = body(Command::ResetConversation {
+        pane_id: "p".into(),
+    });
+    assert_eq!(reset["method"], "pane.session.reset");
+    assert_eq!(reset["params"]["paneId"], "p");
     let answer = body(Command::AnswerElicitation {
         pane_id: "p".into(),
         request_id: "e".into(),
@@ -268,6 +304,7 @@ fn the_queue_the_question_and_the_sign_in_use_the_engines_methods() {
     let older = body(Command::LoadOlder {
         pane_id: "p".into(),
         before: "40".into(),
+        epoch: 0,
     });
     assert_eq!(older["method"], "pane.transcript");
     assert_eq!(older["params"]["before"], "40");
@@ -329,12 +366,43 @@ fn a_page_of_the_transcript_carries_its_cursor() {
     let load = Command::LoadOlder {
         pane_id: "p".into(),
         before: "40".into(),
+        epoch: 0,
     };
     let page = serde_json::json!({"items": [], "nextCursor": "20"});
     let event = outcome(&load, page).unwrap();
     assert!(matches!(
         event,
         Some(Event::Transcript { next_cursor: Some(cursor), .. }) if cursor == "20"
+    ));
+}
+
+#[test]
+fn a_prompt_the_engine_took_is_told_by_its_id_to_whoever_typed_it() {
+    let sent = Command::Prompt {
+        pane_id: "p".into(),
+        text: "sent".into(),
+        attachments: vec![],
+        typed: Some("typed".into()),
+    };
+    let answer = serde_json::json!({"promptId": "p7", "queued": true});
+    let Some(Event::PromptTaken {
+        pane_id,
+        typed,
+        prompt_id,
+    }) = outcome(&sent, answer).unwrap()
+    else {
+        panic!("the id is told");
+    };
+    assert_eq!([pane_id, typed, prompt_id], ["p", "typed", "p7"]);
+    // The engine has the message: an answer that says less does not send it back.
+    assert!(outcome(&sent, serde_json::json!({})).unwrap().is_none());
+    let removal = Command::RemoveQueued {
+        pane_id: "p".into(),
+        prompt_id: "p7".into(),
+    };
+    assert!(matches!(
+        removal.failure(&crate::Error::Busy),
+        Some(Event::RemovalFailed { pane_id, prompt_id }) if pane_id == "p" && prompt_id == "p7"
     ));
 }
 
@@ -351,7 +419,9 @@ fn only_fetches_run_in_the_background_and_only_opening_a_pane_has_a_ticket() {
     assert!(!input("p", "x").is_background());
     let open = Command::CreateTerminal {
         workspace_id: "w".into(),
+        harness: None,
         cwd: None,
+        size: None,
         ticket: 3,
     };
     assert_eq!(open.ticket(), Some(3));
@@ -362,7 +432,9 @@ fn only_fetches_run_in_the_background_and_only_opening_a_pane_has_a_ticket() {
 fn the_answer_to_opening_a_pane_carries_its_ticket() {
     let open = Command::CreateTerminal {
         workspace_id: "w".into(),
+        harness: None,
         cwd: None,
+        size: None,
         ticket: 3,
     };
     let event = outcome(&open, serde_json::json!({"paneId": "p9"})).unwrap();
@@ -397,12 +469,14 @@ fn the_tasks_use_the_engines_methods() {
             create_worktree: true,
             dependencies: vec!["WS-1".into()],
             dispatch: true,
+            race_id: Some("race-1".into()),
         }),
         ticket: 4,
     });
     assert_eq!(created["method"], "task.create");
     assert_eq!(created["params"]["dispatch"], true);
     assert_eq!(created["params"]["priority"], "high");
+    assert_eq!(created["params"]["raceId"], "race-1");
     assert_eq!(
         created["params"]["dependencies"],
         serde_json::json!(["WS-1"])
@@ -545,13 +619,8 @@ fn settings_are_written_under_the_keys_the_engine_names() {
 }
 
 #[test]
-fn a_rescan_and_a_model_page_are_ordinary_requests() {
-    let rescan =
-        serde_json::to_value(request(&Command::LoadHarnesses { rescan: true }).unwrap()).unwrap();
-    assert_eq!(rescan["params"]["rescan"], true);
-    let plain =
-        serde_json::to_value(request(&Command::LoadHarnesses { rescan: false }).unwrap()).unwrap();
-    assert!(plain["params"].get("rescan").is_none());
+fn a_model_page_is_an_ordinary_request_and_the_harness_list_is_read_in_pages() {
+    assert!(request(&Command::LoadHarnesses { rescan: true }).is_none());
     let page = serde_json::to_value(crate::preference_requests::catalogue_request(
         "codex",
         Some("c2".into()),
@@ -617,6 +686,21 @@ fn a_trust_request_that_fails_says_so_in_place_and_adds_no_second_banner() {
         Some(Event::ProjectTrustFailed { refusal: None })
     ));
     assert!(command.failure_is_shown_in_place(&error));
+}
+
+#[test]
+fn a_move_that_fails_tells_the_replica_to_forget_its_pane_to_close() {
+    let command = Command::MoveTask {
+        workspace_id: "w1".into(),
+        task_id: "WS-2".into(),
+        state: soyeht_protocol::TaskState::Cancelled,
+        reason: "x".into(),
+    };
+    assert!(matches!(
+        command.failure(&crate::Error::Disconnected),
+        Some(Event::TaskMoveFailed { workspace_id, task_id })
+            if workspace_id == "w1" && task_id == "WS-2"
+    ));
 }
 
 #[test]

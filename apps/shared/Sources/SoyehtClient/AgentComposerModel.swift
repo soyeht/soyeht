@@ -83,9 +83,12 @@ public struct AgentComposerControls: Equatable, Sendable {
   public let configurable: Bool
 
   /// `catalogue` names the harness's models (`model.list`) when the client has loaded it.
+  /// `switching` is the status of a switch that runs: the engine takes no message and no change
+  /// until it ends, so the composer keeps what is typed and offers neither.
   public init(
     harnessName: String, agent: AgentSession?, state: PaneState?, usage: TokenUsage?,
-    hasDraft: Bool, connected: Bool, catalogue: [ModelInfo] = []
+    hasDraft: Bool, connected: Bool, catalogue: [ModelInfo] = [],
+    switching: HarnessSwitchStatus? = nil
   ) {
     self.harnessName = harnessName
     let options = agent?.options ?? []
@@ -102,13 +105,16 @@ public struct AgentComposerControls: Equatable, Sendable {
     showsContext = agent != nil
     contextFraction = usage.flatMap(Self.fraction)
     let running = state?.isTurnRunning ?? false
+    let starting = switching.flatMap { $0.kind == .starting ? $0.title : nil }
     action =
-      running
+      running && starting == nil
       ? .stop(enabled: state != .cancelling && connected)
-      : .send(enabled: hasDraft && connected)
-    queuesOnSubmit = running
-    placeholder = running ? "Queue a message for \(harnessName)…" : "Message \(harnessName)…"
-    configurable = operation == nil && connected
+      : .send(enabled: hasDraft && connected && starting == nil)
+    queuesOnSubmit = running && starting == nil
+    placeholder =
+      starting
+      ?? (running ? "Queue a message for \(harnessName)…" : "Message \(harnessName)…")
+    configurable = operation == nil && connected && starting == nil
   }
 
   /// The rounded percentage the ring's label shows ("18%").
