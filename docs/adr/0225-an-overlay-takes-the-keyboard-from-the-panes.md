@@ -46,8 +46,8 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
   same: it would otherwise close the tab or the window behind.
 - **Escape in a sheet** is the sheet's Cancel or Done (`closesOnEscape`), because a sheet's window has
   keys of its own. SwiftUI hears Escape in two places, a view that has the keyboard and a cancel button
-  while none has it, and most sheets had neither or one. The two that must be answered, "Trust this
-  folder?" and the deletion of captured data, do not use it.
+  while none has it, and most sheets had neither or one. "Trust this folder?" has its own, which
+  puts the question off, and the deletion of captured data must be answered.
 - **A Command key in a sheet.** AppKit goes through the other windows too, but in a window that is not
   the key one it asks no view (measured on macOS 27 with a text view and a SwiftUI button). That is the
   system's behaviour and not a promise, so a pane's text view asks `mayAnswerCommandKeys` first: its
@@ -68,7 +68,8 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
 - **The actions menu of a pane** is drawn in the window, so it closes when something comes over the panes,
   and its monitors ask `panesTakeKeys`. Opening it is going to that pane, as a click in it is: beside the
   form of a new pane it has the keys until it closes, and the form, which stays, has them again unless a
-  pane took them.
+  pane took them. The first responder may stay in a field of the form all the while, and the system can
+  tell of an earlier change late, so an open menu gives the keys up only for a change made since it opened.
 - **One at a time.** With an overlay up only its own command acts; under a sheet none does. The menu items
   are disabled, and the same rule (`allows`) answers a command asked for in another way. A sheet the
   engine or an overlay raises comes on top. The order is sheet, overlay, new-pane form, panes.

@@ -294,6 +294,31 @@
       #expect(menu.overlay == nil && closed == 1, "Escape is the overlay's")
     }
 
+    /// The system can tell of a change of the first responder after the menu has opened, and the menu
+    /// of another pane can go after it.
+    @Test func onlyAMoveIntoTheFormTakesTheKeysFromAPanesOpenMenu() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let keyboard = try #require(desk.keyboard)
+      await desk.open(.newPane)
+      desk.window.makeFirstResponder(desk.field("Prompt"))
+      await desk.turn()
+      let before = keyboard.moves
+      #expect(before > 0 && desk.menu.keyboardOverlay == .newPane)
+      desk.model.actions = true
+      #expect(await desk.until { desk.menu.panesTakeKeys })
+      keyboard.keyboardMoved(byClick: false, move: before)
+      #expect(desk.menu.panesTakeKeys, "told late of what was before the menu")
+
+      #expect(desk.menu.paneMenuOpened(), "the menu of another pane")
+      keyboard.paneMenuClosed()
+      #expect(desk.menu.panesTakeKeys && desk.model.actions, "one of the two is still open")
+
+      desk.window.makeFirstResponder(desk.composer)
+      desk.window.makeFirstResponder(desk.field("Prompt"))
+      #expect(await desk.until { desk.menu.keyboardOverlay == .newPane && !desk.model.actions })
+    }
+
     /// The form keeps its place and gets the keys back, whether a field of it had them or none did.
     @Test func aPanesMenuOpenedBesideTheNewPaneFormHasTheKeysUntilItCloses() async throws {
       let desk = try await Desk()
@@ -320,7 +345,7 @@
 
         // Something comes over both: the menu goes, and what had the keys has them after.
         desk.model.actions = true
-        #expect(await desk.until { desk.menu.panesTakeKeys })
+        #expect(await desk.until { desk.menu.panesTakeKeys }, "field: \(field)")
         await desk.open(.preferences)
         #expect(await desk.until { !desk.model.actions })
         desk.model.actions = true

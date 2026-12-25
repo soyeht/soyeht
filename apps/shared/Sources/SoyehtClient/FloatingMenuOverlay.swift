@@ -77,8 +77,10 @@ public enum FloatingMenuDismissal {
     }
 
     private func stop() {
-      if let monitor { NSEvent.removeMonitor(monitor) }
-      monitor = nil
+      // One that was refused never had the keys.
+      guard let monitor else { return }
+      NSEvent.removeMonitor(monitor)
+      self.monitor = nil
       menu?.keyboard?.paneMenuClosed()
     }
   }

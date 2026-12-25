@@ -181,6 +181,11 @@
     private var chosen: (from: WindowOverlay, pane: String)?
     /// The keys pressed before the field of an overlay that starts in one had the keyboard.
     private var typedAhead: [NSEvent] = []
+    /// How often the first responder has changed while this view watched it.
+    private(set) var moves = 0
+    /// The menus of panes that are open, and `moves` when the last of them opened.
+    private var paneMenus = 0
+    private var movesBeforeMenu = 0
     private var watch: NSKeyValueObservation?
     private var monitor: Any?
 
@@ -268,7 +273,15 @@
       }
     }
 
-    func paneMenuClosed() { keyboardMoved(byClick: false) }
+    func paneMenuOpened() {
+      paneMenus += 1
+      movesBeforeMenu = moves
+    }
+
+    func paneMenuClosed() {
+      paneMenus = max(0, paneMenus - 1)
+      keyboardMoved(byClick: false)
+    }
 
     /// The content of a closed overlay is out of the window. A field of it that was asking for the
     /// keyboard as it closed got it after the pane did, and left it with nobody or a button.
@@ -302,9 +315,14 @@
       guard watch == nil else { return }
       watch = window.observe(\.firstResponder) { [weak self] _, _ in
         MainActor.assumeIsolated {
+          guard let self else { return }
           let click = NSApp.currentEvent?.type == .leftMouseDown
+          moves += 1
+          let move = moves
           // After the change AppKit is in the middle of.
-          DispatchQueue.main.async { self?.keyboardMoved(byClick: click) }
+          DispatchQueue.main.async { [weak self] in
+            self?.keyboardMoved(byClick: click, move: move)
+          }
         }
       }
       monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -336,10 +354,14 @@
     /// The first responder changed. A click in a pane beside the form of a new one takes the
     /// keyboard there; nothing else takes it from an overlay. What takes no text (a workspace tab)
     /// has no use for it, and Escape would no longer close the form.
-    func keyboardMoved(byClick click: Bool) {
+    ///
+    /// `move` is the change this tells of, and 0 when there was none. The system can tell of one much
+    /// later. The menu of a pane, which leaves the first responder where it is, gives its keys back to
+    /// the form only for a change since it opened.
+    func keyboardMoved(byClick click: Bool, move: Int = 0) {
       guard let window, rule.overlay == nil, rule.newPaneForm else { return keepFromPanes() }
       if isHeld(window, by: .newPane) {
-        rule.formGivesKeyboard(false)
+        if paneMenus == 0 || move > movesBeforeMenu { rule.formGivesKeyboard(false) }
       } else if click, window.firstResponder is any NSTextInputClient {
         rule.formGivesKeyboard(true)
       }

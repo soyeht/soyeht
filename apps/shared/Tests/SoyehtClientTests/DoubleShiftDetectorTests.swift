@@ -65,6 +65,8 @@ func aShortcutWithShiftNeverOpensIt(step: TimeInterval) {
       #expect(opens((before + after) * 3).isEmpty, "with no letter")
     }
   }
+  #expect(
+    opens(commandFirst + shiftLast + Input.tap(step)).isEmpty, "Shift held on after Command")
 }
 
 @Test func aHeldShiftIsNoTap() {

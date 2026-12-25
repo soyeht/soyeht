@@ -197,6 +197,7 @@ public final class PaneMenuAvailability {
   /// may not.
   func paneMenuOpened() -> Bool {
     if keyboardOverlay == .newPane, !underSheet { formGivesKeyboard(true) }
+    if panesTakeKeys { keyboard?.paneMenuOpened() }
     return panesTakeKeys
   }
 
