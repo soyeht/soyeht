@@ -203,7 +203,8 @@ watches the disk, keeps history); the app renders and edits.
       read a key is not taken either, and nothing is said. A read that got no answer is made again
       by itself, and a key, the choice of the pane or the next connection asks again too.
       The pause and its message end when the text is read.
-      While as much waits as the client keeps, the pane's header says that the text is not saved.
+      While as much waits as the client keeps, or once the text could not be read, the pane's
+      header says that the text is not saved.
 14b. The pane of a writing document holds one page of at most `editorViewportLines` lines, and
     says which lines those are when the document has more. "The end", "the start" and "all" mean
     the document, not the page:

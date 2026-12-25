@@ -58,6 +58,7 @@ extension EditorFileView {
   public var headerStatus: FileState {
     if file.conflicted { return .conflict }
     if saveStatus.failure != nil || refusal != nil { return .notSaved }
+    if case .failed? = awaitedPage { return .notSaved }
     return file.dirty ? .unsaved : .saved
   }
 
