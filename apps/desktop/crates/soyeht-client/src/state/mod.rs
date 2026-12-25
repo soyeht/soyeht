@@ -415,10 +415,7 @@ impl State {
                 self.harnesses_read(items, environment_issue);
                 Vec::new()
             }
-            Event::HarnessesFailed => {
-                self.harness_read_failed();
-                Vec::new()
-            }
+            Event::HarnessesFailed => self.harness_read_failed(),
             Event::Catalogue { harness, catalogue } => {
                 self.catalogue_failures.remove(&harness);
                 self.catalogues.insert(harness, catalogue);
