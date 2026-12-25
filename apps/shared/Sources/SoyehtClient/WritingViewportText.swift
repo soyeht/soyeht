@@ -140,15 +140,6 @@ public struct WritingViewportText: Sendable {
     return NSRange(location: start, length: min(range.length, length - start))
   }
 
-  /// The UTF-16 offset where a document line starts, if the viewport holds it.
-  public func utf16Location(ofLine line: UInt32) -> Int? {
-    guard line >= firstLine else { return nil }
-    let relative = Int(line - firstLine)
-    let lines = source.components(separatedBy: "\n")
-    guard relative < lines.count else { return nil }
-    return lines.prefix(relative).reduce(0) { $0 + $1.utf16.count + 1 }
-  }
-
   /// The UTF-16 range of the document lines `start` through `end` (without the last break).
   public func range(fromLine start: UInt32, throughLine end: UInt32) -> NSRange? {
     guard start >= firstLine, end >= start else { return nil }
