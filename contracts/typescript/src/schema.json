@@ -9781,6 +9781,15 @@
       "properties": {
         "fileId": {
           "$ref": "#/$defs/Id"
+        },
+        "keep": {
+          "$ref": "#/$defs/FileConflictChoice"
+        },
+        "baseRevision": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "diskRevision": {
+          "$ref": "#/$defs/Decimal"
         }
       },
       "required": [
@@ -11343,6 +11352,13 @@
       ],
       "additionalProperties": true
     },
+    "FileConflictChoice": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "disk"
+      ]
+    },
     "FileConflictEvent": {
       "type": "object",
       "properties": {
@@ -11495,7 +11511,7 @@
     },
     "EngineCapability": {
       "type": "string",
-      "description": "A capability the engine offers, in the `capabilities` of `welcome` and of the snapshot. `push` is offered only while the engine can send alerts to a paired phone (contract 08 section 2.3); a client that would ask for notification permission for push asks only when it is offered. `ink-recognition` is offered only where the system has a handwriting recognizer (ADR 0158). `pairing-code` is offered only by an engine whose person approves a pairing by typing the code the new device shows (ADR 0164): a client sends `approvalCode` in `device.pair.decide` only when it is offered. `avatars` is offered by every engine that has the avatar library (ADR 0166, contract 19): a client shows the avatar screens only when it is offered. `session-move` is offered by an engine that can be the source or the target of a move (contract 26): a client offers \"Move to...\" for a pair of machines only when both list it. `view-say` is offered by an engine that types a person's message into a terminal pane itself (`pane.view.say`, contract 28).",
+      "description": "A capability the engine offers, in the `capabilities` of `welcome` and of the snapshot. `push` is offered only while the engine can send alerts to a paired phone (contract 08 section 2.3); a client that would ask for notification permission for push asks only when it is offered. `ink-recognition` is offered only where the system has a handwriting recognizer (ADR 0158). `pairing-code` is offered only by an engine whose person approves a pairing by typing the code the new device shows (ADR 0164): a client sends `approvalCode` in `device.pair.decide` only when it is offered. `avatars` is offered by every engine that has the avatar library (ADR 0166, contract 19): a client shows the avatar screens only when it is offered. `session-move` is offered by an engine that can be the source or the target of a move (contract 26): a client offers \"Move to...\" for a pair of machines only when both list it. `view-say` is offered by an engine that types a person's message into a terminal pane itself (`pane.view.say`, contract 28). `conflict-choice` is offered by an engine that takes `keep` in `file.save` (contract 09, item 15): an older one ignores the field and saves nothing.",
       "enum": [
         "terminal",
         "workspaces",
@@ -11510,7 +11526,8 @@
         "pairing-code",
         "avatars",
         "session-move",
-        "view-say"
+        "view-say",
+        "conflict-choice"
       ]
     },
     "WebInteractionMode": {
@@ -19421,6 +19438,13 @@
       "harnessesRescan": "Check agents again",
       "cancel": "Cancel",
       "taskMoveReason": "Moved on the workspace board",
+      "editorConflict": "The file changed on disk while this draft was open.",
+      "editorConflictCompare": "Compare versions",
+      "editorConflictKeepDraft": "Keep my draft",
+      "editorConflictUseDisk": "Use the disk version",
+      "editorConflictWaiting": "Your draft is kept here and is not saved until you choose.",
+      "editorConflictChanged": "The draft or the file on disk changed. Choose again.",
+      "editorConflictNotTaken": "Your choice was not taken. Update Soyeht on the computer that holds this file.",
       "editorNoFile": "The engine has no file for this editor tab.",
       "editorFileNotText": "Binary file, can't be shown.",
       "editorFileTooLarge": "This file is too large to open in the editor.",

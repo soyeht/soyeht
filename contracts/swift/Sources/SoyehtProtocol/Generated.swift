@@ -6404,8 +6404,14 @@ public struct FileWriteResult: Codable, Sendable {
 
 public struct FileSaveParams: Codable, Sendable {
     public var `fileId`: Id
-    public init(`fileId`: Id) {
+    public var `keep`: FileConflictChoice?
+    public var `baseRevision`: Decimal?
+    public var `diskRevision`: Decimal?
+    public init(`fileId`: Id, `keep`: FileConflictChoice? = nil, `baseRevision`: Decimal? = nil, `diskRevision`: Decimal? = nil) {
         self.`fileId` = `fileId`
+        self.`keep` = `keep`
+        self.`baseRevision` = `baseRevision`
+        self.`diskRevision` = `diskRevision`
     }
 }
 
@@ -7187,6 +7193,11 @@ public struct FileSaveFailedEvent: Codable, Sendable {
     }
 }
 
+public enum FileConflictChoice: String, Codable, Sendable, CaseIterable {
+    case `draft` = "draft"
+    case `disk` = "disk"
+}
+
 public struct FileConflictEvent: Codable, Sendable {
     public var `eventId`: Decimal
     public var `at`: String
@@ -7280,6 +7291,7 @@ public enum EngineCapability: String, Codable, Sendable, CaseIterable {
     case `avatars` = "avatars"
     case `session_move` = "session-move"
     case `view_say` = "view-say"
+    case `conflict_choice` = "conflict-choice"
 }
 
 public enum WebInteractionMode: String, Codable, Sendable, CaseIterable {

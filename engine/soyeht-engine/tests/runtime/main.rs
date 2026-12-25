@@ -64,6 +64,7 @@ mod device_revoke_command;
 #[cfg(unix)]
 mod disk_work_off_the_lock;
 mod editor_agent_writes;
+mod editor_conflicts;
 mod editor_drafts_and_web_panes;
 mod harness_catalogue_and_mcp;
 // Both of its tests are for Unix only.

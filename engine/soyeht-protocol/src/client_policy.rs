@@ -83,6 +83,15 @@ pub const HARNESSES_NONE: &str = "No other agents";
 pub const HARNESSES_RESCAN: &str = "Check agents again";
 pub const CANCEL: &str = "Cancel";
 pub const TASK_MOVE_REASON: &str = "Moved on the workspace board";
+pub const EDITOR_CONFLICT: &str = "The file changed on disk while this draft was open.";
+pub const EDITOR_CONFLICT_COMPARE: &str = "Compare versions";
+pub const EDITOR_CONFLICT_KEEP_DRAFT: &str = "Keep my draft";
+pub const EDITOR_CONFLICT_USE_DISK: &str = "Use the disk version";
+pub const EDITOR_CONFLICT_WAITING: &str =
+    "Your draft is kept here and is not saved until you choose.";
+pub const EDITOR_CONFLICT_CHANGED: &str = "The draft or the file on disk changed. Choose again.";
+pub const EDITOR_CONFLICT_NOT_TAKEN: &str =
+    "Your choice was not taken. Update Soyeht on the computer that holds this file.";
 pub const EDITOR_NO_FILE: &str = "The engine has no file for this editor tab.";
 pub const EDITOR_FILE_NOT_TEXT: &str = "Binary file, can't be shown.";
 pub const EDITOR_FILE_TOO_LARGE: &str = "This file is too large to open in the editor.";
