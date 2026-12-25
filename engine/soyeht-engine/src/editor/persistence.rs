@@ -2,12 +2,14 @@ use super::service::PreparedEdit;
 use crate::{
     core::Core,
     errors::{self, Result},
+    model::pending,
     ports::StorePort,
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{
-    Actor, FileAuthor, FileHistoryParams, FileHistoryResult, FileRevertParams, FileRevertResult,
-    FileWatchParams, FileWatchResult, FileWriteParams, FileWriteResult, Role, event, method,
+    Actor, FileAuthor, FileChangedOnDiskDraft, FileConflictChoice, FileHistoryParams,
+    FileHistoryResult, FileRevertParams, FileRevertResult, FileSaveParams, FileWatchParams,
+    FileWatchResult, FileWriteParams, FileWriteResult, Role, event, method,
     shared_text::SharedText,
 };
 use soyeht_store::editor::{EditorFile, StoredFileVersion, document};
@@ -113,7 +115,7 @@ impl Core {
             .map_err(errors::storage)?
             .ok_or_else(|| errors::not_found("File version not found"))?;
         let mut file = current;
-        let replaced = conflicting_versions(&mut file, &self.timestamp())?;
+        let replaced = conflicting_versions(&file, &self.timestamp());
         if let Some(disk) = file.conflict_text.take() {
             file.disk_text = disk;
         }
@@ -138,6 +140,74 @@ impl Core {
             self.track_language_file(&file);
         }
         Ok(mutation.result)
+    }
+
+    /// Ends the conflict of the file with the text the person keeps. The other one is in the local
+    /// history before it is replaced, in the transaction that stores the choice (ADR 0047).
+    ///
+    /// The choice names both texts as the person saw them. When either changed since, or the
+    /// conflict ended, it is refused and nothing changes, so a client that lost the answer can
+    /// send it again.
+    pub(super) fn resolve_editor_conflict(
+        &mut self,
+        connection: &str,
+        keep: &FileConflictChoice,
+        request: &FileSaveParams,
+    ) -> Result<()> {
+        self.require_person(connection, "Only a person may choose between two texts")?;
+        let (Some(draft), Some(disk)) = (&request.base_revision, &request.disk_revision) else {
+            return Err(errors::invalid(
+                "A choice between two texts names the draft and the disk version it was shown",
+            ));
+        };
+        let file = self.editor.stored(&request.file_id)?.clone();
+        let shown = (revision(draft)?, revision(disk)?);
+        if file.conflict_text.is_none() || shown != (file.revision, file.disk_revision) {
+            return Err(errors::stale_version(
+                "The conflict changed since the choice",
+            ));
+        }
+        match keep {
+            FileConflictChoice::Draft => self.keep_draft(file),
+            FileConflictChoice::Disk => self.keep_disk_text(file),
+        }
+    }
+
+    /// The draft becomes a change of the text found on the disk, which the next save replaces. It
+    /// keeps its revision, so an edit another client is sending at that moment is not refused.
+    fn keep_draft(&mut self, mut file: EditorFile) -> Result<()> {
+        let outside = outside_version(&file, self.timestamp());
+        let Some(disk) = file.conflict_text.take() else {
+            return Ok(());
+        };
+        let events = vec![conflict_ended(&file, Vec::new())?];
+        file.disk_text = disk;
+        file.updated_ms = self.now_ms();
+        self.persist_editor_system(
+            "keep-draft",
+            file,
+            outside.as_slice(),
+            json!({}),
+            events,
+            true,
+        )
+    }
+
+    /// The text found on the disk becomes the text of the file, and the draft ends. Nothing is
+    /// written to the disk.
+    fn keep_disk_text(&mut self, mut file: EditorFile) -> Result<()> {
+        let mut versions = conflicting_versions(&file, &self.timestamp());
+        // The history drops its oldest version first, and the draft is in no other place.
+        versions.reverse();
+        let (Some(disk), Some(draft)) = (file.conflict_text.take(), file.draft_text.take()) else {
+            return Ok(());
+        };
+        let events = vec![conflict_ended(&file, changed_lines(&draft, &disk))?];
+        file.revision = next_revision(file.revision)?;
+        file.disk_text = disk;
+        file.draft_author = None;
+        file.updated_ms = self.now_ms();
+        self.persist_editor_system("keep-disk", file, &versions, json!({}), events, false)
     }
 
     pub(super) fn apply_disk_change(
@@ -167,23 +237,26 @@ impl Core {
             .ok_or_else(|| errors::internal("Due editor save has no author"))?;
         file.disk_revision = next_revision(file.disk_revision)?;
         file.disk_text = content.clone();
-        file.conflict_text = None;
         file.updated_ms = now;
         let version = stored_version(&file, content, author.clone(), self.timestamp());
         self.persist_saved(file, version, author)
     }
 
-    /// Stores a file whose draft reached the disk, with the version written, and announces it.
+    /// Stores a file whose draft reached the disk, with the version written, and announces it. A
+    /// conflict it was in has ended, and the outside text goes into the history before.
     pub(super) fn persist_saved(
         &mut self,
-        file: EditorFile,
+        mut file: EditorFile,
         version: StoredFileVersion,
         author: FileAuthor,
     ) -> Result<()> {
+        let mut versions = Vec::from_iter(outside_version(&file, self.timestamp()));
+        versions.push(version);
+        file.conflict_text = None;
         let wire = document(&file).map_err(errors::storage)?;
         let result = json!({"file":wire});
         let events = vec![(event::FILE_SAVED.into(), json!({"file":wire,"by":author}))];
-        self.persist_editor_system("save", file, Some(version), result, events, true)
+        self.persist_editor_system("save", file, &versions, result, events, true)
     }
 
     fn reload_editor_file(
@@ -207,7 +280,7 @@ impl Core {
         self.persist_editor_system(
             "reload",
             file,
-            Some(version),
+            &[version],
             json!({}),
             vec![(event::FILE_CHANGED_ON_DISK.into(), event)],
             false,
@@ -221,6 +294,8 @@ impl Core {
         now: i64,
     ) -> Result<()> {
         let base = file.disk_revision;
+        // The text of an earlier outside change is replaced by this one.
+        let earlier = outside_version(&file, self.timestamp());
         file.disk_revision = next_revision(file.disk_revision)?;
         file.conflict_text = Some(disk);
         file.updated_ms = now;
@@ -233,7 +308,7 @@ impl Core {
         self.persist_editor_system(
             "conflict",
             file,
-            None,
+            earlier.as_slice(),
             json!({}),
             vec![(event::FILE_CONFLICT.into(), event)],
             true,
@@ -244,7 +319,7 @@ impl Core {
         &mut self,
         action: &str,
         file: EditorFile,
-        version: Option<StoredFileVersion>,
+        versions: &[StoredFileVersion],
         result: Value,
         events: Vec<(String, Value)>,
         preserve_syntax: bool,
@@ -253,7 +328,7 @@ impl Core {
         let saved = file.clone();
         let mutation = StorePort::mutate(&mut self.store, "engine-editor", &key, &key, |change| {
             change.save_editor_file(&saved)?;
-            if let Some(version) = &version {
+            for version in versions {
                 change.record_file_version(version)?;
             }
             Ok((result, events))
@@ -268,6 +343,11 @@ impl Core {
         self.publish(&mutation.events)?;
         self.track_language_file(&file);
         Ok(())
+    }
+
+    /// Refuses a request that only a person makes, with `refusal`, when an agent sent it.
+    pub(super) fn require_person(&self, connection: &str, refusal: &str) -> Result<()> {
+        require_person(&self.file_author(connection)?, refusal)
     }
 
     pub(crate) fn file_author(&self, connection: &str) -> Result<FileAuthor> {
@@ -285,6 +365,14 @@ impl Core {
                 .ok_or_else(|| errors::unauthorized("Bound agent pane is unavailable"))?,
         };
         Ok(FileAuthor { actor, name })
+    }
+}
+
+/// Refuses what only a person does, with `refusal`, when `author` is an agent.
+pub(crate) fn require_person(author: &FileAuthor, refusal: &str) -> Result<()> {
+    match author.actor.role {
+        Role::HumanLocal | Role::HumanDevice => Ok(()),
+        Role::Agent | Role::Chief => Err(errors::forbidden_role(refusal)),
     }
 }
 
@@ -324,29 +412,35 @@ pub(crate) fn stored_version(
     }
 }
 
+/// Tells every client to read the file again: a person chose between the texts of its conflict,
+/// and `changed_lines` of the draft are other ones now.
+fn conflict_ended(file: &EditorFile, changed_lines: Vec<u32>) -> Result<(String, Value)> {
+    pending(&FileChangedOnDiskDraft {
+        file_id: file.file_id.clone(),
+        disk_revision: file.disk_revision.to_string(),
+        changed_lines,
+    })
+}
+
 /// The history version of the text another program left on the disk, while `file` is in a
-/// conflict with it. It has the revision of the draft: a draft in a conflict was never saved, so
-/// no version has that revision.
+/// conflict with it.
 pub(super) fn outside_version(file: &EditorFile, created_at: String) -> Option<StoredFileVersion> {
     let text = file.conflict_text.clone()?;
     Some(stored_version(file, text, filesystem_author(), created_at))
 }
 
 /// The history versions of both texts of a conflict, for a request that replaces both: the
-/// draft, then the text found on the disk. A revision of a file names one version, so the second
-/// takes the next revision of `file`. Without a conflict there are none.
-fn conflicting_versions(file: &mut EditorFile, created_at: &str) -> Result<Vec<StoredFileVersion>> {
-    let (Some(_), Some(text), Some(author)) = (
-        &file.conflict_text,
+/// draft, then the text found on the disk. Without a conflict there are none.
+fn conflicting_versions(file: &EditorFile, created_at: &str) -> Vec<StoredFileVersion> {
+    let (Some(outside), Some(text), Some(author)) = (
+        outside_version(file, created_at.into()),
         file.draft_text.clone(),
         file.draft_author.clone(),
     ) else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     let draft = stored_version(file, text, author, created_at.into());
-    file.revision = next_revision(file.revision)?;
-    let outside = outside_version(file, created_at.into());
-    Ok(std::iter::once(draft).chain(outside).collect())
+    vec![draft, outside]
 }
 
 pub(super) fn filesystem_author() -> FileAuthor {

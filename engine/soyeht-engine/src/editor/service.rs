@@ -466,6 +466,10 @@ impl Service {
             }
             item.save_due_ms = (file.draft_text.is_some() && file.conflict_text.is_none())
                 .then_some(now_ms.saturating_add(autosave_ms()));
+            if file.draft_text.is_none() {
+                // Nothing is left to save, so there is no failed save to tell about.
+                item.save_state = Default::default();
+            }
             item.watch_due_ms = now_ms.saturating_add(WATCH_INTERVAL_MS);
             item.file = file;
         }

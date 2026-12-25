@@ -1,17 +1,17 @@
 //! A conflict between a draft and the disk loses no text: whatever ends it puts the text it
 //! replaces in the file's local history first (ADR 0047).
 
-use super::save_failure_tests::{Rig, scripted_rig};
+use super::save_failure_tests::{Rig, Scripted, scripted_rig};
 use serde_json::{Value, json};
-use std::{fs, io};
+use std::{fs, io, sync::Arc};
 
 const ORIGINAL: &str = "fn main() {}\n";
-const OUTSIDE: &str = "fn main() {}\nlost-token-42\n";
-const DRAFT: &str = "// fn main() {}\n";
+pub(super) const OUTSIDE: &str = "fn main() {}\nlost-token-42\n";
+pub(super) const DRAFT: &str = "// fn main() {}\n";
 
 impl Rig {
     /// The person types, and another program writes the file before the draft is saved.
-    async fn in_conflict() -> Self {
+    pub(super) async fn in_conflict() -> Self {
         let mut rig = Self::new().await;
         rig.type_text("// ");
         fs::write(rig.path(), OUTSIDE).unwrap();
@@ -22,11 +22,24 @@ impl Rig {
         rig
     }
 
-    fn on_disk(&self) -> String {
+    /// The same after a save that was refused, over files that still refuse one.
+    pub(super) async fn in_conflict_after_a_refused_save() -> (Self, Arc<Scripted>) {
+        let (mut rig, disk) = scripted_rig().await;
+        disk.fail_with(Some(io::ErrorKind::PermissionDenied));
+        rig.type_text("// ");
+        rig.tick_for(2_000);
+        assert_eq!(rig.save_failure(), "denied");
+        fs::write(rig.path(), OUTSIDE).unwrap();
+        rig.tick_for(61_000);
+        assert!(rig.conflicted());
+        (rig, disk)
+    }
+
+    pub(super) fn on_disk(&self) -> String {
         fs::read_to_string(self.path()).unwrap()
     }
 
-    fn conflicted(&mut self) -> bool {
+    pub(super) fn conflicted(&mut self) -> bool {
         let file_id = self.file_id.clone();
         self.fixture.read(&file_id)["file"]["conflicted"] == true
     }
@@ -42,7 +55,7 @@ impl Rig {
     }
 
     /// Whose text and which text each version of the file holds, newest first.
-    fn history(&mut self) -> Vec<(String, String)> {
+    pub(super) fn history(&mut self) -> Vec<(String, String)> {
         let versions = self.versions();
         let store = &self.fixture.core.store;
         versions
@@ -56,7 +69,7 @@ impl Rig {
     }
 
     /// `method` on the file at its current revision, with `more` parameters.
-    fn change(&mut self, method: &str, key: &str, more: Value) -> Value {
+    pub(super) fn change(&mut self, method: &str, key: &str, more: Value) -> Value {
         let file_id = self.file_id.clone();
         let revision = self.fixture.read(&file_id)["file"]["revision"].clone();
         let mut params = json!({"fileId":file_id,"baseRevision":revision,"idempotencyKey":key});
@@ -69,24 +82,17 @@ impl Rig {
     }
 }
 
-fn outside(text: &str) -> (String, String) {
+pub(super) fn outside(text: &str) -> (String, String) {
     ("external change".into(), text.into())
 }
 
-fn mine(text: &str) -> (String, String) {
+pub(super) fn mine(text: &str) -> (String, String) {
     ("you".into(), text.into())
 }
 
 #[tokio::test]
 async fn a_key_after_a_blocked_save_and_an_outside_write_keeps_the_outside_text_in_history() {
-    let (mut rig, disk) = scripted_rig().await;
-    disk.fail_with(Some(io::ErrorKind::PermissionDenied));
-    rig.type_text("// ");
-    rig.tick_for(2_000);
-    assert_eq!(rig.save_failure(), "denied");
-    fs::write(rig.path(), OUTSIDE).unwrap();
-    rig.tick_for(2_000);
-    assert!(rig.conflicted());
+    let (mut rig, disk) = Rig::in_conflict_after_a_refused_save().await;
     disk.fail_with(None);
     rig.tick_for(61_000);
     assert_eq!(rig.on_disk(), OUTSIDE, "a conflict is not saved over");

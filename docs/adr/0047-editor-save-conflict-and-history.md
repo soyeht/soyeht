@@ -46,10 +46,32 @@ an undo, a redo or any other command that edits the buffer (replace, format)
 records the text found on the disk; `PreparedEdit::persist` is the one place
 that does it, and every request that edits a buffer stores its result through
 it. A revert replaces both texts and records both: the draft with its own
-author, then the text found on the disk. A revision names one version of a
-file, so the second takes the next revision and the restored text the one
-after. The text found on the disk has the author of an external change, as
-above. A `file.save` during a conflict is not a resolution: it writes nothing.
+author, then the text found on the disk, which has the author of an external
+change, as above.
+
+A person can also choose. `file.save` takes an optional `keep` (`draft` or
+`disk`) with the `baseRevision` of the draft and the `diskRevision` the person
+was shown. `draft` makes the draft a change of the text found on the disk and
+saves it on the next tick. The draft keeps its revision, so an edit that another
+client sends at that moment is not refused. `disk` makes the text found on the
+disk the text of the file under a new revision and writes nothing. Both tell the
+clients with `file.changed_on_disk`, which means that the disk text the draft is
+based on is another one: they read the file again. Either way the text that is not kept goes
+into the history first. When either text changed since, or the conflict has
+ended, the choice is refused as `stale_version` and nothing changes: of two
+opposite choices the second is told so, and a repeated request is harmless.
+Only a person may choose. A `file.save` without `keep` during a conflict writes
+nothing.
+
+Another outside change during the conflict replaces the disk text of the
+conflict, so the earlier one goes into the history too: when the engine sees
+the change, when it finds it as a closed file opens again, and when the new
+disk text is the draft's own, which ends the conflict.
+
+A revision names one version in the history. A text that was not saved under a
+revision of its own, as one that lost a conflict, takes the next free one, so
+the revision of a version is at least that of the file when it was recorded
+and orders the history; it does not name a state of the file.
 
 Each completed engine or external write creates one attributed history version.
 History remains bounded and paged by the store limits. Restoring a version

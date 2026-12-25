@@ -9146,6 +9146,11 @@
     }
   },
   {
+    "name": "FileConflictChoice",
+    "type": "FileConflictChoice",
+    "value": "draft"
+  },
+  {
     "name": "FileDiagnosticsParams",
     "type": "FileDiagnosticsParams",
     "value": {
@@ -9599,6 +9604,16 @@
     "type": "FileSaveParams",
     "value": {
       "fileId": "x"
+    }
+  },
+  {
+    "name": "FileSaveParams:keep",
+    "type": "FileSaveParams",
+    "value": {
+      "fileId": "x",
+      "keep": "disk",
+      "baseRevision": "3",
+      "diskRevision": "2"
     }
   },
   {

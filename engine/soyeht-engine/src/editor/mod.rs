@@ -3,6 +3,8 @@
 pub(crate) mod agent_review;
 pub(crate) mod api;
 #[cfg(test)]
+mod conflict_choice_tests;
+#[cfg(test)]
 mod conflict_history_tests;
 #[cfg(test)]
 mod containment_fuzz;
@@ -48,6 +50,7 @@ mod trash;
 mod undo;
 mod write_lock;
 
+pub(crate) use persistence::require_person;
 pub(crate) use project_delete::ProjectDeletes;
 pub(crate) use project_files::{ProjectFile, checked_wire_path, enumerate_project_files, language};
 pub use project_watch::Watches as ProjectWatches;
@@ -100,7 +103,7 @@ impl Core {
             FILE_OPEN => self.file_open(connection, params),
             FILE_READ => self.file_read(params),
             FILE_WRITE => self.file_write(connection, params),
-            FILE_SAVE => self.file_save(params),
+            FILE_SAVE => self.file_save(connection, params),
             FILE_WATCH => self.file_watch(connection, params),
             FILE_HISTORY => self.file_history(params),
             FILE_REVERT => self.file_revert(connection, params),
