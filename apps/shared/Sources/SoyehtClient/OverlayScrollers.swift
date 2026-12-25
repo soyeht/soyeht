@@ -39,6 +39,28 @@ extension View {
     }
   }
 
+  /// Gives scroll views the overlay style and keeps it. AppKit and SwiftUI put the preferred style
+  /// back on one at any time, SwiftUI each time it updates the view, and the style is given again in
+  /// that same call. A turn later is too late: the legacy scroller takes its width from the content,
+  /// SwiftUI lays the content out narrower, and does not lay it out again when the width is given
+  /// back.
+  @MainActor final class OverlayScrollerKeeper {
+    private let hidden: Axis.Set
+    private let kept = NSMapTable<NSScrollView, NSKeyValueObservation>(
+      keyOptions: .weakMemory, valueOptions: .strongMemory)
+
+    init(hiding hidden: Axis.Set = []) { self.hidden = hidden }
+
+    func keep(_ scrollView: NSScrollView) {
+      OverlayScrollers.apply(to: scrollView, hiding: hidden)
+      guard kept.object(forKey: scrollView) == nil else { return }
+      let token = scrollView.observe(\.scrollerStyle) { [hidden] scrollView, _ in
+        MainActor.assumeIsolated { OverlayScrollers.apply(to: scrollView, hiding: hidden) }
+      }
+      kept.setObject(token, forKey: scrollView)
+    }
+  }
+
   /// A view that draws nothing and takes no click: it marks a frame for code that looks at what
   /// lies in it.
   class MarkerNSView: NSView {
@@ -60,6 +82,43 @@ extension View {
     }
   }
 
+  extension View {
+    /// Gives the scroll view this content is in, and those around it, the overlay style
+    /// (`overlayScrollersWithin`), when the content is what the caller has at hand.
+    public func forceEnclosingOverlayScrollers() -> some View {
+      background { EnclosingOverlayScrollers().frame(width: 0, height: 0) }
+    }
+  }
+
+  private struct EnclosingOverlayScrollers: NSViewRepresentable {
+    func makeNSView(context: Context) -> EnclosingOverlayScrollersView {
+      EnclosingOverlayScrollersView()
+    }
+    func updateNSView(_ view: EnclosingOverlayScrollersView, context: Context) {
+      view.needsLayout = true
+    }
+  }
+
+  final class EnclosingOverlayScrollersView: MarkerNSView {
+    private let keeper = OverlayScrollerKeeper()
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      needsLayout = true
+    }
+
+    /// In the layout pass that built the scroll views, as `OverlayScrollerScopeView.layout`. A
+    /// writing pane has an AppKit scroll view inside SwiftUI's: each one above gets the style.
+    override func layout() {
+      super.layout()
+      var around = enclosingScrollView
+      while let scrollView = around {
+        keeper.keep(scrollView)
+        around = scrollView.enclosingScrollView
+      }
+    }
+  }
+
   final class OverlayScrollerScopeView: MarkerNSView {
     /// A content update looks again at most this often, so a pane that redraws on every
     /// keystroke or streamed token does not walk the view tree each time. An update inside the
@@ -71,18 +130,14 @@ extension View {
     static let retryInterval: TimeInterval = 0.05
     static let findWindow: TimeInterval = 10
 
-    private let hiddenAxes: Axis.Set
+    private let keeper: OverlayScrollerKeeper
     private var observesPreference = false
     private var pending = false
     private var lastLook = Date.distantPast
     private var findUntil = Date.distantPast
-    /// The scroll views whose style this marker keeps: AppKit or SwiftUI may put the preferred
-    /// style back on one at any time, without the system preference having changed.
-    private let watched = NSMapTable<NSScrollView, NSKeyValueObservation>(
-      keyOptions: .weakMemory, valueOptions: .strongMemory)
 
     init(hidden: Axis.Set = []) {
-      self.hiddenAxes = hidden
+      keeper = OverlayScrollerKeeper(hiding: hidden)
       super.init()
     }
 
@@ -104,7 +159,14 @@ extension View {
 
     override func setFrameSize(_ newSize: NSSize) {
       super.setFrameSize(newSize)
+      needsLayout = true
       configureSoon()
+    }
+
+    /// In the layout pass that built the scroll views: before SwiftUI reads their width.
+    override func layout() {
+      super.layout()
+      configure()
     }
 
     func contentChanged() {
@@ -151,25 +213,13 @@ extension View {
         if let scrollView = view as? NSScrollView {
           let frame = scrollView.convert(scrollView.bounds, to: nil)
           if scope.contains(CGPoint(x: frame.midX, y: frame.midY)) {
-            OverlayScrollers.apply(to: scrollView, hiding: hiddenAxes)
-            keep(scrollView)
+            keeper.keep(scrollView)
             found.append(scrollView)
           }
         }
         stack.append(contentsOf: view.subviews)
       }
       return found
-    }
-
-    /// Looks again when the scroll view's style changes to anything but the overlay.
-    private func keep(_ scrollView: NSScrollView) {
-      guard watched.object(forKey: scrollView) == nil else { return }
-      let token = scrollView.observe(\.scrollerStyle) { [weak self] scrollView, _ in
-        MainActor.assumeIsolated {
-          if scrollView.scrollerStyle != .overlay { self?.configureSoon() }
-        }
-      }
-      watched.setObject(token, forKey: scrollView)
     }
   }
 #endif
