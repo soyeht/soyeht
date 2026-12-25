@@ -31,6 +31,9 @@ pub enum Failure {
     /// The program did not run or finish, or ended with an error: the runner's kind or the exit
     /// status.
     Run(String),
+    /// The program ended with an error and said why: the exit status, and its sentence for the
+    /// person. It can name paths, so only the status is logged.
+    Refused { status: String, reason: String },
     /// The program printed something that is not text.
     NotText,
     /// The program printed text that is not the report asked for (`soyeht service ...` prints
@@ -44,6 +47,7 @@ impl log::Failure for Failure {
             Self::Unavailable => "unavailable".to_owned(),
             Self::Profile => "profile".to_owned(),
             Self::Run(kind) => format!("run:{kind}"),
+            Self::Refused { status, .. } => format!("run:{status}"),
             Self::NotText => "not_text".to_owned(),
             Self::Unreadable => "unreadable".to_owned(),
         }
@@ -123,12 +127,26 @@ fn run(program: &Path, arguments: &[OsString], limits: Limits) -> Result<String,
     let output = soyeht_process::run(command, limits)
         .map_err(|error| Failure::Run(log::Failure::failure_kind(&error)))?;
     if !output.success() {
-        return Err(Failure::Run(output.status.code().map_or_else(
-            || "signal".to_owned(),
-            |code| format!("status:{code}"),
-        )));
+        let status = output
+            .status
+            .code()
+            .map_or_else(|| "signal".to_owned(), |code| format!("status:{code}"));
+        return Err(match reason(&output.stderr_text()) {
+            Some(reason) => Failure::Refused { status, reason },
+            None => Failure::Run(status),
+        });
     }
     String::from_utf8(output.stdout).map_err(|_| Failure::NotText)
+}
+
+/// The sentence of the report `soyeht` ends a failed command with: the last line of its error
+/// output that is one (`{"error": "..."}`), after whatever it logged.
+fn reason(errors: &str) -> Option<String> {
+    errors.lines().rev().find_map(|line| {
+        // ignored: a line that is not the report, such as a log line.
+        let report: serde_json::Value = serde_json::from_str(line).ok()?;
+        report["error"].as_str().map(str::to_owned)
+    })
 }
 
 /// Where the action is, for the window to draw.

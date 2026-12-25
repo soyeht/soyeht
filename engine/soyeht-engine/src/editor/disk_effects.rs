@@ -17,6 +17,7 @@ use super::{
     Effect, Failure,
     persistence::{next_revision, stored_version},
     service::{FileSystemPort, Service, read_disk_from, resolve_in},
+    syntax_trees,
 };
 use crate::{core::Core, errors, errors::Result, model, offload::Done, tick_due::Next};
 use soyeht_platform::log::Line;
@@ -225,11 +226,12 @@ impl Core {
         for file_id in self.editor.due_watches(now) {
             self.start_disk_job(&file_id, Effect::Watch, now);
         }
+        syntax_trees::advance(self);
         self.editor.take_records()
     }
 
-    /// When the tick must start the autosaves and disk checks again. A file whose job runs is
-    /// looked at when the job ends, which kicks the tick.
+    /// When the tick must start the autosaves, disk checks and parses again. A file whose job runs
+    /// is looked at when the job ends, which kicks the tick.
     pub(crate) fn editor_due(&self, next: &mut Next, now: i64) {
         let saves = !self.hooks.pause_editor_autosave();
         for (file_id, due) in self.editor.due_times(saves) {
@@ -237,6 +239,7 @@ impl Core {
                 next.at_ms(now, due);
             }
         }
+        syntax_trees::next_due(self, next, now);
     }
 
     fn start_disk_job(&mut self, file_id: &str, effect: Effect, now: i64) {

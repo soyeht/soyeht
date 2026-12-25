@@ -312,7 +312,6 @@ public enum DesignTokens {
     public static let switchConfigurationHeight: CGFloat = 132
     public static let searchFieldHeight: CGFloat = 32
     public static let modelFieldHeight: CGFloat = 30
-    public static let newTaskSheetTopInset: CGFloat = 47
     public static let taskDot: CGFloat = 6
     public static let newTaskSheetWidth: CGFloat = 560
     public static let taskListMinimumWidth: CGFloat = 960

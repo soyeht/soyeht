@@ -4,7 +4,7 @@ import Foundation
 import SoyehtClient
 
 /// The Nemotron model: its files on disk and the copy loaded in this process. The weights live
-/// in the downloader's cache outside the app bundle, so the app does not grow, and nothing is
+/// outside the app bundle (`ModelCacheLocation`), so the app does not grow, and nothing is
 /// fetched until the person installs the engine.
 ///
 /// The model and its sessions are not safe for concurrent inference. `NemotronInference` runs
@@ -12,25 +12,28 @@ import SoyehtClient
 final class NemotronModelHolder: LocalModelHolder<NemotronStreamingASRModel>, @unchecked Sendable {
   static let shared = NemotronModelHolder()
 
-  /// `fromPretrained` spends the first 70% of its progress on the download and the rest on
-  /// compiling the CoreML models.
-  private static let downloadShare = 0.7
+  /// The files `NemotronStreamingASRModel.fromPretrained` fetches, at the pinned revision of
+  /// `speech-swift`. It downloads into the downloader's own folder and takes no other, so the
+  /// download and the load are asked for separately here.
+  private static let files = [
+    "encoder.mlmodelc/**", "decoder.mlmodelc/**", "joint.mlmodelc/**", "vocab.json",
+    "tokenizer.model", "*_tokenizer.model", "vocab.txt", "*_vocab.txt", "languages.json",
+    "config.json",
+  ]
 
   init(
     location: ModelCacheLocation = ModelCacheLocation(
       modelId: NemotronStreamingASRModel.defaultModelId)
   ) {
     super.init(location: location) { installed, directory, report in
-      if installed {
-        return try await NemotronStreamingASRModel.fromLocal(
-          bundleDir: directory, computeUnits: .all
-        ) { _, _ in report(.preparing) }
+      if !installed {
+        try await HuggingFaceDownloader.downloadWeights(
+          modelId: location.modelId, to: directory, additionalFiles: Self.files
+        ) { report(.downloading($0)) }
       }
-      return try await NemotronStreamingASRModel.fromPretrained(computeUnits: .all) {
-        fraction, _ in
-        report(
-          fraction >= Self.downloadShare ? .preparing : .downloading(fraction / Self.downloadShare))
-      }
+      return try await NemotronStreamingASRModel.fromLocal(
+        bundleDir: directory, computeUnits: .all
+      ) { _, _ in report(.preparing) }
     }
   }
 }

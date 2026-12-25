@@ -194,6 +194,14 @@ func aRefusedChoiceReadsTheFileAgainAndKeepsTheQuestionOpen(changed: String) asy
   }
 }
 
+/// The conflict stands, and the person is offered both answers.
+@MainActor private func expectBothAnswers(_ view: EditorFileView) {
+  #expect(view.conflict != nil)
+  #expect(
+    view.notices(offering: FileNoticeAction.writingPane, canChoose: true).map(\.actions)
+      == [[.keepDraft, .useDisk]])
+}
+
 /// Another device goes on typing into the draft, so the person taps again and again.
 @MainActor @Test func choicesRefusedOneAfterAnotherLeaveOneQuestionOnScreen() async throws {
   let engine = ConflictEngine()
@@ -207,10 +215,7 @@ func aRefusedChoiceReadsTheFileAgainAndKeepsTheQuestionOpen(changed: String) asy
     }
     let view = try #require(client.editorFiles["file-1"])
     #expect(view.file.revision == revision)
-    #expect(view.conflict != nil)
-    #expect(
-      view.notices(offering: FileNoticeAction.writingPane, canChoose: true).map(\.actions)
-        == [[.keepDraft, .useDisk]])
+    expectBothAnswers(view)
   }
 
   try await client.resolveEditorConflict(
@@ -467,10 +472,7 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
 
   let view = try #require(client.editorFiles["file-1"])
   #expect(asks(client))
-  #expect(view.conflict != nil)
-  #expect(
-    view.notices(offering: FileNoticeAction.writingPane, canChoose: true).map(\.actions)
-      == [[.keepDraft, .useDisk]])
+  expectBothAnswers(view)
   #expect(engine.methods == [.fileWrite])
 }
 
@@ -555,17 +557,27 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
   }
 }
 
-/// A key typed over an open conflict got no answer, and the person keeps their draft: the key is
-/// part of it, so it goes out before the choice. While it cannot be sent nothing is chosen.
-@MainActor @Test func aKeptDraftHasTheKeyThatGotNoAnswer() async throws {
+/// An open conflict as it was shown, and a key typed over it that `fault` leaves with no answer.
+@MainActor private func draftWithAHeldKey(
+  _ fault: @MainActor (FakeFileEngine) -> Void
+) async throws -> (FakeFileEngine, shown: FileDocument) {
   let engine = FakeFileEngine(lines: ["one"])
   try await engine.openWithADraft()
   engine.changeOnDisk(["theirs"])
   engine.client.upsertEditor(engine.document)
   let shown = engine.document
-  engine.unreadableAnswer = ClientFailure.invalidFrame
+  fault(engine)
   engine.type("?", line: 0, column: 4)
   await engine.client.settleEditorWrites("file-1")
+  return (engine, shown)
+}
+
+/// A key typed over an open conflict got no answer, and the person keeps their draft: the key is
+/// part of it, so it goes out before the choice. While it cannot be sent nothing is chosen.
+@MainActor @Test func aKeptDraftHasTheKeyThatGotNoAnswer() async throws {
+  let (engine, shown) = try await draftWithAHeldKey {
+    $0.unreadableAnswer = ClientFailure.invalidFrame
+  }
 
   await #expect(throws: ClientFailure.self) {
     try await engine.client.resolveEditorConflict(keeping: .draft, of: shown)
@@ -582,13 +594,7 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
 
 /// The same key, and the person takes the disk text: it is never sent, and nothing is left of it.
 @MainActor @Test func aDiskChoiceSendsNothingThatIsHeld() async throws {
-  let engine = FakeFileEngine(lines: ["one"])
-  try await engine.openWithADraft()
-  engine.changeOnDisk(["theirs"])
-  engine.client.upsertEditor(engine.document)
-  engine.unanswered = 1
-  engine.type("?", line: 0, column: 4)
-  await engine.client.settleEditorWrites("file-1")
+  let (engine, _) = try await draftWithAHeldKey { $0.unanswered = 1 }
   let sent = engine.writes.count
 
   try await engine.client.resolveEditorConflict(keeping: .disk, of: engine.document)
@@ -602,14 +608,7 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
 
 /// A refused choice lifts its hold: the key it did not send can still reach the file.
 @MainActor @Test func aRefusedChoiceLeavesTheHeldKeyToBeSent() async throws {
-  let engine = FakeFileEngine(lines: ["one"])
-  try await engine.openWithADraft()
-  engine.changeOnDisk(["theirs"])
-  engine.client.upsertEditor(engine.document)
-  let shown = engine.document
-  engine.unanswered = 1
-  engine.type("?", line: 0, column: 4)
-  await engine.client.settleEditorWrites("file-1")
+  let (engine, shown) = try await draftWithAHeldKey { $0.unanswered = 1 }
   engine.changeOnDisk(["theirs again"])
 
   await #expect(throws: ClientFailure.self) {

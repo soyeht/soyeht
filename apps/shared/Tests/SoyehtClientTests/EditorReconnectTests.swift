@@ -74,9 +74,7 @@ import Testing
 @MainActor @Test func aFailureOnThisSideHoldsTheEditsOnlyUntilTheNextKeystroke() async throws {
   let engine = FakeFileEngine(lines: ["one"])
   try await engine.open()
-  engine.unreadableAnswer = ClientFailure.invalidFrame
-  engine.type("!", line: 0, column: 3)
-  await engine.client.settleEditorWrites("file-1")
+  await engine.typeWithAnUnreadableAnswer()
   #expect(engine.client.problem == ClientFailure.invalidFrame.localizedDescription)
   #expect(engine.view?.headerStatus == .unsaved)
   #expect(engine.view?.takesEdits == true)
@@ -549,10 +547,7 @@ import Testing
 }
 
 @MainActor @Test func aPaneThatClosedMeanwhileTellsThePersonWhatWasLost() async throws {
-  let engine = FakeFileEngine(lines: ["one"])
-  try await engine.open()
-  engine.client.disconnect()
-  engine.type("!", line: 0, column: 3)
+  let engine = try await FakeFileEngine.typedOffline()
   engine.paneOpen = false
   try await engine.connect()
   #expect(engine.client.problem == "\(ClientPolicy.editorEditsLostWithPane) src/a.txt")

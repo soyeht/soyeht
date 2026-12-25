@@ -648,12 +648,10 @@ impl Core {
             crate::terminal_status::SHELL_ACTIVE
         }
         .into();
+        self.terminal_sizes()
+            .note_start(id, &saved, &instance.spawn);
         // The size is durable: nobody waits for the supervisor to take it.
-        self.send_later(Request::Resize {
-            instance_id: instance.instance_id.clone(),
-            cols: saved.pane.cols as u16,
-            rows: saved.pane.rows as u16,
-        });
+        self.send_size(id, &saved);
         self.save_runtime(id, saved)
     }
 

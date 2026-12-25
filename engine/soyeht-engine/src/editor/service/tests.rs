@@ -1,4 +1,5 @@
 use crate::editor::SystemFiles;
+use soyeht_protocol::EditorLanguage;
 use std::{
     fs,
     sync::{

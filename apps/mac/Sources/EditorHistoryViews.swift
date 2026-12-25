@@ -26,7 +26,7 @@ struct EditorHistorySheet: View {
       }
       footer
     }
-    .padding(MacTheme.Space.x14).macSheetSurface(.editorHistory)
+    .padding(MacTheme.Space.x14).macSheetSurface(.editorHistory).closesOnEscape { dismiss() }
     .task(id: file.fileId) { await loadFirstPage() }
   }
 
@@ -174,7 +174,7 @@ struct EditorConflictSheet: View {
       }
       conflictFooter
     }
-    .padding(MacTheme.Space.x14).macSheetSurface(.editorConflict)
+    .padding(MacTheme.Space.x14).macSheetSurface(.editorConflict).closesOnEscape { dismiss() }
     // Either text can change while the sheet is open, and a refused choice is how some are learned.
     .task(id: "\(file.revision):\(file.diskRevision)") { await load() }
   }
@@ -206,9 +206,9 @@ struct EditorConflictSheet: View {
         choiceButton(ClientPolicy.editorConflictUseDisk, keep: .disk)
         choiceButton(ClientPolicy.editorConflictKeepDraft, keep: .draft)
       }
-      // Escape is this button's; Return presses the unseen one behind it. Neither key chooses.
+      // Return presses the unseen button behind this one; Escape closes the sheet. Neither chooses.
       Button("Return to editing") { dismiss() }
-        .buttonStyle(.floatingPrimary).keyboardShortcut(.cancelAction)
+        .buttonStyle(.floatingPrimary)
         .background {
           Button("Return to editing") { dismiss() }
             .keyboardShortcut(.defaultAction).opacity(0).accessibilityHidden(true)

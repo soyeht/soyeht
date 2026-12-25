@@ -142,6 +142,16 @@ pub(super) fn has_other_links(file: &File) -> io::Result<bool> {
     Ok(information.nNumberOfLinks > 1)
 }
 
+/// A link to a folder is removed like a folder (`RemoveDirectory`), and one to a file like a file.
+pub(super) fn remove_link(path: &Path, found: &std::fs::Metadata) -> io::Result<()> {
+    use std::os::windows::fs::FileTypeExt as _;
+    if found.file_type().is_symlink_dir() {
+        std::fs::remove_dir(path)
+    } else {
+        std::fs::remove_file(path)
+    }
+}
+
 pub(super) fn symlink(target: &Path, link: &Path) -> io::Result<()> {
     let resolved = match link.parent() {
         Some(parent) if !target.is_absolute() => parent.join(target),

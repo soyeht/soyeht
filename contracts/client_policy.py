@@ -99,6 +99,8 @@ SCALAR_GROUPS = (
     "contextBand",
     "usageRing",
     "usageWindow",
+    "windowMarks",
+    "savedMachines",
     "crashReports",
     "responseAttachments",
     "packageFetch",

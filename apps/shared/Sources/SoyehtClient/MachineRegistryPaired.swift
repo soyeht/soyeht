@@ -67,6 +67,38 @@ extension MachineRegistry {
     }
   }
 
+  /// Before the app is uninstalled with its data: every paired machine is asked, all at once and
+  /// for no longer than `limit` in all, to revoke this computer's device, as removing a machine
+  /// asks. One that did is forgotten here; one that did not answer stays saved, and the command
+  /// line names it as still listing this computer (contract 13, section 7).
+  public func leavePairedMachines(
+    within limit: Duration = .milliseconds(ClientPolicy.savedMachinesLeaveMs)
+  ) async {
+    let paired = handles.filter { $0.machine.route == .paired }
+    if paired.isEmpty { return }
+    // The answers in the order they come; the stream ends at the deadline whatever is still asked.
+    let (answers, answered) = AsyncStream.makeStream(of: (String, Removal).self)
+    let asking = paired.map { handle in
+      Task { answered.yield((handle.id, await revokeOwnDevice(of: handle))) }
+    }
+    let deadline = Task {
+      do { try await Task.sleep(for: limit) } catch { return }
+      answered.finish()
+    }
+    var revoked: [String] = []
+    var waiting = asking.count
+    for await (id, removal) in answers {
+      if removal == .removed { revoked.append(id) }
+      waiting -= 1
+      if waiting == 0 { break }
+    }
+    deadline.cancel()
+    for task in asking { task.cancel() }
+    for id in revoked {
+      do { try forget(id) } catch { clientLogger.error("machine_not_forgotten") }
+    }
+  }
+
   /// Asks the paired machine to revoke this computer's own device. A reply is `removed`. The real
   /// engine closes the connection of a device inside `device.revoke`, so the client may see a
   /// disconnect instead of a reply: it dials again (twice at most), and a refusal of the signed `hello`

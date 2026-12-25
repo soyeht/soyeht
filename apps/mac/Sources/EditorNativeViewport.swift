@@ -143,6 +143,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       let previousViewportStart = viewportStart
       language = view.file.language
       textView.inputDelegate = self
+      textView.paneId = view.file.paneId
       textView.onToggleSoftWrap = parent.onToggleSoftWrap
       textView.onDiscardRefusedEdits = parent.onDiscardRefusedEdits
       textView.vimEnabled = parent.vimEnabled
@@ -234,9 +235,8 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func presentFind(replace: Bool) {
-      let range = textView.selectedRange()
-      let text = range.length > 0 ? (textView.string as NSString).substring(with: range) : nil
-      parent.find?.present(replace: replace, selection: selectedTextRange(), selectedText: text)
+      guard let find = parent.find else { return }
+      textView.openFind(find, replace: replace, selection: selectedTextRange())
     }
 
     func findNext(backward: Bool) {

@@ -28,6 +28,7 @@ public struct FloatingMenuPopover<Label: View>: View {
     .popover(isPresented: $presented, arrowEdge: .top) {
       // The system frames the popover and casts its shadow: the surface draws only the face.
       FloatingMenu(casts: false, choices: choices { presented = false })
+        .ignoresStrayKeys()
     }
     .returnsFocusToComposer(whenClosed: presented)
   }

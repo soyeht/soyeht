@@ -8,7 +8,7 @@
   // the refused letter hides that it is not in the file, and moves the place of every key after it.
 
   /// "abc" is in the file, and the engine refuses the next key.
-  @MainActor private func paneRefusing(
+  @MainActor func paneRefusing(
     _ error: ErrorKind, _ kind: WritingSurfaceKind = .text
   ) async throws -> WritingSurface {
     let pane = try WritingSurface("", kind)
