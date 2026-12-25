@@ -6,12 +6,12 @@ use crate::{
     dispatch::Outcome,
     errors::{self, Error},
     hooks::Hooks,
-    listeners::{Accept, serve_local, serve_tcp},
+    listeners::{Accept, Origin, serve_local, serve_tcp},
     model, network,
     offload::Offload,
     operation_log::{OperationTimer, connection_close_record, logged_method, operation_pane_id},
     outbox::{self, CloseReason, Outbox},
-    pairing_peers::{ListenerKind, Peer},
+    pairing_peers::ListenerKind,
     transport,
 };
 use serde_json::Value;
@@ -102,6 +102,7 @@ pub async fn run(config: Config) -> crate::errors::Result<Stop> {
     let _lock = singleton(&config.directory)?;
     let mut core = Core::open_with(&config.directory, config.hooks)?;
     core.use_port_of(config.profile);
+    core.host.power.use_helper_of(config.profile);
     if let Some(program) = config.supervisor_program {
         core.restart_supervisor_with(program);
     }
@@ -177,7 +178,7 @@ pub async fn run(config: Config) -> crate::errors::Result<Stop> {
             Ok(())
         })
         .await?;
-        crate::last_follow_ups::send(&core).await;
+        crate::last_follow_ups::finish(&core).await;
         fs::remove_file(socket)?;
         Ok::<(), Error>(())
     }
@@ -190,20 +191,15 @@ pub async fn run(config: Config) -> crate::errors::Result<Stop> {
 pub(crate) async fn connection(
     core: Shared,
     catalog_tx: mpsc::Sender<CatalogJob>,
-    local: bool,
-    signed_ui: bool,
-    peer: Option<Peer>,
+    origin: Origin,
     mut reader: transport::Reader,
     writer: transport::Writer,
 ) {
+    let local = origin.is_local();
     let (outbox, receiver) = outbox::channel();
     let connected = outbox.clone();
     let id = match core_lock::with(&core, "connect", move |state| {
-        let id = state.connect(local, signed_ui, connected)?;
-        if let Some(peer) = peer {
-            crate::pairing_gate::note_peer(state, &id, peer);
-        }
-        Ok(id)
+        origin.connect(state, connected)
     })
     .await
     {
@@ -689,11 +685,13 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("soyeht-offload-timeout-{}", uuid::Uuid::new_v4()));
         let core = Arc::new(std::sync::Mutex::new(Core::open(&directory).unwrap()));
+        // The work goes on until the request has been answered.
+        let (release, gate) = std::sync::mpsc::channel::<()>();
         let offload = crate::offload::Offload::new(
             "bounded work timed out",
             Duration::from_millis(5),
-            || {
-                std::thread::sleep(Duration::from_millis(50));
+            move || {
+                gate.recv_timeout(Duration::from_secs(30)).ok();
                 Ok(())
             },
             |_, result| result.map(|()| Outcome::Queued),
@@ -703,6 +701,7 @@ mod tests {
             result,
             Err(Error::Internal(message)) if message == "bounded work timed out"
         ));
+        release.send(()).unwrap();
         drop(core);
         std::fs::remove_dir_all(directory).unwrap();
     }

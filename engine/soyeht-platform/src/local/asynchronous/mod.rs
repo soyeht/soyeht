@@ -6,6 +6,6 @@ mod tcp;
 mod unix;
 
 #[cfg(windows)]
-pub use tcp::{Listener, OwnedReadHalf, OwnedWriteHalf, Stream, pair, same_user};
+pub use tcp::{Listener, OwnedReadHalf, OwnedWriteHalf, Stream, pair, peer_process, same_user};
 #[cfg(unix)]
-pub use unix::{Listener, OwnedReadHalf, OwnedWriteHalf, Stream, pair, same_user};
+pub use unix::{Listener, OwnedReadHalf, OwnedWriteHalf, Stream, pair, peer_process, same_user};

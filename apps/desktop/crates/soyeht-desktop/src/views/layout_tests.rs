@@ -10,8 +10,9 @@ use super::{
     agent::{avatar_needs, conversation_column, transcript_view, with_avatar},
     avatar::{caption_block, remedy_pill, under_column, voice_row},
     composer::round_frame,
+    editor_find::find_status,
     top_bar::{name_label, tab_titles},
-    ui::{column, pane_card_shell, row},
+    ui::{column, control_band, pane_card_shell, row},
 };
 use crate::{
     assets::Icon,
@@ -298,4 +299,37 @@ fn the_name_of_a_tab_with_room_has_its_width_and_is_not_cut() {
         lies_in(label, tab),
         "the name {label:?} leaves its tab {tab:?}"
     );
+}
+
+#[test]
+fn a_long_reason_in_the_find_bar_is_cut_and_leaves_its_neighbours_in_the_pane() {
+    const WIDTH: f32 = 360.0;
+    let seen: Seen = Rc::default();
+    let palette = ThemeName::DEFAULT.palette();
+    let recorded = Rc::clone(&seen);
+    lay_out(WIDTH, 80.0, move || {
+        let reason = "regex parse error: unclosed group ".repeat(6);
+        control_band(palette)
+            .w(px(WIDTH))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .relative()
+                    .child(probe("field", &recorded))
+                    .child("Find"),
+            )
+            .child(find_status("e1", String::new(), Some(&reason), palette))
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(24.0))
+                    .relative()
+                    .child(probe("close", &recorded)),
+            )
+            .into_any_element()
+    });
+    let seen = seen.borrow();
+    assert!(seen["close"].right() <= px(WIDTH), "{:?}", seen["close"]);
+    assert!(seen["field"].size.width >= px(80.0), "{:?}", seen["field"]);
 }

@@ -151,11 +151,10 @@ struct MachineStripOverlay: View {
 struct MachineStrip: View {
   @Bindable var machines: MachineRegistry
   let handle: MachineHandle
-  @State private var confirmsRemoval = false
   /// The question before a changed engine is accepted, while it is on screen.
   @State private var changeAsked: QuestionPresentation?
-  /// What the question of the removal said about a move of the machine.
-  @State private var removal = MachineRemoval.asks
+  /// While the removal is asked about: what its question says about a move of the machine.
+  @State private var removal: MachineRemoval?
 
   var body: some View {
     let status = handle.status
@@ -188,24 +187,10 @@ struct MachineStrip: View {
     .neoRaised(radius: MacTheme.Radius.card, elevation: .panel)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("machine-strip")
-    .confirmationDialog(
-      "Remove \(handle.displayName)?", isPresented: $confirmsRemoval
-    ) {
-      Button("Remove", role: .destructive) { remove() }
-      // Return keeps the machine.
-      Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
-    } message: {
-      Text(removalMessage)
+    .questionSheet(removal.map(question)) { answer in
+      if answer == .confirm { remove(leavingMoveOpen: removal == .asksAboutTheMove) }
+      removal = nil
     }
-  }
-
-  /// What stays behind on the machine, and what is lost of what was typed here.
-  private var removalMessage: String {
-    let notes: [String?] = [
-      removal.note, handle.client.unsentEditsNote(ClientPolicy.machineRemoveUnsentLoss),
-    ]
-    let forgets = "Its workspaces keep running on that machine. This window forgets it."
-    return ([forgets] + notes.compactMap { $0 } + handle.removalNotes).joined(separator: " ")
   }
 
   @ViewBuilder private func actions(_ status: MachineStatus) -> some View {
@@ -267,16 +252,25 @@ struct MachineStrip: View {
 
   /// The question is not asked about a machine that would not be removed.
   private func askRemoval() {
-    removal = machines.removal(of: handle.id)
+    let removal = machines.removal(of: handle.id)
     if removal == .refuses {
       machines.active.problem = MachineError.moveOpen.localizedDescription
     } else {
-      confirmsRemoval = true
+      self.removal = removal
     }
   }
 
-  private func remove() {
-    let (id, leavingMoveOpen) = (handle.id, removal == .asksAboutTheMove)
+  /// The removal's question, with what would be lost of what was typed here.
+  private func question(_ removal: MachineRemoval) -> QuestionPresentation {
+    let notes: [String?] = [
+      removal.note, handle.client.unsentEditsNote(ClientPolicy.machineRemoveUnsentLoss),
+    ]
+    return .removingMachine(
+      handle.displayName, notes: notes.compactMap { $0 } + handle.removalNotes)
+  }
+
+  private func remove(leavingMoveOpen: Bool) {
+    let id = handle.id
     Task { @MainActor in
       do {
         let removal = try await machines.remove(id, leavingMoveOpen: leavingMoveOpen)

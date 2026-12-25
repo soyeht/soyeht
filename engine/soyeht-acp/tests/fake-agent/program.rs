@@ -219,6 +219,8 @@ impl Runtime {
                     }
                     if let Some(script) = subagents::script(prompt, &session.id, index) {
                         subagents::emit(self, &session.id, script);
+                    } else if prompt.starts_with("long-command:") {
+                        turns::replay_long_command(self, &session.id);
                     } else if prompt == "separate-message-ids" {
                         for (message_id, chunk) in [
                             ("first", "Failed to authenticate: OAuth session expired"),

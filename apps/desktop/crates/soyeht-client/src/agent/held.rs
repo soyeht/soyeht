@@ -76,7 +76,7 @@ fn is_needed(message: &TranscriptMessage, newest_usage: bool, in_latest_turn: bo
         return false;
     }
     if let Some(tool) = &message.tool {
-        return !super::finished(&tool.status);
+        return !tool.status.is_finished();
     }
     !message.complete && message.kind != TranscriptKind::Terminal
 }

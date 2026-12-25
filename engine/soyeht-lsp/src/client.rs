@@ -1,11 +1,12 @@
-use crate::model::{diagnostic, edit, location, symbol};
-use crate::{Diagnostic, Error, Location, Result, Symbol, TextEdit};
+use crate::model::{diagnostic, edit, location};
+use crate::symbols::LAST_KIND;
+use crate::{Diagnostic, Error, Location, Result, TextEdit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const PENDING_LIMIT: usize = 128;
-const RESULT_LIMIT: usize = 500;
+pub(crate) const RESULT_LIMIT: usize = 500;
 const DID_CHANGE: &str = "textDocument/didChange";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,14 +36,20 @@ pub enum Incoming {
         code: i64,
         message: String,
     },
-    Diagnostics {
-        uri: String,
-        diagnostics: Vec<Diagnostic>,
-    },
+    Diagnostics(Publication),
     Notification {
         method: String,
         params: Value,
     },
+}
+
+/// What a server says is wrong in one document.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Publication {
+    pub uri: String,
+    pub diagnostics: Vec<Diagnostic>,
+    /// How many more the server sent, after these, that were too many to keep.
+    pub omitted: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -79,7 +86,10 @@ impl Client {
             "capabilities":{
                 "general":{"positionEncodings":["utf-16"]},
                 "textDocument":{
-                    "publishDiagnostics":{},"documentSymbol":{},"definition":{},
+                    "publishDiagnostics":{},"documentSymbol":{
+                        "hierarchicalDocumentSymbolSupport":true,
+                        "symbolKind":{"valueSet":(1..=LAST_KIND).collect::<Vec<_>>()}
+                    },"definition":{},
                     "references":{},"formatting":{}
                 }
             },
@@ -203,10 +213,6 @@ pub fn changed_document(message: &Value) -> Option<&str> {
         .filter(|_| message["method"] == DID_CHANGE)
 }
 
-pub fn symbols(value: &Value) -> Result<Vec<Symbol>> {
-    array_or_null(value)?.iter().map(symbol).collect()
-}
-
 pub fn locations(value: &Value) -> Result<Vec<Location>> {
     if value.is_object() {
         return Ok(vec![location(value)?]);
@@ -229,11 +235,12 @@ fn diagnostics(params: Value) -> Result<Incoming> {
         .get("diagnostics")
         .and_then(Value::as_array)
         .ok_or(Error::InvalidPayload("diagnostics"))?;
-    if values.len() > 500 {
-        return Err(Error::InvalidPayload("diagnostics"));
-    }
-    let diagnostics = values.iter().map(diagnostic).collect::<Result<_>>()?;
-    Ok(Incoming::Diagnostics { uri, diagnostics })
+    let kept = values.iter().take(RESULT_LIMIT);
+    Ok(Incoming::Diagnostics(Publication {
+        uri,
+        diagnostics: kept.map(diagnostic).collect::<Result<_>>()?,
+        omitted: values.len().saturating_sub(RESULT_LIMIT),
+    }))
 }
 
 fn array_or_null(value: &Value) -> Result<&[Value]> {
@@ -268,6 +275,7 @@ fn method(kind: RequestKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soyeht_protocol::limits;
 
     #[test]
     fn restart_state_preserves_request_correlation_and_utf16_capability() {
@@ -296,19 +304,13 @@ mod tests {
     }
 
     #[test]
-    fn mappings_cover_diagnostics_symbols_locations_and_edits() {
+    fn mappings_cover_diagnostics_locations_and_edits() {
         let range = json!({"start":{"line":1,"character":2},"end":{"line":1,"character":5}});
         let mut client = Client::default();
         let event = client.accept(json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{
             "uri":"file:///workspace/main.rs","diagnostics":[{"range":range,"severity":2,"message":"warning","source":"fake"}]}})).unwrap();
         assert!(
-            matches!(event, Incoming::Diagnostics { diagnostics, .. } if diagnostics[0].severity == soyeht_protocol::DiagnosticSeverity::Warning)
-        );
-        assert_eq!(
-            symbols(&json!([{"name":"main","kind":12,"range":range,"selectionRange":range}]))
-                .unwrap()[0]
-                .name,
-            "main"
+            matches!(event, Incoming::Diagnostics(published) if published.diagnostics[0].severity == soyeht_protocol::DiagnosticSeverity::Warning)
         );
         assert_eq!(
             locations(&json!({"uri":"file:///workspace/main.rs","range":range}))
@@ -322,6 +324,69 @@ mod tests {
         );
     }
 
+    fn published(diagnostics: Value) -> Publication {
+        let incoming = Client::default()
+            .accept(json!({
+                "jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
+                "params":{"uri":"file:///workspace/main.rs","diagnostics":diagnostics}
+            }))
+            .unwrap();
+        let Incoming::Diagnostics(publication) = incoming else {
+            panic!("not a publication: {incoming:?}");
+        };
+        publication
+    }
+
+    fn saying(message: &str) -> Value {
+        let place = json!({"line":1,"character":2});
+        json!({"range":{"start":place,"end":place},"severity":1,"message":message,"source":"fake"})
+    }
+
+    #[test]
+    fn a_message_over_the_limit_is_cut_and_the_others_are_kept() {
+        let limit = limits::DIAGNOSTIC_MESSAGE_CHARS;
+        let exact = "界".repeat(limit);
+        let publication = published(json!([
+            saying("first"),
+            saying(&"é".repeat(limit + 1)),
+            // Under the limit in characters and three times over it in bytes.
+            saying(&exact),
+            saying("last"),
+        ]));
+        let messages: Vec<_> = publication
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.as_str())
+            .collect();
+        let cut = format!("{}…", "é".repeat(limit - 1));
+        assert_eq!(messages, ["first", &cut, &exact, "last"]);
+        assert_eq!(cut.chars().count(), limit);
+        assert_eq!(publication.omitted, 0);
+    }
+
+    #[test]
+    fn a_long_source_is_cut_and_the_diagnostic_is_kept() {
+        let mut value = saying("message");
+        value["source"] = json!("é".repeat(129));
+        let publication = published(json!([value]));
+        assert_eq!(
+            publication.diagnostics[0].source,
+            format!("{}…", "é".repeat(127))
+        );
+    }
+
+    #[test]
+    fn too_many_diagnostics_lose_the_last_ones_and_say_how_many() {
+        let all: Vec<_> = (0..RESULT_LIMIT + 3)
+            .map(|index| saying(&index.to_string()))
+            .collect();
+        let publication = published(json!(all));
+        assert_eq!(publication.diagnostics.len(), RESULT_LIMIT);
+        let last = (RESULT_LIMIT - 1).to_string();
+        assert_eq!(publication.diagnostics[RESULT_LIMIT - 1].message, last);
+        assert_eq!(publication.omitted, 3);
+    }
+
     #[test]
     fn result_collections_and_pending_contexts_are_bounded() {
         let mut client = Client::default();
@@ -331,7 +396,7 @@ mod tests {
         assert!(client.has_context("symbols:file-1:1"));
         assert!(!client.has_context("symbols:file-2:1"));
         assert!(matches!(
-            symbols(&json!(vec![Value::Null; RESULT_LIMIT + 1])),
+            locations(&json!(vec![Value::Null; RESULT_LIMIT + 1])),
             Err(Error::InvalidPayload("result"))
         ));
     }
