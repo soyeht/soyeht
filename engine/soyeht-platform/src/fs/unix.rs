@@ -156,6 +156,10 @@ pub(super) fn readable(canonical: std::path::PathBuf) -> std::path::PathBuf {
     canonical
 }
 
+pub(super) fn remove_link(path: &Path, _: &fs::Metadata) -> io::Result<()> {
+    fs::remove_file(path)
+}
+
 pub(super) fn symlink(target: &Path, link: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }

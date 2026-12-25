@@ -11,6 +11,8 @@ public struct WritingViewportText: Sendable {
   private var shown: String?
   /// How many times edits of the file had been given up when that page was taken.
   private(set) var discards = 0
+  /// The revision of that page.
+  private(set) var revision: UInt64 = 0
   /// The last jump (`EngineClient.editorNavigationTarget`) that landed, or that was made before
   /// this text existed.
   private var landed: String?
@@ -32,6 +34,8 @@ public struct WritingViewportText: Sendable {
   ) -> NSRange? {
     guard let page = view.viewport else { return nil }
     caret.follow(view.file.fileId, in: client)
+    // Also of a page drawn before: it may be what an Undo left, read again since.
+    defer { client.drewWritingPage(view.file.fileId, revision: revision) }
     // A new view has no caret yet: it is where its first page starts.
     if shown == nil { (landed, firstLine) = (target?.id, page.fromLine) }
     let jump = target.flatMap { $0.id != landed && $0.fileId == view.file.fileId ? $0 : nil }
@@ -41,6 +45,7 @@ public struct WritingViewportText: Sendable {
     }
     guard caret.drawing(of: view.pageRead, isOnScreen: false) == .draws else { return nil }
     (shown, discards) = (Self.identity(view), view.textDiscards)
+    revision = UInt64(page.file.revision) ?? 0
     let carried = caret.selections(
       in: page, previous: [selection], text: source, from: firstLine, published: nil)
     source = EditorEditing.viewportText(page.lines)
@@ -107,6 +112,27 @@ public struct WritingViewportText: Sendable {
     )
   }
 
+  /// Whether `shown` is this text as it is stored: an accent of its own is not one on a letter.
+  func isExactly(_ shown: String) -> Bool { (source as NSString).isEqual(to: shown) }
+
+  /// The edit that makes this text `shown`, which a text view has with its caret at `caret`. Nil
+  /// when `shown` is this text.
+  func change(to shown: String, caret: Int) -> (range: NSRange, text: String)? {
+    guard !isExactly(shown) else { return nil }
+    let (old, new) = (Array(source.utf16), Array(shown.utf16))
+    var (head, tail) = TextDifference.ends(source, shown)
+    // Of equal letters the new one is that before the caret.
+    while head > 0, new.count - tail > caret, old[old.count - 1 - tail] == new[new.count - 1 - tail]
+    {
+      (head, tail) = (head - 1, tail + 1)
+    }
+    (head, tail) = TextDifference.wholeCharacters((head, tail), source, shown)
+    return (
+      NSRange(location: head, length: old.count - tail - head),
+      String(decoding: new[head..<(new.count - tail)], as: UTF16.self)
+    )
+  }
+
   /// What Backspace takes away at `selection`, or nil at the start of the text.
   public func deletion(at selection: NSRange) -> NSRange? {
     guard selection.length == 0 else { return selection }
@@ -138,15 +164,6 @@ public struct WritingViewportText: Sendable {
     guard range.location != NSNotFound else { return NSRange(location: length, length: 0) }
     let start = min(range.location, length)
     return NSRange(location: start, length: min(range.length, length - start))
-  }
-
-  /// The UTF-16 offset where a document line starts, if the viewport holds it.
-  public func utf16Location(ofLine line: UInt32) -> Int? {
-    guard line >= firstLine else { return nil }
-    let relative = Int(line - firstLine)
-    let lines = source.components(separatedBy: "\n")
-    guard relative < lines.count else { return nil }
-    return lines.prefix(relative).reduce(0) { $0 + $1.utf16.count + 1 }
   }
 
   /// The UTF-16 range of the document lines `start` through `end` (without the last break).

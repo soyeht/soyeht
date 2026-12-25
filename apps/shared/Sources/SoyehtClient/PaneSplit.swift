@@ -45,16 +45,20 @@ public enum PaneSplitPolicy {
   }
 }
 
+/// Stands for the pane a split opens until the engine names it.
+private let newHalf = "split"
+
 extension EngineClient {
   /// Splits `anchorPaneId`, shown in `place`: the pane `PaneSplitPolicy.kind` says opens beside
   /// it (`axis` horizontal puts it to the right, vertical below), in its workspace and folder, and
   /// takes the focus. The layout is computed from the one stored before the pane existed, the way
   /// the chooser completes a split, so both land the pane in the same place. Returns the new
-  /// pane's identifier. A pane that needs the chooser is refused.
+  /// pane's identifier. A pane that needs the chooser is refused. A shell starts at the size its
+  /// half will have in `room`.
   @discardableResult
   public func split(
     _ anchorPaneId: String, axis: PaneLayoutAxis, sizing: PaneLayoutSizingPolicy,
-    in place: WorkspaceDestination = .agents
+    in place: WorkspaceDestination = .agents, room: NewTerminalRoom? = nil
   ) async throws -> String {
     guard let anchor = panes.first(where: { $0.paneId == anchorPaneId }),
       let workspace = workspaces.first(where: { $0.workspaceId == anchor.workspaceId }),
@@ -67,6 +71,9 @@ extension EngineClient {
       livePanes: layoutPanes(panes.filter { $0.workspaceId == workspace.workspaceId }),
       sizing: sizing
     ).state.tree
+    let slot = PaneLayoutProvisionalInsertion(
+      baseTree: base, placeholder: PaneLayoutLeaf(paneId: newHalf, kind: .terminal),
+      placement: .split(anchorPaneId: anchorPaneId, axis: axis))
     let paneId: String
     let leafKind: PaneLayoutKind
     switch kind {
@@ -87,15 +94,12 @@ extension EngineClient {
       leafKind = .web
     case .terminal, .chooser:
       paneId = try await createTerminalPane(
-        directory: directory, workspaceId: workspace.workspaceId)
+        directory: directory, workspaceId: workspace.workspaceId, room: room, slot: slot)
       leafKind = .terminal
     }
-    let leaf = PaneLayoutLeaf(paneId: paneId, kind: leafKind)
-    let insertion = PaneLayoutProvisionalInsertion(
-      baseTree: base, placeholder: leaf,
-      placement: .split(anchorPaneId: anchorPaneId, axis: axis))
     try paneLayouts.commit(
-      tree: insertion.completedTree(with: leaf, sizing: sizing),
+      tree: slot.completedTree(
+        with: PaneLayoutLeaf(paneId: paneId, kind: leafKind), sizing: sizing),
       workspaceId: workspace.workspaceId)
     return paneId
   }

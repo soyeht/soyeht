@@ -50,6 +50,11 @@ fn with_no_engine_the_report_still_has_the_logs_and_never_asks() {
         "{\"event\":\"engine.start_failed\",\"kind\":\"AddrInUse\",\"dir\":\"/Users/dana.example/Library/Work Files\"}\n",
     )
     .unwrap();
+    // The downloaded models are in the data directory too: no report walks into them, not even
+    // for a file that is named as a log.
+    let models = data.join("speech-models");
+    fs::create_dir_all(&models).unwrap();
+    fs::write(models.join("engine.log"), "{\"event\":\"model.file\"}\n").unwrap();
     let redactor = soyeht_platform::diagnostics::Redactor::new(
         Some(Path::new("/Users/dana.example")),
         Some("dana.example"),
@@ -65,7 +70,7 @@ fn with_no_engine_the_report_still_has_the_logs_and_never_asks() {
     assert!(text.contains("The engine did not answer"));
     assert!(text.contains("\"event\":\"engine.start_failed\""));
     assert!(text.contains("\"kind\":\"AddrInUse\""));
-    for leaked in ["dana.example", "/Users", "Work Files"] {
+    for leaked in ["dana.example", "/Users", "Work Files", "model.file"] {
         assert!(!text.contains(leaked), "{leaked} leaked:\n{text}");
     }
 }

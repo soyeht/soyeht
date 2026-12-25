@@ -155,6 +155,9 @@ pub fn run(
         Err(BindError::Io(error)) => return Err(error.into()),
     };
     let gone_endpoint = endpoint.clone();
+    // A supervisor the system asks to stop takes its socket with it too (not on Windows,
+    // `stop_request::on_asked`).
+    end_when_asked(endpoint.clone());
     let _endpoint = EndpointFile(endpoint);
     // The app or package that holds this program was deleted: end, with the terminals, as the
     // registration of the program no longer restarts it (ADR 0130; not on Windows,
@@ -216,6 +219,18 @@ fn end_when_program_is_gone(
     });
     if let Err(error) = start(action) {
         log::failure("ptyd.program_watch_failed", &error);
+    }
+}
+
+/// When the person or the system asks the supervisor to stop, removes the endpoint and ends. A
+/// supervisor that cannot listen for that is ended by the signal, as before.
+fn end_when_asked(endpoint: PathBuf) {
+    let action = move || {
+        drop(EndpointFile(endpoint));
+        std::process::exit(0);
+    };
+    if let Err(error) = soyeht_platform::stop_request::on_asked(action) {
+        log::failure("ptyd.stop_watch_failed", &error);
     }
 }
 
@@ -382,7 +397,8 @@ fn execute(state: &mut State, request: Request) -> Result<Response> {
             instance_id,
             cols,
             rows,
-        } => execute_resize(state, &instance_id, cols, rows),
+            read_through,
+        } => execute_resize(state, &instance_id, (cols, rows), read_through.is_some()),
         Request::Drain {
             instance_id,
             from_seq,
@@ -482,8 +498,8 @@ fn execute_confirm_input(state: &mut State, operation_key: &str) -> Result<Respo
     Ok(Response::Ok)
 }
 
-fn execute_resize(state: &State, instance_id: &str, cols: u16, rows: u16) -> Result<Response> {
-    let Some(live) = state.live.get(instance_id) else {
+fn execute_resize(state: &State, id: &str, size: (u16, u16), tell: bool) -> Result<Response> {
+    let Some(live) = state.live.get(id) else {
         return Ok(error(wire_kind::NOT_FOUND, "process not found"));
     };
     let Some(resizer) = &live.resizer else {
@@ -492,8 +508,21 @@ fn execute_resize(state: &State, instance_id: &str, cols: u16, rows: u16) -> Res
             "terminal PTY required",
         ));
     };
-    resizer.resize(cols, rows)?;
-    Ok(Response::Ok)
+    // No output is taken in while the size changes: what is in is of the old size. The thread that
+    // reads the terminal holds nothing while it reads, and at most waits here to put in what it read.
+    // Meanwhile a program or, on Windows, the console host can be stopped by a full output pipe, and
+    // this call waits for neither: on Unix it is one ioctl, and `ResizePseudoConsole` writes a few
+    // bytes to the host's signal pipe and returns. The host takes the size a moment later, so there
+    // some output after this position can still be of the old size.
+    let output = lock(&live.output, "output")?;
+    resizer.resize(size.0, size.1)?;
+    Ok(if tell {
+        Response::Resized {
+            end_seq: output.retention.end_seq(),
+        }
+    } else {
+        Response::Ok
+    })
 }
 
 fn execute_drain(state: &State, instance_id: &str, from_seq: u64) -> Result<Response> {

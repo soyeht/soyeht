@@ -12,7 +12,11 @@ public enum PairingCopy {
   public static let pairedDevicesTitle = "Paired devices"
   public static let noPairedDevice = "No paired device"
   public static let continueTitle = "Continue on \(devices)"
+  /// What takes a device's access away: the button of its row, and the one that agrees.
+  public static let revoke = "Revoke"
   public static let revokeQuestion = "Revoke this device's access?"
+  /// What revoking does, said under the question.
+  public static let revokeNote = "Connections will close. Access will require pairing again."
   /// The line under the QR code on the Mac.
   public static var scanInstruction: String {
     "Open \(AppName.display()) on your \(devices) and scan this code.\nBoth devices must be on the same tailnet."
