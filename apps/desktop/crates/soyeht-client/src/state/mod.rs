@@ -328,11 +328,11 @@ impl State {
         self.forget_requests();
         // A cancel in flight is lost with the connection, and so is the pane it would close.
         self.race_closing.clear();
-        self.editors.connection_lost();
+        let effects = self.editors.connection_lost();
         self.trust.connection_lost();
         self.pairing.connection_lost();
         self.keep_awake.disconnected();
-        Vec::new()
+        effects
     }
 
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
@@ -626,8 +626,7 @@ impl State {
                 self.upsert_pane(serde_json::from_value::<PaneUpdatedEvent>(params)?.pane)
             }
             EventName::PaneClosed => {
-                self.remove_pane(&serde_json::from_value::<PaneClosedEvent>(params)?.pane_id);
-                Vec::new()
+                self.remove_pane(&serde_json::from_value::<PaneClosedEvent>(params)?.pane_id)
             }
             EventName::PaneStateChanged => {
                 self.change_pane_state(serde_json::from_value(params)?);

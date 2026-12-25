@@ -29,6 +29,7 @@ use soyeht_client::{
         self, Clock, EngineInView, Linger, MachineId, NotAdded, Presence, Route, Set, Target,
     },
     r#move::Held,
+    state::problem::kind,
 };
 use soyeht_protocol::client_policy::{MACHINE_NOT_SAVED, MACHINE_SAME_ENGINE};
 use std::{
@@ -48,7 +49,7 @@ pub(crate) struct Parked {
     panels: ProjectPanels,
     places: Places,
     destination: Destination,
-    closing_workspace: Option<String>,
+    closing_workspace: Option<(String, Vec<String>)>,
     rename: Option<crate::rename::Rename>,
     switch: Option<SwitchDraft>,
     web_shown: HashSet<String>,
@@ -555,6 +556,8 @@ fn carry_out(engine: &Engine, state: &mut State, effects: Vec<Effect>) {
                     layout,
                 }),
                 Effect::Send(command) => commands.push(command),
+                // Its line is there when the machine comes into view.
+                Effect::Say(text) => state.report(kind::EDITOR_NOT_DONE, text),
                 _ => {}
             }
             for command in commands {

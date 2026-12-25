@@ -1,0 +1,126 @@
+{
+  "description": "What a press of close does with a file whose typed text the engine may not have (contract 09, item 14a), for a tab, a pane and a workspace. `unsent` is true while the engine lacks something typed in the file; `held` says what keeps those edits until the person decides (the engine refused them, or a conflict they have not seen); `writeFailedAClose` is true after a close of this file that stopped waiting because a write got no usable answer with the connection up. It is false again once the person types, the engine takes an edit, or a new connection is made. `ask` is the question that names the file (`questions`); yes closes the pane and drops the edits, and without a connection nothing is closed or dropped and the words are editorEditsCloseOffline. `send` sends the edits and closes once the engine has them; when it stops waiting first, the pane stays and says `stopped`. `words` are keys of x-clientPolicy, said after the file's name.",
+  "press": [
+    {
+      "name": "nothing missing closes, with or without a connection",
+      "unsent": false,
+      "connected": false,
+      "held": null,
+      "writeFailedAClose": false,
+      "then": "close"
+    },
+    {
+      "name": "refused edits are asked about",
+      "unsent": true,
+      "connected": true,
+      "held": "refused",
+      "writeFailedAClose": false,
+      "then": "ask"
+    },
+    {
+      "name": "refused edits are asked about without a connection too",
+      "unsent": true,
+      "connected": false,
+      "held": "refused",
+      "writeFailedAClose": false,
+      "then": "ask"
+    },
+    {
+      "name": "edits behind a conflict are asked about",
+      "unsent": true,
+      "connected": true,
+      "held": "conflict",
+      "writeFailedAClose": false,
+      "then": "ask"
+    },
+    {
+      "name": "without a connection the pane stays",
+      "unsent": true,
+      "connected": false,
+      "held": null,
+      "writeFailedAClose": false,
+      "then": "stays",
+      "words": "editorEditsCloseOffline"
+    },
+    {
+      "name": "without a connection a close that failed before does not ask",
+      "unsent": true,
+      "connected": false,
+      "held": null,
+      "writeFailedAClose": true,
+      "then": "stays",
+      "words": "editorEditsCloseOffline"
+    },
+    {
+      "name": "a first close sends the edits",
+      "unsent": true,
+      "connected": true,
+      "held": null,
+      "writeFailedAClose": false,
+      "then": "send"
+    },
+    {
+      "name": "a close after one that a failed write stopped asks",
+      "unsent": true,
+      "connected": true,
+      "held": null,
+      "writeFailedAClose": true,
+      "then": "ask"
+    },
+    {
+      "name": "a failed close asks nothing once the engine has the text",
+      "unsent": false,
+      "connected": true,
+      "held": null,
+      "writeFailedAClose": true,
+      "then": "close"
+    }
+  ],
+  "stopped": [
+    {
+      "name": "the engine refuses the edits",
+      "write": "refused",
+      "words": "editorEditsCloseHeld"
+    },
+    {
+      "name": "a conflict is found",
+      "write": "conflict",
+      "words": "editorEditsCloseConflict"
+    },
+    {
+      "name": "the connection ends",
+      "write": "lost",
+      "words": "editorEditsCloseOffline"
+    },
+    {
+      "name": "a write gets no usable answer",
+      "write": "failed",
+      "words": "editorEditsCloseAgain"
+    }
+  ],
+  "questions": [
+    {
+      "name": "a tab or a pane names its file",
+      "files": [
+        "notes.md"
+      ],
+      "title": "Close notes.md?",
+      "message": "Its last changes are not saved and will be lost."
+    },
+    {
+      "name": "a workspace names its files before its own words, in order",
+      "files": [
+        "b.rs",
+        "a.rs"
+      ],
+      "workspaceMessage": "The processes in its 2 panes will be terminated. The folder stays on this computer.",
+      "message": "a.rs, b.rs: Its last changes are not saved and will be lost. The processes in its 2 panes will be terminated. The folder stays on this computer."
+    },
+    {
+      "name": "a workspace with no file to lose keeps its own words",
+      "files": [],
+      "workspaceMessage": "The processes in its 2 panes will be terminated. The folder stays on this computer.",
+      "message": "The processes in its 2 panes will be terminated. The folder stays on this computer."
+    }
+  ]
+}

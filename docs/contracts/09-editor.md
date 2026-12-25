@@ -165,12 +165,18 @@ watches the disk, keeps history); the app renders and edits.
       and has sent them. With a connection the close sends them first, and what stops it is
       said, naming the discard only where the pane offers one. When its edits wait for a choice
       or were refused the client asks first, and only an answer to a question that named the
-      file closes it without them.
+      file closes it without them. When they still get no answer the client can use on a
+      connection that is up, the pane stays the first time, and the next close asks the same
+      question. A keystroke, an edit the engine takes, or a new connection starts that over.
+      The cases are in `contracts/vectors/editor-close.json`.
     - A pane that the engine or another client closes takes its unsent edits with it, and the
       client says so, with the file.
     - While the engine lacks text typed in the preview tab of a workspace, a file opened there as
       a preview opens as a permanent tab, so that no preview takes the place of that text. A tab
-      the client does not know to be permanent counts as the preview.
+      the client does not know to be permanent counts as the preview. The Windows and Linux app
+      also pins the tab (`file.open` of its path, not as a preview) before the first edit typed
+      in it is sent, so that a file previewed by another client does not take its place. Not
+      covered: text typed without a connection, and an engine that does not answer the pin.
     - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
       over a conflict, and an edit the engine refuses is told and dropped.
 15. Reload when the file changes on disk (engine watcher): the view follows

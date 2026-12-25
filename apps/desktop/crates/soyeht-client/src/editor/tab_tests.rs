@@ -35,7 +35,7 @@ fn editors_beside(tabs: usize, more: Vec<Pane>) -> State {
 }
 
 /// A state with the editor panes `e1` and `e2`, which show the files `a` and `b`, and `more` panes.
-fn two_editors(more: Vec<Pane>) -> State {
+pub(super) fn two_editors(more: Vec<Pane>) -> State {
     editors_beside(2, more)
 }
 
@@ -131,9 +131,12 @@ fn closing_a_workspace_waits_for_the_edits_of_its_documents() {
         })
     };
     // A workspace with nothing unsent goes at once, whichever it is.
-    assert_eq!(state.close_workspace_effects("other"), [close("other")]);
+    assert_eq!(
+        state.close_workspace_effects("other", &[]),
+        [close("other")]
+    );
     state.editors.insert("e1", "x");
-    assert!(state.close_workspace_effects("w").is_empty());
+    assert!(state.close_workspace_effects("w", &[]).is_empty());
     let acknowledged = answer(&mut state, written("a", "e1", 2, 1));
     assert!(acknowledged.contains(&close("w")), "{acknowledged:?}");
     // It was sent once: the next answer has nothing left to release.
@@ -146,7 +149,7 @@ fn a_close_that_waited_for_edits_is_not_made_on_the_next_connection() {
     let mut state = two_editors(Vec::new());
     state.apply(read("a", "e1", 1, 0, &["a"], 1));
     state.editors.insert("e1", "x");
-    assert!(state.close_workspace_effects("w").is_empty());
+    assert!(state.close_workspace_effects("w", &[]).is_empty());
     state.apply(Event::Disconnected("lost".into()));
     let acknowledged = answer(&mut state, written("a", "e1", 2, 1));
     assert!(

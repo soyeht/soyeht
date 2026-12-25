@@ -49,6 +49,9 @@ pub enum Effect {
         workspace_id: String,
         layout: WorkspacePaneLayoutEnvelope,
     },
+    /// Say this in the window's failure line: something the person asked for is not done,
+    /// or text of theirs is gone.
+    Say(String),
     /// Send this command to the engine.
     Send(Command),
 }
@@ -96,9 +99,11 @@ impl Effect {
                 workspace_id: workspace_id.clone(),
                 task_id: task_id.clone(),
             }],
-            Self::Resync | Self::FocusPane(_) | Self::StoreLayout { .. } | Self::Send(_) => {
-                Vec::new()
-            }
+            Self::Resync
+            | Self::FocusPane(_)
+            | Self::StoreLayout { .. }
+            | Self::Say(_)
+            | Self::Send(_) => Vec::new(),
         }
     }
 }

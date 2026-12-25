@@ -1,0 +1,197 @@
+//! The close of a file's pane while the engine does not have what was typed in it (contract 09,
+//! item 14a). The rule is `editor::close_rule`; this is where it meets the file.
+
+use super::EditorFile;
+use crate::{
+    Command, Effect,
+    editor::close_rule::{self, Ended, Held, Press},
+    writing::rules,
+};
+use soyeht_protocol::client_policy::EDITOR_EDITS_CLOSE_OFFLINE;
+
+/// The close that waits for the edits to reach the engine.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Waiting {
+    #[default]
+    None,
+    Pane,
+    /// The workspace's close, which closes the pane with it.
+    Workspace,
+}
+
+/// What a file remembers of the presses of close.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Closes {
+    waiting: Waiting,
+    /// A close of this file stopped waiting because a write got no usable answer.
+    failed: bool,
+    /// The person answered that the edits are lost with the pane.
+    losing: bool,
+}
+
+impl Closes {
+    /// The person typed: what an earlier press of close found no longer says anything.
+    pub(super) fn start_over(&mut self) {
+        self.failed = false;
+        self.losing = false;
+    }
+
+    /// The engine took an edit.
+    pub(super) fn answered(&mut self) {
+        self.failed = false;
+    }
+}
+
+impl EditorFile {
+    /// The file as a question and a line name it.
+    pub(crate) fn name(&self) -> String {
+        rules::file_name(Some(&self.doc.path), &self.doc.pane_id)
+    }
+
+    fn held_by(&self) -> Option<Held> {
+        if self.refusal.is_some() {
+            Some(Held::Refused)
+        } else {
+            (self.has_unsent() && self.waits_for_choice()).then_some(Held::Conflict)
+        }
+    }
+
+    fn close_press(&self) -> Press {
+        close_rule::press(
+            self.is_settling(),
+            !self.offline,
+            self.held_by(),
+            self.closes.failed,
+        )
+    }
+
+    /// Whether the person is asked before the pane closes.
+    pub(crate) fn close_asks(&self) -> bool {
+        self.close_press() == Press::Ask
+    }
+
+    /// Whether a press of close, or with `losing` the answer that the edits are lost, leaves the
+    /// pane open.
+    pub(in crate::editor) fn close_leaves_it_open(&self, losing: bool) -> bool {
+        if losing {
+            self.offline
+        } else {
+            matches!(self.close_press(), Press::Ask | Press::Stays(_))
+        }
+    }
+
+    fn close_effect(&self) -> Effect {
+        Effect::Send(Command::ClosePane {
+            pane_id: self.doc.pane_id.clone(),
+        })
+    }
+
+    /// A line about this file.
+    pub(in crate::editor) fn say(&self, words: &str) -> Effect {
+        Effect::Say(close_rule::about(&self.name(), words))
+    }
+
+    /// Sends what waits, now: a person who asked for something does not sit out the wait before
+    /// a retry.
+    pub(super) fn send_now(&mut self) -> Vec<Effect> {
+        if self.is_held_up() {
+            self.queue.stop();
+        }
+        self.flush()
+    }
+
+    /// The close button. The pane closes once the engine has the edits, which saves the draft;
+    /// where it cannot, the pane stays and says why, or waits for the person's answer
+    /// (`close_asks`).
+    pub fn close(&mut self) -> Vec<Effect> {
+        self.closes.losing = false;
+        match self.close_press() {
+            Press::Close => vec![self.close_effect()],
+            Press::Ask => Vec::new(),
+            Press::Stays(words) => vec![self.say(words)],
+            Press::Send => {
+                self.closes.waiting = Waiting::Pane;
+                self.send_now()
+            }
+        }
+    }
+
+    /// The person answered that the edits are lost: the pane closes. They are dropped when the
+    /// engine says the pane is closed, so a close that does not come through loses nothing.
+    pub fn close_losing(&mut self) -> Vec<Effect> {
+        if self.offline {
+            return vec![self.say(EDITOR_EDITS_CLOSE_OFFLINE)];
+        }
+        self.closes.losing = true;
+        vec![self.close_effect()]
+    }
+
+    /// What the close of this file's workspace does with it, `losing` when its question named
+    /// the file: the words when it holds the workspace open, else what sends its edits.
+    pub(in crate::editor) fn workspace_press(
+        &mut self,
+        losing: bool,
+    ) -> (Option<&'static str>, Vec<Effect>) {
+        self.closes.losing = losing && !self.offline;
+        if self.closes.losing {
+            // What an earlier press waited for is not waited for any more.
+            self.closes.waiting = Waiting::None;
+            return (None, Vec::new());
+        }
+        match self.close_press() {
+            Press::Close => (None, Vec::new()),
+            Press::Send => {
+                self.closes.waiting = Waiting::Workspace;
+                (None, self.send_now())
+            }
+            Press::Stays(words) => (Some(words), Vec::new()),
+            // The question did not name it.
+            Press::Ask => (Some(self.why_it_is_asked()), Vec::new()),
+        }
+    }
+
+    fn why_it_is_asked(&self) -> &'static str {
+        close_rule::why_it_stays(match self.held_by() {
+            _ if self.offline => Ended::Lost,
+            Some(Held::Refused) => Ended::Refused,
+            Some(Held::Conflict) => Ended::Conflict,
+            None => Ended::Failed,
+        })
+    }
+
+    /// The workspace's close is off, and with it the answer that these edits are lost.
+    pub(in crate::editor) fn keep(&mut self) {
+        self.closes.losing = false;
+    }
+
+    /// Whether the close of its workspace waits for this file.
+    pub(in crate::editor) fn holds_a_workspace_close(&self) -> bool {
+        self.is_settling() && !self.closes.losing
+    }
+
+    /// A close that waited for these edits stops, for `ended`: the words why, when one did.
+    /// `workspace` is whether the close of its workspace waits.
+    pub(in crate::editor) fn stop_waiting(
+        &mut self,
+        ended: Ended,
+        workspace: bool,
+    ) -> Option<&'static str> {
+        let waited = std::mem::take(&mut self.closes.waiting) != Waiting::None
+            || (workspace && self.holds_a_workspace_close());
+        if !waited {
+            return None;
+        }
+        self.closes.failed |= ended == Ended::Failed;
+        Some(close_rule::why_it_stays(ended))
+    }
+
+    /// The engine has the edits: the close of the pane that waited for them is made.
+    pub(super) fn finish_close(&mut self) -> Option<Effect> {
+        (std::mem::take(&mut self.closes.waiting) == Waiting::Pane).then(|| self.close_effect())
+    }
+
+    /// The path to name when the pane goes with text the person did not answer for.
+    pub(in crate::editor) fn lost_path(&self) -> Option<&str> {
+        (self.is_settling() && !self.closes.losing).then_some(self.doc.path.as_str())
+    }
+}

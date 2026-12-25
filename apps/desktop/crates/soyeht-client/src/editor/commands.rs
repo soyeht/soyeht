@@ -4,6 +4,7 @@
 use super::refusal::{self, Refusal};
 use crate::{Error, Result, commands::key, event::Event, rpc::Rpc};
 use serde_json::Value;
+use soyeht_platform::log;
 use soyeht_protocol::{
     EditorTabsListParams, EditorTabsListResult, ErrorKind, FileAuthor, FileFindDirection,
     FileFindParams, FileFindQuery, FileFindResult, FileOpenParams, FileOpenResult, FileReadParams,
@@ -35,6 +36,9 @@ pub enum EditorCommand {
         /// Where the file opens, when the person asked for a place in it.
         at: Option<TextPosition>,
     },
+    /// Makes the tab of a file permanent, as an open that is not a preview does. Its answer
+    /// is not taken: nothing is selected, no page changes and no jump is made.
+    Pin { workspace_id: String, path: String },
     /// Read the lines of a page.
     Read(PageRequest),
     /// Reads the engine's text for a discard the person answered for; `ask` names that answer,
@@ -284,6 +288,14 @@ fn request(command: &EditorCommand, author: &FileAuthor) -> Option<Request> {
             preview: preview.then_some(true),
             idempotency_key: key(),
         }),
+        EditorCommand::Pin { workspace_id, path } => Request::FileOpen(FileOpenParams {
+            workspace_id: workspace_id.clone(),
+            path: path.clone(),
+            line: None,
+            column: None,
+            preview: None,
+            idempotency_key: key(),
+        }),
         EditorCommand::Read(page) | EditorCommand::Current { page, .. } => {
             Request::FileRead(read(page))
         }
@@ -366,7 +378,15 @@ pub(crate) fn run(rpc: &Rpc, command: &EditorCommand) -> Result<Option<Event>> {
         return save(rpc, page).map(Some);
     }
     match request(command, &rpc.author()?) {
-        Some(request) => outcome(command, rpc.call(&request)?),
+        Some(request) => match rpc.call(&request) {
+            // The person asked for nothing: a pin that fails is logged, and the write behind it
+            // says what becomes of the text.
+            Err(error) if matches!(command, EditorCommand::Pin { .. }) => {
+                log::failure("desktop.preview_not_pinned", &error);
+                Ok(None)
+            }
+            answer => outcome(command, answer?),
+        },
         None => Ok(None),
     }
 }
@@ -397,7 +417,7 @@ fn outcome(command: &EditorCommand, result: Value) -> Result<Option<Event>> {
         EditorCommand::List { .. } => {
             EditorEvent::Listed(Box::new(serde_json::from_value(result)?))
         }
-        EditorCommand::Watch { .. } => return Ok(None),
+        EditorCommand::Pin { .. } | EditorCommand::Watch { .. } => return Ok(None),
         EditorCommand::Find { seq, file_id, .. } => EditorEvent::Found {
             seq: *seq,
             file_id: file_id.clone(),
@@ -533,6 +553,23 @@ mod tests {
             panic!("no open");
         };
         assert_eq!((params.line, params.column), (Some(8), None));
+    }
+
+    #[test]
+    fn a_tab_is_pinned_by_an_open_that_is_no_preview_and_its_answer_is_not_taken() {
+        let command = EditorCommand::Pin {
+            workspace_id: "w".into(),
+            path: "a.rs".into(),
+        };
+        let Some(Request::FileOpen(params)) = request(&command, &author()) else {
+            panic!("no open");
+        };
+        assert_eq!(
+            (params.path.as_str(), params.preview, params.line),
+            ("a.rs", None, None)
+        );
+        assert!(matches!(outcome(&command, Value::Null), Ok(None)));
+        assert!(failure(&command, &Error::Disconnected).is_none());
     }
 
     #[test]

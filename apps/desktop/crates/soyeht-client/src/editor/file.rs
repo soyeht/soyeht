@@ -6,6 +6,7 @@
 //! the meantime waits and is done when the queue is empty. A write that gets no answer stays in
 //! the queue (`delivery.rs`).
 
+mod closing;
 mod delivery;
 mod held;
 mod refusal;
@@ -44,7 +45,6 @@ enum Deferred {
     Replay {
         redo: bool,
     },
-    Close,
     /// A format of the selected text of a writing pane (`writing::Command::Format`).
     Format {
         range: TextRange,
@@ -87,6 +87,9 @@ pub struct EditorFile {
     /// The waits before a write whose answer cannot be read is tried again, when a full queue
     /// takes no keystroke to try it.
     backoff: Backoff,
+    closes: closing::Closes,
+    /// Whether the tab was asked to be permanent on this connection.
+    pub(in crate::editor) pin_asked: bool,
     /// The first line of the page being read.
     reading: Option<u32>,
     /// Where the caret goes once the page that holds it has been read, and the first line of
@@ -134,6 +137,8 @@ impl EditorFile {
             offline: false,
             writing: false,
             backoff: Backoff::default(),
+            closes: closing::Closes::default(),
+            pin_asked: false,
             reading: None,
             pending: None,
             held: VecDeque::new(),
@@ -404,6 +409,7 @@ impl EditorFile {
         }
         self.doc.dirty = true;
         self.reveal = true;
+        self.closes.start_over();
         // A format waits for the edits before it, not for the ones that come after: its range was
         // chosen on the text as it stood.
         self.deferred
@@ -460,10 +466,10 @@ impl EditorFile {
                 Deferred::Reload => self.reload(),
                 Deferred::Save => self.save(),
                 Deferred::Replay { redo } => self.replay(redo),
-                Deferred::Close => vec![self.close_effect()],
                 Deferred::Format { range, kind } => self.format(range, kind),
             });
         }
+        effects.extend(self.finish_close());
         effects
     }
 
@@ -477,30 +483,19 @@ impl EditorFile {
         }
     }
 
-    fn close_effect(&self) -> Effect {
-        Effect::Send(Command::ClosePane {
-            pane_id: self.doc.pane_id.clone(),
-        })
-    }
-
     /// Whether what the person typed has not all reached the engine: edits on their way, and keys
     /// that wait for a jump, which are the person's too.
     pub fn is_settling(&self) -> bool {
         self.has_unsent() || !self.held.is_empty()
     }
 
-    /// Closes the file's pane once its edits have reached the engine, which saves the draft.
-    pub fn close(&mut self) -> Vec<Effect> {
-        if self.is_settling() {
-            self.defer(Deferred::Close);
-            return Vec::new();
-        }
-        vec![self.close_effect()]
-    }
-
     /// Waits for the engine to save the file, which it does shortly after the last edit.
     pub fn save(&mut self) -> Vec<Effect> {
         if self.has_unsent() {
+            // A save that waits for edits nothing is sending would be done when nobody expects it.
+            if self.is_stalled() {
+                return self.not_done();
+            }
             self.defer(Deferred::Save);
             return Vec::new();
         }
@@ -514,7 +509,7 @@ impl EditorFile {
         // An undo that waits for edits nothing is sending would be done when nobody expects it,
         // and the keys typed after it would wait with it.
         if self.is_stalled() {
-            return Vec::new();
+            return self.not_done();
         }
         self.replaying = true;
         if self.has_unsent() {

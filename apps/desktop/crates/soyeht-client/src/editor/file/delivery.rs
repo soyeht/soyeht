@@ -6,7 +6,7 @@
 use super::{Deferred, EditorFile, send};
 use crate::{
     Effect,
-    editor::{at_least, commands::EditorCommand, commands::Unsent},
+    editor::{at_least, close_rule::Ended, commands::EditorCommand, commands::Unsent},
 };
 use soyeht_protocol::{
     FileDocument, FileWriteResult,
@@ -54,7 +54,7 @@ impl EditorFile {
     /// The disk changed under the draft after the last keystroke: a write would choose the draft
     /// for a person who has not seen the other version. A text field shows no conflict, and its
     /// draft goes on over one.
-    pub(super) fn waits_for_choice(&self) -> bool {
+    pub(in crate::editor) fn waits_for_choice(&self) -> bool {
         !self.writing && self.doc.conflicted && !self.queue.has_seen(&self.doc.disk_revision)
     }
 
@@ -64,7 +64,7 @@ impl EditorFile {
         self.offline || self.is_held_up()
     }
 
-    fn is_held_up(&self) -> bool {
+    pub(super) fn is_held_up(&self) -> bool {
         self.has_unsent() && (!self.queue.is_sending() || self.queue.is_unanswered())
     }
 
@@ -83,6 +83,22 @@ impl EditorFile {
         } else {
             EDITOR_EDITS_FULL_SENDING
         }
+    }
+
+    /// A command that is not done while the engine does not take what waits: it is said, and
+    /// the edits are sent again.
+    pub(super) fn not_done(&mut self) -> Vec<Effect> {
+        let mut effects = vec![self.not_done_line()];
+        effects.extend(self.send_now());
+        effects
+    }
+
+    fn not_done_line(&self) -> Effect {
+        self.say(if self.has_unsent() {
+            EDITOR_EDITS_HELD
+        } else {
+            EDITOR_NOT_CONNECTED
+        })
     }
 
     /// What the pane says of edits the engine does not have, while there is something to say.
@@ -106,6 +122,7 @@ impl EditorFile {
             return Vec::new();
         }
         self.backoff.reset();
+        self.closes.answered();
         if let Some(page) = self.page.as_mut() {
             page.revision.clone_from(&result.file.revision);
         }
@@ -129,20 +146,26 @@ impl EditorFile {
     }
 
     /// The write numbered `send` did not come through, for `why`; `reason` is the engine's words
-    /// when it refused it.
-    pub fn write_failed(&mut self, send: u64, why: &Unsent, reason: &str) -> Vec<Effect> {
+    /// when it refused it. Also says why a close that waits for the edits stops, when it does.
+    pub fn write_failed(
+        &mut self,
+        send: u64,
+        why: &Unsent,
+        reason: &str,
+    ) -> (Option<Ended>, Vec<Effect>) {
         if !self.queue.stopped(send) {
-            return Vec::new();
+            return (None, Vec::new());
         }
         if let Unsent::Refused(because) = why {
             if self.writing {
-                return self.drop_refused();
+                return (None, self.drop_refused());
             }
             self.pause(*because, reason);
-            return Vec::new();
+            return (Some(Ended::Refused), Vec::new());
         }
-        self.give_up_commands();
-        match why {
+        let mut effects = Vec::new();
+        effects.extend(self.give_up_commands().then(|| self.not_done_line()));
+        effects.extend(match why {
             Unsent::Late => self.send_after(RETRY),
             // It would come again at once, with everything sent each time, so the tries come
             // further apart until one is taken, as the Mac's do.
@@ -151,7 +174,13 @@ impl EditorFile {
                 self.send_after(wait)
             }
             Unsent::Disconnected | Unsent::Refused(_) => Vec::new(),
-        }
+        });
+        let ended = if *why == Unsent::Disconnected {
+            Ended::Lost
+        } else {
+            Ended::Failed
+        };
+        (Some(ended), effects)
     }
 
     /// A writing document has no line for what was refused: the edits are dropped, and the page is
@@ -184,27 +213,36 @@ impl EditorFile {
         effects
     }
 
-    /// The connection ended: what was typed waits for the next one.
-    pub fn disconnected(&mut self) {
+    /// The connection ended: what was typed waits for the next one. Whether something that was
+    /// asked for after the edits is not done.
+    pub fn disconnected(&mut self) -> bool {
         self.offline = true;
         self.queue.stop();
-        self.give_up_commands();
+        let gave_up = self.give_up_commands();
         self.discard_not_loaded();
+        gave_up
     }
 
     /// What was asked to be done after the edits, and would be done later than the person thinks,
-    /// is not done: an undo, a redo, a format. The keys that waited for the undo go with it.
-    fn give_up_commands(&mut self) {
+    /// is not done: a save, an undo, a redo, a format. The keys that waited for the undo go with
+    /// it. Whether there was any.
+    fn give_up_commands(&mut self) -> bool {
+        let asked = self.deferred.len();
         let undoing = self
             .deferred
             .iter()
             .any(|step| matches!(step, Deferred::Replay { .. }));
-        self.deferred
-            .retain(|step| !matches!(step, Deferred::Replay { .. } | Deferred::Format { .. }));
+        self.deferred.retain(|step| {
+            !matches!(
+                step,
+                Deferred::Save | Deferred::Replay { .. } | Deferred::Format { .. }
+            )
+        });
         if undoing {
             self.replaying = false;
             self.abandon();
         }
+        self.deferred.len() < asked
     }
 
     /// A new connection: what the engine does not have is sent to it, and the engine's file is
@@ -219,6 +257,8 @@ impl EditorFile {
         // What waited for the edits is not done: closing the pane the person is editing, by a
         // write that comes later, least of all.
         self.deferred.clear();
+        self.closes = Default::default();
+        self.pin_asked = false;
         if !self.has_unsent() {
             self.lines = doc.line_count;
         }

@@ -16,6 +16,7 @@ pub mod kind {
     pub const ATTENTION_UNREADABLE: &str = "attention_unreadable";
     pub const COMPANION_UNAVAILABLE: &str = "companion_unavailable";
     pub const DISCONNECTED: &str = "disconnected";
+    pub const EDITOR_NOT_DONE: &str = "editor_not_done";
     pub const EDITOR_PASTE_REFUSED: &str = "editor_paste_refused";
     pub const EVENT_UNREADABLE: &str = "event_unreadable";
     pub const FOLDER_NAME_NOT_TEXT: &str = "folder_name_not_text";

@@ -193,8 +193,8 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let palette = self.theme.palette();
-        let workspace_id = self.closing_workspace.clone()?;
-        let Some(closing) = self.workspace_question(&workspace_id) else {
+        let (workspace_id, losing) = self.closing_workspace.clone()?;
+        let Some(closing) = self.state.workspace_close_question(&workspace_id, &losing) else {
             self.closing_workspace = None;
             return None;
         };
