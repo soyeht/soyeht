@@ -1,3 +1,4 @@
+import Foundation
 import SoyehtProtocol
 import Testing
 
@@ -5,11 +6,11 @@ import Testing
 
 private func status(
   _ state: PowerState, asked: Bool = true, reason: PowerPauseReason? = nil,
-  lidCovered: Bool = false, battery: UInt32? = nil
+  lidCovered: Bool = false, battery: UInt32? = nil, releaseAt: String? = nil
 ) -> PowerStatus {
   PowerStatus(
-    keepAwake: asked, state: state, pausedReason: reason, lidCovered: lidCovered,
-    batteryPercent: battery)
+    keepAwake: asked, state: state, pausedReason: reason, releaseAt: releaseAt,
+    lidCovered: lidCovered, batteryPercent: battery)
 }
 
 private func presentation(
@@ -69,6 +70,19 @@ private func presentation(
       == ClientPolicy.keepAwakePausedFloor.replacingOccurrences(of: "{percent}", with: "20"))
   #expect(shown.statusLine?.contains("{percent}") == false)
   #expect(shown.lidNote == nil)
+}
+
+@Test func theTimeTheLockIsLetGoIsWrittenInThePersonsOwnClock() throws {
+  let zone = try #require(TimeZone(identifier: "America/Sao_Paulo"))
+  let shown = KeepAwakePresentation(
+    status: status(.held, releaseAt: "2026-01-01T12:34:00.000Z"),
+    floorPercent: PowerReplica.defaultBatteryFloorPercent, pendingKeepAwake: nil,
+    helperNeedsApproval: false, connected: true, locale: Locale(identifier: "pt_BR"),
+    timeZone: zone)
+
+  #expect(
+    shown.releaseLine
+      == ClientPolicy.keepAwakeStaysUntil.replacingOccurrences(of: "{time}", with: "9:34"))
 }
 
 @Test func pausedByNeverOnBatterySaysItRunsOnBattery() {
