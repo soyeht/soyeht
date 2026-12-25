@@ -5,6 +5,7 @@
 use super::{
     cards::Role,
     prelude::*,
+    trust_prompt::sheet_extent,
     ui::{Typeface, UiSemibold, caption, hairline_box},
 };
 use crate::{
@@ -102,26 +103,29 @@ pub(super) fn button(
     role_button(palette, key, role)
 }
 
+/// The answers of a sheet: at its foot, on the right, on as many lines as they need.
+pub(super) fn footer() -> Div {
+    row().flex_wrap().justify_end().gap(px(space::X8))
+}
+
 /// A box laid over the whole of its parent.
 pub(super) fn cover() -> Div {
     div().absolute().top_0().left_0().size_full()
 }
 
-/// The row of a sheet's answers, at its end.
-pub(super) fn answers() -> Div {
-    row().flex_wrap().justify_end().gap(px(space::X8))
-}
-
-/// `card` over the whole window, under which nothing takes the pointer.
+/// The sheet `key` over the whole window, which it dims and keeps every press from: the card that
+/// `card` makes in the window's colours for the room a sheet has there.
 pub(super) fn over_window(
-    palette: &Palette,
+    workbench: &Workbench,
     key: &'static str,
-    card: impl IntoElement,
+    card: impl FnOnce(&'static Palette, (f32, f32)) -> gpui::Stateful<Div>,
 ) -> AnyElement {
+    let palette = workbench.theme.palette();
+    let extent = sheet_extent((workbench.window.width, workbench.window.height));
     centered_layer(palette)
         .id(key)
         .occlude()
-        .child(card)
+        .child(card(palette, extent))
         .into_any_element()
 }
 

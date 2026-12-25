@@ -43,7 +43,9 @@
     }
 
     @Test(arguments: [true, false])
-    func returnAndEscapeCloseItAndReachNeitherTheComposerNorAnEngine(asks: Bool) throws {
+    func returnAndEscapeCloseItAndReachNeitherTheComposerNorAnEngine(asks: Bool) async throws {
+      try await LentFieldEditor.take()
+      defer { LentFieldEditor.giveBack() }
       let rig = try scriptedRig(#"{"start": {"source": "committed", "target": "arrived"}}"#)
       let party = MoveParty(machine: rig.source, peer: MovePeer(engineId: "e1", name: "Mac"))
       let server = MovePeer(engineId: "e2", name: "server")

@@ -442,14 +442,14 @@ impl Workbench {
 mod tests {
     use crate::workbench::{Workbench, machines::testing};
     use gpui::{Entity, TestAppContext, VisualTestContext};
-    use serde_json::{Value, json};
+    use serde_json::json;
     use soyeht_client::{
         Event, Snapshot,
         editor::{Because, EditorEvent, Failure, Unsent},
     };
     use soyeht_protocol::WritingFormatKind;
 
-    fn file() -> Value {
+    fn file() -> serde_json::Value {
         json!({
             "fileId": "f", "paneId": "t", "workspaceId": "w", "path": "texts/essay.md",
             "language": "markdown", "revision": "1", "diskRevision": "1", "lineCount": 1,
@@ -471,10 +471,7 @@ mod tests {
                 }))],
                 ..snapshot
             });
-            let page = Event::Editor(EditorEvent::Page(Box::new(testing::typed(json!({
-                "file": file(), "source": "buffer", "fromLine": 0, "toLine": 1,
-                "lines": [{"line": 0, "text": "ab", "highlights": []}]
-            })))));
+            let page = testing::page_of_ab(file());
             testing::tell(this, vec![connected, page], cx);
         });
         let window = testing::draw(cx, &workbench);

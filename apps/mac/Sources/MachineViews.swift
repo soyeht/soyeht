@@ -48,6 +48,7 @@ struct MachineSwitcher: View {
       .frame(height: MacPaneLayoutMetrics.topBarControlHeight)
       .neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
     }
+    .paletteFocusRing(Capsule())
     .help(nameWidth == nil ? "Machines" : activeName)
     .accessibilityLabel("Machine: \(activeName)")
     .accessibilityIdentifier("machine-switcher")
@@ -97,6 +98,7 @@ struct MachineSwitcher: View {
     .padding(MacTheme.Space.x10)
     .frame(minWidth: DesignTokens.Layout.machineListMinWidth)
     .background(MacTheme.canvas).foregroundStyle(MacTheme.ink)
+    .ignoresStrayKeys()
   }
 
   private func row(
@@ -151,6 +153,8 @@ struct MachineStripOverlay: View {
 struct MachineStrip: View {
   @Bindable var machines: MachineRegistry
   let handle: MachineHandle
+  /// The question before a changed engine is accepted, while it is on screen.
+  @State private var changeAsked: QuestionPresentation?
   /// While the removal is asked about: what its question says about a move of the machine.
   @State private var removal: MachineRemoval?
 
@@ -186,7 +190,9 @@ struct MachineStrip: View {
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("machine-strip")
     .questionSheet(removal.map(question)) { answer in
-      if answer == .confirm { remove(leavingMoveOpen: removal == .asksAboutTheMove) }
+      if answer == .confirm, let removal {
+        remove(leavingMoveOpen: removal == .asksAboutTheMove)
+      }
       removal = nil
     }
   }
@@ -194,7 +200,7 @@ struct MachineStrip: View {
   @ViewBuilder private func actions(_ status: MachineStatus) -> some View {
     HStack(spacing: MacTheme.Space.x8) {
       if let title = status.confirmTitle {
-        Button(title) { confirm() }.buttonStyle(.panePrimary)
+        Button(title) { askConfirmation() }.buttonStyle(.panePrimary)
           .accessibilityIdentifier("machine-confirm")
       }
       if status.canTryAgain {
@@ -209,6 +215,10 @@ struct MachineStrip: View {
       Button("Remove") { askRemoval() }.buttonStyle(.paneSecondary)
         .accessibilityIdentifier("machine-remove")
     }
+    .questionSheet(changeAsked) { answer in
+      if answer == .confirm { confirm() }
+      changeAsked = nil
+    }
   }
 
   private func commandLine(_ command: String) -> some View {
@@ -222,6 +232,20 @@ struct MachineStrip: View {
       }
       .buttonStyle(.paneSecondary)
     }
+  }
+
+  /// Asked only while going on with another engine would lose something typed here.
+  private var changeQuestion: QuestionPresentation? {
+    guard let title = handle.status.confirmTitle,
+      let note = handle.client.unsentEditsNote(ClientPolicy.machineChangeUnsentLoss)
+    else { return nil }
+    return .changingEngine(title, note: note, about: handle.id)
+  }
+
+  private func askConfirmation() {
+    let question = changeQuestion
+    changeAsked = question
+    if question == nil { confirm() }
   }
 
   private func confirm() {
@@ -240,10 +264,13 @@ struct MachineStrip: View {
     }
   }
 
+  /// The removal's question, with what would be lost of what was typed here.
   private func question(_ removal: MachineRemoval) -> QuestionPresentation {
-    .removingMachine(
-      handle.displayName, notes: [removal.note].compactMap { $0 } + handle.removalNotes,
-      about: handle.id)
+    let notes: [String?] = [
+      removal.note, handle.client.unsentEditsNote(ClientPolicy.machineRemoveUnsentLoss),
+    ]
+    return .removingMachine(
+      handle.displayName, notes: notes.compactMap { $0 } + handle.removalNotes, about: handle.id)
   }
 
   private func remove(leavingMoveOpen: Bool) {
@@ -310,11 +337,9 @@ struct AddMachineSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
       Text("Add machine").font(MacTheme.chrome(MacTheme.TypeScale.heading, weight: .bold))
-      Picker("", selection: $way) {
-        ForEach(Way.allCases) { Text($0.rawValue).tag($0) }
-      }
-      .pickerStyle(.segmented).labelsHidden().disabled(pairing != nil)
-      .accessibilityIdentifier("machine-way")
+      FloatingSegments("Connection", choices: Way.allCases, selection: $way, title: \.rawValue)
+        .disabled(pairing != nil)
+        .accessibilityIdentifier("machine-way")
       explanation
       if way == .ssh {
         field("user@host or a Host of your SSH configuration", text: $target, id: "machine-target")
@@ -337,12 +362,13 @@ struct AddMachineSheet: View {
       HStack {
         Spacer()
         Button("Cancel", action: cancel).buttonStyle(.paneSecondary)
-          .keyboardShortcut(.cancelAction).accessibilityIdentifier("machine-cancel")
+          .accessibilityIdentifier("machine-cancel")
         Button("Add", action: add).buttonStyle(.panePrimary).disabled(!valid || pairing != nil)
           .keyboardShortcut(.defaultAction).accessibilityIdentifier("machine-save")
       }
     }
     .padding(MacTheme.Space.x18)
+    .closesOnEscape(cancel)
     .macSheetSurface(.addMachine).background(MacTheme.canvas).foregroundStyle(MacTheme.ink)
     .onAppear { focused = true }
   }

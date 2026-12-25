@@ -53,6 +53,19 @@ impl<'a> Gate<'a> {
             self.holding() == requests
         });
     }
+
+    /// Keeps the gate closed while the engine that waits at it is killed. What it returns opens it,
+    /// and checks that the engine waited there to its end.
+    pub fn outlive_the_engine(self) -> impl FnOnce() + use<> {
+        assert_eq!(self.holding(), 1);
+        let root = self.0.path.clone();
+        std::mem::forget(self);
+        move || {
+            let held = fs::read_to_string(root.join(HELD)).unwrap();
+            assert_eq!(held.lines().count(), 1, "the engine left the gate: {held}");
+            fs::remove_file(root.join(GATE)).unwrap();
+        }
+    }
 }
 
 impl Drop for Gate<'_> {

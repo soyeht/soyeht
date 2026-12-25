@@ -1,0 +1,135 @@
+import SwiftUI
+
+#if os(macOS)
+  import AppKit
+#endif
+
+/// The moves the app made that no report has shown yet, so that none is taken for the person's: the
+/// new height, the new offset and what the person scrolled meanwhile come in one report or in
+/// several.
+struct TranscriptOwnMoves {
+  private var points: CGFloat = 0
+  private var start: AgentTranscriptGeometry?
+
+  mutating func add(_ points: CGFloat) { self.points += points }
+
+  /// Where the view would be had the person not scrolled, to compare `new` with. `offset` is where
+  /// the scroll view is by now. None while `new` does not say so yet: another report will.
+  mutating func before(
+    _ new: AgentTranscriptGeometry, from old: AgentTranscriptGeometry, at offset: CGFloat
+  ) -> AgentTranscriptGeometry? {
+    guard points != 0 else { return old }
+    var before = start ?? old
+    guard abs(offset - new.offsetY) < 1 else {
+      start = before
+      return nil
+    }
+    before.offsetY += points
+    if abs(before.offsetY - new.offsetY) < 0.5 { before.offsetY = new.offsetY }
+    self = TranscriptOwnMoves()
+    return before
+  }
+}
+
+/// Moves the scroll view a transcript is in to a point, at once. SwiftUI scrolls only to a row, a
+/// turn later, and a scroll asked for as the rows laid out change can be lost. On the Mac only
+/// (`AgentTranscriptLayout`): elsewhere it moves nothing and says so.
+@MainActor final class TranscriptScroller {
+  /// How far from its end a scroll view still counts as pushed there: a rounding.
+  private nonisolated static let rounding: CGFloat = 1
+
+  /// Where a view goes whose content grew by `points` above it. `offset` is where it was before.
+  /// Content that got shorter has by now pushed the view back to its new end, and that push must
+  /// not be counted twice.
+  nonisolated static func target(
+    now: CGFloat, before offset: CGFloat?, by points: CGFloat, end: CGFloat
+  ) -> CGFloat {
+    guard let offset, now < offset, now >= end - rounding else { return now + points }
+    return offset + points
+  }
+
+  #if os(macOS)
+    private var moves = TranscriptOwnMoves()
+    private var owed = 0
+    /// Whether the rest of a move is still to come, in the next turn.
+    var isOnItsWay: Bool { owed > 0 }
+    /// Where the scroll view is, which SwiftUI may not have reported yet.
+    var offset: CGFloat? { scroll?.contentView.bounds.origin.y }
+    fileprivate weak var marker: NSView?
+    private var scroll: NSScrollView? { marker?.enclosingScrollView }
+
+    /// Goes to the end of the content; returns whether there was a scroll view to move.
+    @discardableResult func moveToEnd() -> Bool {
+      guard let scroll else { return false }
+      move(scroll, to: end(scroll))
+      return true
+    }
+
+    /// Puts the lower edge of the viewport at `y` of the content.
+    func move(lowerEdgeTo y: CGFloat) {
+      guard let scroll else { return }
+      let clip = scroll.contentView.bounds
+      settle(scroll, at: y - clip.height, from: clip.origin.y)
+    }
+
+    func move(by points: CGFloat, from offset: CGFloat?) {
+      guard let scroll else { return }
+      let now = scroll.contentView.bounds.origin.y
+      let target = Self.target(now: now, before: offset, by: points, end: end(scroll))
+      settle(scroll, at: target, from: target - points)
+    }
+
+    /// Goes where the rows measured by now say. They are measured before the scroll view has the new
+    /// height, and it goes no further than the end it knows: a turn later it goes the rest.
+    private func settle(_ scroll: NSScrollView, at offset: CGFloat, from start: CGFloat) {
+      move(scroll, to: offset, from: start)
+      let rest = offset - scroll.contentView.bounds.origin.y
+      guard rest > 0 else { return }
+      owed += 1
+      Task {
+        owed -= 1
+        move(scroll, to: scroll.contentView.bounds.origin.y + rest)
+      }
+    }
+
+    /// `TranscriptOwnMoves.before`.
+    func before(
+      _ new: AgentTranscriptGeometry, from old: AgentTranscriptGeometry
+    ) -> AgentTranscriptGeometry? {
+      guard let scroll else { return old }
+      return moves.before(new, from: old, at: scroll.contentView.bounds.origin.y)
+    }
+
+    private func move(_ scroll: NSScrollView, to offset: CGFloat, from start: CGFloat? = nil) {
+      let clip = scroll.contentView
+      let y = min(max(0, offset), end(scroll))
+      moves.add(y - (start ?? clip.bounds.origin.y))
+      guard y != clip.bounds.origin.y else { return }
+      clip.setBoundsOrigin(NSPoint(x: clip.bounds.origin.x, y: y))
+      scroll.reflectScrolledClipView(clip)
+    }
+
+    private func end(_ scroll: NSScrollView) -> CGFloat {
+      max(0, (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height)
+    }
+  #else
+    var isOnItsWay: Bool { false }
+    var offset: CGFloat? { nil }
+    @discardableResult func moveToEnd() -> Bool { false }
+    func move(lowerEdgeTo y: CGFloat) {}
+    func move(by points: CGFloat, from offset: CGFloat?) {}
+    func before(
+      _ new: AgentTranscriptGeometry, from old: AgentTranscriptGeometry
+    ) -> AgentTranscriptGeometry? { old }
+  #endif
+}
+
+#if os(macOS)
+  /// An empty view in a transcript's content, by which the scroller finds the scroll view it is in.
+  struct TranscriptScrollMarker: NSViewRepresentable {
+    let scroller: TranscriptScroller
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) { scroller.marker = view }
+  }
+#endif

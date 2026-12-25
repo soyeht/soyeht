@@ -38,7 +38,7 @@ impl Workbench {
             close_button("trust-prompt-close", palette)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.defer_trust_prompt(cx))),
         );
-        let buttons = sheet::answers()
+        let buttons = sheet::footer()
             .child(choice_button(
                 palette,
                 "trust-prompt-trust",
@@ -63,7 +63,13 @@ impl Workbench {
                     .child(PROJECT_TRUST_SUMMARY),
             )
             .child(buttons);
-        Some(sheet::over_window(palette, "trust-prompt-overlay", card))
+        Some(
+            sheet::centered_layer(palette)
+                .id("trust-prompt-overlay")
+                .occlude()
+                .child(card)
+                .into_any_element(),
+        )
     }
 
     /// The person answered: the engine is asked, and the sheet goes when its answer comes.

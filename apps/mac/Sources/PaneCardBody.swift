@@ -84,7 +84,7 @@ struct PaneCardBody: View {
       if let notice = TerminalStatePresentation.notice(for: pane.state, exitCode: pane.exitCode) {
         stateBanner(notice, identifier: "terminal-state-\(pane.paneId)")
       }
-      MacTerminal(client: client, paneId: pane.paneId)
+      MacTerminal(client: client, paneId: pane.paneId, isShown: isVisible)
         .environment(
           \.terminalKeyboardInputEnabled,
           terminalKeyboardInputEnabled && client.selectedPaneId == pane.paneId

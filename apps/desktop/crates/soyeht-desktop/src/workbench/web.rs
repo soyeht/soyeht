@@ -35,8 +35,9 @@ impl Workbench {
         self.menus.any_open()
             || self.switch.is_some()
             || self.state.trust_prompt().is_some()
+            || self.uninstall.shown()
             || self.state.avatar_settings().is_some()
-            || self.machines.adding().is_some()
+            || self.window_sheet_open()
             || self.quit.asks()
             || self.stage.gestures.dragging_divider()
     }
