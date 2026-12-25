@@ -47,7 +47,7 @@ struct WorkspaceWindow: View {
     .modifier(
       CloseQuestion(asked: $workspaceToClose, now: pendingWorkspaceClose, close: closeWorkspace)
     )
-    // A failure can follow from an answer whose own sheet is still going.
+    // A failure can follow from a sheet that is still going.
     .questionSheet(
       QuestionTurns.shared.turn(of: client.problem.map(QuestionPresentation.problem))
     ) { _ in

@@ -1,3 +1,4 @@
+import Observation
 import SoyehtProtocol
 import Testing
 
@@ -180,29 +181,41 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
   #expect(next, "and the next question, or a retry, answers")
 }
 
-@MainActor @Test func aFailureRaisedAsAQuestionGoesIsShownAfterIt() {
+@MainActor @Test func aFailureRaisedAsASheetGoesIsShownAfterIt() {
   let turns = QuestionTurns()
-  let removal = QuestionPresentation.removingHarness(name: "Mine", about: "mine")
   let failure = QuestionPresentation.problem("It could not be removed.")
-  let asking = QuestionTurns.Sheet()
-  turns.appeared(asking, asking: removal)
+  let asking = QuestionTurns.Sheet(in: turns)
+  asking.appeared(showing: "remove-harness:mine")
   #expect(turns.turn(of: failure) == nil, "the first sheet is still there")
   #expect(turns.turn(of: nil) == nil)
 
-  turns.disappeared(asking)
+  let comment = QuestionTurns.Sheet(in: turns)
+  comment.appeared(showing: nil)
+  asking.disappeared()
+  #expect(turns.turn(of: failure) == nil, "a sheet that is no question holds it too")
+  comment.disappeared()
   #expect(turns.turn(of: failure) == failure, "then it is shown")
-  turns.appeared(QuestionTurns.Sheet(), asking: failure)
-  #expect(turns.turn(of: failure) == failure, "and its own sheet does not send it away")
+
+  let own = QuestionTurns.Sheet(in: turns)
+  own.appeared(showing: failure.id)
+  QuestionTurns.Sheet(in: turns).appeared(showing: nil)
+  #expect(turns.turn(of: failure) == failure, "once up, nothing sends it away")
 }
 
-@MainActor @Test func aSheetTornDownWithoutSayingSoHoldsNoMessageBack() {
+@MainActor @Test(.timeLimit(.minutes(1)))
+func aSheetTornDownWithoutSayingSoWakesWhoWaits() async {
   let turns = QuestionTurns()
   let failure = QuestionPresentation.problem("It could not be removed.")
-  var asking: QuestionTurns.Sheet? = QuestionTurns.Sheet()
-  turns.appeared(asking!, asking: .removingHarness(name: "Mine", about: "mine"))
-  #expect(turns.turn(of: failure) == nil)
-
-  asking = nil
+  var asking: QuestionTurns.Sheet? = QuestionTurns.Sheet(in: turns)
+  asking?.appeared(showing: nil)
+  await withCheckedContinuation { woken in
+    withObservationTracking {
+      #expect(turns.turn(of: failure) == nil)
+    } onChange: {
+      woken.resume()
+    }
+    asking = nil
+  }
   #expect(turns.turn(of: failure) == failure)
 }
 
