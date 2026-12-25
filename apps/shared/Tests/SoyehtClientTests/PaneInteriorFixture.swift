@@ -122,12 +122,8 @@ import SoyehtProtocol
   import SwiftUI
 
   /// `view` in a square window that is never put on screen. The window must stay alive with it.
-  /// One that `resizes` is as large as its host, whatever that is made.
-  @MainActor func offscreenHost(
-    _ view: some View, side: CGFloat = 520, resizes: Bool = false
-  ) -> (NSView, NSWindow) {
-    let fixed = resizes ? nil : side
-    let host = NSHostingView(rootView: view.frame(width: fixed, height: fixed))
+  @MainActor func offscreenHost(_ view: some View, side: CGFloat = 520) -> (NSView, NSWindow) {
+    let host = NSHostingView(rootView: view.frame(width: side, height: side))
     host.frame = CGRect(x: 0, y: 0, width: side, height: side)
     let window = NSWindow(
       contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)

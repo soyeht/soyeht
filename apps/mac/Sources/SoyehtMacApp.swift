@@ -27,6 +27,7 @@ struct SoyehtMacApp: App {
   private let windowMark = WindowMark.announce()
 
   init() {
+    OverlayScrollers.preferInThisProcess()
     SheetsNeverPreventQuit.install()
     let host = MacWebHost()
     let client = EngineClient(webHost: host)

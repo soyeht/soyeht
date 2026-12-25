@@ -78,111 +78,53 @@
     }
   }
 
-  /// How a view gives its scroll view the overlay style: from around it, or from its content.
-  enum OverlayMarker: CaseIterable { case around, inside }
-
-  /// The legacy scroller takes 17 points from the content, and SwiftUI did not give them back once
-  /// the style was the overlay one a turn later. So the style is given back in the call that takes
-  /// it, the content stays as wide as the scroll view, and the reader's place stays.
-  @MainActor @Test(arguments: OverlayMarker.allCases)
-  func theContentKeepsItsWidthWhenTheLegacyStyleComes(marker: OverlayMarker) throws {
-    let rows = VStack(spacing: 0) {
-      ForEach(0..<40, id: \.self) { Text("\($0)").frame(maxWidth: .infinity, minHeight: 30) }
-    }
-    let view =
-      switch marker {
-      case .around: AnyView(ScrollView { rows }.overlayScrollersWithin())
-      case .inside: AnyView(ScrollView { rows.forceEnclosingOverlayScrollers() })
-      }
-    let (host, window) = offscreenHost(view, resizes: true)
-    defer { withExtendedLifetime(window) {} }
-    host.layoutSubtreeIfNeeded()
-    let scrollView = try #require(descendants(of: host).first)
-    // In the pass that built it, whatever style this machine prefers.
-    #expect(scrollView.scrollerStyle == .overlay)
-    scrollView.contentView.scroll(to: NSPoint(x: 0, y: 100))
-    try takeLegacyStyle(scrollView, in: host)
-    #expect(scrollView.contentView.bounds.minY == 100)
-  }
-
-  /// The same for the conversation: its transcript, which stays at its end, and the card of a
-  /// request, whose scroll view comes after the pane was shown.
-  @MainActor @Test func theConversationKeepsItsWidthWhenTheLegacyStyleComes() throws {
-    let client = PaneInteriorFixture.client(messages: [
-      PaneInteriorFixture.message(
-        "1", role: .assistant, text: (1...40).map { "Line \($0)." }.joined(separator: "\n\n"))
-    ])
-    let request = try #require(client.agentPanes[PaneInteriorFixture.paneId]?.permission)
-    client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
-    let (host, window) = offscreenHost(conversation(client), resizes: true)
-    defer { withExtendedLifetime(window) {} }
-    host.layoutSubtreeIfNeeded()
-    let before = descendants(of: host)
-    for scrollView in before {
-      #expect(scrollView.documentView?.frame.width == scrollView.frame.width)
-    }
-    settle(host) { overlaid(before) }
-    client.agentPanes[PaneInteriorFixture.paneId]?.permission = request
-    settle(host) { descendants(of: host).count > before.count }
-    let card = try #require(descendants(of: host).first { !before.contains($0) })
-    #expect(card.scrollerStyle == .overlay)
-    let transcript = try #require(
-      before.max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) })
-    for scrollView in [card, transcript] { try takeLegacyStyle(scrollView, in: host) }
-    settle(host) { overlaid(descendants(of: host)) }
-    let height = try #require(transcript.documentView).frame.height
-    #expect(height > transcript.contentView.bounds.height)
-    #expect(abs(transcript.contentView.bounds.maxY - height) <= 1)
-  }
-
-  /// Every look comes here: a scroll view that has the style already is not laid out for it.
-  @MainActor @Test func theOverlayStyleIsGivenOnce() {
-    final class Counting: NSScrollView {
-      var tiles = 0
-      override func tile() {
-        tiles += 1
-        super.tile()
-      }
-    }
-    let scrollView = Counting(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
-    scrollView.documentView = NSView(frame: CGRect(x: 0, y: 0, width: 100, height: 300))
-    scrollView.hasVerticalScroller = true
-    scrollView.scrollerStyle = .legacy
-    let keeper = OverlayScrollerKeeper()
-    keeper.keep(scrollView)
-    #expect(scrollView.scrollerStyle == .overlay)
-    scrollView.layoutSubtreeIfNeeded()
-    scrollView.tiles = 0
-    for _ in 0..<10 { keeper.keep(scrollView) }
-    #expect(scrollView.tiles == 0 && !scrollView.needsLayout)
-  }
-
-  /// Puts the legacy style on the scroll view, as SwiftUI does when it updates one on a Mac with a
-  /// mouse, and has the view laid out anew before the main loop turns.
-  @MainActor private func takeLegacyStyle(_ scrollView: NSScrollView, in host: NSView) throws {
-    scrollView.scrollerStyle = .legacy
-    host.setFrameSize(NSSize(width: host.frame.width - 20, height: host.frame.height))
-    host.layoutSubtreeIfNeeded()
-    #expect(scrollView.scrollerStyle == .overlay)
-    #expect(try #require(scrollView.documentView).frame.width == scrollView.frame.width)
-  }
-
-  @MainActor private func conversation(_ client: EngineClient) -> some View {
-    AgentConversationView(
-      client: client, paneId: PaneInteriorFixture.paneId, showsConfiguration: false,
-      style: .pane(SoyehtThemeColorSet(palette: TerminalColorTheme.neoMilk.palette)))
-  }
-
   /// The conversation in a window, once its scroll views have the overlay style: the host, the
   /// window that must stay alive with it, and the scroll views.
   @MainActor private func settledOverlayHost() -> (
     NSView, NSWindow, [NSScrollView]
   ) {
-    let (host, window) = offscreenHost(conversation(PaneInteriorFixture.client()))
+    let (host, window) = offscreenHost(conversation())
     settle(host) { overlaid(descendants(of: host)) }
     let scrollViews = descendants(of: host)
     #expect(!scrollViews.isEmpty)
     return (host, window, scrollViews)
+  }
+
+  /// On a Mac with a mouse each conversation after the first was 17 points narrower than its pane
+  /// (its scroll view was made with the legacy scroller). In a process of its own, because AppKit
+  /// takes the preference up once, as the app starts.
+  @Test func aConversationHasItsWholeWidthWhereTheSystemPrefersTheLegacyScroller() async {
+    await #expect(processExitsWith: .success) {
+      try await MainActor.run {
+        // Under what the app says, as the system's own setting is: "Always" is the legacy style.
+        UserDefaults.standard.register(defaults: ["AppleShowScrollBars": "Always"])
+        OverlayScrollers.preferInThisProcess()
+        for _ in 1...2 { try expectWholeWidth() }
+      }
+    }
+  }
+
+  /// In its first layout, before anything done later has had a turn, and after one.
+  @MainActor private func expectWholeWidth() throws {
+    let (host, window) = offscreenHost(conversation())
+    defer { withExtendedLifetime(window) {} }
+    for _ in 1...2 {
+      host.layoutSubtreeIfNeeded()
+      let transcript = try #require(transcriptScrollView(in: host))
+      #expect(transcript.documentView?.frame.width == transcript.frame.width)
+      for scrollView in descendants(of: host) {
+        #expect(scrollView.scrollerStyle == .overlay)
+        #expect(scrollView.contentView.bounds.width == scrollView.frame.width)
+      }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+  }
+
+  @MainActor private func conversation() -> some View {
+    AgentConversationView(
+      client: PaneInteriorFixture.client(), paneId: PaneInteriorFixture.paneId,
+      showsConfiguration: false,
+      style: .pane(SoyehtThemeColorSet(palette: TerminalColorTheme.neoMilk.palette)))
   }
 
   /// Lays the view out and runs the main loop until `done` holds: at least 20 turns and up to 30

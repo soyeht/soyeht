@@ -222,6 +222,40 @@ private struct NeoRaised: ViewModifier {
   }
 }
 
+/// Configures the SwiftUI `ScrollView` that owns the marked content. AppKit otherwise
+/// follows the machine-wide scrollbar preference, which can reintroduce the legacy
+/// permanent scroller inside writing panes.
+private struct EnclosingOverlayScrollerStyle: NSViewRepresentable {
+  func makeNSView(context: Context) -> NSView {
+    let marker = NSView(frame: .zero)
+    configure(marker)
+    return marker
+  }
+
+  func updateNSView(_ marker: NSView, context: Context) { configure(marker) }
+
+  private func configure(_ marker: NSView) {
+    DispatchQueue.main.async { [weak marker] in
+      var current: NSView? = marker
+      var configured = Set<ObjectIdentifier>()
+      while let view = current {
+        if let scrollView = view as? NSScrollView ?? view.enclosingScrollView {
+          let identity = ObjectIdentifier(scrollView)
+          if configured.insert(identity).inserted {
+            OverlayScrollers.apply(to: scrollView)
+          }
+          // Writing panes can place an AppKit text scroll view inside the SwiftUI
+          // overflow scroll view. Continue above the nearest owner so both adopt
+          // the same non-persistent overlay policy.
+          current = scrollView.superview
+        } else {
+          current = view.superview
+        }
+      }
+    }
+  }
+}
+
 /// Removes the horizontal indicator from the nearest owner while preserving gesture
 /// scrolling. Attach this to content inside a compact horizontal `ScrollView`.
 private struct EnclosingHorizontalScrollerHider: NSViewRepresentable {
@@ -351,6 +385,10 @@ private struct MacSheetWindowSizeReader: NSViewRepresentable {
 }
 
 extension View {
+  func forceEnclosingOverlayScrollers() -> some View {
+    background { EnclosingOverlayScrollerStyle().frame(width: 0, height: 0) }
+  }
+
   func hideEnclosingHorizontalScroller() -> some View {
     background { EnclosingHorizontalScrollerHider().frame(width: 0, height: 0) }
   }
