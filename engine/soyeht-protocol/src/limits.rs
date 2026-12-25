@@ -11,6 +11,8 @@ pub const PTY_RETENTION_BYTES: usize = 8388608;
 pub const SEGMENT_BYTES: usize = 524288;
 pub const PANE_RETENTION_BYTES: usize = 33554432;
 pub const TAIL_BYTES: usize = 2097152;
+/// The most sizes the engine keeps for the output of one terminal pane, and a replay carries (ADR 0224): each one makes the client lay out again all it has drawn so far. Older output has the oldest size kept.
+pub const TERMINAL_SIZES: usize = 3;
 pub const EVENT_COUNT: usize = 10000;
 pub const EVENT_DAYS: usize = 7;
 pub const DEVICE_CONNECTIONS: usize = 8;
@@ -253,7 +255,7 @@ pub const RENDERED_VIEW_CHOICE_KEYS_BYTES: usize = 16;
 pub const RENDERED_VIEW_CHOICE_LABEL_CHARS: usize = 80;
 /// The most characters of the one line that says what a tool call or a `permission_request` of the rendered view does (a command, a path). A longer line is cut, and a `permission_request` whose line was cut, or is not one plain line, is shown with no answers and `truncated` set: a person never answers a question about a command they were not shown as it runs.
 pub const RENDERED_VIEW_SUMMARY_CHARS: usize = 200;
-/// The most columns, and the most rows, a terminal pane is sized to (`pane.resize` and `pane.size.claim`).
+/// The most columns, and the most rows, a terminal pane is sized to (`pane.create`, `pane.resize` and `pane.size.claim`).
 pub const PANE_MAX_CELLS: usize = 1000;
 /// The most characters of a device's name that `sizedBy` of a pane carries.
 pub const PANE_SIZED_BY_NAME_CHARS: usize = 64;

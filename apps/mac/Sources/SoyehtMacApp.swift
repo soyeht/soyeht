@@ -140,6 +140,9 @@ struct SoyehtMacApp: App {
         workspaceViewCommand("Presentations", destination: .presentations, key: "8")
         workspaceViewCommand("Screenplays", destination: .screenplays, key: "9")
       }
+      // The app ships no help book and the contracts name no documentation address: the
+      // system's item could only say that help is not available.
+      CommandGroup(replacing: .help) {}
       PaneCommands(menu: paneMenu)
       CommandGroup(replacing: .appSettings) {
         Button("Preferences…") {
