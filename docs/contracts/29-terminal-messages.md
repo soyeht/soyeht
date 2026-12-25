@@ -4,7 +4,7 @@ Status: PROPOSED. A terminal harness can already send (`agent.message` with the 
 is listed by name (contract 05) and is taken as a recipient. Revised on 2026-12-22: Soyeht writes nothing
 into the person's harness configuration, and a harness started by hand tells its state by itself (section 6).
 Decision: ADR 0165, its sections "What replaced slices 3 and 4" and "Nothing is written into the person's
-files", ADR 0205 and ADR 0211. Systems: macOS, Windows, Linux. Built on contract 04 R17 (the attributed
+files", ADR 0205, ADR 0211 and ADR 0223. Systems: macOS, Windows, Linux. Built on contract 04 R17 (the attributed
 message, its header and the reduced text), contract 05 (which harness a terminal pane runs, and the state it
 reports), contract 08 (roles and the pane binding) and contract 28 with ADR 0194 (the harness's hooks, its
 record, and the engine typing the phone's message).
@@ -13,18 +13,19 @@ record, and the engine typing the phone's message).
 Contract 28 section 5 keeps the rules of the phone's message and points here for an agent's.
 
 **Built**, of what this contract needs: the engine reads the state a harness reports (contract 05, section 3.1)
-and answers the harness that reports only after an answer (ADR 0211; not on Windows). It reads the rows a pane's
-screen shows (contract 28, section 7) and follows the record of a harness that keeps it in a server (contract
-28, section 3). The supervisor has the guarded write (ADR 0205), and a harness that Soyeht starts has the
-message tools (R9). The needs-you list of the Mac, and of the Windows and Linux app, lists a terminal harness by
-the state it reports (contract 24, section 1.1). The engine stores a message for a terminal pane before it
-answers the sender (R19), in the order of acceptance, with a bound for the pane and one for each sender
-(contract 08), and keeps it across a restart. Nothing types a stored message yet: it stays `queued` until it
-expires.
+and answers the harness that reports only after an answer (ADR 0211; not on Windows). It reads the version of a
+harness installed with npm (contract 05, "The version") and the rows a pane's screen shows (contract 28, section 7),
+and it follows the record of a harness that keeps it in a server (contract 28, section 3). The supervisor has the
+guarded write (ADR 0205), and a harness that Soyeht starts has the message tools (R9). A sender that the shared
+server of a harness runs is refused (H6, ADR 0223; not on Windows). The needs-you list of the Mac, and of the Windows
+and Linux app, lists a terminal harness by the state it reports (contract 24, section 1.1). The engine stores a
+message for a terminal pane before it answers the sender (R19), in the order of acceptance, with a bound for the pane
+and one for each sender (contract 08), and keeps it across a restart. Nothing types a stored message yet: it stays
+`queued` until it expires.
 
 **Not built:** the other states of a stored message (R21, R22), the gate (R11 to R13), the engine typing an
 agent's message in two checked writes (R12; a person's message is typed so by `pane.view.say`, contract 28,
-section 5, not on Windows), and the rest of this contract.
+section 5, not on Windows), the check of H6 on Windows, and the rest of this contract.
 
 The new methods, fields, event, limits, error codes and reason values are written in words or as field lists.
 Each lands in `contracts/protocol.json` with the code that implements it, additively (ADR 0161;
@@ -105,9 +106,11 @@ recipient, of which one sender holds at most `terminalMessagesPerSender` (10). *
 server for that launch only, with no file of the person's edited, under the same server name as in an agent
 pane (built; run on Linux): `--mcp-config` for Claude Code, and for Codex the `-c
 mcp_servers...` overrides with `env_vars` naming the pane binding, which its server environment would
-otherwise lack. The auto-mode environment entry of ADR 0165 goes into the same per-launch settings. The
-others, and every harness started by hand (H6), can only send with `soyeht message` from their shell tool,
-which holds the binding. That way is promised for a harness only once it is seen to work under the harness's
+otherwise lack. Codex is also started without its shared server (`--no-daemon`), when the installed release is known to
+have the option: from 0.156.0, by its path or its package; with no known release the option is left out, since an
+earlier one would refuse to start (ADR 0223). The auto-mode environment entry of ADR 0165 goes into the same
+per-launch settings. The others, and every harness started by hand (H6), can only send with `soyeht message` from
+their shell tool, which holds the binding. That way is promised for a harness only once it is seen to work under the harness's
 **default** sandbox. Codex's default sandbox, and Claude Code's when the person turns it on, refuse the
 engine's socket to a command (contract 28, section 7), so those two send by their MCP server when Soyeht
 started them. The binding also grants the message status (W2), for the pane's own messages.
@@ -190,9 +193,8 @@ and it drops the cells drawn as a placeholder, so it needs the cells' attributes
 releases it was verified on. For a harness whose turn hooks have spoken it also applies to later releases of the
 same major version; for a harness without turn hooks it applies to the named releases only. The release comes from
 how the program is installed and never from running it: a versioned path, or, for an npm install, the
-`package.json` in the folder where the harness's install layout ends (contract 05, "The version"; **not built**,
-measured on Linux only). A program with neither matches no shape. A screen it does not match, or one it could not
-read in its bounds, is not an empty prompt. A dialog, a menu, a history search, an editor mode that does not
+`package.json` in the folder where the harness's install layout ends (contract 05, "The version"; measured on Linux
+only). A program with neither matches no shape. A screen it does not match, or one it could not read in its bounds, is not an empty prompt. A dialog, a menu, a history search, an editor mode that does not
 insert, a trust screen, a turn at work, an external editor, a shell and a row a tool printed to look like a prompt
 are never a match.
 
@@ -336,10 +338,11 @@ prompt. **No hand-started harness has been seen to do it.** It needs all of thes
   carried the first pane's binding, 23 of 23 runs, and after the first pane was closed the commands of the second and
   of a new third pane still carried the **closed** pane's, 23 of 23 each (Codex 0.179.0, Linux only). The server
   outlived every `codex`. With `codex --no-daemon` each command had its own pane's, 6 of 6. So Codex is not told to
-  reply this way, and **a binding found in the environment of a command that plain `codex` runs must never be used to
-  say who is speaking**. What does tell the pane of such a Codex is its own report, written into that pane's
-  terminal by the `codex` that runs there: 368 of 368 came in the right pane. By contract 08 the engine answers the
-  binding of a closed pane with `unauthorized`; that was not tried, and no message was sent from such a command;
+  reply this way, and **a binding found in the environment of a command that plain `codex` runs does not say who is
+  speaking**: it is refused where the engine can read the sender's parents (below). What does tell the pane of such a
+  Codex is its own report, written into that pane's terminal by the `codex` that runs there: 368 of 368 came in the
+  right pane. By contract 08 the engine answers the binding of a closed pane with `unauthorized`; that was not tried,
+  and no message was sent from such a command;
 - **the engine's socket.** Codex's default sandbox refuses it to a command, and so does Claude Code's when the
   person turns that on (contract 28, section 7). So a Codex with its default sandbox cannot send, and nothing
   in this contract changes that;
@@ -350,6 +353,20 @@ prompt. **No hand-started harness has been seen to do it.** It needs all of thes
   removed it. No whole pane was run on macOS;
 - **the harness's consent.** Claude Code in its auto mode judges the command, and nothing tells it here that such
   messages are the person's own set-up (ADR 0165, "Messaging in Claude Code's auto mode").
+
+**A sender below a shared server is refused (built, macOS and Linux; ADR 0223).** Before it accepts `agent.message` from
+a terminal pane's binding, the engine reads the parents of the process that connected, all of them up to the pane's own
+process. When one is the server that a harness shares between panes, the answer is `sender_unidentified`: nothing is
+stored, and the message says to start the harness with its option for that (`codex --no-daemon`). The message tools of
+such a harness are refused as well, since the server starts them too. The same kind answers a sender that is no longer
+the process that connected or whose parents changed while they were read, with a text that says to try again, and one
+whose parents the system does not show, with a text that says so. A sender whose parent has already ended is accepted,
+as every program that detached from its pane is: the system does not say who started it (section 14). On Windows the
+engine's endpoint names no process, so nothing is checked there and such a message is accepted under the name its
+binding gives. On every system the binding itself is checked again after each wait of a message: a pane that runs
+another process by the time its message would be stored or queued is answered `unauthorized` (contract 08).
+`agent.list` is not checked again: it answers one listing with the pane as it was before the terminals were read, and
+nothing is attributed to that pane.
 
 The reply line is written only for a harness and system where a run has shown it to work. For the others the
 message carries no reply line, and `agent.list` still says that they receive.
@@ -514,6 +531,9 @@ the item of W3, since a new message to such a pane is `not_found`), or
 proof for its release or system) or `no_paste`. A repeat by the same sender with the same
 `idempotencyKey` answers the first result and stores nothing.
 
+A sender in a terminal pane that the engine cannot tie to its pane is refused with `sender_unidentified` (H6), for a
+recipient of either kind.
+
 **W2. Status.** One method: `{messageId}`, accepting `m:F8C1` or `F8C1`. The sending pane's binding or agent,
 or the person, may call it. It answers `{messageId, promptId, recipient, state, delivery?, reason?, attempts,
 acceptedAt, changedAt, confirmable}`, `recipient` being an `AgentMessageSource`. A row that is not the
@@ -599,16 +619,15 @@ older Windows console host is not measured.
 0.179.0, OpenCode 2.2.5). It saw the reports. It typed no message, so no "receives" is automatic yet: each opens
 with the run named beside it, for that harness, release and system. "Delivered" is confirmed for none of them
 (H4), and none is handed a message at a turn's end. **A harness installed with npm** has no version in its path:
-it is held with the reason `unverified` until the engine reads its version from its package (R15), which is not
-built. Measured on Linux only: every global install is recognised; Codex installed in a project, and all three under
-`npx`, are not, and such a pane is no recipient (contract 05, "How the npm installs look"). For
-every row the pane's shell must also be in the list of H10. The rows on `PATH` wait for the engine to put `soyeht`
-there (H6).
+the engine reads it from its package (R15). Measured on Linux only: every global install is recognised; Codex
+installed in a project and started behind a relative link, and all three under `npx`, are not, and such a pane is no
+recipient (contract 05, "How the npm installs look"). For every row the pane's shell must also be in the list of
+H10. The rows on `PATH` wait for the engine to put `soyeht` there (H6).
 
 | Harness and system | State comes from | Receives | Sends (H6) | Held until |
 | --- | --- | --- | --- | --- |
 | Claude Code, Linux | its reports, once answered (ADR 0211): **seen**, with the foreground check and the guard | typed (H2) | `soyeht message`: not seen | its empty-prompt shape is captured, and A17 and A18 pass with it |
-| Codex, Linux | its reports, no answer needed: **seen**, plain `codex` included: each pane gets only its own (contract 05, section 3.1) | typed (H2) | no: its default sandbox refuses the socket, and a command of plain `codex` carries another pane's binding (H6) | its shape is captured, and A18 passes with it |
+| Codex, Linux | its reports, no answer needed: **seen**, plain `codex` included: each pane gets only its own (contract 05, section 3.1) | typed (H2) | no: its default sandbox refuses the socket, and a command of plain `codex` carries another pane's binding and is refused (H6) | its shape is captured, and A18 passes with it |
 | OpenCode, Linux | its reports, no answer needed: **seen** | typed (H2) | `soyeht message`: not seen | its shape is captured, its paste fact entered, and A18 passes with it |
 | the same three, macOS | the same reports, **not run** there | held | as on Linux, once `soyeht` is on the `PATH` | the same reports are seen in a real pane on macOS, then as on Linux |
 | Claude Code, Windows | **not run**; may stay silent there (ADR 0211) | held | not seen, once `soyeht` is on the `PATH` | the four points of ADR 0211 pass on builds 26100 and 26300, then W below |
@@ -648,6 +667,8 @@ when it does not report.
    that prints the question cannot make the engine type anything else. A process gets one try while the engine
    remembers it: the engine remembers the last 16 processes it tried in the pane, and none after a restart. An
    older process that asks again can be answered again.
+8. The check of a sender's parents (H6) is a guard against mistakes, not against attacks: a program of the pane that
+   wants to pass it only has to detach. It grants nothing, and the engine keeps and logs nothing of what it read.
 
 ## 14. What the engine cannot see
 
@@ -675,9 +696,9 @@ These stay open, and the gate does not claim more:
 - a dead harness behind a person's own `node` wrapper that stays alive passes for a living one, the guard included. If
   its last report was `idle` or `done` and its last screen still shows an empty input line, it gets a whole message
   **and its Enter**; when the wrapper ends the shell gets both, and the Enter runs the lines. By reasoning, not run;
-- the engine cannot tell the binding of another pane that a command of plain `codex` carries (H6) from a good one.
-  Such a command that calls `soyeht message` on its own account, where the sandbox lets it, would speak under that
-  pane's name. That follows from the binding and was not seen;
+- a command of plain `codex` that carries another pane's binding is refused (H6), but not when its parent has ended by
+  then, as in `soyeht message ... &` in a shell that ends at once: it then speaks under that pane's name. So does a
+  program in a `tmux` whose server was started from another pane (by reasoning, not run). On Windows no such command is refused;
 - the guard names the process that leads the terminal, not the one that reads it: a program the harness starts
   in the harness's own group can take the text, and only the look and the check inside the input turn speak against
   it. On Windows any process of the pane passes the guard;
@@ -794,6 +815,11 @@ A19. The rules without an end to end run of their own, and the kind of test that
 | R26 | view tests of each client: the strip on the Mac and the app for Windows and Linux, none on the phone and the iPad |
 | T6 | the hook command run with no binding (exit 0, no output, no file, no connection) and with an engine that never answers (ends within 5 s), on three systems |
 
+A20. A sender below the shared server of a harness, directly and with shells in between, is refused with
+`sender_unidentified` and stores nothing; one in the pane's own shell, one whose harness was started without the
+server, and one that detached are accepted. Unit, over a tree of processes that stands in for the computer's, and
+engine integration with a stand-in for the server. With the real harness: not run yet.
+
 ## 16. What else changes with it
 
 Each is amended in the same pull request as the code that makes it true:
@@ -805,7 +831,8 @@ Each is amended in the same pull request as the code that makes it true:
 | Contract 05 | its list of harnesses gains Antigravity, which the engine already knows | makes a terminal pane a recipient |
 | The start of this contract | what is built moves out of "Not built" | builds any part of it |
 | Contract 05, section 3.1 | done: it says "built" | reads the reports (built) |
-| Contract 05, "The version" | says it; it loses "not built" | reads an npm install's version |
+| Contract 05, "The version" | done: it says what is read and when | reads an npm install's version (built) |
+| Contract 08, `agent.message` and its error kinds | done: `sender_unidentified` | refuses a sender below a shared server (built) |
 | ADR 0211 | done: it says "built", and not on Windows | writes the answer (built) |
 | Contract 17 | a terminal harness is no longer only listed | makes a terminal pane a recipient |
 | The reasons of W1 in the schema | `not_running` | stores the messages |

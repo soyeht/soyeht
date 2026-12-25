@@ -292,7 +292,8 @@ Only one loop runs in a process. The loop cancels its own recognizers before the
 stopping by itself (a device removed, an interruption, a reset of the system's audio services) ends the loop with
 the reason and with `stop`: playback and listening end and the agent's work is **not** cancelled. So does a
 microphone that delivers no frame for `watchdogMs`, or none at all within `firstBufferMs` of the start (the
-machine's own sleeping, or a stop in a debugger, does not count).
+machine's own sleeping, or a stop in a debugger, does not count). A pane that only reads aloud begins
+again by itself after the system stopped it, and reads the next reply (section 6).
 
 **Work off the main actor**: the microphone's samples are framed and read by the voice model on a queue of
 their own, which also keeps the last eight seconds in a ring; the main actor gets the results. The loop stops
@@ -306,9 +307,9 @@ of their own (`SystemAudio`), one at a time and in order (`SystemAudioLine`), an
 - A start has `startDeadlineMs`. It is longer than a wireless device takes to wake and shorter than a dictation
   waits for a first word. It is not `firstBufferMs`, which counts from a start that the system has answered.
 - A start that fails or meets its deadline is given up: a sentence with "There is no speaker to play the voice
-  on.", said once and not for each sentence, and the turn goes on; the loop or a dictation with "There is no
-  microphone to listen with.". A start that comes back later is stopped where it comes back and nothing of it
-  is heard.
+  on.", said once and not for each sentence, and the turn goes on (a pane that only reads aloud stops there and
+  puts its button out: section 6); the loop or a dictation with "There is no microphone to listen with.". A start
+  that comes back later is stopped where it comes back and nothing of it is heard.
 - `stop` and `interrupt` return at once, whatever the system is doing. A press of the dictation's button while
   its microphone opens gives the dictation up.
 - A sentence whose end the system does not tell is over when its own length and `startDeadlineMs` have passed, so
@@ -379,10 +380,29 @@ phone draw a stage (`MacAvatarStage`, `PhoneAvatarStage`) and `AvatarPaneControl
   the person presses the button again, and the permission is asked then. A refusal, a missing device or a failed
   audio leaves the button off and says why under the stage. Replies are spoken whether the words came by voice or by
   keyboard.
+- **A conversation that could not start, or that ended by itself, costs the conversation only.** While the speaker
+  button is lit, replies are spoken: reading aloud begins again by itself, with no press of it. When the
+  microphone never opened (a refusal, no device), a reply that began while the person was being asked is read
+  too, whole; when a conversation ran and its audio stopped, reading aloud begins as any voice does, with what
+  the pane holds as history. When the conversation does start, a reply that began while the person was being
+  asked is read whole as well.
 - **Speak replies** (the speaker button), voice off: the replies are read aloud and nothing is heard
   (`VoiceLoopController.startSpeaking`: the speaker alone, no microphone, no permission, no voice processing; on the Apple clients the speech plays through an `AVAudioPlayer` and never starts the audio engine, which is the microphone's too; section 4 says what happens when the system holds it). It
   is a preference of the workspace on this device, not a wire value. A stage that is not shown (the pane's tab is
   behind another, or the screen is not showing it) is muted: nothing is read aloud for it.
+  When reading aloud cannot start, or there is no speaker for a sentence, the button goes out, the preference with
+  it, and the reason is said once: the button is never lit over replies that nobody hears. In a conversation a sentence
+  with no speaker is only told, as in section 4: the person is still heard.
+  When the system stops the reading aloud (on the iPhone and the iPad a call, Siri, an alarm, headphones unplugged),
+  the reply being read ends there and is not taken up again, the button and the preference stay as they are, and
+  nothing is said: the next reply is read with no press. If that one cannot be, the button goes out as above.
+- **The notice** under the stage says which permission was refused and what for: the microphone "to talk by voice"
+  in a conversation, "to dictate" in a dictation (`SpeechPermission`), in the words of the system's own settings. It is
+  whole at every width a pane can have: it wraps, and the avatar gives it the height. The reason a conversation did
+  not start stays while the replies are read aloud, because the microphone is still refused and nothing else on the
+  screen says so; it goes when the person presses the microphone again or closes the notice. What the voice that
+  runs says goes when it is no longer so. These sentences are the Apple clients' own: the Windows and Linux app
+  names other places (`guidance.rs`), so they are not shared texts.
 - **Neither**: the avatar only shows what the agent does (thinking while a turn runs).
 - **What the face shows** is `AvatarPaneRule.state`: speaking over everything; listening while the person talks (and
   while the microphone waits with no turn running); thinking while the machine waits for the reply and while the
@@ -391,9 +411,18 @@ phone draw a stage (`MacAvatarStage`, `PhoneAvatarStage`) and `AvatarPaneControl
   mouth); words and phoneme timings are a later input of the same shape.
 - **History is not spoken.** The pane is followed and its conversation read when the voice starts, and what it holds
   then is skipped (`AvatarSpeechGate.begin`). The loop starts after that read.
-- **Talking over the avatar.** The loop's `onCancelReply` cancels the agent's turn (`pane.cancel`) and the pane
-  drops everything else of that turn, new message ids included, until the agent has left it (`AvatarSpeechGate.cancel`,
-  the section 3 rule). The words that follow go as the next prompt, preceded by one line that says how much of the
+- **Talking over the avatar.** The loop's `onCancelReply` stops what the person means, in this order. Words of
+  theirs that this conversation sent last and that still wait in the queue are taken out alone
+  (`pane.queue.remove` with their prompt id), so that nobody else's message in front of them is, nor the turn that
+  runs meanwhile. Their turn may begin before the engine gets that request, which then takes nothing out: the
+  conversation keeps the wish to stop with that prompt id, and sends `pane.cancel` when it sees that prompt become
+  the active one, and no other. A removal that fails (offline, a pane that is busy) is shown to the person and ends
+  that wish: the words go on waiting, and the next stop asks again. Otherwise `pane.cancel` is sent while the pane has an active prompt, or while the engine has not
+  answered for the words yet and their id is not known (the plain cancel then takes the message whose turn is about
+  to begin, which is theirs unless another waits in front). Otherwise only the voice plays, and stopping it is all
+  the person asked for: a `pane.cancel` with no turn takes the next waiting message (contract 04), so none is sent.
+  The pane drops everything else of the turn it cancelled, new message ids included, until the agent
+  has left it (`AvatarSpeechGate.cancel`, the section 3 rule). The words that follow go as the next prompt, preceded by one line that says how much of the
   reply was heard (`AvatarPaneRule.prompt`); the persona is the agent's, not this line's.
 - **A prompt the engine does not take** (a refusal, a timeout) ends the wait (`replyEnded`) and shows the reason.
 - **The reply feed.** `AvatarReplyDiff` turns a pane's transcript into `AvatarReplyUpdate {id, markdown, final}`: the
@@ -473,7 +502,7 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
   made for starts. A cancelled turn is kept across a new voice: what the agent says of it
   is dropped until the agent has left it, as in a read of the pane (`reread` vector).
 - A turn the person said is known to the conversation until the agent begins a turn (the active prompt
-  changes): the one whose message in the pane says what was sent, else the oldest. A turn the person typed
+  changes): the one the engine took as that prompt, else, of those it has not answered for, the one whose message in the pane says what was sent, else the oldest. A turn the person typed
   that begins first is not one of them. When the person's message is not in the pane yet at the look that
   sees the turn begin, the oldest turn the person said is the one taken.
 - `contracts/vectors/avatar-pane.json` also holds `reread` (a pane read again), `mode` (voice, reading aloud and the stage shown against the
@@ -489,9 +518,11 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
   replies keeps the agent followed (`State::follow_agent`) when it is not.
 - The face is `<data>/avatar-faces/<avatarId>` or `fixture`, as on the Apple clients, read and decoded
   off the main thread.
-- Not in this version: the turn a person spoke that the engine does not take (the problem line shows it, as
-  for any request; telling the loop that its wait is over is the loop's own business); the mouth follows the loudness of the
-  sentence, as on the Apple clients.
+- Not in this version: reading aloud that begins again by itself after a conversation that could not start, or whose
+  audio stopped (`Conversation::end_voice` turns the mode off, and the speaker button has to be pressed twice), and
+  the notice in several lines with a button that closes it; the turn a person spoke that the engine does not take (the problem line shows it,
+  as for any request; telling the loop that its wait is over is the loop's own business); the mouth follows
+  the loudness of the sentence, as on the Apple clients.
 
 ## 7. The Windows and Linux app
 
