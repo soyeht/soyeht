@@ -3,8 +3,9 @@ import SwiftUI
 
 extension Notification.Name {
   static let moveSoyehtPane = Notification.Name("moveSoyehtPane")
-  /// "Bring it back" on the record of a pane; the object is the pane's id.
-  static let bringSoyehtPaneBack = Notification.Name("bringSoyehtPaneBack")
+  /// The button of the record of a pane, "Bring it back" or "Release it here anyway"; the object is
+  /// the pane's id.
+  static let answerSoyehtMoveRecord = Notification.Name("answerSoyehtMoveRecord")
 }
 
 /// Shows "Move to…" as a sheet of the window when the Pane menu asks for it, for the pane that has the
@@ -22,7 +23,7 @@ struct MoveSheetHost: ViewModifier {
     return MoveSheetEntry.menu(for: paneId, in: client)
   }
 
-  /// The move of the focused pane that did not finish and that this window can finish.
+  /// The move of the focused pane that did not finish.
   private var unfinished: MoveBanner? {
     guard agentsPlace, shown == nil else { return nil }
     return MoveSheetEntry.banner(for: client.selectedPaneId, in: client)
@@ -39,7 +40,7 @@ struct MoveSheetHost: ViewModifier {
   func body(content: Content) -> some View {
     content
       .onChange(of: entry, initial: true) { _, entry in menu.reportMove(entry, by: owner) }
-      .onDisappear { menu.reportMove(nil, by: owner) }
+      .onDisappear { menu.moveReportEnded(by: owner) }
       .overlay(alignment: .top) {
         if let banner = unfinished {
           MoveUnfinishedBanner(banner: banner) { reopen(banner.move, $0) }
@@ -53,17 +54,17 @@ struct MoveSheetHost: ViewModifier {
         else { return }
         shown = (model, client.pane(paneId)?.name ?? "")
       }
-      .onReceive(NotificationCenter.default.publisher(for: .bringSoyehtPaneBack)) { note in
+      .onReceive(NotificationCenter.default.publisher(for: .answerSoyehtMoveRecord)) { note in
         guard agentsPlace, shown == nil, let paneId = note.object as? String,
           let card = MoveSheetEntry.record(for: paneId, in: client),
-          let model = MoveSheetEntry.bringingBack(card.record, in: client)
+          let model = MoveSheetEntry.answering(card, in: client)
         else { return }
         shown = (model, client.pane(paneId)?.name ?? "")
       }
       .appSheet(
         isPresented: Binding(
           get: { shown != nil },
-          set: { if !$0, shown?.model.canDismiss != false { shown = nil } })
+          set: { if !$0, shown?.model.sheet.canDismiss != false { shown = nil } })
       ) {
         if let shown {
           MoveSheetView(model: shown.model, paneName: shown.paneName) { self.shown = nil }

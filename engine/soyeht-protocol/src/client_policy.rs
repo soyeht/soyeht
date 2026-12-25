@@ -42,6 +42,7 @@ pub const CAPS_FILE_LINKS: usize = 128;
 pub const CAPS_WEB_LINKS: usize = 128;
 pub const CAPS_MODEL_PAGES: usize = 32;
 pub const CAPS_TICKER_HISTORY: usize = 3;
+pub const CAPS_TICKER_SUBJECT_CHARS: usize = 60;
 pub const CAPS_INBOX_SUMMARY_CHARS: usize = 120;
 pub const CAPS_HELD_MESSAGES: usize = 300;
 pub const CAPS_HELD_MOVE_NOTES: usize = 32;
@@ -352,6 +353,13 @@ pub const MOVE_PAUSED_CANCELLING_HERE: &str =
     "This computer did not answer the cancel, so the move is not undone here yet.";
 pub const MOVE_PAUSED_COMMITTING: &str =
     "This computer is still finishing the move to {machine}. Cancel the move again in a moment.";
+pub const MOVE_PAUSED_SOURCE_AWAY: &str = "{source} is not answering. You can close this: the move stays as it is, and it is shown here again when {source} answers.";
+pub const MOVE_PAUSED_COMPUTER_GONE: &str = "This window no longer reaches the Soyeht this move went to, on {machine}. You can close this: the move stays open on {source}, and this pane still offers to end it.";
+pub const MOVE_NOT_IN_WINDOW: &str = "The Soyeht this session moved to, on {machine}, is not in this window. You can release the session here.";
+pub const MOVE_RELEASE_QUESTION: &str = "If {machine} started the session, it is still running there. Releasing it here starts it again on {source}.";
+pub const MOVE_RELEASE_KEEP: &str = "Keep it as it is";
+pub const MOVE_RELEASE_IN: &str =
+    "It is too soon to release this session on {source}. You can do it in {duration}.";
 pub const MOVE_BRING_BACK_NEEDS_COMPUTER: &str =
     "Bring it back needs {machine}, which this window does not reach.";
 pub const MOVE_OPEN_THERE_NOT_YET: &str = "A session on {machine} can't be opened from here yet.";

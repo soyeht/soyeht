@@ -6,10 +6,44 @@ use super::*;
 
 #[path = "../support/disk_gate.rs"]
 mod disk_gate;
+use disk_gate::assert_prints;
 pub(super) use disk_gate::{Gate, others_served_during, reply_after_the_others};
 
 /// A harness whose terminal program is the stub `codex`.
 const HARNESS: &str = "registry.codex-acp";
+
+/// The write of a terminal's output to its history waits for the disk (ADR 0095): meanwhile the
+/// others are served, the terminal itself goes on, and who opens it reads what is not written yet.
+#[test]
+fn a_terminal_whose_history_waits_for_the_disk_holds_back_nobody() {
+    let rig = Rig::new();
+    let (mut asker, mut other) = (rig.client(), rig.client());
+    let folder = rig.path.join("slow");
+    fs::create_dir(&folder).unwrap();
+    let (_, slow) = asker.create_in(&folder, "slow-pane");
+    let (_, shell) = other.create(&rig);
+    let (mut slow_watcher, mut watcher) = (rig.client(), rig.client());
+    slow_watcher.tail(&slow);
+    watcher.tail(&shell);
+
+    let gate = Gate::close(&rig, &format!("pane.write:{slow}"));
+    assert_prints(&mut asker, &slow, &mut slow_watcher);
+    gate.wait_for(1);
+    other.call("engine.status", json!({}));
+    assert_prints(&mut other, &shell, &mut watcher);
+    assert_prints(&mut asker, &slow, &mut slow_watcher);
+    let (_, replay) = rig.client().tail(&slow);
+    let shown = replay.iter().flat_map(|frame| match frame {
+        Frame::Terminal { bytes, .. } => bytes.as_slice(),
+        _ => &[],
+    });
+    let shown = shown.copied().collect::<Vec<_>>();
+    let printed = String::from_utf8_lossy(&shown)
+        .matches("printed-42")
+        .count();
+    assert_eq!(printed, 2, "the replay lacks what is not written yet");
+    assert_eq!(gate.holding(), 1, "the write left the gate by itself");
+}
 
 fn harness_terminal(workspace: &str, key: &str) -> Value {
     json!({"workspaceId":workspace,"mode":"terminal","harness":HARNESS,"idempotencyKey":key})
