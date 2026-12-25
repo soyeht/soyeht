@@ -59,6 +59,7 @@ fn a_sheet_checks_the_computer_and_then_moves_the_session_to_it() {
     let choice = choice_of(&scenario);
     let mut sheet = Sheet::new(
         &choice.pane_id,
+        "Mac Studio",
         "Claude Code",
         &[("engine-server".into(), "server".into())],
     );

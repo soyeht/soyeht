@@ -72,7 +72,7 @@ private struct ExperimentCaptureDialogs: ViewModifier {
       } message: {
         Text(ExperimentCapturePresentation.consentMessage(for: pane.mode))
       }
-      .sheet(isPresented: $capture.isAskingDeletion) {
+      .appSheet(isPresented: $capture.isAskingDeletion) {
         VStack(alignment: .leading, spacing: MacTheme.Space.x18) {
           Text("Keep the captured experiment data?")
             .font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
