@@ -4,12 +4,7 @@ use super::{Render, capture::Frame};
 use crate::{fixture, open_menu::Menu, theme::ThemeName, workbench::Workbench};
 use gpui::Context;
 use serde_json::{Value, json};
-use soyeht_client::{
-    Event,
-    keep_awake::Event as KeepAwakeEvent,
-    login_start::Registration,
-    quit_rule::{Quit, UnsentFile},
-};
+use soyeht_client::{Event, keep_awake::Event as KeepAwakeEvent, login_start::Registration};
 use soyeht_protocol::{EventName, HarnessEnvironmentIssue};
 use std::path::{Path, PathBuf};
 
@@ -313,6 +308,7 @@ fn move_scenes() -> Vec<Scene> {
 /// The question before a quit, at its longest: as many files as it names, more, and the
 /// engine's words.
 fn quit_scene() -> Scene {
+    use soyeht_client::quit_rule::{Quit, UnsentFile};
     Scene::new("the question before a quit", false, "ws-ci")
         .showing(&["Keep Soyeht open"])
         .prepared(|wb, _, _| {

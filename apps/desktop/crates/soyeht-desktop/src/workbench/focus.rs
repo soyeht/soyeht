@@ -183,12 +183,13 @@ impl Workbench {
         }
     }
 
-    /// The "Trust this folder?" sheet and the one of "Move to..." own the keyboard while they are
-    /// shown: the window takes it from a composer or a page, so no pane under the sheet receives a
-    /// key. When the sheet goes, the pane in front gets the keyboard back. Called at the start of
+    /// The "Trust this folder?" sheet, the one of "Move to..." and the question before a quit own
+    /// the keyboard while they are shown: the window takes it from a composer or a page, so no pane
+    /// under the sheet receives a key. When the sheet goes, the pane in front gets the keyboard back. Called at the start of
     /// each frame, before `apply_focus_request`.
     pub(crate) fn hold_sheet_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.trust_prompt().is_some() || crate::move_ui::has_keys(self) {
+        if self.quit.asks() || self.state.trust_prompt().is_some() || crate::move_ui::has_keys(self)
+        {
             if window.focused(cx).is_none_or(|held| held != self.focus) {
                 window.focus(&self.focus, cx);
             }
@@ -217,7 +218,7 @@ impl Workbench {
         modal_sheet_shown(&self.state)
             || self.machines.adding().is_some()
             || crate::move_ui::has_keys(self)
-            || self.asks_to_quit()
+            || self.quit.asks()
     }
 
     /// A sheet or form is on the stage and owns the keyboard: the new-task sheet, the
@@ -225,7 +226,7 @@ impl Workbench {
     /// question, or the sheet of "Move to...". A pane that asks for the keyboard meanwhile (a
     /// terminal that finished opening, say) waits.
     fn form_open(&self) -> bool {
-        self.asks_to_quit()
+        self.quit.asks()
             || self.state.trust_prompt().is_some()
             || crate::move_ui::has_keys(self)
             || self.state.pairing.shown()

@@ -37,7 +37,7 @@ impl Workbench {
             || self.state.trust_prompt().is_some()
             || self.state.avatar_settings().is_some()
             || self.machines.adding().is_some()
-            || self.asks_to_quit()
+            || self.quit.asks()
             || self.stage.gestures.dragging_divider()
     }
 

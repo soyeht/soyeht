@@ -107,6 +107,24 @@ pub(super) fn cover() -> Div {
     div().absolute().top_0().left_0().size_full()
 }
 
+/// The row of a sheet's answers, at its end.
+pub(super) fn answers() -> Div {
+    row().flex_wrap().justify_end().gap(px(space::X8))
+}
+
+/// `card` over the whole window, under which nothing takes the pointer.
+pub(super) fn over_window(
+    palette: &Palette,
+    key: &'static str,
+    card: impl IntoElement,
+) -> AnyElement {
+    centered_layer(palette)
+        .id(key)
+        .occlude()
+        .child(card)
+        .into_any_element()
+}
+
 /// A layer over the whole window that dims it and centers what it holds.
 pub(super) fn centered_layer(palette: &Palette) -> Div {
     cover()

@@ -259,7 +259,7 @@ fn button(control: Control, palette: &'static Palette, cx: &mut Context<Workbenc
         move |this, _: &ClickEvent, window, cx| match control {
             Control::Minimize => window.minimize_window(),
             Control::Maximize => window.zoom_window(),
-            Control::Close => this.request_quit(window, cx),
+            Control::Close => crate::workbench::quit::request(this, window, cx),
         },
     ));
     button.into_any_element()
