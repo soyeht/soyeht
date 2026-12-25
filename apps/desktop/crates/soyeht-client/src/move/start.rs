@@ -139,14 +139,7 @@ impl Call<'_, '_> {
             Decision::CancelAlone => self
                 .cancel_source(move_id, choice)
                 .unwrap_or_else(|paused| paused),
-            Decision::ForceAlone => self
-                .force_source(move_id)
-                .unwrap_or_else(|halt| match halt {
-                    Halt::Failed(error) if is_lost(&error) => {
-                        Outcome::Paused(Pause::CancellingHere)
-                    }
-                    halt => self.ended_by(End::Source, halt, Cause::Cancelled),
-                }),
+            Decision::ForceAlone => self.force_source(move_id),
         }
     }
 
@@ -266,12 +259,12 @@ impl Call<'_, '_> {
             return Outcome::Paused(Pause::TooSoon);
         }
         self.force_source(move_id)
-            .unwrap_or_else(|halt| self.ended_by(End::Source, halt, Cause::Cancelled))
     }
 
     /// The force itself, which only the source is asked: its engine refuses it until its lease has
     /// passed, and that is the whole guard when the window has no computer to ask at the other end.
-    fn force_source(&self, move_id: &str) -> Result<Outcome, Halt> {
+    /// A source that does not take it still holds the move ([`Self::unreleased`]).
+    fn force_source(&self, move_id: &str) -> Outcome {
         self.set_forcing(Some(move_id));
         let request = cancel_request(move_id, End::Source, Cancel::Force);
         let answer = self.ask::<MoveStateResult>(
@@ -283,7 +276,7 @@ impl Call<'_, '_> {
             self.set_forcing(None);
         }
         match answer {
-            Ok(_) => Ok(forced()),
+            Ok(_) => forced(),
             Err(Halt::Failed(error)) => match self.refusal_of(End::Source, &error) {
                 Some(Outcome::Refused(refused))
                     if refused
@@ -291,12 +284,12 @@ impl Call<'_, '_> {
                         .iter()
                         .any(|finding| finding.reason == MoveRefusal::LeaseRunning) =>
                 {
-                    Ok(Outcome::Paused(Pause::TooSoon))
+                    Outcome::Paused(Pause::TooSoon)
                 }
-                Some(outcome) => Ok(outcome),
-                None => Err(Halt::Failed(error)),
+                Some(outcome) => outcome,
+                None => self.unreleased(Halt::Failed(error)),
             },
-            Err(halt) => Err(halt),
+            Err(halt) => self.unreleased(halt),
         }
     }
 

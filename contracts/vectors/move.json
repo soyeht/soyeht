@@ -3750,6 +3750,59 @@
           "source": "released",
           "target": "cancelled"
         }
+      },
+      {
+        "name": "a forced release the source does not answer leaves the pause that says this computer did not answer, and can be asked again",
+        "section": "8.3",
+        "start": {
+          "source": "committed"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "disconnect",
+            "times": 4
+          }
+        ],
+        "actions": [
+          "force",
+          "cancel",
+          "wait:300000",
+          "force"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          },
+          {
+            "kind": "paused",
+            "at": "nowhere"
+          },
+          {
+            "kind": "waited"
+          },
+          {
+            "kind": "stopped",
+            "cause": "forced",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "target move.status",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "target move.status",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released"
+        }
       }
     ]
   },

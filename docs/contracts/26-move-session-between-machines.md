@@ -675,6 +675,8 @@ with "Try again", which would begin another move of the same session:
   leaves the same pause.
 - One that answers its own cancel with `pane_busy`, because the commit began after it was read, leaves
   the pause that says it is still finishing the move (`movePausedCommitting`).
+- A forced release (below) that the source does not answer, after the same `partRetries` tries, leaves
+  the pause of a source that did not answer, wherever the other computer is.
 
 While an end does not answer, a running move names that end: "{machine} is not answering. Soyeht keeps
 trying." (`moveUnreachable`), with the source's name when the source is the silent one. After a phase
@@ -712,8 +714,8 @@ without it:
   the source's disagree so that the result is outside the lease, it says the whole lease.
 - **When the source does not answer**, it is a cancel the source does not take (above), and the pause is
   `movePausedCancellingHere`. The `move.status` before the cancel is asked for `requestTimeoutMs`; the
-  `move.cancel` itself, sent to a source that had answered, is tried `partRetries` more times, and
-  nothing is read after it.
+  `move.cancel` itself, plain or with `force`, is tried `partRetries` more times, and nothing is read
+  after it. The release sends no `move.status` first.
 
 What the other computer still holds ends with its own cleanup. Nobody tells it, and the source never
 learns whether it started the session.

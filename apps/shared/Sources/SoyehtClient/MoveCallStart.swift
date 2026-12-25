@@ -156,12 +156,7 @@ extension MoveCall {
     case .cancel: await cancelMove(moveId, choice)
     case .force: await forceRelease(moveId)
     case .cancelAlone: await cancelSource(moveId, choice)
-    case .forceAlone:
-      switch await forceSource(moveId) {
-      case .success(let outcome): outcome
-      case .failure(.failed(let failure)) where failure.isLost: .paused(.cancellingHere)
-      case .failure(let halt): endedBy(.source, halt, .cancelled)
-      }
+    case .forceAlone: await forceSource(moveId)
     }
   }
 
@@ -265,32 +260,29 @@ extension MoveCall {
       gone
       || (carrier.lastFailure(.target).map { moveElapsed(since: $0, now: time.nowMs()) >= after }
         ?? false)
-    if !waited { return .paused(.tooSoon) }
-    switch await forceSource(moveId) {
-    case .success(let outcome): return outcome
-    case .failure(let halt): return endedBy(.source, halt, .cancelled)
-    }
+    return waited ? await forceSource(moveId) : .paused(.tooSoon)
   }
 
   /// The force itself, which only the source is asked: its engine refuses it until its lease has
-  /// passed, and that is the whole guard when the window has no computer to ask at the other end.
-  private func forceSource(_ moveId: String) async -> Result<MoveOutcome, MoveHalt> {
+  /// passed, and that is the whole guard when the window has no computer to ask at the other end. A
+  /// source that does not take it still holds the move (`unreleased`).
+  private func forceSource(_ moveId: String) async -> MoveOutcome {
     carrier.setForcing(moveId)
     let (method, params) = moveCancelRequest(moveId, .source, .force)
     let answer: Result<MoveStateResult, MoveHalt> = await ask(
       .source, method, params, .times(UInt64(ClientPolicy.movePartRetries)))
     if case .failure = answer { carrier.setForcing(nil) }
     switch answer {
-    case .success: return .success(forced())
+    case .success: return forced()
     case .failure(.failed(let failure)):
       switch carrier.refusal(of: .source, failure) {
       case .some(.refused(let refused))
       where refused.findings.contains { $0.reason == .lease_running }:
-        return .success(.paused(.tooSoon))
-      case .some(let outcome): return .success(outcome)
-      case .none: return .failure(.failed(failure))
+        return .paused(.tooSoon)
+      case .some(let outcome): return outcome
+      case .none: return unreleased(.failed(failure))
       }
-    case .failure(let halt): return .failure(halt)
+    case .failure(let halt): return unreleased(halt)
     }
   }
 
