@@ -56,6 +56,8 @@ public struct EditorFileView: Sendable {
     pageRead = held.pageRead
     viewportRequestedLines = held.viewportRequestedLines
     refusal = held.refusal
+    // The snapshot does not say why a save failed, and the pane does not read its page again.
+    if file.dirty { saveStatus = held.saveStatus }
     asksToDiscard = held.asksToDiscard
     textDiscards = held.textDiscards
     awaitedPage = held.awaitedPage

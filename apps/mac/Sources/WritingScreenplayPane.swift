@@ -52,7 +52,7 @@ struct WritingScreenplayPane: View {
         .paneShell()
       } else {
         WritingPaneChrome(
-          chrome: chrome, clipsPage: true, footnote: context.footnote,
+          chrome: chrome, context: context, clipsPage: true, footnote: context.footnote,
           pastLimits: context.pastLimits,
           resolve: { size -> WritingResolvedPane<ScreenplayReady>? in
             guard let writing = context.writing, let file = context.file, file.viewport != nil,
@@ -114,7 +114,7 @@ struct WritingScreenplayPane: View {
     document: WritingDocument?, structure: WritingStructureResult?
   ) -> some View {
     WritingChromeHeader(
-      paneId: pane.paneId, title: context.documentFileName,
+      context: context,
       metadata: structure.map { WritingDisplayText.count($0.scenes.count, kind: .scene) },
       companionLinked: companionLinked, opacity: chrome.opacity,
       headerDrag: headerDrag,

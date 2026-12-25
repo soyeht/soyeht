@@ -10,8 +10,9 @@ enum TestDeadline {
   /// spend it: the wait ends as soon as its condition holds.
   static let quiet = Duration.seconds(60)
   /// Polls a wait gets however long they take, so time that passed while the actor was held is
-  /// not the whole of its chance.
-  static let leastPolls = 200
+  /// not the whole of its chance. What is waited for can need several hundred turns of the actor,
+  /// as 25 writes one after the other do, and on an idle machine this many end before `quiet`.
+  static let leastPolls = 1_000
 
   /// `quiet` grown with the one-minute load per core, up to six times.
   static func loadScaled(_ quiet: Duration) -> Duration {
