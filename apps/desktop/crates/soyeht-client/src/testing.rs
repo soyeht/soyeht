@@ -231,5 +231,6 @@ pub(crate) fn fail_write(state: &mut State, file_id: &str, why: Unsent) -> Vec<E
         file_id: file_id.into(),
         send,
         why,
+        reason: "The engine said no.".into(),
     })))
 }
