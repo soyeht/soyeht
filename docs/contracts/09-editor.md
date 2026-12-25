@@ -294,6 +294,9 @@ watches the disk, keeps history); the app renders and edits.
       Nothing was refused, so there is nothing to try again or to discard; with no keystroke to
       send them, edits whose answer could not be read are sent again by themselves, each try
       after a longer wait.
+    - A phone or a tablet forgets the files of its computer when the connection ends, but not one
+      with edits the engine never got: its page stays, and so does its writing document. Refused
+      on the next connection, the edits are on that page, to be read and copied.
     - A pane with text the engine never got does not close without a connection: the client says
       that its last changes are not in the file yet, and to close it again when it is connected
       and has sent them. With a connection the close sends them first, and what stops it is
@@ -341,11 +344,15 @@ watches the disk, keeps history); the app renders and edits.
       command or opens the installer's uninstaller: kept, nothing is started; after a yes nothing
       more is asked; a command that is refused takes the yes back.
     - The pane of a writing document offers the choice of a conflict in its banner (item 15): its
-      draft goes on over the conflict. When an edit finds that its file changed under it
-      (`stale_version`), the Windows and Linux app pauses it as an editor pane: the text stays,
-      and one line under the page offers to load the current text; the Mac puts it on its line of
-      the new text as in the code view, and drops it as any other when that place is not sure. Any
-      other edit the engine refuses is told and dropped, with what was typed after it.
+      draft goes on over the conflict. An edit refused with `stale_version` that has no sure place
+      on the new text pauses it as it does an editor pane: the text stays, to be selected and
+      copied, and the line under the page says why and offers to load the current text, which asks
+      once. The Windows and Linux app pauses whenever an edit finds that its file changed under it.
+      On the Mac, the iPhone and the iPad what the engine reads from the text (its scenes, slides
+      and count) stays that of the text on screen until then, and a beat of its board is not added,
+      changed or deleted: the client says why typing is paused. The same line says there when as
+      much waits as the client keeps. An edit refused for any other reason is told and dropped, with
+      what was typed after it.
       The pane then shows the text the engine has, also when the refusal left the file at the same
       revision (`disk_full`), and takes no key until that text is on screen: a key typed on the
       refused one would go to the wrong place. A close of the pane or of its workspace that waited

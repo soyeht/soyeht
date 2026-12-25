@@ -208,9 +208,12 @@ import Testing
   engine.client.panes[0].mode = .writing
   engine.client.disconnect()
   engine.type(engine.fullPaste, line: 0, column: 0)
-  // It has no line of its own for the reason, so the person is told.
+  // The line under its page says it, and there is nothing to discard.
   #expect(engine.view?.takesEdits == false)
-  #expect(engine.client.problem == ClientPolicy.editorEditsFull)
+  #expect(engine.pauseText == ClientPolicy.editorEditsFull)
+  let offersDiscard = engine.client.discardOffer(in: engine.view) != nil
+  #expect(!offersDiscard)
+  #expect(engine.client.problem == nil)
   try await engine.connect()
   #expect(engine.view?.takesEdits == true)
   #expect(engine.lines.first?.hasSuffix("xone") == true)
