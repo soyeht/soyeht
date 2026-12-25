@@ -9,6 +9,8 @@ struct WorkspaceWindow: View {
   @Environment(AgentAttentionNotifications.self) private var attentionNotifications
   @Environment(WebLinkPreferences.self) private var webLinkPreferences
   @Environment(CrashNotice.self) private var crashNotice
+  @Environment(PaneMenuAvailability.self) private var menu
+  @Environment(EditorInputPreferences.self) private var editorPreferences
   @Bindable var client: EngineClient
   let machines: MachineRegistry
   let webHost: MacWebHost
@@ -20,7 +22,6 @@ struct WorkspaceWindow: View {
   @State private var newPaneDraft: NewPaneDraft?
   @State private var showPairing = false
   @State private var deviceToRevoke: String?
-  @State private var showPreferences = false
   @State private var selectedUsageProvider: UsageProvider?
   @State private var editorPaletteMode: EditorPaletteMode?
   @State private var slideShow = MacWritingSlideShowCoordinator()
@@ -32,9 +33,7 @@ struct WorkspaceWindow: View {
           PaneLayoutSize(width: geometry.size.width, height: geometry.size.height))
     }
     .background(MacTheme.window).foregroundStyle(MacTheme.ink).buttonStyle(.plain)
-    .environment(
-      \.terminalKeyboardInputEnabled, editorPaletteMode == nil && !slideShow.isPresenting
-    )
+    .environment(\.terminalKeyboardInputEnabled, menu.keyboardOverlay == nil)
     .environment(\.askToClosePane, askToClosePane)
     .appSheet(isPresented: $showPairing, onDismiss: { client.clearPairCode() }) { pairing }
     .appSheet(isPresented: $addingMachine) {
@@ -46,14 +45,11 @@ struct WorkspaceWindow: View {
     .modifier(
       CloseQuestion(asked: $workspaceToClose, now: pendingWorkspaceClose, close: closeWorkspace)
     )
-    .alert(
-      "Could not complete",
-      isPresented: Binding(
-        get: { client.problem != nil }, set: { if !$0 { client.problem = nil } })
-    ) {
-      Button("OK") { client.problem = nil }
-    } message: {
-      Text(client.problem ?? "")
+    // A failure can follow from a sheet that is still going.
+    .questionSheet(
+      QuestionTurns.shared.turn(of: client.problem.map(QuestionPresentation.problem))
+    ) { _ in
+      client.problem = nil
     }
     // What an overlay draws over the pane cards says so with `coversPanes`, or is a fact of
     // `PaneWindowFacts`: otherwise a click on it selects the pane beneath (ADR 0183).
@@ -81,33 +77,27 @@ struct WorkspaceWindow: View {
           .padding(.bottom, 40)
       }
     }
-    .overlay {
-      if showPreferences {
-        ZStack {
-          Color.clear.floatingScrim().contentShape(Rectangle())
-            .onTapGesture { showPreferences = false }
-          PreferencesPanel(
-            client: client, machines: machines, initialUsageProvider: selectedUsageProvider
-          )
-          .onTapGesture {}
-          .transition(.scale(scale: 0.98).combined(with: .opacity))
-        }
-        .zIndex(40)
+    .windowOverlay(.preferences, in: menu) {
+      PreferencesPanel(
+        client: client, machines: machines, initialUsageProvider: selectedUsageProvider
+      ) {
+        menu.close(.preferences)
       }
+      .onTapGesture {}
     }
-    .overlay {
-      if editorPaletteMode != nil {
-        ZStack {
-          Color.clear.floatingScrim().contentShape(Rectangle())
-            .onTapGesture { editorPaletteMode = nil }
-          EditorNavigationPalette(
-            client: client, workspaceId: selectedTaskWorkspaceId, mode: $editorPaletteMode
-          )
-        }
-        .zIndex(60)
-      }
+    .windowOverlay(.editorPalette, in: menu) {
+      EditorNavigationPalette(
+        client: client, workspaceId: selectedTaskWorkspaceId, mode: paletteMode)
     }
-    .background(EditorDoubleShiftMonitor { editorPaletteMode = .everywhere })
+    .overlaysTakeTheKeyboard(menu)
+    .onChange(of: newPaneFormShown) { _, shown in
+      if shown { menu.open(.newPane) } else { menu.close(.newPane) }
+    }
+    .onChange(of: menu.newPaneForm) { _, up in
+      // Escape closed it.
+      if !up, newPaneFormShown { newPaneDraft = nil }
+    }
+    .background(EditorDoubleShiftMonitor { showPalette(.everywhere) })
     .environment(
       \.filePathOpenAction,
       FilePathOpenAction(dialect: client.filePathDialect) { workspaceId, reference in
@@ -121,8 +111,7 @@ struct WorkspaceWindow: View {
       }
     )
     .onReceive(NotificationCenter.default.publisher(for: .showSoyehtPreferences)) { _ in
-      selectedUsageProvider = nil
-      showPreferences = true
+      showPreferences(usageOf: nil)
     }
     .onReceive(NotificationCenter.default.publisher(for: .toggleSoyehtAppBar)) { _ in
       navigation.toggleAppBar()
@@ -133,7 +122,7 @@ struct WorkspaceWindow: View {
       }
     }
     .onReceive(NotificationCenter.default.publisher(for: .showSoyehtEditorPalette)) { note in
-      editorPaletteMode = note.object as? EditorPaletteMode ?? .commands
+      showPalette(note.object as? EditorPaletteMode ?? .commands)
     }
     .onAppear {
       reconcileWebSessions()
@@ -148,9 +137,9 @@ struct WorkspaceWindow: View {
     .onChange(of: client.connected) { _, _ in openPendingAgentAttention() }
     .onChange(of: attentionNotifications.pendingRoute) { _, _ in openPendingAgentAttention() }
     .onExitCommand {
-      // Escape closes Preferences, else ends the zoom; a terminal and a text field that take
-      // Escape never let it reach here.
-      if showPreferences { showPreferences = false } else { zoom.escape(keyboardOwnsIt: false) }
+      // Escape ends the zoom; a terminal and a text field that take Escape never let it reach
+      // here, and an overlay closes on it before any view sees it.
+      zoom.escape(keyboardOwnsIt: false)
     }
     .modifier(NeedsYouHost(client: client, onOpen: openNeedsYouRow))
     .modifier(MoveSheetHost(client: client, agentsPlace: navigation.destination == .agents))
@@ -207,7 +196,8 @@ struct WorkspaceWindow: View {
     .modifier(
       PaneKeysHost(
         zoom: $zoom, client: client, workspaceId: selectedTaskWorkspaceId, viewport: contentSize,
-        facts: paneFacts, onNew: presentNewPane, onSplit: presentSplit, onClose: askToClosePane)
+        facts: paneFacts, onNew: presentNewPane, onSplit: { presentSplit($0, $1, on: contentSize) },
+        onClose: askToClosePane)
     )
   }
 
@@ -216,18 +206,17 @@ struct WorkspaceWindow: View {
       client: client,
       destination: railDestination,
       onSelect: selectDestination,
-      onSettings: {
-        selectedUsageProvider = nil
-        showPreferences = true
-      },
+      onSettings: { showPreferences(usageOf: nil) },
       onUsageDetails: { provider in
-        selectedUsageProvider = provider
-        showPreferences = true
+        showPreferences(usageOf: provider)
         client.refreshUsageOnDetailsClick(provider)
       })
   }
 
   @ViewBuilder private func workspaceContent(viewportSize: CGSize) -> some View {
+    let split = { (paneId: String, axis: PaneSplitAxis) in
+      presentSplit(paneId, axis, on: viewportSize)
+    }
     switch navigation.destination {
     case .tasks:
       if let workspaceId = selectedTaskWorkspaceId {
@@ -242,26 +231,26 @@ struct WorkspaceWindow: View {
         layoutPersistenceEnabled: !slideShow.isPresenting,
         newPane: newPanePresentation, zoomedPaneId: zoom.shown(focused: client.selectedPaneId),
         onClose: askToClosePane, onNewPane: presentNewPane,
-        onSplit: presentSplit, onTasks: showTasks)
+        onSplit: split, onTasks: showTasks)
     case .terminal:
       PaneGrid(
         client: client, machines: machines, webHost: webHost,
         workspaceId: selectedTaskWorkspaceId, mode: .terminal, viewportSize: viewportSize,
         layoutPersistenceEnabled: !slideShow.isPresenting,
         onClose: askToClosePane, onNewPane: presentNewPane,
-        onSplit: presentSplit, onTasks: showTasks)
+        onSplit: split, onTasks: showTasks)
     case .editor:
       PaneGrid(
         client: client, machines: machines, webHost: webHost,
         workspaceId: selectedTaskWorkspaceId, mode: .editor, viewportSize: viewportSize,
         layoutPersistenceEnabled: !slideShow.isPresenting,
         onClose: askToClosePane, onNewPane: presentNewPane,
-        onSplit: presentSplit, onTasks: showTasks)
+        onSplit: split, onTasks: showTasks)
     case .web:
       WebWorkspace(
         client: client, machines: machines, webHost: webHost,
         workspaceId: selectedTaskWorkspaceId, viewportSize: viewportSize,
-        onClose: askToClosePane, onNewPane: presentNewPane, onSplit: presentSplit,
+        onClose: askToClosePane, onNewPane: presentNewPane, onSplit: split,
         onTasks: showTasks)
     case .phone:
       phoneWorkspace
@@ -281,8 +270,14 @@ struct WorkspaceWindow: View {
     }
   }
 
-  private func selectWorkspace(_ workspaceId: String) {
+  /// Gives the form up. The rule closes first, while the form is still drawn: the keyboard goes back
+  /// from there.
+  private func dropNewPane(choosing paneId: String? = nil) {
+    menu.close(.newPane, choosing: paneId)
     newPaneDraft = nil
+  }
+  private func selectWorkspace(_ workspaceId: String) {
+    dropNewPane(choosing: client.paneToReturnTo(in: workspaceId)?.paneId)
     client.selectWorkspace(workspaceId)
   }
   /// The close of a pane that waits for its answer. What asks is `PaneClosePolicy`, shared with
@@ -293,12 +288,13 @@ struct WorkspaceWindow: View {
   private func askToClosePane(_ paneId: String) {
     if let question = client.closeConfirmation(forPane: paneId) {
       paneToClose = AskedClose(id: paneId, question: question)
+      menu.asks(for: \.closingPane)
     } else {
       closePane(paneId, answered: nil)
     }
   }
   private func closePane(_ paneId: String, answered question: CloseConfirmation?) {
-    Task { @MainActor in await client.closePaneSavingEdits(paneId, answered: question) }
+    menu.closePane(paneId, on: client, answered: question)
   }
   /// The close of a workspace that waits for its answer.
   private var pendingWorkspaceClose: PendingClose? {
@@ -309,6 +305,7 @@ struct WorkspaceWindow: View {
   private func askToCloseWorkspace(_ workspaceId: String) {
     if let question = client.closeConfirmation(forWorkspace: workspaceId) {
       workspaceToClose = AskedClose(id: workspaceId, question: question)
+      menu.asks(for: \.closingWorkspace)
     } else {
       closeWorkspace(workspaceId, answered: nil)
     }
@@ -316,7 +313,8 @@ struct WorkspaceWindow: View {
   private func closeWorkspace(_ workspaceId: String, answered question: CloseConfirmation?) {
     let wasSelected = selectedTaskWorkspaceId == workspaceId
     if wasSelected {
-      newPaneDraft = nil
+      if let paneId = client.selectedPaneId { menu.paneCloses(paneId) }
+      dropNewPane()
       client.leaveWorkspace(workspaceId)
     }
     Task { @MainActor in
@@ -334,24 +332,49 @@ struct WorkspaceWindow: View {
   private func beginPairing() {
     client.beginPairing()
     showPairing = true
+    menu.asks(for: \.pairing)
   }
   /// What `PaneMenuAvailability` is told about this window.
   private var paneFacts: PaneWindowFacts {
     var facts = PaneWindowFacts(destination: navigation.destination)
     facts.pairing = showPairing
-    facts.preferences = showPreferences
     facts.closingPane = paneToClose != nil
     facts.closingWorkspace = workspaceToClose != nil
     facts.revokingDevice = deviceToRevoke != nil
-    facts.slideShow = slideShow.isPresenting
-    facts.editorPalette = editorPaletteMode != nil
-    // As `PaneGrid` draws it: a chooser left for another workspace is not on screen.
-    facts.newPaneChooser =
-      newPaneDraft != nil && newPaneDraft?.workspaceId == selectedTaskWorkspaceId
+    if case .answers = machines.engineInView { facts.engineAnswers = true }
+    facts.hasPanes = selectedTaskWorkspaceId.map { !client.panes(in: $0).isEmpty } ?? false
+    if selectedOutline?.workspaceId == selectedTaskWorkspaceId {
+      facts.selectedPaneId = client.selectedPaneId
+    }
     return facts
   }
 
+  /// As `PaneGrid` draws it: a chooser left for another workspace is not on screen.
+  private var newPaneFormShown: Bool {
+    guard let newPaneDraft, navigation.destination == .agents else { return false }
+    return newPaneDraft.workspaceId == selectedTaskWorkspaceId
+  }
+
+  private func showPreferences(usageOf provider: UsageProvider?) {
+    guard menu.overlay == nil, menu.open(.preferences) else { return }
+    selectedUsageProvider = provider
+  }
+  private func showPalette(_ mode: EditorPaletteMode) {
+    if menu.open(.editorPalette) { editorPaletteMode = mode }
+  }
+  /// What the palette searches while it is up. It closes itself by setting nil, after opening what
+  /// was chosen: the selection may already be another pane.
+  private var paletteMode: Binding<EditorPaletteMode?> {
+    Binding(
+      get: { menu.overlay == .editorPalette ? editorPaletteMode : nil },
+      set: { mode in
+        editorPaletteMode = mode
+        if mode == nil { menu.close(.editorPalette, choosing: client.selectedPaneId) }
+      })
+  }
+
   private func presentNewPane() {
+    guard menu.engineAnswers else { return }
     zoom.leave()
     do {
       let workspaceId = selectedTaskWorkspaceId
@@ -362,6 +385,7 @@ struct WorkspaceWindow: View {
           baseTree: snapshot?.state.tree,
           placeholder: PaneLayoutLeaf(paneId: newPanePlaceholderId(), kind: .terminal),
           placement: .arranged(rule: snapshot?.state.insertionRule ?? .initialByType)))
+      menu.open(.newPane)
       client.refreshHarnesses()
       navigation.select(.agents)
     } catch {
@@ -369,8 +393,9 @@ struct WorkspaceWindow: View {
     }
   }
   /// A split opens a pane beside the pane at once, as tmux does (`PaneSplitPolicy`); only a
-  /// writing pane asks what its companion is.
-  private func presentSplit(_ paneId: String, _ axis: PaneSplitAxis) {
+  /// writing pane asks what its companion is. A new shell starts at the size its half of the
+  /// stage, `viewport`, gives it.
+  private func presentSplit(_ paneId: String, _ axis: PaneSplitAxis, on viewport: CGSize) {
     zoom.leave()
     guard let anchor = client.panes.first(where: { $0.paneId == paneId }) else { return }
     let place = navigation.destination
@@ -378,12 +403,15 @@ struct WorkspaceWindow: View {
       presentSplitChooser(anchor, axis)
       return
     }
-    newPaneDraft = nil
+    dropNewPane()
+    let room = MacPaneLayoutMetrics.newTerminalRoom(
+      viewport: viewport, projectPanel: editorPreferences.projectPanel(for: anchor.workspaceId),
+      terminalsOnly: place == .terminal)
     Task { @MainActor in
       do {
         try await client.split(
           paneId, axis: axis == .columns ? .horizontal : .vertical,
-          sizing: MacPaneLayoutMetrics.sizing, in: place)
+          sizing: MacPaneLayoutMetrics.sizing, in: place, room: room)
       } catch {
         let reason = error.localizedDescription
         client.problem = "Couldn't split the pane. The layout was not changed: \(reason)"
@@ -402,6 +430,7 @@ struct WorkspaceWindow: View {
           placement: .split(
             anchorPaneId: paneId, axis: axis == .columns ? .horizontal : .vertical)))
       client.select(paneId)
+      menu.open(.newPane, over: paneId)
       client.refreshHarnesses()
       navigation.select(.agents)
     } catch {
@@ -410,6 +439,7 @@ struct WorkspaceWindow: View {
   }
   private func completeNewPane(_ newPaneId: String, _ kind: PaneLayoutKind) {
     guard let draft = newPaneDraft else { return }
+    menu.close(.newPane, choosing: newPaneId)
     defer { newPaneDraft = nil }
     guard case .split = draft.insertion.placement, let workspaceId = draft.workspaceId else {
       return
@@ -440,7 +470,7 @@ struct WorkspaceWindow: View {
         guard newPaneDraft?.placeholderPaneId == draft.placeholderPaneId else { return }
         newPaneDraft?.select(kind: kind)
       },
-      onCancel: { newPaneDraft = nil },
+      onCancel: { dropNewPane() },
       onCreated: completeNewPane)
   }
   private func layoutSnapshot(_ workspaceId: String) throws -> PaneLayoutReconciliation {
@@ -548,11 +578,11 @@ struct WorkspaceWindow: View {
   private func selectDestination(_ destination: WorkspaceDestination) {
     if destination == .phone && !client.canOpenPairing { return }
     if destination == .web && client.remote.isRemote { return }
+    if destination != .agents { dropNewPane() }
     navigation.select(destination)
-    if destination != .agents { newPaneDraft = nil }
   }
   private var pairing: some View {
-    ScrollView { pairingContent }.macSheetSurface(.pairing)
+    ScrollView { pairingContent }.macSheetSurface(.pairing).closesOnEscape(closePairing)
   }
   private var pairingContent: some View {
     VStack(spacing: 20) {
@@ -591,7 +621,7 @@ struct WorkspaceWindow: View {
             HStack {
               Label(device.name, systemImage: "iphone")
               Spacer()
-              Button("Revoke", role: .destructive) { deviceToRevoke = device.deviceId }
+              Button(PairingCopy.revoke, role: .destructive) { deviceToRevoke = device.deviceId }
             }
           }
         }.padding(.vertical, 12)
@@ -709,7 +739,7 @@ private struct CloseQuestion: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .questionSheet(asked.map { .closing($0.question) }) { answer in
+      .questionSheet(asked.map { .closing($0.question, about: $0.id) }) { answer in
         let answered = asked
         asked = nil
         if answer == .confirm, let answered { close(answered.id, answered.question) }

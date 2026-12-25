@@ -43,7 +43,11 @@ fn settle_press_in(mut wait: Duration, id: MachineId, cx: &mut Context<Workbench
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workbench::machines::{form, switch, testing, try_again};
+    use crate::workbench::machines::{
+        form, switch,
+        testing::{self, pass},
+        try_again,
+    };
     use gpui::{Entity, TestAppContext};
     use soyeht_client::{
         Event,
@@ -65,11 +69,6 @@ mod tests {
             machine
         });
         (workbench, machine)
-    }
-
-    fn pass(cx: &mut TestAppContext, time: Duration) {
-        cx.executor().advance_clock(time);
-        cx.run_until_parked();
     }
 
     fn words(

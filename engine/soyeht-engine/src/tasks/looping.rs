@@ -110,10 +110,8 @@ impl Core {
         }
         self.agent_state(&params.pane_id)?;
         let config = new_loop_config(&params)?;
-        let retries = &mut self.supervisor_retry.dispatch_retries;
-        retries.forget_lost_tasks(&params.pane_id);
         let next_tick_ms = next_tick(self.now_ms(), config.interval)?;
-        let pane_id = params.pane_id;
+        let pane_id = params.pane_id.clone();
         let stopped = !config.enabled;
         let mutation = self.mutate(connection, method::LOOP_SET, raw, move |change| {
             change.save_loop_config(&pane_id, &config, next_tick_ms)?;
@@ -127,6 +125,8 @@ impl Core {
             };
             Ok((json!({"config":config}), events))
         })?;
+        let retries = &mut self.supervisor_retry.dispatch_retries;
+        retries.forget_lost_tasks(&params.pane_id);
         Ok(mutation.result)
     }
 

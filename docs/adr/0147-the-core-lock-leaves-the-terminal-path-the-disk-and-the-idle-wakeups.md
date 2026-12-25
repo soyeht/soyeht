@@ -137,8 +137,8 @@ Behaviour unchanged. The guard of the lock measures every hold, not only the one
   under 1 ms), and the `COMMIT` statement is charged to its own column because it is the `fsync`
   of a transaction. How to read the two columns, which decides step 4: `sqlMs` is the lifetime of a
   statement, from its first step to its reset, so it includes the Rust code that runs between the
-  steps (a row callback, a nested query) and statements that nest are summed; a write outside an
-  explicit transaction commits inside its own `INSERT`, so that disk wait is in `sqlMs` and not in
+  steps (a row callback) but not what is charged itself (a nested query, a segment file); a write
+  outside an explicit transaction commits inside its own `INSERT`, so that disk wait is in `sqlMs` and not in
   `commitMs`, and a `BEGIN IMMEDIATE` that waits for another writer is in `sqlMs` too. The disk
   wait of the engine is therefore `commitMs` plus the part of `sqlMs` that belongs to the writes
   outside a transaction; `commitMs` alone understates it. A third column, `checkpointMs`, is the

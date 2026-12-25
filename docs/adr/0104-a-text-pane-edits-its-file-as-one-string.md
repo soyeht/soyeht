@@ -43,8 +43,8 @@ page as a character. A scroll model, and a read-only view of the loaded page, ar
 pane (the answer carries the pane, the document and the first lines of the file, and a
 `pane.created` event carries the same for a pane another client made); `writing.section.list`
 lists a section a page at a time (`x-clientPolicy` `pageSize.writingSection`); `writing.structure`
-gives the words, asked for the revision the text settled at and never while edits are on their
-way; `writing.format` formats a selected range to the revision the document is at, after the edits
+gives the words, asked for once the text has been still for a moment and once a second while it
+never is, then between two writes (`counting` in `contracts/vectors/writing.json`); `writing.format` formats a selected range to the revision the document is at, after the edits
 before it have arrived, and the page is read again; `writing.changed` makes a replica that is
 behind read the page again.
 

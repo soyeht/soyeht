@@ -32,6 +32,8 @@ public struct EditorFileView: Sendable {
   /// How many times the person gave up typed text: the page that follows is another text, also
   /// when its revision is the one that was on screen.
   var textDiscards = 0
+  /// Edits of a writing pane were given up, and the page without them was not read yet.
+  var awaitedPage: EditorAwaitedPage?
 
   public init(file: FileDocument, viewport: FileReadResult? = nil) {
     self.file = file
@@ -54,8 +56,11 @@ public struct EditorFileView: Sendable {
     pageRead = held.pageRead
     viewportRequestedLines = held.viewportRequestedLines
     refusal = held.refusal
+    // The snapshot does not say why a save failed, and the pane does not read its page again.
+    if file.dirty { saveStatus = held.saveStatus }
     asksToDiscard = held.asksToDiscard
     textDiscards = held.textDiscards
+    awaitedPage = held.awaitedPage
     selectionNotice = held.selectionNotice
     let shown = held.textRevision ?? held.file.revision
     if shown == file.revision {
@@ -103,6 +108,8 @@ extension EngineClient {
       dropEditorWrites(fileId, path: editorFiles[fileId]?.file.path)
     }
     editorFiles = replacement
+    writingHistoryHolds = writingHistoryHolds.filter { replacement[$0.key] != nil }
+    writingHistoryAsks = writingHistoryAsks.filter { replacement[$0.key] != nil }
     if let target = editorNavigationTarget, replacement[target.fileId] == nil {
       editorNavigationTarget = nil
     }
@@ -170,6 +177,7 @@ extension EngineClient {
       editorPageTurns[fileId] = nil
       editorCommandReads[fileId] = nil
       editorDroppedScrolls[fileId] = nil
+      (writingHistoryHolds[fileId], writingHistoryAsks[fileId]) = (nil, nil)
       dropEditorWrites(fileId, path: editorFiles[fileId]?.file.path)
     }
     backgroundLoads[.editorPane(paneId: paneId)] = nil
@@ -445,9 +453,11 @@ extension EngineClient {
   /// `line` lies outside the loaded page.
   func reloadEditorPage(_ fileId: String, showing line: UInt32?) async throws {
     guard let loaded = editorFiles[fileId]?.viewport else { return }
+    // A page that ends the document is short for that: the engine did not cut it.
+    let ends = loaded.toLine >= loaded.file.lineCount
     let fromLine = EditorViewportPaging.landingStart(
       line: line ?? loaded.fromLine, loadedFrom: loaded.fromLine, loadedTo: loaded.toLine,
-      askedLines: editorFiles[fileId]?.viewportRequestedLines)
+      askedLines: ends ? nil : editorFiles[fileId]?.viewportRequestedLines)
     try await readEditorLines(fileId, from: fromLine, holding: line)
   }
 
@@ -543,22 +553,6 @@ extension EngineClient {
       line: line, loadedFrom: loaded.fromLine, loadedTo: loaded.toLine,
       askedLines: editorFiles[fileId]?.viewportRequestedLines)
     try await readEditorLines(fileId, from: start ?? landing, holding: line)
-  }
-
-  @discardableResult
-  public func keepEditorDraft(fileId: String, baseRevision: String) async throws
-    -> FileWriteResult
-  {
-    let origin = TextPosition(line: 0, column: 0)
-    let editsWaited = hasUnacknowledgedEdits(fileId)
-    if let kept = try await releaseEditsHeldByConflict(fileId) { return kept }
-    // What was typed over the conflict and got no answer yet is part of the draft: it goes first,
-    // and the keep names the text it made.
-    try await settleEditorWritesFully(fileId)
-    let current = editsWaited ? editorFiles[fileId]?.file.revision : nil
-    return try await writeEditorFile(
-      fileId: fileId, baseRevision: current ?? baseRevision,
-      edits: [TextEdit(range: TextRange(start: origin, end: origin), text: "")])
   }
 
   @discardableResult
@@ -675,6 +669,12 @@ extension EngineClient {
     editorRefreshTasks[fileId] = Task { [weak self] in
       do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
       guard let self else { return }
+      // However this ends, an entry left here would say that a page is still on its way.
+      defer {
+        if self.editorRefreshGeneration[fileId] == generation {
+          self.editorRefreshTasks[fileId] = nil
+        }
+      }
       await self.settleEditorWrites(fileId)
       guard self.editorReadIsCurrent(fileId, generation), !self.hasUnacknowledgedEdits(fileId)
       else { return }
@@ -686,10 +686,14 @@ extension EngineClient {
           self.editorFiles[fileId].map {
             self.noteMissingWorkspaceFolder(error, workspaceId: $0.file.workspaceId)
           } ?? false
-        if !folderGone { self.settleUnrequested(error, kind: "editor_reload", key: fileId) }
-      }
-      if self.editorRefreshGeneration[fileId] == generation {
-        self.editorRefreshTasks[fileId] = nil
+        let paused = self.pauseWithoutPage(fileId, error)
+        if !folderGone, !paused {
+          self.settleUnrequested(error, kind: "editor_reload", key: fileId)
+        }
+        // Typing waits for this page, so an answer that did not come is asked for again.
+        if paused, (error as? ClientFailure)?.isTransient == true {
+          self.scheduleEditorReload(fileId)
+        }
       }
     }
   }
@@ -713,6 +717,7 @@ extension EngineClient {
   func acceptEditorRead(_ result: FileReadResult, requested: UInt32? = nil) -> Bool {
     let holdsNone = editorFiles[result.file.fileId]?.viewport == nil
     let page = pageKeepingEdits(result) ?? (holdsNone ? result : nil)
+    let awaited = editorFiles[result.file.fileId]?.awaitedPage
     upsertEditor(result.file) {
       $0.saveStatus.read(result)
       guard let page else { return }
@@ -724,7 +729,9 @@ extension EngineClient {
       $0.viewport = page
       $0.pageRead = EditorPageOrder.next()
       $0.textRevision = nil
+      $0.awaitedPage = nil
     }
+    if page != nil, case .failed(let told) = awaited, problem == told { problem = nil }
     return page != nil
   }
 
@@ -738,6 +745,7 @@ extension EngineClient {
     }
     if view.review?.revision != file.revision { view.review = nil }
     view.file = file
+    if !file.conflicted { view.conflict = nil }
     view.file.dirty = file.dirty || hasUnacknowledgedEdits(file.fileId)
     update(&view)
     if view.refusal == .full, !hasUnacknowledgedEdits(file.fileId) { view.refusal = nil }

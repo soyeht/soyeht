@@ -95,6 +95,11 @@ impl Core {
         }
         state.restart_draft_hold(self.now_ms());
         state.restore_queue(self.store.agent_queue(pane).map_err(errors::storage)?);
+        // An older build could leave a queue held with only the engine's package in it, which no
+        // client shows. A harness switch that was running gives the queue back itself.
+        if state.only_packages_wait() && state.harness_switch.is_none() {
+            state.queue_paused = false;
+        }
         Ok(state)
     }
 
@@ -103,13 +108,6 @@ impl Core {
             let mut screen = restored_screen(directory, &stored);
             if stored.pane.mode == soyeht_protocol::PaneMode::Agent {
                 let state = self.restore_agent(&stored)?;
-                if !stored.closed {
-                    // What the agent has decoded is not read again: its output goes on after it.
-                    let decoded = stored
-                        .sequence_base
-                        .saturating_add(state.acknowledged_offset);
-                    screen.go_on_from(decoded);
-                }
                 self.agents.track(stored.pane.pane_id.clone(), state);
             }
             if stored.pane.mode == soyeht_protocol::PaneMode::Terminal
@@ -130,8 +128,19 @@ impl Core {
                 self.terminal_harnesses
                     .insert(stored.pane.pane_id.clone(), session);
             }
+            if self.terminal_harnesses.contains_key(&stored.pane.pane_id)
+                && stored.pane.state != soyeht_protocol::PaneState::Dead
+            {
+                // Without it a look sees nothing until the program draws again.
+                errors::log_if_failed("engine.screen_recall_failed", screen.recall());
+            }
             self.panes
                 .insert(stored.pane.pane_id.clone(), RunningPane { stored, screen });
+        }
+        // What a harness that goes on running was told before is gone: its screen is looked at.
+        let harnesses: Vec<String> = self.terminal_harnesses.keys().cloned().collect();
+        for pane in harnesses {
+            crate::rendered_view::found_running(self, &pane);
         }
         // The logs of harness processes whose panes are gone are not kept.
         crate::terminal_harness::sweep_logs(

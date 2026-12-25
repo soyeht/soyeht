@@ -49,7 +49,10 @@ response is the end of the whole turn. So a switch lasted as long as the new age
    answered them. An error, a refusal, an interruption or a lost process puts them back at the front
    of the queue in their order, and the queue waits for the person: the agent may have acted on some of
    them, and running them again is the person's choice. They count against the queue's limit
-   meanwhile.
+   meanwhile. The commit writes them to the transcript after the marker, so the person sees them
+   while the new agent works on them (contract 04, R17); one that comes back keeps that row and gets
+   no second one when it runs. A later package leaves that row out while the prompt still waits
+   (contract 01), so no session is given it as delivered before it runs.
 7. **An engine restart** finds the switch either before the commit, and restores the old agent, or
    after it, with an ordinary pane of the new agent whose turn is running.
 8. **The answer to the package is in the transcript, also after a native replay.** Replay hid it, as

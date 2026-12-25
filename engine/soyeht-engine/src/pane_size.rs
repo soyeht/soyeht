@@ -54,10 +54,20 @@ fn released(saved: &mut StoredPane) -> bool {
 /// The columns or rows `name` of a request: a size a pane can have.
 fn cells(params: &Value, name: &str) -> Result<u32> {
     let value = errors::param_u64(params, name)?;
-    if !(1..=limits::PANE_MAX_CELLS as u64).contains(&value) {
-        return Err(errors::invalid("The size is outside the supported range"));
+    u32::try_from(value)
+        .ok()
+        .filter(|value| (1..=limits::PANE_MAX_CELLS).contains(&(*value as usize)))
+        .ok_or_else(|| errors::invalid("The size is outside the supported range"))
+}
+
+/// The size `pane.create` asks for, when it asks for one, is one a pane can have.
+pub(crate) fn check_new(params: &Value) -> Result<()> {
+    for name in ["cols", "rows"] {
+        if params.get(name).is_some_and(|value| !value.is_null()) {
+            cells(params, name)?;
+        }
     }
-    u32::try_from(value).map_err(|_| errors::invalid("The size is outside the supported range"))
+    Ok(())
 }
 
 /// The paired device a connection belongs to; none for the computer's own client.

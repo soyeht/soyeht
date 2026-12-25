@@ -103,7 +103,7 @@ extension EngineClient {
   /// saves the draft before the pane closes, so closing never drops an edit: a tab whose edits
   /// cannot reach the engine stays, unless the person answered `question` that they are lost.
   public func closeEditorTab(
-    _ paneId: String, answered question: CloseConfirmation? = nil
+    _ paneId: String, answered question: CloseConfirmation? = nil, stalled: () -> Void = {}
   ) async throws {
     guard let pane = panes.first(where: { $0.paneId == paneId }) else { return }
     if let fileId = editorFiles.values.first(where: { $0.file.paneId == paneId })?.file.fileId {
@@ -119,8 +119,7 @@ extension EngineClient {
       }
     }
     editorWorkspace.history[workspaceId]?.removeAll { $0 == paneId }
-    _ = try await mutation(
-      .paneClose, PaneCloseParams(paneId: paneId, idempotencyKey: UUID().uuidString))
+    try await closePane(paneId, stalled: stalled)
   }
 
   public func moveEditorTab(workspaceId: String, paneId: String, to index: Int) async throws {

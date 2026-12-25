@@ -43,6 +43,9 @@ mod adapter_directory;
 #[cfg(unix)]
 mod agent_cli_choice;
 mod agent_message_names;
+// It holds the disk with the gate of `disk_work_off_the_lock`.
+#[cfg(unix)]
+mod agent_output;
 // Its fake `agy` is a `#!/bin/sh` script, which Windows does not run.
 #[cfg(unix)]
 mod antigravity_harness;
@@ -97,6 +100,7 @@ mod move_search_path;
 mod move_source;
 mod move_source_states;
 mod move_target;
+mod move_waiting_prompts;
 // Its terminals run `awk` and `touch`, which a Windows shell does not have.
 #[cfg(unix)]
 mod many_terminals_subscribed_at_once;

@@ -164,8 +164,10 @@ struct PaneGrid: View {
         Button("New pane", action: onNewPane).buttonStyle(NeoPillButtonStyle(accent: true))
       }
       if showsSetup {
-        ReadinessChecklistView(client: client, engine: engine, offersDiagnostics: true)
-          .frame(maxWidth: DesignTokens.Layout.readinessWidth)
+        ReadinessChecklistView(
+          client: client, engine: engine, offersDiagnostics: true, onPane: true
+        )
+        .frame(maxWidth: DesignTokens.Layout.readinessWidth)
       }
     }
   }
@@ -366,6 +368,7 @@ private struct PaneLayoutTreeSurface: View {
 }
 
 struct PaneLayoutNodeSurface: View {
+  @Environment(EditorInputPreferences.self) private var editorPreferences
   @Bindable var client: EngineClient
   let webHost: MacWebHost
   let panesById: [String: PaneOutline]
@@ -384,6 +387,7 @@ struct PaneLayoutNodeSurface: View {
   let onTasks: () -> Void
   let onSplit: (String, PaneSplitAxis) -> Void
   let onPaneDrop: (String, String, PaneLayoutDropZone) -> Void
+  @Environment(PaneMenuAvailability.self) private var menu
 
   @ViewBuilder var body: some View {
     if let geometry = plan.nodes[path] {
@@ -430,6 +434,9 @@ struct PaneLayoutNodeSurface: View {
     return NewPaneSheet(
       client: client, workspaceId: presentation.draft.workspaceId,
       slotWorkspaceId: presentation.draft.slotWorkspaceId,
+      room: MacPaneLayoutMetrics.newTerminalRoom(
+        viewport: viewportSize, projectPanel: editorPreferences.projectPanel(for: workspaceId)),
+      slot: presentation.draft.insertion,
       mode: Binding(
         get: {
           presentation.draft.insertion.placeholder.kind == .agent ? .agent : .terminal
@@ -437,6 +444,7 @@ struct PaneLayoutNodeSurface: View {
         set: { presentation.onKindChange(PaneLayoutKind(mode: $0)) }),
       onCancel: presentation.onCancel, onCreated: presentation.onCreated
     )
+    .newPaneOverlay(in: menu)
     .paneSlot(CGSize(width: max(0, width - 2 * halo), height: max(0, height - 2 * halo)))
     .frame(width: max(0, width - 2 * halo), height: max(0, height - 2 * halo))
     .padding(halo)
