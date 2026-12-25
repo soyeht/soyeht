@@ -122,9 +122,9 @@ pub(super) fn selection_after_closing(order: &[String], closed: &str) -> Option<
 }
 
 impl State {
-    /// Selects a workspace and focuses its first terminal. It reads and writes only this replica:
-    /// every workspace's panes already hold their screens, so the new workspace draws at once
-    /// and the engine is told afterwards.
+    /// Selects a workspace and focuses the pane the person left there (`pane_to_return_to`). It
+    /// reads and writes only this replica: every workspace's panes already hold their screens, so
+    /// the new workspace draws at once and the engine is told afterwards.
     pub fn select_workspace(&mut self, workspace_id: &str) {
         if self
             .workspaces
@@ -132,8 +132,11 @@ impl State {
             .any(|workspace| workspace.workspace_id == workspace_id)
         {
             self.selected_workspace = Some(workspace_id.to_owned());
-            self.focused_pane = self.default_focus(workspace_id);
-            self.settle_agent_windows();
+            self.focused_pane = None;
+            match self.pane_to_return_to(workspace_id) {
+                Some(pane_id) => self.focus_pane(&pane_id),
+                None => self.settle_agent_windows(),
+            }
         }
     }
 
@@ -142,6 +145,7 @@ impl State {
             self.selected_workspace = Some(pane.workspace_id.clone());
             self.focused_pane = Some(pane_id.to_owned());
             self.editors.activated(pane);
+            self.remember_focus();
             self.settle_agent_windows();
         }
     }
@@ -372,6 +376,7 @@ impl State {
                 workspace_id,
                 harness: None,
                 cwd,
+                size: None,
                 ticket,
             },
         };

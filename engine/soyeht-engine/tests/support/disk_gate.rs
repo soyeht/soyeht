@@ -1,5 +1,9 @@
 //! A gate at the disk work of a request (`Hooks::before_disk_work`), and the check that the engine
 //! serves the others while the work waits there. It is a part of each test program that names it.
+//!
+//! A piece of work is known by the name it gives the hook: the method of its request, or another word
+//! when no request does it (`session/prompt` is the read of the files of the next message). A rig has
+//! one gate at a time: closing another one takes its place.
 // Each program uses a part of it.
 #![allow(dead_code)]
 
@@ -18,7 +22,7 @@ const UNDER_THE_LOCK: &str = "under the lock";
 /// The line it writes there when it let a request go by itself.
 const GIVEN_UP: &str = "given up";
 
-/// Holds back the disk work of `method`'s requests until it is dropped.
+/// Holds back the disk work named `method` until it is dropped.
 pub struct Gate<'a>(&'a Rig);
 
 impl<'a> Gate<'a> {
@@ -49,6 +53,19 @@ impl<'a> Gate<'a> {
             self.holding() == requests
         });
     }
+
+    /// Keeps the gate closed while the engine that waits at it is killed. What it returns opens it,
+    /// and checks that the engine waited there to its end.
+    pub fn outlive_the_engine(self) -> impl FnOnce() + use<> {
+        assert_eq!(self.holding(), 1);
+        let root = self.0.path.clone();
+        std::mem::forget(self);
+        move || {
+            let held = fs::read_to_string(root.join(HELD)).unwrap();
+            assert_eq!(held.lines().count(), 1, "the engine left the gate: {held}");
+            fs::remove_file(root.join(GATE)).unwrap();
+        }
+    }
 }
 
 impl Drop for Gate<'_> {
@@ -58,7 +75,7 @@ impl Drop for Gate<'_> {
 }
 
 /// Asks `client`'s shell pane to print something new and reads until `watcher` gets it.
-fn assert_prints(client: &mut Client, pane: &str, watcher: &mut Client) {
+pub fn assert_prints(client: &mut Client, pane: &str, watcher: &mut Client) {
     // The sum is in what the shell prints and not in the echo of what is typed.
     client.call(
         "pane.input",
@@ -84,7 +101,7 @@ pub fn reply_after_the_others(rig: &Rig, asker: &mut Client, method: &str, param
     asker.wait(request)
 }
 
-/// Holds the disk work of the request of `method` that `ask` makes, checks that the others are
+/// Holds the disk work named `method` that follows from what `ask` does, checks that the others are
 /// served meanwhile, and lets it go.
 pub fn others_served_during<T>(rig: &Rig, method: &str, ask: impl FnOnce() -> T) -> T {
     let mut other = rig.client();

@@ -1,5 +1,6 @@
 //! The worktree of a dispatched task, which `wt` creates off the Core lock (ADR 0079).
 
+use super::retry::{self, Step};
 use crate::{
     core::Core,
     errors::{self, Result},
@@ -7,6 +8,7 @@ use crate::{
     offload::SharedPort,
     tasks::worktree::{PreparedWorktree, WorktreePort},
 };
+use soyeht_protocol::{RpcError, Task};
 use soyeht_store::tasks::DispatchCheckpoint;
 use std::path::PathBuf;
 
@@ -25,22 +27,32 @@ impl WorktreeRequest {
     }
 }
 
-/// Creates the task's worktree off the Core lock, records it,
-/// and continues the dispatch under the lock on a later tick.
-pub(super) fn prepare(core: &mut Core, workspace: &str, task_id: &str) -> Result<()> {
-    let Some(wanted) = request(core, workspace, task_id)? else {
+/// Creates the task's worktree off the Core lock, records it, and continues the dispatch under
+/// the lock on a later tick. A dispatch whose last try failed is answered with that failure,
+/// whether or not it tries again now (`retry`).
+pub(super) fn prepare(core: &mut Core, task: &Task) -> Result<()> {
+    let Some(wanted) = request(core, &task.workspace_id, &task.task_id)? else {
         return Ok(());
     };
-    let (workspace, task_id) = (workspace.to_owned(), task_id.to_owned());
-    let reserved = wanted.reserved.clone();
-    core.spawn_background(
-        format!("task_dispatch:{workspace}:{task_id}"),
-        move || wanted.prepare(),
-        move |core, prepared| match record(core, &workspace, &task_id, reserved, prepared?)? {
-            Some(checkpoint) => core.advance_task_dispatch(&workspace, &task_id, checkpoint, None),
-            None => Ok(()),
-        },
-    )
+    let retries = &core.supervisor_retry.dispatch_retries;
+    let (due, last) = retries.last(Step::Worktree, task, core.now_ms());
+    if due {
+        let claimed = task.clone();
+        let reserved = wanted.reserved.clone();
+        core.spawn_background(
+            Step::Worktree.job(task),
+            move || wanted.prepare(),
+            move |core, prepared| {
+                // A failed try is on the task already, so the job has nothing to report.
+                let Ok(Some(checkpoint)) = record(core, &claimed, reserved, prepared)? else {
+                    return Ok(());
+                };
+                let (workspace, task_id) = (&claimed.workspace_id, &claimed.task_id);
+                core.advance_task_dispatch(workspace, task_id, checkpoint, None)
+            },
+        )?;
+    }
+    last
 }
 
 /// The worktree a dispatch still waits for, if its checkpoint is reserved.
@@ -49,12 +61,7 @@ pub(super) fn request(
     workspace: &str,
     task_id: &str,
 ) -> Result<Option<WorktreeRequest>> {
-    let Some(reserved) = core
-        .store
-        .dispatch_checkpoint(workspace, task_id)
-        .map_err(errors::storage)?
-        .filter(|checkpoint| checkpoint.stage == "reserved")
-    else {
+    let Some(reserved) = Step::Worktree.waiting(core, workspace, task_id)? else {
         return Ok(None);
     };
     let branch = reserved
@@ -69,20 +76,26 @@ pub(super) fn request(
     }))
 }
 
-/// Records a created worktree unless the dispatch moved on meanwhile.
+/// Records a created worktree unless the dispatch moved on meanwhile. A failure to create it is
+/// a failed try of the claim `claimed` (`retry`), and comes back as a client is told of it.
 pub(super) fn record(
     core: &mut Core,
-    workspace: &str,
-    task_id: &str,
+    claimed: &Task,
     reserved: DispatchCheckpoint,
-    prepared: PreparedWorktree,
-) -> Result<Option<DispatchCheckpoint>> {
+    prepared: Result<PreparedWorktree>,
+) -> Result<std::result::Result<Option<DispatchCheckpoint>, RpcError>> {
+    let prepared = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => return retry::failed(core, Step::Worktree, claimed, error).map(Err),
+    };
+    retry::succeeded(core, Step::Worktree, claimed);
+    let (workspace, task_id) = (&claimed.workspace_id, &claimed.task_id);
     let current = core
         .store
         .dispatch_checkpoint(workspace, task_id)
         .map_err(errors::storage)?;
     if current.as_ref() != Some(&reserved) {
-        return Ok(None);
+        return Ok(Ok(None));
     }
     let mut checkpoint = reserved;
     checkpoint.stage = "worktree_created".into();
@@ -91,5 +104,5 @@ pub(super) fn record(
     core.store
         .record_dispatch_checkpoint(workspace, task_id, &checkpoint)
         .map_err(errors::storage)?;
-    Ok(Some(checkpoint))
+    Ok(Ok(Some(checkpoint)))
 }

@@ -6,11 +6,16 @@
 //! machine in view and on no other.
 
 pub(crate) mod form;
+#[cfg(test)]
+mod listing;
 mod press;
+mod unseen;
+pub(crate) mod unsent;
 
 use super::Workbench;
 use crate::{
     destination::Destination,
+    layout_edit::TerminalPlace,
     pairing_ui::PairingUi,
     pane_ui::{PaneUis, ProjectPanels},
     stage::Stage,
@@ -22,7 +27,7 @@ use crate::{
 use gpui::{Context, Task};
 use press::show_dialling;
 use soyeht_client::{
-    Command, Connection, Effect, Engine, Error, Event, InView, State,
+    Command, Connection, Engine, Event, InView, State,
     attention::Cursor,
     file_links::Dialect,
     machines::{
@@ -48,12 +53,12 @@ pub(crate) struct Parked {
     panels: ProjectPanels,
     places: Places,
     destination: Destination,
-    closing_workspace: Option<String>,
+    closing_workspace: Option<(String, Vec<String>)>,
     rename: Option<crate::rename::Rename>,
     switch: Option<SwitchDraft>,
     web_shown: HashSet<String>,
     focus_request: Option<String>,
-    trust_sheet_holds_keys: bool,
+    sheet_holds_keys: bool,
     pairing_ui: PairingUi,
     /// The move open on one of its panes, which goes on while another machine is in view, and
     /// what hears it.
@@ -80,7 +85,7 @@ impl Parked {
             switch: None,
             web_shown: HashSet::new(),
             focus_request: None,
-            trust_sheet_holds_keys: false,
+            sheet_holds_keys: false,
             pairing_ui: PairingUi::default(),
             moving: None,
             move_updates: None,
@@ -107,10 +112,7 @@ impl Parked {
         swap(&mut self.switch, &mut window.switch);
         swap(&mut self.web_shown, &mut window.web_shown);
         swap(&mut self.focus_request, &mut window.focus_request);
-        swap(
-            &mut self.trust_sheet_holds_keys,
-            &mut window.trust_sheet_holds_keys,
-        );
+        swap(&mut self.sheet_holds_keys, &mut window.sheet_holds_keys);
         swap(&mut self.pairing_ui, &mut window.pairing_ui);
         swap(&mut self.moving, &mut window.moving);
         swap(&mut self.move_updates, &mut window.move_updates);
@@ -119,14 +121,16 @@ impl Parked {
         // leaves the view must not keep a sheet open that nothing draws.
         self.state.close_avatar_settings();
         // What is open about a machine's ids (a harness whose status is explained, a skill being
-        // made, an avatar sheet, text being composed, a field waiting for the keyboard) is of the
-        // machine that was in view: it is closed, not carried over to one it does not belong to.
+        // made, an avatar sheet, a folder picker, text being composed, a field waiting for the
+        // keyboard) is of the machine that was in view: it is closed, not carried over to one it
+        // does not belong to.
         let prefs = &mut window.prefs;
         prefs.status_open = None;
         prefs.mode_menu = None;
         prefs.skill_form = None;
         prefs.skill_to_delete = None;
         window.avatar_ui = None;
+        window.folder_choice = None;
         window.preedit = None;
         window.field_request = None;
     }
@@ -388,15 +392,18 @@ fn apply_from(
         window.apply(events, cx);
         return;
     }
+    let room = window.stage.room;
     let Roster { set, parked, .. } = &mut window.machines;
     if let (Some(parked), Some(machine)) = (parked.get_mut(id), set.machine(id)) {
+        let place = TerminalPlace::new(room, &parked.stage, parked.destination);
         let shown = events
             .iter()
             .any(|event| !matches!(event, Event::Terminal(_)));
         for event in events {
             let effects = parked.state.apply(event);
-            carry_out(&machine.engine, &mut parked.state, effects);
+            unseen::carry_out(&machine.engine, &mut parked.state, place, effects);
         }
+        parked.state.draw_one_overdue_history();
         // Only the list of machines and its marks can have changed on screen.
         if shown {
             cx.notify();
@@ -466,6 +473,13 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
         .get(id)
         .and_then(|presence| presence.changed_to().map(str::to_owned));
     if let Some(answered) = answered {
+        // The replica goes with the old engine, and text only it holds with it.
+        if unsent::change_note(window, id).is_some()
+            && !window.menus.confirm(&unsent::change_key(id))
+        {
+            cx.notify();
+            return;
+        }
         let replaced = window.machines.set.confirm(id, &answered);
         end_moves_of(window, id, replaced.as_deref());
         show_dialling(window, id, cx);
@@ -480,14 +494,14 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
     cx.notify();
 }
 
-/// Ends the open moves that have the machine `id` as an end, whose engine was `replaced`: their
+/// Ends the open moves that have the machine `id` as an end, whose `engine` left the window: their
 /// handle of it reaches the new engine, which knows nothing of them, or none once `id` is removed.
-fn end_moves_of(window: &mut Workbench, id: &MachineId, replaced: Option<&str>) {
+fn end_moves_of(window: &mut Workbench, id: &MachineId, engine: Option<&str>) {
     if let Some((Some(held), _)) = moving_of(window, id) {
         // Its panes go with the old engine; the other end is told.
         held.abandon();
     }
-    let Some(replaced) = replaced else {
+    let Some(engine) = engine else {
         return;
     };
     let parked = window.machines.parked.values_mut();
@@ -496,7 +510,7 @@ fn end_moves_of(window: &mut Workbench, id: &MachineId, replaced: Option<&str>) 
     for (moving, updates) in std::iter::once(in_view).chain(parked) {
         if moving
             .as_mut()
-            .is_some_and(|held| held.engine_changed(replaced))
+            .is_some_and(|held| held.engine_changed(engine))
         {
             (*moving, *updates) = (None, None);
         }
@@ -537,39 +551,6 @@ fn machine_task(
     })
 }
 
-/// Does what the replica of a machine that is not in view asks of its engine. What only the window
-/// in front can do (taking the keyboard) waits until the machine is in view.
-fn carry_out(engine: &Engine, state: &mut State, effects: Vec<Effect>) {
-    let mut pending = effects;
-    while !pending.is_empty() {
-        let mut next = Vec::new();
-        for effect in pending {
-            let mut commands = effect.commands();
-            match effect {
-                Effect::Resync => engine.resync(),
-                Effect::StoreLayout {
-                    workspace_id,
-                    layout,
-                } => commands.push(Command::SetLayout {
-                    workspace_id,
-                    layout,
-                }),
-                Effect::Send(command) => commands.push(command),
-                _ => {}
-            }
-            for command in commands {
-                let failure = command.failure(&Error::Busy);
-                if engine.send(command).is_err()
-                    && let Some(event) = failure
-                {
-                    next.extend(state.apply(event));
-                }
-            }
-        }
-        pending = next;
-    }
-}
-
 /// Sets of machines, and a window with a second one, for the tests here and of the places a
 /// person clicks.
 #[cfg(test)]
@@ -579,6 +560,8 @@ pub(crate) mod testing {
     use soyeht_client::Snapshot;
     use soyeht_protocol::{EngineCapability, EventName};
     use std::path::PathBuf;
+
+    pub(crate) use super::listing::{empty_listing_snapshot, last_ticket, listing_window};
 
     /// This computer alone, with nothing to reach.
     pub(super) fn replayed() -> Set {
@@ -598,8 +581,28 @@ pub(crate) mod testing {
         }
     }
 
-    fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
+    /// The engines of this computer and of the machine in view are known as `e-this` and
+    /// `e-box`, so that a move between them holds that machine, whose id this gives.
+    pub(crate) fn name_engines(window: &Workbench) -> MachineId {
+        let id = window.machines.in_view().clone();
+        let set = &window.machines.set;
+        set.replay_engine(&MachineId::local(), ("e-this", "here"), Vec::new());
+        set.replay_engine(&id, ("e-box", "box"), Vec::new());
+        id
+    }
+
+    pub(crate) fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
         serde_json::from_value(value).unwrap()
+    }
+
+    /// The one page of `file`, which holds the line `ab`.
+    pub(crate) fn page_of_ab(file: Value) -> Event {
+        Event::Editor(soyeht_client::editor::EditorEvent::Page(Box::new(typed(
+            serde_json::json!({
+                "file": file, "source": "buffer", "fromLine": 0, "toLine": 1,
+                "lines": [{"line": 0, "text": "ab", "highlights": []}]
+            }),
+        ))))
     }
 
     /// An engine that lists one workspace, at a folder that is not on this computer, with the
@@ -616,6 +619,12 @@ pub(crate) mod testing {
             }))],
             ..Snapshot::default()
         }
+    }
+
+    /// Lets `time` pass on the clock of the test, with what the window does meanwhile.
+    pub(crate) fn pass(cx: &mut gpui::TestAppContext, time: std::time::Duration) {
+        cx.executor().advance_clock(time);
+        cx.run_until_parked();
     }
 
     /// What the engine of the machine in view tells the window.

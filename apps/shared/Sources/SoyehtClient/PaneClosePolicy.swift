@@ -164,9 +164,14 @@ extension EngineClient {
     _ workspaceId: String, answered question: CloseConfirmation? = nil
   ) async -> Bool {
     do {
+      // Every file is tried, so that the question of the next close names all that stay.
+      var stopped: (any Error)?
       for file in filesWithUnsentEdits where file.workspaceId == workspaceId {
-        try await settleEditorWritesBeforeClosing(file.fileId, answered: question)
+        do { try await settleEditorWritesBeforeClosing(file.fileId, answered: question) } catch {
+          stopped = stopped ?? error
+        }
       }
+      if let stopped { throw stopped }
       try await closeWorkspace(workspaceId)
       return true
     } catch {
@@ -185,29 +190,33 @@ extension EngineClient {
   /// document saves what the person typed first. A pane whose edits are still only here stays, and
   /// the person is told why: without a connection until there is one, and in an editor pane whose
   /// edits the engine refuses until they answer `question` (`closeConfirmation`), the one that was
-  /// on screen and says so. A writing pane closes
-  /// when the engine refuses an edit: the replica has dropped it, reported `problem` and read the
-  /// file again, so a second close would lose it just as well.
+  /// on screen and says so. A writing pane closes when the engine refuses an edit: the replica has
+  /// dropped it, reported `problem` and read the file again, so a second close would lose it just as
+  /// well. Returns once the engine has answered: false when the pane is still there, refused or out
+  /// of reach, and `problem` says why. `stalled` hears before that of a try that did not get through.
+  @discardableResult
   public func closePaneSavingEdits(
-    _ paneId: String, answered question: CloseConfirmation? = nil
-  ) async {
-    guard let pane = panes.first(where: { $0.paneId == paneId }) else { return }
-    switch pane.mode {
-    case .editor:
-      do { try await closeEditorTab(paneId, answered: question) } catch {
-        forgetCloseAnswer(question)
-        if !absorbMissingPane(paneId, error) { tell(error) }
-      }
-    case .writing:
-      if let fileId = editorFiles.values.first(where: { $0.file.paneId == paneId })?.file.fileId {
-        do { try await settleEditorWritesBeforeClosing(fileId, answered: question) } catch {
-          tell(error)
-          return
+    _ paneId: String, answered question: CloseConfirmation? = nil, stalled: () -> Void = {}
+  ) async -> Bool {
+    guard let pane = panes.first(where: { $0.paneId == paneId }) else { return true }
+    do {
+      switch pane.mode {
+      case .editor:
+        try await closeEditorTab(paneId, answered: question, stalled: stalled)
+      case .writing:
+        if let fileId = editorFiles.values.first(where: { $0.file.paneId == paneId })?.file.fileId {
+          try await settleEditorWritesBeforeClosing(fileId, answered: question)
         }
+        try await closePane(paneId, stalled: stalled)
+      case .terminal, .agent, .web:
+        try await closePane(paneId, stalled: stalled)
       }
-      closePane(paneId)
-    case .terminal, .agent, .web:
-      closePane(paneId)
+      return true
+    } catch {
+      forgetCloseAnswer(question)
+      if absorbMissingPane(paneId, error) { return true }
+      tell(error)
+      return false
     }
   }
 }

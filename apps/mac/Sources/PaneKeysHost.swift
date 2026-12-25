@@ -30,21 +30,21 @@ struct PaneKeysHost: ViewModifier {
       .background(PaneWindowStateReader(availability: menu, owner: owner))
       .onDisappear { menu.windowClosed(by: owner) }
       .onReceive(NotificationCenter.default.publisher(for: .newSoyehtPane)) { _ in
-        guard menu.isEnabled else { return }
+        guard menu.allows(.newPane) else { return }
         onNew()
       }
       .onReceive(NotificationCenter.default.publisher(for: .splitSoyehtPane)) { note in
-        guard menu.isEnabled, let axis = note.object as? PaneSplitAxis,
+        guard menu.allows(.splitRight), let axis = note.object as? PaneSplitAxis,
           let paneId = client.selectedPaneId
         else { return }
         onSplit(paneId, axis)
       }
       .onReceive(NotificationCenter.default.publisher(for: .closeSoyehtPane)) { _ in
-        guard menu.isEnabled, let paneId = client.selectedPaneId else { return }
+        guard menu.allows(.closePane), let paneId = client.selectedPaneId else { return }
         onClose(paneId)
       }
       .onReceive(NotificationCenter.default.publisher(for: .zoomSoyehtPane)) { _ in
-        guard menu.isEnabled else { return }
+        guard menu.allows(.zoomPane) else { return }
         zoom.toggle(focused: client.selectedPaneId)
       }
       .onReceive(NotificationCenter.default.publisher(for: .moveSoyehtPaneFocus)) { note in
@@ -60,7 +60,7 @@ struct PaneKeysHost: ViewModifier {
     client.paneFocusTarget(
       move, workspaceId: workspaceId,
       viewport: PaneLayoutSize(width: viewport.width, height: viewport.height),
-      sizing: MacPaneLayoutMetrics.sizing, enabled: menu.isEnabled)
+      sizing: MacPaneLayoutMetrics.sizing, enabled: menu.allows(.nextPane))
   }
 }
 

@@ -1,3 +1,4 @@
+use crate::GitEnvironment;
 use std::time::Duration;
 
 /// Every number the carry module obeys. The caller passes them: the crate holds none.
@@ -35,6 +36,8 @@ pub struct Rules {
     /// folder it makes worktrees in. `None` is the fallback: the module asks the file system, by
     /// writing and removing a hidden file in the folder above the repository.
     pub fold_case: Option<bool>,
+    /// Where git and the programs git starts are looked up.
+    pub environment: GitEnvironment,
 }
 
 impl Rules {
@@ -43,6 +46,7 @@ impl Rules {
         author: Author,
         secret_names: I,
         fold_case: Option<bool>,
+        environment: GitEnvironment,
     ) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -53,6 +57,7 @@ impl Rules {
             author,
             secrets: SecretNames::new(secret_names),
             fold_case,
+            environment,
         }
     }
 

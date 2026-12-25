@@ -9,7 +9,8 @@
 //!
 //! - `art`: a package folder, validated and decoded into an `Avatar`;
 //! - `raster`: a frame, composed at the size of the picture and read through the pose;
-//! - `pace`: how often to draw and at what size, from what the last frames cost;
+//! - `pace`: the size to draw, from what the last frames cost;
+//! - `tempo`: when the stage steps the runtime, draws and wakes itself;
 //! - `redraw`: whether a frame the runtime stepped is drawn at all.
 //!
 //! The mouth is never a choice between pictures: the rasteriser draws the mesh at the geometry
@@ -22,6 +23,7 @@ mod pixmap;
 mod raster;
 mod redraw;
 mod resample;
+mod tempo;
 #[cfg(test)]
 mod tests;
 mod triangles;
@@ -31,3 +33,4 @@ pub use pace::{NARROWEST, Pace, Pacer, WIDEST};
 pub use pixmap::Pixmap;
 pub use raster::{Picture, Rasteriser};
 pub use redraw::Redraw;
+pub use tempo::{Moment, Sight, Stepper, Tempo, Turn, current_frame, still_frame};

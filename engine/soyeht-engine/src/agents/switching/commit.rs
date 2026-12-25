@@ -117,27 +117,14 @@ impl Core {
         candidate.state.acknowledged_offset = candidate.consumed;
         candidate.state.phase = Phase::Ready;
         crate::agents::configuration::keep_harness_mode(&mut candidate.state);
-        candidate.saved.instance_id = Some(candidate.instance.instance_id.clone());
-        candidate.saved.supervisor_id = Some(candidate.instance.supervisor_id.clone());
-        candidate.saved.pane.pid = Some(candidate.instance.pid);
-        candidate.saved.pane.source = StateSource::Protocol;
-        candidate.saved.pane.confidence = 1.0;
-        (candidate.saved.pane.state, candidate.saved.pane.phrase) = match &first_turn {
-            Some(_) => (PaneState::Working, "Agent is working".into()),
-            None => (PaneState::Idle, format!("Restarted with {next_name}")),
-        };
-        // Keep a name the user chose, including one set while the switch ran;
-        // a default name follows the harness.
-        candidate.saved.pane.name =
-            if naming::is_default_name(&old_saved.pane.name, &original.launch) {
-                self.default_agent_name(
-                    &old_saved.pane.workspace_id,
-                    naming::harness_label(&candidate.state.launch),
-                    Some(pane),
-                )
-            } else {
-                old_saved.pane.name.clone()
-            };
+        self.fill_committed_pane(
+            pane,
+            next_name,
+            candidate,
+            &old_saved,
+            &original,
+            first_turn.is_some(),
+        );
         candidate
             .state
             .retired_processes
@@ -164,11 +151,14 @@ impl Core {
         // The generic pane.update event cannot carry TranscriptKind::Handover.
         // The client reloads the typed transcript on pane.harness_switch_done.
         changes.messages.push(marker_message);
-        changes.events.push((
-            event::PANE_HARNESS_SWITCH_DONE.into(),
-            json!({"paneId":pane,"fromHarness":checkpoint.from_harness,
-                "toHarness":checkpoint.to_harness,"newSessionId":session_id,"markerSeq":marker_seq}),
-        ));
+        crate::agents::carried::record(
+            &mut candidate.state,
+            candidate.saved.pane.generation,
+            &mut changes,
+        )?;
+        changes
+            .events
+            .push((event::PANE_HARNESS_SWITCH_DONE.into(), result));
         crate::agents::held_updates::apply_held(
             &self.store,
             pane,
@@ -204,6 +194,41 @@ impl Core {
         self.follow_candidate_output(pane, candidate)
     }
 
+    /// What the pane shows once `candidate` is its agent.
+    fn fill_committed_pane(
+        &self,
+        pane: &str,
+        next_name: &str,
+        candidate: &mut Candidate,
+        old_saved: &crate::model::StoredPane,
+        original: &State,
+        working: bool,
+    ) {
+        candidate.saved.instance_id = Some(candidate.instance.instance_id.clone());
+        candidate.saved.supervisor_id = Some(candidate.instance.supervisor_id.clone());
+        candidate.saved.pane.pid = Some(candidate.instance.pid);
+        candidate.saved.pane.source = StateSource::Protocol;
+        candidate.saved.pane.confidence = 1.0;
+        if working {
+            crate::agents::show_working(&mut candidate.saved.pane);
+        } else {
+            candidate.saved.pane.state = PaneState::Idle;
+            candidate.saved.pane.phrase = format!("Restarted with {next_name}");
+        }
+        // Keep a name the user chose, including one set while the switch ran;
+        // a default name follows the harness.
+        candidate.saved.pane.name =
+            if naming::is_default_name(&old_saved.pane.name, &original.launch) {
+                self.default_agent_name(
+                    &old_saved.pane.workspace_id,
+                    naming::harness_label(&candidate.state.launch),
+                    Some(pane),
+                )
+            } else {
+                old_saved.pane.name.clone()
+            };
+    }
+
     /// The committed candidate is the pane's agent: gives its driver the output from the end of what
     /// the switch took in.
     fn follow_candidate_output(&mut self, pane: &str, candidate: &mut Candidate) -> Result<()> {
@@ -216,17 +241,13 @@ impl Core {
                 .get_mut(pane)
                 .ok_or_else(|| errors::internal("Candidate pane disappeared after commit"))?
                 .screen
-                .append_data(
+                .append_data_deferred(
                     candidate.saved.sequence_base,
                     std::mem::take(&mut candidate.raw_output),
                 )?;
+            crate::terminal_writes::owe(self, pane);
         }
-        // Flow control only: a missed ack keeps output retained until the next one.
-        let seq = self.agents.require(pane)?.state.acknowledged_offset;
-        self.send_later(Request::Ack {
-            instance_id: candidate.instance.instance_id.clone(),
-            seq,
-        });
+        self.acknowledge_agent(pane);
         Ok(())
     }
 

@@ -101,10 +101,31 @@ receipt that fails on a link that was replaced meanwhile is dropped.
   settled as the poll settled it (`settle_agent_poll`, which the tick uses too): a process the
   supervisor lost is recovered, a failure of the pane stops it, one that every pane shares is
   returned.
-- **A language server's pending writes** (`deliver_language_write`) are one job each, keyed by
-  the operation. They stay pending, and stored so, until the supervisor has accepted all the bytes;
-  a write accepted by a server that was restarted meanwhile only confirms its receipt. A failure
-  leaves the server unavailable (`language_failed`).
+- **A language server's pending writes** (`resume_language_writes`) go out one after the other, in
+  parts of at most `limits.terminalPayloadBytes`, the most the supervisor takes at once: a change
+  carries the whole text of its document. A part is a job keyed by its write, where it starts and how
+  many times the process took nothing there, and what the process did not take goes out again. A key
+  is never used again once its receipt was confirmed: an engine that ended between that confirmation
+  and the next part would have sent, on its return, a part the process already had. A write stays
+  pending, and stored so, until the
+  supervisor has accepted all its bytes, and only then are the receipts of its parts confirmed, so an
+  engine that starts again sends the same parts and goes on after the ones that arrived. Pending
+  writes too large for the server's checkpoint (512 KiB together) are stored by key only; an engine
+  that starts again and finds some starts the server again, with the text its files have now. The
+  same goes for what the server said and the engine still holds (a message that has come in part,
+  the diagnostics of its files) when the checkpoint is over what the store takes. A part
+  accepted by a server that was restarted meanwhile only confirms its receipt. When the server is
+  dropped with a write pending, the receipts its supervisor listed for it when the link was made are
+  confirmed too, so what the engine before this one sent leaves none. A process that takes nothing is
+  tried again after 20 ms, then twice as long each time up to 500 ms, and 64 times in a row (about 30
+  seconds) leave the server unavailable, as a failure does; time without a link does not count. A
+  newer text of a document replaces a pending one that only changes of documents follow, so what
+  waits does not grow with the typing, and a request is answered about the text it was made for. The
+  oldest pending write is never replaced: this engine, or the one before it, may have sent a part of
+  it. A bound that nothing here enforces: the supervisor holds the receipt of every
+  part until the write is over, and it holds at most 1024 receipts for all processes together
+  (`MAX_RECEIPTS` in `soyeht-ptyd`). A process that takes a large write in very small pieces, or
+  takes nothing many times, can reach that, and the write then fails with `input_pending_limit`.
 - **The requests a gap hides** (`recover_agent_requests_before`) are read by a job that lists
   the requests the supervisor holds and pages through the bytes of the ones the engine does not
   have (`fetch_pending`, with the bounds it always checked). The poll that meets the gap starts

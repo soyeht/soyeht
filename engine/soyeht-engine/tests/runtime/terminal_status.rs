@@ -7,9 +7,11 @@ use super::{
     *,
 };
 
-/// Prints each line it is given as a report, and ends as a harness does or without a word.
+/// Says in the file it is given that it reads its input, prints each line as a report, and ends as
+/// a harness does or without a word.
 const STAND_IN: &str = r#"#!/bin/bash
 stty -echo
+: > "$1"
 while IFS= read -r line; do
   case "$line" in
     die) kill -9 $$ ;;
@@ -103,9 +105,19 @@ fn a_harness_started_by_hand_shows_what_it_reports_until_it_leaves_with_no_app_w
     write_script(&script, STAND_IN);
     // It reads the panes and subscribes to nothing, so no app watches.
     let mut scene = scene(&rig);
-    let start = format!("bash -c \"exec -a codex bash '{}'\"", script.display());
-
-    scene.type_line(&start);
+    let ready = rig.path.join("ready");
+    scene.type_line(&format!(
+        "bash -c \"exec -a codex bash '{}' '{}'\"",
+        script.display(),
+        ready.display()
+    ));
+    // A line typed before it reads can be taken by the shell that starts it.
+    eventually("the stand-in reads its input", || {
+        ready
+            .exists()
+            .then_some(())
+            .ok_or_else(|| "not yet".to_owned())
+    });
     scene.type_line("state=working");
     let shown = scene.wait_shown("working", "osc");
     assert_eq!(shown["phrase"], "Working");

@@ -1,7 +1,13 @@
 use super::*;
-use crate::{core::Core, outbox, test_panes::insert_terminal_pane, test_paths::remove_after};
+use crate::{
+    core::Core,
+    outbox,
+    test_panes::{human_client, insert_terminal_pane},
+    test_paths::remove_after,
+};
 use serde_json::Value;
-use soyeht_protocol::{Actor, Role, event, frame::Frame};
+use soyeht_platform::testing::load_scaled;
+use soyeht_protocol::{event, frame::Frame};
 use std::time::{Duration, Instant};
 
 const PANE_BYTES: usize = 3 * 1024 * 1024;
@@ -35,19 +41,12 @@ impl Rig {
                     let bytes = (start..start + limits::TERMINAL_PAYLOAD_BYTES)
                         .map(pattern)
                         .collect();
-                    screen.append_data(start as u64, bytes).unwrap();
+                    screen.append_data_flushed(start as u64, bytes).unwrap();
                 }
                 id
             })
             .collect();
-        let (outbox, queue) = outbox::channel();
-        let connection = core.connect(true, false, outbox).unwrap();
-        core.clients.get_mut(&connection).unwrap().actor = Some(Actor {
-            role: Role::HumanDevice,
-            client: "test".into(),
-            device_id: None,
-            pane_id: None,
-        });
+        let (connection, queue) = human_client(&mut core);
         Self {
             core,
             root,
@@ -141,6 +140,17 @@ impl Rig {
         }
     }
 
+    /// Ticks until `done`, for as long as it takes: how long a read of the disk lasts is the
+    /// host's.
+    fn tick_until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + load_scaled(Duration::from_secs(30));
+        while !done(self) {
+            assert!(Instant::now() < deadline, "{what}");
+            self.tick();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn queued(&self) -> usize {
         self.core.clients[&self.connection].outbox.queued()
     }
@@ -171,6 +181,7 @@ async fn a_replay_waits_in_slices_for_a_client_that_reads_nothing_and_arrives_wh
     let pane = rig.panes[0].clone();
     rig.subscribe_from_start(&pane);
     // The client reads nothing for a while: the engine queues a few slices and stops.
+    rig.tick_until("no slice was queued", |rig| rig.queued() > 0);
     rig.tick_for(Duration::from_millis(300));
     let waiting = rig.queued();
     assert!(waiting > 0 && waiting <= QUEUE_BYTES + 1024, "{waiting}");
@@ -250,9 +261,11 @@ async fn a_subscription_made_again_while_its_slice_is_read_is_replayed_once_whol
 async fn a_connection_that_ends_while_its_slice_is_read_leaves_nothing_behind() {
     let (mut rig, _) = Rig::with_a_disk_read_in_flight();
     rig.core.disconnect(&rig.connection).unwrap();
-    rig.tick_for(Duration::from_millis(300));
     assert!(rig.core.clients.is_empty());
-    assert!(!rig.core.background.has_work());
+    rig.tick_until("work was left behind", |rig| {
+        !rig.core.background.has_work()
+    });
+    assert!(rig.core.clients.is_empty());
     remove_after(rig.core, rig.root);
 }
 
@@ -291,8 +304,10 @@ async fn a_subscription_that_is_dropped_while_its_slice_is_read_is_not_sent() {
             &pane_params(&pane, Value::Null),
         )
         .unwrap();
-    rig.tick_for(Duration::from_millis(300));
     let sent = rig.queued();
+    rig.tick_until("the read never ended", |rig| {
+        !rig.core.clients[&rig.connection].replays.reading
+    });
     for _ in 0..20 {
         rig.tick();
     }

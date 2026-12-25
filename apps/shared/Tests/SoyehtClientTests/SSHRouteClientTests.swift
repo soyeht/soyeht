@@ -74,7 +74,8 @@
         #expect(client.connectionText == expected)
         // Nothing but the handshake: not even the `hello`.
         #expect(pipe.written.isEmpty)
-        try await Task.sleep(for: .milliseconds(200))
+        let loop = try #require(client.lifecycle)
+        #expect(await loopEnds(loop))
         #expect(launcher.launches.count == 1)
         client.stop()
       }
@@ -86,7 +87,8 @@
       })
       client.start()
       #expect(await settles(within: 3000) { client.routeProblem != nil })
-      try await Task.sleep(for: .milliseconds(300))
+      let loop = try #require(client.lifecycle)
+      #expect(await loopEnds(loop))
       #expect(launcher.launches.count == 1)
       #expect(client.connectionText == ClientPolicy.machineHostKey)
       client.retry()
@@ -100,16 +102,17 @@
       })
       client.start()
       #expect(await settles(within: 3000) { client.routeProblem != nil })
-      // Stopping and starting a held route does not dial it, and it stays held.
+      // Stopping and starting a held route makes no loop that could dial it, and it stays held.
       client.stop()
       client.start()
-      try await Task.sleep(for: .milliseconds(300))
+      #expect(client.lifecycle == nil)
       #expect(launcher.launches.count == 1)
       #expect(client.routeProblem != nil)
       client.retry()
       #expect(await settles(within: 3000) { launcher.launches.count == 2 })
       #expect(await settles(within: 3000) { client.routeProblem != nil })
-      try await Task.sleep(for: .milliseconds(300))
+      let loop = try #require(client.lifecycle)
+      #expect(await loopEnds(loop))
       #expect(launcher.launches.count == 2)
       client.stop()
     }
@@ -129,11 +132,12 @@
       let (client, launcher) = client({ pipe })
       client.start()
       #expect(await settles(within: 3000) { launcher.launches.count == 1 })
+      let loop = try #require(client.lifecycle)
       client.stop()
       #expect(await settles(within: 1000) { pipe.terminations >= 1 })
       // The greeting arrives after the stop: nothing answers it.
       pipe.push(Greeting.line + (try Greeting.challenge(engineId: "e1")))
-      try await Task.sleep(for: .milliseconds(300))
+      #expect(await loopEnds(loop))
       #expect(pipe.written.isEmpty)
       #expect(!client.connected && launcher.launches.count == 1)
     }
@@ -160,21 +164,28 @@
       } else {
         Issue.record("not held as version")
       }
-      try await Task.sleep(for: .milliseconds(300))
+      let loop = try #require(client.lifecycle)
+      #expect(await loopEnds(loop))
       #expect(launcher.launches.count == 1)
       client.stop()
     }
 
     @Test func aLostLineIsDialledAgainByTheTimerAndAtOnceWhenTheSystemWakes() async throws {
+      let clock = HandClock()
       let (client, launcher) = client({ ScriptedPipe(status: 255) })
+      client.wake.clock = clock.rest
+      defer { client.stop() }
       client.start()
-      #expect(await settles(within: 3000) { launcher.launches.count == 1 })
-      try await Task.sleep(for: .milliseconds(300))
-      #expect(launcher.launches.count == 1)
+      #expect(await onlyDials(1, launcher, clock))
+      // The time is held: there is no dial until the whole wait has passed, then the timer's.
+      clock.pass(ReconnectBackoff.first - .milliseconds(1))
+      #expect(await onlyDials(1, launcher, clock))
+      clock.pass(.milliseconds(1))
+      #expect(await onlyDials(2, launcher, clock))
+      // No time passes from here on: only the wake can dial.
       client.systemWoke()
-      #expect(await settles(within: 500) { launcher.launches.count == 2 })
+      #expect(await onlyDials(3, launcher, clock))
       #expect(client.routeProblem == nil)
-      client.stop()
     }
 
     @Test func onTheSshRouteNoWebHostIsOfferedAndAWebCommandIsRefused() async throws {
@@ -194,6 +205,7 @@
       pipe.push(try Frame(kind: FrameKind.json, payload: JSONEncoder().encode(command)).encode())
       #expect(await settles(within: 3000) { (try? Greeting.messages(in: pipe.written).count) == 2 })
       let sent = try Greeting.messages(in: pipe.written)
+      try #require(sent.count == 2)
       #expect(sent[0]["method"].string == RequestMethod.hello.rawValue)
       #expect(sent[0]["params"]["capabilities"] == .null)
       #expect(sent[1]["id"].string == "w1")

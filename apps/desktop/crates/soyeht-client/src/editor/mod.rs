@@ -6,6 +6,7 @@
 //! The engine keeps the files, their history and their drafts; the replica holds only the page of
 //! lines in view (`viewport`), so a file of any size costs the same.
 
+pub(crate) mod close_rule;
 pub(crate) mod commands;
 pub mod editing;
 mod file;
@@ -13,6 +14,7 @@ pub mod gutter;
 pub mod keys;
 mod load;
 pub mod page;
+mod quit;
 pub mod refusal;
 pub mod save_status;
 pub mod selection;
@@ -22,10 +24,11 @@ pub mod tree;
 mod trees;
 mod viewport;
 mod workspace_close;
+mod write_queue;
 
-pub use commands::{EditorCommand, EditorEvent, Failure};
+pub use commands::{Because, EditorCommand, EditorEvent, Failure, Unsent};
 use file::Action;
-pub use file::EditorFile;
+pub use file::{EditorFile, Paused};
 pub use load::PaneLoad;
 pub use trees::ProjectTrees;
 pub use viewport::PAGE_LINES;
@@ -219,34 +222,6 @@ impl Editors {
         )
     }
 
-    /// Closes a tab once its edits have reached the engine, and names the tab that takes over
-    /// when it was the one showing.
-    pub fn close_tab(
-        &mut self,
-        pane: &Pane,
-        selected: Option<&str>,
-        panes: &[Pane],
-    ) -> (Vec<Effect>, Option<String>) {
-        let ids = self.tab_ids(&pane.workspace_id, panes);
-        let showing = self
-            .active_pane(&pane.workspace_id, selected, panes)
-            .as_deref()
-            == Some(&pane.pane_id);
-        let next = showing
-            .then(|| tabs::successor(&pane.pane_id, &ids, self.history_of(&pane.workspace_id)))
-            .flatten();
-        if let Some(history) = self.history.get_mut(&pane.workspace_id) {
-            history.retain(|other| *other != pane.pane_id);
-        }
-        let effects = match self.file_of_pane_mut(&pane.pane_id) {
-            Some(file) => file.close(),
-            None => vec![Effect::Send(crate::Command::ClosePane {
-                pane_id: pane.pane_id.clone(),
-            })],
-        };
-        (effects, next)
-    }
-
     fn ask_tabs(&mut self, workspace_id: &str) -> Vec<Effect> {
         if !self.asked.insert(workspace_id.to_owned()) {
             return Vec::new();
@@ -269,8 +244,14 @@ impl Editors {
         self.fetch(pane, false)
     }
 
-    /// A pane closed with its file.
-    pub fn pane_closed(&mut self, pane_id: &str) {
+    /// A pane closed with its file. When text the engine lacks goes with it, without the
+    /// person's word, the line that says so.
+    pub fn pane_closed(&mut self, pane_id: &str) -> Option<Effect> {
+        let lost = workspace_close::lost(
+            self.files
+                .values()
+                .filter(|file| file.doc.pane_id == pane_id),
+        );
         self.failures.remove(pane_id);
         let listed = self
             .tabs
@@ -284,6 +265,7 @@ impl Editors {
         for history in self.history.values_mut() {
             history.retain(|other| other != pane_id);
         }
+        lost
     }
 
     /// A workspace closed with its tabs and its tree.
@@ -316,6 +298,7 @@ impl Editors {
             };
             self.files.insert(file.doc.file_id.clone(), file);
         }
+        effects.extend(workspace_close::lost(known.values()));
         self.asked.clear();
         self.failures.clear();
         self.jumps.clear();
@@ -328,7 +311,7 @@ impl Editors {
             effects.extend(self.ask_tabs(workspace));
         }
         effects.extend(self.trees.reconnect());
-        effects
+        self.pinned(effects)
     }
 
     /// Remembers that the file at `path` was asked for at `at`: its caret goes there once it is
@@ -352,16 +335,14 @@ impl Editors {
         })
     }
 
-    /// The connection was lost: a place asked for will not be answered.
-    pub fn connection_lost(&mut self) {
-        self.jumps.clear();
-        // The edits that were on their way are lost with the connection: a close that waited for
-        // them is not made on the next one, where the person has not seen what was kept.
-        self.closing.clear();
-    }
-
     /// Something the engine told the replica.
     pub fn apply(&mut self, event: EditorEvent, panes: &[Pane]) -> Vec<Effect> {
+        let mut effects = self.take(event, panes);
+        effects.extend(self.conflicted_closes());
+        self.pinned(effects)
+    }
+
+    fn take(&mut self, event: EditorEvent, panes: &[Pane]) -> Vec<Effect> {
         let live = |doc: &FileDocument| panes.iter().any(|pane| pane.pane_id == doc.pane_id);
         match event {
             EditorEvent::Opened(opened) => {
@@ -391,10 +372,19 @@ impl Editors {
                     .or_insert_with(|| EditorFile::new(read.file.clone()))
                     .install(&read, PAGE_LINES)
             }
-            EditorEvent::Written { file_id, result } => self
+            EditorEvent::Current { ask, read } => self
+                .files
+                .get_mut(&read.file.file_id)
+                .map(|file| file.current(ask, &read))
+                .unwrap_or_default(),
+            EditorEvent::Written {
+                file_id,
+                key,
+                result,
+            } => self
                 .files
                 .get_mut(&file_id)
-                .map(|file| file.written(*result))
+                .map(|file| file.written(&key, *result))
                 .unwrap_or_default(),
             EditorEvent::Replayed { file_id, result } => self
                 .files
@@ -442,10 +432,37 @@ impl Editors {
 
     fn failed(&mut self, failure: Failure, panes: &[Pane]) -> Vec<Effect> {
         match failure {
-            Failure::Edit(file_id) => self
+            Failure::Write {
+                file_id,
+                send,
+                why,
+                reason,
+            } => {
+                let Some(file) = self.files.get_mut(&file_id) else {
+                    return Vec::new();
+                };
+                let (ended, mut effects) = file.write_failed(send, &why, &reason);
+                let pane_id = file.doc.pane_id.clone();
+                // A close that waited for these edits is not made later, when the person is not
+                // waiting for it any more; nor is one of a workspace, when a writing pane of it
+                // gave edits up.
+                effects.extend(ended.and_then(|ended| self.stop_close(&file_id, ended)));
+                self.heed_typing(&pane_id);
+                effects
+            }
+            Failure::Current {
+                file_id,
+                from_line,
+                ask,
+            } => self
                 .files
                 .get_mut(&file_id)
-                .map(EditorFile::edit_failed)
+                .map(|file| file.current_failed(ask, from_line))
+                .unwrap_or_default(),
+            Failure::Replay(file_id) => self
+                .files
+                .get_mut(&file_id)
+                .map(EditorFile::replay_failed)
                 .unwrap_or_default(),
             Failure::Read {
                 file_id, attempt, ..
@@ -464,7 +481,11 @@ impl Editors {
                 let effects = self
                     .files
                     .get_mut(&file_id)
-                    .map(|file| file.read_failed(from_line))
+                    .map(|file| {
+                        let mut effects = file.read_failed(from_line);
+                        effects.extend(file.page_not_read(&reason));
+                        effects
+                    })
                     .unwrap_or_default();
                 self.page_failed(&file_id, &reason, panes);
                 effects
@@ -491,6 +512,16 @@ impl Editors {
                 self.refusals.insert(workspace_id, refusal);
                 Vec::new()
             }
+            Failure::Find {
+                file_id,
+                seq,
+                reason,
+            } => {
+                if let Some(file) = self.files.get_mut(&file_id) {
+                    file.find_failed(seq, reason);
+                }
+                Vec::new()
+            }
         }
     }
 
@@ -510,6 +541,17 @@ impl Editors {
 
     /// What a notification of the engine about files, tabs or the project tree changes.
     pub fn notification(
+        &mut self,
+        name: &EventName,
+        params: Value,
+        panes: &[Pane],
+    ) -> serde_json::Result<Vec<Effect>> {
+        let mut effects = self.noted(name, params, panes)?;
+        effects.extend(self.conflicted_closes());
+        Ok(self.pinned(effects))
+    }
+
+    fn noted(
         &mut self,
         name: &EventName,
         params: Value,
@@ -585,7 +627,9 @@ impl Editors {
         pane_id: &str,
         act: impl FnOnce(&mut EditorFile) -> Vec<Effect>,
     ) -> Vec<Effect> {
-        self.file_of_pane_mut(pane_id).map(act).unwrap_or_default()
+        let effects = self.file_of_pane_mut(pane_id).map(act).unwrap_or_default();
+        self.heed_typing(pane_id);
+        self.pinned(effects)
     }
 
     /// Does `action` in the file of `pane_id`, or keeps it until the caret that is on its way has
@@ -685,6 +729,12 @@ impl Editors {
 }
 
 #[cfg(test)]
+mod close_tests;
+#[cfg(test)]
+mod delivery_tests;
+#[cfg(test)]
+mod find_tests;
+#[cfg(test)]
 mod jump_tests;
 #[cfg(test)]
 mod load_tests;
@@ -692,6 +742,8 @@ mod load_tests;
 mod open_at_tests;
 #[cfg(test)]
 mod preview_tests;
+#[cfg(test)]
+mod quit_tests;
 #[cfg(test)]
 mod refusal_tests;
 #[cfg(test)]

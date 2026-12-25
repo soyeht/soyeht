@@ -2,17 +2,17 @@
 //!
 //! A terminal pane has a harness when the foreground program of its terminal is one the engine
 //! knows (the table of [`harnesses`]). The supervisor reports the programs
-//! (`Foreground`), [`harnesses`] tells which is a harness, and the install path says its version
-//! (no program is ever run to ask). The result is `Pane.terminalHarness`, which `agent.list` also
-//! reads to list the pane.
+//! (`Foreground`), [`harnesses`] tells which is a harness, and its version is what the install path
+//! says, or the manifest of the npm package it is a file of ([`package`]). No program is ever run to
+//! ask. The result is `Pane.terminalHarness`, which `agent.list` also reads to list the pane.
 //!
 //! **When a pane is read.** Never on a period, for every live terminal. A pane is read on demand
-//! (`agent.list` reads them all unless the last read is younger than [`FRESH_MS`]) and, while an
-//! app watches or the computer is kept awake only while an agent works, when the pane has printed
-//! since its last read, which a change of the foreground program always does; those reads are
-//! coalesced on a slow tick ([`INTERVAL_MS`]). An idle shell costs nothing. A pane that holds a
-//! report of its harness's state is read when it prints also with neither: the foreground is what
-//! ends a report (`terminal_status`).
+//! (`agent.list`, and an `agent.message` that may be for a terminal, read them all unless the last
+//! read is younger than [`FRESH_MS`]) and, while an app watches or the computer is kept awake only
+//! while an agent works, when the pane has printed since its last read, which a change of the
+//! foreground program always does; those reads are coalesced on a slow tick ([`INTERVAL_MS`]). An
+//! idle shell costs nothing. A pane that holds a report of its harness's state is read when it
+//! prints also with neither: the foreground is what ends a report (`terminal_status`).
 //!
 //! Nothing here holds the Core lock across the supervisor (ADR 0079). A scan is a background job
 //! that asks the supervisor and matches what it answers; its result is applied under the lock.
@@ -20,6 +20,8 @@
 //! it answers with what is known.
 
 mod harnesses;
+mod package;
+mod shared_server;
 
 use crate::{
     core::Core,
@@ -30,6 +32,8 @@ use crate::{
     terminal_status,
     tick_due::Next,
 };
+use package::{Packaged, Process, Versions};
+pub(crate) use shared_server::{SharedBy, shared_server, without_shared_server};
 use soyeht_protocol::{Pane, PaneMode, PaneState, TerminalHarness};
 use soyeht_ptyd::wire::{MAX_FOREGROUND, Program, Request, Response};
 use std::{cell::OnceCell, collections::BTreeSet, time::Duration};
@@ -54,12 +58,19 @@ pub(crate) struct Service {
     scanned_ms: Option<i64>,
     /// The terminal panes that printed since they were last read.
     printed: BTreeSet<String>,
+    /// The versions that manifests said, by process.
+    versions: Versions,
 }
 
 impl Service {
     /// Notes that pane `id` printed, so its foreground may have changed.
     pub(crate) fn note_output(&mut self, id: &str) {
         self.printed.insert(id.to_owned());
+    }
+
+    /// Pane `id` was closed.
+    pub(crate) fn forget(&mut self, id: &str) {
+        self.versions.forget(id);
     }
 }
 
@@ -101,6 +112,8 @@ struct Found {
     pane_id: String,
     instance_id: String,
     harness: Option<(TerminalHarness, Front)>,
+    /// The harness as a file of an npm package, when its path carries no version.
+    packaged: Option<Packaged>,
 }
 
 /// What a scan read.
@@ -123,7 +136,8 @@ impl Scanned {
 impl Scan {
     /// Asks the supervisor and matches the programs it reports. It runs with no lock. A pane the
     /// supervisor does not answer for keeps what it had: the supervisor could not read it, which
-    /// does not say the harness left.
+    /// does not say the harness left. It waits for the supervisor alone: a version that only a
+    /// manifest says is read by a job of its own, once the scan is applied ([`package`]).
     pub(crate) fn run(self) -> Result<Scanned> {
         let instance_ids = self
             .targets
@@ -149,7 +163,7 @@ impl Scan {
                 let answer = answers
                     .iter()
                     .find(|answer| answer.instance_id == target.instance_id)?;
-                let harness = harness_of(&answer.programs, &on_path);
+                let (harness, packaged) = harness_of(&answer.programs, &on_path).unzip();
                 // Programs were left out for want of room (a large build in another pane used the
                 // budget): none shown does not say none runs, so the pane keeps what it had.
                 if answer.truncated && harness.is_none() {
@@ -159,6 +173,7 @@ impl Scan {
                     pane_id: target.pane_id.clone(),
                     instance_id: target.instance_id.clone(),
                     harness,
+                    packaged: packaged.flatten(),
                 })
             })
             .collect();
@@ -183,11 +198,12 @@ fn person_path_folders() -> Vec<String> {
         .collect()
 }
 
-/// The harness the programs of a terminal hold, with its version and its process, if they hold one.
+/// The harness the programs of a terminal hold, with the version its path carries and its process, if
+/// they hold one; and the npm package that says the version when the path does not.
 fn harness_of(
     programs: &[Program],
     on_path: &dyn Fn(&str) -> bool,
-) -> Option<(TerminalHarness, Front)> {
+) -> Option<((TerminalHarness, Front), Option<Packaged>)> {
     let matched = harnesses::pick(programs, on_path)?;
     let harness = TerminalHarness {
         id: matched.known.id.into(),
@@ -199,7 +215,8 @@ fn harness_of(
         reports_as: matched.known.reports_as,
         asks_first: matched.known.asks_first,
     };
-    Some((harness, front))
+    let packaged = harness.version.is_none().then(|| matched.packaged());
+    Some(((harness, front), packaged.flatten()))
 }
 
 impl Core {
@@ -366,6 +383,7 @@ impl Core {
             pane_id,
             instance_id,
             harness,
+            packaged,
         } in found
         {
             let current = self.panes.get(&pane_id).is_some_and(|running| {
@@ -378,7 +396,14 @@ impl Core {
             let (harness, front) = harness.unzip();
             // The answer of a scan that a later one overtook is out of date.
             if terminal_status::take_front(self, &pane_id, &instance_id, number, front)? {
+                let packaged = packaged.map(|packaged| Process::new(&instance_id, packaged));
+                let known = self.foreground_mut().versions.seen(&pane_id, packaged);
+                let harness = harness.map(|harness| TerminalHarness {
+                    version: harness.version.or(known),
+                    ..harness
+                });
                 self.set_terminal_harness(&pane_id, harness)?;
+                package::read_version(self, &pane_id);
             }
         }
         Ok(())
@@ -415,10 +440,23 @@ impl Core {
     }
 
     /// `agent.list`: the agent panes and the terminal panes that run a known harness (see
-    /// `peer_listing`). The terminals are as fresh as [`FRESH_MS`], by a scan the reply waits for.
-    /// A terminal never makes the list fail: with no supervisor, an old one or a scan that fails,
-    /// it answers with what is known.
+    /// `peer_listing`), as fresh as `after_foreground` makes them.
     pub(crate) fn agent_list(&mut self, sender: Pane) -> Result<Outcome> {
+        let listed =
+            self.after_foreground(move |core| core.peer_listing(&sender).map(Outcome::Reply))?;
+        Ok(match listed {
+            Outcome::Offload(offload) => Outcome::Offload(offload.concurrent()),
+            answered => answered,
+        })
+    }
+
+    /// Answers a request with `answer`, which reads what the terminals run. They are as fresh as
+    /// [`FRESH_MS`], by a scan the reply waits for. A terminal never makes the request fail: with
+    /// no supervisor, an old one or a scan that fails, it is answered from what is known.
+    pub(crate) fn after_foreground(
+        &mut self,
+        answer: impl FnOnce(&mut Core) -> Result<Outcome> + Send + 'static,
+    ) -> Result<Outcome> {
         let fresh = self
             .foreground()
             .scanned_ms
@@ -429,7 +467,7 @@ impl Core {
             self.scan_of_every_terminal()
         };
         let Some(scan) = scan else {
-            return Ok(Outcome::Reply(self.peer_listing(&sender)));
+            return answer(self);
         };
         let used = scan.supervisor.clone();
         let ids: Vec<String> = scan
@@ -437,19 +475,16 @@ impl Core {
             .iter()
             .map(|target| target.pane_id.clone())
             .collect();
-        Ok(Outcome::Offload(
-            Offload::new(
-                "Terminal scan timed out",
-                SCAN_TIMEOUT,
-                move || scan.run(),
-                move |core, scanned| {
-                    let applied = core.finish_foreground(&used, scanned, &ids);
-                    core.settle_supervisor_call(SCAN_FAILED, applied);
-                    Ok(Outcome::Reply(core.peer_listing(&sender)))
-                },
-            )
-            .concurrent(),
-        ))
+        Ok(Outcome::Offload(Offload::new(
+            "Terminal scan timed out",
+            SCAN_TIMEOUT,
+            move || scan.run(),
+            move |core, scanned| {
+                let applied = core.finish_foreground(&used, scanned, &ids);
+                core.settle_supervisor_call(SCAN_FAILED, applied);
+                answer(core)
+            },
+        )))
     }
 }
 

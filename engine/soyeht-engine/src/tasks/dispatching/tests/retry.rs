@@ -5,6 +5,9 @@ use super::*;
 use crate::{ports::testing::FixedClock, spawn_retry::MAX_ATTEMPTS};
 use soyeht_protocol::{AttemptResult, ErrorKind, LoopConfig, LoopStopWhen};
 
+const FIRST: &str = "The pane of this task could not start: Harness is not configured";
+const LAST: &str = "returned: its pane could not start: Harness is not configured";
+
 /// The harness of the panes of `core_with_claimed_tasks`, with a program that is there.
 fn install_harness(directory: &Path) {
     let program = std::env::current_exe().unwrap();
@@ -24,13 +27,13 @@ fn core_with_a_pane_to_start_again() -> (Core, std::path::PathBuf, Arc<Mutex<Vec
 }
 
 /// The tick, long enough after the one before for any wait to be over.
-fn try_again(core: &mut Core) {
+pub(super) fn try_again(core: &mut Core) {
     core.clock = Arc::new(FixedClock(core.now_ms() + 60_000));
     core.advance_task_dispatches().unwrap();
 }
 
 /// What was said on the task, the oldest first.
-fn comments(core: &Core) -> Vec<String> {
+pub(super) fn comments(core: &Core) -> Vec<String> {
     let comments = core.store.task_comments(WORKSPACE, "A-1", None, 10);
     comments
         .unwrap()
@@ -40,11 +43,15 @@ fn comments(core: &Core) -> Vec<String> {
         .collect()
 }
 
-fn assert_failed_reads_end_the_claim(core: &mut Core) {
+/// The tries of `A-1`, which `pane-1` holds, all fail with `first` said on the task, and it goes back
+/// to the list with `last`.
+pub(super) fn assert_failed_tries_end_the_claim(core: &mut Core, first: &str, last: &str) {
+    let expected = (first, last);
+
     try_again(core);
     let first = comments(core);
     assert_eq!(first.len(), 1, "{first:?}");
-    assert!(first[0].contains("could not start: Harness is not configured"));
+    assert!(first[0].starts_with(expected.0), "{first:?}");
 
     for _ in 2..MAX_ATTEMPTS {
         try_again(core);
@@ -58,7 +65,7 @@ fn assert_failed_reads_end_the_claim(core: &mut Core) {
     assert_eq!((task.state, task.owner_pane_id), (TaskState::Todo, None));
     let told = comments(core);
     assert_eq!(told.len(), 2, "{told:?}");
-    assert!(told[1].starts_with("returned: its pane could not start: Harness is not configured"));
+    assert!(told[1].starts_with(expected.1), "{told:?}");
     let attempts = core.store.task_attempts(WORKSPACE, "A-1").unwrap();
     assert_eq!(attempts[0].result, Some(AttemptResult::Returned));
     assert_eq!(attempts[0].summary.as_ref(), Some(&told[1]));
@@ -68,10 +75,19 @@ fn assert_failed_reads_end_the_claim(core: &mut Core) {
     assert_eq!(comments(core), told, "nothing goes on after the end");
 }
 
+/// `A-1` reached `pane-1`, which started once, after one failure that was told.
+pub(super) fn assert_dispatched_once(core: &Core, started: &Mutex<Vec<String>>) {
+    assert_eq!(stage(core, "A-1"), "prompt_accepted");
+    assert_eq!(*started.lock().unwrap(), ["/work/task"]);
+    assert_eq!(claimed(core).owner_pane_id.as_deref(), Some("pane-1"));
+    assert_eq!(core.agents.agent("pane-1").state.queue.len(), 1);
+    assert_eq!(comments(core).len(), 1, "only the first failure");
+}
+
 #[test]
 fn a_pane_that_cannot_start_again_loses_its_task_and_the_task_says_why() {
     let (mut core, directory, started) = core_with_a_pane_to_start_again();
-    assert_failed_reads_end_the_claim(&mut core);
+    assert_failed_tries_end_the_claim(&mut core, FIRST, LAST);
     assert_eq!(*started.lock().unwrap(), Vec::<String>::new());
     crate::test_paths::remove_after(core, directory);
 }
@@ -96,7 +112,7 @@ fn a_task_whose_pane_is_gone_and_cannot_be_made_again_goes_back_to_the_list() {
         Ok((json!({}), Vec::new()))
     })
     .unwrap();
-    assert_failed_reads_end_the_claim(&mut core);
+    assert_failed_tries_end_the_claim(&mut core, FIRST, LAST);
     crate::test_paths::remove_after(core, directory);
 }
 
@@ -111,11 +127,7 @@ fn a_harness_that_is_back_at_the_second_try_starts_the_pane_once() {
         try_again(&mut core);
     }
 
-    assert_eq!(stage(&core, "A-1"), "prompt_accepted");
-    assert_eq!(*started.lock().unwrap(), ["/work/task"]);
-    assert_eq!(claimed(&core).owner_pane_id.as_deref(), Some("pane-1"));
-    assert_eq!(core.agents.agent("pane-1").state.queue.len(), 1);
-    assert_eq!(comments(&core).len(), 1, "only the first failure");
+    assert_dispatched_once(&core, &started);
     crate::test_paths::remove_after(core, directory);
 }
 
@@ -149,15 +161,15 @@ fn a_repeated_dispatch_is_answered_with_the_failure_its_pane_waits_after() {
     crate::test_paths::remove_after(core, directory);
 }
 
-/// `pane-1` takes the first task to do, as `task.next` does, and the task has its worktree.
-fn claim_again(core: &mut Core, key: &str) {
+/// `pane-1` takes the first task to do, as `task.next` does, and its dispatch is at `stage`.
+fn claim_again(core: &mut Core, key: &str, stage: &str) {
     StorePort::mutate(&mut core.store, "test", key, "claim", |change| {
         let task = change
             .reserve_next_task(WORKSPACE, "pane-1", "test", "model", "2026-09-11T00:00:00Z")?
             .expect("a task to do");
         assert_eq!(task.task_id, "A-1");
         let checkpoint = DispatchCheckpoint {
-            stage: "worktree_created".into(),
+            stage: stage.into(),
             ..opened(Some("pane-1"))
         };
         change.save_dispatch_checkpoint(WORKSPACE, "A-1", &checkpoint)?;
@@ -170,9 +182,8 @@ fn loop_is_on(core: &Core) -> bool {
     core.store.loop_config("pane-1").unwrap().unwrap().0.enabled
 }
 
-#[test]
-fn a_loop_without_a_limit_ends_after_three_tasks_its_pane_could_not_start_for() {
-    let (mut core, directory, _) = core_with_a_pane_to_start_again();
+/// `pane-1` has a loop with no limit, which ends once three tasks in a row did not get past `stage`.
+pub(super) fn assert_three_lost_tasks_end_the_loop(core: &mut Core, stage: &str) {
     let endless = LoopConfig {
         prompt: "pull the next task".into(),
         interval: 60,
@@ -190,17 +201,42 @@ fn a_loop_without_a_limit_ends_after_three_tasks_its_pane_could_not_start_for() 
 
     for round in 1..=3 {
         if round > 1 {
-            claim_again(&mut core, &format!("claim-{round}"));
+            claim_again(core, &format!("claim-{round}"), stage);
         }
-        assert!(loop_is_on(&core), "round {round}");
+        assert!(loop_is_on(core), "round {round}");
         for _ in 0..MAX_ATTEMPTS {
-            try_again(&mut core);
+            try_again(core);
         }
-        assert_eq!(claimed(&core).owner_pane_id, None, "round {round}");
+        assert_eq!(claimed(core).owner_pane_id, None, "round {round}");
     }
 
-    assert!(!loop_is_on(&core));
-    assert_eq!(comments(&core).len(), 6);
+    assert!(!loop_is_on(core));
+    assert_eq!(comments(core).len(), 6);
+}
+
+#[test]
+fn a_loop_whose_setting_the_store_refused_still_counts_the_tasks_its_pane_lost() {
+    let (mut core, directory, _) = core_with_a_pane_to_start_again();
+    core.supervisor_retry
+        .dispatch_retries
+        .lost
+        .insert("pane-1".into(), 2);
+    let person = connect_as(&mut core, Role::HumanLocal, None);
+    let params = json!({"paneId":"pane-1","prompt":"go on","interval":60,"maxRounds":3,
+        "stopWhen":"round_limit","enabled":true,"idempotencyKey":"loop"});
+    let refusing = soyeht_store::test_support::refuse_commits();
+    core.loop_set(&person, &params).unwrap_err();
+    drop(refusing);
+    assert_eq!(core.supervisor_retry.dispatch_retries.lost["pane-1"], 2);
+    core.loop_set(&person, &params).unwrap();
+    assert!(core.supervisor_retry.dispatch_retries.lost.is_empty());
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn a_loop_without_a_limit_ends_after_three_tasks_its_pane_could_not_start_for() {
+    let (mut core, directory, _) = core_with_a_pane_to_start_again();
+    assert_three_lost_tasks_end_the_loop(&mut core, "worktree_created");
     try_again(&mut core);
     core.advance_task_loops().unwrap();
     assert!(core.agents.agent("pane-1").state.queue.is_empty());

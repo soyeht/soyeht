@@ -131,12 +131,21 @@ fn refuse(stream: &mut Stream, kind: &str, message: &str) -> Result<()> {
     send(stream, &error(kind, message))
 }
 
-pub fn run(directory: &Path) -> Result<()> {
+/// Serves the engine until it fails. `when_alone` is called once no other supervisor serves
+/// `directory`, before anything else is done there: what they share, the log, is this one's from
+/// then on. `before_exit` is called before the process ends any other way than by returning from
+/// here.
+pub fn run(
+    directory: &Path,
+    when_alone: impl FnOnce(),
+    before_exit: impl FnOnce() + Send + 'static,
+) -> Result<()> {
     let _lock = match lock_singleton(directory, PTYD_LOCK) {
         Ok(lock) => lock,
         Err(LockError::Held) => return Err(Error::AlreadyRunning),
         Err(LockError::Io(error)) => return Err(error.into()),
     };
+    when_alone();
     let endpoint = directory.join(PTYD_SOCKET);
     // Every connection proves that it can read the secret file beside the socket before the first
     // frame is read (ADR 0160); the engine is the one client that can.
@@ -146,19 +155,21 @@ pub fn run(directory: &Path) -> Result<()> {
         Err(BindError::Io(error)) => return Err(error.into()),
     };
     let gone_endpoint = endpoint.clone();
+    // A supervisor the system asks to stop takes its socket with it too (not on Windows,
+    // `stop_request::on_asked`).
+    end_when_asked(endpoint.clone());
     let _endpoint = EndpointFile(endpoint);
     // The app or package that holds this program was deleted: end, with the terminals, as the
     // registration of the program no longer restarts it (ADR 0130; not on Windows,
     // `program::on_gone`).
     end_when_program_is_gone(soyeht_platform::program::on_gone, gone_endpoint, || {
-        std::process::exit(i32::from(soyeht_process::leave(Stop::ProgramGone)))
+        let status = soyeht_process::leave(Stop::ProgramGone);
+        before_exit();
+        std::process::exit(i32::from(status))
     });
     let registry = Registry::load(directory)?;
     let state = Arc::new(Mutex::new(State::new(directory.to_owned(), registry)));
-    println!(
-        "{}",
-        log::record("ptyd.ready", &[("version", &VERSION.to_string())])
-    );
+    log::event("ptyd.ready", &[("version", &VERSION.to_string())]);
     loop {
         let stream = listener.accept()?;
         // The socket's mode and directory keep other users out; this does not depend on them.
@@ -208,6 +219,18 @@ fn end_when_program_is_gone(
     });
     if let Err(error) = start(action) {
         log::failure("ptyd.program_watch_failed", &error);
+    }
+}
+
+/// When the person or the system asks the supervisor to stop, removes the endpoint and ends. A
+/// supervisor that cannot listen for that is ended by the signal, as before.
+fn end_when_asked(endpoint: PathBuf) {
+    let action = move || {
+        drop(EndpointFile(endpoint));
+        std::process::exit(0);
+    };
+    if let Err(error) = soyeht_platform::stop_request::on_asked(action) {
+        log::failure("ptyd.stop_watch_failed", &error);
     }
 }
 
@@ -374,7 +397,8 @@ fn execute(state: &mut State, request: Request) -> Result<Response> {
             instance_id,
             cols,
             rows,
-        } => execute_resize(state, &instance_id, cols, rows),
+            read_through,
+        } => execute_resize(state, &instance_id, (cols, rows), read_through.is_some()),
         Request::Drain {
             instance_id,
             from_seq,
@@ -474,8 +498,8 @@ fn execute_confirm_input(state: &mut State, operation_key: &str) -> Result<Respo
     Ok(Response::Ok)
 }
 
-fn execute_resize(state: &State, instance_id: &str, cols: u16, rows: u16) -> Result<Response> {
-    let Some(live) = state.live.get(instance_id) else {
+fn execute_resize(state: &State, id: &str, size: (u16, u16), tell: bool) -> Result<Response> {
+    let Some(live) = state.live.get(id) else {
         return Ok(error(wire_kind::NOT_FOUND, "process not found"));
     };
     let Some(resizer) = &live.resizer else {
@@ -484,8 +508,21 @@ fn execute_resize(state: &State, instance_id: &str, cols: u16, rows: u16) -> Res
             "terminal PTY required",
         ));
     };
-    resizer.resize(cols, rows)?;
-    Ok(Response::Ok)
+    // No output is taken in while the size changes: what is in is of the old size. The thread that
+    // reads the terminal holds nothing while it reads, and at most waits here to put in what it read.
+    // Meanwhile a program or, on Windows, the console host can be stopped by a full output pipe, and
+    // this call waits for neither: on Unix it is one ioctl, and `ResizePseudoConsole` writes a few
+    // bytes to the host's signal pipe and returns. The host takes the size a moment later, so there
+    // some output after this position can still be of the old size.
+    let output = lock(&live.output, "output")?;
+    resizer.resize(size.0, size.1)?;
+    Ok(if tell {
+        Response::Resized {
+            end_seq: output.retention.end_seq(),
+        }
+    } else {
+        Response::Ok
+    })
 }
 
 fn execute_drain(state: &State, instance_id: &str, from_seq: u64) -> Result<Response> {

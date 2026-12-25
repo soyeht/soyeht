@@ -47,20 +47,14 @@ struct PreferencesHarnesses: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
     .onAppear { client.refreshCustomHarnesses() }
-    .sheet(isPresented: $showingEditor) {
+    .appSheet(isPresented: $showingEditor) {
       CustomHarnessEditor(
         client: client, original: editingHarness, isPresented: $showingEditor)
     }
-    .confirmationDialog(
-      "Remove \(pendingRemoval?.name ?? "custom agent")?",
-      isPresented: Binding(
-        get: { pendingRemoval != nil },
-        set: { if !$0 { pendingRemoval = nil } })
-    ) {
-      Button("Remove", role: .destructive) { removePendingHarness() }
-      Button("Cancel", role: .cancel) { pendingRemoval = nil }
-    } message: {
-      Text("Open panes using this agent must be closed first.")
+    .questionSheet(
+      pendingRemoval.map { .removingHarness(name: $0.name, about: $0.id) }
+    ) { answer in
+      if answer == .confirm { removePendingHarness() } else { pendingRemoval = nil }
     }
   }
 
@@ -121,14 +115,14 @@ struct PreferencesHarnesses: View {
 
   private func environmentIssueText(_ issue: HarnessEnvironmentIssue) -> String {
     switch issue {
-    case .missing_shell: return "No login shell is configured; using the app environment."
-    case .unsupported_shell: return "The configured login shell is not supported."
-    case .unavailable_shell: return "The configured login shell could not be started."
-    case .probe_failed: return "The login-shell environment could not be read."
-    case .probe_timed_out: return "Reading the login-shell environment timed out."
-    case .output_too_large: return "The login shell produced too much startup output."
-    case .invalid_output: return "The login shell returned an invalid environment."
-    case .unknown: return "The login-shell environment has a problem this version does not know."
+    case .missing_shell: return ClientPolicy.harnessEnvironmentMissingShell
+    case .unsupported_shell: return ClientPolicy.harnessEnvironmentUnsupportedShell
+    case .unavailable_shell: return ClientPolicy.harnessEnvironmentUnavailableShell
+    case .probe_failed: return ClientPolicy.harnessEnvironmentProbeFailed
+    case .probe_timed_out: return ClientPolicy.harnessEnvironmentProbeTimedOut
+    case .output_too_large: return ClientPolicy.harnessEnvironmentOutputTooLarge
+    case .invalid_output: return ClientPolicy.harnessEnvironmentInvalidOutput
+    case .unknown: return ClientPolicy.harnessEnvironmentUnknown
     }
   }
 
@@ -364,36 +358,25 @@ private struct CustomHarnessEditor: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
-      HStack {
-        VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
-          Text(original == nil ? "Add custom agent" : "Edit custom agent")
-            .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
-          Text("Use an installed ACP-compatible command. No install command is ever run.")
-            .font(MacTheme.ui(MacTheme.TypeScale.caption))
-            .foregroundStyle(MacTheme.secondary)
-        }
-        Spacer()
-        Button("Cancel") { isPresented = false }.buttonStyle(.floatingSecondary)
-      }
-      field("Display name · required", text: $name, prompt: "My agent")
-      field("Command · required", text: $command, prompt: "agent-command")
-      field("Version · required", text: $version, prompt: "custom")
-      editor(
-        "Arguments · one per line", text: $arguments,
-        prompt: "acp\n--optional-flag")
-      editor(
-        "Environment · key=value per line", text: $environment,
-        prompt: "OPTION=value")
+      PreferenceSheetHeader(
+        title: original == nil ? "Add custom agent" : "Edit custom agent",
+        summary: "Use an installed ACP-compatible command. No install command is ever run."
+      ) { isPresented = false }
+      PreferenceSheetField(client, "Display name · required", text: $name, prompt: "My agent")
+      PreferenceSheetField(client, "Command · required", text: $command, prompt: "agent-command")
+      PreferenceSheetField(client, "Version · required", text: $version, prompt: "custom")
+      PreferenceSheetField(
+        client, "Arguments · one per line", text: $arguments,
+        prompt: "acp\n--optional-flag", lines: true)
+      PreferenceSheetField(
+        client, "Environment · key=value per line", text: $environment,
+        prompt: "OPTION=value", lines: true)
       Text(
         "The command inherits your login environment. PATH, HOME, USER and Soyeht profile variables cannot be overridden."
       )
       .font(MacTheme.ui(MacTheme.TypeScale.small))
       .foregroundStyle(MacTheme.muted)
-      if let failure {
-        Text(failure)
-          .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
-          .foregroundStyle(MacTheme.danger)
-      }
+      PreferenceSheetFailure(text: failure)
       HStack {
         Spacer()
         Button(original == nil ? "Add agent" : "Save changes") { save() }
@@ -404,7 +387,7 @@ private struct CustomHarnessEditor: View {
     .padding(MacTheme.Space.x24)
     .macSheetSurface(.harnessEditor)
     .foregroundStyle(MacTheme.ink)
-    .onExitCommand { isPresented = false }
+    .closesOnEscape { isPresented = false }
   }
 
   private var parsedEnvironment: [HarnessEnvironmentVariable]? {
@@ -424,33 +407,6 @@ private struct CustomHarnessEditor: View {
       && !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && !version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && parsedEnvironment != nil
-  }
-
-  private func field(_ label: String, text: Binding<String>, prompt: String) -> some View {
-    VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
-      Text(label).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
-        .foregroundStyle(MacTheme.secondary)
-      TextField(prompt, text: text).textFieldStyle(.plain).floatingField()
-        .keepsHostPathsOut(of: text, for: client)
-    }
-  }
-
-  private func editor(_ label: String, text: Binding<String>, prompt: String) -> some View {
-    VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
-      Text(label).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
-        .foregroundStyle(MacTheme.secondary)
-      TextEditor(text: text).font(MacTheme.mono(MacTheme.TypeScale.small)).scrollContentBackground(
-        .hidden
-      )
-      .overlay(alignment: .topLeading) {
-        if text.wrappedValue.isEmpty {
-          Text(prompt).font(MacTheme.mono(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.muted)
-            .padding(.horizontal, MacTheme.Space.x4).padding(.vertical, MacTheme.Space.x8)
-            .allowsHitTesting(false)
-        }
-      }
-      .floatingField(textArea: true).frame(height: 72).keepsHostPathsOut(of: text, for: client)
-    }
   }
 
   private func save() {

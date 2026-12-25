@@ -123,8 +123,7 @@ pub(super) fn discover(folder: &Path, rules: &Rules) -> Result<(Git, PathBuf)> {
     {
         return Err(Refusal::NoRepository.into());
     }
-    let limits = rules.limits.command;
-    let probe = Git::open(&folder, limits)?;
+    let probe = Git::open(&folder, rules)?;
     let printed = probe.call(["rev-parse", "--show-toplevel"]).run_any()?;
     if !printed.status.success() {
         return Err(Refusal::NoRepository.into());
@@ -139,7 +138,7 @@ pub(super) fn discover(folder: &Path, rules: &Rules) -> Result<(Git, PathBuf)> {
     let git = if root == folder {
         probe
     } else {
-        Git::open(&root, limits)?
+        Git::open(&root, rules)?
     };
     Ok((git, subfolder))
 }

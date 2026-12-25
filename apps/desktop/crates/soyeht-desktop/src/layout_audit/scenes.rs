@@ -5,7 +5,7 @@ use crate::{fixture, open_menu::Menu, theme::ThemeName, workbench::Workbench};
 use gpui::Context;
 use serde_json::{Value, json};
 use soyeht_client::{Event, keep_awake::Event as KeepAwakeEvent, login_start::Registration};
-use soyeht_protocol::EventName;
+use soyeht_protocol::{EventName, HarnessEnvironmentIssue};
 use std::path::{Path, PathBuf};
 
 /// The sizes of a window people use, and the smallest the window can be.
@@ -305,6 +305,25 @@ fn move_scenes() -> Vec<Scene> {
     scenes
 }
 
+/// The question before a quit, at its longest: as many files as it names, more, and the
+/// engine's words.
+fn quit_scene() -> Scene {
+    use soyeht_client::quit_rule::{Quit, UnsentFile};
+    Scene::new("the question before a quit", false, "ws-ci")
+        .showing(&["Keep Soyeht open"])
+        .prepared(|wb, _, _| {
+            let mut quit = Quit::Open;
+            quit.requested(true);
+            let files = ["release-notes-draft.md", "a.rs", "b.rs", "c.rs"].map(|path| UnsentFile {
+                path: path.into(),
+                refusal: Some("The disk is full. Free some space, then save again.".into()),
+                may_arrive: false,
+            });
+            quit.sent(&files);
+            wb.quit.rule = quit;
+        })
+}
+
 /// The avatar settings of a workspace.
 fn avatar_scene() -> Scene {
     Scene::new("avatar of the workspace", false, "ws-ci").prepared(|wb, scratch, cx| {
@@ -349,7 +368,7 @@ fn new_terminal_scenes() -> Vec<Scene> {
                     harness.starts_in_terminal = Some(false);
                 }
             }
-            wb.state.apply(Event::Harnesses(harnesses));
+            wb.state.apply(Event::Harnesses(harnesses, None));
         })
         .showing(&[
             "Codex (unavailable)",
@@ -367,7 +386,7 @@ fn new_terminal_scenes() -> Vec<Scene> {
                         harness.name = LONG_HARNESS_NAME.into();
                     }
                 }
-                wb.state.apply(Event::Harnesses(harnesses));
+                wb.state.apply(Event::Harnesses(harnesses, None));
                 // The same name in the header of the terminal that runs it.
                 if let Some(mut pane) = wb.state.pane("t1").cloned()
                     && let Some(running) = &mut pane.terminal_harness
@@ -383,6 +402,74 @@ fn new_terminal_scenes() -> Vec<Scene> {
             .showing(&["A harness whose"]),
     );
     scenes
+}
+
+/// Reads of the harness list a scene may have sent by the time it is drawn: opening a menu or a
+/// panel asks for the list, and only the answer to the newest read is taken.
+const READS_OF_A_SCENE: usize = 4;
+
+/// A place that asks for the list of harnesses when `open` shows it, with that read failed.
+fn unlisted_scene(
+    name: &str,
+    open: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
+) -> Scene {
+    Scene::new(name, false, "ws-ci")
+        .prepared(move |wb, _, cx| {
+            open(wb, cx);
+            fail_the_harness_list(wb);
+        })
+        .showing(&["Could not load", "Retry"])
+}
+
+/// A list of harnesses that could not be read, as the window holds it.
+fn fail_the_harness_list(wb: &mut Workbench) {
+    for _ in 0..READS_OF_A_SCENE {
+        wb.state.apply(Event::Harnesses(Vec::new(), None));
+        wb.state.apply(Event::HarnessesFailed);
+    }
+}
+
+/// What the lists of harnesses say when they could not be read, and when the engine had trouble
+/// with the machine's environment.
+fn harness_list_scenes() -> Vec<Scene> {
+    vec![
+        Scene::new(
+            "the agents that could not be read, in Preferences",
+            false,
+            "ws-ci",
+        )
+        .opened("settings:agents")
+        .prepared(|wb, _, _| fail_the_harness_list(wb))
+        .showing(&["Could not load", "Retry"]),
+        unlisted_scene(
+            "the agents that could not be read, in the + menu",
+            |wb, cx| wb.toggle_menu(Menu::NewPane, cx),
+        ),
+        Scene::new(
+            "trouble with the login shell, in Preferences",
+            false,
+            "ws-ci",
+        )
+        .opened("settings:agents")
+        .prepared(|wb, _, _| {
+            let harnesses = wb.state.harnesses().to_vec();
+            for _ in 0..READS_OF_A_SCENE {
+                let issue = HarnessEnvironmentIssue::ProbeTimedOut;
+                wb.state
+                    .apply(Event::Harnesses(harnesses.clone(), Some(issue)));
+            }
+        })
+        .showing(&["Reading the login-shell environment timed out."]),
+        unlisted_scene("the agents to race on that could not be read", |wb, cx| {
+            wb.toggle_menu(Menu::Race("claude".into()), cx)
+        }),
+        unlisted_scene("the runners of a task that could not be read", |wb, cx| {
+            wb.edit_new_task(cx, |form| {
+                form.choice = Some(crate::tasks_ui::NewChoice::Runner)
+            })
+        })
+        .opened("new-task"),
+    ]
 }
 
 /// Questions, notices and sheets the window puts up by itself or on request.
@@ -421,7 +508,7 @@ fn window_scenes() -> Vec<Scene> {
     );
     scenes.push(
         Scene::new("the question closing a workspace", false, "ws-ci")
-            .prepared(|wb, _, _| wb.closing_workspace = Some("ws-ci".to_owned())),
+            .prepared(|wb, _, _| wb.closing_workspace = Some(("ws-ci".to_owned(), Vec::new()))),
     );
     scenes
 }
@@ -433,10 +520,57 @@ pub(super) fn all() -> Vec<Scene> {
     scenes.extend(opened_scenes());
     scenes.extend(move_scenes());
     scenes.push(avatar_scene());
+    scenes.push(quit_scene());
     scenes.extend(new_terminal_scenes());
+    scenes.extend(harness_list_scenes());
     scenes.extend(power_scenes());
     scenes.extend(window_scenes());
+    scenes.extend(picker_scenes());
     scenes
+}
+
+/// The picker of another machine's folders, with a listing and with none.
+fn picker_scenes() -> [Scene; 2] {
+    let listed = Scene::new("the folder picker of another machine", false, "ws-ci");
+    let failed = Scene::new("the folder picker that could list nothing", false, "ws-ci");
+    [
+        listed.prepared(|wb, _, cx| {
+            picker(wb, cx, |wb, ticket| {
+                crate::folder_flow::listed(wb, ticket, long_folders())
+            });
+        }),
+        failed.prepared(|wb, _, cx| {
+            picker(wb, cx, |wb, ticket| {
+                // The longest of its sentences.
+                let why = soyeht_protocol::client_policy::FOLDER_PICKER_NO_ANSWER_MACOS;
+                crate::folder_flow::not_listed(wb, ticket, why);
+            });
+        }),
+    ]
+}
+
+/// Opens the folder picker and has `hear` answer what it asked for.
+fn picker(
+    wb: &mut crate::workbench::Workbench,
+    cx: &mut gpui::Context<crate::workbench::Workbench>,
+    hear: fn(&mut crate::workbench::Workbench, u64),
+) {
+    crate::folder_flow::open(wb, |_, _, _| {}, cx);
+    hear(wb, crate::workbench::machines::testing::last_ticket(wb));
+}
+
+/// A listing that is long in every way: a deep path, more folders than the list shows, one with a
+/// very long name, and not all of them.
+fn long_folders() -> soyeht_protocol::FolderListResult {
+    let mut folders = vec!["a folder with a very long name ".repeat(8)];
+    folders.extend((1..40).map(|at| format!("project-{at}")));
+    soyeht_protocol::FolderListResult {
+        path: format!("/home/ana{}", "/a-deep-folder".repeat(12)),
+        parent: Some("/home".to_owned()),
+        roots: None,
+        folders,
+        truncated: true,
+    }
 }
 
 /// Renders `scene` at `size` and returns the frame it settles on.

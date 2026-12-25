@@ -310,6 +310,18 @@ the new window's, to scan again. The app never sends `confirmTailnet` to an engi
 refusal under them, in place of a code. `contracts/vectors/pairing-approval.json` and
 `pairing-comparison.json` are passed by the client's tests.
 
+**A failure in the Mac's pairing sheet.** The window's alert is not shown while a sheet is attached, so
+the sheet says the failures of its own calls, at once and in itself. A `device.pair.start` that does not
+succeed is shown as the desktop client shows it, in place of the code and of the instruction to scan:
+`pairingUnavailable`, with the engine's own words under it, and no spinner. That stays until the
+window is asked for again, whatever else the sheet does, and the answer of a request that a later one
+superseded is dropped. A denial or a revocation
+asked from the sheet that does not succeed is said in the engine's words, and the request or the device
+stays. A call that fails after the sheet was closed is told by the window's alert, so an approval, which
+closes the sheet, is never silent. The other sheets of the Mac, iPhone and iPad that wait on the engine
+follow the same rule with one piece (`SheetFailure`). Nothing of what the engine accepts or refuses
+changes.
+
 Only the signed Soyeht app opens the window, decides a request or revokes a device, on every
 system where the engine attests it (ADR 0162, 0163): a shell, the command line, a script or a terminal a paired device opened on
 the local endpoint gets `forbidden_role` and no window opens, so it cannot put an approval prompt
@@ -388,6 +400,7 @@ only from the engine of its own computer (contract 22, section 7).
 | `settings.set`, `harness.custom.*`, `skills.*` | yes | yes | no | no |
 | `project.trust.set` (trust a folder, contract 18) | yes, in the signed app where the system can attest it (macOS) | yes | no | no |
 | `avatar.*` (the avatar library and a workspace's avatar, contract 19), `project.folder.create` | yes | yes | no | no |
+| `folder.list` (the folders of the engine's machine, to choose a workspace's folder from another computer, contract 22, section 6) | yes | yes | no | no |
 | `task.worktree.clean`, closing web panes | yes | yes | no (web close: own workspace) | no (web close: own workspace) |
 
 **2.5 The local endpoint on Windows (ADR 0086).** Windows has no Unix socket in the
@@ -490,10 +503,23 @@ for queries). Paginated lists: `{items, nextCursor?}` with `limit`.
 **Workspaces**: `workspace.list`, `workspace.create {name, path}`,
 `workspace.rename {workspaceId, name}`, `workspace.close`, `workspace.focus`
 (focus is **per client**, not global: tapping on iPhone does not move the Mac keyboard).
+Each client also keeps, in memory only, the workspace its window is on and the pane last left in
+each workspace: going back to a workspace selects that pane, and when the workspace on screen goes,
+whoever closed it, the window moves to the one after it, else the one before it. Nothing else the
+engine says moves the window, and it never leaves the selection on a pane of another workspace. An
+answer that names a new pane selects it only while the window is still where it was asked for
+(`contracts/vectors/workspace-return.json`).
 
 **Panes**: `pane.create {workspaceId, mode: "terminal"|"agent"|"editor", harness?,
-model?, effort?, permission?, cwd|worktree?, taskId?, name?}` →
-`{paneId, binding?}`; `pane.close`, `pane.rename`, `pane.arrange
+model?, effort?, permission?, cwd|worktree?, taskId?, name?, cols?, rows?}` →
+`{paneId, binding?}` (a client that knows where the pane will be drawn sends the size its view will
+have, for a shell and for a harness that runs in the terminal: a program writes its first lines for
+the size it starts at, and the history keeps them; without `cols` and `rows` the size is
+`terminal.defaultCols` by `terminal.defaultRows`, and the view resizes the pane when it draws it. These start so: a pane opened from a phone or a tablet, which sizes a pane only while it
+holds it (contract 28); one the Windows and Linux app opens before its first frame; and every terminal
+the engine opens itself, for a task, for an agent, from the command line or for a session that moved
+here. A pane that is opened again starts at the size it had. A terminal that shows a notice over its
+screen has fewer rows than were asked for); `pane.close`, `pane.rename`, `pane.arrange
 {workspaceId, layout}` (layout is shared and changes only through this request),
 `pane.focus` (per client), `pane.resize {cols, rows}` (policy: the engine uses
 size from the last human client to resize; a phone that shows the raw terminal holds the size
@@ -525,24 +551,53 @@ localId, generation, seq, complete`,
 `pane.stream.subscribe {paneId, from: "tail" | {streamId, offset}}` /
 `pane.stream.unsubscribe` (§6),
 `agent.message {targetPaneId | targetName, inReplyTo?, text, idempotencyKey}` →
-`{promptId, queued, messageId}` (an agent pane, or a terminal pane with its binding, queues a
-prompt in an agent pane of any workspace, contract 04 R17; exactly one of `targetPaneId` and `targetName` names the
+`{promptId, queued, messageId, delivery?, reason?}` (an agent pane, or a terminal pane with its binding, queues a
+prompt in an agent pane of any workspace, contract 04 R17, or stores a message for a terminal pane that
+runs a known harness, below; exactly one of `targetPaneId` and `targetName` names the
 recipient, a name is compared without case, accents or surrounding space; `inReplyTo` is the `m:ID`
-of the message being answered, and when it names a message the sender has open, the reply goes to
+of the message being answered, and when it names a message the sender has open (for a terminal pane, one the
+engine still keeps), the reply goes to
 the pane that sent that message, whatever workspace that pane is in and whatever panes of that name
-the sender's own workspace holds; otherwise a name that exactly one agent pane of the sender's own
-workspace carries is that pane, and when the own workspace has none or several, the agent panes of
-every workspace count and several are `invalid_params` that lists them; `inReplyTo` is only a hint,
-so a stale or unknown one is ignored; a web page and a terminal pane are never candidates for a name, and a name or an id
+the sender's own workspace holds; otherwise a name that exactly one candidate of the sender's own
+workspace carries is that pane, and when the own workspace has none or several, the candidates of
+every workspace count and several are `invalid_params` that lists them; the candidates are the agent
+panes and the terminal panes that run a known harness other than Gemini CLI (contract 29, section 2), so a
+terminal and an agent of one name are ambiguous; `inReplyTo` is only a hint, so a stale or unknown one is ignored; a web page and a
+terminal pane that runs that one, a shell or any other program are never candidates, and a name or an id
 that is one is `not_found` with the reason: a page has no recorded creator to receive messages, and
-a terminal pane cannot receive messages yet) and `agent.list` (the agent panes of every workspace
+the terminal runs no harness Soyeht knows, or one that takes no message; a sender in a terminal pane whose command
+was run by the server a harness shares between panes, or whose parent processes the engine cannot read, is
+`sender_unidentified`, on macOS and Linux, contract 29 H6) and `agent.list` (the agent panes of every workspace
 that the caller can message and the terminal panes that run a known harness (contract 05, "The harness a terminal
-pane runs"), which are named and take no message yet, its own workspace first, each as `{paneId, name, harness,
-kind, workspaceName}` with `kind` `agent` or `terminal`),
+pane runs"), its own workspace first, each as `{paneId, name, harness, kind, workspaceName, canReceive?, reason?}`
+with `kind` `agent` or `terminal`; a `terminal` item says with `canReceive` whether it takes a message and in
+`reason` why the engine cannot type one there),
 `pane.record.set {on}` (do not record this pane's screen; contract 07 §2).
 `pane.commands.list {paneId}` → `{paneId, items: [{name, description, inputHint?}]}`,
 the slash commands the harness last advertised with ACP
 `available_commands_update` (ADR 0075).
+
+**A message to a terminal pane.** What the terminals run is read before the recipient is looked for, when the
+name or the id may be a terminal's (as fresh as `agent.list`'s, contract 05). The message is stored in the
+transaction that answers, in the order the engine accepts the messages, whoever sends them, and survives a
+restart; a repeat by the same sender with the same `idempotencyKey` gives the first answer and stores nothing. In
+the answer `promptId` is the stored message, `messageId` differs from that of every stored message (one character
+longer when the short ones are crowded), and none of it is a delivery: `delivery` is `waiting` for a harness Soyeht
+started with hooks that tell its turns, with a `reason` (`behind`, `question`, else `busy`), and `held` for any other,
+whose message is the person's to paste, with a `reason`: `by_hand` for a harness the person started and
+whose state nothing tells now (every one, since what a harness reports is not used for this yet), `unverified` for
+one Soyeht started that nothing tells the turns of, which on Windows is every one. `agent.list` gives the reason of a
+held one too. No part of the engine types an agent's message yet, none offers the paste, so none is answered `typing_now`,
+and a client learns nothing of a message from the snapshot or an event: it expires unread, so the texts of the MCP
+server tell a sender to tell the person itself. A reply (`inReplyTo`) of a harness in a
+terminal pane finds the pane that wrote the message by the same rows. The same rate holds
+as for an agent pane (`agentMessagesPerWindow` for each sender and recipient). The words, once reduced, are at
+most one terminal input (`inputChunkBytes`) less the 1024 bytes kept for what the engine types around
+them; longer ones are `invalid_params` with the limit in the message, and a sender writes a file and sends its
+path. A pane has at most `terminalMessagesPending` open messages, of which one sender has at most
+`terminalMessagesPerSender`; the next is `pane_busy` with the count. A message is open at most
+`terminalMessageTtlSec`, after which it is `expired`, whether or not anyone sends again; one that ended is kept as long again, so a reply to it still
+resolves. The recipient's permission mode is not asked (the harness's own approval prompts decide).
 
 `agent.report_problem {kind, text, idempotencyKey}` → `{attentionId, message}` (an agent or chief pane,
 with or without a task: its task or its environment looks broken). `kind` is `tool_failed`,
@@ -587,7 +642,9 @@ column pairs. Mutations name a base revision when they change existing text;
 the complete shapes and limits are generated from `contracts/protocol.json`.
 `file.save` is not a mutation of the contract: it asks the engine to save now and answers with the
 document as it is (accepted, not the outcome); the outcome is `file.saved`, or `saveFailure` on the
-next `file.read` and the `file.save_failed` event.
+next `file.read` and the `file.save_failed` event. During a conflict it writes nothing unless `keep`
+says which text stays (contract 09, item 15). With `keep` the conflict has ended when it answers:
+with `disk` the document is the outcome and its text has changed, with `draft` the save follows.
 
 **Experiment (contract 05 §4)**: `experiment.record.set {paneId, on}`,
 `experiment.export {from, to}` → `{path, bytes}`, `experiment.metrics`,
@@ -600,7 +657,8 @@ closed source `not_probed | native_session`),
 `push.register|unregister`, `settings.get`/`settings.set {key, value}`
 (schema-typed keys), `skills.list {workspaceId?}` → `{items, userDirectory,
 workspaceDirectory?}` and `skills.read|create|update|delete` over the user's and
-a workspace's skill folders (ADR 0075), `engine.status` → `{version, generation,
+a workspace's skill folders (ADR 0075; while a delete removes the folder, a change of that skill is
+refused with `stale_version`), `engine.status` → `{version, generation,
 ptyd: {connected, version, generation}, db: {id, schemaVersion},
 reachability?: {remote, reason?}, keepsRunningAfterLogout?}` (the last one: contract 22,
 section 6). `engine.reachability_changed` (transient)
@@ -635,12 +693,19 @@ sends against them (ADR 0090).
   `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`,
   `usage`, `terminal_output {terminalId, bytes}`, `config_option_update`,
   `subagent {subagent}`); message, thought, tool, plan and subagent updates
-  carry `subagentId` when a harness subagent owns them (contract 04 §2.7)
+  carry `subagentId` when a harness subagent owns them (contract 04 §2.7).
+  `config_option_update` carries `text`, the line the engine put in the transcript for the
+  change, when the engine sends it: a client shows that line and words none of its own; without
+  it the client adds no row and the transcript read brings it
   The engine commits the agent records it reads together, so a `pane.update` of a kind
   that carries the whole message so far (message, thought, tool, plan, usage, subagent) is
   coalesced per commit: a client must not rely on seeing the intermediate states of a message,
   only on each update holding it up to that point and the last one holding all of it.
-- `pane.turn_ended {promptId, stopReason}`, `pane.queued {n, promptIds, agentMessage?, paneName?}` (`agentMessage` and `paneName` name the sender and the recipient when the prompt is a message from another pane, ADR 0188)
+- `pane.turn_ended {promptId, stopReason}`, `pane.queued {n, promptIds, draft, agentMessage?, paneName?}` (`agentMessage` and `paneName` name the sender and the recipient when the prompt is a message from another pane, ADR 0188).
+  `promptIds` is the whole queue of the pane, in order (`n` of them), without the engine's own
+  continuation package, which the snapshot's `agent.queue` does name (contract 04), and `draft` is
+  true while a person's unsent text holds that queue, so that no automatic prompt starts
+  (`pane.draft`, contract 03 R21).
 - `pane.queue.paused {paneId, paused, reason}`,
   `pane.queue.resumed {paneId, paused}`. A steering event is introduced
   only with the proven steering method described by contract 04.
@@ -692,6 +757,19 @@ sends against them (ADR 0090).
   at H. Barrier: no live byte before `replay_done`; no skip between replay
   end and live output. The client resets the terminal before applying
   replay with `reset: true`.
+  `stream.replay_start` also carries `sizes: [{fromOffset, cols, rows}]` when the engine knows them
+  (ADR 0224): the sizes the terminal had while the bytes of `[fromOffset, toOffset)` were written,
+  oldest first, at most `limits.terminalSizes` of them. Each holds up to the next one, and the first
+  is the one in force at the start of the replay. A program writes for the size its terminal has, so a
+  client lays each stretch out at its own size and then fits the result to its view. The bytes before
+  the first size, and all of them when `sizes` is absent, are of a size nobody noted (history from
+  before the list, or a list that could not be read): the client lays them out at the size of its
+  view. A size at or past `toOffset` is of output still to come. When a pane changed size more
+  often than the limit, the oldest bytes carry the oldest size kept. After that,
+  `stream.resized {streamId, generation, size: {fromOffset, cols, rows}}` tells a subscriber that the
+  output from `fromOffset` on is written at a new size; it can arrive before or after the bytes at
+  that offset. A client that does not know either is not wrong, and draws as before. Neither asks for
+  anything: nobody sizes a pane to read it (contract 28).
   A pane that does not record its screen (`pane.record.set {on: false}`, or `record.default`
   off) holds the tail in memory only, and holds the same window: the engine joins the short
   reads a terminal hands over into records of a few KiB, so that its bound on the records
@@ -739,10 +817,17 @@ what is missing and that nothing was installed. Features that do not need Git ke
 and a later request succeeds once Git is installed),
 `file_not_text` (a file the editor was asked to open is not UTF-8 text) and `file_too_large`
 (it exceeds the editor's size limit); a client shows both in the editor pane, not as a dialog
-(ADR 0094),
+(ADR 0094). `file_too_large` is also the answer to a language request about a file with more text
+than its language server is given (contract 09, item 12); the file stays open and editable. Also
 `too_many_open_files` (the supervisor had no descriptor left to start a pane's process with: the
 person's panes need more open files than the limit of the supervisor allows; the pane that could
 not start says so, and a start may pass when another pane closes, ADR 0169),
+`folder_unanswered` (`folder.list` did not read the folder within `folderListTimeoutSec`, or a read
+of it, or too many reads, are still running; on a Mac the engine may be waiting on a permission
+question on that Mac's screen, contract 22, section 6),
+`sender_unidentified` (`agent.message` from a terminal pane: the engine cannot tell that the binding is the one of the
+pane the command runs in; the message says how to start the harness so that it can send, and nothing is stored,
+contract 29 H6, ADR 0223),
 `push_unavailable` (`push.register` while the engine cannot send alerts, §2.3; nothing is stored),
 `terminal_only` (`pane.view.say` for a pane whose screen the engine cannot know: the person types in the terminal, contract 28 §5), `harness_busy` (`pane.view.say` while the engine is not told the harness waits at its prompt: the client keeps the message and sends it when the page says `idle`, contract 28 §5), `connection_limit_reached` (the `hello` of a known device that already holds the connections of section 8, §2.1),
 `pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),

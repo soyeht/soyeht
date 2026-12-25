@@ -10,6 +10,7 @@ struct EditorTabBar: View {
   @Bindable var client: EngineClient
   let selected: SoyehtProtocol.FileDocument
   @Environment(\.askToClosePane) private var askToClosePane
+  @Environment(PaneMenuAvailability.self) private var menu
   @Environment(\.paneFocusTarget) private var paneFocusTarget
 
   private var workspaceId: String { selected.workspaceId }
@@ -56,10 +57,11 @@ struct EditorTabBar: View {
     client.editorFiles[selected.fileId]?.agentCursors.values.sorted { $0.name < $1.name }.first
   }
 
-  /// Shortcuts act only for the editor pane the person is working in. A key that is not taken goes
-  /// on to the Pane menu, as from a terminal.
+  /// Shortcuts act only for the editor pane the person is working in, and not while an overlay or
+  /// a sheet has the keyboard: the monitor sees the keys of those too. A key that is not taken
+  /// goes on to the Pane menu, as from a terminal.
   private func handle(_ shortcut: EditorTabShortcut) -> Bool {
-    guard client.selectedPaneId == selected.paneId else { return false }
+    guard menu.panesTakeKeys, client.selectedPaneId == selected.paneId else { return false }
     switch shortcut {
     case .close:
       if let tab = tabs.first(where: { $0.paneId == selected.paneId }) { requestClose(tab) }

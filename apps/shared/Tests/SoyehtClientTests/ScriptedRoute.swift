@@ -112,4 +112,49 @@
     }
     return condition()
   }
+
+  /// Whether `loop`, a client's connection loop, ends: nothing of it dials or writes after that,
+  /// whatever time passes.
+  @MainActor func loopEnds(_ loop: Task<Void, Never>) async -> Bool {
+    var ended = false
+    Task {
+      await loop.value
+      ended = true
+    }
+    return await settles(within: 10000) { ended }
+  }
+
+  /// Time a test holds: it passes only when the test says, and `looks` counts the times a waiting
+  /// client looked for a wake.
+  final class HandClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var instant = ContinuousClock.now
+    private var slept = 0
+
+    var looks: Int { lock.withLock { slept } }
+    func pass(_ duration: Duration) { lock.withLock { instant = instant.advanced(by: duration) } }
+
+    var rest: RestClock {
+      RestClock(
+        now: { self.lock.withLock { self.instant } },
+        sleep: { _ in
+          self.lock.withLock { self.slept += 1 }
+          try await Task.sleep(for: .milliseconds(2))
+        })
+    }
+  }
+
+  /// `count` dials were made and `condition` holds, and there are still `count` after the waiting
+  /// client has looked again.
+  @MainActor func onlyDials(
+    _ count: Int, _ launcher: ScriptedLauncher, _ clock: HandClock,
+    where condition: () -> Bool = { true }
+  ) async -> Bool {
+    guard await settles(within: 10000, { launcher.launches.count == count && condition() }) else {
+      return false
+    }
+    let seen = clock.looks
+    return await settles(within: 10000) { clock.looks >= seen + 3 }
+      && launcher.launches.count == count
+  }
 #endif
