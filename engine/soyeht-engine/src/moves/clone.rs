@@ -266,11 +266,12 @@ fn remove(core: &mut Core, folder: PathBuf, said: Option<&'static str>) -> Resul
     )
 }
 
-/// The folder a move that ended made for a clone no project owns: the row names it and no
-/// workspace does yet, which `adopt` does in the same change that makes the project.
+/// The folder a move that ended made for a clone no project owns: the target's row names it and
+/// no workspace does yet, which `adopt` does in the same change that makes the project. A source's
+/// row names a folder of the person's, which nothing of a move removes.
 pub(super) fn abandoned(row: &MoveRow) -> Option<PathBuf> {
-    match (&row.workspace_id, &row.repository) {
-        (None, Some(folder)) => Some(PathBuf::from(folder)),
+    match (&row.side, &row.workspace_id, &row.repository) {
+        (MoveSide::Target, None, Some(folder)) => Some(PathBuf::from(folder)),
         _ => None,
     }
 }

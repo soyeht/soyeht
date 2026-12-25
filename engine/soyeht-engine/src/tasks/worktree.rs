@@ -184,7 +184,7 @@ impl WorktreePort for CommandWorktree {
 
     fn clean(&mut self, repository: &Path, worktree: &Path, branch: &str) -> Result<CleanOutcome> {
         let (listing, location) = self.list(ReadOnlyGit::prepare_with, repository, branch)?;
-        match location {
+        let listed = match location {
             BranchLocation::BranchOnly => {
                 return Ok(CleanOutcome {
                     cleaned: true,
@@ -194,11 +194,11 @@ impl WorktreePort for CommandWorktree {
             BranchLocation::Missing => {
                 return refused("Task branch is not registered");
             }
-            BranchLocation::Worktree(path) if Path::new(&path) != worktree => {
+            BranchLocation::Worktree(path) if named(Path::new(&path)) != named(worktree) => {
                 return refused("Task branch is checked out in another worktree");
             }
-            BranchLocation::Worktree(_) => {}
-        }
+            BranchLocation::Worktree(path) => path,
+        };
         if let Some(reason) = cleanup_refusal(&listing, branch)? {
             return refused(reason);
         }
@@ -218,7 +218,7 @@ impl WorktreePort for CommandWorktree {
             ],
         )?;
         if output.status.success() {
-            validate_cleaned(checked_json(output)?, worktree, branch)?;
+            validate_cleaned(checked_json(output)?, &listed, branch)?;
             return Ok(CleanOutcome {
                 cleaned: true,
                 reason: None,
@@ -389,10 +389,11 @@ fn process_uses(worktree: &Path) -> Result<bool> {
     Err(errors::worktree_unavailable(bounded_reason(&output.stderr)))
 }
 
-fn validate_cleaned(value: Value, worktree: &Path, branch: &str) -> Result<()> {
+/// `listed` is the worktree as `wt` spelled it when it was still there.
+fn validate_cleaned(value: Value, listed: &str, branch: &str) -> Result<()> {
     if value.get("kind").and_then(Value::as_str) != Some("worktree")
         || value.get("branch").and_then(Value::as_str) != Some(branch)
-        || value.get("path").and_then(Value::as_str) != worktree.to_str()
+        || value.get("path").and_then(Value::as_str) != Some(listed)
         || value.get("branch_outcome").and_then(Value::as_str) != Some("not_attempted")
     {
         return Err(errors::worktree_unavailable(
@@ -409,14 +410,27 @@ fn refused(reason: impl Into<String>) -> Result<CleanOutcome> {
     })
 }
 
+/// The folder `path` as the system names it. One that cannot be resolved is compared as it is.
+pub(crate) fn named(path: &Path) -> PathBuf {
+    soyeht_platform::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+}
+
+/// The worktree `wt` answered with. A pane works in it, so its path is made canonical whatever way
+/// `wt` spelled it: an agent's file is reached without following a link.
 fn checked_prepared(path: String, branch: &str) -> Result<PreparedWorktree> {
-    if !Path::new(&path).is_absolute() || !Path::new(&path).is_dir() {
+    let path = Path::new(&path);
+    if !path.is_absolute() || !path.is_dir() {
         return Err(errors::worktree_unavailable(
             "Worktree returned a missing or relative path",
         ));
     }
+    let canonical = soyeht_platform::fs::canonicalize(path)
+        .map_err(|error| errors::worktree_unavailable(error.to_string()))?;
     Ok(PreparedWorktree {
-        path,
+        path: canonical
+            .to_str()
+            .ok_or_else(|| errors::worktree_unavailable("Worktree path must be UTF-8"))?
+            .into(),
         branch: branch.into(),
     })
 }

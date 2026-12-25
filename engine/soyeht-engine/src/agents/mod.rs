@@ -476,6 +476,7 @@ impl Core {
         pane.stored = saved;
         if pane.stored.closed {
             pane.screen.release();
+            self.remove_damaged_history(id);
             self.supervisor_retry.dispatch_retries.forget_lost_tasks(id);
         }
         let model_before = self
