@@ -542,7 +542,7 @@ fn picker_scenes() -> [Scene; 2] {
         failed.prepared(|wb, _, cx| {
             picker(wb, cx, |wb, ticket| {
                 // The longest of its sentences.
-                let why = soyeht_protocol::client_policy::FOLDER_PICKER_NO_ANSWER;
+                let why = soyeht_protocol::client_policy::FOLDER_PICKER_NO_ANSWER_MACOS;
                 crate::folder_flow::not_listed(wb, ticket, why);
             });
         }),
@@ -567,6 +567,7 @@ fn long_folders() -> soyeht_protocol::FolderListResult {
     soyeht_protocol::FolderListResult {
         path: format!("/home/ana{}", "/a-deep-folder".repeat(12)),
         parent: Some("/home".to_owned()),
+        roots: None,
         folders,
         truncated: true,
     }
