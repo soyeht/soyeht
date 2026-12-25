@@ -126,6 +126,9 @@ APPLE_AREAS = (
 # test_gate_plan scans the engine and desktop sources, test_gate_plan_apple the Swift tests, and each fails
 # on a read that is not here.
 CROSS_READS = (
+    # The AppImage launcher, which a test of `soyeht uninstall` reads for the folder it copies the
+    # programs into: `include_str!` in `soyeht-cli`.
+    ("apps/desktop/packaging/linux/AppRun", ("engine",), ("soyeht-cli",)),
     ("apps/mac/SoyehtMac.xcodeproj/", ("engine",), ("soyeht-engine",)),
     ("apps/mac/Resources/Fonts/", ("swift", "desktop", "ios_app"), ()),
     # A test of the shared package reads the sources of the iPhone app (`NoProgramStartTests`).
@@ -178,6 +181,7 @@ MACOS_ENGINE = (
     "engine/soyeht-engine/src/accept_loop.rs",
     "engine/soyeht-engine/src/agents/filesystem/unix.rs",
     "engine/soyeht-engine/src/editor/trash.rs",
+    "engine/soyeht-engine/src/folder_list/tests.rs",
     "engine/soyeht-engine/src/keep_awake/",
     "engine/soyeht-engine/src/machine.rs",
     "engine/soyeht-engine/src/network/unix.rs",

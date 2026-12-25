@@ -49,7 +49,10 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
             let layout = Layout::current(profile, directory)?;
             let manager = Manager::new(&layout, &Real);
             match *action {
-                "uninstall" => manager.uninstall(&components)?,
+                "uninstall" => {
+                    let unseen = manager.uninstall(&components)?;
+                    return report_uninstalled(&manager, &components, unseen);
+                }
                 "start" => manager.start(&components)?,
                 _ => manager.stop(&components)?,
             }
@@ -105,6 +108,25 @@ pub(crate) fn report(
         })
         .collect();
     written(statuses, warning)
+}
+
+/// What a report warns of when unit files were removed with no service manager to tell.
+const UNSEEN_UNITS: &str = "the command worked; the user service manager cannot be reached from \
+     here, so the unit files and their links were removed, and the manager drops the units when it \
+     next starts";
+
+/// [`report`] of an uninstall, which says so when `unseen`
+/// (what [`Manager::uninstall`] answered).
+pub(crate) fn report_uninstalled(
+    manager: &Manager<'_, impl Commands>,
+    components: &[Component],
+    unseen: bool,
+) -> Result<Value> {
+    let mut result = report(manager, components)?;
+    if unseen {
+        result["warning"] = serde_json::json!(UNSEEN_UNITS);
+    }
+    Ok(result)
 }
 
 /// One line: a tool can print a page.

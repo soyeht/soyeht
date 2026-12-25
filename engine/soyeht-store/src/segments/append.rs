@@ -6,7 +6,7 @@
 
 use super::{
     CHECKSUM, Entry, Error, HEADER, Log, MAGIC, Record, Result, Segment, SharedRecord, filename,
-    flush_directory, flush_to_disk,
+    sizes,
 };
 use soyeht_platform::{fs::OpenOptionsPrivateExt, hold_cost};
 use soyeht_protocol::limits;
@@ -19,18 +19,22 @@ use std::{
 /// Records with their place in the segment files, ready to be written with no lock held.
 pub struct Append {
     directory: PathBuf,
+    /// Where the log ended, which is where the first record goes on.
+    from: u64,
     /// Segments retention let go of, whose files go before the new records are written.
     expired: Vec<u64>,
     /// Segments past the first one written, newest first, whose files a write that failed may have
     /// left. They go before a byte changes: a file is there only while the one before it is
     /// whole, so whoever opens the log finds a torn record in the newest file or nowhere.
     leftovers: Vec<u64>,
-    pub(super) parts: Vec<Part>,
+    parts: Vec<Part>,
+    /// What the write changes in the sizes the output was written at.
+    sizes: Option<sizes::Change>,
 }
 
 /// The records one write puts in one segment file.
-pub(super) struct Part {
-    pub(super) number: u64,
+struct Part {
+    number: u64,
     /// The write creates the file.
     creates: bool,
     /// Where the first record goes: what the file holds from there on is of a write that failed.
@@ -43,6 +47,8 @@ impl Log {
     /// Gives `records`, which go on from the end of the log, their place in the segment files.
     /// Retention is applied here: what it lets go of is not read any more, and the write removes
     /// its files. The records are the log's once [`Log::commit`] has the write that succeeded.
+    /// The sizes of that output go with it (ADR 0224). With no records the write says the ones the
+    /// log owes (see [`Log::owes_size`]).
     /// A log whose files take no write refuses them (see [`Log::is_writable`]).
     pub fn prepare(&mut self, records: Vec<SharedRecord>) -> Result<Append> {
         if !self.is_writable() {
@@ -91,6 +97,8 @@ impl Log {
             .map_or(first, |part| part.number.max(self.attempted));
         Ok(Append {
             directory: self.directory.clone(),
+            from: self.next,
+            sizes: self.sizes.prepare(self.first_offset(), next),
             expired: self.expired.clone(),
             leftovers,
             parts,
@@ -126,7 +134,7 @@ impl Log {
     /// and owe their flush (see [`Log::take_unsynced`]). One write at a time: a write prepared
     /// before another was taken in is refused.
     pub fn commit(&mut self, append: &Append) -> Result<()> {
-        if append.from() != Some(self.next) {
+        if append.from != self.next {
             return Err(Error::InvalidTerminalRecord);
         }
         for part in &append.parts {
@@ -145,7 +153,12 @@ impl Log {
         }
         self.directory_unsynced |= append.changes_directory();
         self.expired.clear();
-        self.attempted = append.parts.last().map_or(0, |part| part.number);
+        if let Some(last) = append.parts.last() {
+            self.attempted = last.number;
+        }
+        if let Some(change) = &append.sizes {
+            self.sizes.commit(change);
+        }
         Ok(())
     }
 }
@@ -157,23 +170,6 @@ impl Append {
         if hold_cost::is_holding() {
             return Err(Error::SegmentWriteUnderLock);
         }
-        self.write_files(false)
-    }
-
-    /// Where the first record starts.
-    fn from(&self) -> Option<u64> {
-        let (entry, _) = self.parts.first()?.records.first()?;
-        Some(entry.from)
-    }
-
-    /// Whether the write creates or removes a file.
-    pub(super) fn changes_directory(&self) -> bool {
-        !self.expired.is_empty()
-            || !self.leftovers.is_empty()
-            || self.parts.iter().any(|part| part.creates)
-    }
-
-    pub(super) fn write_files(&self, flush: bool) -> Result<()> {
         for number in self.expired.iter().chain(&self.leftovers) {
             match fs::remove_file(self.directory.join(filename(*number))) {
                 Ok(()) => {}
@@ -183,17 +179,25 @@ impl Append {
             }
         }
         for part in &self.parts {
-            part.write(&self.directory, flush)?;
+            part.write(&self.directory)?;
         }
-        if flush && self.changes_directory() {
-            flush_directory(&self.directory)?;
+        // Last, so nothing that is made again writes a line twice.
+        if let Some(sizes) = &self.sizes {
+            sizes.write();
         }
         Ok(())
+    }
+
+    /// Whether the write creates or removes a file.
+    fn changes_directory(&self) -> bool {
+        !self.expired.is_empty()
+            || !self.leftovers.is_empty()
+            || self.parts.iter().any(|part| part.creates)
     }
 }
 
 impl Part {
-    fn write(&self, directory: &Path, flush: bool) -> Result<()> {
+    fn write(&self, directory: &Path) -> Result<()> {
         // A segment starts with its header, which a write that creates one puts there.
         let start = if self.creates { 0 } else { self.start };
         let mut bytes = Vec::with_capacity((self.end - start) as usize);
@@ -213,11 +217,7 @@ impl Part {
         let mut file = options.open_no_follow(&path)?;
         file.set_len(start)?;
         file.seek(SeekFrom::Start(start))?;
-        put(&mut file, &bytes)?;
-        if flush {
-            flush_to_disk(&file, &path)?;
-        }
-        Ok(())
+        Ok(put(&mut file, &bytes)?)
     }
 }
 

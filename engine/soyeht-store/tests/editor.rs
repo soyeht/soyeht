@@ -317,12 +317,18 @@ fn history_retention_enforces_both_the_count_and_byte_caps_in_the_transaction() 
     assert_eq!(count_limited.items.len(), 200);
     assert_eq!(count_limited.items.last().unwrap().revision, "3");
 
+    // The newest three stay whatever their size.
     let large = "x".repeat(27 * 1024 * 1024);
-    save_version(&mut store, &version(203, large.clone()));
-    save_version(&mut store, &version(204, large));
+    for revision in 203..=206 {
+        save_version(&mut store, &version(revision, large.clone()));
+    }
     let byte_limited = store.file_history("file-1", None, 200).unwrap();
-    assert_eq!(byte_limited.items.len(), 1);
-    assert_eq!(byte_limited.items[0].revision, "204");
+    let revisions: Vec<_> = byte_limited
+        .items
+        .iter()
+        .map(|item| &*item.revision)
+        .collect();
+    assert_eq!(revisions, ["206", "205", "204"]);
 }
 
 #[test]

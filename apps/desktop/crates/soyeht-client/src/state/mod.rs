@@ -3,16 +3,25 @@
 //! without a window or a connection.
 
 use crate::{
-    agent::AgentView, avatars::Avatars, catalogue::Catalogue, editor::Editors, event::Event,
-    new_agent::NewAgent, pairing::Pairing, preferences::Preferences, screen::TerminalScreen,
-    snapshot::Snapshot, trust::Trusts, writing::Writings,
+    agent::AgentView,
+    avatars::Avatars,
+    catalogue::Catalogue,
+    editor::Editors,
+    event::Event,
+    new_agent::NewAgent,
+    pairing::Pairing,
+    preferences::Preferences,
+    screen::TerminalScreen,
+    snapshot::{Snapshot, offers},
+    trust::Trusts,
+    writing::Writings,
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AgentCommand, AttentionItem, EngineReadinessResult, EventName, HarnessEnvironmentIssue,
-    HarnessInfo, LoopConfig, Pane, PaneClosedEvent, PaneCreatedEvent, PaneUpdatedEvent,
-    ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult, UsageReading,
-    WebAgentDrivingEvent, WebNavigatedEvent, Workspace, WorkspaceClosedEvent,
+    AgentCommand, AttentionItem, EngineCapability, EngineReadinessResult, EventName,
+    HarnessEnvironmentIssue, HarnessInfo, LoopConfig, Pane, PaneClosedEvent, PaneCreatedEvent,
+    PaneUpdatedEvent, ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult,
+    UsageReading, WebAgentDrivingEvent, WebNavigatedEvent, Workspace, WorkspaceClosedEvent,
     WorkspaceCreatedEvent, WorkspaceLayoutUpdatedEvent, WorkspacePaneLayoutAxis,
     WorkspaceRenamedEvent,
 };
@@ -96,6 +105,8 @@ pub struct State {
     pub(crate) usage: Vec<UsageReading>,
     /// The avatar library and the avatar each workspace has.
     pub(crate) avatars: Avatars,
+    /// Whether the engine offers `folder.list`; none until it has sent its capabilities.
+    pub(crate) lists_folders: Option<bool>,
     /// The avatar screen of a workspace, while it is open.
     pub(crate) avatar_sheet: Option<crate::avatar_settings::Sheet>,
     /// What the engine says making a face needs: the image providers and the face models.
@@ -174,6 +185,7 @@ impl Default for State {
             attention: HashMap::new(),
             usage: Vec::new(),
             avatars: Avatars::default(),
+            lists_folders: None,
             avatar_sheet: None,
             avatar_face: avatar_face::FaceReplica::default(),
             harnesses: Vec::new(),
@@ -239,6 +251,12 @@ impl State {
         self.hidden_panels.retain(|id| open.contains(id.as_str()));
     }
 
+    /// Whether the engine lists the folders of its machine (`folder.list`); none while it has not
+    /// said.
+    pub fn lists_folders(&self) -> Option<bool> {
+        self.lists_folders
+    }
+
     pub fn workspaces(&self) -> &[Workspace] {
         &self.workspaces
     }
@@ -286,6 +304,23 @@ impl State {
         self.screens.get(pane_id)
     }
 
+    /// The screen of a pane a view is about to show: a replay that waited for it is drawn now
+    /// (ADR 0224).
+    pub fn shown_screen(&mut self, pane_id: &str) -> Option<&TerminalScreen> {
+        let screen = self.screens.get_mut(pane_id)?;
+        screen.draw_whole_replay();
+        Some(screen)
+    }
+
+    /// Draws the history of one pane nobody looks at, if more of it waits than may. Called once in
+    /// each turn of the loop that applies events, so that the loop is held for one history at most.
+    pub fn draw_one_overdue_history(&mut self) {
+        let overdue = self.screens.values_mut().find(|screen| screen.is_overdue());
+        if let Some(screen) = overdue {
+            screen.draw_overdue();
+        }
+    }
+
     pub fn screen_mut(&mut self, pane_id: &str) -> Option<&mut TerminalScreen> {
         self.screens.get_mut(pane_id)
     }
@@ -313,6 +348,7 @@ impl State {
                 name: EventName::PaneUpdate,
                 params,
             } => self.skipped_text(params).is_none(),
+            Event::PromptTaken { .. } | Event::RemovalFailed { .. } => false,
             _ => true,
         }
     }
@@ -356,6 +392,7 @@ impl State {
             }
             // Why a machine's route ended is shown where machines are listed (contract 22, F4).
             Event::RouteEnded(_) | Event::Held(_) | Event::Machine(_) => Vec::new(),
+            Event::FolderListed { .. } | Event::FolderListFailed { .. } => Vec::new(),
             Event::Notification { name, params } => self.notify(name, params),
             Event::Terminal(output) => {
                 self.terminal_output(output);
@@ -384,6 +421,8 @@ impl State {
                 self.workspace_opened(ticket, workspace)
             }
             Event::PromptReturned(returned) => self.return_prompt(returned),
+            // For the avatar's conversation, which the window tells.
+            Event::PromptTaken { .. } | Event::RemovalFailed { .. } => Vec::new(),
             Event::OpenFailed { ticket } => {
                 self.fail_request(ticket);
                 Vec::new()
@@ -412,10 +451,7 @@ impl State {
                 self.harnesses_read(items, environment_issue);
                 Vec::new()
             }
-            Event::HarnessesFailed => {
-                self.harness_read_failed();
-                Vec::new()
-            }
+            Event::HarnessesFailed => self.harness_read_failed(),
             Event::Catalogue { harness, catalogue } => {
                 self.catalogue_failures.remove(&harness);
                 self.catalogues.insert(harness, catalogue);
@@ -509,6 +545,7 @@ impl State {
                 .or_insert_with(|| screen_for(pane));
             effects.push(Effect::SubscribeTerminal(pane.pane_id.clone()));
         }
+        self.lists_folders = Some(offers(&snapshot.capabilities, EngineCapability::FolderList));
         self.avatars.note_capabilities(&snapshot.capabilities);
         effects.extend(self.adopt_agents(&snapshot.requests));
         effects.extend(self.adopt_pairing(
@@ -694,6 +731,7 @@ pub use effect::Effect;
 use panes::{is_terminal, screen_for};
 mod layout_draft;
 mod moves;
+mod new_terminal;
 pub use moves::{Arrival as MoveArrival, Record as MoveRecord, Unfinished};
 pub mod problem;
 mod trust;

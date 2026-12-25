@@ -91,11 +91,11 @@ func terminal(reference: UInt32 = 2, generation: UInt32 = 1, offset: UInt64, byt
   #expect(
     try streams.accept(
       terminal(reference: 34, generation: 8, offset: 40, bytes: Data("B1".utf8)))
-      == TerminalStreamDelivery(paneId: "pane-b", bytes: Data("B1".utf8)))
+      == TerminalStreamDelivery(paneId: "pane-b", bytes: Data("B1".utf8), isReplay: true))
   #expect(
     try streams.accept(
       terminal(reference: 21, generation: 3, offset: 10, bytes: Data("A1".utf8)))
-      == TerminalStreamDelivery(paneId: "pane-a", bytes: Data("A1".utf8)))
+      == TerminalStreamDelivery(paneId: "pane-a", bytes: Data("A1".utf8), isReplay: true))
   #expect(
     try streams.finish(StreamReplayDoneEvent(streamId: "stream-a", nextOffset: "12"))
       == "pane-a")
@@ -133,7 +133,7 @@ func terminal(reference: UInt32 = 2, generation: UInt32 = 1, offset: UInt64, byt
   }
   #expect(
     try streams.accept(terminal(reference: 3, generation: 2, offset: 7, bytes: Data([2])))
-      == TerminalStreamDelivery(paneId: "pane-b", bytes: Data([2])))
+      == TerminalStreamDelivery(paneId: "pane-b", bytes: Data([2]), isReplay: true))
 
   streams.remove("pane-a")
   #expect(streams.count == 1)

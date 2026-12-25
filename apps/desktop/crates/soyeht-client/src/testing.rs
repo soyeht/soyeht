@@ -7,6 +7,12 @@ use crate::{
 use serde_json::{Value, json};
 use soyeht_protocol::{AgentSession, Pane, Workspace, WorkspacePaneLayoutNode};
 
+/// The lines a vector lists, or none.
+pub fn texts(list: &Value) -> Vec<&str> {
+    let lines = list.as_array().into_iter().flatten();
+    lines.map(|line| line.as_str().unwrap()).collect()
+}
+
 pub fn workspace_json(id: &str) -> Value {
     json!({"workspaceId": id, "name": id, "path": "/work", "layout": {}})
 }
@@ -53,6 +59,15 @@ pub fn screen(rows: u16, cols: u16, output: &str) -> crate::screen::TerminalScre
     screen
 }
 
+/// The rows of the view of `screen`, without the blanks that end them.
+pub fn rows(screen: &crate::screen::TerminalScreen) -> Vec<String> {
+    let (rows, _) = screen.size();
+    let runs = (0..rows).map(|row| screen.row_runs(row));
+    runs.map(|runs| runs.iter().map(|run| run.text.as_str()).collect::<String>())
+        .map(|row| row.trim_end().to_owned())
+        .collect()
+}
+
 /// The listing of the folder `path`, as `project.tree.list` answers: each entry is a name and
 /// whether it is a folder.
 pub fn listing(path: &str, entries: &[(&str, bool)]) -> soyeht_protocol::ProjectTreeListResult {
@@ -66,6 +81,20 @@ pub fn listing(path: &str, entries: &[(&str, bool)]) -> soyeht_protocol::Project
         })).collect::<Vec<_>>()
     }))
     .unwrap()
+}
+
+/// The listing of the folder `path` under `parent`, as `folder.list` answers.
+pub fn folders(
+    path: &str,
+    parent: Option<&str>,
+    names: &[&str],
+) -> soyeht_protocol::FolderListResult {
+    soyeht_protocol::FolderListResult {
+        path: path.to_owned(),
+        parent: parent.map(str::to_owned),
+        folders: names.iter().map(|name| (*name).to_owned()).collect(),
+        truncated: false,
+    }
 }
 
 /// A file of `contracts/vectors`: the cases the Mac client and this one both pass.
@@ -97,7 +126,9 @@ pub fn millis(value: &Value) -> Vec<u128> {
 
 /// The cases listed under `key` in a file of `contracts/vectors`.
 pub fn cases(file: &str, key: &str) -> Vec<Value> {
-    vector(file)[key].as_array().unwrap().clone()
+    let cases = vector(file)[key].as_array().unwrap().clone();
+    assert!(!cases.is_empty(), "{file} has no cases of {key}");
+    cases
 }
 
 /// The strings of a JSON array of strings.
@@ -231,5 +262,6 @@ pub(crate) fn fail_write(state: &mut State, file_id: &str, why: Unsent) -> Vec<E
         file_id: file_id.into(),
         send,
         why,
+        reason: "The engine said no.".into(),
     })))
 }

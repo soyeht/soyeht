@@ -1,6 +1,8 @@
 {
   "version": 2,
   "macVoiceKeyService": "com.soyeht.next.voice-provider-keys",
+  "pairedCredentialService": "com.soyeht.next.dev.ios.identity",
+  "pairedMachineAccountPrefix": "paired-machine-",
   "selection": {
     "environment": "SOYEHT_PROFILE",
     "buildEnvironment": "SOYEHT_BUILD_PROFILE"

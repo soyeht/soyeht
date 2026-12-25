@@ -7,7 +7,7 @@
 
 use crate::{Result, database::Store};
 use rusqlite::{Connection, OpenFlags};
-use soyeht_platform::hold_cost::{Cost, timed};
+use soyeht_platform::hold_cost::{Cost, commit_made, timed};
 use std::path::PathBuf;
 
 /// How long the log may grow before SQLite checkpoints it inside the commit that made it so long, in
@@ -23,10 +23,12 @@ pub struct Checkpoint {
     database: PathBuf,
 }
 
-/// Makes the commits of `connection` do the checkpoint of a long log. It is what SQLite's own
-/// `wal_autocheckpoint` does, and its time is charged to the hold of the Core lock.
-pub(crate) fn checkpoint_long_logs(connection: &Connection) {
+/// Counts each commit of `connection` for the hold of the Core lock that made it, and makes the
+/// commits do the checkpoint of a long log. That is what SQLite's own `wal_autocheckpoint` does, and
+/// its time is charged to the hold.
+pub(crate) fn watch_commits(connection: &Connection) {
     connection.wal_hook(Some(|log, pages| {
+        commit_made();
         if pages >= AUTOCHECKPOINT_PAGES {
             // ignored: the commit is done and safe. A checkpoint that runs elsewhere makes this one
             // refuse, and what a disk refuses here the next one meets again.

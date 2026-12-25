@@ -71,17 +71,18 @@ struct DictationEngineRow: View {
       Button(action: actions.select) {
         HStack(alignment: .top, spacing: PaneInteriorMetrics.rowSpacing) {
           Image(systemName: choice.isSelected ? "largecircle.fill.circle" : "circle")
-            .foregroundStyle(choice.isSelected ? style.accent : style.secondary)
+            .foregroundStyle(
+              choice.isSelected
+                ? style.accent : choice.isSelectable ? style.secondary : style.muted)
           VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
             Text(choice.engine.name).font(style.bodyFont).foregroundStyle(style.ink)
             Text(choice.engine.summary).font(style.captionFont).foregroundStyle(style.secondary)
           }
-          .opacity(choice.isSelectable ? 1 : PaneInteriorMetrics.disabledOpacity)
           Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(UnfadedButtonStyle())
       .disabled(!choice.isSelectable)
       .accessibilityAddTraits(choice.isSelected ? .isSelected : [])
       .accessibilityIdentifier("dictation-engine-\(choice.id)")
@@ -148,6 +149,9 @@ struct DictationModelStatus: View {
         Text("Could not remove it: \(failure)").font(style.captionFont).foregroundStyle(
           style.danger)
       }
+      if let copy = store.olderCopy {
+        older(copy)
+      }
     }
     .accessibilityElement(children: .contain)
   }
@@ -173,6 +177,26 @@ struct DictationModelStatus: View {
       }
     } else {
       note("Licence: \(info.licenseName)")
+    }
+  }
+
+  /// An earlier build's copy, which this app no longer loads. It is in a cache that other apps may
+  /// share, so the row says where it is and only the person removes it.
+  private func older(_ copy: OlderModelCopy.Found) -> some View {
+    let size = ByteCountFormatter.string(fromByteCount: copy.bytes, countStyle: .file)
+    return VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
+      HStack(spacing: PaneInteriorMetrics.rowSpacing) {
+        note("An older copy takes \(size).")
+        Spacer(minLength: 0)
+        Button("Remove it") { store.removeOlderCopy() }
+          .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+          .accessibilityIdentifier("dictation-model-remove-older")
+      }
+      note(
+        "It is in \(copy.folder), in a download cache that apps share: after removing it, another "
+          + "app that uses the same speech library would download the model again."
+      )
+      .textSelection(.enabled)
     }
   }
 

@@ -5,11 +5,12 @@ private struct MacAvatarSettingsHost: ViewModifier {
   let client: EngineClient
   let selectedWorkspaceId: String?
   @State private var workspaceId: String?
+  @Environment(PaneMenuAvailability.self) private var menu
 
   func body(content: Content) -> some View {
     content
       .onReceive(NotificationCenter.default.publisher(for: .showSoyehtAvatarSettings)) { note in
-        guard client.engineOffers(.avatars) else { return }
+        guard client.engineOffers(.avatars), menu.allows(.showsSheet) else { return }
         workspaceId = note.object as? String ?? selectedWorkspaceId
       }
       .appSheet(

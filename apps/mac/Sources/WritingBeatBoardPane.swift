@@ -23,6 +23,7 @@ struct WritingBeatBoardPane: View {
   var body: some View {
     VStack(spacing: 0) {
       header
+      WritingFileNotices(context: WritingPaneContext(client: client, pane: pane))
       board
     }
     .task(id: "\(fileId):\(document.sidecarRevision)") { await reload() }
@@ -303,7 +304,7 @@ private struct BeatEditorSheet: View {
       }
     }
     .padding(MacTheme.Space.x18).macSheetSurface(.ideaEditor)
-    .onDisappear { failure.close() }
+    .closesOnEscape { failure.close { dismiss() } }.onDisappear { failure.close() }
   }
 
   private var categoryPicker: some View {

@@ -58,6 +58,10 @@ pub enum Command {
         harness: Option<String>,
         /// The folder the shell starts in; `None` is the workspace's folder.
         cwd: Option<String>,
+        /// The size `(rows, columns)` its view will have, which the window fills in
+        /// (`State::new_terminal_room`): the program writes its first lines for it. `None` is the
+        /// engine's default.
+        size: Option<(u16, u16)>,
         /// Names this request in the answer (`Event::Opened`, `Event::OpenFailed`).
         ticket: u64,
     },
@@ -106,6 +110,13 @@ pub enum Command {
     RenameWorkspace {
         workspace_id: String,
         name: String,
+    },
+    /// The folders of the engine's machine (`folder.list`): those of the folder `name` inside
+    /// `path`, both optional. The answer (`Event::FolderListed`) carries the ticket.
+    ListFolder {
+        path: Option<String>,
+        name: Option<String>,
+        ticket: u64,
     },
     RenamePane {
         pane_id: String,
@@ -405,6 +416,10 @@ impl Command {
             Self::LoadHarnesses { .. } => {
                 (!matches!(error, crate::Error::Busy)).then_some(Event::HarnessesFailed)
             }
+            Self::ListFolder { ticket, .. } => Some(Event::FolderListFailed {
+                ticket: *ticket,
+                why: crate::folder_picker::why(error),
+            }),
             Self::SetProjectTrust { .. } => Some(Event::ProjectTrustFailed {
                 refusal: match error {
                     crate::Error::Remote(refusal)
@@ -452,6 +467,10 @@ impl Command {
                 typed: typed.clone(),
                 attachments: attachments.clone(),
             })),
+            Self::RemoveQueued { pane_id, prompt_id } => Some(Event::RemovalFailed {
+                pane_id: pane_id.clone(),
+                prompt_id: prompt_id.clone(),
+            }),
             Self::LoadTranscript { pane_id, .. } => Some(Event::TranscriptFailed {
                 pane_id: pane_id.clone(),
             }),
@@ -476,6 +495,7 @@ impl Command {
             Self::SetLayout { .. }
                 | Self::SwitchHarness { .. }
                 | Self::SetProjectTrust { .. }
+                | Self::ListFolder { .. }
                 | Self::Pairing(_)
                 | Self::Avatar(_)
         ) || matches!(self, Self::Editor(crate::editor::EditorCommand::Find { .. }))
@@ -483,9 +503,10 @@ impl Command {
             || matches!(self, Self::KeepAwake(power) if power.failure_is_shown_in_place())
             || matches!(self, Self::Writing(writing) if writing.failure_is_shown_in_place())
             || matches!(self, Self::Editor(editor) if crate::editor::commands::refused(editor, error).is_some())
-            // The edits are kept and sent again, and the status bar says so.
-            || matches!(self, Self::Editor(crate::editor::EditorCommand::Write { .. })
-                if matches!(crate::editor::Unsent::of(error), crate::editor::Unsent::Disconnected | crate::editor::Unsent::Late))
+            // The pane's line says that nothing was discarded.
+            || matches!(self, Self::Editor(crate::editor::EditorCommand::Current { .. }))
+            || matches!(self, Self::Editor(write @ crate::editor::EditorCommand::Write { .. })
+                if write.failure_is_shown_by_the_pane(error))
     }
 
     /// The wait before the command is sent, when it has one.
@@ -518,6 +539,7 @@ impl Command {
                 | Self::LoadCommands { .. }
                 | Self::LoadReadiness
                 | Self::LoadSupervisor
+                | Self::ListFolder { .. }
         ) || matches!(self, Self::Editor(editor) if editor.is_background())
             || matches!(self, Self::Writing(writing) if writing.is_background())
     }

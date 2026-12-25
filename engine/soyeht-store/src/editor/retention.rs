@@ -1,9 +1,14 @@
 //! What the local history of a file keeps: every version recorded here, up to a number of versions
-//! and of bytes.
+//! and of bytes, and the newest few whatever their size.
 
 use super::{StoredFileVersion, decimal_to_i64, to_i64, validate_version};
 use crate::database::{Change, Error, Result};
 use rusqlite::params;
+
+/// The newest versions that stay however large they are. Restoring a version in a conflict records
+/// the two texts it replaces, and the save after it a third: over half of the byte limit each,
+/// they would push out the draft, which is in no other place.
+const KEPT_WHATEVER_THEIR_SIZE: usize = 3;
 
 impl Change<'_> {
     /// Adds a version to the history of its file. A revision names one version, so a text that was
@@ -40,7 +45,8 @@ fn prune_history(change: &Change<'_>, file_id: &str) -> Result<()> {
         let bytes = u64::try_from(bytes).map_err(|_| Error::InvalidEditorFile)?;
         retained_bytes = retained_bytes.saturating_add(bytes);
         if index >= soyeht_protocol::limits::EDITOR_HISTORY_VERSIONS
-            || retained_bytes > soyeht_protocol::limits::EDITOR_HISTORY_BYTES as u64
+            || (index >= KEPT_WHATEVER_THEIR_SIZE
+                && retained_bytes > soyeht_protocol::limits::EDITOR_HISTORY_BYTES as u64)
         {
             delete.push(ordinal);
         }
