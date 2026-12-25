@@ -61,7 +61,7 @@ extension EngineClient {
   public func projectTrustSheet(selected: String?) -> ProjectTrustSheetContent? {
     if let notice = projectTrust.notice { return .notRecorded(notice) }
     return projectTrust.promptedWorkspace(
-      selected: selected, folder: selected.flatMap(workspaceFolder)
+      selected: selected, folder: selected.flatMap { workspaceFolder($0) }
     ).map { .question(workspaceId: $0) }
   }
 
