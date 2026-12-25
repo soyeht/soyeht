@@ -74,6 +74,7 @@ import SoyehtProtocol
 
   private func answer(_ method: RequestMethod, _ params: JsonValue) throws -> JsonValue {
     guard client.connected else { throw ClientFailure.disconnected }
+    if method == .fileUndo { undosSent += 1 }
     guard !frozen else {
       sentWhileFrozen.append((method, params))
       client.disconnect()
@@ -131,6 +132,9 @@ import SoyehtProtocol
       FileUndoResult(
         file: document, applied: true, changedLines: [], cursor: TextPosition(line: 0, column: 0)))
   }
+
+  /// Every undo that left the client, answered or not.
+  private(set) var undosSent = 0
 
   func freeze() { frozen = true }
 

@@ -176,6 +176,23 @@ func undoAndRedoAreNeverDoneLaterWhenTheEngineDoesNotAnswer(frozen: Bool) async 
   #expect(pane.notice == nil)
 }
 
+/// An undo the engine never got would be done long after the person pressed it, were it sent again.
+/// The connection is back while a request that is tried again would still wait for it.
+@MainActor @Test func anUndoWithoutAnAnswerIsNotSentAgainOnTheNextConnection() async throws {
+  let pane = try await HistoryPane()
+  let engine = pane.engine
+  engine.beforeAnswer = (.engineStatus, { engine.freeze() })
+  pane.press(.undo)
+  #expect(await settle { engine.undosSent == 1 })
+  #expect(!engine.client.connected)
+
+  engine.thaw()
+  try await engine.connect()
+  #expect(await pane.rests())
+  #expect(engine.undosSent == 1)
+  #expect(engine.lines == ["one!"])
+}
+
 /// The undo leaves the caret elsewhere than the click that came after it: a key typed for the
 /// place of the click has none, and so has one whose file the view left.
 @MainActor @Test(arguments: [true, false])
