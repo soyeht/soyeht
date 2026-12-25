@@ -4,8 +4,8 @@
 use super::{
     Because, EditorCommand, Unsent,
     delivery_tests::listed,
-    tab_tests::two_editors,
-    tests::{closes, doc, open, read, sent, snapshot, type_text, written},
+    tab_tests::two_read,
+    tests::{closes, doc, open, sent, snapshot, type_text, written},
 };
 use crate::{
     Command, Effect, Event, State,
@@ -193,9 +193,7 @@ fn a_close_that_waits_stops_when_a_conflict_is_found_which_is_then_asked_about()
 
 #[test]
 fn a_tab_that_stays_keeps_the_keyboard() {
-    let mut state = two_editors(Vec::new());
-    state.apply(read("a", "e1", 1, 0, &["a"], 1));
-    state.apply(read("b", "e2", 1, 0, &["b"], 1));
+    let mut state = two_read(Vec::new());
     state.focus_pane("e1");
     state.editors.insert("e1", "x");
     disconnect(&mut state);
@@ -210,9 +208,7 @@ fn a_tab_that_stays_keeps_the_keyboard() {
 
 /// Two tabs of a workspace, `a.rs` and `b.rs`, each with a key on its way.
 fn two_typed() -> State {
-    let mut state = two_editors(vec![pane("t1", "w", "terminal")]);
-    state.apply(read("a", "e1", 1, 0, &["a"], 1));
-    state.apply(read("b", "e2", 1, 0, &["b"], 1));
+    let mut state = two_read(vec![pane("t1", "w", "terminal")]);
     state.editors.insert("e1", "x");
     state.editors.insert("e2", "y");
     state

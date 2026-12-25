@@ -97,7 +97,7 @@ impl Workbench {
     /// Shows the question before a pane loses what the engine does not have, when its file asks
     /// for one, on the pane itself: a tab that is not showing is shown. False when there is
     /// nothing to ask.
-    pub(crate) fn asks_to_lose_edits(&mut self, pane_id: &str, cx: &mut Context<Self>) -> bool {
+    fn asks_to_lose_edits(&mut self, pane_id: &str, cx: &mut Context<Self>) -> bool {
         let Some(question) = self.state.lose_edits_question(pane_id) else {
             return false;
         };

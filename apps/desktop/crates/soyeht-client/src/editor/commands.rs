@@ -561,13 +561,11 @@ mod tests {
             workspace_id: "w".into(),
             path: "a.rs".into(),
         };
-        let Some(Request::FileOpen(params)) = request(&command, &author()) else {
-            panic!("no open");
-        };
-        assert_eq!(
-            (params.path.as_str(), params.preview, params.line),
-            ("a.rs", None, None)
-        );
+        assert!(matches!(
+            request(&command, &author()),
+            Some(Request::FileOpen(open))
+                if open.path == "a.rs" && open.preview.is_none() && open.line.is_none()
+        ));
         assert!(matches!(outcome(&command, Value::Null), Ok(None)));
         assert!(failure(&command, &Error::Disconnected).is_none());
     }

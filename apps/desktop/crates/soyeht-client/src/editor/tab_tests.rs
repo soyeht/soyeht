@@ -35,15 +35,21 @@ fn editors_beside(tabs: usize, more: Vec<Pane>) -> State {
 }
 
 /// A state with the editor panes `e1` and `e2`, which show the files `a` and `b`, and `more` panes.
-pub(super) fn two_editors(more: Vec<Pane>) -> State {
+fn two_editors(more: Vec<Pane>) -> State {
     editors_beside(2, more)
+}
+
+/// Two tabs, `a.rs` and `b.rs`, whose pages have been read.
+pub(super) fn two_read(more: Vec<Pane>) -> State {
+    let mut state = two_editors(more);
+    state.apply(read("a", "e1", 1, 0, &["a"], 1));
+    state.apply(read("b", "e2", 1, 0, &["b"], 1));
+    state
 }
 
 #[test]
 fn closing_a_tab_waits_for_the_edits_and_hands_the_view_to_the_tab_before_it() {
-    let mut state = two_editors(Vec::new());
-    state.apply(read("a", "e1", 1, 0, &["a"], 1));
-    state.apply(read("b", "e2", 1, 0, &["b"], 1));
+    let mut state = two_read(Vec::new());
     state.focus_pane("e1");
     state.focus_pane("e2");
     assert_eq!(
