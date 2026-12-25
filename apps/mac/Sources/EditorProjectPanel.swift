@@ -57,17 +57,11 @@ struct EditorProjectPanel: View {
       guard let path else { return }
       Task { await client.revealProjectEntry(workspaceId, path: path) }
     }
-    .alert(
-      "Delete \(confirmDelete.map(fileName) ?? "item") permanently?",
-      isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })
-    ) {
-      Button("Cancel", role: .cancel) { confirmDelete = nil }
-      Button("Delete", role: .destructive) {
-        if let path = confirmDelete { delete(path, permanent: true) }
-        confirmDelete = nil
-      }
-    } message: {
-      Text("The engine host has no trash for this item, so it cannot be put back.")
+    .questionSheet(
+      confirmDelete.map { .deletingEntry(name: fileName($0), about: $0) }
+    ) { answer in
+      if answer == .confirm, let path = confirmDelete { delete(path, permanent: true) }
+      confirmDelete = nil
     }
   }
 

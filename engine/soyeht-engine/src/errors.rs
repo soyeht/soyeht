@@ -243,6 +243,7 @@ impl soyeht_platform::log::Failure for Error {
     fn failure_kind(&self) -> String {
         match self {
             Self::Io(error) => format!("io:{:?}", error.kind()),
+            Self::Lsp(error) => error.kind().to_owned(),
             _ => wire_name(&kind(self)),
         }
     }
