@@ -254,8 +254,8 @@
       let scale = WebReadStitch.outputScale(
         width: width, height: layout.height, nativeScale: Double(first.width) / width,
         pixelBudget: Self.pixelBudget)
-      let pixelsWide = max(1, Int((width * scale).rounded()))
-      let pixelsHigh = max(1, Int((layout.height * scale).rounded()))
+      let pixelsWide = WebReadStitch.outputSide(points: width, scale: scale)
+      let pixelsHigh = WebReadStitch.outputSide(points: layout.height, scale: scale)
       guard
         let context = CGContext(
           data: nil, width: pixelsWide, height: pixelsHigh, bitsPerComponent: 8, bytesPerRow: 0,

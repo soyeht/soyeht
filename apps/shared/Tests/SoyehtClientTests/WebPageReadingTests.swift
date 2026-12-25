@@ -7,14 +7,22 @@
 
   @testable import SoyehtClient
 
-  @MainActor private func hue(of image: NSImage, x: Double, y: Double) -> Double? {
+  /// The joined picture's pixels per point of the page. It is the machine's screen density, or less
+  /// for a page over the pixel budget, so a place in the page is not a place in the picture. The
+  /// fixture's web view is 800 points wide.
+  private func pixelsPerPoint(_ image: NSImage) -> Double { image.size.width / 800 }
+
+  /// The color of the picture at a point of the page.
+  private func color(of image: NSImage, x: Double, y: Double) -> NSColor? {
     guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
       return nil
     }
-    let bitmap = NSBitmapImageRep(cgImage: cgImage)
-    let scale = Double(bitmap.pixelsWide) / image.size.width
-    guard let color = bitmap.colorAt(x: Int(x * scale), y: Int(y * scale)) else { return nil }
-    return Double(color.hueComponent) * 360
+    let scale = pixelsPerPoint(image)
+    return NSBitmapImageRep(cgImage: cgImage).colorAt(x: Int(x * scale), y: Int(y * scale))
+  }
+
+  private func hue(of image: NSImage, x: Double, y: Double) -> Double? {
+    color(of: image, x: x, y: y).map { Double($0.hueComponent) * 360 }
   }
 
   private func hueDistance(_ left: Double, _ right: Double) -> Double {
@@ -114,13 +122,6 @@
     try await Task.sleep(for: .milliseconds(400))
   }
 
-  private func brightness(of image: NSImage, x: Double, y: Double) -> Double? {
-    guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-      let color = NSBitmapImageRep(cgImage: cgImage).colorAt(x: Int(x), y: Int(y))
-    else { return nil }
-    return Double(color.brightnessComponent)
-  }
-
   @Test @MainActor func aReadPutsThePersonsPlaceBackWhenItEnds() async throws {
     let fixture = await WebPageFixture.loaded()
     try await scroll(fixture, to: 900)
@@ -167,10 +168,12 @@
     let capture = try await fixture.read(screens: ProtocolLimits.webReadScreens)
 
     #expect(capture.endOfPage)
-    #expect(abs(capture.image.size.height - 3_090) < 2)
+    // Within 4 pixels: the two sides are rounded down apart from each other. A band is 50 points.
+    #expect(abs(capture.image.size.height - 3_090 * pixelsPerPoint(capture.image)) < 4)
     var dark: [Int] = []
-    for row in stride(from: 100, to: Int(capture.image.size.height) - 1, by: 5) {
-      if (brightness(of: capture.image, x: 700, y: Double(row)) ?? 0) < 0.5 { dark.append(row) }
+    for row in stride(from: 100, to: 3_085, by: 5) {
+      let brightness = color(of: capture.image, x: 700, y: Double(row))?.brightnessComponent
+      if (brightness ?? 0) < 0.5 { dark.append(row) }
     }
     #expect(dark.isEmpty, "dark rows at \(dark)")
   }
