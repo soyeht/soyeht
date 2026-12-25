@@ -46,6 +46,30 @@
     #expect(parent.preventsApplicationTerminationWhenModal)
   }
 
+  @MainActor @Test func noSheetLeftEndsTheWaitForOneThatNeverSaidItWent() async {
+    let center = NotificationCenter()
+    let turns = QuestionTurns()
+    let parent = window(SheetedWindow.self)
+    let sheet = window(NSWindow.self)
+    defer { for each in [parent, sheet] { each.close() } }
+    let observations = SheetsNeverPreventQuit.install(on: center, turns: turns) { [parent] }
+    defer { for observation in observations { center.removeObserver(observation) } }
+    let kept = QuestionTurns.Sheet(in: turns)
+    kept.appeared(showing: nil)
+    let failure = QuestionPresentation.problem("It could not be removed.")
+
+    parent.presented = [sheet]
+    center.post(name: NSWindow.didEndSheetNotification, object: parent)
+    await settle { !sheet.preventsApplicationTerminationWhenModal }
+    #expect(turns.turn(of: failure) == nil, "a sheet is still up")
+
+    parent.presented = []
+    center.post(name: NSWindow.didEndSheetNotification, object: parent)
+    await settle { turns.turn(of: failure) != nil }
+    #expect(turns.turn(of: failure) == failure)
+    withExtendedLifetime(kept) {}
+  }
+
   /// A window that says it is another's sheet, without being put on screen.
   private final class AttachedWindow: NSWindow {
     var above: NSWindow?

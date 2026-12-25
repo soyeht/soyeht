@@ -22,10 +22,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "support/holds.rs"]
+mod holds;
 mod support;
+use holds::MEASURE;
 use support::*;
 
-const MEASURE: (&str, &str) = ("SOYEHT_TEST_MEASURE_COST", "1");
 /// Time for the shell's prompt to be over before the keys of a typing test. The outcome of that start
 /// can still be recorded among the keys: the limits of those tests allow for it.
 const SETTLE: Duration = Duration::from_secs(3);

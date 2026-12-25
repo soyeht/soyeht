@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.169.0)
+     /work
+
+
+› answer-slowly
+
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  gpt-5.2-codex default · /work
+  ← for agents · ? for shortcuts                                                              ⚠ 2 warnings · f2 to view

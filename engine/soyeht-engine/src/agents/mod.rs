@@ -17,6 +17,7 @@ pub mod delivery;
 mod digest;
 pub(crate) mod draft;
 pub mod driver;
+pub(crate) mod early_rows;
 pub mod effects;
 pub mod environment;
 pub mod failures;

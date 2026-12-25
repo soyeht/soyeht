@@ -1,4 +1,4 @@
-//! Quitting while typed text is not in its file (contract 09, item 14b): what the files are
+//! Quitting while typed text is not in its file (contract 09, item 14c): what the files are
 //! called, what the question says and when it is asked. The cases are
 //! `contracts/vectors/quit-unsent-edits.json`, which today the Windows and Linux app passes here.
 
