@@ -241,3 +241,13 @@ private func vectorHarnesses(_ vector: JsonValue, _ item: JsonValue) throws -> [
   #expect(split.fillsSlot)
   #expect(!arranged.fillsSlot)
 }
+
+/// The hint that names the shortcut to the message is drawn only where the text keeps its width
+/// beside it, so the two are never drawn over each other.
+@Test func aNarrowNewPanePromptGivesUpTheShortcutHint() {
+  let room = PaneLayoutContentMetrics.newPanePromptTrailingInset
+  let narrowest = PaneLayoutContentMetrics.newPaneHintTextWidth + room
+  #expect(NewPanePromptLayout.shortcutHintRoom(fieldWidth: narrowest) == room)
+  #expect(NewPanePromptLayout.shortcutHintRoom(fieldWidth: narrowest - 1) == nil)
+  #expect(NewPanePromptLayout.shortcutHintRoom(fieldWidth: 0) == nil)
+}

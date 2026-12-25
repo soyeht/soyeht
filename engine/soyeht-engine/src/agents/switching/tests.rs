@@ -10,7 +10,7 @@ use soyeht_protocol::{AvatarBinding, HarnessLaunch, Pane, PaneMode, PaneState};
 use std::fs;
 
 /// The record of a switch of the test agent to "other", with the queue paused or not before it.
-fn checkpoint(previous_queue_paused: bool) -> HarnessSwitchCheckpoint {
+pub(crate) fn checkpoint(previous_queue_paused: bool) -> HarnessSwitchCheckpoint {
     HarnessSwitchCheckpoint {
         user: UserOperation {
             scope: "scope".into(),
@@ -27,7 +27,7 @@ fn checkpoint(previous_queue_paused: bool) -> HarnessSwitchCheckpoint {
 }
 
 /// Records a switch of the test agent to "other" that must be ready by `deadline`.
-fn arm_switch(core: &mut Core, deadline: Instant) {
+pub(super) fn arm_switch(core: &mut Core, deadline: Instant) {
     let mut state = core.agents.agent("agent").state.clone();
     state.harness_switch = Some(checkpoint(false));
     core.agents.get_mut("agent").unwrap().state = state;
@@ -53,12 +53,13 @@ fn arm_switch(core: &mut Core, deadline: Instant) {
             binary_digest: "digest".into(),
             candidate: None,
             deadline,
+            stages: Stages::start(Instant::now()),
         },
     );
 }
 
 /// The request that started the switch is waiting for its result.
-fn await_switch_result(core: &mut Core) {
+pub(super) fn await_switch_result(core: &mut Core) {
     StorePort::mutate(&mut core.store, "scope", "key", "switch", |_| {
         Ok((json!({"_nativePending": "candidate-key"}), Vec::new()))
     })
@@ -66,7 +67,7 @@ fn await_switch_result(core: &mut Core) {
 }
 
 /// A candidate process of `saved`, running the session `state` in `phase`.
-fn candidate_with(saved: StoredPane, state: State, phase: CandidatePhase) -> Candidate {
+pub(super) fn candidate_with(saved: StoredPane, state: State, phase: CandidatePhase) -> Candidate {
     Candidate {
         instance: Instance {
             instance_id: "candidate".into(),
@@ -89,6 +90,7 @@ fn candidate_with(saved: StoredPane, state: State, phase: CandidatePhase) -> Can
         state,
         decoder: Decoder::new(0),
         raw_output: Vec::new(),
+        consumed: 0,
         phase,
         default_mode: None,
         sign_in_refused: false,
@@ -162,7 +164,7 @@ fn a_switch_step_waits_for_the_supervisor_off_the_lock() {
 }
 
 /// The events the store holds under `name`.
-fn events_named(core: &mut Core, name: &str) -> Vec<soyeht_store::database::Event> {
+pub(super) fn events_named(core: &mut Core, name: &str) -> Vec<soyeht_store::database::Event> {
     core.store
         .replay(0)
         .unwrap()
@@ -175,6 +177,13 @@ fn events_named(core: &mut Core, name: &str) -> Vec<soyeht_store::database::Even
 /// A switch past its deadline with a candidate that is still starting, advanced once; the queue
 /// was `paused_before` when the switch began.
 fn expire_a_switch(core: &mut Core, paused_before: bool) {
+    // What the candidate said is read once more before it is given up for being late.
+    core.link_supervisor(Box::new(crate::test_panes::Answering(|request| {
+        Ok(match request {
+            Request::Drain { from_seq, .. } => crate::test_panes::quiet_read(from_seq),
+            _ => Response::Ok,
+        })
+    })));
     let past = Instant::now()
         .checked_sub(Duration::from_secs(1))
         .expect("the clock has run for a second");
@@ -192,6 +201,21 @@ fn expire_a_switch(core: &mut Core, paused_before: bool) {
     );
     core.agents.switch_mut("agent").unwrap().candidate = Some(candidate);
     core.advance_harness_switches().unwrap();
+}
+
+/// Its listeners are a harness's own, so the list of local servers leaves them out.
+#[test]
+fn the_candidate_of_a_switch_is_one_of_the_agents_programs() {
+    let (mut core, _directory) = crate::test_panes::core_with_agent(&[]);
+    arm_switch(&mut core, Instant::now() + SWITCH_TIMEOUT);
+    assert!(core.agent_program_pids().is_empty());
+    let candidate = candidate_with(
+        core.panes["agent"].stored.clone(),
+        core.agents.agent("agent").state.clone(),
+        CandidatePhase::Opening,
+    );
+    core.agents.switch_mut("agent").unwrap().candidate = Some(candidate);
+    assert_eq!(core.agent_program_pids(), [7].into());
 }
 
 #[test]
@@ -432,7 +456,7 @@ fn commit_avatar_switch(core: &mut Core) {
     await_switch_result(core);
     let mut candidate = candidate_under_ceiling("codex", "agent", "auto");
     candidate.state.avatar = true;
-    core.commit_switch_candidate("agent", "Other", &mut candidate, &[])
+    core.commit_switch_candidate("agent", "Other", &mut candidate, None)
         .unwrap();
 }
 
@@ -479,6 +503,25 @@ fn a_switch_the_assignment_recorded_already_is_not_recorded_again() {
     assert_eq!(changes, 0);
 }
 
+/// The restore gives back a queue with nothing to hold, but not the one a switch holds.
+#[test]
+fn a_restart_leaves_the_queue_of_a_switch_that_was_running_to_the_switch() {
+    let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+    let mut state = core.agents.agent("agent").state.clone();
+    state.queue_paused = true;
+    state.harness_switch = Some(checkpoint(false));
+    let saved = core.panes["agent"].stored.clone();
+    let changes = crate::agents::Changes::default();
+    core.commit_agent(saved, state, changes, None, serde_json::json!({}))
+        .unwrap();
+    drop(core);
+
+    let core = Core::open(&directory).unwrap();
+
+    assert!(core.agents.agent("agent").state.queue_paused);
+    crate::test_paths::remove_after(core, directory);
+}
+
 #[test]
 fn a_switch_never_leaves_an_empty_queue_paused() {
     let (core, _directory) = crate::test_panes::core_with_agent(&[]);
@@ -490,6 +533,19 @@ fn a_switch_never_leaves_an_empty_queue_paused() {
     assert!(!state.queue_paused);
     assert_eq!(events.len(), 1, "nothing waits, so nothing is held");
     assert_eq!(events[0].0, event::PANE_QUEUE_RESUMED);
+
+    state.queue_paused = true;
+    state
+        .enqueue_identified(
+            "continuation:one".into(),
+            "package".into(),
+            soyeht_protocol::PromptOrigin::Automatic,
+            "now".into(),
+        )
+        .unwrap();
+    let events = queue_released("agent", &held_before, &mut state);
+    assert!(!state.queue_paused, "the engine's package is no message");
+    assert_eq!(events.len(), 1);
 
     state.queue_paused = true;
     state

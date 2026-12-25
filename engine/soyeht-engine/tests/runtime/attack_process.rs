@@ -20,14 +20,16 @@ fn hostile_text_and_folder_names_reach_the_worktree_command_only_as_whole_argume
     let folder = rig.path.join("--help $(touch PWNED) `touch PWNED`; x");
     fs::create_dir_all(&folder).unwrap();
     let folder = soyeht_platform::fs::canonicalize(&folder).unwrap();
-    let log = rig.path.join("wt-arguments.log");
+    // One file for each call, there only when it is whole: calls run at the same time.
+    let calls = rig.path.join("wt-calls");
+    fs::create_dir(&calls).unwrap();
     let worktrunk = rig.path.join("bin/wt");
     let real = fs::read_link(&worktrunk).unwrap();
     replace_link_with_script(
         &worktrunk,
         &format!(
-            "#!/bin/sh\nprintf 'CALL\\n' >> '{log}'\nfor argument in \"$@\"; do printf '%s\\n' \"$argument\" >> '{log}'; done\nexec '{real}' \"$@\"\n",
-            log = log.display(),
+            "#!/bin/sh\ncall=$(mktemp '{calls}/XXXXXXXX')\nprintf '%s\\n' \"$@\" > \"$call\"\nmv \"$call\" \"$call.whole\"\nexec '{real}' \"$@\"\n",
+            calls = calls.display(),
             real = real.display(),
         ),
     );
@@ -43,24 +45,35 @@ fn hostile_text_and_folder_names_reach_the_worktree_command_only_as_whole_argume
         );
         assert!(created.get("error").is_none(), "{text:?}: {created}");
     }
+    let whole_calls = || -> Vec<String> {
+        let files = fs::read_dir(&calls)
+            .unwrap()
+            .map(|file| file.unwrap().path());
+        files
+            .filter(|file| file.extension().is_some_and(|end| end == "whole"))
+            .map(|file| fs::read_to_string(file).unwrap())
+            .collect()
+    };
     wait_until("a worktree for every task", || {
-        fs::read_to_string(&log)
-            .is_ok_and(|calls| calls.matches("\nswitch\n").count() >= HOSTILE.len())
+        let calls = whole_calls();
+        calls
+            .iter()
+            .filter(|call| call.contains("\nswitch\n"))
+            .count()
+            >= HOSTILE.len()
     });
-    let calls = fs::read_to_string(&log).unwrap_or_default();
-    let lines: Vec<&str> = calls.lines().collect();
-    assert!(!lines.is_empty(), "the worktree command was never started");
+    let calls = whole_calls();
     // Every call is `-C <the folder, whole> <flags> ... task/<id>`; nothing the text said is in it.
-    for line in &lines {
+    for line in calls.iter().flat_map(|call| call.lines()) {
         assert!(
             !HOSTILE
                 .iter()
-                .any(|text| text.lines().any(|part| part == *line)),
+                .any(|text| text.lines().any(|part| part == line)),
             "hostile text became an argument: {line:?}"
         );
     }
     let folder_text = folder.display().to_string();
-    for call in calls.split("CALL\n").filter(|call| !call.is_empty()) {
+    for call in &calls {
         let arguments: Vec<&str> = call.lines().collect();
         assert_eq!(arguments[0], "-C", "{arguments:?}");
         assert_eq!(arguments[1], folder_text, "{arguments:?}");

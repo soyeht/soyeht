@@ -53,8 +53,8 @@ struct EditorNavigationPalette: View {
         .keepsHostPathsOut(of: $query, for: client)
       if activeMode == .project { replacementField }
       resultList
-      if let status {
-        Text(status).font(MacTheme.ui(MacTheme.TypeScale.small))
+      if let said = status ?? linePreview {
+        Text(said).font(MacTheme.ui(MacTheme.TypeScale.small))
           .foregroundStyle(MacTheme.secondary)
       }
     }
@@ -109,7 +109,10 @@ struct EditorNavigationPalette: View {
         ForEach(matches, id: \.paletteId) { match in
           matchRow(match)
         }
-        if filteredCommands.isEmpty && symbols.isEmpty && matches.isEmpty && !query.isEmpty {
+        // A line number has no result list to be empty.
+        if activeMode != .line && filteredCommands.isEmpty && symbols.isEmpty && matches.isEmpty
+          && !query.isEmpty
+        {
           Text("No matches")
             .font(MacTheme.ui(MacTheme.TypeScale.caption))
             .foregroundStyle(MacTheme.secondary).padding(.vertical, MacTheme.Space.x18)
@@ -191,6 +194,14 @@ struct EditorNavigationPalette: View {
 
   private var activeMode: EditorPaletteMode { mode ?? .commands }
   private var searchKey: String { "\(activeMode.rawValue):\(query)" }
+
+  /// Where Return will go from a Go to Line entry.
+  private var linePreview: String? {
+    guard activeMode == .line else { return nil }
+    let view = client.selectedEditorFile
+    return EditorNavigationTarget.preview(
+      of: query, lineCount: view?.viewport == nil ? nil : view?.file.lineCount)
+  }
 
   private var filteredCommands: [EditorCommand] {
     guard activeMode == .commands || activeMode == .everywhere else { return [] }
@@ -309,13 +320,15 @@ struct EditorNavigationPalette: View {
   }
 
   private func goToLine() {
-    guard let line = UInt32(query), line > 0, let file = client.selectedEditorFile else {
-      status = "Enter a line number in an open editor file"
+    guard let line = EditorNavigationTarget.line(named: query),
+      let file = client.selectedEditorFile
+    else {
+      status = EditorNavigationTarget.noLineNamed
       return
     }
     Task { @MainActor in
       do {
-        try await client.goToEditorLine(file.file.fileId, line: line - 1)
+        try await client.goToEditorLine(file.file.fileId, line: line)
         mode = nil
       } catch { status = error.localizedDescription }
     }
@@ -340,7 +353,7 @@ struct EditorNavigationPalette: View {
     }
     Task { @MainActor in
       do {
-        _ = try await client.formatEditorFile(fileId: file.fileId, baseRevision: file.revision)
+        _ = try await client.formatEditorFile(file.fileId)
         mode = nil
       } catch { status = error.localizedDescription }
     }
@@ -438,28 +451,31 @@ struct EditorDoubleShiftMonitor: NSViewRepresentable {
   @MainActor final class Coordinator {
     private let action: @MainActor () -> Void
     private var monitor: Any?
+    private var activation: (any NSObjectProtocol)?
     private var detector = DoubleShiftDetector()
 
     init(action: @escaping @MainActor () -> Void) { self.action = action }
 
     func start() {
       guard monitor == nil else { return }
-      monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-        self?.receive(event)
+      monitor = NSEvent.addLocalMonitorForEvents(matching: DoubleShiftDetector.events) {
+        [weak self] event in
+        if let self, detector.receive(event) { action() }
         return event
+      }
+      activation = NotificationCenter.default.addObserver(
+        forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.detector.applicationActivated(holding: NSEvent.modifierFlags)
+        }
       }
     }
 
     func stop() {
       if let monitor { NSEvent.removeMonitor(monitor) }
-      monitor = nil
-    }
-
-    private func receive(_ event: NSEvent) {
-      guard event.keyCode == 56 || event.keyCode == 60 else { return }
-      let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-      guard flags == .shift else { return }
-      if detector.registerShiftDown(at: event.timestamp) { action() }
+      if let activation { NotificationCenter.default.removeObserver(activation) }
+      (monitor, activation) = (nil, nil)
     }
   }
 }

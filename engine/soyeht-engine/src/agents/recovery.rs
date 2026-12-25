@@ -233,7 +233,7 @@ impl Core {
                 .get_mut(pane)
                 .ok_or_else(|| errors::internal("Agent pane disappeared during output gap"))?
                 .screen
-                .append(SegmentRecord::Gap {
+                .append_flushed(SegmentRecord::Gap {
                     from: sequence_base + seq,
                     to: sequence_base + output.from_seq,
                 })?;
@@ -251,7 +251,7 @@ impl Core {
                 .get_mut(pane)
                 .ok_or_else(|| errors::internal("Agent pane disappeared during output append"))?
                 .screen
-                .append(SegmentRecord::Data {
+                .append_flushed(SegmentRecord::Data {
                     offset: sequence_base + output.from_seq,
                     bytes,
                 })?;
@@ -270,7 +270,7 @@ impl Core {
             replay_messages: state.phase == Phase::Loading,
             ..Changes::default()
         };
-        transcript::complete(&self.store, pane, &mut state, &mut changes)?;
+        transcript::complete_at_gap(&self.store, pane, &mut state, &mut changes)?;
         let notice = "Agent output contains a missing section. Pending requests were recovered; the interrupted protocol record is skipped.";
         changes.messages.push(transcript::new_message(
             &mut state,
@@ -340,7 +340,7 @@ impl Core {
         record: Record,
         batch: &mut Option<Batch>,
     ) -> Result<()> {
-        if !matches!(&record.message, Message::Notification { method, .. } if method == "session/update")
+        if !matches!(&record.message, Message::Notification { method, .. } if method == soyeht_acp::session::UPDATE)
         {
             self.commit_batch(pane, batch)?;
             return self.native_record(pane, record, true);
@@ -516,18 +516,26 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_panes::{Answering, apply_until_done, core_with_agent};
-    use std::time::{Duration, Instant};
+    use crate::test_panes::{Answering, Gate, apply_until_done, core_with_agent};
+    use soyeht_protocol::ToolStatus;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use std::time::Duration;
 
     #[test]
     fn the_requests_a_gap_hides_are_read_off_the_lock() {
         let (mut core, _directory) = core_with_agent(&[]);
         core.background = crate::offload::Background::default();
-        core.link_supervisor(Box::new(Answering(|request| {
+        let gate = Gate::new("the supervisor's list of requests");
+        let (held, asked) = (gate.clone(), Arc::new(AtomicUsize::new(0)));
+        let count = Arc::clone(&asked);
+        core.link_supervisor(Box::new(Answering(move |request| {
             Ok(match request {
                 Request::PendingRequests { .. } => {
-                    // A supervisor that takes its time to list what it holds.
-                    std::thread::sleep(Duration::from_millis(400));
+                    count.fetch_add(1, Ordering::SeqCst);
+                    held.wait();
                     Response::PendingRequests {
                         items: Vec::new(),
                         recovery_gap: false,
@@ -537,20 +545,58 @@ mod tests {
             })
         })));
 
-        let began = Instant::now();
         assert!(!core.agent_output_gap("agent", 5).unwrap());
-        // Asked again while the job runs, it waits for it and asks for nothing more.
+        gate.wait_for_arrivals(1);
+        // Asked again while the job runs, it says the read is not done and asks for nothing more.
         assert!(!core.agent_output_gap("agent", 5).unwrap());
-        assert!(
-            began.elapsed() < Duration::from_millis(250),
-            "the recovery waited for the supervisor: {:?}",
-            began.elapsed()
-        );
         assert_eq!(core.agents.agent("agent").decoder.next_offset(), 0);
+        gate.open();
 
         apply_until_done(&mut core, "recover:agent");
         assert!(core.agent_output_gap("agent", 5).unwrap());
         assert_eq!(core.agents.agent("agent").decoder.next_offset(), 5);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_gap_while_a_cancel_is_pending_leaves_the_running_call_to_the_turns_end() {
+        for cancelling in [true, false] {
+            let (mut core, _directory) = core_with_agent(&[]);
+            core.link_supervisor(listing(Duration::ZERO, nothing_pending));
+            let saved = core.pane("agent").unwrap().stored.clone();
+            let mut state = core.agent_state("agent").unwrap();
+            let mut changes = Changes::default();
+            let mut item = transcript::new_message(
+                &mut state,
+                saved.pane.generation,
+                TranscriptRole::Assistant,
+                TranscriptKind::Tool,
+                String::new(),
+                false,
+            )
+            .unwrap();
+            item.tool = serde_json::from_value(json!({
+                "toolCallId":"t","title":"sleep 60","status":"in_progress","locations":[]
+            }))
+            .unwrap();
+            let seq = transcript::sequence(&item.seq).unwrap();
+            let key = transcript::open_key("tool", None, Some("t"));
+            state.open_messages.insert(key.clone(), seq);
+            state.cancel_at_ms = cancelling.then_some(1);
+            transcript::put(&mut changes, "agent", item, "tool_call").unwrap();
+            core.commit_agent(saved, state, changes, None, json!({}))
+                .unwrap();
+
+            while !core.agent_output_gap("agent", 5).unwrap() {}
+
+            let state = core.agent_state("agent").unwrap();
+            assert_eq!(state.open_messages.contains_key(&key), cancelling);
+            let kept = transcript::message(&core.store, &Default::default(), "agent", seq)
+                .unwrap()
+                .unwrap();
+            assert_eq!(kept.complete, !cancelling);
+            assert_eq!(kept.tool.unwrap().status, ToolStatus::InProgress);
+        }
     }
 
     /// A supervisor that takes `delay` to list the requests it holds, and then answers with `then`.

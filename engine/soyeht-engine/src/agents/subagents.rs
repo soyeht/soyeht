@@ -8,7 +8,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use soyeht_acp::subagents::{Outcome, Report, Spawned};
-use soyeht_protocol::{SubagentRun, SubagentStatus, TranscriptKind, TranscriptRole};
+use soyeht_protocol::{SubagentRun, SubagentStatus, ToolStatus, TranscriptKind, TranscriptRole};
 use std::collections::BTreeSet;
 
 /// Finished runs are forgotten oldest first beyond this many tracked runs.
@@ -19,8 +19,9 @@ const SUMMARY_BYTES: usize = 1024;
 /// Engine bookkeeping for one reported subagent session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Tracked {
-    /// The row's transcript sequence. Absent when the run belongs to a replayed
-    /// turn the transcript hides, whose activity is then hidden too.
+    /// The row's transcript sequence. Absent only in the checkpoint of an engine that still hid
+    /// the agent's answer to a continuation package when it replayed it: what a run of that turn
+    /// reports has no row to go under.
     row: Option<u64>,
     /// The subagent's latest assistant message, previewed when it finishes.
     last_message: Option<u64>,
@@ -73,7 +74,7 @@ pub(crate) fn folds_wait(
     if known.is_none() && !awaits_subagents(state, tool) {
         return false;
     }
-    let ended = matches!(tool["status"].as_str(), Some("completed" | "failed"));
+    let ended = ToolStatus::deserialize(&tool["status"]).is_ok_and(|status| status.is_finished());
     match known {
         Some(position) if ended => {
             state.folded_waits.remove(position);
@@ -140,7 +141,6 @@ fn forget_oldest_finished(state: &mut State) {
 
 pub(crate) struct Spawn<'a> {
     pub(crate) owner: Scope<'a>,
-    pub(crate) hidden: bool,
     pub(crate) timestamp: Option<&'a str>,
 }
 
@@ -160,7 +160,7 @@ pub(crate) fn spawned(
     if state.subagents.len() >= TRACKED_RUNS {
         return Err(errors::invalid("Too many subagents are running"));
     }
-    if context.hidden || matches!(context.owner, Scope::Hidden) {
+    if matches!(context.owner, Scope::Hidden) {
         state.subagents.insert(
             spawned.session_id,
             Tracked {

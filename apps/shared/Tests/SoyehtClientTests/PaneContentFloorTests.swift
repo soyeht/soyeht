@@ -95,13 +95,15 @@
         presentationLetterbox: p.presentationLetterbox)
     }
 
-    static func session() -> AvatarPaneSession {
+    static func session(_ recognizer: LoopFakeRecognizer = LoopFakeRecognizer())
+      -> AvatarPaneSession
+    {
       AvatarPaneSession(
         paneId: "p", workspaceId: "w", avatarId: "a1", host: AvatarPaneFakeHost(), stage: nil,
         preferences: scratchDefaults("pane-content-floor"),
         makeLoop: {
           VoiceLoopController(
-            audio: FakeAudio(), recognizer: { LoopFakeRecognizer() }, synthesizer: FakeVoice(),
+            audio: FakeAudio(), recognizer: { recognizer }, synthesizer: FakeVoice(),
             activity: ScriptedActivity())
         })
     }
@@ -155,6 +157,28 @@
           AvatarPaneStage(session: session, style: style, background: .clear, docked: true)
         },
         harnessControl: { Text("Codex") })
+    }
+
+    /// How much of `color` a rendering of `view` has: the sum, over its pixels, of how near each is
+    /// to the colour. Words that wrap have the ink they have in one line, and words cut have less.
+    static func ink(of view: some View, size: CGSize, color: Color) throws -> Double {
+      let bitmap = try #require(PaneInteriorRendering.bitmap(view, size: size, turns: 2))
+      let data = try #require(bitmap.bitmapData)
+      let rgb = try #require(NSColor(color).usingColorSpace(.sRGB))
+      let wanted = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map { Int($0 * 255) }
+      let step = bitmap.bitsPerPixel / 8
+      var sum = 0.0
+      for y in 0..<bitmap.pixelsHigh {
+        let row = data + y * bitmap.bytesPerRow
+        for x in 0..<bitmap.pixelsWide {
+          let pixel = row + x * step
+          let away = max(
+            abs(Int(pixel[0]) - wanted[0]), abs(Int(pixel[1]) - wanted[1]),
+            abs(Int(pixel[2]) - wanted[2]), 255 - Int(pixel[3]))
+          if away < 64 { sum += 1 - Double(away) / 255 }
+        }
+      }
+      return sum
     }
 
     /// The buttons filled with the ink (the send button, a request's primary button) when the
@@ -236,12 +260,99 @@
     }
   }
 
+  /// Why a conversation did not start is a sentence the person has to read whole. All its ink is in
+  /// the pane at the floor and in the panes above it, wherever the avatar is, and at the floor the
+  /// composer's send button is still whole.
+  @MainActor
+  @Test(arguments: [(0.0, 0.0), (110, 300), (400, 300)])
+  func theNoticeOfARefusedConversationIsWholeInThePane(wider: Double, taller: Double)
+    async throws
+  {
+    let recognizer = LoopFakeRecognizer()
+    recognizer.authorization = .denied(.microphone)
+    let session = AgentColumnBench.session(recognizer)
+    session.toggleVoice()
+    try await waitUntil { session.notice != nil }
+    let body = CGSize(
+      width: AgentColumnBench.bodyWidth + wider, height: AgentColumnBench.floorBodyHeight + taller)
+    let state = AgentColumnBench.State(avatar: true)
+    let style = AgentConversationStyle.pane(SoyehtThemeColorSet(palette: AgentColumnBench.palette))
+    func ink(_ view: some View, _ size: CGSize) throws -> Double {
+      try AgentColumnBench.ink(of: view, size: size, color: style.warning)
+    }
+    let whole = try ink(
+      Text(refusedMicrophone).font(style.captionFont).foregroundStyle(style.warning).fixedSize(),
+      CGSize(width: 900, height: 40))
+    let shown = try ink(AgentColumnBench.column(state, session: session), body)
+    #expect(whole > 0 && abs(shown / whole - 1) < 0.05, "\(shown) of \(whole) in \(body)")
+    // Each drawing holds the main actor of the whole suite: the button is looked for once.
+    guard wider == 0, taller == 0 else { return }
+    #expect(
+      AgentColumnBench.containsAll(
+        AgentColumnBench.wholeButtons(state, session: session),
+        in: AgentColumnBench.buttons(state, body: body.height, session: session),
+        body: CGSize(width: AgentColumnBench.bodyWidth, height: body.height)))
+  }
+
+  /// The record of a session that moved away shows its card whole, with the button that brings the
+  /// session back, from the floor up and also under it: the avatar, the task row and then the
+  /// conversation give way (`AgentPaneFit`). The card's stand-in is as tall as the Mac draws it with a
+  /// note of two lines, and it is filled with the ink so it is found in the rendering.
+  @MainActor @Test func theCardOfARecordIsWholeAtEveryBodyHeight() throws {
+    let card = CGSize(width: 200, height: 130)
+    let client = PaneInteriorFixture.client()
+    client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
+    var pane = try #require(client.pane(PaneInteriorFixture.paneId))
+    pane.move = PaneMove(
+      moveId: "m", state: .committed, peer: MovePeer(engineId: "e2", name: "Linux box"))
+    client.acceptPane(pane)
+    let session = AgentColumnBench.session()
+    let style = AgentConversationStyle.pane(SoyehtThemeColorSet(palette: AgentColumnBench.palette))
+    let ink = AgentColumnBench.inkColor
+    let column = AgentPaneColumn(
+      client: client, pane: pane, isVisible: true, style: style, avatar: session,
+      openAvatarSettings: {},
+      conversationMinimumWidth: CGFloat(AgentColumnBench.bodyWidth),
+      task: { Color.clear.frame(height: PaneLayoutContentMetrics.agentTaskHeight) },
+      banner: {
+        Color(red: Double(ink.0) / 255, green: Double(ink.1) / 255, blue: Double(ink.2) / 255)
+          .frame(width: card.width, height: card.height)
+      },
+      stage: { AvatarPaneStage(session: $0, style: style, background: .clear, docked: true) },
+      harnessControl: { Text("Codex") })
+    for height in [150, 200, AgentColumnBench.floorBodyHeight, 400, 700] {
+      let body = CGSize(width: AgentColumnBench.bodyWidth, height: height)
+      let found = PaneContentMeasure.blocks(of: column, size: body, color: ink, minimum: card)
+      #expect(found.map(\.size) == [card], "a body of \(height): \(found)")
+    }
+  }
+
   /// Where the layout puts the avatar's square (red), its line and buttons (green) and the
   /// conversation (blue), read from a rendering of the real layout.
   @MainActor @Suite struct AvatarDockLayoutTests {
-    private func rects(body: CGSize, taskAndBanner: Bool = false, conversationMinimum: CGFloat = 0)
-      -> (stage: CGRect?, controls: CGRect?, conversation: CGRect?)
-    {
+    /// The avatar's line and buttons when the line wraps: the same area at every width.
+    private struct Wrapping: Layout {
+      let area: CGFloat
+
+      func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? DesignTokens.Layout.avatarDockSide
+        return CGSize(width: width, height: width > 0 ? area / width : 0)
+      }
+
+      func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+      ) {
+        for view in subviews {
+          view.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+        }
+      }
+    }
+
+    private func rects(
+      body: CGSize, taskAndBanner: Bool = false, conversationMinimum: CGFloat = 0,
+      controlsArea: CGFloat? = nil
+    ) -> (stage: CGRect?, controls: CGRect?, conversation: CGRect?) {
+      let green = Color(red: 0, green: 1, blue: 0)
       let view = AgentPaneLayout(hasAvatar: true, conversationMinimumWidth: 300) {
         if taskAndBanner {
           Color(red: 0, green: 1, blue: 1).frame(height: 34)
@@ -250,8 +361,14 @@
             .layoutValue(key: AgentPaneSlotKey.self, value: .banner)
         }
         Color(red: 1, green: 0, blue: 0).layoutValue(key: AgentPaneSlotKey.self, value: .stage)
-        Color(red: 0, green: 1, blue: 0).frame(height: 40)
-          .layoutValue(key: AgentPaneSlotKey.self, value: .controls)
+        Group {
+          if let controlsArea {
+            Wrapping(area: controlsArea) { green }
+          } else {
+            green.frame(height: 40)
+          }
+        }
+        .layoutValue(key: AgentPaneSlotKey.self, value: .controls)
         Color(red: 0, green: 0, blue: 1).frame(minHeight: conversationMinimum).layoutValue(
           key: AgentPaneSlotKey.self, value: .conversation)
       }
@@ -263,6 +380,30 @@
         .first
       }
       return (block((255, 0, 0)), block((0, 255, 0)), block((0, 0, 255)))
+    }
+
+    /// A notice wraps in the width the avatar has, and the avatar gives way until the notice and
+    /// the buttons under it are whole: at the left, above, and beside the smallest avatar.
+    @Test func whatStandsWithTheAvatarIsWholeWhereItsLineWraps() throws {
+      // Beside the smallest avatar the area is larger, so that the line is taller than the avatar
+      // and the gap under it.
+      enum Place { case left, above, beside }
+      let sizes: [(Int, Int, area: CGFloat, place: Place)] = [
+        (1000, 500, 16_000, .left), (700, 300, 16_000, .left), (340, 800, 16_000, .above),
+        (340, 500, 16_000, .above), (340, 300, 32_000, .beside),
+      ]
+      for (width, height, area, place) in sizes {
+        let found = rects(body: CGSize(width: width, height: height), controlsArea: area)
+        let controls = try #require(found.controls, "\(width) by \(height)")
+        #expect(
+          abs(controls.height - area / controls.width) < 2, "\(controls) in \(width) by \(height)")
+        let stage = try #require(found.stage)
+        let conversation = try #require(found.conversation)
+        let lands: Place =
+          controls.minX >= stage.maxX - 1
+          ? .beside : (conversation.minX >= stage.maxX - 1 ? .left : .above)
+        #expect(lands == place, "\(width) by \(height)")
+      }
     }
 
     @Test func aWidePaneHasTheAvatarAtTheLeftOfTheConversation() throws {
@@ -355,6 +496,15 @@
       let onlyTheConversation = fit(rows(), 120)
       #expect(onlyTheConversation[.banner] == nil)
       #expect(onlyTheConversation[.conversation] == 120)
+    }
+
+    @Test func theBannerOfARecordStaysAndTheConversationGivesUpItsHeight() {
+      let height = 40 + spacing + 30
+      #expect(fit(rows(), height)[.banner] == nil)
+      let record = AgentPaneFit.heights(
+        rows: rows(), available: height, spacing: spacing, isRecord: true)
+      #expect(record[.banner] == 40 && record[.conversation] == 30)
+      #expect(record[.stage] == nil && record[.task] == nil)
     }
 
     @Test func theConversationNeverGetsLessThanItsMinimum() {

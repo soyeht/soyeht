@@ -9,11 +9,12 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AgentCommand, AttentionItem, EngineReadinessResult, EventName, HarnessInfo, LoopConfig, Pane,
-    PaneClosedEvent, PaneCreatedEvent, PaneUpdatedEvent, ProjectTrustChangedEvent,
-    SkillsListResult, Task, TaskShowResult, UsageReading, WebAgentDrivingEvent, WebNavigatedEvent,
-    Workspace, WorkspaceClosedEvent, WorkspaceCreatedEvent, WorkspaceLayoutUpdatedEvent,
-    WorkspacePaneLayoutAxis, WorkspaceRenamedEvent,
+    AgentCommand, AttentionItem, EngineReadinessResult, EventName, HarnessEnvironmentIssue,
+    HarnessInfo, LoopConfig, Pane, PaneClosedEvent, PaneCreatedEvent, PaneUpdatedEvent,
+    ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult, UsageReading,
+    WebAgentDrivingEvent, WebNavigatedEvent, Workspace, WorkspaceClosedEvent,
+    WorkspaceCreatedEvent, WorkspaceLayoutUpdatedEvent, WorkspacePaneLayoutAxis,
+    WorkspaceRenamedEvent,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -102,6 +103,10 @@ pub struct State {
     pub(crate) harnesses: Vec<HarnessInfo>,
     /// The engine has answered the request for the harnesses at least once.
     pub(crate) harnesses_loaded: bool,
+    /// What became of the last read of the harnesses, and the engine's trouble with the
+    /// machine's environment in the last one that arrived.
+    pub(crate) harness_reads: crate::account_events::HarnessReads,
+    pub(crate) harness_environment_issue: Option<HarnessEnvironmentIssue>,
     pub(crate) catalogues: HashMap<String, Catalogue>,
     /// Why the models of a harness could not be read, until they are.
     pub(crate) catalogue_failures: HashMap<String, String>,
@@ -173,6 +178,8 @@ impl Default for State {
             avatar_face: avatar_face::FaceReplica::default(),
             harnesses: Vec::new(),
             harnesses_loaded: false,
+            harness_reads: Default::default(),
+            harness_environment_issue: None,
             catalogues: HashMap::new(),
             catalogue_failures: HashMap::new(),
             preferences: Preferences::default(),
@@ -306,6 +313,7 @@ impl State {
                 name: EventName::PaneUpdate,
                 params,
             } => self.skipped_text(params).is_none(),
+            Event::PromptTaken { .. } | Event::RemovalFailed { .. } => false,
             _ => true,
         }
     }
@@ -377,8 +385,18 @@ impl State {
                 self.workspace_opened(ticket, workspace)
             }
             Event::PromptReturned(returned) => self.return_prompt(returned),
+            // For the avatar's conversation, which the window tells.
+            Event::PromptTaken { .. } | Event::RemovalFailed { .. } => Vec::new(),
             Event::OpenFailed { ticket } => {
                 self.fail_request(ticket);
+                Vec::new()
+            }
+            Event::SwitchRefused {
+                pane_id,
+                cause,
+                reason,
+            } => {
+                self.switch_refused(&pane_id, &cause, reason);
                 Vec::new()
             }
             Event::TranscriptFailed { pane_id } => self.transcript_failed(&pane_id),
@@ -393,11 +411,11 @@ impl State {
             Event::Avatars(list) => self.adopt_avatar_list(list),
             Event::AvatarPackage(report) => self.package_arrived(&report),
             Event::AvatarPackagesKeptElsewhere => Vec::new(),
-            Event::Harnesses(items) => {
-                self.harnesses = items;
-                self.harnesses_loaded = true;
+            Event::Harnesses(items, environment_issue) => {
+                self.harnesses_read(items, environment_issue);
                 Vec::new()
             }
+            Event::HarnessesFailed => self.harness_read_failed(),
             Event::Catalogue { harness, catalogue } => {
                 self.catalogue_failures.remove(&harness);
                 self.catalogues.insert(harness, catalogue);

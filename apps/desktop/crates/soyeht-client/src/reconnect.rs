@@ -28,6 +28,11 @@ impl Backoff {
         wait
     }
 
+    /// Whether a wait has been taken since the last reset.
+    pub(crate) fn is_waiting(&self) -> bool {
+        self.delay > FIRST
+    }
+
     pub(crate) fn reset(&mut self) {
         self.delay = FIRST;
     }

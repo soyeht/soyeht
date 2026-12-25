@@ -12,7 +12,7 @@ use crate::{
         interfered_files::{InterferedFiles, Interference},
     },
     errors,
-    hooks::Hooks,
+    hooks::{Hooks, days_in_seconds},
     model::RunningPane,
     pairing_approval::Approval,
     pairing_peers::PairingPeers,
@@ -43,6 +43,8 @@ const FAIL_AGENT_POLL: &str = "test-fail-agent-poll";
 const DROP_AGENT_BEFORE_POLL: &str = "test-drop-current-agent-before-poll";
 /// Appends one gap to the candidate's screen just before a harness switch commits.
 const ADVANCE_SCREEN_BEFORE_SWITCH: &str = "test-advance-screen-before-harness-switch-commit";
+/// The time of every harness switch is over while this file exists.
+const SWITCH_TIME_IS_OVER: &str = "test-harness-switch-time-is-over";
 /// Makes closing the process a harness switch retired fail.
 const FAIL_OLD_CLOSE: &str = "test-fail-harness-switch-old-close";
 /// Makes the stand-in avatar builder say the face models are not installed while it holds `missing`
@@ -54,6 +56,8 @@ const AVATAR_HOLD: &str = "test-avatar-hold";
 const AVATAR_FACE_FAIL: &str = "test-avatar-face-fail";
 /// Milliseconds the second read of a move's commit waits before it reads the folder.
 const MOVE_COMMIT_DELAY: &str = "test-move-commit-delay-ms";
+/// Starting the second read of a move's commit fails while this file exists.
+const FAIL_MOVE_COMMIT_START: &str = "test-fail-move-commit-start";
 /// Milliseconds the packing of a move waits before it reads the folder.
 const MOVE_PACK_DELAY: &str = "test-move-pack-delay-ms";
 /// Milliseconds the last step of an arrival waits before it writes the work in the worktree.
@@ -83,6 +87,8 @@ const RECORD_HOME: &str = "test-record-home";
 const CLAUDE_MANAGED_SERVERS: &str = "test-claude-managed-servers";
 /// Holds the request whose method this file names at its disk work, until the file is gone.
 const HOLD_DISK_WORK: &str = "test-hold-disk-work";
+/// Milliseconds the files of a message may take.
+const PROMPT_FILES_WAIT: &str = "test-prompt-files-wait-ms";
 /// Has a line for each request held there until one goes on, so a test knows they got there and
 /// are there still.
 const DISK_WORK_HELD: &str = "test-disk-work-held";
@@ -316,7 +322,7 @@ impl Hooks for FileHooks {
     fn before_switch_commit(&self, pane: &mut RunningPane) -> errors::Result<()> {
         if self.marker(ADVANCE_SCREEN_BEFORE_SWITCH).exists() {
             let from = pane.screen.next_offset();
-            pane.screen.append(Record::Gap {
+            pane.screen.append_flushed(Record::Gap {
                 from,
                 to: from.saturating_add(1),
             })?;
@@ -352,6 +358,10 @@ impl Hooks for FileHooks {
     fn move_commit_delay(&self) -> std::time::Duration {
         self.number(MOVE_COMMIT_DELAY)
             .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
+    }
+
+    fn fail_move_commit_start(&self) -> bool {
+        self.marker(FAIL_MOVE_COMMIT_START).is_file()
     }
 
     fn move_pack_delay(&self) -> std::time::Duration {
@@ -412,12 +422,26 @@ impl Hooks for FileHooks {
         std::fs::remove_file(&held).unwrap_or_default();
     }
 
+    fn prompt_files_wait(&self) -> Option<std::time::Duration> {
+        self.number(PROMPT_FILES_WAIT)
+            .map(std::time::Duration::from_millis)
+    }
+
+    fn before_segment_write(&self, pane: &str) -> errors::Result<()> {
+        self.before_disk_work(&format!("pane.write:{pane}"));
+        Ok(())
+    }
+
     fn claude_managed_servers(&self) -> Option<PathBuf> {
         Some(self.marker(CLAUDE_MANAGED_SERVERS))
     }
 
     fn fail_move_arrival(&self) -> bool {
         self.marker(FAIL_MOVE_ARRIVAL).is_file()
+    }
+
+    fn switch_time_is_over(&self) -> bool {
+        self.marker(SWITCH_TIME_IS_OVER).is_file()
     }
 
     fn placed_session_load_ms(&self) -> u64 {
@@ -469,7 +493,7 @@ impl Hooks for FileHooks {
 
     fn move_stage_sec(&self) -> u64 {
         self.number(MOVE_STAGE)
-            .unwrap_or(soyeht_protocol::limits::MOVE_STAGE_DAYS as u64 * 86400)
+            .unwrap_or(days_in_seconds(soyeht_protocol::limits::MOVE_STAGE_DAYS))
     }
 
     fn tick_ceiling(&self) -> Option<std::time::Duration> {
@@ -517,14 +541,19 @@ impl Hooks for FileHooks {
         self.measures_cost
     }
 
+    fn lock_taken(&self, purpose: &str) {
+        crate::measuring::lock_taken(purpose);
+    }
+
     fn lock_held(
         &self,
         purpose: &str,
         method: &str,
         held: std::time::Duration,
+        costs: &soyeht_platform::hold_cost::Costs,
         waited: std::time::Duration,
     ) {
-        crate::measuring::lock_held(purpose, method, held, waited);
+        crate::measuring::lock_held(purpose, method, held, costs, waited);
     }
 
     fn supervisor_port(&self, port: Box<dyn SupervisorPort>) -> Box<dyn SupervisorPort> {

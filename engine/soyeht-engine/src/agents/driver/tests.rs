@@ -64,3 +64,34 @@ fn agent_session_rule_reads_requests_and_time_through_ports() {
     let (_, released) = next_prompt(&store, &FixedClock(20_001), "pane", 1, &mut state).unwrap();
     assert_eq!(released.unwrap().text, "do work");
 }
+
+/// The work of a file request answers it, however long the disk takes: its time does not run out
+/// under it, or the agent would be told a write failed that is then on the disk.
+#[test]
+fn a_file_request_does_not_expire_while_its_work_runs() {
+    let (mut core, root) = crate::test_panes::core_with_workspace("workspace");
+    crate::test_panes::insert_agent_pane(&mut core, &root, "agent", "workspace");
+    let stored = &mut core.panes.get_mut("agent").unwrap().stored;
+    stored.instance_id = Some("instance".into());
+    stored.supervisor_id = Some("supervisor".into());
+    let (saved, mut state) = (stored.clone(), core.agent_state("agent").unwrap());
+    let method = super::super::effects::file_work::WRITE;
+    let late = i64::from(i16::MIN);
+    let request =
+        super::super::effects::receive("agent", 1, 1, json!(1), method.into(), json!({}), late);
+    let changes = Changes {
+        received: vec![request],
+        ..Changes::default()
+    };
+    core.commit_agent(saved, state.clone(), changes, None, json!({}))
+        .unwrap();
+
+    let open = |core: &Core| core.store.agent_open_requests("agent").unwrap().len();
+    core.agents.get_mut("agent").unwrap().files_under_way = Some(core.now_ms());
+    core.decide_open_questions("agent", &mut state).unwrap();
+    assert_eq!(open(&core), 1);
+    core.agents.get_mut("agent").unwrap().files_under_way = None;
+    core.decide_open_questions("agent", &mut state).unwrap();
+    assert_eq!(open(&core), 0, "nothing works on it, so its time ran out");
+    crate::test_paths::remove_after(core, root);
+}

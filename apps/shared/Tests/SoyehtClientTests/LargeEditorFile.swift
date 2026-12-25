@@ -19,7 +19,8 @@
       lines: (start..<end).map { EditorLine(line: $0, text: "line \($0)", highlights: []) })
   }
 
-  /// A client whose engine holds one file of `total` lines and answers its reads.
+  /// A client whose engine holds one file of `total` lines and answers its reads, and a find
+  /// with one match on the last line.
   @MainActor struct LargeEditorFile {
     let client = EngineClient(socket: "/tmp/sn-editor-large/engine.sock")
     let server: FakeEngineServer
@@ -29,6 +30,15 @@
 
     init(total: UInt32) async throws {
       server = try FakeEngineServer(answer: { request in
+        if request.method == RequestMethod.fileFind.rawValue {
+          let range = SoyehtProtocol.TextRange(
+            start: TextPosition(line: total - 1, column: 0),
+            end: TextPosition(line: total - 1, column: 4))
+          return try? .encoded(
+            FileFindResult(
+              revision: "3", total: 1, current: FileFindMatch(index: 0, range: range),
+              visible: []))
+        }
         let from = UInt32(request.params["fromLine"].int ?? 0)
         let count = UInt32(request.params["lineCount"].int ?? 0)
         return try? .encoded(largeFilePage(total: total, from: from, count: count))
@@ -74,11 +84,11 @@
 
     final class Seen: @unchecked Sendable { var line: UInt32? }
 
-    func stop() {
+    func stop(sourceLocation: SourceLocation = #_sourceLocation) {
       reader.cancel()
       applier.cancel()
       wire.close()
-      server.stop()
+      server.stop(sourceLocation: sourceLocation)
     }
   }
 #endif

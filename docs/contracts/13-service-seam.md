@@ -258,7 +258,8 @@ stop`).
 
 The two programs append to `logs/engine.log` and `logs/ptyd.log` in the profile's data
 directory, the files the app's own start writes (`process::detached::spawn_service`). The folder
-and the files are owner-only. The engine bounds its own file (16 MiB, four rotated files).
+and the files are owner-only. Each program bounds its own file (16 MiB, four rotated files), and
+never waits for it: lines the disk is too slow for are lost, and a line says how many.
 `soyeht service install` creates them, since neither launchd nor systemd makes a folder.
 
 A Task Scheduler task cannot redirect output or hide the console of a console program. The task

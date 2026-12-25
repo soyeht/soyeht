@@ -47,6 +47,8 @@ pub enum Action {
     Paste,
     Undo,
     Redo,
+    /// Asks to give up what the engine refused; while nothing is refused, takes a word back.
+    DiscardRefused,
     Save,
     Find,
     FindNext,
@@ -109,6 +111,7 @@ pub fn action(chord: &Chord) -> Option<Action> {
             Action::NextTab
         }),
         "tab" if !command && !chord.shift => Some(Action::Type("\t".to_owned())),
+        "backspace" if command && chord.shift => Some(Action::DiscardRefused),
         "backspace" if word => Some(Action::DeleteWord { backward: true }),
         "delete" if word => Some(Action::DeleteWord { backward: false }),
         "backspace" => Some(Action::Backspace),
@@ -187,6 +190,11 @@ mod tests {
             action(&control),
             Some(Action::DeleteWord { backward: true })
         );
+        let discard = Chord {
+            shift: true,
+            ..control
+        };
+        assert_eq!(action(&discard), Some(Action::DiscardRefused));
         let alt = Chord {
             alt: true,
             ..press("delete", None)

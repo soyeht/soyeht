@@ -22,9 +22,7 @@ fn exits_at_once(request: Request, earlier: usize) -> Response {
             }
             read
         }
-        Request::Input { bytes, .. } => Response::Accepted {
-            bytes: STANDARD.decode(bytes).map_or(0, |bytes| bytes.len()),
-        },
+        Request::Input { bytes, .. } => takes_all(&bytes),
         _ => Response::Ok,
     }
 }
@@ -92,6 +90,43 @@ fn a_server_that_exits_at_once_is_started_again_with_a_growing_wait() {
     core.track_language_file(&file);
     run_ticks(&mut core);
     assert_eq!(spawns.load(Ordering::SeqCst), 7);
+}
+
+#[test]
+fn a_server_whose_output_cannot_be_read_any_more_is_closed_and_started_again() {
+    let (mut core, _directory, file, key) = core_with_an_open_file();
+    let closed = Closed::default();
+    let record = Arc::clone(&closed);
+    let header = format!("Content-Length: {}\r\n\r\n", usize::MAX);
+    let spawns = link_answering(&mut core, move |request, earlier| match request {
+        Request::Drain { from_seq: 0, .. } => Response::Output(soyeht_ptyd::wire::Output {
+            from_seq: 0,
+            next_seq: header.len() as u64,
+            end_seq: header.len() as u64,
+            bytes: STANDARD.encode(&header),
+            gap: None,
+            exited: false,
+        }),
+        Request::Close { instance_id } => {
+            record.lock().unwrap().push(instance_id);
+            Response::Ok
+        }
+        request => exits_at_once(request, earlier),
+    });
+    core.track_language_file(&file);
+    run_ticks(&mut core);
+    assert_eq!(status(&core, &key), (LspState::Unavailable, 2));
+    assert_eq!(*closed.lock().unwrap(), ["process-0"]);
+
+    // The next edit starts it again, and the tick does when it keeps failing.
+    core.track_language_file(&file);
+    run_ticks(&mut core);
+    assert_eq!(status(&core, &key), (LspState::Unavailable, 3));
+    assert_eq!(*closed.lock().unwrap(), ["process-0", "process-1"]);
+    let later = core.now_ms() + 1_000;
+    core.clock = Arc::new(crate::ports::testing::FixedClock(later));
+    run_ticks(&mut core);
+    assert_eq!(spawns.load(Ordering::SeqCst), 3);
 }
 
 /// What `follow_language_trust` does to a server whose folder's trust changed.
