@@ -62,7 +62,7 @@ impl Drop for Gate<'_> {
 }
 
 /// Asks `client`'s shell pane to print something new and reads until `watcher` gets it.
-fn assert_prints(client: &mut Client, pane: &str, watcher: &mut Client) {
+pub fn assert_prints(client: &mut Client, pane: &str, watcher: &mut Client) {
     // The sum is in what the shell prints and not in the echo of what is typed.
     client.call(
         "pane.input",

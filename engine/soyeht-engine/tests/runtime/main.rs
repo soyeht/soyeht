@@ -64,6 +64,7 @@ mod device_revoke_command;
 #[cfg(unix)]
 mod disk_work_off_the_lock;
 mod editor_agent_writes;
+mod editor_conflicts;
 mod editor_drafts_and_web_panes;
 mod harness_catalogue_and_mcp;
 // Both of its tests are for Unix only.
@@ -77,6 +78,8 @@ mod ink_recognition;
 mod keep_awake;
 mod language_and_project_search;
 mod language_idle;
+#[cfg(unix)]
+mod login_path_entries;
 mod move_arrival;
 mod move_check;
 mod move_clone;
@@ -88,6 +91,9 @@ mod move_clone_crash;
 mod move_lfs;
 mod move_native;
 mod move_push;
+// Its filter and its git are shell scripts, on the search path of a stand-in login shell.
+#[cfg(unix)]
+mod move_search_path;
 mod move_source;
 mod move_source_states;
 mod move_target;
@@ -112,9 +118,13 @@ mod rendered_view_say;
 #[cfg(unix)]
 mod rendered_view_served;
 mod report_problem;
+mod rig_logs;
 mod task_attempts;
 mod task_dispatch;
 mod task_dispatch_away;
+// It cleans the worktree up, which Windows cannot, and its stand-in makes a link.
+#[cfg(unix)]
+mod task_worktree_path;
 mod terminal_hooks_and_phone;
 // Its stand-in harnesses are `#!/bin/sh` scripts, which Windows does not run.
 #[cfg(unix)]
@@ -307,7 +317,10 @@ struct TaskLifecycleRig {
 
 impl TaskLifecycleRig {
     fn new() -> Self {
-        let rig = Rig::new();
+        Self::over(Rig::new())
+    }
+
+    fn over(rig: Rig) -> Self {
         let repository = initialize_review_repository(&rig.path);
         let mut human = rig.client();
         let workspace =

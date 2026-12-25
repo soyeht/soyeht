@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     core_lock::Shared,
+    listeners::Origin,
     model, outbox, server,
     test_panes::insert_terminal_pane,
     transport::{self, Reader, Writer},
@@ -28,7 +29,7 @@ async fn follow(rig: &mut Rig, connection: &str, pane: &str) {
 fn output(rig: &mut Rig, pane: &str, text: &[u8]) {
     let screen = &mut rig.core.panes.get_mut(pane).unwrap().screen;
     screen
-        .append_data(screen.next_offset(), text.to_vec())
+        .append_data_flushed(screen.next_offset(), text.to_vec())
         .unwrap();
     rig.core.pump_streams().unwrap();
 }
@@ -214,9 +215,7 @@ impl Served {
         let serving = tokio::spawn(server::connection(
             Arc::clone(&core),
             catalog,
-            false,
-            false,
-            None,
+            Origin::Network(Peer::new(ListenerKind::Tailnet, phone_address())),
             from_device,
             to_device,
         ));

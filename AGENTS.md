@@ -24,13 +24,14 @@ Each layer depends only on the layers listed above it.
    `engine/soyeht-platform` sits at the same level: the operating-system seams
    (the local endpoint, owner-only files, process launch and termination, the user's
    identity, whether what the account started outlives its last session, the native data directory,
-   the structured log line, the limit of open files, and the program's own file with the Linux login
-   units that name it: `program` and `program::unit`). It has no Soyeht dependencies, and these system
+   the structured log line, the limit on the size of a program's standard-error log
+   (`log::stderr_rotation`, ADR 0082), the limit of open files, and the program's own file with the
+   Linux login units that name it: `program` and `program::unit`). It has no Soyeht dependencies, and these system
    calls live there (ADR 0086). It also holds `hold_cost`, an accounting facility like `log`
    and not an operating-system seam: the time a hold of the engine's Core lock spent on
    statements, segment files and the file port (ADR 0147). A crate above it may keep a `cfg` module for a concern
-   specific to its own job (`soyeht-ptyd`'s child, pty and login session, the engine's log rotation, the
-   desktop's `os_notify`), under the rule below: the same public shape on every system.
+   specific to its own job (`soyeht-ptyd`'s child, pty and login session, the desktop's
+   `os_notify`), under the rule below: the same public shape on every system.
    `engine/soyeht-process`, the bounded runner for every external command the engine
    starts, depends on nothing but `soyeht-platform` (ADR 0079). Its `curl` module is the engine's
    one place that builds a request for the system's `curl` (no `.curlrc`, no globbing, no redirect
@@ -39,6 +40,9 @@ Each layer depends only on the layers listed above it.
    (`apps/desktop/crates/soyeht-client/src/update.rs`) still makes its own `curl` call, which finds
    `curl` on the search path: the exception, until its follow-up (`docs/platforms.md`).
    `Secret`, a value that never prints, is `soyeht_platform::secret::Secret`.
+   `engine/soyeht-powerd`, the Mac's power helper (a root launchd daemon that sets the
+   sleep-disabled flag while the engine holds a connection, ADR 0193), sits at the same level and
+   depends on nothing but `soyeht-platform`, whose `power::helper` holds the words both sides speak.
 3. Engine building blocks, each depending only on `soyeht-protocol` and
    `soyeht-platform`, and on `soyeht-process` where they run a command:
    - `soyeht-ptyd`: the process supervisor that holds pseudoterminals.
@@ -149,7 +153,10 @@ Each layer depends only on the layers listed above it.
    pane) and the loop that drives them, which reaches the microphone, the
    speaker, the recognizer and the voice only through its own traits, with no audio, no model
    and no device of its own. `soyeht-voice-audio` implements the microphone and the speaker with
-   cpal (the one crate that talks to the system's audio); `soyeht-voice-models` implements the
+   cpal (the one crate that talks to the system's audio; besides `soyeht-voice` it may depend only on
+   `soyeht-protocol`, for the deadline of a device's start from the shared policy, and on
+   `soyeht-platform`, for the log line through `soyeht_platform::log` and its panic guard, ADR 0229);
+   `soyeht-voice-models` implements the
    voice-activity and end-of-turn models, Whisper and Kokoro on the ONNX Runtime, which is
    `soyeht-onnx-runtime`'s (loaded at run time from a file the person installs with the models; its
    folder is the one the avatar build reads), and the pinned, checked, opt-in download of those
@@ -216,7 +223,9 @@ ADR when you change a boundary.
   form of the codes; the supervisor's own kinds live in `soyeht_ptyd::wire_kind`).
   `scripts/check_doc_names.py` fails when a document in `docs/` or `contracts/` (dated
   `docs/reports/` and `docs/archive/` excepted) names a method, event, setting or field
-  that does not exist.
+  that does not exist. A limit the contract names has a reader: `contracts/test_limit_readers.py`
+  fails on a constant of `limits.rs` that no production Rust reads through `limits::`, unless it
+  lists the constant with the reason.
 - The engine builds an event from the generated type of its schema: the `...Draft` types
   (without the `eventId`, `at` and `actor` the store assigns) and `model::pending`, never a new
   `json!` literal with a `"paneId"` key. `scripts/check_event_literals.py` holds the count of
@@ -314,9 +323,11 @@ ADR when you change a boundary.
   (`parse`, `try_from`, `from_utf8`, `parse_from_rfc3339`, ... the `CONVERSIONS` of the script;
   the call does no IO, and `None` says all it can fail with), and a site that carries a
   `// ignored: <reason>` comment at the end of its line or alone on the line(s) directly above
-  it, saying why dropping the error is correct. Test code is not counted: crate
-  `tests/`, inline `#[cfg(test)]` items, modules declared `#[cfg(test)] mod x;` with their
-  submodules, the file names of `IGNORED_FILES`, and Swift `Tests` directories.
+  it, saying why dropping the error is correct. Test code is not counted: any
+  directory named `tests`, `benches` or `Tests`, inline `#[cfg(test)]` items, modules declared
+  `#[cfg(test)] mod x;` or `#[cfg(all(test, ...))] mod x;` with their submodules, and test-support
+  files by name. Generated files are not counted either (`IGNORED_FILES` of the script holds both
+  kinds of names).
   `uv run python scripts/check_swallowed_errors.py` lists every counted site, and `--exempt` the
   others with the form that exempts them.
 - The four counts of `central_objects` may not grow: the engine files that hold an inherent
@@ -345,12 +356,17 @@ ADR when you change a boundary.
 - Dead code: `scripts/check_dead_pub.py` fails on a `pub fn` of an engine, `apps/desktop` or
   `apps/android/core` crate that no production code references (`pub` hides it from the compiler's
   unused-code lint). A method the Android core exports is referenced by the Kotlin app, which calls it
-  in lower camel case; that excuse covers only functions defined under `apps/android/core`. Delete
+  in lower camel case; that excuse covers only functions defined under `apps/android/core`. Test code
+  counts neither way, and the code behind the `test-hooks` and `test-support` features is test code:
+  `check_no_test_backdoors.py` fails when a manifest of `engine`, `apps/desktop` or `apps/android`
+  turns one of them on from a feature other than these two, a normal or build dependency or
+  `[workspace.dependencies]`; a development dependency may. Delete
   it and the tests that only exercise it. An entry of `scripts/dead_pub_allowlist.json`
   needs a reason, and fails once it is no longer needed.
   `scripts/check_dead_public_swift.py` does the same for a `public` declaration of `apps/shared`
-  that no Swift code in `apps`, the tests or the generated `contracts/swift` refers to, with
-  `scripts/dead_public_swift_allowlist.json` for the names a framework calls.
+  that no production Swift code in `apps` or the generated `contracts/swift` refers to (a test keeps
+  no declaration alive), with `scripts/dead_public_swift_allowlist.json` for the names a framework
+  calls, or a seam a contract describes that waits for its caller.
 - A number that improves passes: the check prints it, and the change leaves the baseline alone
   (it may still lower it, with
   `uv run python scripts/check_quality.py --print-baseline > scripts/quality_baseline.json`).
@@ -430,8 +446,10 @@ ceiling at a minute to show that none relies on the safety net.
 The helpers that walk a project folder, hash a program or prepare a harness, listed in ADR 0079
 ("Enforcement"), refuse a thread that holds the lock (`disk_walk::refuse_under_lock`); a new helper of
 that kind does too. `disk_walk::Accepted` lists the walks the ADR accepts there.
+A write to a file waits as well, for as long as the disk does. A terminal's output is queued with
+`Screen::append_deferred` and written off the lock by `terminal_writes` (ADR 0095).
 `tests/blocking_io_rule.rs` and `tests/core_lock.rs` enforce this; the first counts the callers
-of `pty_request` that have not moved yet, and the count may not grow.
+of `pty_request` and the segment writes that have not moved yet, and the counts may not grow.
 
 ## Test hooks
 
