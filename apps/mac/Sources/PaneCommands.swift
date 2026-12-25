@@ -10,6 +10,12 @@ extension Notification.Name {
   static let zoomSoyehtPane = Notification.Name("zoomSoyehtPane")
 }
 
+/// The selector of the Edit menu's Undo. It goes to whatever has the keyboard (the code editor, a
+/// writing pane, a plain text field), so it is named here and not on one of those.
+@objc private protocol UndoAction {
+  func undo(_ sender: Any?)
+}
+
 /// The Pane menu: split the focused pane, move the focus between panes, open and close one. The
 /// keys are the contract's `paneShortcuts` with Command and Shift (ADR 0183), the scheme the older
 /// Soyeht app used. The window carries the commands out (`PaneKeysHost`), where the focused pane
@@ -43,8 +49,10 @@ struct PaneCommands: Commands {
     // the key before the Pane menu saw it (ADR 0184), so this one redoes when it can and zooms
     // when it cannot.
     CommandGroup(replacing: .undoRedo) {
-      Button("Undo") { NSApp.sendAction(Selector(("undo:")), to: nil, from: nil) }
-        .keyboardShortcut("z", modifiers: .command)
+      Button("Undo") {
+        NSApp.sendAction(#selector(UndoAction.undo(_:)), to: nil, from: nil)
+      }
+      .keyboardShortcut("z", modifiers: .command)
       Button("Redo") {
         if !NSApp.redoWhereThereIsSomething(), menu.isEnabled {
           NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)

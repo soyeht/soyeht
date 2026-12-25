@@ -613,7 +613,7 @@ struct WorkspaceWindow: View {
             HStack {
               Label(device.name, systemImage: "iphone")
               Spacer()
-              Button("Revoke", role: .destructive) { deviceToRevoke = device.deviceId }
+              Button(PairingCopy.revoke, role: .destructive) { deviceToRevoke = device.deviceId }
             }
           }
         }.padding(.vertical, 12)

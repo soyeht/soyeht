@@ -33,6 +33,7 @@ struct WorkspaceTrustChip: View {
       }
       .buttonStyle(.plain)
       .disabled(!client.connected)
+      .paletteFocusRing(Capsule())
       .help(chip.help)
       .accessibilityLabel(chip.help)
       .accessibilityValue(chip.label)

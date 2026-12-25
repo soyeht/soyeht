@@ -1,6 +1,13 @@
 use super::*;
+use crate::{
+    errors,
+    tasks::worktree::{CleanOutcome, PreparedWorktree, WorktreePort},
+};
 use soyeht_store::database::Error as StoreError;
-use std::collections::{BTreeMap, VecDeque};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug)]
 pub struct FixedClock(pub i64);
@@ -326,5 +333,38 @@ impl StorePort for MemoryStore {
 
     fn expired_web_permissions(&self, _now_ms: i64) -> StoreResult<Vec<WebPermissionRequest>> {
         Ok(Vec::new())
+    }
+}
+
+/// Fails the first `failures` times it has to make a worktree.
+pub struct Worktrees {
+    pub failures: u32,
+}
+
+impl WorktreePort for Worktrees {
+    fn prepare(&mut self, _: &Path, branch: &str) -> errors::Result<PreparedWorktree> {
+        if self.failures > 0 {
+            self.failures -= 1;
+            return Err(errors::worktree_unavailable("no room"));
+        }
+        Ok(PreparedWorktree {
+            path: "/work/task".into(),
+            branch: branch.into(),
+        })
+    }
+
+    fn prepare_received(&mut self, _: &Path, _: &str) -> errors::Result<PreparedWorktree> {
+        unreachable!("a dispatch receives nothing")
+    }
+
+    fn locate(&mut self, _: &Path, _: &str) -> errors::Result<Option<PathBuf>> {
+        unreachable!("a dispatch does not ask")
+    }
+
+    fn clean(&mut self, _: &Path, _: &Path, _: &str) -> errors::Result<CleanOutcome> {
+        Ok(CleanOutcome {
+            cleaned: true,
+            reason: None,
+        })
     }
 }
