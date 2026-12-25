@@ -7,7 +7,7 @@
   /// The Mac code view with one page of a longer file in it, placed as the editor places it: the
   /// lines above the page are the text's top inset. There is no window; AppKit lays the text out
   /// and sizes the view by itself.
-  @MainActor final class PagedView {
+  @MainActor private final class PagedView {
     static let row: CGFloat = 19
     static let margin: CGFloat = 10
     let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 720))

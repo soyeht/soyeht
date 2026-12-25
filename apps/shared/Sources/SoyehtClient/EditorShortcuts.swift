@@ -78,8 +78,13 @@ public struct EditorShortcut: Equatable, Sendable {
     /// AppKit sizes the view to its text and leaves the top inset free below the text too. The
     /// inset stands for the lines above the page (`EditorTextLayout`), so without this the view
     /// ends far past the last line of the file and a drag of the scroll bar lands on nothing.
+    ///
+    /// A new `minSize` comes here as well, with the height the view has, which has no such space
+    /// to take off. The view never gets shorter than its text: that would scroll it, and a line
+    /// just typed at the end of the file would leave the visible part.
     public final override func setConstrainedFrameSize(_ desiredSize: NSSize) {
-      let height = desiredSize.height - EditorTextLayout.linesAbove(self)
+      let height = max(
+        desiredSize.height - EditorTextLayout.linesAbove(self), EditorTextLayout.heldTextEnd(self))
       super.setConstrainedFrameSize(NSSize(width: desiredSize.width, height: height))
     }
 

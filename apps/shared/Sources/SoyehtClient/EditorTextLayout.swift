@@ -57,7 +57,6 @@
         storage?.endEditing()
         textView.didChangeText()
       }
-      makeRoom(in: textView, upTo: plan.selections)
       select(plan.selections, in: textView)
     }
 
@@ -119,18 +118,6 @@
       }
     }
 
-    /// Makes the view tall enough for a line just typed, before the view scrolls to it: AppKit may
-    /// size the view only later, and a scroll ends at the height the view has.
-    private static func makeRoom(in textView: NSTextView, upTo selections: [NSRange]) {
-      let end = selections.map(NSMaxRange).max() ?? 0
-      textView.layoutManager?.ensureLayout(
-        forCharacterRange: NSRange(location: 0, length: end))
-      let height = heldTextEnd(textView)
-      if height > textView.frame.height + 0.5 {
-        textView.setFrameSize(NSSize(width: textView.frame.width, height: height))
-      }
-    }
-
     /// The part of the top inset that stands for the lines of the file above the text held; the
     /// rest is the margin, as wide as at the sides.
     static func linesAbove(_ textView: NSTextView) -> CGFloat {
@@ -138,7 +125,7 @@
     }
 
     /// Where the text laid out so far ends in the view, with the margin below it.
-    private static func heldTextEnd(_ textView: NSTextView) -> CGFloat {
+    static func heldTextEnd(_ textView: NSTextView) -> CGFloat {
       guard textView.textLayoutManager == nil, let layout = textView.layoutManager,
         let container = textView.textContainer
       else { return 0 }
