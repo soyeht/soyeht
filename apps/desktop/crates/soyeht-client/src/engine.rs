@@ -3,12 +3,14 @@
 
 mod connect;
 mod packages;
+mod queues;
 mod remote;
 mod supervise;
 mod wire;
 
 use self::connect::Target;
 pub use self::packages::PackageFolder;
+use self::queues::Queues;
 use self::supervise::supervise;
 #[cfg(test)]
 use self::supervise::{connection_opened, note_connection, settle_service_change};
@@ -63,10 +65,6 @@ const WAIT_SLICE: Duration = Duration::from_millis(100);
 /// taking bytes off the socket, so output the interface cannot draw fast enough slows the
 /// engine down instead of growing memory.
 const EVENT_QUEUE: usize = 1024;
-/// Commands waiting for the worker. Keystrokes are merged, so reaching this means the engine
-/// has stopped answering.
-const COMMAND_QUEUE: usize = 1024;
-
 #[derive(Default)]
 struct Shared {
     rpc: Mutex<Option<Arc<Rpc>>>,
@@ -182,11 +180,7 @@ fn probe(rpc: &Rpc, shared: &Shared) {
 
 pub struct Engine {
     shared: Arc<Shared>,
-    commands: mpsc::SyncSender<Command>,
-    /// Fetches wait in a queue of their own, served by a second worker, and folder listings in
-    /// another, served by a third ([`commands::Lane`]).
-    fetches: mpsc::SyncSender<Command>,
-    listings: mpsc::SyncSender<Command>,
+    queues: Queues,
 }
 
 impl Engine {
@@ -283,9 +277,6 @@ impl Engine {
         packages: PackageFolder,
     ) -> (Self, async_channel::Receiver<Event>) {
         let (events, inbox) = async_channel::bounded(EVENT_QUEUE);
-        let (commands, queue) = mpsc::sync_channel(COMMAND_QUEUE);
-        let (fetches, fetch_queue) = mpsc::sync_channel(COMMAND_QUEUE);
-        let (listings, listing_queue) = mpsc::sync_channel(COMMAND_QUEUE);
         let shared = Arc::new(Shared {
             host,
             gate,
@@ -297,22 +288,8 @@ impl Engine {
             let (shared, events) = (Arc::clone(&shared), events.clone());
             std::thread::spawn(move || supervise(&target, client, &autostart, &events, &shared));
         }
-        // One worker for what the person does, one for fetching: a transcript per pane, usage and
-        // the harness list queue up at every connection and must not delay a keystroke. One for
-        // folder listings, which must not delay a fetch.
-        for queue in [queue, fetch_queue, listing_queue] {
-            let (shared, events) = (Arc::clone(&shared), events.clone());
-            std::thread::spawn(move || work(&queue, &events, &shared));
-        }
-        (
-            Self {
-                shared,
-                commands,
-                fetches,
-                listings,
-            },
-            inbox,
-        )
+        let queues = Queues::start(&shared, &events);
+        (Self { shared, queues }, inbox)
     }
 
     /// This engine as the carrier of a move reads it (contract 26, section 10.1).
@@ -323,23 +300,7 @@ impl Engine {
     /// Queues a command. It runs after the ones before it. Never blocks the interface: when the
     /// queue is full the command is refused and the caller tells the user.
     pub fn send(&self, command: Command) -> Result<()> {
-        let queue = match command.lane() {
-            commands::Lane::Commands => &self.commands,
-            commands::Lane::Fetches => &self.fetches,
-            commands::Lane::Listings => &self.listings,
-        };
-        if let Some(wait) = command.delay() {
-            let queue = queue.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(wait);
-                // The worker is gone only when the application quits.
-                if queue.send(command).is_err() {
-                    soyeht_platform::log::event("desktop.delayed_command_dropped", &[]);
-                }
-            });
-            return Ok(());
-        }
-        Ok(queue.try_send(command)?)
+        self.queues.send(command)
     }
 
     /// [`send`](Self::send) for a command whose answer `state` waits for: a read of the harness
