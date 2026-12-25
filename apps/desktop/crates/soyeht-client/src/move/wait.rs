@@ -15,9 +15,9 @@ use soyeht_protocol::{
 use std::time::Duration;
 
 /// How long to wait for an event before reading the engine's status.
-const UPDATE_WAIT: Duration = Duration::from_secs(1);
+const UPDATE_WAIT: Duration = Duration::from_millis(client_policy::MOVE_UPDATE_WAIT_MS);
 /// How long to wait before asking an engine again that did not answer.
-const RETRY_PAUSE: Duration = Duration::from_secs(1);
+pub(super) const RETRY_PAUSE: Duration = Duration::from_millis(client_policy::MOVE_RETRY_PAUSE_MS);
 
 /// Why a step stopped.
 #[derive(Debug)]
@@ -33,6 +33,9 @@ pub(super) enum Halt {
 pub(super) enum Persist {
     /// Until the person cancels.
     Patient,
+    /// Until the person cancels or a request's own time (`requestTimeoutMs`) has passed since the
+    /// first try, and then the failure is the answer: a read that a cancel waits for.
+    Bounded,
     /// This many more times, and then the failure is the answer.
     Times(u64),
     /// Once, as a look at an engine: a failure to answer is the answer, and it does not move the
@@ -103,8 +106,9 @@ impl Call<'_, '_> {
         persist: Persist,
         attempt: impl Fn() -> crate::Result<Value>,
     ) -> Result<Value, Halt> {
+        let began = self.time.now_ms();
         let mut left = match persist {
-            Persist::Patient => None,
+            Persist::Patient | Persist::Bounded => None,
             Persist::Times(times) => Some(times),
             Persist::Probe => Some(0),
         };
@@ -132,6 +136,12 @@ impl Call<'_, '_> {
                     match left.as_mut() {
                         Some(0) => return Err(Halt::Failed(error)),
                         Some(times) => *times -= 1,
+                        None if matches!(persist, Persist::Bounded)
+                            && self.time.now_ms().saturating_sub(began)
+                                >= client_policy::REQUEST_TIMEOUT_MS =>
+                        {
+                            return Err(Halt::Failed(error));
+                        }
                         None => {}
                     }
                     self.time.pause(RETRY_PAUSE);

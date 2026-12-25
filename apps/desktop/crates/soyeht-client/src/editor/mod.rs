@@ -505,6 +505,16 @@ impl Editors {
                 self.refusals.insert(workspace_id, refusal);
                 Vec::new()
             }
+            Failure::Find {
+                file_id,
+                seq,
+                reason,
+            } => {
+                if let Some(file) = self.files.get_mut(&file_id) {
+                    file.find_failed(seq, reason);
+                }
+                Vec::new()
+            }
         }
     }
 
@@ -715,6 +725,8 @@ impl Editors {
 mod close_tests;
 #[cfg(test)]
 mod delivery_tests;
+#[cfg(test)]
+mod find_tests;
 #[cfg(test)]
 mod jump_tests;
 #[cfg(test)]

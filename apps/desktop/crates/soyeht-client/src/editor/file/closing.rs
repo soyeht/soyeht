@@ -16,6 +16,9 @@ enum Waiting {
     Pane,
     /// The workspace's close, which closes the pane with it.
     Workspace,
+    /// None: a workspace's close sent the edits and did not start. A write that fails is
+    /// remembered for the next press, with nothing to say.
+    Sent,
 }
 
 /// What a file remembers of the presses of close.
@@ -190,6 +193,15 @@ impl EditorFile {
         self.closes.losing = false;
     }
 
+    /// The workspace's close did not start, another file holding it: this one is not waited
+    /// for, and what the person answered about it is not kept.
+    pub(in crate::editor) fn not_started(&mut self) {
+        self.keep();
+        if self.closes.waiting == Waiting::Workspace {
+            self.closes.waiting = Waiting::Sent;
+        }
+    }
+
     /// The person called the workspace's close off by typing: this file is not waited for by it
     /// any more, and says nothing about it later.
     pub(in crate::editor) fn leave_workspace_close(&mut self) {
@@ -210,13 +222,13 @@ impl EditorFile {
         ended: Ended,
         workspace: bool,
     ) -> Option<&'static str> {
-        let waited = std::mem::take(&mut self.closes.waiting) != Waiting::None
+        let waiting = std::mem::take(&mut self.closes.waiting);
+        let waited = matches!(waiting, Waiting::Pane | Waiting::Workspace)
             || (workspace && self.holds_a_workspace_close());
-        if !waited {
-            return None;
+        if waited || waiting == Waiting::Sent {
+            self.closes.failed |= ended == Ended::Failed;
         }
-        self.closes.failed |= ended == Ended::Failed;
-        Some(close_rule::why_it_stays(ended))
+        waited.then(|| close_rule::why_it_stays(ended))
     }
 
     /// The engine has the edits: the close of the pane that waited for them is made.

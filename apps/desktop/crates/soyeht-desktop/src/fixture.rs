@@ -138,6 +138,7 @@ pub fn events(fixture: &Value) -> Result<Vec<Event>, String> {
     ));
     events.push(Event::Harnesses(
         serde_json::from_value(Value::Array(list("harnesses"))).map_err(describe("harnesses"))?,
+        None,
     ));
     events.extend(catalogues(&section("catalogues"))?);
     if let Value::Object(settings) = section("settings") {
@@ -549,7 +550,8 @@ mod tests {
                 Event::Terminal(StreamOutput::Bytes { .. }) => "terminal",
                 Event::Terminal(_) => "gap",
                 Event::Usage(_) => "usage",
-                Event::Harnesses(_) => "harnesses",
+                Event::Harnesses(..) => "harnesses",
+                Event::HarnessesFailed => "harnesses-failed",
                 _ => "other",
             })
             .collect();

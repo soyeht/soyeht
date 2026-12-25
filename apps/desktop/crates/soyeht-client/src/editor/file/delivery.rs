@@ -68,6 +68,12 @@ impl EditorFile {
         self.has_unsent() && (!self.queue.is_sending() || self.queue.is_unanswered())
     }
 
+    /// Whether edits wait for more than the answer to a first try: a write that did not come
+    /// through, or the person's choice in a conflict.
+    pub(super) fn holds_edits(&self) -> bool {
+        self.is_held_up() || (self.has_unsent() && self.waits_for_choice())
+    }
+
     /// Whether as much waits for the engine as the client keeps: no more is typed until it is
     /// sent.
     pub(super) fn is_full(&self) -> bool {
@@ -111,8 +117,7 @@ impl EditorFile {
         } else if self.offline {
             Some(EDITOR_NOT_CONNECTED)
         } else {
-            (self.is_held_up() || (self.has_unsent() && self.waits_for_choice()))
-                .then_some(EDITOR_EDITS_HELD)
+            self.holds_edits().then_some(EDITOR_EDITS_HELD)
         }
     }
 
@@ -166,10 +171,13 @@ impl EditorFile {
                 return (None, self.drop_refused());
             }
             self.pause(*because, reason);
+            // A search that waits for these edits gets no count while they are not taken.
+            self.search_held();
             return (Some(Ended::Refused), Vec::new());
         }
         let mut effects = Vec::new();
         effects.extend(self.give_up_commands().then(|| self.not_done_line()));
+        self.search_held();
         effects.extend(match why {
             Unsent::Late => self.send_after(RETRY),
             // It would come again at once, with everything sent each time, so the tries come
@@ -223,6 +231,10 @@ impl EditorFile {
     /// asked for after the edits is not done.
     pub fn disconnected(&mut self) -> bool {
         self.offline = true;
+        // A search the person waits for cannot be answered on this connection.
+        if self.search.is_going() {
+            self.search_held();
+        }
         self.queue.stop();
         let gave_up = self.give_up_commands();
         self.discard_not_loaded();
@@ -256,6 +268,8 @@ impl EditorFile {
     pub fn reconnect(&mut self, doc: FileDocument) -> Vec<Effect> {
         self.offline = false;
         self.kept = None;
+        // Why there was no count was about the connection that ended.
+        self.search.problem = None;
         self.queue.stop();
         self.reading = None;
         self.pending = None;

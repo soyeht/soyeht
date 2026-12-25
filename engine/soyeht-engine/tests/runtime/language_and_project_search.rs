@@ -91,6 +91,8 @@ fn closed_editor_checkpoint_does_not_block_supervisor_reconnect_when_workspace_i
     );
     let pane_id = opened["pane"]["paneId"].as_str().unwrap().to_owned();
     wait_lsp_ready(&mut client, &workspace, 1);
+    // A write on its way when the engine ends keeps the server for its grace in the next one.
+    wait_for_lsp_revision(&rig, "1");
     client.call(
         "pane.close",
         json!({"paneId":pane_id,"idempotencyKey":"close-language-pane"}),
@@ -204,6 +206,41 @@ fn assert_language_queries(client: &mut Client, workspace: &str, file_id: &str) 
     assert_eq!(diagnostics["items"][0]["message"], "deterministic warning");
 }
 
+/// The stand-in server answers as a tree and as a flat list, with every kind of symbol.
+#[test]
+fn the_symbols_of_a_file_are_listed_in_every_form_a_server_gives_them() {
+    let rig = Rig::new();
+    let repository = rig.path.join("symbols-repository");
+    fs::create_dir_all(&repository).unwrap();
+    for name in ["kinds.rs", "flat.rs"] {
+        fs::write(repository.join(name), "fn main() {}\n").unwrap();
+    }
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Symbols", &repository, "symbols-workspace");
+    trust_folder(&rig, &workspace);
+    for (name, first, count) in [("kinds.rs", "all", 28), ("flat.rs", "kind-1", 27)] {
+        let opened = client.call(
+            "file.open",
+            json!({"workspaceId":workspace,"path":name,"idempotencyKey":name}),
+        );
+        wait_lsp_ready(&mut client, &workspace, 1);
+        let query = json!({"fileId":opened["file"]["fileId"],"revision":"1"});
+        let listed = client.call("file.symbols", query);
+        let items = listed["items"].as_array().unwrap();
+        assert_eq!(items.len(), count, "{listed}");
+        assert_eq!(items[0]["name"], first);
+        let last = &items[count - 1];
+        assert_eq!(
+            (&last["name"], &last["kind"]),
+            (&json!("kind-99"), &json!("variable"))
+        );
+        assert_eq!(
+            last["selectionRange"]["start"],
+            json!({"line":99,"column":3})
+        );
+    }
+}
+
 #[test]
 fn language_format_is_revision_checked_durable_and_idempotent() {
     let mut rig = Rig::new();
@@ -302,6 +339,31 @@ fn every_editor_revision_is_synchronized_with_the_live_language_server() {
         fs::read_to_string(path).unwrap(),
         "fn main() { delta(); }\n"
     );
+}
+
+/// The supervisor and the pipe to the server both take less than the text of these files at once.
+#[test]
+fn a_large_file_keeps_its_language_server_while_it_is_edited() {
+    let rig = Rig::new();
+    let repository = rig.path.join("language-large-repository");
+    fs::create_dir_all(&repository).unwrap();
+    let rest = "fn other() { bravo(); }\n".repeat(900 * 1024 / 24);
+    let text = format!("fn main() {{ alpha(); }}\n{rest}");
+    fs::write(repository.join("main.rs"), text).unwrap();
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Large", &repository, "large-workspace");
+    trust_folder(&rig, &workspace);
+    let opened = client.call(
+        "file.open",
+        json!({"workspaceId":workspace,"path":"main.rs","idempotencyKey":"large-open"}),
+    );
+    let file_id = opened["file"]["fileId"].as_str().unwrap().to_owned();
+    wait_lsp_ready(&mut client, &workspace, 1);
+    wait_for_lsp_revision(&rig, "1");
+    edit_first_line(&mut client, &file_id, (12, 17), "bravo", "large-write");
+    wait_for_lsp_revision(&rig, "2");
+    // The same process answered all along.
+    wait_lsp_ready(&mut client, &workspace, 1);
 }
 
 pub(super) fn wait_for_lsp_revision(rig: &Rig, revision: &str) {
