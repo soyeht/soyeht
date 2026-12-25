@@ -547,7 +547,7 @@ mod tests {
 
         assert!(!core.agent_output_gap("agent", 5).unwrap());
         gate.wait_for_arrivals(1);
-        // Asked again while the job runs, it waits for it and asks for nothing more.
+        // Asked again while the job runs, it says the read is not done and asks for nothing more.
         assert!(!core.agent_output_gap("agent", 5).unwrap());
         assert_eq!(core.agents.agent("agent").decoder.next_offset(), 0);
         gate.open();
