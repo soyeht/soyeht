@@ -11,7 +11,6 @@ private struct QuestionSheet: View {
   @State private var answering = QuestionAnswering()
   @FocusState private var focused: QuestionPresentation.Answer?
   @State private var keyboard = QuestionKeyboard()
-  @State private var presence = QuestionTurns.Sheet()
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x18) {
@@ -46,8 +45,6 @@ private struct QuestionSheet: View {
       }
     }
     .interactiveDismissDisabled()
-    .onAppear { QuestionTurns.shared.appeared(presence, asking: question) }
-    .onDisappear { QuestionTurns.shared.disappeared(presence) }
     .onChange(of: focused) { _, now in
       if now != nil { keyboard.gave(question) }
     }
@@ -108,6 +105,7 @@ private struct QuestionSheetHost: ViewModifier {
       // The words as they are now; nil while the sheet goes away with its last ones.
       let current = question?.id == shown.id ? question : nil
       QuestionSheet(question: current ?? shown, asking: current != nil, answer: answer)
+        .sheetOnScreen(showing: shown.id)
     }
   }
 }
