@@ -41,6 +41,10 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
     func makeTextView() -> UITextView {
       let textView = PhoneWritingTextView()
       textView.delegate = self
+      textView.onHistory = { [weak self] in
+        guard let self else { return }
+        parent.client.replayWritingHistory(parent.view.file.fileId, $0)
+      }
       textView.onEndCommand = { [weak self] in
         guard let self else { return false }
         return parent.client.does($0, in: parent.view.file.fileId)
@@ -206,12 +210,22 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
 }
 
 /// The text view of a writing document. UIKit goes to the ends of the text it has with a
-/// keyboard's Command and arrow keys; here they are the ends of the document.
+/// keyboard's Command and arrow keys; here they are the ends of the document. Its Undo and Redo
+/// are the engine's history of the file (`WritingHistoryUndoManager`), not UIKit's.
 @MainActor final class PhoneWritingTextView: UITextView {
   /// Does the command when the page does not reach that end, and says whether it did.
   var onEndCommand: ((WritingEndCommand) -> Bool)?
   /// Runs after the selection was copied.
   var onCopy: (() -> Void)?
+  /// Undo or Redo was asked for, by any of the ways UIKit has.
+  var onHistory: ((EditorHistoryDirection) -> Void)?
+  private lazy var history: WritingHistoryUndoManager = .init { [weak self] in
+    // An Undo would move where the text being composed goes.
+    if self?.markedTextRange == nil { self?.onHistory?($0) }
+  }
+
+  override var undoManager: UndoManager? { history }
+
   /// Keeps a Backspace while the caret is not on screen, and says whether it did: at the start of
   /// the text, where the text view then has its own, UIKit tells the delegate of none.
   var onDelete: (() -> Bool)?
@@ -234,7 +248,16 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
         return command
       }
     }
-    return (super.keyCommands ?? []) + commands
+    let replays = [UIKeyModifierFlags.command, [.command, .shift]].map { flags in
+      let command = UIKeyCommand(input: "z", modifierFlags: flags, action: #selector(replay(_:)))
+      command.wantsPriorityOverSystemBehavior = true
+      return command
+    }
+    return (super.keyCommands ?? []) + commands + replays
+  }
+
+  @objc private func replay(_ key: UIKeyCommand) {
+    if key.modifierFlags.contains(.shift) { history.redo() } else { history.undo() }
   }
 
   @objc private func goToEnd(_ key: UIKeyCommand) {
