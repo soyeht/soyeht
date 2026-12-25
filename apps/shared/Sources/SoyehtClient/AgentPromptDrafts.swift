@@ -21,6 +21,9 @@ public final class AgentPromptDrafts {
   /// The panes whose composer had the keyboard when its view went away, or when a pane beside it
   /// was selected. The keyboard goes back to the composer that had it.
   @ObservationIgnored private var composersWithFocus: Set<String> = []
+  /// Of those, the ones that were left and have not said yet that they lost the keyboard: that comes
+  /// a moment later, when the person can be back.
+  @ObservationIgnored private var left: Set<String> = []
   @ObservationIgnored private var carets: [String: AgentComposerCaret] = [:]
 
   init() {}
@@ -108,7 +111,7 @@ public final class AgentPromptDrafts {
   func discard(_ paneId: String) {
     texts[paneId] = nil
     staged[paneId] = nil
-    composersWithFocus.remove(paneId)
+    _ = takeFocus(for: paneId)
     carets[paneId] = nil
   }
 
@@ -126,15 +129,24 @@ public final class AgentPromptDrafts {
   func keepFocus(_ focused: Bool, for paneId: String, selected: Bool) {
     if focused {
       composersWithFocus.insert(paneId)
-    } else if selected {
+      left.remove(paneId)
+    } else if left.remove(paneId) == nil, selected {
       composersWithFocus.remove(paneId)
     }
   }
 
   /// Another pane is selected: the composer gives the keyboard up, and its field the cursor with it.
-  func keepCaret(for paneId: String) { carets[paneId]?.keep(in: text(for: paneId)) }
+  func leave(_ paneId: String) {
+    carets[paneId]?.keep(in: text(for: paneId))
+    if hadFocus(paneId) { left.insert(paneId) }
+  }
 
-  /// Whether the composer had the keyboard when it went away, or when another pane was selected;
-  /// asking takes the note back.
-  func takeFocus(for paneId: String) -> Bool { composersWithFocus.remove(paneId) != nil }
+  /// Whether the composer had the keyboard when it went away, or when another pane was selected.
+  func hadFocus(_ paneId: String) -> Bool { composersWithFocus.contains(paneId) }
+
+  /// The same, and takes the note back.
+  func takeFocus(for paneId: String) -> Bool {
+    left.remove(paneId)
+    return composersWithFocus.remove(paneId) != nil
+  }
 }

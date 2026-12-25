@@ -58,7 +58,7 @@ watches the disk, keeps history); the app renders and edits.
     is, so no key and no Return goes to the agent left. One that had the keyboard when another
     pane was selected has it back when its pane is selected and shown again, with nothing over the
     panes: the cursor is where it was, or after the draft when the composer was not drawn
-    meanwhile. One that did not have it waits for a click. A click in the pane that selects it
+    meanwhile, however fast the person comes back or passes over it. One that did not have it waits for a click. A click in the pane that selects it
     gives the composer nothing, unless the click is in the composer.
 
 **Editing**

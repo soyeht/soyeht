@@ -27,7 +27,7 @@
     private(set) var state: State
     private weak var view: NSView?
     /// The view has not had the keyboard since its pane was selected or it was drawn.
-    private var owed = true
+    fileprivate var owed = true
     /// What the person did last, which a test has none of.
     var lastEvent: @MainActor () -> NSEvent? = { NSApplication.shared.currentEvent }
 
@@ -124,6 +124,12 @@
       if !all.contains(where: { $0.has(paneId) }) { for keyboard in all { keyboard.clear() } }
       guard let paneId else { return }
       for keyboard in all where keyboard.state.paneId == paneId { keyboard.enter() }
+    }
+
+    /// A composer the person had left got the keyboard after all: it goes to the pane selected.
+    func giveBack(to paneId: String?) {
+      for keyboard in all.allObjects where keyboard.state.paneId == paneId { keyboard.owed = true }
+      select(paneId)
     }
 
     nonisolated static func == (one: PaneKeyboards, other: PaneKeyboards) -> Bool {

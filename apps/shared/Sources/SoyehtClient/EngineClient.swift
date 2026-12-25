@@ -636,7 +636,7 @@ public final class EngineClient {
     let old = selectedPaneId
     selectedPaneId = paneId
     #if os(macOS)
-      if let old { drafts.keepCaret(for: old) }
+      if let old { drafts.leave(old) }
       paneKeyboards.select(paneId)
     #else
       terminalOutput?(Data(), true)
