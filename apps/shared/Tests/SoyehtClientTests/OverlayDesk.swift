@@ -103,7 +103,7 @@
             if menu.newPaneForm, !model.formLeft {
               TextField("Prompt", text: $model.prompt).newPaneOverlay(in: menu)
             }
-            MacTerminal(client: client, paneId: "pane-a").frame(height: 120)
+            MacTerminal(client: client, paneId: "pane-a", isShown: true).frame(height: 120)
             ForEach(model.editors, id: \.self) { Editor(paneId: $0).frame(height: 40) }
             TextField("Composer", text: $model.composer)
             Button("Send") { model.paneButton += 1 }
