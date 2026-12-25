@@ -82,6 +82,10 @@ jobs:
     timeout-minutes: 120
     env: &part-env
       DEVELOPER_DIR: ${{ startsWith(matrix.runner, 'macos') && '/Applications/Xcode_26.6.app/Contents/Developer' || '' }}
+      # How many Swift tests run at a time: the cores of the runner. Without a limit all of them start together
+      # and those that wait for real time fail (ADR 0092, amendment of 2026-12-24, has the numbers). The setting
+      # is experimental, so a step before `Gate` fails when an Xcode no longer has it.
+      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: ${{ startsWith(matrix.runner, 'macos') && '3' || '' }}
     steps: &part-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -148,6 +152,11 @@ jobs:
           sudo apt-get install -yq libwayland-dev libx11-dev libxcb1-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libxcursor-dev libxrandr-dev libxi-dev libfontconfig-dev \
             libfreetype-dev libssl-dev libasound2-dev
+      - name: Xcode still has the limit on Swift tests at a time
+        if: startsWith(matrix.runner, 'macos')
+        run: |
+          strings -a "$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/Library/Frameworks/Testing.framework/Testing" |
+            grep -x SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH
       - name: Gate
         env:
           # What this merge commit merges into, not the event's base commit, which can be older.

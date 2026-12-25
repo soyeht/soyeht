@@ -475,5 +475,25 @@ of type hosted even after multiple attempts".
 change lands on whichever proof arrives first. On 2026-12-24 GitHub dropped 8 of the 11 Mac jobs that measured this change, for want of a runner, while its
 status page, read once that afternoon, showed no incident. A good week is therefore no reason to remove the local path.
 
+**Three Swift tests at a time on a hosted Mac.** Swift Testing starts every test at once, on a runner with 3
+cores, and tests that wait for real time then fail. Measured on 2026-12-24 on `macos-26` with Xcode 26.6,
+2135 tests of main `ef3adf5d7`, the whole suite each time:
+
+| Tests at a time | Runs that passed | Seconds of a run |
+| --- | --- | --- |
+| no limit | 1 of 11 | 169 to 248 |
+| 3 | 14 of 18 | 245 to 296 |
+| 2 | 4 of 8 | 308 to 352 |
+
+Nine of the twelve tests that failed without a limit never failed with one. The four red runs at three failed in
+five tests: `manyLongTerminalsConnectOnceAndKeepTheirHistory`,
+`aRequestWaitingBehindOthersWaitsAnotherWindowWhileTheEngineKeepsAnswering` (one run each; both changed since, #725),
+`aMessageLightsBothPanesAndEachFlowEndsOnItsOwn` (one run; changed since, #726), and in three of the four one of
+`agentTranscriptFollowsAgainAfterARequestTookItToTheEnd` and `agentTranscriptFollowsWhenTheRowItWasLeftAtIsGone`,
+not changed yet on 2026-12-25 (#715). Three of the four red runs at two were the floor tests of the agent pane
+(#753), the fourth the two transcript tests. No run of these numbers has the later changes.
+The limit is `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH`, set in `check-all.yml` for the Mac parts only.
+It is experimental, so a step before `Gate` fails when the Xcode of the runner no longer has that name.
+
 The first part that fails still stops the others, so a red Linux part can hide the result of a Mac one. That
 is a choice to look at again with a week of numbers.

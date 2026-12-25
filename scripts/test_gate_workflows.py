@@ -166,6 +166,22 @@ class GateWorkflowTests(unittest.TestCase):
             self.assertIn(line, stacked)
         self.assertFalse([needs for needs in re.findall(r"\n    needs: (.*)", workflow) if "stacked" in needs])
 
+    def test_a_hosted_mac_runs_three_swift_tests_at_a_time_and_says_when_xcode_lost_the_limit(self):
+        """Swift Testing reads the limit from an experimental variable: one it no longer knows, or one misspelled
+        here, changes nothing and says nothing. So the parts look for the same name in Xcode before the gate."""
+        workflow = (WORKFLOWS / "check-all.yml").read_text()
+        part = re.search(r"\n  part:\n(.*?)\n  [a-z#]", workflow, re.DOTALL)[1]
+        env, steps = part.split("\n    steps: &part-steps\n")
+        name, value = re.search(r"\n      (SWT_\w+): \$\{\{ (.*) \}\}", env.split("\n    env: &part-env\n")[1]).groups()
+        on_a_mac = "startsWith(matrix.runner, 'macos')"
+        self.assertEqual([evaluate(value, {on_a_mac: mac}) for mac in (True, False)], ["3", ""])
+        steps = re.split(r"\n(?=      - )", steps)
+        looks = [step for step in steps if f"grep -x {name}" in step.splitlines()[-1].strip().split(" | ")]
+        self.assertEqual(len(looks), 1)
+        self.assertIn(f"\n        if: {on_a_mac}\n", looks[0])
+        self.assertIn('strings -a "$DEVELOPER_DIR/', looks[0])
+        self.assertTrue(steps[steps.index(looks[0]) + 1].startswith("      - name: Gate\n"))
+
     def test_no_workflow_compares_with_the_base_commit_of_the_event(self):
         # GitHub leaves it where main was when the pull request was opened. The checkout merges into main as it is
         # now, so what landed in between would count as the pull request's (`hosted_gate.merges_into`).
