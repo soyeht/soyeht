@@ -28,7 +28,30 @@ pub fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
     }
 }
 
+/// A turn of the test agent that ends only when the test lets it go on (`Rig::held_turn`).
+pub const HELD_TURN: &str = "quiet-then-resume";
+
+/// Sends the pane a `HELD_TURN` and returns the session it runs in.
+pub fn start_held_turn(client: &mut Client, pane: &str) -> String {
+    client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":HELD_TURN,"idempotencyKey":Uuid::new_v4().to_string()}),
+    );
+    client.pane(pane)["agent"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
 impl Rig {
+    /// The file that says that the `HELD_TURN` of `session` has `started`, which the agent writes,
+    /// or the one that lets it go on to its end, its `release`, which the test writes.
+    pub fn held_turn(&self, session: &str, sign: &str) -> PathBuf {
+        self.path
+            .join("native")
+            .join(format!("{HELD_TURN}-{session}.{sign}"))
+    }
+
     /// Waits until the supervisor answers. The engine takes requests before that, and so does the
     /// supervisor's socket: only an answer says that the supervisor has written its registry
     /// file, which tests read. Generation 0 is before that of every engine, so asking takes the

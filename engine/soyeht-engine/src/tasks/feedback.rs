@@ -448,6 +448,11 @@ fn rearmed(previous: Option<&FeedbackState>, revision: &RevisionSnapshot) -> Fee
     state
 }
 
+/// What the id of every feedback prompt of the task `task_id` begins with, and of no other's.
+pub(super) fn prompt_prefix(task_id: &str) -> String {
+    format!("task-feedback:{task_id}:")
+}
+
 fn message(task: &Task, revision: &RevisionSnapshot, delivery: u32) -> FeedbackMessage {
     let head = format!(
         "{}\n\nLog tail:\n",
@@ -455,7 +460,7 @@ fn message(task: &Task, revision: &RevisionSnapshot, delivery: u32) -> FeedbackM
     );
     let room = soyeht_protocol::limits::PROMPT_BYTES.saturating_sub(head.len());
     FeedbackMessage {
-        prompt_id: format!("task-feedback:{}:{delivery}", task.task_id),
+        prompt_id: format!("{}{delivery}", prompt_prefix(&task.task_id)),
         text: format!(
             "{head}{}",
             log_end(&revision.log_tail, room.min(FEEDBACK_TEXT_LIMIT))

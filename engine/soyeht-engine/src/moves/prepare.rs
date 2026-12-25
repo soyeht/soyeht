@@ -130,16 +130,17 @@ pub(super) fn prepare(core: &mut Core, connection: &str, params: &Value) -> Resu
 /// The row of a move of the pane `pane` to `peer` that begins now.
 fn source_row(core: &Core, move_id: &str, pane: &str, peer: MovePeer) -> Result<MoveRow> {
     let now = core.now_unix();
+    let held = &core.pane(pane)?.stored.pane;
     Ok(MoveRow {
         move_id: move_id.to_owned(),
         side: MoveSide::Source,
         state: MoveState::Preparing,
         pane_id: Some(pane.to_owned()),
-        workspace_id: Some(core.pane(pane)?.stored.pane.workspace_id.clone()),
+        workspace_id: Some(held.workspace_id.clone()),
         peer,
         reason: None,
         branch: None,
-        repository: None,
+        repository: Some(held.cwd.clone()),
         worktree: None,
         head: None,
         manifest: None,

@@ -69,7 +69,7 @@ private final class FakeVoiceModel: @unchecked Sendable {
       fakeProvider("cloud", cloud: CloudProviderInfo(host: "speech.example.com", sends: [.text])),
     ])
   #expect(registry.providers.map(\.id) == ["apple", "local", "cloud"])
-  #expect(registry.providers.map(\.requiresInstall) == [false, true, false])
+  #expect(registry.providers.map { $0.model != nil } == [false, true, false])
   #expect(registry.provider(id: "cloud")?.cloud?.host == "speech.example.com")
   #expect(registry.provider(id: "cloud")?.cloud?.sends == [.text])
   #expect(registry.provider(id: "local")?.voices().map(\.id) == ["local-voice"])

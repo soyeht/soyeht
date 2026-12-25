@@ -101,7 +101,7 @@ private struct QuestionSheetHost: ViewModifier {
       .onChange(of: question, initial: true) { _, now in
         if let now { last = now }
       }
-      .sheet(isPresented: Binding(get: { question != nil }, set: { _ in })) {
+      .appSheet(isPresented: Binding(get: { question != nil }, set: { _ in })) {
         if let shown = question ?? last {
           // Another question is another sheet, so its keyboard starts over.
           QuestionSheet(question: shown, asking: question != nil, answer: answer)

@@ -4,7 +4,7 @@
 use super::*;
 
 /// The turn ends only when the test releases it, after a first sign of the agent.
-const HELD: &str = "quiet-then-resume";
+const HELD: &str = HELD_TURN;
 const HELD_REPLY: &str = "Resumed after the quiet interval";
 /// The agent works on the package without a sign of it: usage and a command list, no output.
 const NO_SIGN: &str = "silent-no-output";
