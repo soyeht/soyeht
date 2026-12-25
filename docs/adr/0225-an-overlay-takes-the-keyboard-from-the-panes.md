@@ -112,7 +112,8 @@ were in a file of 40 lines in 3 of 3 with no pause, in 1 of 3 after 0.1 s and in
   before one of those is attached still goes to the pane. A sheet may also never be attached, as when the
   system drops it because another is up. After 2 seconds without one the window has its keys and commands
   again, until the next request, and the log names what was asked for (`mac.sheet_never_came`). One that
-  comes later holds the window as any sheet does. Command-Q is never dropped.
+  comes later holds the window as any sheet does. During this wait Command-Q still goes to the
+  application.
 - **A pane that closes** is there until what was typed is saved and the engine has answered. The close takes
   the keyboard from it in the same call (`closePane(_:on:)`), and keys are for nobody until the pane is
   gone. It is without the keyboard only while the close is on its way: with the connection down it keeps it,

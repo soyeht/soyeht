@@ -320,7 +320,8 @@ public final class PaneMenuAvailability {
   private func sheetMayCome(after change: () -> Void) {
     let asked = asksForSheet
     change()
-    if window.facts?.asksForSheet != true || window.sheet {
+    let waits = window.facts?.asksForSheet == true && !window.sheet
+    if !waits {
       endSheetLimit()
     } else if sheetLimit == nil {
       sheetLimit = whenLate { [weak self] in self?.sheetIsLate() }
