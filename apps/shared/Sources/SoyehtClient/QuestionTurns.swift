@@ -6,29 +6,23 @@ import SwiftUI
 @MainActor @Observable public final class QuestionTurns {
   public static let shared = QuestionTurns()
 
-  /// Held by a sheet's content for as long as it lives. A sheet torn down with what presented it
-  /// may never report that it went: releasing this says so, and wakes whoever waits.
-  public final class Sheet {
+  /// Held by a sheet's content while it is on screen and for as long as it lives. A sheet torn
+  /// down with what presented it may never report that it went: releasing this says so, and wakes
+  /// whoever waits. It holds nothing that changes, so its release is right on any thread.
+  public final class Sheet: Sendable {
     private let turns: QuestionTurns
     private let key = UUID()
-    /// SwiftUI makes more of these than it keeps: one that never appeared has nothing to say.
-    private var appeared = false
 
     public init(in turns: QuestionTurns) { self.turns = turns }
 
     @MainActor public func appeared(showing item: AnyHashable?) {
-      appeared = true
       turns.shown[key] = Shown(item: item)
     }
 
-    @MainActor public func disappeared() {
-      appeared = false
-      turns.left(key)
-    }
+    @MainActor public func disappeared() { turns.left(key) }
 
     deinit {
-      guard appeared else { return }
-      // A release can come from any thread; the list is read and written on the main one.
+      // The list is read and written on the main actor only.
       let (list, id) = (turns, key)
       Task { @MainActor in list.left(id) }
     }
@@ -66,11 +60,17 @@ extension View {
 
 @MainActor private struct SheetOnScreen: ViewModifier {
   let item: AnyHashable?
-  @State private var sheet = QuestionTurns.Sheet(in: .shared)
+  /// Made when the content appears: SwiftUI evaluates a default value far more often than it
+  /// keeps one.
+  @State private var sheet: QuestionTurns.Sheet?
 
   func body(content: Content) -> some View {
     content
-      .onAppear { sheet.appeared(showing: item) }
-      .onDisappear { sheet.disappeared() }
+      .onAppear {
+        let held = sheet ?? QuestionTurns.Sheet(in: .shared)
+        sheet = held
+        held.appeared(showing: item)
+      }
+      .onDisappear { sheet?.disappeared() }
   }
 }
