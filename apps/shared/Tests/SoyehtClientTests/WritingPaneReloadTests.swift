@@ -23,8 +23,10 @@
     /// The first line on screen once the pane was scrolled; a pane of the Mac then pages.
     private var visibleFrom: UInt32?
 
-    init(_ document: String, _ kind: WritingSurfaceKind, opened: UInt32 = 200) throws {
-      engine = try TextEngine(document, opened: opened)
+    init(
+      _ document: String, _ kind: WritingSurfaceKind, opened: UInt32 = 200, onPhone: Bool = false
+    ) throws {
+      engine = try TextEngine(document, opened: opened, onPhone: onPhone)
       self.kind = kind
       pager.shown = { [weak self] in
         guard let self, let visibleFrom, let view = engine.view, text.holds(view) else {

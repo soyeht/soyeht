@@ -1,0 +1,70 @@
+package com.soyeht.next.android
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+
+/**
+ * The unsent message of each agent pane, held outside the composer so a pane change, a lost
+ * connection, or a recreated screen does not lose what the person typed. Empty drafts are not kept.
+ */
+class ComposerDrafts {
+    private val values = mutableStateMapOf<String, TextFieldValue>()
+
+    /** Changes when every draft goes, so that writing still being read for another computer is not put here. */
+    var generation by mutableIntStateOf(0)
+        private set
+
+    operator fun get(paneId: String): TextFieldValue = values[paneId] ?: EMPTY
+
+    fun set(paneId: String, value: TextFieldValue) {
+        if (value.text.isEmpty()) values.remove(paneId) else values[paneId] = value
+    }
+
+    fun clear(paneId: String) {
+        values.remove(paneId)
+    }
+
+    fun clearAll() {
+        values.clear()
+        generation += 1
+    }
+
+    /** Flat `(paneId, text, start, end)` tuples for saved instance state. */
+    fun save(): List<String> = buildList(values.size * FIELDS) {
+        for ((paneId, value) in values) {
+            add(paneId)
+            add(value.text)
+            add(value.selection.start.toString())
+            add(value.selection.end.toString())
+        }
+    }
+
+    fun restore(saved: List<String>) {
+        var index = 0
+        while (index + FIELDS <= saved.size) {
+            val paneId = saved[index]
+            val text = saved[index + 1]
+            val start = saved[index + 2].toIntOrNull()?.coerceIn(0, text.length) ?: text.length
+            val end = saved[index + 3].toIntOrNull()?.coerceIn(0, text.length) ?: start
+            set(paneId, TextFieldValue(text, TextRange(start, end)))
+            index += FIELDS
+        }
+    }
+
+    companion object {
+        private val EMPTY = TextFieldValue()
+        private const val FIELDS = 4
+
+        /** [text] is what [typed] holds with more before it: the cursor and what the keyboard composes stay on their words. */
+        fun withTextBefore(typed: TextFieldValue, text: String): TextFieldValue {
+            if (typed.text.isBlank()) return TextFieldValue(text, TextRange(text.length))
+            val by = text.length - typed.text.length
+            fun moved(range: TextRange) = TextRange(range.start + by, range.end + by)
+            return TextFieldValue(text, moved(typed.selection), typed.composition?.let(::moved))
+        }
+    }
+}

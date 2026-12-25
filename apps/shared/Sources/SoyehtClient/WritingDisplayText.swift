@@ -59,10 +59,16 @@ public enum WritingDisplayText {
     return "Lines \(lines(of: page))"
   }
 
-  /// The line under the page of a writing pane: which part of the document it is, and that the
-  /// document will not open again.
-  public static func footnote(_ page: FileReadResult?, of writing: WritingDocumentView?) -> String?
-  {
+  /// The line under the page of a writing pane: why typing is `paused`, which part of the document
+  /// it is, and that the document will not open again.
+  public static func footnote(
+    _ page: FileReadResult?, of writing: WritingDocumentView?, paused: String?
+  ) -> String? {
+    let lines = [paused, footnote(page, of: writing)].compactMap { $0 }
+    return lines.isEmpty ? nil : lines.joined(separator: " ")
+  }
+
+  static func footnote(_ page: FileReadResult?, of writing: WritingDocumentView?) -> String? {
     if let writing, writing.isPastLimits, writing.structure != nil, writing.document.kind != .text {
       let limits = pastLimits(writing.document.kind, isOpen: true)
       return part(page).map { "\($0). \(limits)" } ?? limits

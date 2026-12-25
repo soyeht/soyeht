@@ -19,9 +19,12 @@ use soyeht_protocol::{
     client_policy::{CLIENT_NAME_ANDROID, CLIENT_NAME_ANDROID_DEV},
     limits, pairing_link,
 };
-use std::sync::{
-    Arc, Mutex, PoisonError,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// The client name in `hello`: `android-dev` in a debug build, so the engine's log tells a person's
@@ -37,6 +40,12 @@ const CLIENT: &str = if cfg!(debug_assertions) {
 pub trait Listener: Send + Sync {
     /// The replica changed: ask for what is on screen again.
     fn changed(&self);
+}
+
+/// What one pairing tells as it goes. Each has its own, so that what a cancelled one still says is
+/// never taken for the code of the next.
+#[uniffi::export(with_foreign)]
+pub trait PairingListener: Send + Sync {
     /// The code of this device's key, to compare with the one the computer shows (the short
     /// comparison code, ADR 0152; the whole fingerprint when it has none).
     fn fingerprint(&self, fingerprint: String);
@@ -55,16 +64,58 @@ pub fn device_name(maker: String, model: String) -> String {
     name
 }
 
+/// A message the engine did not take, to put back in the composer of its pane.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct ReturnedPrompt {
+    pub pane_id: String,
+    pub text: String,
+}
+
+/// What a pane's message field holds once `returned` comes back and `newer` was typed since.
+#[uniffi::export]
+pub fn returned_text(returned: String, newer: String) -> String {
+    soyeht_client::composer::returned_text(&returned, &newer)
+}
+
 #[derive(Default)]
 struct Replica {
     state: State,
     /// The computer refused this device's access: the person has to pair again.
     refused: Option<String>,
+    /// Messages the engine did not take, kept outside `state` so a disconnect does not lose them.
+    returned: Vec<ReturnedPrompt>,
+    /// The questions whose answer is on its way.
+    answered: HashSet<String>,
 }
 
 impl Replica {
+    fn keep_returned(&mut self, pane_id: String, text: String) {
+        match self
+            .returned
+            .iter_mut()
+            .find(|held| held.pane_id == pane_id)
+        {
+            Some(held) => held.text = soyeht_client::composer::returned_text(&held.text, &text),
+            None => self.returned.push(ReturnedPrompt { pane_id, text }),
+        }
+    }
+
     /// Applies what the engine's connection said, and returns what the client does next.
     fn take(&mut self, event: Event) -> Vec<Effect> {
+        // When the connection ended and emptied `state`, a prompt failing because of that still
+        // comes back even though its pane is no longer in `state`.
+        let event = match event {
+            Event::PromptReturned(returned) if self.state.connection != Connection::Connected => {
+                self.keep_returned(returned.pane_id, returned.typed);
+                return Vec::new();
+            }
+            other => other,
+        };
+        // The answer that failed is not named, so every question can be answered again: a second
+        // answer to one the engine took is only refused.
+        if matches!(event, Event::Problem { .. } | Event::Disconnected(_)) {
+            self.answered.clear();
+        }
         let refusal = match &event {
             Event::Problem { cause, message } if Credential::refused_cause(cause) => {
                 Some(overview::refusal_text(cause, message))
@@ -79,6 +130,9 @@ impl Replica {
             self.refused = refusal;
         }
         let effects = self.state.apply(event);
+        for returned in self.state.take_returned_prompts() {
+            self.keep_returned(returned.pane_id, returned.typed);
+        }
         self.state.draw_one_overdue_history();
         // A device that is accepted again is no longer refused: a later lost line is only that.
         if self.state.connection == Connection::Connected {
@@ -119,10 +173,14 @@ impl Core {
 
     /// Pairs with the computer a pairing link names, calling this device `device_name`. Blocks until
     /// the person allows access there; returns the access to keep, which `connect` takes back.
-    pub fn pair(&self, link: String, device_name: String) -> Result<String, CoreError> {
+    pub fn pair(
+        &self,
+        link: String,
+        device_name: String,
+        listener: Arc<dyn PairingListener>,
+    ) -> Result<String, CoreError> {
         let cancel = Arc::new(Cancel::default());
         *lock(&self.pairing) = Arc::clone(&cancel);
-        let listener = &self.listener;
         let credential = device::pair(
             &link,
             &device_name,
@@ -262,7 +320,8 @@ impl Core {
     }
 
     pub fn conversation(&self, pane_id: String) -> Option<Conversation> {
-        conversation::conversation(&lock(&self.replica).state, &pane_id)
+        let replica = lock(&self.replica);
+        conversation::conversation(&replica.state, &replica.answered, &pane_id)
     }
 
     /// Asks the engine for the usage of every provider. The answer reaches `usage_gauge` through the replica.
@@ -316,22 +375,39 @@ impl Core {
         }
     }
 
-    pub fn send_prompt(&self, pane_id: String, text: String) {
+    pub fn send_prompt(&self, pane_id: String, text: String) -> bool {
+        if text.trim().is_empty() {
+            return false;
+        }
         self.send(Command::Prompt {
             pane_id,
+            typed: Some(text.clone()),
             text,
             attachments: Vec::new(),
-            // The Android composer does not take a refused message back yet.
-            typed: None,
-        });
+        })
     }
 
+    /// Messages the engine did not take, once, for the views to put back in their composers.
+    pub fn take_returned_prompts(&self) -> Vec<ReturnedPrompt> {
+        std::mem::take(&mut lock(&self.replica).returned)
+    }
+
+    /// Answers a question once: what is tapped while an answer is on its way sends nothing.
     pub fn answer_permission(&self, pane_id: String, request_id: String, option_id: String) {
-        self.send(Command::AnswerPermission {
+        let engine = lock(&self.engine);
+        // Held until the answer is sent: its failure, or an earlier one, is applied before or after.
+        let mut replica = lock(&self.replica);
+        if replica.answered.contains(&request_id) {
+            return;
+        }
+        let answer = Command::AnswerPermission {
             pane_id,
-            request_id,
+            request_id: request_id.clone(),
             option_id,
-        });
+        };
+        if hand_over(engine.as_deref(), &mut replica.state, answer) {
+            replica.answered.insert(request_id);
+        }
     }
 
     /// The pane the person looks at takes the keyboard on the computer too.
@@ -341,23 +417,29 @@ impl Core {
             replica.state.focus_pane(&pane_id);
             replica.state.refill_transcript(&pane_id)
         };
-        refill.into_iter().for_each(|command| self.send(command));
+        if let Some(command) = refill {
+            self.send(command);
+        }
         self.send(Command::Focus { pane_id });
     }
 }
 
 impl Core {
-    fn send(&self, command: Command) {
+    fn send(&self, command: Command) -> bool {
         // The engine is held across the send, so no new connection replaces the replica meanwhile.
-        let sent = lock(&self.engine)
-            .as_ref()
-            .map(|engine| engine.send_for(&mut lock(&self.replica).state, command));
-        if !matches!(sent, Some(Ok(()))) {
-            // A command nobody could take is a connection that is not there: the views show the
-            // link, and the person tries again.
-            soyeht_platform::log::event("android.command_dropped", &[]);
-        }
+        let engine = lock(&self.engine);
+        hand_over(engine.as_deref(), &mut lock(&self.replica).state, command)
     }
+}
+
+/// Whether `engine` took the command. One nobody could take is a connection that is not there: the
+/// views show the link, and the person tries again.
+fn hand_over(engine: Option<&Engine>, state: &mut State, command: Command) -> bool {
+    let taken = engine.is_some_and(|engine| engine.send_for(state, command).is_ok());
+    if !taken {
+        soyeht_platform::log::event("android.command_dropped", &[]);
+    }
+    taken
 }
 
 #[cfg(test)]
@@ -375,6 +457,9 @@ mod tests {
 
     impl Listener for Silent {
         fn changed(&self) {}
+    }
+
+    impl PairingListener for Silent {
         fn fingerprint(&self, _fingerprint: String) {}
         fn waiting_for_approval(&self) {}
     }
@@ -555,7 +640,11 @@ mod tests {
         core.cancel_pairing();
         // Nothing waits: the next pairing starts afresh and a bad link is still a bad link.
         assert!(matches!(
-            core.pair("not a link".to_owned(), "Phone".to_owned()),
+            core.pair(
+                "not a link".to_owned(),
+                "Phone".to_owned(),
+                Arc::new(Silent)
+            ),
             Err(CoreError::Failed { .. })
         ));
         assert_eq!(
@@ -571,7 +660,11 @@ mod tests {
     #[test]
     fn a_text_that_is_not_a_pairing_link_is_refused_in_words() {
         let core = Core::new(Arc::new(Silent));
-        let refused = core.pair("https://example.com".to_owned(), "Phone".to_owned());
+        let refused = core.pair(
+            "https://example.com".to_owned(),
+            "Phone".to_owned(),
+            Arc::new(Silent),
+        );
         assert!(matches!(
             refused,
             Err(CoreError::Failed { reason }) if reason.contains("pairing link")
@@ -585,5 +678,97 @@ mod tests {
             core.connect("not json".to_owned()),
             Err(CoreError::PairAgain { .. })
         ));
+    }
+
+    fn connected_agent(core: &Core, pane_id: &str) {
+        let pane = serde_json::json!({
+            "paneId": pane_id, "workspaceId": "w", "name": "Agent", "cwd": "/work",
+            "mode": "agent", "state": "idle", "source": "none", "confidence": 0.0,
+            "phrase": "", "generation": 1, "cols": 80, "rows": 24, "record": false
+        });
+        lock(&core.replica).take(Event::Connected(soyeht_client::Snapshot {
+            panes: vec![serde_json::from_value(pane).unwrap()],
+            ..soyeht_client::Snapshot::default()
+        }));
+    }
+
+    fn failed_prompt(pane_id: &str, text: &str, error: &Error) -> Event {
+        Command::Prompt {
+            pane_id: pane_id.to_owned(),
+            text: text.to_owned(),
+            attachments: Vec::new(),
+            typed: Some(text.to_owned()),
+        }
+        .failure(error)
+        .unwrap()
+    }
+
+    #[test]
+    fn a_refused_prompt_comes_back_once_with_its_text() {
+        let core = Core::new(Arc::new(Silent));
+        connected_agent(&core, "a");
+        lock(&core.replica).take(failed_prompt("a", "hello", &Error::Invalid("refused")));
+        assert_eq!(
+            core.take_returned_prompts(),
+            vec![ReturnedPrompt {
+                pane_id: "a".to_owned(),
+                text: "hello".to_owned(),
+            }]
+        );
+        assert!(core.take_returned_prompts().is_empty());
+    }
+
+    #[test]
+    fn a_prompt_failing_on_disconnect_comes_back_after_the_state_was_emptied() {
+        let core = Core::new(Arc::new(Silent));
+        connected_agent(&core, "a");
+        lock(&core.replica).take(failed_prompt("a", "first", &Error::Disconnected));
+        lock(&core.replica).take(Event::Disconnected("lost".to_owned()));
+        assert!(core.overview().workspaces.is_empty());
+        assert_eq!(
+            core.take_returned_prompts(),
+            vec![ReturnedPrompt {
+                pane_id: "a".to_owned(),
+                text: "first".to_owned(),
+            }]
+        );
+        assert!(core.take_returned_prompts().is_empty());
+
+        // A prompt whose failure arrives after Disconnected already emptied state comes back too.
+        lock(&core.replica).take(failed_prompt("a", "second", &Error::Disconnected));
+        assert_eq!(
+            core.take_returned_prompts(),
+            vec![ReturnedPrompt {
+                pane_id: "a".to_owned(),
+                text: "second".to_owned(),
+            }]
+        );
+        assert!(core.take_returned_prompts().is_empty());
+    }
+
+    #[test]
+    fn send_prompt_answers_false_with_no_connection() {
+        let core = Core::new(Arc::new(Silent));
+        assert!(!core.send_prompt("a".to_owned(), "hello".to_owned()));
+        assert!(!core.send_prompt("a".to_owned(), "  \n".to_owned()));
+    }
+
+    #[test]
+    fn a_question_can_be_answered_again_only_when_its_answer_failed() {
+        let core = Core::new(Arc::new(Silent));
+        let waiting = |core: &Core| !lock(&core.replica).answered.is_empty();
+        // Nothing takes the answer: the question is as it was.
+        core.answer_permission("a".to_owned(), "req".to_owned(), "allow".to_owned());
+        assert!(!waiting(&core));
+        for failure in [
+            problem(ErrorKind::NotFound),
+            Event::Disconnected("lost".to_owned()),
+        ] {
+            lock(&core.replica).answered.insert("req".to_owned());
+            lock(&core.replica).take(Event::Connected(soyeht_client::Snapshot::default()));
+            assert!(waiting(&core));
+            lock(&core.replica).take(failure);
+            assert!(!waiting(&core));
+        }
     }
 }

@@ -14,7 +14,7 @@ mod overview;
 mod terminal;
 mod usage;
 
-pub use core::{Core, Listener, device_name};
+pub use core::{Core, Listener, PairingListener, ReturnedPrompt, device_name, returned_text};
 pub use error::CoreError;
 pub use link::{PairingOffer, pairing_offer};
 pub use markdown::{CodeCopy, MarkdownBlock, code_copy, markdown_blocks};

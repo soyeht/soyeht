@@ -29,6 +29,7 @@ struct WritingPresentationPane: View {
   var body: some View {
     WritingPaneChrome(
       chrome: chrome, context: context, clipsPage: true, footnote: context.footnote,
+      discard: context.client.discardOffer(in: context.file),
       pastLimits: context.pastLimits,
       resolve: { size -> WritingResolvedPane<PresentationReady>? in
         guard let document = context.writing?.document, let file = context.file,

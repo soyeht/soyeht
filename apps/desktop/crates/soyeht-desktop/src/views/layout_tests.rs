@@ -319,7 +319,13 @@ fn a_long_reason_in_the_find_bar_is_cut_and_leaves_its_neighbours_in_the_pane() 
                     .child(probe("field", &recorded))
                     .child("Find"),
             )
-            .child(find_status("e1", String::new(), Some(&reason), palette))
+            .child(find_status(
+                "e1",
+                String::new(),
+                Some(&reason),
+                false,
+                palette,
+            ))
             .child(
                 div()
                     .flex_none()
