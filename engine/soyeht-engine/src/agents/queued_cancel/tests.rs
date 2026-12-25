@@ -299,9 +299,8 @@ fn a_cancel_with_no_turn_and_nothing_about_to_start_changes_nothing() {
             state.queue[0].origin = PromptOrigin::Automatic;
             state.draft_until_ms = i64::MAX;
         }),
-        ("the package waits for sign-in", &["waits"], |state, _| {
+        ("waits for sign-in", &["waits"], |state, _| {
             state.phase = Phase::NeedsLogin;
-            state.queue[0].prompt_id = PACKAGE.into();
         }),
         ("the agent stopped", &["waits"], |state, saved| {
             state.phase = Phase::Faulted;
@@ -389,34 +388,26 @@ fn a_queue_held_behind_the_package_survives_a_restart_and_resumes_with_the_packa
 }
 
 #[test]
-fn a_cancel_while_the_pane_needs_sign_in_holds_the_queue_until_the_resume() {
-    let mut office = Office::new(&["first"]);
-    office.change(|state, saved| {
-        state.phase = Phase::NeedsLogin;
-        saved.pane.state = PaneState::WaitingForYou;
-    });
-    let since = office.now();
+fn a_cancel_while_the_pane_needs_sign_in_neither_loses_nor_starts_what_waits() {
+    for mut office in [Office::new(&["first"]), Office::behind(PACKAGE, &["first"])] {
+        office.change(|state, saved| {
+            state.phase = Phase::NeedsLogin;
+            saved.pane.state = PaneState::Starting;
+            saved.pane.phrase = "Sign-in required".into();
+        });
+        let (before, since) = (office.seen(), office.now());
 
-    let answer = office.cancel();
+        let answer = office.cancel();
 
-    assert_eq!(answer, json!({"paneId":PANE,"cancelling":false}));
-    let paused = json!([null, "interrupted", null]);
-    let told = [(event::PANE_QUEUE_PAUSED.to_owned(), paused)];
-    assert_eq!(office.told(since), told);
-    let held = office.seen();
-    assert_eq!(held.waiting, ["first"]);
-    assert!(held.paused);
-    let mut office = office.restart();
-    assert_eq!(office.seen(), held);
-    // The person signs in.
-    office.change(|state, saved| {
-        state.phase = Phase::Ready;
-        saved.pane.state = PaneState::Idle;
-    });
-    assert_eq!(office.runs(), None);
-    office.ask(method::PANE_QUEUE_RESUME, json!({}));
-    assert_eq!(office.runs().as_deref(), Some("first"));
-    office.end();
+        assert_eq!(answer, json!({"paneId":PANE,"cancelling":false}));
+        assert_eq!(office.seen(), before);
+        assert_eq!(office.told(since), []);
+        assert_eq!(office.runs(), None);
+        // The person signs in, and what waited runs.
+        office.change(|state, _| state.phase = Phase::Ready);
+        assert_eq!(office.runs(), before.waiting.first().cloned());
+        office.end();
+    }
 }
 
 #[test]

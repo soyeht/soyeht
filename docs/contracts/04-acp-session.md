@@ -411,14 +411,12 @@ queued message, which stays in the transcript as cancelled. A prompt that waits 
 paused queue, one a draft holds, a pane that needs sign-in or whose agent stopped) is not about to
 begin, and the engine's own continuation package is not cancelled this way.
 
-With no turn and no prompt to cancel, the cancel holds the queue in two cases: the package is next
-and anything else waits behind it, or the pane needs sign-in and anything but the package waits.
-Work behind a draft and the queue of a stopped agent are left alone, because no client offers a Stop
-there and a hold would only come by accident. The hold takes nothing out, the answer says
-`cancelling: false`, and one `pane.queue.paused` tells the clients; neither the sign-in nor a
-restart of the engine ends it. Resume sends the package first and then the rest, so the new session
-has its context. The prompt a move starts its arrival with runs although the queue is paused
-(contract 26, section 6.4).
+When the package is next and anything else waits behind it, the cancel holds the queue: nothing
+leaves it, the answer says `cancelling: false`, and one `pane.queue.paused` tells the clients. A
+restart of the engine does not end the hold. Resume sends the package first and then the rest, so
+the new session has its context. A pane that needs sign-in, one with a draft that holds its queue
+and one whose agent stopped keep their queue as it was. The prompt a move starts its arrival with
+runs although the queue is paused (contract 26, section 6.4).
 
 The package is not a message that waits, so an interruption never leaves a queue paused with only
 the package in it: a cancel then holds nothing, and when the person removes the last other message
