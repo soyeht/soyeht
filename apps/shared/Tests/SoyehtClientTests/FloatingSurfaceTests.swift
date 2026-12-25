@@ -64,6 +64,7 @@ import Testing
   /// Past the greatest width a description wraps: the menu is as wide as a menu may be, and
   /// taller by the lines it needed, so none of it is cut.
   @MainActor @Test func aLongDescriptionWrapsInsteadOfBeingCut() {
+    PaneInteriorRendering.registerFonts()
     func size(_ detail: String) -> CGSize {
       NSHostingView(
         rootView: FloatingMenu(
