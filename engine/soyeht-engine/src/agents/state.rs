@@ -597,7 +597,7 @@ impl State {
     }
 
     /// The place in the queue of the prompt to take next, `held` while a draft holds the queue.
-    fn next_index(&self, held: bool) -> Option<usize> {
+    pub(super) fn next_index(&self, held: bool) -> Option<usize> {
         if self
             .queue
             .iter()

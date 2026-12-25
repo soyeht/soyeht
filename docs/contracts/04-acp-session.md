@@ -157,6 +157,9 @@ a turn, the engine stores it and sends it when `idle` arrives. The pane shows
 (Only some harnesses support mid-turn “steering”; standard ACP does not promise
 this, so we do not depend on it.)
 
+Changed since: a cancel no longer sends the queue next. The queue waits for the person (addendum,
+“Steer”).
+
 ## 4. Permission
 
 The protocol has only one mechanism: the agent asks, the client responds.
@@ -402,6 +405,15 @@ with nothing waiting, it publishes one `pane.queue.resumed`. The pane takes no p
 progress, and it draws no card on any client: "0 queued" with a Resume button that cannot work
 would help no one.
 Slice 2 events are `pane.queue.paused` and `pane.queue.resumed`.
+
+Changed since: a cancel while no turn runs interrupts nothing only when none is about to begin
+either. A `pane.cancel` that arrives after a prompt was queued and before its turn begins cancels
+that prompt: it is not sent to the agent, it is recorded and ends as a cancelled turn does
+(`pane.turn_ended` with the reason `cancelled`), the answer says `cancelling: true`, and the messages
+behind it are held. So a `pane.cancel` meant for a turn that has just ended by itself takes the next
+queued message, which stays in the transcript as cancelled. A prompt that waits for the person (a
+paused queue, one a draft holds, a pane that needs sign-in or whose agent stopped) is not about to
+begin, and the engine's own continuation package is not cancelled this way.
 
 **Context meter.** The agent pane header shows a small ring with the
 fraction of the model's context window in use, only when the harness

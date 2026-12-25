@@ -27,6 +27,9 @@ project files could reach code that runs outside every permission it was given.
   `filesystem::write_with_key` refuses the same paths too, for any caller, and the effect gives that
   refusal the same code. The log gets one line, `engine.agent_write_refused` with `reason=git_folder`, so an agent
   that probes for the folder is visible. Reads are unchanged.
+- **A file the editor has open is also refused by its real path.** The editor follows a link of the project to
+  the file, so it checks where the path leads, when the write is decided and again right before it is made. The
+  answer and the line in the log are the same.
 
 ## What this does not cover
 
