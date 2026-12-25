@@ -226,7 +226,7 @@ func aSheetTornDownWithoutSayingSoWakesWhoWaits() async {
   let failure = QuestionPresentation.problem("It could not be removed.")
   var asking: QuestionTurns.Sheet? = QuestionTurns.Sheet(in: turns)
   asking?.appeared(showing: nil)
-  await withCheckedContinuation { woken in
+  await withCheckedContinuation { (woken: CheckedContinuation<Void, Never>) in
     withObservationTracking {
       #expect(turns.turn(of: failure) == nil)
     } onChange: {
