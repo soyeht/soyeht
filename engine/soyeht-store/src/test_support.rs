@@ -3,7 +3,10 @@
 //! This feature keeps driver access and query text inside the persistence
 //! crate while letting process-level tests inspect durable boundaries.
 
-use crate::database::{Error, Result};
+use crate::{
+    database::{Error, Result},
+    segments::{Log, SharedRecord},
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use std::{
@@ -15,6 +18,7 @@ use std::{
 
 thread_local! {
     static STATEMENTS: Cell<u64> = const { Cell::new(0) };
+    static THREAD_COMMITS: Cell<u64> = const { Cell::new(0) };
     static FLUSHED: RefCell<Option<Vec<PathBuf>>> = const { RefCell::new(None) };
 }
 
@@ -34,6 +38,13 @@ pub fn take_flushed() -> Vec<PathBuf> {
     FLUSHED.replace(Some(Vec::new())).unwrap_or_default()
 }
 
+/// Writes `record` to the log without flushing it, as the engine's writer does off its lock.
+pub fn append_unsynced(log: &mut Log, record: SharedRecord) -> Result<()> {
+    let append = log.prepare(vec![record])?;
+    append.write()?;
+    log.commit(&append)
+}
+
 /// Counts a statement the engine's connection starts, per thread, so a test can assert that a
 /// code path runs no SQL.
 pub(crate) fn statement_started() {
@@ -45,12 +56,19 @@ static COMMITS: AtomicU64 = AtomicU64::new(0);
 /// Counts a commit of any connection a store opened, in a transaction or not.
 pub(crate) fn commit_made() {
     COMMITS.fetch_add(1, Ordering::Relaxed);
+    THREAD_COMMITS.with(|count| count.set(count.get() + 1));
 }
 
 /// Commits made by every store of this process since it began, for a test that counts the
 /// durable writes of a code path.
 pub fn commits_made() -> u64 {
     COMMITS.load(Ordering::Relaxed)
+}
+
+/// Commits made on this thread since it began: what `commits_made` counts, without the commits of
+/// the tests that run beside this one.
+pub fn commits_made_here() -> u64 {
+    THREAD_COMMITS.with(Cell::get)
 }
 
 /// Statements started by stores opened on this thread, since the thread began.

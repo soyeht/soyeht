@@ -31,6 +31,7 @@ pub mod idle;
 pub(crate) mod launch_refresh;
 pub mod lifecycle;
 pub mod mcp;
+pub(crate) mod message_rate;
 pub mod methods;
 pub(crate) mod mode_ceiling;
 pub mod naming;
@@ -49,6 +50,7 @@ mod prompt_files;
 mod prompt_request;
 pub mod purpose;
 pub mod questions;
+mod queued_cancel;
 pub mod recovery;
 pub mod registry;
 mod reset;
@@ -60,6 +62,7 @@ pub mod state;
 pub mod subagents;
 pub mod switching;
 pub mod terminals;
+mod tool_outcome;
 pub mod transcript;
 pub mod updates;
 pub(crate) mod user_cli;
@@ -76,8 +79,8 @@ use crate::{
 use serde_json::Value;
 use soyeht_acp::Message;
 use soyeht_protocol::{
-    HarnessSetupReason, HarnessSetupState, ProbeCapability, PromptItem, TranscriptMessage,
-    Workspace, event, ndjson::Decoder,
+    HarnessSetupReason, HarnessSetupState, Pane, PaneState, ProbeCapability, PromptItem,
+    TranscriptMessage, Workspace, event, ndjson::Decoder,
 };
 use soyeht_store::{
     agents::{self, AgentModelRefusal, NativeRequest, Outgoing},
@@ -91,6 +94,8 @@ pub struct Running {
     pub state: State,
     pub decoder: Decoder,
     pub(crate) idle: idle::Idle,
+    /// Since when the disk work of its file requests runs, off the lock (see `effects`).
+    files_under_way: Option<i64>,
     prompt_files: Option<prompt_files::Read>,
 }
 impl Running {
@@ -99,6 +104,7 @@ impl Running {
             decoder: Decoder::new(state.acknowledged_offset),
             state,
             idle: Default::default(),
+            files_under_way: None,
             prompt_files: None,
         }
     }
@@ -152,6 +158,12 @@ pub struct Changes {
 
 pub fn native_error(error: soyeht_acp::Error) -> errors::Error {
     errors::invalid(error.to_string())
+}
+
+/// The pane runs a turn that waits for nobody.
+fn show_working(pane: &mut Pane) {
+    pane.state = PaneState::Working;
+    pane.phrase = "Agent is working".into();
 }
 
 fn outgoing_messages(
@@ -464,6 +476,7 @@ impl Core {
         pane.stored = saved;
         if pane.stored.closed {
             pane.screen.release();
+            self.remove_damaged_history(id);
             self.supervisor_retry.dispatch_retries.forget_lost_tasks(id);
         }
         let model_before = self

@@ -627,6 +627,11 @@
       "text": "apps/mac/Sources/App.swift · unrelated cleanup"
     }
   },
+  "newTaskPlace": [
+    { "tasks": 0, "place": "emptyState" },
+    { "tasks": 1, "place": "toolbar" },
+    { "tasks": 12, "place": "toolbar" }
+  ],
   "newTask": {
     "missing": [
       {

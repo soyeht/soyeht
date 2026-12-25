@@ -27,6 +27,7 @@ mod immutable_file;
 pub mod ink;
 pub mod input;
 mod input_receipts;
+mod job_answer;
 pub mod keep_awake;
 pub mod languages;
 mod last_follow_ups;
@@ -71,6 +72,7 @@ mod slow_holds;
 mod spawn_retry;
 #[cfg(test)]
 mod stage_laps;
+mod store_backups;
 mod store_checkpoint;
 pub use soyeht_platform::log::streak;
 pub mod streams;
@@ -83,8 +85,10 @@ mod terminal_capture;
 mod terminal_drain;
 mod terminal_foreground;
 mod terminal_harness;
+mod terminal_inbox;
 pub mod terminal_projection;
 mod terminal_status;
+mod terminal_writes;
 #[cfg(feature = "test-hooks")]
 pub mod test_hooks;
 #[cfg(test)]
