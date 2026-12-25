@@ -60,6 +60,7 @@ pub const CAPS_SERVICE_REPORT_BYTES: usize = 65536;
 pub const CAPS_BRIDGE_PREAMBLE_BYTES: usize = 65536;
 pub const CAPS_BRIDGE_STDERR_BYTES: usize = 16384;
 pub const CAPS_EDITOR_UNSENT_BYTES: usize = 4194304;
+pub const CAPS_QUIT_FILES_NAMED: usize = 3;
 pub const PAGE_SIZE_QUEUE: u32 = 64;
 pub const PAGE_SIZE_HARNESSES: u32 = 64;
 pub const PAGE_SIZE_MODELS: u32 = 64;
@@ -182,6 +183,15 @@ pub const EDITOR_DISCARD_NOTE: &str =
     "They are not in the file and cannot be brought back. Copy what you need first.";
 pub const EDITOR_DISCARD_KEEP: &str = "Keep my changes";
 pub const EDITOR_DISCARD_FAILED: &str = "Nothing was discarded, because the current text could not be loaded. Check the connection and discard again.";
+pub const UNSENT_EDITS_NAMED: &str = "The last changes to {files} are not in the file yet.";
+pub const UNSENT_EDITS_MORE: &str = "{files} and {count} more";
+pub const QUIT_UNSENT_QUESTION: &str = "Quit without your last changes?";
+pub const QUIT_UNSENT_LOSS: &str =
+    "Only Soyeht has them: quitting loses them, and they cannot be brought back.";
+pub const QUIT_UNSENT_KEEP: &str = "Keep Soyeht open";
+pub const QUIT_UNSENT_CONFIRM: &str = "Quit and lose the last changes";
+pub const MACHINE_REMOVE_UNSENT_LOSS: &str = "Removing the machine loses them.";
+pub const MACHINE_CHANGE_UNSENT_LOSS: &str = "Going on with the new engine loses them.";
 pub const DIAGNOSTICS_TITLE: &str = "Diagnostics";
 pub const DIAGNOSTICS_SUMMARY: &str = "Copies a report of this Soyeht and its recent logs, with paths, names, addresses and tokens removed, to paste into a support message.";
 pub const DIAGNOSTICS_ACTION: &str = "Copy diagnostics";
@@ -280,6 +290,7 @@ pub const UNINSTALL_PROGRAMS_NOTE: &str =
     "The program files stay where they are. Delete their folder yourself afterwards.";
 pub const UNINSTALL_HEADING: &str = "Uninstall";
 pub const UNINSTALL_OTHER_WINDOW: &str = "Another Soyeht window is open, so nothing was changed. Close it and try again. Its process id:";
+pub const UNINSTALL_UNREGISTER_HELPER_FLAG: &str = "--unregister-power-helper";
 pub const UNINSTALL_KEEP: &str = "Keep my data";
 pub const UNINSTALL_DELETE: &str = "Delete my data";
 pub const UNINSTALL_WORKING: &str = "Uninstalling…";

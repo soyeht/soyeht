@@ -7,6 +7,7 @@
 // what it writes unasked holds Quit for any question with more than one button. So the rule is
 // told to SwiftUI, here and nowhere else: `appSheet` presents every sheet, and
 // `questionsNeverHoldQuit` at the root of the window covers every alert and confirmation dialog.
+// The question that Quit itself asks goes over all of those, through `CriticalQuestion`.
 import SwiftUI
 
 #if os(macOS)
@@ -60,6 +61,36 @@ private struct NeverHoldsQuit: ViewModifier {
     @MainActor public func runModalLettingQuit() -> NSApplication.ModalResponse {
       preventsApplicationTerminationWhenModal = false
       return runModal()
+    }
+  }
+
+  /// A question put over whatever a window shows already, its sheets included: the one Quit asks,
+  /// which cannot wait for them. It does not hold Quit either.
+  @MainActor public enum CriticalQuestion {
+    /// Without a window it stands by itself. `dismiss` takes what this returns.
+    public static func present(_ content: some View, over window: NSWindow?) -> NSWindow {
+      let question = NSWindow(
+        contentViewController: NSHostingController(rootView: content.modifier(NeverHoldsQuit())))
+      question.preventsApplicationTerminationWhenModal = false
+      if let window {
+        // A window of its own follows the system's look, not the theme of the one it goes over.
+        question.appearance = window.effectiveAppearance
+        window.beginCriticalSheet(question, completionHandler: nil)
+      } else {
+        // Closed, it would never be answered, and the quit that waits for it never end.
+        question.styleMask.remove(.closable)
+        question.center()
+        question.makeKeyAndOrderFront(nil)
+      }
+      return question
+    }
+
+    public static func dismiss(_ question: NSWindow) {
+      if let window = question.sheetParent {
+        window.endSheet(question)
+      } else {
+        question.orderOut(nil)
+      }
     }
   }
 

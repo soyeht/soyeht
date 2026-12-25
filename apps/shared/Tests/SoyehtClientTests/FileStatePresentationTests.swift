@@ -26,8 +26,8 @@
     init(dirty: Bool, conflicted: Bool = false, failure: EditorSaveFailure? = nil) throws {
       file = FileDocument(
         fileId: fileId, paneId: paneId, workspaceId: "workspace-1", path: "Texts/Opening.md",
-        language: .markdown, revision: "1", diskRevision: "1", lineCount: 1, byteCount: "8",
-        dirty: dirty, conflicted: conflicted, watching: true)
+        language: .markdown, revision: "1", diskRevision: "2", lineCount: 1,
+        byteCount: "8", dirty: dirty, conflicted: conflicted, watching: true)
       page = FileReadResult(
         file: file, source: .buffer, fromLine: 0, toLine: 1,
         lines: [EditorLine(line: 0, text: "Opening.", highlights: [])], saveFailure: failure)
@@ -47,10 +47,13 @@
     private var held: Held
     /// As the engine: a write settles a conflict by keeping the draft (ADR 0047).
     private let written: Held
+    /// As the engine answers once a choice ended the conflict.
+    private let chosen: Held
 
     init() throws {
       held = try Held(dirty: false)
       written = try Held(dirty: true)
+      chosen = try Held(dirty: false)
     }
 
     func set(dirty: Bool, conflicted: Bool = false, failure: EditorSaveFailure? = nil) throws {
@@ -65,7 +68,10 @@
       lock.withLock {
         switch RequestMethod(rawValue: request.method) {
         case .fileRead: return held.read
-        case .fileSave: return held.save
+        case .fileSave:
+          // A choice ends the conflict, and nothing else does (ADR 0047).
+          if request.params["keep"].string != nil { held = chosen }
+          return held.save
         case .fileWrite:
           held = written
           return held.write
@@ -134,8 +140,10 @@
 
     var state: FileState { FileState(client.editorFiles[fileId]) }
 
-    func notices(canCompare: Bool = false) -> [FileNotice] {
-      client.editorFiles[fileId]?.notices(canCompare: canCompare) ?? []
+    func notices(
+      offering: Set<FileNoticeAction> = FileNoticeAction.writingPane, canChoose: Bool = true
+    ) -> [FileNotice] {
+      client.editorFiles[fileId]?.notices(offering: offering, canChoose: canChoose) ?? []
     }
 
     func engineSends<Params: Encodable>(_ event: EventName, _ params: Params) throws {
@@ -240,28 +248,44 @@
   }
 
   @MainActor @Test(arguments: [PaneMode.editor, PaneMode.writing])
-  func aConflictSaysItsSentenceUntilAWriteKeepsTheDraft(mode: PaneMode) async throws {
+  func aConflictSaysItsSentenceUntilThePersonChooses(mode: PaneMode) async throws {
     let pane = try await FilePane(mode)
     defer { pane.stop() }
     try pane.file.set(dirty: true, conflicted: true)
     try pane.engineFindsAConflict()
     try await until { pane.state == .conflict }
-    let sentence = "The file changed on disk while this draft was open."
-    #expect(pane.notices() == [FileNotice(kind: .conflict, text: sentence, actions: [])])
+    let sentence =
+      "The file changed on disk while this draft was open. "
+      + "Your draft is kept here and is not saved until you choose."
+    let asked = [FileNotice(kind: .conflict, text: sentence, actions: [.keepDraft, .useDisk])]
+    #expect(pane.notices() == asked)
     #expect(
-      pane.notices(canCompare: true)
+      pane.notices(offering: FileNoticeAction.editorPane)
         == [FileNotice(kind: .conflict, text: sentence, actions: [.compareVersions])])
+    // An engine that takes no choice: the banner says so where the choices were.
+    let cannot =
+      "The file changed on disk while this draft was open. Your choice was not taken. "
+      + "Update Soyeht on the computer that holds this file."
+    #expect(
+      pane.notices(canChoose: false)
+        == [FileNotice(kind: .conflict, text: cannot, actions: [])])
+    #expect(
+      pane.notices(offering: FileNoticeAction.editorPane, canChoose: false)
+        == [FileNotice(kind: .conflict, text: cannot, actions: [.compareVersions])])
+    #expect(!pane.client.offersConflictChoice)
 
-    pane.client.enqueueEditorEdits(
-      fileId: fileId,
-      edits: [
-        TextEdit(
-          range: SoyehtProtocol.TextRange(
-            start: TextPosition(line: 0, column: 0), end: TextPosition(line: 0, column: 0)),
-          text: "A ")
-      ])
-    try await until { pane.state == .unsaved }
+    // The button of the banner: the disk version it was shown is the one the engine is told.
+    let shown = try #require(pane.client.editorFiles[fileId]).file
+    pane.client.lastOffered = [EngineCapability.conflict_choice.rawValue]
+    pane.client.performFileNotice(.keepDraft, of: shown)
+    try await until { pane.state == .saved }
     #expect(pane.notices().isEmpty)
+    let choice = try #require(
+      pane.server.requests.first { $0.method == RequestMethod.fileSave.rawValue })
+    #expect(choice.params["keep"].string == "draft")
+    #expect(choice.params["baseRevision"].string == "1")
+    #expect(choice.params["diskRevision"].string == "2")
+    #expect(pane.client.problem == nil)
   }
 
   @MainActor @Test func aConflictComesBeforeAFailedSaveAndNamesTheHeader() async throws {
@@ -271,6 +295,12 @@
     try pane.engineFindsAConflict()
     try await until { pane.state == .conflict }
     #expect(pane.notices().map(\.kind) == [.conflict, .saveFailed])
+  }
+
+  @Test func theInkPillIsOnlyForTheAnswerThatLosesNoText() {
+    #expect(FileNoticeAction.allCases.filter { $0.role == .primary } == [.compareVersions])
+    let offered = FileNoticeAction.editorPane.union(FileNoticeAction.writingPane)
+    #expect(offered == Set(FileNoticeAction.allCases))
   }
 
   @MainActor @Test(arguments: [PaneMode.editor, PaneMode.writing])

@@ -1,6 +1,6 @@
 //! Keys, the clipboard and the wheel, for the pane in front.
 
-use super::{Paste, Workbench};
+use super::{Paste, Workbench, quit};
 use crate::{
     composer_field::{chord_with_text, edit_of},
     destination::Destination,
@@ -69,6 +69,9 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let keystroke = &event.keystroke;
+        if quit::takes_key(self, &keystroke.key, cx) {
+            return;
+        }
         // A name being edited takes the keys its field does not handle: they are not the pane's.
         if self.rename.is_some() {
             return;

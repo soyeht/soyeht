@@ -462,7 +462,7 @@ fn the_panes_shown_as_driven_follow_the_vector() {
                 "on" => drop(state.apply(driving(true))),
                 "off" => drop(state.apply(driving(false))),
                 "snapshot" => drop(state.apply(Event::Connected(panes()))),
-                "close" => state.remove_pane(id),
+                "close" => drop(state.remove_pane(id)),
                 "open" => drop(state.upsert_pane(pane(id, "w", "web"))),
                 other => panic!("unknown step {other}"),
             }

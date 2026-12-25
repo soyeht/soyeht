@@ -20,6 +20,7 @@ private let questions: [QuestionPresentation] = [
   .recordingConsent(for: .agent, about: "p"),
   .capturedData(exportsPath: "/exports", about: "p"),
   .removingMachine("studio", notes: [], about: "m1"), .revokingDevice,
+  .quitLosingEdits(in: ["a.txt"]), .changingEngine("Connect", note: "Lost.", about: "m1"),
 ]
 
 /// Raised by the app over whatever the person is typing, or asking consent.

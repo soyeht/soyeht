@@ -211,12 +211,14 @@ extension View {
   /// not say where it is, and the transcript follows only a new message.
   @ViewBuilder func keepsAtBottom(
     _ proxy: ScrollViewProxy, pin: Binding<AgentTranscriptPin>, content: TranscriptContent,
-    laying: (layout: AgentTranscriptLayout, rows: AgentTranscriptRows)? = nil
+    laying: (layout: AgentTranscriptLayout, rows: AgentTranscriptRows)? = nil,
+    composerHasKeyboard: Bool = false
   ) -> some View {
     if #available(macOS 15, iOS 18, *) {
       modifier(
         TranscriptBottomKeeper(
-          proxy: proxy, pin: pin, content: content, laying: laying))
+          proxy: proxy, pin: pin, content: content, laying: laying,
+          composerHasKeyboard: composerHasKeyboard))
     } else {
       self
     }
@@ -253,6 +255,7 @@ private struct TranscriptBottomKeeper: ViewModifier {
   let content: TranscriptContent
   /// What lays out the rows around the viewport, and the rows; none for a transcript that is lazy.
   let laying: (layout: AgentTranscriptLayout, rows: AgentTranscriptRows)?
+  let composerHasKeyboard: Bool
   @State private var byPhase = false
   @State private var memory = TranscriptKeeperMemory()
   /// Counts the reports a person's input kept from being followed, to look again once it is over.
@@ -315,7 +318,9 @@ private struct TranscriptBottomKeeper: ViewModifier {
 
   @ViewBuilder private func watched(_ content: Content) -> some View {
     #if os(macOS)
-      content.background(TranscriptInputWatcher(input: memory.input))
+      content.background(
+        TranscriptInputWatcher(
+          input: memory.input, layout: laying?.layout, composerHasKeyboard: composerHasKeyboard))
     #else
       content
     #endif

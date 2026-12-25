@@ -13,6 +13,7 @@ mod detached;
 mod handover;
 mod machines;
 mod notice;
+mod power_helper;
 
 use crate::{args::invalid, service_commands::report_uninstalled};
 use serde_json::{Value, json};
@@ -235,14 +236,18 @@ enum Failure {
     OtherWindow(u32),
     /// The uninstall had begun: a service may be unregistered and some of the data gone.
     Partly(soyeht_cli::Error),
-    /// The services and the data are as asked, and the app's own files are still there.
-    App(soyeht_cli::Error),
+    /// The services and the data are as asked, and the app's own files are still there. With
+    /// it, what else stayed, as the report would have said it.
+    App(soyeht_cli::Error, Vec<String>),
 }
 
 impl Failure {
     fn into_error(self) -> soyeht_cli::Error {
         match self {
-            Self::Unchanged(error) | Self::Partly(error) | Self::App(error) => error,
+            Self::App(error, stayed) if !stayed.is_empty() => {
+                invalid(format!("{error}. {}", stayed.join(" ")))
+            }
+            Self::Unchanged(error) | Self::Partly(error) | Self::App(error, _) => error,
             Self::OtherWindow(process) => invalid(format!("{UNINSTALL_OTHER_WINDOW} {process}")),
         }
     }
@@ -274,12 +279,32 @@ fn complete(
         None
     };
     let mut result = uninstall(layout, commands, options, place, ask)?;
+    // The services are stopped, so a Mac's power helper has let go: now it goes, and its
+    // registration, before the app that holds both does.
+    if layout.system == System::Macos {
+        report_left(
+            &mut result,
+            power_helper::forget(layout, commands, executable),
+        );
+    }
     let removed = match &app {
-        Some(app) => app.remove(commands).map_err(Failure::App)?,
+        Some(app) => app
+            .remove(commands)
+            .map_err(|error| Failure::App(error, detached::stayed_of(&result)))?,
         None => false,
     };
     result["appRemoved"] = json!(removed);
     Ok(result)
+}
+
+/// Adds what else stayed to what the report names as left behind.
+fn report_left(report: &mut Value, more: Vec<String>) {
+    if more.is_empty() {
+        return;
+    }
+    let mut left = report[LEFT_BEHIND].as_array().cloned().unwrap_or_default();
+    left.extend(more.into_iter().map(Value::String));
+    report[LEFT_BEHIND] = Value::Array(left);
 }
 
 /// The steps: check the deletion, which changes nothing; confirm, so a "no" changes nothing
