@@ -37,7 +37,7 @@ async fn written(receiver: &mut Receiver) -> Vec<String> {
 }
 
 fn connection() -> (Marks, Outbox, Receiver) {
-    let marks = Marks::default();
+    let marks = Marks::of_a_new_engine();
     let (outbox, receiver) = outbox::channel_of(marks.clone());
     (marks, outbox, receiver)
 }
@@ -179,15 +179,18 @@ async fn a_frame_and_an_answer_have_the_mark_of_their_moment_and_wait_for_nothin
     std::fs::remove_dir_all(directory).unwrap();
 }
 
-/// The files whose code may say that something waits for no commit, or count commits of its own, and
-/// for what. Anything else that leaves without a mark would leave too early once commits are flushed
-/// after they are made, and no other test could see it today.
-const WITHOUT_A_MARK: [(&str, &str); 3] = [
-    ("core.rs", "the engine's own count begins here"),
-    ("core_lock.rs", "a hold that never began made no commit"),
+/// The files whose code may say that something waits for no commit, or begin a count of commits, how
+/// often each does, and for what. Anything else that leaves without a mark would leave too early once
+/// commits are flushed after they are made, and no other test could see it today. It reads the text:
+/// a use through another name (`use Mark as M`) gets past it.
+const WITHOUT_A_MARK: [(&str, usize, &str); 3] = [
+    ("core.rs", 1, "the engine's own count begins here"),
+    ("core_lock.rs", 2, "a hold that never began made no commit"),
     (
         "outbox.rs",
-        "a terminal's bytes, and the error of a queue that is full",
+        5,
+        "a terminal's bytes, the error of a queue that is full, an empty place in the queue, and the \
+         queue of a unit test",
     ),
 ];
 
@@ -205,17 +208,17 @@ fn only_the_files_that_say_why_send_something_without_a_mark() {
             } else if !name.ends_with("tests.rs") && !path.iter().any(|part| part == "tests") {
                 let text = std::fs::read_to_string(&path).unwrap();
                 let (code, _) = text.split_once("\nmod tests {").unwrap_or((&text, ""));
-                if ["Mark::NONE", "Wait::NONE", "Marks::default()"]
-                    .iter()
-                    .any(|word| code.contains(word))
-                {
+                let words = ["Mark::NONE", "Wait::NONE", "Marks::of_a_new_engine("];
+                let uses: usize = words.iter().map(|word| code.matches(word).count()).sum();
+                if uses > 0 {
                     let file = path.strip_prefix(&sources).unwrap();
-                    without.push(file.to_str().unwrap().replace('\\', "/"));
+                    without.push((file.to_str().unwrap().replace('\\', "/"), uses));
                 }
             }
         }
     }
     without.sort();
-    without.retain(|file| file != "commit_marks.rs");
-    assert_eq!(without, WITHOUT_A_MARK.map(|(file, _)| file));
+    without.retain(|(file, _)| file != "commit_marks.rs");
+    let listed = WITHOUT_A_MARK.map(|(file, uses, _)| (file.to_owned(), uses));
+    assert_eq!(without, listed);
 }

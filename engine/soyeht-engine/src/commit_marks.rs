@@ -33,8 +33,9 @@ impl Wait {
     }
 }
 
-/// The commits of one engine. Clones count the same ones.
-#[derive(Clone, Default)]
+/// The commits of one engine. Clones count the same ones. It has no `Default`, which a derived struct
+/// would call without a word: a connection with a count of its own never waits.
+#[derive(Clone)]
 pub struct Marks(watch::Sender<Counts>);
 
 /// Both change at once, so nobody sees a commit that is made and waits for one that is durable.
@@ -61,6 +62,11 @@ impl Counts {
 }
 
 impl Marks {
+    /// The count of an engine that starts. A test lists the files that may begin one.
+    pub fn of_a_new_engine() -> Self {
+        Self(watch::Sender::new(Counts::default()))
+    }
+
     /// The mark of what is made now: the commits of the holds before, and those the hold of this thread
     /// has made so far.
     pub fn now(&self) -> Mark {

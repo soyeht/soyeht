@@ -222,7 +222,7 @@ impl Core {
             input_receipts: Vec::new(),
             orphan_inputs: BTreeMap::new(),
             workspace_roots: BTreeMap::new(),
-            marks: crate::commit_marks::Marks::default(),
+            marks: crate::commit_marks::Marks::of_a_new_engine(),
             watch: Default::default(),
             clock: Arc::new(SystemClock),
             hooks: Arc::clone(&hooks),

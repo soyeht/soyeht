@@ -225,7 +225,7 @@ pub struct Receiver {
 /// A queue of its own, where nothing waits for a commit.
 #[cfg(test)]
 pub fn channel() -> (Outbox, Receiver) {
-    channel_of(Marks::default())
+    channel_of(Marks::of_a_new_engine())
 }
 
 /// The queue of a connection to the engine whose commits `marks` counts.
