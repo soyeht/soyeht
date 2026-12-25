@@ -147,7 +147,6 @@ MACOS_ENGINE = (
     "engine/soyeht-engine/src/agents/filesystem/unix.rs",
     "engine/soyeht-engine/src/editor/trash.rs",
     "engine/soyeht-engine/src/keep_awake/",
-    "engine/soyeht-engine/src/log_rotation",
     "engine/soyeht-engine/src/machine.rs",
     "engine/soyeht-engine/src/network/unix.rs",
     "engine/soyeht-engine/src/pairing",
