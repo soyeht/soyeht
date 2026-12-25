@@ -223,10 +223,13 @@ def leftovers():
 def end_leftovers():
     """Ends by its id each process a harness left in the run's own network, and says which. In the
     network this process was started in that would be every process of the account: it refuses."""
-    require(network("self") not in (None, SHARED_NETWORK), "this process has no network of its own")
+    own = network("self")
+    require(own not in (None, SHARED_NETWORK), "this process has no network of its own")
     for number in (signal.SIGTERM, signal.SIGKILL):
         left = leftovers()
         for pid in left:
+            if network(pid) != own:
+                continue  # it ended, and its id may be another process's by now
             print(f"ending process {pid}, which a harness left running", flush=True)
             try:
                 os.kill(pid, number)

@@ -601,6 +601,16 @@ class WaitEvent(unittest.TestCase):
 
 
 class ServicesClose(unittest.TestCase):
+    def test_services_that_cannot_be_made_leave_no_folder(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                mock.patch.object(e2e, "short_temp_root", return_value=Path(temporary)), \
+                mock.patch.object(e2e, "stage_programs", side_effect=lambda programs, _: programs), \
+                self.assertRaises(FileNotFoundError):
+            try:
+                e2e.Services(Path(temporary) / "not-built")
+            finally:
+                self.assertEqual(list(Path(temporary).iterdir()), [])
+
     def test_every_step_runs_and_the_first_failure_is_the_one_raised(self):
         # The step that fails first; the folder is removed and `last` runs whichever it is.
         for failing in ("client", "engine", "log", "ptyd", "last"):
@@ -700,6 +710,15 @@ class SuiteReport(unittest.TestCase):
             services, lambda results: results.extend([{}, {}]))
         self.assertEqual(code, 1)
         self.assertEqual(report["error"], "cleanup failed: still running")
+
+    def test_a_failed_cleanup_does_not_hide_why_the_run_failed(self):
+        def run(results):
+            raise AssertionError("no pane")
+
+        code, report = self.run_suite(FakeServices(close_error=RuntimeError("still running")), run)
+        self.assertEqual(code, 1)
+        self.assertEqual((report["error"], report["cleanupError"]),
+                         ("AssertionError: no pane", "cleanup failed: still running"))
 
     def test_a_report_without_a_path_is_only_printed(self):
         with mock.patch("builtins.print") as printed:

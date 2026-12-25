@@ -184,8 +184,9 @@ class HarnessesTest(unittest.TestCase):
                 raise answers[pid]
 
         output = io.StringIO()
-        with (patch.object(harnesses, "network", return_value="net:[1]"),
-              patch.object(harnesses, "leftovers", side_effect=[[1, 2, 3], []]),
+        # The id 4 is another process's by the time its turn comes.
+        with (patch.object(harnesses, "network", lambda pid: "net:[9]" if pid == 4 else "net:[1]"),
+              patch.object(harnesses, "leftovers", side_effect=[[1, 2, 4, 3], []]),
               patch.object(harnesses, "process_exists", return_value=False),
               patch.object(harnesses.os, "kill", kill), contextlib.redirect_stdout(output)):
             harnesses.end_leftovers()

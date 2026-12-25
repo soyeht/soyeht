@@ -108,8 +108,9 @@ class Rig:
         for harness in chosen:
             harness.configure(self.services.home, [self.folder(item.key) for item in chosen],
                               self.model.url)
-        # What a harness leaves in the temporary folder goes with the run. The services, their panes
-        # and `harnesses.stop` take it from here.
+        # What a harness leaves in the temporary folder goes with the run. `harnesses.stop` takes it
+        # from here, and so do the services and their panes where they are this process's children;
+        # launchd gives a service on a Mac an environment of its own.
         temporary = self.services.data / "tmp"
         temporary.mkdir(mode=0o700)
         os.environ["TMPDIR"] = str(temporary)
@@ -454,7 +455,8 @@ def unmet(require_mode, skipped):
 
 
 def run_acceptances(binaries, chosen, report):
-    services, model, rig = Services(binaries), ModelServer(), None
+    # The services last: from here on their folder is there, and only the `finally` removes it.
+    model, services, rig = ModelServer(), Services(binaries), None
     try:
         rig = Rig(services, model)
         report["results"] = rig.results
@@ -479,8 +481,10 @@ def run_acceptances(binaries, chosen, report):
             if report["loopbackOnly"]:
                 harnesses.end_leftovers()
 
-        model.close()
-        services.close(end_harnesses)
+        try:
+            model.close()
+        finally:
+            services.close(end_harnesses)
 
 
 def main():

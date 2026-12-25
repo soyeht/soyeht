@@ -237,6 +237,15 @@ class Services:
         self.data = short_temp_root() / f"sn-e2e-{identity}"
         self.data.mkdir(mode=0o700)
         self.data = self.data.resolve()
+        try:
+            self.prepare(binaries, engine, home, identity)
+        except BaseException:
+            # Nothing has started, and the caller has no services to close.
+            remove_directory(self.data)
+            raise
+
+    def prepare(self, binaries, engine, home, identity):
+        """Fills the run's folder and defines the two services."""
         if home is None:
             home = self.data / "home"
             home.mkdir(mode=0o700)
@@ -526,29 +535,28 @@ def finish_timed_report(report, started, path):
 def run_suite(services, setup, run, expected, report_path):
     """Starts the supervisor and the engine, runs `run(results)` and reports `expected` results.
 
-    `setup` runs first; the services are closed at the end whatever happens, and a failure of
-    either ends the report with its error.
+    `setup` runs first; the services are closed at the end whatever happens. The first failure is
+    the report's `error`; one of the cleanup after it is told beside it.
     """
-    started, results, failure = time.monotonic(), [], None
+    started, results, failures = time.monotonic(), [], {}
     try:
         setup()
         services.start("ptyd")
         services.start("engine")
         run(results)
     except Exception as error:
-        failure = describe_failure(error)
+        failures["error"] = describe_failure(error)
     finally:
         try:
             services.close()
         except Exception as error:
-            failure = f"cleanup failed: {error}"
+            failures["cleanupError" if failures else "error"] = f"cleanup failed: {error}"
     report = {
-        "passed": failure is None and len(results) == expected,
+        "passed": not failures and len(results) == expected,
         "seconds": round(time.monotonic() - started, 2),
         "results": results,
+        **failures,
     }
-    if failure:
-        report["error"] = failure
     finish_report(report, report_path)
 
 
