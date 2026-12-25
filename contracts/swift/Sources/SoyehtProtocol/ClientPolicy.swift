@@ -67,6 +67,7 @@ public enum ClientPolicy {
     public static let capsWebLinks = 128
     public static let capsModelPages = 32
     public static let capsTickerHistory = 3
+    public static let capsTickerSubjectChars = 60
     public static let capsInboxSummaryChars = 120
     public static let capsHeldMessages = 300
     public static let capsHeldMoveNotes = 32
@@ -145,6 +146,7 @@ public enum ClientPolicy {
     public static let keepAwakeModeWhileWorking = "While an agent works"
     public static let keepAwakeAgentWorking = "Awake: an agent is working."
     public static let keepAwakeAgentIdle = "Idle: no agent is working."
+    public static let keepAwakeStaysUntil = "Stays awake until {time}."
     public static let keepAwakeTitle = "Keep awake"
     public static let keepAwakeHelp = "Keep the computer awake for agents. The screen can still turn off."
     public static let keepAwakeLidNote = "Closing the lid of the computer Soyeht runs on may still put it to sleep."
@@ -155,6 +157,8 @@ public enum ClientPolicy {
     public static let keepAwakeBatteryFloorOnly = "Never on battery"
     public static let keepAwakeUnsupported = "This computer cannot be kept awake from Soyeht."
     public static let keepAwakeFailed = "Soyeht could not keep the computer awake. Try again."
+    public static let keepAwakeNeedsApproval = "To keep running with the lid closed, approve Soyeht once in System Settings > General > Login Items."
+    public static let keepAwakeApprove = "Open System Settings"
     public static let copyCode = "Copy code"
     public static let copiedCode = "Copied"
     public static let crashNoticeTitle = "Soyeht closed unexpectedly"
@@ -320,6 +324,12 @@ public enum ClientPolicy {
     public static let movePausedCancelling = "{machine} did not answer the cancel, so the move is not undone there yet."
     public static let movePausedCancellingHere = "This computer did not answer the cancel, so the move is not undone here yet."
     public static let movePausedCommitting = "This computer is still finishing the move to {machine}. Cancel the move again in a moment."
+    public static let movePausedSourceAway = "{source} is not answering. You can close this: the move stays as it is, and it is shown here again when {source} answers."
+    public static let movePausedComputerGone = "This window no longer reaches the Soyeht this move went to, on {machine}. You can close this: the move stays open on {source}, and this pane still offers to end it."
+    public static let moveNotInWindow = "The Soyeht this session moved to, on {machine}, is not in this window. You can release the session here."
+    public static let moveReleaseQuestion = "If {machine} started the session, it is still running there. Releasing it here starts it again on {source}."
+    public static let moveReleaseKeep = "Keep it as it is"
+    public static let moveReleaseIn = "It is too soon to release this session on {source}. You can do it in {duration}."
     public static let moveBringBackNeedsComputer = "Bring it back needs {machine}, which this window does not reach."
     public static let moveOpenThereNotYet = "A session on {machine} can't be opened from here yet."
     public static let moveWaitingSource = "Waiting for this computer to finish the move."
@@ -463,6 +473,11 @@ public enum ClientPolicy {
     public static let voiceAddressPrefixes = "http://|https://|www."
     public static let voiceAddressOpeners = "([{<\"'"
     public static let voiceRepliesRemembered = 64
+    public static let avatarStepsPerSecond = 30
+    public static let avatarSpeakingStepsPerSecond = 60
+    public static let avatarIdleStepsPerSecond = 10
+    public static let avatarSettleMs = 1500
+    public static let avatarSettleSeconds: Double = 1.5
     public static let watchVersion = 1
     public static let watchMinVersion = 1
     public static let watchIdChars = 128
