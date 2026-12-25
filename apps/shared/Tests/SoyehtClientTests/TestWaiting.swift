@@ -43,6 +43,24 @@ enum TestDeadline {
   return true
 }
 
+/// Holds who waits until it is opened, and nobody after that.
+actor HeldGate {
+  private var isOpen = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+
+  func wait() async {
+    if isOpen { return }
+    await withCheckedContinuation { waiters.append($0) }
+  }
+
+  func open() {
+    isOpen = true
+    let waiting = waiters
+    waiters = []
+    for waiter in waiting { waiter.resume() }
+  }
+}
+
 /// Waits for `condition` and fails the test, at the caller's line, when it does not come.
 @MainActor func waitUntil(
   _ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation

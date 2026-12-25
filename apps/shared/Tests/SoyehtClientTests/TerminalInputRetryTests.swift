@@ -41,17 +41,21 @@ private func wait(for input: TerminalInputQueue, until done: @escaping @Sendable
 {
   let vector = try vector()
   let log = Sends()
+  let gate = HeldGate()
   let input = TerminalInputQueue(
     limitBytes: 1 << 20, chunkBytes: 8,
     pause: { await log.waited($0) },
     send: { _, chunk in
       await log.piece(chunk)
+      await gate.wait()
       return 0
     },
     failed: { error in Task { await log.failed(error) } })
   #expect(input.enqueue(Data("pasted".utf8), paneId: "p"))
   // Typed later, behind the stuck piece: it is not sent either, and nothing says it was.
   #expect(input.enqueue(Data("later".utf8), paneId: "p"))
+  // The first send answers now that both are queued.
+  await gate.open()
   try await wait(for: input) { await !log.failures.isEmpty }
   let waits = try #require(vector["waitsMs"].array).compactMap(\.int)
   #expect(await log.waits == waits)
@@ -117,9 +121,13 @@ private actor Events {
 @Test func aStalledPaneDropsItsQueuedInputOnceWhileAnotherPaneIsNotHeldBack() async throws {
   let events = Events()
   let sent = Sends()
+  let gate = HeldGate()
   let input = TerminalInputQueue(
     limitBytes: 1 << 20, chunkBytes: 8,
-    pause: { _ in try await Task.sleep(for: .milliseconds(15)) },
+    pause: { _ in
+      await gate.wait()
+      try await Task.sleep(for: .milliseconds(15))
+    },
     send: { pane, chunk in
       await sent.piece(chunk)
       await events.add("sent \(pane) \(String(decoding: chunk, as: UTF8.self))")
@@ -134,9 +142,9 @@ private actor Events {
   #expect(input.enqueue(Data("second".utf8), paneId: "stuck"))
   #expect(input.enqueue(Data("typed".utf8), paneId: "other"))
   while !(await events.has("sent other typed")) { await Task.yield() }
-  // The other pane's keys left while the stuck pane was still trying (its failure comes after ten
-  // waits of 15 ms).
+  // The other pane's keys left while the stuck pane was still trying.
   #expect(await !events.all.contains { $0.hasPrefix("failed") })
+  await gate.open()
   while !input.isIdle { try await Task.sleep(for: .milliseconds(5)) }
   try await Task.sleep(for: .milliseconds(50))
   let all = await events.all
