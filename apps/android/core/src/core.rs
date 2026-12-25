@@ -14,6 +14,7 @@ use soyeht_client::{
     device::{self, Cancel, Credential, PairingFailure},
     keys,
     state::Connection,
+    terminal_input::Typed,
 };
 use soyeht_protocol::{
     client_policy::{CLIENT_NAME_ANDROID, CLIENT_NAME_ANDROID_DEV},
@@ -290,32 +291,25 @@ impl Core {
 
     /// Text the person typed into a terminal pane.
     pub fn type_text(&self, pane_id: String, text: String) {
-        self.send(Command::Input {
-            pane_id,
-            bytes: text.into_bytes(),
-        });
+        self.type_into(&pane_id, |_| Some(text.into_bytes()));
     }
 
     /// A key that is not text: Enter, an arrow, Escape, a Control combination.
     pub fn press_key(&self, pane_id: String, press: KeyPress) {
-        let bytes = lock(&self.replica)
-            .state
-            .screen(&pane_id)
-            .and_then(|screen| terminal::encode(&press, screen));
-        if let Some(bytes) = bytes {
-            self.send(Command::Input { pane_id, bytes });
-        }
+        self.type_into(&pane_id, |state| {
+            state
+                .screen(&pane_id)
+                .and_then(|screen| terminal::encode(&press, screen))
+        });
     }
 
     /// Pasted text, wrapped for programs that asked for bracketed paste.
     pub fn paste(&self, pane_id: String, text: String) {
-        let bracketed = lock(&self.replica)
-            .state
-            .screen(&pane_id)
-            .is_some_and(|screen| screen.bracketed_paste());
-        self.send(Command::Input {
-            pane_id,
-            bytes: keys::paste(&text, bracketed),
+        self.type_into(&pane_id, |state| {
+            let bracketed = state
+                .screen(&pane_id)
+                .is_some_and(|screen| screen.bracketed_paste());
+            Some(keys::paste(&text, bracketed))
         });
     }
 
@@ -425,6 +419,31 @@ impl Core {
 }
 
 impl Core {
+    fn type_into(&self, pane_id: &str, bytes: impl FnOnce(&State) -> Option<Vec<u8>>) {
+        let notify = {
+            let engine = lock(&self.engine);
+            let mut replica = lock(&self.replica);
+            let bytes = if replica.state.connection != Connection::Connected {
+                Vec::new()
+            } else {
+                let Some(bytes) = bytes(&replica.state) else {
+                    return;
+                };
+                bytes
+            };
+            match replica.state.type_into_terminal(pane_id, bytes) {
+                Typed::Send { command, redraw } => {
+                    hand_over(engine.as_deref(), &mut replica.state, command);
+                    redraw
+                }
+                Typed::Refused => true,
+            }
+        };
+        if notify {
+            self.listener.changed();
+        }
+    }
+
     fn send(&self, command: Command) -> bool {
         // The engine is held across the send, so no new connection replaces the replica meanwhile.
         let engine = lock(&self.engine);
@@ -443,332 +462,4 @@ fn hand_over(engine: Option<&Engine>, state: &mut State, command: Command) -> bo
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::overview::Link;
-    use soyeht_client::{HarnessList, streams::StreamOutput};
-    use soyeht_protocol::{
-        ErrorKind,
-        client_policy::{DEVICE_CONNECTION_LIMIT, DEVICE_REVOKED},
-    };
-    use std::path::PathBuf;
-
-    struct Silent;
-
-    impl Listener for Silent {
-        fn changed(&self) {}
-    }
-
-    impl PairingListener for Silent {
-        fn fingerprint(&self, _fingerprint: String) {}
-        fn waiting_for_approval(&self) {}
-    }
-
-    #[test]
-    fn a_new_core_is_connecting_and_has_nothing_to_show() {
-        let core = Core::new(Arc::new(Silent));
-        let overview = core.overview();
-        assert!(matches!(overview.link, Link::Connecting));
-        assert!(overview.workspaces.is_empty());
-        assert!(core.terminal("pane".to_owned()).is_none());
-        assert!(core.conversation("pane".to_owned()).is_none());
-    }
-
-    #[test]
-    fn a_device_name_is_the_maker_and_model_cut_to_what_the_engine_takes() {
-        assert_eq!(
-            device_name("Google".to_owned(), "Pixel 8".to_owned()),
-            "Google Pixel 8"
-        );
-        assert_eq!(device_name(String::new(), "Pixel".to_owned()), "Pixel");
-        let long = device_name("é".repeat(100), "é".repeat(100));
-        assert!(
-            long.len() <= limits::DEVICE_NAME_BYTES && long.len() > limits::DEVICE_NAME_BYTES - 2
-        );
-        assert!(long.is_char_boundary(long.len()));
-    }
-
-    /// Access for an engine that nothing listens for: the engine keeps trying to connect.
-    const UNREACHABLE: &str = r#"{"engine_id":"6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b",
-        "device_id":"0c9b6a52-1b2f-4f6e-9d3a-7a1e5f4b8c10","address":"127.0.0.1:1","token":"t",
-        "key":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-        "engine_key":"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc="}"#;
-
-    fn until(what: &str, ready: impl Fn() -> bool) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !ready() {
-            assert!(std::time::Instant::now() < deadline, "{what}");
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-    }
-
-    #[test]
-    fn a_connection_that_ends_leaves_no_thread_and_no_listener_behind_and_shows_nothing() {
-        let listener = Arc::new(Silent);
-        let core = Core::new(Arc::clone(&listener) as Arc<dyn Listener>);
-        // The test, the core, and nothing else.
-        assert_eq!(Arc::strong_count(&listener), 2);
-        for _ in 0..3 {
-            core.connect(UNREACHABLE.to_owned()).unwrap();
-            until("the core never said the engine was unreachable", || {
-                matches!(core.overview().link, Link::Disconnected { .. })
-            });
-            assert!(core.overview().workspaces.is_empty());
-            core.disconnect();
-            // The event thread, which holds a clone of the listener, has ended and let go of the engine.
-            until(
-                "the event thread of the connection is still running",
-                || Arc::strong_count(&listener) == 2,
-            );
-        }
-        // A core that is dropped with a connection open lets go of everything too.
-        core.connect(UNREACHABLE.to_owned()).unwrap();
-        drop(core);
-        until("a dropped core left its event thread running", || {
-            Arc::strong_count(&listener) == 1
-        });
-    }
-
-    #[test]
-    fn a_harness_list_asked_for_again_says_that_it_loads() {
-        let core = Core::new(Arc::new(Silent));
-        let (engine, _inbox) = Engine::start(PathBuf::from("no-engine.sock"));
-        *lock(&core.engine) = Some(Arc::new(engine));
-        {
-            let state = &mut lock(&core.replica).state;
-            state.apply(Event::Connected(Default::default()));
-            state.apply(Event::HarnessesFailed);
-            assert_eq!(state.harness_list(None), HarnessList::Failed);
-        }
-        core.load_harnesses(false);
-        let listed = lock(&core.replica).state.harness_list(None);
-        assert_eq!(listed, HarnessList::Loading);
-    }
-
-    #[test]
-    fn disconnecting_forgets_what_the_replica_held() {
-        let core = Core::new(Arc::new(Silent));
-        let created = Event::Notification {
-            name: soyeht_protocol::EventName::WorkspaceCreated,
-            params: serde_json::json!({"eventId":"1","at":"now","workspace":{
-                "workspaceId":"w1","name":"api","path":"/work","layout":{}}}),
-        };
-        lock(&core.replica).state.apply(created);
-        assert_eq!(core.overview().workspaces.len(), 1);
-        core.disconnect();
-        assert!(core.overview().workspaces.is_empty());
-        assert!(matches!(core.overview().link, Link::Connecting));
-    }
-
-    fn problem(cause: ErrorKind) -> Event {
-        let cause = serde_json::to_value(cause).unwrap();
-        Event::Problem {
-            cause: cause.as_str().unwrap().to_owned(),
-            message: "The engine's own words".to_owned(),
-        }
-    }
-
-    fn link(replica: &Replica) -> Link {
-        overview::overview(&replica.state, replica.refused.as_deref()).link
-    }
-
-    #[test]
-    fn only_a_refused_access_shows_the_refusal_not_a_connection_limit() {
-        let after = |cause: ErrorKind| {
-            let mut replica = Replica::default();
-            replica.take(Event::Disconnected(DEVICE_CONNECTION_LIMIT.to_owned()));
-            replica.take(problem(cause));
-            link(&replica)
-        };
-        assert!(matches!(
-            after(ErrorKind::Unauthorized),
-            Link::AccessRefused { reason } if reason == DEVICE_REVOKED
-        ));
-        assert!(matches!(
-            after(ErrorKind::ConnectionLimitReached),
-            Link::Disconnected { reason } if reason == DEVICE_CONNECTION_LIMIT
-        ));
-    }
-
-    /// The history of a terminal nobody looks at waits, up to what may wait (ADR 0224).
-    #[test]
-    fn the_history_of_a_hidden_terminal_is_drawn_when_more_of_it_waits_than_may() {
-        let mut replica = Replica::default();
-        let pane = serde_json::json!({
-            "paneId": "t", "workspaceId": "w", "name": "t", "cwd": "/work", "mode": "terminal",
-            "state": "idle", "source": "none", "confidence": 0.0, "phrase": "", "generation": 1,
-            "cols": 80, "rows": 24, "record": false
-        });
-        replica.take(Event::Connected(soyeht_client::Snapshot {
-            panes: vec![serde_json::from_value(pane).unwrap()],
-            ..soyeht_client::Snapshot::default()
-        }));
-        let pane_id = || "t".to_owned();
-        let size = Some((24, 120));
-        replica.take(Event::Terminal(StreamOutput::WrittenAt {
-            pane_id: pane_id(),
-            size,
-        }));
-        let drawn = |replica: &Replica| {
-            let screen = replica.state.screen("t").unwrap();
-            screen.contents().contains("line")
-        };
-        let bytes = b"line\r\n".repeat(limits::TAIL_BYTES / 10);
-        for expected in [false, false, true] {
-            replica.take(Event::Terminal(StreamOutput::Bytes {
-                pane_id: pane_id(),
-                bytes: bytes.clone(),
-            }));
-            assert_eq!(drawn(&replica), expected);
-        }
-    }
-
-    #[test]
-    fn a_device_that_is_accepted_again_is_no_longer_refused() {
-        let mut replica = Replica::default();
-        replica.take(problem(ErrorKind::Unauthorized));
-        assert!(matches!(link(&replica), Link::AccessRefused { .. }));
-        replica.take(Event::Connected(soyeht_client::Snapshot::default()));
-        assert!(matches!(link(&replica), Link::Connected));
-        replica.take(Event::Disconnected("lost".to_owned()));
-        assert!(matches!(link(&replica), Link::Disconnected { .. }));
-    }
-
-    #[test]
-    fn a_cancelled_pairing_is_told_as_cancelled() {
-        let core = Core::new(Arc::new(Silent));
-        core.cancel_pairing();
-        // Nothing waits: the next pairing starts afresh and a bad link is still a bad link.
-        assert!(matches!(
-            core.pair(
-                "not a link".to_owned(),
-                "Phone".to_owned(),
-                Arc::new(Silent)
-            ),
-            Err(CoreError::Failed { .. })
-        ));
-        assert_eq!(
-            CoreError::from(Error::Pairing(PairingFailure::Cancelled)).to_string(),
-            "Pairing was cancelled."
-        );
-        assert!(matches!(
-            CoreError::from(Error::Pairing(PairingFailure::Cancelled)),
-            CoreError::Cancelled
-        ));
-    }
-
-    #[test]
-    fn a_text_that_is_not_a_pairing_link_is_refused_in_words() {
-        let core = Core::new(Arc::new(Silent));
-        let refused = core.pair(
-            "https://example.com".to_owned(),
-            "Phone".to_owned(),
-            Arc::new(Silent),
-        );
-        assert!(matches!(
-            refused,
-            Err(CoreError::Failed { reason }) if reason.contains("pairing link")
-        ));
-    }
-
-    #[test]
-    fn saved_access_that_is_not_access_asks_to_pair_again() {
-        let core = Core::new(Arc::new(Silent));
-        assert!(matches!(
-            core.connect("not json".to_owned()),
-            Err(CoreError::PairAgain { .. })
-        ));
-    }
-
-    fn connected_agent(core: &Core, pane_id: &str) {
-        let pane = serde_json::json!({
-            "paneId": pane_id, "workspaceId": "w", "name": "Agent", "cwd": "/work",
-            "mode": "agent", "state": "idle", "source": "none", "confidence": 0.0,
-            "phrase": "", "generation": 1, "cols": 80, "rows": 24, "record": false
-        });
-        lock(&core.replica).take(Event::Connected(soyeht_client::Snapshot {
-            panes: vec![serde_json::from_value(pane).unwrap()],
-            ..soyeht_client::Snapshot::default()
-        }));
-    }
-
-    fn failed_prompt(pane_id: &str, text: &str, error: &Error) -> Event {
-        Command::Prompt {
-            pane_id: pane_id.to_owned(),
-            text: text.to_owned(),
-            attachments: Vec::new(),
-            typed: Some(text.to_owned()),
-        }
-        .failure(error)
-        .unwrap()
-    }
-
-    #[test]
-    fn a_refused_prompt_comes_back_once_with_its_text() {
-        let core = Core::new(Arc::new(Silent));
-        connected_agent(&core, "a");
-        lock(&core.replica).take(failed_prompt("a", "hello", &Error::Invalid("refused")));
-        assert_eq!(
-            core.take_returned_prompts(),
-            vec![ReturnedPrompt {
-                pane_id: "a".to_owned(),
-                text: "hello".to_owned(),
-            }]
-        );
-        assert!(core.take_returned_prompts().is_empty());
-    }
-
-    #[test]
-    fn a_prompt_failing_on_disconnect_comes_back_after_the_state_was_emptied() {
-        let core = Core::new(Arc::new(Silent));
-        connected_agent(&core, "a");
-        lock(&core.replica).take(failed_prompt("a", "first", &Error::Disconnected));
-        lock(&core.replica).take(Event::Disconnected("lost".to_owned()));
-        assert!(core.overview().workspaces.is_empty());
-        assert_eq!(
-            core.take_returned_prompts(),
-            vec![ReturnedPrompt {
-                pane_id: "a".to_owned(),
-                text: "first".to_owned(),
-            }]
-        );
-        assert!(core.take_returned_prompts().is_empty());
-
-        // A prompt whose failure arrives after Disconnected already emptied state comes back too.
-        lock(&core.replica).take(failed_prompt("a", "second", &Error::Disconnected));
-        assert_eq!(
-            core.take_returned_prompts(),
-            vec![ReturnedPrompt {
-                pane_id: "a".to_owned(),
-                text: "second".to_owned(),
-            }]
-        );
-        assert!(core.take_returned_prompts().is_empty());
-    }
-
-    #[test]
-    fn send_prompt_answers_false_with_no_connection() {
-        let core = Core::new(Arc::new(Silent));
-        assert!(!core.send_prompt("a".to_owned(), "hello".to_owned()));
-        assert!(!core.send_prompt("a".to_owned(), "  \n".to_owned()));
-    }
-
-    #[test]
-    fn a_question_can_be_answered_again_only_when_its_answer_failed() {
-        let core = Core::new(Arc::new(Silent));
-        let waiting = |core: &Core| !lock(&core.replica).answered.is_empty();
-        // Nothing takes the answer: the question is as it was.
-        core.answer_permission("a".to_owned(), "req".to_owned(), "allow".to_owned());
-        assert!(!waiting(&core));
-        for failure in [
-            problem(ErrorKind::NotFound),
-            Event::Disconnected("lost".to_owned()),
-        ] {
-            lock(&core.replica).answered.insert("req".to_owned());
-            lock(&core.replica).take(Event::Connected(soyeht_client::Snapshot::default()));
-            assert!(waiting(&core));
-            lock(&core.replica).take(failure);
-            assert!(!waiting(&core));
-        }
-    }
-}
+mod tests;

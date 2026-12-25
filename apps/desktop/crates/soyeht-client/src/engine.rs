@@ -603,17 +603,20 @@ fn execute(rpc: &Rpc, command: &Command) -> Result<Option<Event>> {
 }
 
 /// The senders of the typing of each pane: each request goes to the engine on the connection the
-/// application has when it is sent, with a new idempotency key (`input_send`).
+/// application has when it is sent, retried with the same idempotency key on connection loss or
+/// timeout (`input_send`).
 fn pane_inputs(events: &EventSink, shared: &Arc<Shared>) -> PaneInputs {
-    let shared = Arc::clone(shared);
+    let for_deliver = Arc::clone(shared);
+    let for_connected = Arc::clone(shared);
     let events = events.clone();
     PaneInputs::new(
-        move |pane_id, piece| {
-            let rpc = shared.rpc().ok_or(Error::Disconnected)?;
-            let result = rpc.call(&commands::input_request(pane_id, piece))?;
+        move |request| {
+            let rpc = for_deliver.rpc().ok_or(Error::Disconnected)?;
+            let result = rpc.call(request)?;
             let accepted = serde_json::from_value::<PaneInputResult>(result)?.accepted_bytes;
             Ok(usize::try_from(accepted).unwrap_or(usize::MAX))
         },
+        move || for_connected.rpc().is_some_and(|rpc| !rpc.is_lost()),
         move |error| {
             // Nobody is left to tell when the application is gone.
             report(&events, error);
