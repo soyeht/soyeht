@@ -102,6 +102,16 @@ fn empty() -> State {
     state
 }
 
+/// Whether a close of the pane or of its workspace is made.
+fn closes(effects: &[Effect]) -> bool {
+    effects.iter().any(|effect| {
+        matches!(
+            effect,
+            Effect::Send(Command::ClosePane { .. } | Command::CloseWorkspace { .. })
+        )
+    })
+}
+
 /// Whether the effects ask the engine for the lines of a file.
 fn reads(effects: &[Effect]) -> bool {
     effects.iter().any(|effect| {
@@ -620,6 +630,33 @@ fn a_text_that_is_asked_for_a_companion_has_one_and_is_not_asked_again() {
     assert!(!state.companion_pending("p1"));
     assert_eq!(state.companion_of("p1").as_deref(), Some("g"));
     assert_eq!(state.companion_of("g"), None);
+}
+
+#[test]
+fn typing_in_the_field_calls_off_the_close_that_waited_for_it() {
+    for workspace_close in [false, true] {
+        let mut state = open(&["hello"]);
+        state.writing_retype("p1", "hello!", (6, 6)).unwrap();
+        let pressed = if workspace_close {
+            state.close_workspace_effects("w", &[])
+        } else {
+            state.close_pane_effects("p1")
+        };
+        assert!(pressed.is_empty(), "{pressed:?}");
+        // The field saying where the caret moved is not typing.
+        state.writing_retype("p1", "hello!", (0, 0)).unwrap();
+        state.writing_retype("p1", "hello!?", (7, 7)).unwrap();
+        let mut effects = answer(&mut state, written(2, 1));
+        effects.extend(answer(&mut state, written(3, 1)));
+        assert!(!state.editors.file_of_pane("p1").unwrap().has_unsent());
+        assert!(!closes(&effects), "{workspace_close}: {effects:?}");
+    }
+    // A caret that moves leaves it waiting, and it is made.
+    let mut state = open(&["hello"]);
+    state.writing_retype("p1", "hello!", (6, 6)).unwrap();
+    state.close_pane_effects("p1");
+    state.writing_retype("p1", "hello!", (0, 0)).unwrap();
+    assert!(closes(&answer(&mut state, written(2, 1))));
 }
 
 mod listing;

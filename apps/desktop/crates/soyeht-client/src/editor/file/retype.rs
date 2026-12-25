@@ -66,6 +66,7 @@ impl EditorFile {
             return Ok(Vec::new());
         };
         self.writing = true;
+        self.closes.typed();
         if self.is_full() {
             return Err(self.full_words());
         }
@@ -103,7 +104,7 @@ impl EditorFile {
     pub fn format(&mut self, range: TextRange, kind: WritingFormatKind) -> Vec<Effect> {
         // Formatting text the engine does not have would be done on another text.
         if self.is_stalled() {
-            return Vec::new();
+            return self.not_done();
         }
         if self.has_unsent() {
             self.defer(Deferred::Format { range, kind });

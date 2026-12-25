@@ -52,7 +52,7 @@ pub(crate) struct Parked {
     panels: ProjectPanels,
     places: Places,
     destination: Destination,
-    closing_workspace: Option<String>,
+    closing_workspace: Option<(String, Vec<String>)>,
     rename: Option<crate::rename::Rename>,
     switch: Option<SwitchDraft>,
     web_shown: HashSet<String>,

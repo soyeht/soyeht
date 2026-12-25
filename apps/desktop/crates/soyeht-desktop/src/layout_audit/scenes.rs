@@ -489,7 +489,7 @@ fn window_scenes() -> Vec<Scene> {
     );
     scenes.push(
         Scene::new("the question closing a workspace", false, "ws-ci")
-            .prepared(|wb, _, _| wb.closing_workspace = Some("ws-ci".to_owned())),
+            .prepared(|wb, _, _| wb.closing_workspace = Some(("ws-ci".to_owned(), Vec::new()))),
     );
     scenes
 }

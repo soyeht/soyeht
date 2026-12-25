@@ -260,7 +260,10 @@ impl Workbench {
                 self.toggle_project_panel(pane_id, cx);
                 Vec::new()
             }
-            Action::CloseTab => self.state.editor_close_tab(pane_id),
+            Action::CloseTab => {
+                self.request_close_pane(pane_id, cx);
+                Vec::new()
+            }
             Action::NextTab => {
                 self.cycle_tab(pane_id, true);
                 Vec::new()
@@ -503,12 +506,6 @@ impl Workbench {
         if let Some(workspace) = self.workspace_of(pane_id) {
             self.state.toggle_project_panel(&workspace);
         }
-        cx.notify();
-    }
-
-    pub(crate) fn close_tab(&mut self, pane_id: &str, cx: &mut Context<Self>) {
-        let effects = self.state.editor_close_tab(pane_id);
-        self.run_effects(effects);
         cx.notify();
     }
 

@@ -110,7 +110,8 @@ pub struct Workbench {
     /// The picker of another machine's folders while it is open.
     pub(crate) folder_choice: Option<crate::folder_flow::FolderChoice>,
     /// The workspace whose close waits for the person's answer to its question.
-    pub(crate) closing_workspace: Option<String>,
+    /// The workspace whose close waits for an answer, and the panes its question names.
+    pub(crate) closing_workspace: Option<(String, Vec<String>)>,
     /// The name of a workspace or pane being edited in place.
     pub(crate) rename: Option<Rename>,
     /// What each workspace's editor place keeps of its project panel.
