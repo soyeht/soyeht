@@ -432,3 +432,98 @@ impl Workbench {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::workbench::{Workbench, machines::testing};
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use serde_json::{Value, json};
+    use soyeht_client::{
+        Event, Snapshot,
+        editor::{Because, EditorEvent, Failure, Unsent},
+    };
+
+    fn file() -> Value {
+        json!({
+            "fileId": "f", "paneId": "t", "workspaceId": "w", "path": "texts/essay.md",
+            "language": "markdown", "revision": "1", "diskRevision": "1", "lineCount": 1,
+            "byteCount": "2", "dirty": false, "conflicted": false, "watching": true
+        })
+    }
+
+    /// A window with the writing pane `t` showing `ab`, its field with the keyboard.
+    fn writing(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+        let workbench = testing::window(cx, false);
+        workbench.update(cx, |this, cx| {
+            let mut snapshot = testing::snapshot("writing");
+            snapshot.panes[0].writing_kind = Some(testing::typed(json!("text")));
+            let connected = Event::Connected(Snapshot {
+                files: vec![testing::typed(file())],
+                writing: vec![testing::typed(json!({
+                    "file": file(), "kind": "text", "section": "texts", "sidecarRevision": "1",
+                    "font": "reading_serif", "focusMode": false, "fullWidth": false
+                }))],
+                ..snapshot
+            });
+            let page = Event::Editor(EditorEvent::Page(Box::new(testing::typed(json!({
+                "file": file(), "source": "buffer", "fromLine": 0, "toLine": 1,
+                "lines": [{"line": 0, "text": "ab", "highlights": []}]
+            })))));
+            testing::tell(this, vec![connected, page], cx);
+        });
+        let window = testing::draw(cx, &workbench);
+        window.update(|window, cx| {
+            window.activate_window();
+            workbench.update(cx, |this, cx| {
+                let focus = this.writing_focus("t", cx).unwrap();
+                window.focus(&focus, cx);
+            });
+        });
+        window.run_until_parked();
+        (workbench, window)
+    }
+
+    /// The text of the field, and whether the question of a discard is on screen (`None` when
+    /// typing is not paused).
+    fn held(
+        window: &mut VisualTestContext,
+        workbench: &Entity<Workbench>,
+    ) -> (String, Option<bool>) {
+        window.run_until_parked();
+        workbench.update(window, |this, cx| {
+            let field = this.writing_field(cx, "t");
+            let text = field.read(cx).draft().text().to_owned();
+            let file = this.state.editors.file_of_pane("t").unwrap();
+            (text, file.paused().map(|paused| paused.asks))
+        })
+    }
+
+    #[gpui::test]
+    fn a_paused_writing_pane_keeps_its_text_through_every_key_that_would_edit(
+        cx: &mut TestAppContext,
+    ) {
+        let (workbench, window) = writing(cx);
+        window.simulate_input("x");
+        let typed = held(window, &workbench);
+        assert_eq!(typed.1, None);
+        assert!(typed.0.contains('x'), "{typed:?}");
+        workbench.update(window, |this, cx| {
+            let refused = Event::Editor(EditorEvent::Failed(Failure::Write {
+                file_id: "f".into(),
+                send: 1,
+                why: Unsent::Refused(Because::FileChanged),
+                reason: "No.".into(),
+            }));
+            testing::tell(this, vec![refused], cx);
+        });
+        let paused = (typed.0.clone(), Some(false));
+        assert_eq!(held(window, &workbench), paused);
+        window.simulate_input("y");
+        window.simulate_keystrokes("enter tab shift-tab backspace delete ctrl-z ctrl-x");
+        assert_eq!(held(window, &workbench), paused);
+        window.simulate_keystrokes("ctrl-shift-backspace");
+        assert_eq!(held(window, &workbench), (typed.0.clone(), Some(true)));
+        window.simulate_keystrokes("escape");
+        assert_eq!(held(window, &workbench), paused);
+    }
+}

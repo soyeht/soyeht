@@ -198,8 +198,14 @@ watches the disk, keeps history); the app renders and edits.
       covered: text typed without a connection, and an engine that does not answer the pin,
       where a preview that another client opens in the same workspace still takes the place of
       the tab.
-    - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
-      over a conflict, and an edit the engine refuses is told and dropped.
+    - The pane of a writing document shows no conflict: its draft goes on over one. When its
+      file changed under it (`stale_version`), the Windows and Linux app pauses it as an editor
+      pane: the text stays, and one line under the page offers to load the current text. An edit
+      refused for any other reason is told and dropped, and the pane then takes no key until it
+      shows the engine's text; a close of the pane or of its workspace that waited for the edit
+      is not made. When that text cannot be read, the pane keeps what it shows, to be copied,
+      and says why, then and at each key, which also asks for the text again. The Mac tells and
+      drops every refusal, `stale_version` included.
 14b. The Windows and Linux app does not quit with text of 14a that no engine has without
     asking: from its shortcut or menu, its close button or the window system's own close. It sends
     the text first, for at most `x-clientPolicy.timeouts.machineProbeMs`, and quits when all of it
