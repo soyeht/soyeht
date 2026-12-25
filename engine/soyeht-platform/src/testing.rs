@@ -195,6 +195,8 @@ pub fn is_running(pid: u32) -> io::Result<bool> {
 /// through a link. A test that compares the two starts its program by this path as well, because
 /// macOS gives a program the path it was started by.
 pub fn sibling_binary(reference: &str, name: &str) -> PathBuf {
+    // The file is canonicalized and not its folder, so a `reference` that is itself a link leads to
+    // the folder of the program it names.
     // One that is not there is named as it was given, and the test that starts it reports it.
     crate::fs::canonicalize(Path::new(reference))
         .unwrap_or_else(|_| reference.into())

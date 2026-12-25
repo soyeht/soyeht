@@ -161,15 +161,15 @@ fn a_repeated_dispatch_is_answered_with_the_failure_its_pane_waits_after() {
     crate::test_paths::remove_after(core, directory);
 }
 
-/// `pane-1` takes the first task to do, as `task.next` does, and the task has its worktree.
-fn claim_again(core: &mut Core, key: &str) {
+/// `pane-1` takes the first task to do, as `task.next` does, and its dispatch is at `stage`.
+fn claim_again(core: &mut Core, key: &str, stage: &str) {
     StorePort::mutate(&mut core.store, "test", key, "claim", |change| {
         let task = change
             .reserve_next_task(WORKSPACE, "pane-1", "test", "model", "2026-09-11T00:00:00Z")?
             .expect("a task to do");
         assert_eq!(task.task_id, "A-1");
         let checkpoint = DispatchCheckpoint {
-            stage: "worktree_created".into(),
+            stage: stage.into(),
             ..opened(Some("pane-1"))
         };
         change.save_dispatch_checkpoint(WORKSPACE, "A-1", &checkpoint)?;
@@ -182,9 +182,8 @@ fn loop_is_on(core: &Core) -> bool {
     core.store.loop_config("pane-1").unwrap().unwrap().0.enabled
 }
 
-#[test]
-fn a_loop_without_a_limit_ends_after_three_tasks_its_pane_could_not_start_for() {
-    let (mut core, directory, _) = core_with_a_pane_to_start_again();
+/// `pane-1` has a loop with no limit, which ends once three tasks in a row did not get past `stage`.
+pub(super) fn assert_three_lost_tasks_end_the_loop(core: &mut Core, stage: &str) {
     let endless = LoopConfig {
         prompt: "pull the next task".into(),
         interval: 60,
@@ -202,17 +201,23 @@ fn a_loop_without_a_limit_ends_after_three_tasks_its_pane_could_not_start_for() 
 
     for round in 1..=3 {
         if round > 1 {
-            claim_again(&mut core, &format!("claim-{round}"));
+            claim_again(core, &format!("claim-{round}"), stage);
         }
-        assert!(loop_is_on(&core), "round {round}");
+        assert!(loop_is_on(core), "round {round}");
         for _ in 0..MAX_ATTEMPTS {
-            try_again(&mut core);
+            try_again(core);
         }
-        assert_eq!(claimed(&core).owner_pane_id, None, "round {round}");
+        assert_eq!(claimed(core).owner_pane_id, None, "round {round}");
     }
 
-    assert!(!loop_is_on(&core));
-    assert_eq!(comments(&core).len(), 6);
+    assert!(!loop_is_on(core));
+    assert_eq!(comments(core).len(), 6);
+}
+
+#[test]
+fn a_loop_without_a_limit_ends_after_three_tasks_its_pane_could_not_start_for() {
+    let (mut core, directory, _) = core_with_a_pane_to_start_again();
+    assert_three_lost_tasks_end_the_loop(&mut core, "worktree_created");
     try_again(&mut core);
     core.advance_task_loops().unwrap();
     assert!(core.agents.agent("pane-1").state.queue.is_empty());

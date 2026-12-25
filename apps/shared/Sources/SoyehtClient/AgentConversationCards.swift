@@ -155,21 +155,11 @@ private struct AgentToolRow: View {
         }
       }
       Spacer(minLength: PaneInteriorMetrics.compactSpacing)
-      Text(statusText).font(style.monoSmallFont).foregroundStyle(statusColor)
+      Text(tool.status.rowWord).font(style.monoSmallFont).foregroundStyle(statusColor)
     }
     .padding(.vertical, PaneInteriorMetrics.rowVerticalPadding)
     .paneInteriorSeparator(style.border)
     .accessibilityElement(children: .combine)
-  }
-
-  private var statusText: String {
-    switch tool.status {
-    case .pending: "pending"
-    case .in_progress: "● running"
-    case .completed: "✓ done"
-    case .failed: "✕ failed"
-    case .unknown: ""
-    }
   }
 
   private var statusColor: Color {
@@ -178,7 +168,7 @@ private struct AgentToolRow: View {
     case .in_progress: style.accent
     case .completed: style.success
     case .failed: style.danger
-    case .unknown: style.secondary
+    case .cancelled, .unknown: style.secondary
     }
   }
 }

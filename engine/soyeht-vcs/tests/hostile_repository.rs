@@ -10,7 +10,7 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use soyeht_platform::testing::scratch_dir;
+use soyeht_platform::{git::Probe, testing::scratch_dir};
 use soyeht_vcs::{Error, Service, SystemGit};
 use std::{
     fs,
@@ -198,7 +198,7 @@ fn repository_with_baseline(label: &str) -> Repository {
 /// The gutter of a changed file, read the way the editor reads it: it must succeed, with hunks
 /// and blame, so the commands the crate runs (the root, the baseline and the blame) all ran.
 fn inspect_changed(repository: &Repository, workspace: &str, file: &str) {
-    let found = Service::new(Box::new(SystemGit))
+    let found = Service::new(Box::new(SystemGit(Probe::system)))
         .inspect(
             &repository.root.join(workspace),
             Path::new(file),
@@ -224,7 +224,7 @@ fn inspect_everything(repository: &Repository) {
 #[test]
 fn an_uncommitted_path_is_new_and_a_path_that_leaves_the_repository_is_refused() {
     let repository = repository_with_baseline("paths");
-    let service = Service::new(Box::new(SystemGit));
+    let service = Service::new(Box::new(SystemGit(Probe::system)));
     let found = service
         .inspect(&repository.root, Path::new("missing.txt"), "one\n")
         .unwrap();
@@ -334,7 +334,7 @@ fn a_file_named_like_an_option_is_a_file_and_never_an_option() {
     repository.git(&["add", "--", "."]);
     repository.git(&["commit", "-q", "-m", "baseline", "--no-verify"]);
 
-    let service = Service::new(Box::new(SystemGit));
+    let service = Service::new(Box::new(SystemGit(Probe::system)));
     for name in &names {
         let found = service.inspect(&repository.root, Path::new(name), "one\ntwo\nthree\n");
         assert!(found.is_ok(), "{name}: {found:?}");
