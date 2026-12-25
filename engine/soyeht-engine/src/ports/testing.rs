@@ -362,6 +362,9 @@ impl WorktreePort for Worktrees {
     }
 
     fn clean(&mut self, _: &Path, _: &Path, _: &str) -> errors::Result<CleanOutcome> {
-        unreachable!("a dispatch cleans nothing")
+        Ok(CleanOutcome {
+            cleaned: true,
+            reason: None,
+        })
     }
 }

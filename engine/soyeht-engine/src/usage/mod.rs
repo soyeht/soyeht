@@ -133,8 +133,8 @@ impl Core {
     }
 
     /// Takes in what a refresh found. The first answer is what the rings showed before it.
-    fn usage_take_in(&mut self, batch: RefreshBatch) -> (Vec<Reading>, Vec<Committed>) {
-        let before = self.usage.readings();
+    fn usage_take_in(&mut self, batch: RefreshBatch) -> (service::Before, Vec<Committed>) {
+        let before = self.usage.before();
         let committed = self.usage.commit(batch);
         log_streaks(&committed);
         (before, committed)

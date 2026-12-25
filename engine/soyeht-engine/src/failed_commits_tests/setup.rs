@@ -3,18 +3,46 @@
 use super::{AGENT, Rig, text};
 use crate::{
     agents::{Changes, effects, state::State},
+    avatar_builder::AvatarBuilder,
     editor::persistence::stored_version,
+    hooks::Hooks,
+    keep_awake::{Applied, AwakePort},
     test_panes,
 };
 use serde_json::{Value, json};
+use soyeht_platform::power;
 use soyeht_protocol::{
-    Actor, PromptOrigin, Role, TaskExecutor, attachment::attachment_header, method,
+    Actor, PromptOrigin, Role, Task, TaskExecutor, TaskWorktree, attachment::attachment_header,
+    method,
 };
 use soyeht_store::{database::Change, editor::EditorAgentReview, tasks::TaskReservation};
-use std::fs;
+use std::{fs, sync::Arc};
 
 const AT: &str = "2026-01-01T00:00:00Z";
 const DEVICE: &str = "phone";
+
+/// In place of what a request that is taken would start on this computer.
+pub(super) struct StandIns;
+
+impl Hooks for StandIns {
+    fn keep_awake_port(&self) -> Option<Box<dyn AwakePort>> {
+        Some(Box::new(Self))
+    }
+
+    fn avatar_builder(&self) -> Option<Arc<dyn AvatarBuilder>> {
+        Some(crate::avatars::tests::build::failing())
+    }
+}
+
+impl AwakePort for StandIns {
+    fn apply(&mut self, _: bool) -> Result<Applied, power::Error> {
+        Err(power::Error::Unsupported)
+    }
+
+    fn source(&mut self) -> power::Source {
+        power::Source::MAINS
+    }
+}
 
 impl Rig {
     pub(super) fn file(&mut self) -> Value {
@@ -26,6 +54,20 @@ impl Rig {
         let params =
             json!({"workspaceId":self.workspace,"title":"a task","mustNotChange":"nothing"});
         self.send(method::TASK_CREATE, params)["task"].clone()
+    }
+
+    /// A task whose work is in a worktree of its own.
+    pub(super) fn task_with_a_worktree(&mut self) -> Value {
+        let made = self.task();
+        let mut task: Task = serde_json::from_value(made.clone()).unwrap();
+        let version = task.version;
+        task.version += 1;
+        task.worktree = Some(TaskWorktree {
+            path: "/work/task".into(),
+            branch: "task".into(),
+        });
+        self.seed(|change| change.replace_task(&task, version));
+        made
     }
 
     pub(super) fn of_task(&mut self, task: &Value, more: Value) -> Value {
@@ -60,7 +102,7 @@ impl Rig {
             change.consume_pair_window_and_insert_device(
                 DEVICE,
                 DEVICE,
-                &json!({"deviceId":DEVICE,"name":"Phone","fingerprint":"f","revoked":false}),
+                &json!({"deviceId":DEVICE,"name":"Phone","fingerprint":"f","revoked":false,"addedAt":AT}),
                 DEVICE.as_bytes(),
                 DEVICE.as_bytes(),
             )

@@ -16,7 +16,7 @@ pub(crate) fn watch(connection: &Connection) {
     #[cfg(feature = "test-support")]
     if connection
         .commit_hook(Some(|| {
-            let refused = crate::test_support::refuses_commits();
+            let refused = crate::test_support::refuses_commit();
             if !refused {
                 crate::test_support::commit_made();
             }

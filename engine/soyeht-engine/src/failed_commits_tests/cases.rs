@@ -1,12 +1,12 @@
 //! The requests a failed commit is tried with, one for each method that changes something.
 
-use super::{AGENT, Case, ChangesAFile, Commits, NotSent, setup::*};
+use super::{AGENT, Case, ChangesAFile, Commits, NotSent, OutOfSight, Refused, Taken, setup::*};
 use crate::{
     agents::state::Phase,
     test_panes::{CLAUDE_MODES, agent_with_modes, connect_as, insert_agent_pane},
 };
 use serde_json::json;
-use soyeht_protocol::{PromptOrigin, Role, method};
+use soyeht_protocol::{ErrorKind, PromptOrigin, Role, method};
 use std::fs;
 
 type Cases = &'static [(&'static str, Case)];
@@ -68,7 +68,7 @@ const PANES: Cases = &[
     ),
     (
         method::PANE_RECORD_SET,
-        Commits(|rig| json!({"paneId":rig.terminal,"on":true})),
+        Commits(|rig| json!({"paneId":rig.terminal,"on":false})),
     ),
     (
         method::PANE_ROLE_SET,
@@ -76,7 +76,10 @@ const PANES: Cases = &[
     ),
     (
         method::PANE_INPUT,
-        Commits(|rig| json!({"paneId":rig.terminal,"bytes":"bHMK"})),
+        OutOfSight(
+            "that these bytes were sent",
+            |rig| json!({"paneId":rig.terminal,"bytes":"bHMK"}),
+        ),
     ),
     (
         method::PANE_SIZE_CLAIM,
@@ -113,12 +116,13 @@ const PANES: Cases = &[
     ),
     (
         method::PANE_EXPERIMENT_DELETE,
-        ChangesAFile(&[], |rig| json!({"paneId":rig.terminal})),
+        ChangesAFile(&[], Taken, |rig| json!({"paneId":rig.terminal})),
     ),
     (
         method::PANE_EXPERIMENT_EXPORT,
         ChangesAFile(
             &[],
+            Taken,
             |rig| json!({"paneIds":[rig.terminal],"fromMs":"0","toMs":"1"}),
         ),
     ),
@@ -139,25 +143,35 @@ const AGENTS: Cases = &[
         method::PANE_DRAFT,
         Commits(|_| json!({"paneId":AGENT,"active":true})),
     ),
-    (method::PANE_CANCEL, Commits(|_| json!({"paneId":AGENT}))),
+    (
+        method::PANE_CANCEL,
+        Commits(|rig| {
+            rig.working();
+            rig.adopted();
+            json!({"paneId":AGENT})
+        }),
+    ),
     (
         method::PANE_QUEUE_RESUME,
-        Commits(|_| json!({"paneId":AGENT})),
+        Commits(|rig| {
+            rig.agent(|state| state.queue_paused = true);
+            json!({"paneId":AGENT})
+        }),
     ),
     (
         method::HARNESS_CUSTOM_CREATE,
-        ChangesAFile(&[method::HARNESS_CUSTOM_LIST], |_| harness("mine")),
+        ChangesAFile(&[method::HARNESS_CUSTOM_LIST], Taken, |_| harness("mine")),
     ),
     (
         method::HARNESS_CUSTOM_UPDATE,
-        ChangesAFile(&[method::HARNESS_CUSTOM_LIST], |rig| {
+        ChangesAFile(&[method::HARNESS_CUSTOM_LIST], Taken, |rig| {
             rig.send(method::HARNESS_CUSTOM_CREATE, harness("mine"));
             harness("renamed")
         }),
     ),
     (
         method::HARNESS_CUSTOM_REMOVE,
-        ChangesAFile(&[method::HARNESS_CUSTOM_LIST], |rig| {
+        ChangesAFile(&[method::HARNESS_CUSTOM_LIST], Taken, |rig| {
             rig.send(method::HARNESS_CUSTOM_CREATE, harness("mine"));
             json!({"harnessId":"mine"})
         }),
@@ -166,18 +180,23 @@ const AGENTS: Cases = &[
         method::SKILLS_CREATE,
         ChangesAFile(
             &[method::SKILLS_LIST],
+            Refused(ErrorKind::InvalidParams),
             |_| json!({"name":"review","description":"Reviews."}),
         ),
     ),
     (
         method::SKILLS_DELETE,
-        ChangesAFile(&[method::SKILLS_LIST], |rig| {
-            rig.send(
-                method::SKILLS_CREATE,
-                json!({"name":"review","description":"Reviews."}),
-            );
-            json!({"name":"review"})
-        }),
+        ChangesAFile(
+            &[method::SKILLS_LIST],
+            Refused(ErrorKind::NotFound),
+            |rig| {
+                rig.send(
+                    method::SKILLS_CREATE,
+                    json!({"name":"review","description":"Reviews."}),
+                );
+                json!({"name":"review"})
+            },
+        ),
     ),
     (
         method::PANE_SESSION_RESET,
@@ -285,15 +304,19 @@ const AGENTS: Cases = &[
     ),
     (
         method::SKILLS_UPDATE,
-        ChangesAFile(&[method::SKILLS_LIST], |rig| {
-            rig.send(
-                method::SKILLS_CREATE,
-                json!({"name":"review","description":"Reviews."}),
-            );
-            let read = rig.read(method::SKILLS_READ, &json!({"name":"review"}));
-            json!({"name":"review","content":format!("{}\nMore.\n", read["content"].as_str().unwrap()),
+        ChangesAFile(
+            &[method::SKILLS_LIST],
+            Refused(ErrorKind::StaleVersion),
+            |rig| {
+                rig.send(
+                    method::SKILLS_CREATE,
+                    json!({"name":"review","description":"Reviews."}),
+                );
+                let read = rig.read(method::SKILLS_READ, &json!({"name":"review"}));
+                json!({"name":"review","content":format!("{}\nMore.\n", read["content"].as_str().unwrap()),
             "baseRevision":read["skill"]["revision"]})
-        }),
+            },
+        ),
     ),
 ];
 
@@ -393,8 +416,9 @@ const TASKS: Cases = &[
     ),
     (
         method::TASK_WORKTREE_CLEAN,
-        Commits(|rig| {
-            let task = rig.task();
+        // A second try finds the branch without its worktree, which is what it asks for.
+        ChangesAFile(&[], Taken, |rig| {
+            let task = rig.task_with_a_worktree();
             rig.of_task(&task, json!({}))
         }),
     ),
@@ -424,6 +448,7 @@ const FILES: Cases = &[
         method::PROJECT_ENTRY_CREATE,
         ChangesAFile(
             &[],
+            Refused(ErrorKind::InvalidParams),
             |rig| json!({"workspaceId":rig.workspace,"path":"made.txt","kind":"file"}),
         ),
     ),
@@ -431,6 +456,7 @@ const FILES: Cases = &[
         method::PROJECT_ENTRY_RENAME,
         ChangesAFile(
             &[],
+            Refused(ErrorKind::NotFound),
             |rig| json!({"workspaceId":rig.workspace,"from":"notes.txt","to":"renamed.txt"}),
         ),
     ),
@@ -438,6 +464,7 @@ const FILES: Cases = &[
         method::PROJECT_ENTRY_DELETE,
         ChangesAFile(
             &[],
+            Refused(ErrorKind::NotFound),
             |rig| json!({"workspaceId":rig.workspace,"path":"notes.txt","permanent":true}),
         ),
     ),
@@ -477,7 +504,8 @@ const FILES: Cases = &[
     ),
     (
         method::FILE_SEARCH,
-        Commits(
+        OutOfSight(
+            "its answer alone",
             |rig| json!({"workspaceId":rig.workspace,"query":"line","caseSensitive":true,"limit":10}),
         ),
     ),
@@ -495,7 +523,13 @@ const FILES: Cases = &[
             json!({"workspaceId":rig.workspace,"paneId":other["pane"]["paneId"],"index":0})
         }),
     ),
-    (method::EDITOR_REVIEW_ACCEPT, Commits(|rig| rig.hunk())),
+    (
+        method::EDITOR_REVIEW_ACCEPT,
+        OutOfSight(
+            "which changes of an agent the person has looked at",
+            |rig| rig.hunk(),
+        ),
+    ),
     (method::EDITOR_REVIEW_REJECT, Commits(|rig| rig.hunk())),
     (
         method::EDITOR_REVIEW_COMMENT,
@@ -507,7 +541,8 @@ const FILES: Cases = &[
     ),
     (
         method::PROJECT_FOLDER_CREATE,
-        Commits(|_| json!({"name":"A project"})),
+        // The folder is made before the commit, and removed again when that fails.
+        OutOfSight("its answer alone", |_| json!({"name":"A project"})),
     ),
     (
         method::PROJECT_TRUST_SET,
@@ -599,7 +634,10 @@ const REST: Cases = &[
         method::SETTINGS_SET,
         Commits(|_| json!({"key":"power.keepAwake","value":true})),
     ),
-    (method::DEVICE_PAIR_START, Commits(|_| json!({}))),
+    (
+        method::DEVICE_PAIR_START,
+        OutOfSight("the code a device may pair with", |_| json!({})),
+    ),
     (method::DEVICE_PAIR_DECIDE, NotSent(OF_A_PAIRING)),
     (method::PAIR_BEGIN, NotSent(OF_A_PAIRING)),
     (method::PAIR_PROVE, NotSent(OF_A_PAIRING)),
@@ -612,7 +650,10 @@ const REST: Cases = &[
     ),
     (
         method::DEVICE_NOTICE_DISMISS,
-        Commits(|_| json!({"through":"2026-01-01T00:00:00Z"})),
+        Commits(|rig| {
+            rig.pair();
+            json!({"through":"2026-01-01T00:00:00Z"})
+        }),
     ),
     (
         method::PUSH_REGISTER,
@@ -622,7 +663,7 @@ const REST: Cases = &[
     ),
     (
         method::PUSH_UNREGISTER,
-        Commits(|rig| {
+        OutOfSight("the token alerts are sent to", |rig| {
             rig.asked_by_a_device();
             json!({})
         }),
@@ -655,7 +696,7 @@ const REST: Cases = &[
     ),
     (
         method::WEB_HOST_CONSOLE_COUNTS,
-        Commits(|rig| {
+        OutOfSight("its answer alone; the clients are told the counts", |rig| {
             let pane = rig.web_pane();
             rig.asked_by_the_web_host();
             json!({"paneId":pane,"warnings":1,"errors":2})
@@ -672,8 +713,9 @@ const REST: Cases = &[
     (method::WEB_RESIZE, NotSent(OF_THE_WEB_HOST)),
     (
         method::AVATAR_CREATE,
-        ChangesAFile(&[], |rig| {
-            // The frames of the picture come before the request, on its connection alone.
+        ChangesAFile(&[], Refused(ErrorKind::InvalidParams), |rig| {
+            // The frames of the picture come before the request, on its connection alone, and the
+            // first try uses them up. The folder it made is removed again.
             rig.asker = connect_as(&mut rig.core, Role::HumanLocal, None);
             let picture = rig.picture();
             json!({"name":"Sabio","kind":"uploaded","picture":picture})
@@ -694,8 +736,20 @@ const REST: Cases = &[
         }),
     ),
     (method::AVATAR_ASSIGN, Commits(|rig| rig.assignment())),
-    (method::AVATAR_BUILD, NotSent(OF_AN_AVATAR_JOB)),
-    (method::AVATAR_FRAMES_GENERATE, NotSent(OF_AN_AVATAR_JOB)),
+    (
+        method::AVATAR_BUILD,
+        Commits(|rig| {
+            let avatar = rig.avatar();
+            json!({"avatarId":avatar,"framesFolder":rig.folder.to_string_lossy()})
+        }),
+    ),
+    (
+        method::AVATAR_FRAMES_GENERATE,
+        Commits(|rig| {
+            let avatar = rig.avatar();
+            json!({"avatarId":avatar,"providerId":"test"})
+        }),
+    ),
     (method::MOVE_PREPARE, NotSent(OF_A_MOVE)),
     (method::MOVE_RECEIVE, NotSent(OF_A_MOVE)),
     (method::MOVE_PART_PUT, NotSent(OF_A_MOVE)),
@@ -713,9 +767,8 @@ const OF_THE_WEB_HOST: &str = "it stores the answer of the application that show
 const OF_A_RENDERED_VIEW: &str = "it needs a harness on the screen; it is typed into the terminal \
      as the bytes of pane.input are";
 const OF_A_SIGN_IN: &str = "it needs an agent program that offers a sign-in";
-const OF_AN_AVATAR_JOB: &str = "it needs the program that builds avatars; the state of the build \
-     is in the store alone";
 const OF_A_MOVE: &str = "it needs a second engine and a repository; the state of a move is in the \
      store alone, and its pane changes as with pane.prompt";
-const OF_A_PAIRING: &str = "it needs a device on another computer; memory learns of the request to \
-     pair after the commit";
+const OF_A_PAIRING: &str = "it needs the keys of a device; what memory keeps of the pairing (the \
+     connection it came on, the code to type) is changed after the commit, except the count of \
+     wrong codes, which has none";
