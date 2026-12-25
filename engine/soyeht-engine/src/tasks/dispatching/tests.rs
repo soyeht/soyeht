@@ -3,7 +3,7 @@ use crate::{
     tasks::rules::tests::task_fixture,
     test_panes::{Answering, connect_as, core_with_workspace, insert_agent_pane},
 };
-use soyeht_protocol::{Attempt, Comment, TaskMove, TaskState, limits};
+use soyeht_protocol::{Attempt, Comment, TaskMove, TaskState, event, limits};
 use soyeht_ptyd::wire::{Instance, Request, Response};
 use std::sync::{Arc, Mutex};
 

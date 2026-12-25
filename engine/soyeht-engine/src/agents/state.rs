@@ -4,7 +4,7 @@ use soyeht_acp::{Client, config::Options, session::Initialization};
 use soyeht_protocol::{
     AgentCommand, AgentHarnessSwitch, AgentPaneRole, AgentSession, ConfigOperation, ConfigValue,
     HarnessLaunch, PaneQueueListResult, PromptAttachment, PromptItem, PromptOrigin, PromptStatus,
-    QueuedPromptSummary, Role, TaskExecutor, limits,
+    QueuedPromptSummary, Role, TaskExecutor, ToolStatus, limits,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use uuid::Uuid;
@@ -193,6 +193,10 @@ pub struct State {
     pub discard_until_newline: bool,
     pub next_message_seq: u64,
     pub open_messages: BTreeMap<String, u64>,
+    /// How the adapter said a tool call ended while its turn was being cancelled, keyed as
+    /// `open_messages`, until the turn says how it ended (`tool_outcome`).
+    #[serde(default)]
+    pub(crate) held_tool_outcomes: BTreeMap<String, ToolStatus>,
     /// Subagent sessions the harness reported, by session ID.
     #[serde(default)]
     pub(crate) subagents: BTreeMap<String, super::subagents::Tracked>,
@@ -244,6 +248,12 @@ pub struct State {
 }
 
 impl State {
+    /// Forgets the transcript items still being written, and what was held of their tool calls.
+    pub(crate) fn forget_open_messages(&mut self) {
+        self.open_messages.clear();
+        self.held_tool_outcomes.clear();
+    }
+
     /// Forgets the updates held for a session that was never named: the open ended in an error, a
     /// sign-in, a fault or a restart, or a new open begins.
     pub(crate) fn release_held_updates(&mut self) {
@@ -304,6 +314,7 @@ impl State {
             discard_until_newline: false,
             next_message_seq: 0,
             open_messages: BTreeMap::new(),
+            held_tool_outcomes: BTreeMap::new(),
             subagents: BTreeMap::new(),
             folded_waits: VecDeque::new(),
             replay_role: None,
@@ -586,7 +597,7 @@ impl State {
     }
 
     /// The place in the queue of the prompt to take next, `held` while a draft holds the queue.
-    fn next_index(&self, held: bool) -> Option<usize> {
+    pub(super) fn next_index(&self, held: bool) -> Option<usize> {
         if self
             .queue
             .iter()
