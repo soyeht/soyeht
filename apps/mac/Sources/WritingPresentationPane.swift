@@ -22,13 +22,15 @@ struct WritingPresentationPane: View {
   @State private var targetLine: UInt32?
   @State private var showingOptions = false
   @State private var chrome = WritingChromeModel()
+  @Environment(\.askToClosePane) private var askToClosePane
 
   private var context: WritingPaneContext { WritingPaneContext(client: client, pane: pane) }
   private var slides: [WritingSlide] { context.writing?.structure?.slides ?? [] }
 
   var body: some View {
     WritingPaneChrome(
-      chrome: chrome, context: context, clipsPage: true,
+      chrome: chrome, context: context, clipsPage: true, footnote: context.footnote,
+      pastLimits: context.pastLimits,
       resolve: { size -> WritingResolvedPane<PresentationReady>? in
         guard let document = context.writing?.document, let file = context.file,
           file.viewport != nil,
@@ -41,7 +43,7 @@ struct WritingPresentationPane: View {
       header: { _ in presentationHeader },
       surface: { _, ready in plannedSurface(presentationPlan: ready.plan, file: ready.file) }
     )
-    .writingPaneLifecycle(context, chrome: chrome)
+    .writingPaneLifecycle(context)
     .onChange(of: showingOptions) { _, value in
       chrome.send(.menuChanged(value))
     }
@@ -98,7 +100,7 @@ struct WritingPresentationPane: View {
       groups: MacPaneLayoutMetrics.chromePolicy.plan(kind: .presentation).menuGroups,
       connected: client.connected, layoutActionsDisabled: layoutActionsDisabled,
       dismiss: { showingOptions = false }, onSplit: onSplit,
-      onClose: { chrome.requestClose(context) },
+      onClose: { askToClosePane(pane.paneId) },
       specific: { action in
         if action == .present {
           WritingOptionButton(action, paneId: pane.paneId, disabled: slides.isEmpty) {
@@ -275,62 +277,63 @@ private struct WritingPresentationViewport: NSViewRepresentable {
   func updateNSView(_ scrollView: NSScrollView, context: Context) {
     context.coordinator.parent = self
     viewportRegistry?.attach(scrollView, paneId: paneId)
-    context.coordinator.update()
+    context.coordinator.redraw()
   }
 
   static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
     coordinator.parent.viewportRegistry?.detach(scrollView, paneId: coordinator.parent.paneId)
   }
 
-  @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
+  @MainActor final class Coordinator: WritingTextDelegate, WritingTextCoordinator {
     var parent: WritingPresentationViewport
-    private let textView = WritingImagePasteTextView()
-    private var text = WritingViewportText()
-    private var revision: String?
+    var client: EngineClient { parent.client }
+    var file: EditorFileView { parent.view }
+    let textView = WritingImagePasteTextView()
+    let caret = EditorCaretKeeper()
+    var text = WritingViewportText()
     private var renderedTheme: TerminalColorTheme?
     private var applying = false
 
     init(_ parent: WritingPresentationViewport) { self.parent = parent }
 
     func makeScrollView() -> NSScrollView {
-      let scroll = NSScrollView.writingScrollView(holding: textView)
+      let scroll = NSScrollView.writingScrollView()
+      scroll.documentView = textView
       configure()
-      textView.onClick = { [weak self] in self?.text.placed() }
+      listen()
       return scroll
     }
 
-    func update() {
-      guard let viewport = parent.view.viewport else { return }
-      textView.follow(parent.view)
-      let nextRevision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
-      if nextRevision != revision || renderedTheme != SoyehtThemeStore.shared.activeTheme {
-        let selection = text.show(viewport, selection: textView.selectedRange())
-        revision = nextRevision
+    func redraw() {
+      guard let (viewport, taken, landing) = takePage() else { return }
+      // This pane does not page as it is scrolled, so it shows the page of the caret.
+      if taken != nil { caret.bringBack() }
+      if taken != nil || renderedTheme != SoyehtThemeStore.shared.activeTheme {
         renderedTheme = SoyehtThemeStore.shared.activeTheme
-        render(selection: selection)
+        render(selection: taken ?? textView.selectedRange())
       }
+      if let landing { textView.showLanding(landing) }
       if let line = parent.targetLine, line >= viewport.fromLine, line < viewport.toLine {
         scroll(to: line)
         parent.targetLine = nil
       }
     }
 
+    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+      parent.client.does(selector, of: textView, caret: caret, in: parent.view)
+    }
+
     func textViewDidChangeSelection(_ notification: Notification) {
-      guard !applying, let position = text.selected(textView.selectedRange()) else { return }
+      guard !applying, let position = placeCaret() else { return }
       parent.activeLine = position.line
     }
 
-    func textView(
-      _ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?
-    ) -> Bool {
-      let replacement = replacementString ?? ""
-      guard let change = text.replace(range, with: replacement) else { return false }
+    override func edit(_ range: NSRange, _ replacement: String) {
+      guard let change = type(replacement, over: range) else { return }
       parent.onEditingActivity()
-      parent.client.enqueueEditorEdits(fileId: parent.view.file.fileId, edits: [change.edit])
       parent.activeLine =
         change.edit.range.start.line &+ UInt32(clamping: replacement.filter { $0 == "\n" }.count)
       render(selection: NSRange(location: change.cursor, length: 0))
-      return false
     }
 
     private func render(selection: NSRange) {
@@ -344,18 +347,15 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     private func scroll(to line: UInt32) {
       guard let location = text.utf16Location(ofLine: line) else { return }
       textView.placeCaret(at: location)
+      // The text view says nothing when it already showed its caret there.
+      placeCaret()
       parent.activeLine = line
     }
 
     private func configure() {
       textView.configureWritingEditing(delegate: self, checksSpelling: false)
       textView.configureWritingColumn(inset: NSSize(width: 48, height: 36))
-      textView.acceptImages(for: parent.client) { [weak self] pasteboard in
-        guard let self else { return false }
-        return WritingImageInsertion.insert(
-          from: pasteboard, in: textView, text: text, client: parent.client,
-          fileId: parent.view.file.fileId)
-      }
+      acceptImages()
     }
   }
 }
