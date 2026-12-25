@@ -53,9 +53,9 @@ fn a_split_is_made_like_the_pane_it_splits() {
         assert_eq!(opened(&request), case["opens"], "{}", case["name"]);
         assert!(matches!(
             &request,
-            Command::CreateTerminal { cwd, ticket: 7, .. }
-            | Command::CreateAgent { cwd, ticket: 7, .. }
-                if cwd.as_deref() == Some("/work")
+            Command::CreateTerminal { workspace_id, cwd, ticket: 7, .. }
+            | Command::CreateAgent { workspace_id, cwd, ticket: 7, .. }
+                if workspace_id == "w" && cwd.as_deref() == Some("/work")
         ));
     }
 }
@@ -64,6 +64,9 @@ fn a_split_is_made_like_the_pane_it_splits() {
 fn a_split_in_the_web_place_opens_a_web_pane() {
     for (case, request) in splits(true) {
         assert_eq!(opened(&request), case["opens"], "{}", case["name"]);
-        assert!(matches!(request, Command::OpenWeb { ticket: 7, .. }));
+        assert!(matches!(
+            &request,
+            Command::OpenWeb { workspace_id, ticket: 7, .. } if workspace_id == "w"
+        ));
     }
 }

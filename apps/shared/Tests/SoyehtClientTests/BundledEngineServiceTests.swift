@@ -125,6 +125,21 @@
     #expect(setup.offersStart, "the setup list keeps the button after a no")
   }
 
+  @MainActor @Test func aStartQuestionLeftUnansweredAtQuitIsAskedAgainAtTheNextLaunch() async {
+    let runner = ScriptedRunner(registered: false)
+    let preferences = MemoryPreferences()
+    let first = EngineServiceSetup(service: service(runner), preferences: preferences)
+    await first.refresh()
+    #expect(first.question(engineConnected: false) == .loginStart)
+
+    // The app quits under the question: no button was pressed.
+    let next = EngineServiceSetup(service: service(runner), preferences: preferences)
+    await next.refresh()
+    #expect(!preferences.bool(forKey: EngineServiceSetup.declinedKey))
+    #expect(next.question(engineConnected: false) == .loginStart)
+    #expect(runner.asked.allSatisfy { !$0.contains("install") }, "no answer is not a yes")
+  }
+
   @MainActor @Test func theLoginQuestionIsAskedOnlyWhileNoEngineAnswersAndANoTakesItAway() async {
     let runner = ScriptedRunner(registered: false)
     let preferences = MemoryPreferences()

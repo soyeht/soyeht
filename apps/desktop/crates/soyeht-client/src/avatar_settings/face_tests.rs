@@ -54,6 +54,11 @@ fn opened(installed: bool) -> State {
     state
 }
 
+/// The person picks an image service, as the row of the screen does it.
+fn pick(state: &mut State, id: &str) {
+    state.edit_avatar_settings(&choices(), |sheet, _| sheet.face.choose(id));
+}
+
 /// The engine answers the screen.
 fn says(state: &mut State, event: Event) {
     state.apply(crate::Event::Avatar(event));
@@ -137,7 +142,7 @@ fn the_face_is_made_with_the_chosen_provider_and_only_a_changed_address_is_sent(
 #[test]
 fn a_key_is_sent_once_for_its_address_and_nothing_of_it_stays() {
     let mut state = opened(true);
-    state.avatar_face_choose("cloud");
+    pick(&mut state, "cloud");
     assert!(!state.avatar_face_has_key());
     assert!(!state.avatar_face_state().unwrap().enabled);
     state.edit_avatar_settings(&choices(), |sheet, _| {
@@ -178,7 +183,7 @@ fn a_key_is_sent_once_for_its_address_and_nothing_of_it_stays() {
 #[test]
 fn a_call_that_fails_says_why_and_a_read_an_old_engine_cannot_answer_says_nothing() {
     let mut state = opened(true);
-    state.avatar_face_choose("cloud");
+    pick(&mut state, "cloud");
     state.avatar_face_save_key("sk-bad".into());
     let refusal = Refusal {
         kind: None,
@@ -208,24 +213,24 @@ fn a_call_that_fails_says_why_and_a_read_an_old_engine_cannot_answer_says_nothin
         Some("The key cannot be used")
     );
     // Choosing another provider forgets the failure and the address typed for the other.
-    state.avatar_face_choose("local");
+    pick(&mut state, "local");
     assert_eq!(sheet(&state).face.failure, None);
 }
 
 #[test]
 fn picking_another_service_empties_the_key_field_and_a_service_that_left_resets_the_address() {
     let mut state = opened(true);
-    state.avatar_face_choose("cloud");
+    pick(&mut state, "cloud");
     // The field is drawn for the service now in use; a key typed there is for it.
     assert!(state.avatar_face_key_field_stale());
     assert!(!state.avatar_face_key_field_stale());
-    state.avatar_face_choose("local");
+    pick(&mut state, "local");
     assert!(
         state.avatar_face_key_field_stale(),
         "a key typed for one service is never stored under another"
     );
     // A service the person picked is not in the catalogue any more: what was typed for it goes.
-    state.avatar_face_choose("cloud");
+    pick(&mut state, "cloud");
     state.edit_avatar_settings(&choices(), |sheet, _| {
         sheet.face.endpoint = "https://images.example.com/v1".into();
         sheet.face.model = "gpt-image".into();

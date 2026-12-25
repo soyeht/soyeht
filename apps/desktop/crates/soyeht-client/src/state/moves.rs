@@ -242,7 +242,7 @@ impl State {
         }];
         let names = Names {
             machine: this_machine,
-            harness: "",
+            ..Names::default()
         };
         lines.extend(
             held.warnings

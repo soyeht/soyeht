@@ -16,10 +16,10 @@ fn connected() -> State {
         panes: vec![agent_pane("a", "w", json!({}))],
         ..Snapshot::default()
     }));
-    state.apply(Event::Harnesses(vec![
-        harness("claude", true),
-        harness("codex", true),
-    ]));
+    state.apply(Event::Harnesses(
+        vec![harness("claude", true), harness("codex", true)],
+        None,
+    ));
     state
 }
 
