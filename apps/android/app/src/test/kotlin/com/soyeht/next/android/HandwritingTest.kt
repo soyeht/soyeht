@@ -1,5 +1,6 @@
 package com.soyeht.next.android
 
+import com.google.android.gms.tasks.Tasks
 import com.soyeht.next.android.ink.Handwriting
 import com.soyeht.next.android.ink.HandwritingChoice
 import com.soyeht.next.android.ink.InkEngine
@@ -10,6 +11,7 @@ import com.soyeht.next.android.ink.InkStroke
 import com.soyeht.next.android.ink.ModelState
 import com.soyeht.next.android.ink.Once
 import com.soyeht.next.android.ink.Step
+import com.soyeht.next.android.ink.await
 import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -290,5 +292,40 @@ class HandwritingTest {
         retried.run { attempts += 1 }
         retried.run { attempts += 1 }
         assertEquals(2, attempts)
+    }
+
+    @Test
+    fun aCancelledTaskFailsSoThePersonCanRetry() {
+        var cancelNext = true
+        val engine = object : InkEngine {
+            var downloaded = false
+            override fun start() = Unit
+            override fun modelFor(tag: String) = InkModel(tag)
+            override suspend fun isDownloaded(model: InkModel): Boolean {
+                if (cancelNext) return Tasks.forCanceled<Boolean>().await()
+                return downloaded
+            }
+            override suspend fun download(model: InkModel) {
+                if (cancelNext) {
+                    Tasks.forCanceled<Void>().await()
+                }
+                downloaded = true
+            }
+            override suspend fun delete(model: InkModel) = Unit
+            override fun reader(model: InkModel): InkReader = FakeReader(mutableListOf())
+        }
+        val handwriting = Handwriting(Remembered(), engine, portuguese, sdk = 32, CoroutineScope(Dispatchers.Unconfined))
+        handwriting.enable(true)
+        assertEquals(ModelState.Failed(Step.Check), handwriting.state)
+        cancelNext = false
+        handwriting.retry()
+        assertEquals(ModelState.NotInstalled, handwriting.state)
+
+        cancelNext = true
+        handwriting.install()
+        assertEquals(ModelState.Failed(Step.Download), handwriting.state)
+        cancelNext = false
+        handwriting.retry()
+        assertEquals(ModelState.Installed, handwriting.state)
     }
 }

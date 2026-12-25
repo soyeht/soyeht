@@ -96,6 +96,15 @@ fn taken(state: &mut State, revision: u64) -> Vec<Effect> {
     answer(state, written("main", "e1", revision, 1))
 }
 
+/// A file whose search was answered: the first of two matches.
+fn counted() -> State {
+    let mut state = file();
+    let first = search(&mut state, "two", true);
+    found(&mut state, &first, 0, 4);
+    assert_eq!(bar(&state), (Some((0, 2)), None));
+    state
+}
+
 #[test]
 fn a_search_that_fails_takes_the_older_count_down_and_says_why() {
     for error in [
@@ -103,10 +112,7 @@ fn a_search_that_fails_takes_the_older_count_down_and_says_why() {
         Error::Timeout(soyeht_protocol::method::FILE_FIND.into()),
         Error::Busy,
     ] {
-        let mut state = file();
-        let first = search(&mut state, "two", true);
-        found(&mut state, &first, 0, 4);
-        assert_eq!(bar(&state), (Some((0, 2)), None));
+        let mut state = counted();
         let second = search(&mut state, "tw(", true);
         fails(&mut state, &second, &error);
         assert_eq!(bar(&state), (None, Some(error.to_string().as_str())));
@@ -301,4 +307,102 @@ fn a_search_the_file_changed_under_says_so_until_it_is_counted_again() {
     found(&mut state, &again, 0, 4);
     assert_eq!(bar(&state), (Some((0, 2)), None));
     assert_eq!(caret(&state), at(0), "a count moves nothing");
+}
+
+fn pending(state: &State) -> Option<u64> {
+    state.editors.file_of_pane("e1").unwrap().search.pending()
+}
+
+fn waited(state: &mut State, seq: u64) -> bool {
+    state
+        .editors
+        .file_of_pane_mut("e1")
+        .unwrap()
+        .search_waited(seq)
+}
+
+fn is_waiting(state: &State) -> bool {
+    state.editors.file_of_pane("e1").unwrap().search.waiting
+}
+
+#[test]
+fn a_search_without_an_answer_waits_and_replaces_the_older_count() {
+    let mut state = counted();
+    let second = search(&mut state, "three", true);
+    let seq = pending(&state).expect("waiting for an answer");
+    assert!(waited(&mut state, seq));
+    assert!(is_waiting(&state));
+    assert_eq!(bar(&state), (None, None));
+    // A late answer takes the words down and still selects its match.
+    found(&mut state, &second, 0, 8);
+    assert!(!is_waiting(&state));
+    assert_eq!(bar(&state), (Some((0, 2)), None));
+    assert_eq!(caret(&state), at(11));
+    // A timeout replaces the wait with the failure.
+    let third = search(&mut state, "two", true);
+    let seq = pending(&state).expect("waiting for an answer");
+    assert!(waited(&mut state, seq));
+    let timeout = Error::Timeout(soyeht_protocol::method::FILE_FIND.into());
+    fails(&mut state, &third, &timeout);
+    assert!(!is_waiting(&state));
+    assert_eq!(bar(&state), (None, Some(timeout.to_string().as_str())));
+}
+
+#[test]
+fn an_answer_or_failure_before_the_wait_makes_the_timer_say_nothing() {
+    let mut state = file();
+    let first = search(&mut state, "two", true);
+    let seq = pending(&state).unwrap();
+    found(&mut state, &first, 0, 4);
+    assert!(!waited(&mut state, seq));
+    assert!(!is_waiting(&state));
+    assert_eq!(bar(&state), (Some((0, 2)), None));
+    let second = search(&mut state, "tw(", true);
+    let seq = pending(&state).unwrap();
+    fails(&mut state, &second, &refused(ErrorKind::InvalidParams));
+    assert!(!waited(&mut state, seq));
+    assert!(!is_waiting(&state));
+}
+
+#[test]
+fn an_old_timer_says_nothing_about_a_newer_search() {
+    let mut state = file();
+    search(&mut state, "t", true);
+    let first_seq = pending(&state).unwrap();
+    search(&mut state, "two", true);
+    let second_seq = pending(&state).unwrap();
+    assert_ne!(first_seq, second_seq);
+    assert!(!waited(&mut state, first_seq));
+    assert!(!is_waiting(&state));
+    assert!(waited(&mut state, second_seq));
+    assert!(is_waiting(&state));
+}
+
+#[test]
+fn closing_the_bar_makes_an_old_timer_say_nothing() {
+    let mut state = file();
+    search(&mut state, "two", true);
+    let seq = pending(&state).unwrap();
+    state.editors.file_of_pane_mut("e1").unwrap().stop_search();
+    assert!(!waited(&mut state, seq));
+    assert!(!is_waiting(&state));
+    assert_eq!(bar(&state), (None, None));
+}
+
+#[test]
+fn a_search_waiting_for_edits_waits_and_still_selects_its_match() {
+    let mut state = file();
+    type_text(&mut state, "x");
+    assert_eq!(asked(&search(&mut state, "three", true)), None);
+    let seq = pending(&state).expect("waiting on edits");
+    assert!(waited(&mut state, seq));
+    assert!(is_waiting(&state));
+    assert_eq!(bar(&state), (None, None));
+    let effects = taken(&mut state, 2);
+    assert!(!is_waiting(&state));
+    found(&mut state, &effects, 0, 9);
+    assert_eq!(bar(&state), (Some((0, 2)), None));
+    let file = state.editors.file_of_pane("e1").unwrap();
+    assert_eq!(file.selection.range().start, at(9));
+    assert_eq!(caret(&state), at(12));
 }

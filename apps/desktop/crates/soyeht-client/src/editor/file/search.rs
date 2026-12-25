@@ -19,6 +19,8 @@ use soyeht_protocol::{
 pub struct Search {
     /// Numbers the requests: only the answer to the newest one is taken.
     seq: u64,
+    /// The numbered search with no answer yet, whether sent or waiting for edits.
+    pending: Option<u64>,
     /// What is searched for, while a bar asks for it: it is asked again when the text changes.
     asked: Option<FileFindQuery>,
     /// The search the person asked for that has no answer yet: where it started and which way.
@@ -27,9 +29,16 @@ pub struct Search {
     pub result: Option<FileFindResult>,
     /// Why there is no count.
     pub problem: Option<String>,
+    /// The engine has not answered the pending search within the bar's wait.
+    pub waiting: bool,
 }
 
 impl Search {
+    /// The numbered search that has no answer yet, for the view's wait timer.
+    pub fn pending(&self) -> Option<u64> {
+        self.pending
+    }
+
     /// The person went on in the text: a match that comes now is counted and not selected, or
     /// their next key would replace it.
     pub(super) fn keep_caret(&mut self) {
@@ -43,8 +52,10 @@ impl Search {
 
     /// There is no count, for `problem`; what was on its way takes the selection nowhere.
     fn fail(&mut self, problem: String) {
+        self.pending = None;
         self.going = None;
         self.result = None;
+        self.waiting = false;
         self.problem = Some(problem);
     }
 }
@@ -69,10 +80,12 @@ impl EditorFile {
         };
         // An answer to an earlier request is about other words or an older text.
         self.search.seq += 1;
+        self.search.waiting = false;
         if let Some(why) = self.search_blocked() {
             self.search.fail(why);
             return Vec::new();
         }
+        self.search.pending = Some(self.search.seq);
         let Some(page) = self.page.as_ref().filter(|_| !self.has_unsent()) else {
             self.search.problem = None;
             return Vec::new();
@@ -136,6 +149,8 @@ impl EditorFile {
         }
         let going = self.search.going.take();
         let current = result.current.clone();
+        self.search.pending = None;
+        self.search.waiting = false;
         self.search.result = Some(result);
         self.search.problem = None;
         let Some(found) = current.filter(|_| going.is_some()) else {
@@ -149,6 +164,17 @@ impl EditorFile {
         if self.is_the_search(seq) {
             self.search.fail(reason);
         }
+    }
+
+    /// The wait for the numbered search `seq` is over without an answer.
+    pub fn search_waited(&mut self, seq: u64) -> bool {
+        if self.search.pending != Some(seq) || self.search.waiting {
+            return false;
+        }
+        self.search.result = None;
+        self.search.problem = None;
+        self.search.waiting = true;
+        true
     }
 
     /// Forgets the search: the bar was closed.
