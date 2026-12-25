@@ -7,7 +7,8 @@ pub mod signature;
 
 use crate::{
     admission::engine_requirement,
-    controller::{Controller, Readings},
+    controller::{Controller, Folders, Readings},
+    folders::{self, is_private_to},
     marker::FileMarker,
     server::{Admit, Config, Sensors, Server},
 };
@@ -16,17 +17,13 @@ use soyeht_platform::{
     log,
     power::{
         self,
-        helper::{SILENCE, socket_directory, socket_path},
+        helper::{SILENCE, log_directory, marker_directory, socket_directory, socket_path},
     },
 };
 use std::{
     ffi::c_int,
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{DirBuilderExt, MetadataExt},
-        net::UnixListener,
-    },
-    path::Path,
+    os::unix::{ffi::OsStrExt, fs::DirBuilderExt, net::UnixListener},
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::{
         Arc,
@@ -42,12 +39,10 @@ const TICK: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS: usize = 8;
 /// A repeating log line (a refused peer) is written once a window, with its count.
 const LOG_WINDOW: Duration = Duration::from_secs(60);
-/// Where the log goes: a folder of root's, in a file that rotates (`soyeht_platform::log::to_file`),
+/// The log goes in a folder of root's, in a file that rotates (`soyeht_platform::log::to_file`),
 /// because nothing else bounds a log of a daemon that runs as root.
-const LOG_FOLDER: &str = "/var/log";
 const LOG_NAME: &str = "powerd.log";
-/// Where the marker lives: a folder of root's that outlives a reboot, as the flag does.
-const MARKER_FOLDER: &str = "/var/db";
+/// The marker lives in a folder of root's that outlives a reboot, as the flag does.
 const MARKER_NAME: &str = "set-by-powerd";
 
 /// What launchd's plist passes in.
@@ -92,6 +87,34 @@ pub fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Option<Ar
     })
 }
 
+fn log_to(file: &Path) {
+    if let Err(error) = log::to_file(file) {
+        log::event(
+            "powerd.log_file_failed",
+            &[("kind", &format!("{:?}", error.kind()))],
+        );
+    }
+}
+
+/// What a `remove` deletes while the helper still runs: the marker's folder and the log's. The
+/// socket's folder is deleted on the way out.
+struct Own {
+    marker: PathBuf,
+    log: PathBuf,
+}
+
+impl Folders for Own {
+    fn remove(&mut self) -> std::io::Result<()> {
+        // Both are tried, whatever the first one said.
+        let marker = folders::remove(&self.marker, 0);
+        marker.and(folders::remove(&self.log, 0))
+    }
+
+    fn restore(&mut self) {
+        log_to(&self.log.join(LOG_NAME));
+    }
+}
+
 struct Machine;
 
 impl Sensors for Machine {
@@ -107,11 +130,6 @@ static STOP: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_signal(_signal: c_int) {
     STOP.store(true, Ordering::Relaxed);
-}
-
-/// Whether a folder of the helper is root's and no one else can put a file in it.
-fn is_private_to(metadata: &std::fs::Metadata, owner: u32) -> bool {
-    metadata.is_dir() && metadata.uid() == owner && metadata.mode() & 0o022 == 0
 }
 
 fn listen(label: &str) -> std::io::Result<UnixListener> {
@@ -180,19 +198,15 @@ pub fn run(arguments: impl IntoIterator<Item = String>) -> ExitCode {
         log::event("powerd.bad_arguments", &[]);
         return ExitCode::FAILURE;
     };
-    let log_file = Path::new(LOG_FOLDER).join(&arguments.label).join(LOG_NAME);
-    if let Err(error) = log::to_file(&log_file) {
-        log::event(
-            "powerd.log_file_failed",
-            &[("kind", &format!("{:?}", error.kind()))],
-        );
-    }
-    let marker = FileMarker::new(
-        Path::new(MARKER_FOLDER)
-            .join(&arguments.label)
-            .join(MARKER_NAME),
-    );
-    let mut controller = Controller::new(Box::new(SystemFlag), Box::new(marker));
+    let log_folder = log_directory(&arguments.label);
+    log_to(&log_folder.join(LOG_NAME));
+    let marker_folder = marker_directory(&arguments.label);
+    let marker = FileMarker::new(marker_folder.join(MARKER_NAME));
+    let own = Own {
+        marker: marker_folder,
+        log: log_folder,
+    };
+    let mut controller = Controller::new(Box::new(SystemFlag), Box::new(marker), Box::new(own));
     controller.recover();
     let listener = match listen(&arguments.label) {
         Ok(listener) => listener,
@@ -225,6 +239,11 @@ pub fn run(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     // ignored: the socket file is recreated at the next start; the flag is already clear
     let _ = std::fs::remove_file(socket_path(&arguments.label));
     log::event("powerd.stopped", &[]);
+    if server.removed()
+        && let Err(error) = folders::remove(&socket_directory(&arguments.label), 0)
+    {
+        log::failure("powerd.remove_failed", &error);
+    }
     ExitCode::SUCCESS
 }
 
@@ -234,30 +253,6 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|text| (*text).to_owned()).collect()
-    }
-
-    #[test]
-    fn a_folder_is_private_when_it_is_the_owners_and_nobody_else_can_write_in_it() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("powerd-private-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        // SAFETY: `getuid` takes nothing and cannot fail.
-        let me = unsafe { libc::getuid() };
-        for (mode, private) in [(0o755, true), (0o700, true), (0o775, false), (0o777, false)] {
-            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode)).unwrap();
-            let metadata = std::fs::symlink_metadata(&root).unwrap();
-            assert_eq!(is_private_to(&metadata, me), private, "mode {mode:o}");
-        }
-        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let metadata = std::fs::symlink_metadata(&root).unwrap();
-        assert!(!is_private_to(&metadata, me + 1), "another owner");
-        let link = root.join("link");
-        std::os::unix::fs::symlink(&root, &link).unwrap();
-        assert!(
-            !is_private_to(&std::fs::symlink_metadata(&link).unwrap(), me),
-            "a link"
-        );
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

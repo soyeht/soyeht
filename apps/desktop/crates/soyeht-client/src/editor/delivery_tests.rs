@@ -213,7 +213,7 @@ fn what_the_engine_refuses_stays_on_screen_and_typing_pauses() {
     assert_eq!(paused(&state), Some((why, true, false)));
     assert!(unsent(&state));
     assert!(type_text(&mut state, "y").is_empty());
-    assert!(state.editors.replay("e1", false).is_empty());
+    assert!(!sends(&state.editors.replay("e1", false)));
     // The undo that was not taken does not leave the keys after it waiting.
     assert!(!state.editors.file("main").unwrap().is_landing());
     // Nor does a page nobody asked a discard for take the text away.
@@ -248,18 +248,22 @@ fn what_is_asked_before_or_while_typing_is_paused_is_not_done_later() {
     type_text(&mut state, "x");
     // Asked while the write was on its way.
     assert!(file_mut(&mut state).close().is_empty());
-    assert!(state.close_workspace_effects("w").is_empty());
+    assert!(state.close_workspace_effects("w", &[]).is_empty());
     refuse(&mut state, Because::Other);
-    // Asked while typing is paused.
-    assert!(file_mut(&mut state).close().is_empty());
-    assert!(file_mut(&mut state).save().is_empty());
-    assert!(state.close_workspace_effects("w").is_empty());
+    // Asked while typing is paused: at most said.
+    assert!(!sends(&file_mut(&mut state).close()));
+    assert!(!sends(&file_mut(&mut state).save()));
+    assert!(!sends(&state.close_workspace_effects("w", &[])));
     file_mut(&mut state).try_again();
     let effects = answer(&mut state, written("main", "e1", 2, 1));
-    let asked = effects
+    assert!(!sends(&effects), "{effects:?}");
+}
+
+/// Whether the effects ask the engine for anything.
+fn sends(effects: &[Effect]) -> bool {
+    effects
         .iter()
-        .any(|effect| matches!(effect, Effect::Send(_)));
-    assert!(!asked, "{effects:?}");
+        .any(|effect| matches!(effect, Effect::Send(_)))
 }
 
 #[test]
@@ -386,7 +390,7 @@ fn no_preview_takes_the_place_of_text_still_on_its_way() {
 }
 
 /// The engine's list of tabs: the one of `e1`, a preview at `revision` or permanent.
-fn listed(state: &mut State, preview: Option<&str>) {
+pub(super) fn listed(state: &mut State, preview: Option<&str>) {
     let tab = json!({
         "paneId": "e1", "fileId": "main", "path": "src/main.rs",
         "preview": preview.is_some(), "previewRevision": preview
@@ -526,7 +530,7 @@ fn an_undo_is_not_taken_while_nothing_can_be_sent_and_no_key_waits_for_it() {
     let mut state = ab();
     disconnect(&mut state);
     type_text(&mut state, "x");
-    assert!(state.editors.replay("e1", false).is_empty());
+    assert!(!sends(&state.editors.replay("e1", false)));
     type_text(&mut state, "y");
     assert_eq!(page_text(&state), ["xyab"]);
 

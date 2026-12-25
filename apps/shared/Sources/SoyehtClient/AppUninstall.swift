@@ -38,21 +38,25 @@
     @ObservationIgnored private let window: Int32
     @ObservationIgnored private let quit: @MainActor () -> Void
     @ObservationIgnored private let otherCopy: @MainActor () -> Int32?
+    /// Asked about typed text only the app has, before the command is started.
+    @ObservationIgnored private let rule: QuitRule?
 
-    public convenience init() {
+    public convenience init(quitting rule: QuitRule) {
       self.init(
         command: BundledEngineService(), window: ProcessInfo.processInfo.processIdentifier,
-        quit: { NSApplication.shared.terminate(nil) }, otherCopy: Self.runningCopy)
+        quit: { NSApplication.shared.terminateFromRunLoop() }, otherCopy: Self.runningCopy,
+        rule: rule)
     }
 
     public init(
       command: BundledEngineService?, window: Int32, quit: @escaping @MainActor () -> Void,
-      otherCopy: @escaping @MainActor () -> Int32? = { nil }
+      otherCopy: @escaping @MainActor () -> Int32? = { nil }, rule: QuitRule? = nil
     ) {
       self.command = command
       self.window = window
       self.quit = quit
       self.otherCopy = otherCopy
+      self.rule = rule
     }
 
     /// The process of another running copy of this app, opened with `open -n` or from another
@@ -127,6 +131,10 @@
         return
       }
       phase = .working
+      guard await rule?.mayEnd() ?? true else {
+        phase = .asking
+        return
+      }
       do {
         try await command.uninstall(
           after: window, deletingData: deletingData, deletingProjects: deletesProjects)
@@ -135,6 +143,7 @@
       } catch {
         clientLogger.notice(
           "mac.uninstall_failed kind=\(ServiceCommandError.logKind(error), privacy: .public)")
+        rule?.stays()
         phase = .notStarted
       }
     }

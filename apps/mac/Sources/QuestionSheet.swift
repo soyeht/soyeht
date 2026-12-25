@@ -88,6 +88,14 @@ private struct QuestionSheet: View {
   }
 }
 
+/// The same surface for a question put outside the view tree (`QuitDelegate`).
+@MainActor func questionContent(
+  _ question: QuestionPresentation,
+  answer: @escaping @MainActor (QuestionPresentation.Answer) async -> Void
+) -> some View {
+  QuestionSheet(question: question, asking: true, answer: answer)
+}
+
 private struct QuestionSheetHost: ViewModifier {
   let question: QuestionPresentation?
   let answer: @MainActor (QuestionPresentation.Answer) async -> Void

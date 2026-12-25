@@ -56,6 +56,18 @@ pub enum Action {
 const HELD_ACTIONS: usize = 1000;
 
 impl Action {
+    /// Whether the action is a key that types, or takes back what was typed.
+    fn types(&self) -> bool {
+        matches!(
+            self,
+            Self::Insert(_)
+                | Self::Paste(_)
+                | Self::Delete { .. }
+                | Self::DeleteWord { .. }
+                | Self::Replay { .. }
+        )
+    }
+
     /// The bytes of text the action inserts.
     fn inserted_bytes(&self) -> usize {
         match self {
@@ -90,6 +102,11 @@ impl Action {
 impl EditorFile {
     /// Does `action`, or keeps it until the caret that is on its way has landed.
     pub fn act(&mut self, action: Action) -> Vec<Effect> {
+        // Said when the key is pressed: one that waits for a jump was pressed before a close
+        // that comes after it, and doing it later calls nothing off.
+        if action.types() {
+            self.closes.typed();
+        }
         if self.is_landing() || !self.held.is_empty() {
             self.hold(action);
             return Vec::new();

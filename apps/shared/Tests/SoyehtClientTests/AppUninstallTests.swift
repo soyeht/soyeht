@@ -39,7 +39,7 @@
 
   @MainActor private func flow(
     _ runner: ScriptedUninstall?, _ quits: Quits,
-    otherCopy: @escaping @MainActor () -> Int32? = { nil }
+    otherCopy: @escaping @MainActor () -> Int32? = { nil }, rule: QuitRule? = nil
   ) -> AppUninstall {
     AppUninstall(
       command: runner.map {
@@ -47,7 +47,7 @@
           command: URL(fileURLWithPath: "/Applications/Soyeht Next.app/Contents/MacOS/soyeht"),
           profile: .prod, dataDirectory: data, runner: $0)
       },
-      window: 4321, quit: { quits.count += 1 }, otherCopy: otherCopy)
+      window: 4321, quit: { quits.count += 1 }, otherCopy: otherCopy, rule: rule)
   }
 
   private func arguments(_ extra: [String]) -> [String] {
@@ -91,6 +91,48 @@
     runner.succeedFromNowOn()
     await uninstall.uninstall(deletingData: false)
     #expect(quits.count == 1)
+  }
+
+  @MainActor private final class Answers {
+    var next = QuestionPresentation.Answer.dismiss
+    var asked = 0
+    var replies: [Bool] = []
+  }
+
+  @MainActor @Test func typedTextIsAskedAboutBeforeTheCommandWhichCannotBeCalledOff() async throws {
+    let engine = try await FakeFileEngine.typedOffline()
+    let (runner, quits, answers) = (
+      ScriptedUninstall(failing: .failed(status: 1, detail: "no")),
+      Quits(), Answers()
+    )
+    let rule = QuitRule(
+      clients: { [engine.client] }, bound: .milliseconds(20),
+      ask: { _ in
+        answers.asked += 1
+        return answers.next
+      })
+    let uninstall = flow(runner, quits, rule: rule)
+    uninstall.ask()
+
+    await uninstall.uninstall(deletingData: true)
+    #expect(runner.asked.isEmpty && quits.count == 0, "kept: nothing is started")
+    #expect(uninstall.message == nil)
+    uninstall.cancel()
+    #expect(!uninstall.isPresented)
+
+    // The command refuses after a yes: a later quit asks again.
+    answers.next = .confirm
+    uninstall.ask()
+    await uninstall.uninstall(deletingData: false)
+    #expect(uninstall.message == ClientPolicy.uninstallNotStarted)
+    #expect(rule.quitRequested { answers.replies.append($0) } == .later)
+    try await waitUntil { answers.replies == [true] }
+    #expect(answers.asked == 3)
+
+    runner.succeedFromNowOn()
+    await uninstall.uninstall(deletingData: false)
+    #expect(quits.count == 1 && answers.asked == 4)
+    #expect(rule.quitRequested { answers.replies.append($0) } == .now, "agreed to just before")
   }
 
   @MainActor private final class Copies {

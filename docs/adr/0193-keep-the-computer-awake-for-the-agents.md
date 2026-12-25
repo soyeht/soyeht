@@ -203,6 +203,20 @@ the flag on for good.
 
 The helper is security-sensitive code and its slice is reviewed as such.
 
+## Changed since
+
+Uninstalling removes the helper (contract 27, section 4, "Removing the helper"). The protocol has a
+third request, `remove`, answered `removed` or `error`, accepted from the same callers as the other
+two and from no one else; "no other request" and "two requests" above no longer hold. The marker, the
+socket and the log are root's, so only the helper can delete them without a password, and
+unregistering stops the daemon but deletes nothing it wrote. The command line is not one of the
+callers, so it has the engine say it (`soyeht-engine --remove-power-helper`), and it has the app
+unregister the daemon. The cost: any program of the console user can run that mode of the engine. It
+could already turn keep-awake off through the engine; what is new is that the helper's marker and log
+folders are deleted. A helper that deletes when its own program lies in a Trash folder, for the app
+that is dragged there, was considered and refused: a root program that deletes because of where a file
+lies is a larger risk than what it would clean.
+
 ## Slices
 
 1. This ADR, contract 27, the settings, the status and the event, the platform seam, the engine and

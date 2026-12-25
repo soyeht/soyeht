@@ -38,6 +38,7 @@ mod login_start;
 pub(crate) mod machines;
 mod menus;
 mod pane_keys;
+pub(crate) mod quit;
 mod text_input;
 mod web;
 pub(crate) use pane_keys::{
@@ -107,10 +108,13 @@ pub struct Workbench {
     pub(crate) field_request: Option<FocusHandle>,
     /// Whether a sheet that owns the keys holds the keyboard (`hold_sheet_keys`).
     pub(crate) sheet_holds_keys: bool,
+    /// Where a request to quit stands.
+    pub(crate) quit: quit::QuitUi,
     /// The picker of another machine's folders while it is open.
     pub(crate) folder_choice: Option<crate::folder_flow::FolderChoice>,
     /// The workspace whose close waits for the person's answer to its question.
-    pub(crate) closing_workspace: Option<String>,
+    /// The workspace whose close waits for an answer, and the panes its question names.
+    pub(crate) closing_workspace: Option<(String, Vec<String>)>,
     /// The name of a workspace or pane being edited in place.
     pub(crate) rename: Option<Rename>,
     /// What each workspace's editor place keeps of its project panel.
@@ -226,6 +230,7 @@ impl Workbench {
             focus_request: None,
             field_request: None,
             sheet_holds_keys: false,
+            quit: quit::QuitUi::default(),
             folder_choice: None,
             closing_workspace: None,
             rename: None,

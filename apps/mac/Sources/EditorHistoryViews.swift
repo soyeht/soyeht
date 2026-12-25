@@ -79,7 +79,8 @@ struct EditorHistorySheet: View {
           Text(version.author.name)
             .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
           Spacer()
-          Text("r\(identifier: version.revision)").font(MacTheme.mono(MacTheme.TypeScale.micro))
+          // The number orders the versions; it is not the file's revision (ADR 0047).
+          Text("v\(identifier: version.revision)").font(MacTheme.mono(MacTheme.TypeScale.micro))
         }
         Text(historyTime(version.createdAt))
           .font(MacTheme.ui(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.secondary)
@@ -108,7 +109,7 @@ struct EditorHistorySheet: View {
   }
 
   private var previewTitle: String {
-    selected.map { "Revision \($0.revision) · \($0.author.name)" } ?? "Select a version"
+    selected.map { "Version \($0.revision) · \($0.author.name)" } ?? "Select a version"
   }
 
   private func loadFirstPage() async {
@@ -158,22 +159,24 @@ struct EditorConflictSheet: View {
   @State private var draft: FileReadResult?
   @State private var disk: FileReadResult?
   @State private var problem: String?
+  @State private var choosing = false
 
   var body: some View {
     VStack(spacing: MacTheme.Space.x12) {
       conflictTitle
       HStack(spacing: MacTheme.Space.x10) {
         EditorVersionPreview(
-          title: "Your draft · r\(file.revision)", viewport: draft,
+          title: "Your draft · r\(draft?.file.revision ?? file.revision)", viewport: draft,
           placeholder: "Loading preserved draft")
         EditorVersionPreview(
-          title: "On disk · r\(file.diskRevision)", viewport: disk,
+          title: "On disk · r\(disk?.file.diskRevision ?? file.diskRevision)", viewport: disk,
           placeholder: "Loading disk version")
       }
       conflictFooter
     }
     .padding(MacTheme.Space.x14).macSheetSurface(.editorConflict).closesOnEscape { dismiss() }
-    .task(id: file.diskRevision) { await load() }
+    // Either text can change while the sheet is open, and a refused choice is how some are learned.
+    .task(id: "\(file.revision):\(file.diskRevision)") { await load() }
   }
 
   private var conflictTitle: some View {
@@ -184,7 +187,7 @@ struct EditorConflictSheet: View {
         Text("Choose how to continue")
           .font(MacTheme.ui(MacTheme.TypeScale.title, weight: .bold))
           .foregroundStyle(MacTheme.ink)
-        Text("The disk changed after your draft. Both versions are preserved.")
+        Text(FileNotice.conflictText(canChoose: client.offersConflictChoice))
           .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
       }
       Spacer()
@@ -198,11 +201,24 @@ struct EditorConflictSheet: View {
           MacTheme.danger)
       }
       Spacer()
-      Button("Return to editing") { dismiss() }.buttonStyle(.floatingSecondary)
-      Button(ClientPolicy.editorConflictKeepDraft) { Task { await keepDraft() } }
-        .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
-        .buttonStyle(.floatingPrimary).disabled(draft == nil || disk == nil)
+      // An engine that takes no choice is offered none; the line above says why.
+      if client.offersConflictChoice {
+        choiceButton(ClientPolicy.editorConflictUseDisk, keep: .disk)
+        choiceButton(ClientPolicy.editorConflictKeepDraft, keep: .draft)
+      }
+      // Return presses the unseen button behind this one; Escape closes the sheet. Neither chooses.
+      Button("Return to editing") { dismiss() }
+        .buttonStyle(.floatingPrimary)
+        .background {
+          Button("Return to editing") { dismiss() }
+            .keyboardShortcut(.defaultAction).opacity(0).accessibilityHidden(true)
+        }
     }
+  }
+
+  private func choiceButton(_ title: String, keep: FileConflictChoice) -> some View {
+    Button(title) { Task { await choose(keep) } }
+      .buttonStyle(.floatingSecondary).disabled(shown == nil || choosing)
   }
 
   private func load() async {
@@ -212,11 +228,20 @@ struct EditorConflictSheet: View {
     } catch { problem = error.localizedDescription }
   }
 
-  private func keepDraft() async {
+  /// What a choice made now names: the two texts the sheet shows.
+  private var shown: SoyehtProtocol.FileDocument? {
+    SoyehtProtocol.FileDocument.comparing(draft: draft, disk: disk)
+  }
+
+  private func choose(_ keep: FileConflictChoice) async {
+    guard let shown else { return }
+    choosing = true
+    problem = nil
     do {
-      _ = try await client.keepEditorDraft(fileId: file.fileId, baseRevision: file.revision)
+      try await client.resolveEditorConflict(keeping: keep, of: shown)
       dismiss()
     } catch { problem = error.localizedDescription }
+    choosing = false
   }
 }
 

@@ -8,6 +8,7 @@
 //! - [`server`]: the Unix socket, the bounded lines and the heartbeat clock.
 //! - [`admission`]: who is let in, as pure rules.
 //! - [`marker`]: the file that says the flag is the helper's.
+//! - [`folders`]: the helper's own folders, and how an uninstall deletes them.
 //! - `macos`: the system calls: the flag, the console user, the peer's credentials and code
 //!   signature, the heat.
 //!
@@ -17,6 +18,8 @@ pub mod admission;
 pub mod controller;
 #[cfg(test)]
 mod fakes;
+#[cfg(unix)]
+pub mod folders;
 #[cfg(unix)]
 pub mod marker;
 #[cfg(unix)]

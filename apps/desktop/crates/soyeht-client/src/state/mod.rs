@@ -65,6 +65,10 @@ pub struct State {
     pub connection: Connection,
     /// The failure line; set only through [`State::report`], so each one is also logged.
     pub(crate) problem: Option<String>,
+    /// Whether that line is the editor's, about text of the person's (`State::request_failed`).
+    pub(crate) editor_line: bool,
+    /// The files that line names as gone with their text (`State::report_lost`).
+    pub(crate) lost: Vec<String>,
     /// What the weights of an arrangement, and the stage, are measured with, by whether the
     /// project panel of an editor is shown; the window sets it.
     sizing: fn(bool) -> crate::layout::Sizing,
@@ -163,6 +167,8 @@ impl Default for State {
         Self {
             connection: Connection::Connecting,
             problem: None,
+            editor_line: false,
+            lost: Vec::new(),
             sizing: |_| crate::layout::Sizing::default(),
             hidden_panels: HashSet::new(),
             workspaces: Vec::new(),
@@ -371,11 +377,11 @@ impl State {
         self.forget_requests();
         // A cancel in flight is lost with the connection, and so is the pane it would close.
         self.race_closing.clear();
-        self.editors.connection_lost();
+        let effects = self.editors.connection_lost();
         self.trust.connection_lost();
         self.pairing.connection_lost();
         self.keep_awake.disconnected();
-        Vec::new()
+        effects
     }
 
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
@@ -558,7 +564,7 @@ impl State {
         self.adopt_moves(snapshot.moves);
         self.adopt_tasks(&snapshot.tasks, &snapshot.attention);
         effects.extend(self.editors.adopt(snapshot.files, &self.panes));
-        self.writings.adopt(snapshot.writing);
+        self.writings.adopt(snapshot.writing, &self.editors);
         self.trust.adopt(snapshot.trust);
         let focus = snapshot.focus;
         let keep =
@@ -673,8 +679,7 @@ impl State {
                 self.upsert_pane(serde_json::from_value::<PaneUpdatedEvent>(params)?.pane)
             }
             EventName::PaneClosed => {
-                self.remove_pane(&serde_json::from_value::<PaneClosedEvent>(params)?.pane_id);
-                Vec::new()
+                self.remove_pane(&serde_json::from_value::<PaneClosedEvent>(params)?.pane_id)
             }
             EventName::PaneStateChanged => {
                 self.change_pane_state(serde_json::from_value(params)?);

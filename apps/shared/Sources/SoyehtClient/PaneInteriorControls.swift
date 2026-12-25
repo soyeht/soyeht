@@ -63,6 +63,11 @@ public struct PanePillButtonStyle: ButtonStyle {
       well: style.well, danger: style.danger)
   }
 
+  /// The same pill in another role.
+  func with(_ role: Role) -> PanePillButtonStyle {
+    PanePillButtonStyle(role, font: font, ink: ink, face: face, well: well, danger: danger)
+  }
+
   public func makeBody(configuration: Configuration) -> some View {
     PanePill(
       label: configuration.label, pressed: configuration.isPressed, font: font,

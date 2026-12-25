@@ -26,10 +26,6 @@ impl Closing {
     }
 }
 
-/// Where a workspace's folder lives, as its question says it: on this computer, since the
-/// engine runs here. The Mac and iOS clients say "the computer" (the vector's `places`).
-const FOLDER_PLACE: &str = "this computer";
-
 /// The question closing a workspace asks. Closing it closes every pane in it, so it asks
 /// whenever it holds one, whether or not anything runs there; a workspace with no pane closes at
 /// once. Its folder and files are not touched. Only a person's own close asks: the engine's
@@ -45,8 +41,9 @@ pub fn workspace_confirmation(name: &str, pane_count: usize) -> Closing {
     };
     Closing::Confirm {
         title: format!("Close {name}?"),
+        // "The computer", not "this computer": the engine in view may run on another one.
         message: format!(
-            "The processes in {panes} will be terminated. The folder stays on {FOLDER_PLACE}."
+            "The processes in {panes} will be terminated. The folder stays on the computer."
         ),
         confirm_title: "Close workspace".to_owned(),
     }
@@ -81,7 +78,8 @@ mod tests {
 
     #[test]
     fn a_workspace_asks_as_the_vector_says() {
-        let place = text(&crate::testing::vector("pane-close")["places"]["desktop"]).to_owned();
+        // One word for every client, under the key the Mac's test reads.
+        let place = text(&crate::testing::vector("pane-close")["places"]["mac"]).to_owned();
         let cases = cases("pane-close", "workspaces");
         assert!(!cases.is_empty());
         for case in cases {
