@@ -152,9 +152,10 @@
 
   /// Without a structure a screenplay and a presentation show nothing, so the engine is asked.
   @MainActor @Test func aPausedPaneThatHasNoStructureAsksForOne() async throws {
-    let (_, client) = try await paneWithTextTypedOnAnotherFile(.screenplay)
+    let (pane, client) = try await paneWithTextTypedOnAnotherFile(.screenplay)
     client.writingDocuments["file-1"]?.structure = nil
-    #expect(try await client.loadWritingStructure(fileId: "file-1") != nil)
+    let structure = try await client.loadWritingStructure(fileId: "file-1")
+    #expect(structure?.document.file.revision == "\(pane.engine.revision)")
   }
 
   /// The person confirms twice while the file is read slowly, and types after the first one is

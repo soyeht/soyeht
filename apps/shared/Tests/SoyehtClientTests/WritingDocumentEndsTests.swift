@@ -185,8 +185,7 @@
     try await client.goToEditorLine("file-1", line: 2_999)
     let page = engine.view?.viewport?.fromLine
     #expect(page != 0)
-    // The engine of these tests has no structure to give.
-    await #expect(throws: ClientFailure.self) { try await client.loadWritingPane("pane-1") }
+    try await client.loadWritingPane("pane-1")
     #expect(engine.view?.viewport?.fromLine == page)
   }
 
