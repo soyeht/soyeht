@@ -70,13 +70,22 @@ public struct QuestionPresentation: Equatable, Identifiable, Sendable {
     started || kind(of: answer) != .destructive
   }
 
-  /// The two questions the app asks at launch, over whatever the person is doing.
-  private var appearsByItself: Bool { self == .loginStart || self == .appMove }
+  private static let moveReportID = "app-move-report:"
+  private static let consentID = "record-consent:"
+
+  /// What the app raises by itself, over whatever the person is typing: the two questions at
+  /// launch and the report of a move.
+  private var appearsByItself: Bool {
+    self == .loginStart || self == .appMove || id.hasPrefix(Self.moveReportID)
+  }
+
+  /// Consent is given by choosing it.
+  private var asksConsent: Bool { id.hasPrefix(Self.consentID) }
 
   /// The keys that give `answer`.
   public func keys(of answer: Answer) -> [Key] {
     var keys: [Key] = []
-    if answer == primary, !appearsByItself { keys.append(.returnKey) }
+    if answer == primary, !appearsByItself, !asksConsent { keys.append(.returnKey) }
     if answer == .dismiss { keys.append(.escape) }
     if kind(of: answer) == .destructive { keys.append(.commandDelete) }
     return keys
@@ -123,7 +132,7 @@ public struct QuestionPresentation: Equatable, Identifiable, Sendable {
   /// Before an experiment starts to record what a pane shows.
   public static func recordingConsent(for mode: PaneMode, about paneId: String) -> Self {
     Self(
-      id: "record-consent:" + paneId,
+      id: consentID + paneId,
       title: ExperimentCapturePresentation.consentTitle(for: mode),
       message: ExperimentCapturePresentation.consentMessage(for: mode),
       confirmTitle: "Start recording", dismissTitle: ClientPolicy.cancel)
@@ -178,7 +187,7 @@ public struct QuestionPresentation: Equatable, Identifiable, Sendable {
   /// A move that did not end in a new copy opening.
   public static func appMoveReport(title: String, report: String, offersRetry: Bool) -> Self {
     Self(
-      id: "app-move-report:" + title, title: title,
+      id: moveReportID + title, title: title,
       message: offersRetry ? report + " " + ClientPolicy.appMoveFailedLater : report,
       confirmTitle: offersRetry ? ClientPolicy.tryAgain : nil, dismissTitle: ClientPolicy.ok)
   }

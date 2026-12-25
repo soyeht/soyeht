@@ -21,6 +21,11 @@ private let questions: [QuestionPresentation] = [
   .removingMachine("studio", notes: [], about: "m1"), .revokingDevice,
 ]
 
+/// Raised by the app over whatever the person is typing, or asking consent.
+private let withoutReturn: Set<String> = [
+  "login-start", "app-move", "app-move-report:Failed", "app-move-report:Moved", "record-consent:p",
+]
+
 @Test(arguments: questions)
 func aQuestionHasOneInkButtonAtTheTrailingEdgeAndNeverOneThatLosesSomething(
   question: QuestionPresentation
@@ -35,11 +40,12 @@ func aQuestionHasOneInkButtonAtTheTrailingEdgeAndNeverOneThatLosesSomething(
     #expect(question.keys(of: .confirm) == [.commandDelete])
     #expect(question.keys(of: .dismiss) == [.returnKey, .escape])
   } else if question.confirmTitle != nil {
-    let atLaunch = question == .loginStart || question == .appMove
-    #expect(question.keys(of: .confirm) == (atLaunch ? [] : [.returnKey]))
+    let noReturn = withoutReturn.contains(question.id)
+    #expect(question.keys(of: .confirm) == (noReturn ? [] : [.returnKey]))
     #expect(question.keys(of: .dismiss) == [.escape])
   } else {
-    #expect(question.keys(of: .dismiss) == [.returnKey, .escape])
+    let byItself = withoutReturn.contains(question.id)
+    #expect(question.keys(of: .dismiss) == (byItself ? [.escape] : [.returnKey, .escape]))
   }
 }
 
@@ -72,6 +78,18 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
   #expect(QuestionPresentation.loginStart.label(of: .confirm) == ClientPolicy.loginStartTurnOn)
   #expect(QuestionPresentation.appMove.message == ClientPolicy.appMoveSummary)
   #expect(QuestionPresentation.appMove.label(of: .confirm) == ClientPolicy.appMoveAction)
+}
+
+@Test func neitherAReportOfAMoveNorConsentIsAnsweredByReturn() {
+  let asked: [QuestionPresentation] = [
+    .appMoveReport(title: "T", report: "No.", offersRetry: true),
+    .appMoveReport(title: "T", report: "Open it.", offersRetry: false),
+    .recordingConsent(for: .agent, about: "p"),
+  ]
+  for question in asked {
+    #expect(question.answers.allSatisfy { !question.keys(of: $0).contains(.returnKey) })
+    #expect(question.keys(of: .dismiss) == [.escape])
+  }
 }
 
 @Test func replacingAndClosingKeepTheSafeAnswerOnReturn() {

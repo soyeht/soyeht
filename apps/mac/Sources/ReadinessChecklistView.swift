@@ -14,6 +14,9 @@ struct ReadinessChecklistView: View {
   /// While the engine does not answer, the checklist also offers to copy the diagnostics: the
   /// empty workspace asks for it, Preferences has a section of its own.
   var offersDiagnostics = false
+  /// The empty workspace draws the checklist on a pane's flat interior, Preferences on its own
+  /// surface: each gives the buttons its style.
+  var onPane = false
   @Environment(EngineServiceSetup.self) private var service
 
   var body: some View {
@@ -25,16 +28,16 @@ struct ReadinessChecklistView: View {
           .accessibilityIdentifier("readiness-headline")
         Spacer()
         Button("Check again") { client.refreshReadiness() }
-          .buttonStyle(.paneSecondary)
+          .checklistButton(onPane: onPane)
           .accessibilityIdentifier("readiness-refresh")
       }
       group(checklist.rows.filter { $0.kind != .harness })
       if engine == .thisComputerDown, service.offersStart {
-        EngineStartRow(setup: service)
+        EngineStartRow(setup: service, onPane: onPane)
       }
       if engine == .thisComputerDown, offersDiagnostics {
         DiagnosticsCopyAction(identifier: "readiness-diagnostics-copy")
-          .buttonStyle(.paneSecondary)
+          .checklistButton(onPane: onPane)
           .frame(maxWidth: .infinity, alignment: .leading)
           .readinessRow(identifier: "readiness-diagnostics")
       }
@@ -65,6 +68,18 @@ struct ReadinessChecklistView: View {
 }
 
 extension View {
+  /// The style of a button of the checklist on its surface. On a pane, ink on the one that moves
+  /// the setup on (`leads`).
+  @ViewBuilder fileprivate func checklistButton(onPane: Bool, leads: Bool = false) -> some View {
+    if !onPane {
+      buttonStyle(.floatingSecondary)
+    } else if leads {
+      buttonStyle(.panePrimary)
+    } else {
+      buttonStyle(.paneSecondary)
+    }
+  }
+
   /// A row of the setup list: flat, with a hairline under it.
   fileprivate func readinessRow(identifier: String) -> some View {
     padding(.horizontal, MacTheme.Space.x10)
@@ -139,6 +154,7 @@ private struct ReadinessRowView: View {
 /// background start (or whose start failed). It is a button, never an automatic registration.
 private struct EngineStartRow: View {
   let setup: EngineServiceSetup
+  let onPane: Bool
   @Environment(AppRelocation.self) private var relocation
 
   var body: some View {
@@ -151,12 +167,12 @@ private struct EngineStartRow: View {
       if setup.phase == .moveFirst {
         if relocation.canMove {
           Button(ClientPolicy.appMoveAction) { Task { await relocation.move() } }
-            .buttonStyle(.panePrimary)
+            .checklistButton(onPane: onPane, leads: true)
             .accessibilityIdentifier("engine-service-move")
         }
       } else {
         Button(buttonTitle) { Task { await setup.enable() } }
-          .buttonStyle(.panePrimary)
+          .checklistButton(onPane: onPane, leads: true)
           .accessibilityIdentifier("engine-service-start")
       }
     }
