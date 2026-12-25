@@ -25,11 +25,10 @@ impl Harness {
         let typed = rig.path.join("typed");
         let kept = rig.path.join("launch-binding");
         let done = rig.path.join("launch-done");
-        write_script(
+        Rig::write_stand_in(
             &rig.path.join("bin").join("claude"),
             &format!(
-                "#!/bin/sh\ncase \"$1\" in --version) echo stand-in; exit 0;; esac\n\
-                 stty raw -echo\nprintf '%s' \"$SOYEHT_PANE_BINDING\" > '{}'\n: > '{}'\n: > '{}'\n\
+                "stty raw -echo\nprintf '%s' \"$SOYEHT_PANE_BINDING\" > '{}'\n: > '{}'\n: > '{}'\n\
                  exec cat >> '{2}'\n",
                 kept.display(),
                 done.display(),

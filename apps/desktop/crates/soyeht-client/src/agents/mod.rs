@@ -4,7 +4,7 @@
 use crate::{
     Command,
     agent::{self, AgentView},
-    layout,
+    layout, new_terminal,
     state::{Connection, Effect, Expected, State, same_panes},
     switch::{HarnessSwitchView, Phase},
 };
@@ -222,17 +222,6 @@ impl State {
         Some(workspace_id)
     }
 
-    /// What a pane split from `pane_id` is made like: the same kind (the harness of an agent, none
-    /// for a terminal) and the folder the pane is in, when it has one.
-    pub fn split_template(&self, pane_id: &str) -> (Option<String>, Option<String>) {
-        let pane = self.pane(pane_id);
-        let harness = pane.and_then(|pane| pane.agent.as_ref().map(|agent| agent.harness.clone()));
-        let cwd = pane
-            .map(|pane| pane.cwd.clone())
-            .filter(|cwd| !cwd.is_empty());
-        (harness, cwd)
-    }
-
     /// The request that opens the pane `ticket` waits for: an agent running `harness`, else a
     /// terminal. A pane starts in the folder it is asked for (a split's: that of the pane it
     /// splits), else in the folder of its workspace, as the Mac asks.
@@ -243,24 +232,48 @@ impl State {
         cwd: Option<String>,
         ticket: u64,
     ) -> Command {
-        let cwd = cwd.or_else(|| {
-            self.workspace(&workspace_id)
-                .map(|workspace| workspace.path.clone())
-        });
         match harness {
             Some(harness) => Command::CreateAgent {
+                cwd: self.pane_folder(&workspace_id, cwd),
                 workspace_id,
                 acknowledged: self.acknowledged_package(&harness),
                 harness,
-                cwd,
                 ticket,
             },
             None => Command::CreateTerminal {
+                cwd: self.pane_folder(&workspace_id, cwd),
                 workspace_id,
-                cwd,
+                harness: None,
                 ticket,
             },
         }
+    }
+
+    /// The request that opens a terminal running `harness` in the folder of `workspace_id`, for
+    /// `ticket`; `None`, and nothing is to be created, while [`new_terminal::blocker`] stops it.
+    pub fn open_harness_terminal_request(
+        &self,
+        workspace_id: String,
+        harness: String,
+        ticket: u64,
+    ) -> Option<Command> {
+        let cwd = self.pane_folder(&workspace_id, None);
+        let directory = cwd.as_deref().unwrap_or_default();
+        new_terminal::blocker(self.harnesses(), directory, &harness)
+            .is_none()
+            .then_some(Command::CreateTerminal {
+                workspace_id,
+                harness: Some(harness),
+                cwd,
+                ticket,
+            })
+    }
+
+    fn pane_folder(&self, workspace_id: &str, cwd: Option<String>) -> Option<String> {
+        cwd.or_else(|| {
+            self.workspace(workspace_id)
+                .map(|workspace| workspace.path.clone())
+        })
     }
 
     /// The engine answered request `ticket` with the pane it opened.
@@ -426,7 +439,10 @@ impl State {
                         to: running.to_harness.clone(),
                         phase: Phase::Switching,
                         reason: None,
+                        restored: false,
                     });
+                // An answer still on its way was lost with the old connection.
+                view.switch_request = None;
             }
         }
         for entry in requests {
@@ -758,5 +774,8 @@ pub(crate) fn observe_turn(view: &mut AgentView, pane: &Pane) {
 mod hidden_tests;
 #[cfg(test)]
 mod session_tests;
+mod split;
+#[cfg(test)]
+mod split_tests;
 #[cfg(test)]
 mod tests;

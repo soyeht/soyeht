@@ -164,18 +164,8 @@ struct SoyehtMacApp: App {
       .task { await engineService.refresh() }
       .task { await appRelocation.removeLeftovers() }
       .task { await crashNotice.start() }
-      .alert(
-        ClientPolicy.loginStartQuestion,
-        isPresented: Binding(
-          get: { engineService.shouldAsk && !client.connected },
-          set: { _ in })
-      ) {
-        Button(ClientPolicy.loginStartTurnOn) { Task { await engineService.enable() } }
-        Button(ClientPolicy.loginStartNotNow, role: .cancel) { engineService.decline() }
-      } message: {
-        Text(verbatim: ClientPolicy.loginStartSummary + " " + ClientPolicy.loginStartLater)
-      }
-      .modifier(AppRelocationAlerts(relocation: appRelocation))
+      .modifier(
+        AppQuestions(relocation: appRelocation, engineService: engineService, client: client))
   }
 
   /// Cycles the installed engines. With only one installed, the install step of another opens
@@ -204,49 +194,24 @@ struct SoyehtMacApp: App {
   }
 }
 
-/// The questions of a released app that runs outside Applications (ADR 0120): the one offer, the
-/// confirmation before a copy there is replaced, and the message when a move did not end in a new
-/// copy opening. Each alert is shown for as long as the state asks it; the buttons change the state.
-private struct AppRelocationAlerts: ViewModifier {
+/// The questions of the app itself: the move of a released app that runs outside Applications
+/// (ADR 0120) and, from a stable place, whether the engine starts at login. One sheet asks them,
+/// so a question that follows another takes its place.
+private struct AppQuestions: ViewModifier {
   let relocation: AppRelocation
+  let engineService: EngineServiceSetup
+  let client: EngineClient
 
   func body(content: Content) -> some View {
-    content
-      .alert(ClientPolicy.appMoveQuestion, isPresented: shown(\.asksToMove)) {
-        Button(ClientPolicy.appMoveAction) { Task { await relocation.move() } }
-        Button(ClientPolicy.loginStartNotNow, role: .cancel) { relocation.decline() }
-      } message: {
-        Text(verbatim: ClientPolicy.appMoveSummary)
+    let move = relocation.question
+    let question = move ?? engineService.question(engineConnected: client.connected)
+    content.questionSheet(question) { answer in
+      if let move {
+        await relocation.answer(answer, to: move)
+      } else {
+        await engineService.answer(answer)
       }
-      .alert(ClientPolicy.appMoveReplaceQuestion, isPresented: shown(\.asksToReplace)) {
-        Button(ClientPolicy.appMoveReplace, role: .destructive) {
-          Task { await relocation.confirmReplace() }
-        }
-        Button(ClientPolicy.cancel, role: .cancel) { relocation.cancelReplace() }
-      } message: {
-        Text(verbatim: ClientPolicy.appMoveReplaceSummary)
-      }
-      .alert(relocation.reportTitle, isPresented: shown(\.hasReport)) {
-        if relocation.offersRetry {
-          Button(ClientPolicy.tryAgain) {
-            relocation.acknowledge()
-            Task { await relocation.move() }
-          }
-        }
-        Button(ClientPolicy.ok, role: .cancel) { relocation.acknowledge() }
-      } message: {
-        Text(verbatim: messageText)
-      }
-  }
-
-  private var messageText: String {
-    guard let report = relocation.report else { return "" }
-    return relocation.offersRetry ? report + " " + ClientPolicy.appMoveFailedLater : report
-  }
-
-  /// The state decides when an alert shows; a dismissal changes it through a button.
-  private func shown(_ asks: KeyPath<AppRelocation, Bool>) -> Binding<Bool> {
-    Binding(get: { relocation[keyPath: asks] }, set: { _ in })
+    }
   }
 }
 

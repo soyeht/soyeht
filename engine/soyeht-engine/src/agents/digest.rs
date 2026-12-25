@@ -88,6 +88,8 @@ const DIGEST_CACHE_ENTRIES: usize = 256;
 const RACY_WINDOW_SECONDS: i64 = 2;
 
 pub(super) fn executable_digest(path: &Path) -> Result<String> {
+    crate::disk_walk::refuse_under_lock("the digest of a program")
+        .map_err(|refused| errors::internal(refused.to_string()))?;
     static DIGESTS: OnceLock<DigestCache> = OnceLock::new();
     // A clock before the epoch counts as time zero, which settles nothing: no caching.
     let now = SystemTime::now()
@@ -199,6 +201,14 @@ mod tests {
         let replaced = cached_digest(&cache, &path, LONG_AFTER, counted_hash(&hashes)).unwrap();
         assert_ne!(replaced, rewritten, "a replaced file must be hashed again");
         assert_eq!(hashes.get(), 3);
+    }
+
+    #[test]
+    fn a_thread_holding_the_core_lock_cannot_read_a_program() {
+        let path = Fixture::new().executable("agent");
+        let _held = soyeht_process::forbid("Core");
+        let refused = executable_digest(&path).unwrap_err().to_string();
+        assert!(refused.contains("Core lock is held"), "{refused}");
     }
 
     #[test]

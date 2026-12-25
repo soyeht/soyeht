@@ -3,8 +3,10 @@
 //! moved, and what a terminal pane's stream says.
 
 use super::{Effect, State, workspaces};
-use crate::{agent::AgentView, screen::TerminalScreen, streams::StreamOutput};
-use soyeht_protocol::{Pane, PaneMode, PaneStateChangedEvent, WebNavigatedEvent, Workspace};
+use crate::{agent::AgentView, screen::TerminalScreen, streams::StreamOutput, web_host::Badge};
+use soyeht_protocol::{
+    Pane, PaneMode, PaneStateChangedEvent, WebAgentDrivingEvent, WebNavigatedEvent, Workspace,
+};
 
 impl State {
     pub(super) fn close_workspace(&mut self, workspace_id: &str) {
@@ -40,6 +42,30 @@ impl State {
                 pane.generation = generation;
             }
         }
+    }
+
+    /// An agent started or stopped driving a web pane.
+    pub(super) fn web_driving(&mut self, event: WebAgentDrivingEvent) {
+        if event.on {
+            self.agent_driven.insert(event.pane_id.clone());
+            self.agent_driving.insert(event.pane_id, event.domain);
+        } else {
+            self.agent_driving.remove(&event.pane_id);
+        }
+    }
+
+    /// What a web pane says of who drives it, given whether its page is the person's and where
+    /// the page is.
+    pub fn web_badge(&self, pane_id: &str, person_has_control: bool, address: &str) -> Badge {
+        let driving = self.agent_driving.get(pane_id);
+        let domain = driving.and_then(Option::as_deref);
+        Badge::of(person_has_control, driving.is_some(), domain, address)
+    }
+
+    /// Whether the engine has said an agent drove this web pane: its page learns it from here,
+    /// however young it is (`web_host::Handoff`).
+    pub fn agent_has_driven(&self, pane_id: &str) -> bool {
+        self.agent_driven.contains(pane_id)
     }
 
     pub(super) fn change_pane_state(&mut self, event: PaneStateChangedEvent) {
@@ -127,6 +153,8 @@ impl State {
         self.unseen.remove(pane_id);
         self.message_flows.forget(pane_id);
         self.web_permissions.remove(pane_id);
+        self.agent_driven.remove(pane_id);
+        self.agent_driving.remove(pane_id);
         self.commands.remove(pane_id);
         self.editors.pane_closed(pane_id);
         self.writings.forget_pane(pane_id);

@@ -7,6 +7,7 @@ use super::{
     message_flow::{message_chip, message_rim},
     pane_questions::{close_question_strip, question_line},
     race_keep,
+    terminal_harness::running_harness,
     ui::{OwnPress, Typeface, column, header_bar, hint, icon, id, pane_card_shell, row, rule},
 };
 use crate::{
@@ -224,9 +225,10 @@ impl Workbench {
             &pane.state,
             session.is_some_and(|agent| !agent.auth_methods.is_empty()),
             session.is_some_and(|agent| agent.session_id.is_some()),
+            self.state.is_switching(&pane.pane_id),
         );
         let ticker = view
-            .map(|view| view.ticker(pane.title.as_deref()))
+            .map(|view| view.ticker(pane.title.as_deref(), self.pane_folder(&pane.pane_id)))
             .unwrap_or_default();
         let elapsed = view
             .filter(|_| pane.state.is_turn_running())
@@ -266,6 +268,7 @@ impl Workbench {
                 self.state.message_flow(&pane.pane_id),
                 palette,
             ))
+            .children(running_harness(pane, palette))
             .child(doing)
             .children(super::move_cards::move_chip(pane, cx, self, palette))
             .children(mode_chip.map(|chip| header_mode_chip(self, pane, &chip, palette, cx)))

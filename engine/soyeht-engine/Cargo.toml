@@ -10,7 +10,7 @@ publish.workspace = true
 # Checks every event and result against the generated models (ADR 0090). The merge gate
 # builds and tests with it on; a shipping build leaves it off and checks nothing.
 contract-checks = ["soyeht-protocol/contract-checks"]
-test-hooks = ["soyeht-store/test-support"]
+test-hooks = ["soyeht-platform/test-support", "soyeht-store/test-support"]
 
 [[bin]]
 name = "soyeht-fake-worktrunk"
@@ -89,8 +89,6 @@ windows-sys = { workspace = true, features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Console",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

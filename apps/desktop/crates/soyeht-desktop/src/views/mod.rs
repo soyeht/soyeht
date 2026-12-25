@@ -71,6 +71,7 @@ mod slash;
 mod start;
 mod switch_popover;
 mod tasks;
+mod terminal_harness;
 mod terminal_menu;
 mod theme_swatch;
 mod tiles;
@@ -101,6 +102,7 @@ use gpui::{
     prelude::FluentBuilder, px, relative, rgb,
 };
 use soyeht_client::Connection;
+use soyeht_protocol::client_policy::ENGINE_CONNECTING;
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -110,7 +112,7 @@ impl Render for Workbench {
                 .selected_workspace()
                 .map(|workspace| workspace.workspace_id.as_str()),
         );
-        self.hold_trust_keys(window, cx);
+        self.hold_sheet_keys(window, cx);
         crate::inbox_flow::settle(self, window, cx);
         self.apply_focus_request(window, cx);
         let on_stage = self.set_stage();
@@ -274,11 +276,12 @@ impl Workbench {
 /// live connection with no workspace shows the welcome instead.
 pub(crate) fn connection_hint(connection: &Connection) -> Option<&'static str> {
     match connection {
-        Connection::Connecting => Some("Connecting to the engine\u{2026}"),
+        Connection::Connecting => Some(ENGINE_CONNECTING),
         Connection::Starting => Some("Starting the engine\u{2026}"),
         Connection::Connected => None,
-        Connection::Disconnected(_) => {
-            Some("The engine is not running. Start it and this window reconnects.")
-        }
+        Connection::Disconnected(_) => Some(ENGINE_NOT_RUNNING),
     }
 }
+
+/// This computer's engine does not answer, for no reason that is known.
+const ENGINE_NOT_RUNNING: &str = "The engine is not running. Start it and this window reconnects.";

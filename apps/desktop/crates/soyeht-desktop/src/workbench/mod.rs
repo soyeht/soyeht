@@ -102,8 +102,8 @@ pub struct Workbench {
     /// The first field of a form that just opened, which takes the keyboard on the next frame
     /// before any pane does.
     pub(crate) field_request: Option<FocusHandle>,
-    /// Whether the "Trust this folder?" sheet holds the keyboard (`hold_trust_keys`).
-    pub(crate) trust_sheet_holds_keys: bool,
+    /// Whether a sheet that owns the keys holds the keyboard (`hold_sheet_keys`).
+    pub(crate) sheet_holds_keys: bool,
     /// The workspace whose close waits for the person's answer to its question.
     pub(crate) closing_workspace: Option<String>,
     /// The name of a workspace or pane being edited in place.
@@ -143,11 +143,12 @@ pub struct Workbench {
     /// The crash reports the notice "Soyeht closed unexpectedly" shows, none when it is not on
     /// screen (contract 16).
     pub(crate) crash_notice: Vec<String>,
-    /// The move this window runs and its sheet, when there is one (contract 26).
+    /// The open move of the machine in view and its sheet, when there is one (contract 26).
     pub(crate) moving: Option<soyeht_client::r#move::Held>,
     /// The task that hears the carrier of the open move.
     pub(crate) move_updates: Option<Task<()>>,
-    /// The computers a session can move to: none until the window holds more than this one's engine.
+    /// The computers a session of the machine in view can move between, as the machines of the
+    /// window last changed (`machines::hand_to_moves`).
     pub(crate) computers: crate::move_ui::Computers,
     _web_signals: Option<Task<()>>,
     /// Repaints once a second while an agent runs a turn, so the time in its header counts.
@@ -214,7 +215,7 @@ impl Workbench {
             preedit: None,
             focus_request: None,
             field_request: None,
-            trust_sheet_holds_keys: false,
+            sheet_holds_keys: false,
             closing_workspace: None,
             rename: None,
             panels: ProjectPanels::default(),
@@ -289,6 +290,7 @@ impl Workbench {
         }
         crate::pairing_ui::settle(self, cx);
         if self.switch.is_some() {
+            self.settle_switch();
             self.choose_first_harness(cx);
         }
         if repaint {
