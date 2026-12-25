@@ -698,6 +698,7 @@ impl Core {
         crate::terminal_harness::release(self, id);
         crate::rendered_view::forget_pane(self, id);
         self.terminal_status_mut().forget(id);
+        self.foreground_mut().forget(id);
         self.supervisor_retry.dispatch_retries.forget_lost_tasks(id);
         self.forget_reads(&crate::read_ahead::agent(id));
         for client in self.clients.values_mut() {
@@ -709,6 +710,7 @@ impl Core {
         if let Some(unwritten) = unwritten {
             crate::terminal_writes::finish_closed(self, id, unwritten);
         }
+        self.remove_damaged_history(id);
         if matches!(
             saved.pane.mode,
             PaneMode::Editor | PaneMode::Web | PaneMode::Writing

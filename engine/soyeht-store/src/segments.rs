@@ -5,14 +5,19 @@ use soyeht_platform::{
 };
 use soyeht_protocol::limits;
 use std::collections::{BTreeSet, VecDeque};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod append;
+mod restore;
+mod sizes;
 pub use append::Append;
+pub use restore::{Damage, KEPT_SET_ASIDE, remove_set_aside};
+pub use sizes::Size;
+use sizes::Sizes;
 
 /// Makes the writes of this thread fail as on a disk that fills up, part way through a file.
 /// Compiled only with `test-support`.
@@ -37,9 +42,28 @@ pub mod full_disk {
     }
 }
 
-mod sizes;
-pub use sizes::Size;
-use sizes::Sizes;
+/// Makes the reads of one segment file of this thread's logs fail as on a disk that is busy, which
+/// says nothing of the file. Compiled only with `test-support`.
+#[cfg(feature = "test-support")]
+pub mod busy_disk {
+    use std::{cell::Cell, io};
+
+    thread_local! {
+        static REFUSED: Cell<Option<u64>> = const { Cell::new(None) };
+    }
+
+    /// The number of the file the disk does not read, or `None` for a disk that reads them all.
+    pub fn refuse(number: Option<u64>) {
+        REFUSED.set(number);
+    }
+
+    pub(super) fn read(number: u64) -> io::Result<()> {
+        if REFUSED.get() == Some(number) {
+            return Err(io::ErrorKind::ResourceBusy.into());
+        }
+        Ok(())
+    }
+}
 
 /// Makes the disk flush of a segment wait or fail, as on a busy machine or a broken disk, so a
 /// test can show what waits for it. Compiled only with `test-support`.
@@ -153,6 +177,8 @@ struct Entry {
     position: u64,
     from: u64,
     end: u64,
+    /// It is a gap, which is all there is to know of it.
+    gap: bool,
 }
 struct Segment {
     number: u64,
@@ -176,6 +202,10 @@ pub struct Log {
     /// The sizes the output was written at (ADR 0224).
     sizes: Sizes,
     pub recovered_truncated_tail: bool,
+    /// What was damaged in the files, or kept them from being written (see [`Log::is_writable`]).
+    pub damage: Option<Damage>,
+    writable: bool,
+    keeps_set_aside: bool,
 }
 
 /// The segment files whose newest records are written but not flushed. Flushing them takes as
@@ -211,114 +241,6 @@ fn filename(number: u64) -> String {
 }
 
 impl Log {
-    pub fn open(directory: &Path) -> Result<Self> {
-        fs::create_dir_all(directory)?;
-        let mut numbers = Vec::new();
-        for entry in fs::read_dir(directory)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if let Some(stem) = name.strip_suffix(".pty") {
-                if stem.len() != 16 || !entry.file_type()?.is_file() {
-                    return Err(Error::InvalidSegmentEntry);
-                }
-                numbers.push(u64::from_str_radix(stem, 16).map_err(|_| Error::InvalidSegmentName)?);
-            }
-        }
-        numbers.sort_unstable();
-        let mut log = Self {
-            directory: directory.into(),
-            segments: VecDeque::new(),
-            index: VecDeque::new(),
-            next: 0,
-            unsynced: BTreeSet::new(),
-            directory_unsynced: false,
-            expired: Vec::new(),
-            attempted: 0,
-            sizes: Sizes::default(),
-            recovered_truncated_tail: false,
-        };
-        for (index, number) in numbers.iter().enumerate() {
-            let path = directory.join(filename(*number));
-            let mut file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open_no_follow(&path)?;
-            let length = file.metadata()?.len();
-            if length < MAGIC.len() as u64 && index + 1 == numbers.len() {
-                drop(file);
-                fs::remove_file(directory.join(filename(*number)))?;
-                sync_directory(directory)?;
-                log.recovered_truncated_tail = true;
-                break;
-            }
-            let mut magic = [0; 8];
-            file.read_exact(&mut magic)?;
-            if &magic != MAGIC || length > limits::SEGMENT_BYTES as u64 {
-                return Err(Error::InvalidSegmentHeader);
-            }
-            let mut position = MAGIC.len() as u64;
-            let mut truncated = false;
-            while position < length {
-                let record = match read_record(&mut file) {
-                    Ok(record) => record,
-                    Err(Error::Io(error))
-                        if error.kind() == ErrorKind::UnexpectedEof
-                            && index + 1 == numbers.len() =>
-                    {
-                        file.set_len(position)?;
-                        flush_to_disk(&file, &path)?;
-                        truncated = true;
-                        log.recovered_truncated_tail = true;
-                        break;
-                    }
-                    Err(error) => return Err(error),
-                };
-                if !log.index.is_empty() && record.from() != log.next {
-                    return Err(Error::SegmentHole);
-                }
-                log.next = record.end();
-                log.index.push_back(Entry {
-                    file: *number,
-                    position,
-                    from: record.from(),
-                    end: record.end(),
-                });
-                position = file.stream_position()?;
-            }
-            log.segments.push_back(Segment {
-                number: *number,
-                size: position,
-            });
-            // A truncated file was flushed above; the others are settled after the loop.
-            if !truncated {
-                log.unsynced.insert(*number);
-            }
-        }
-        log.settle_unsynced_at_start()?;
-        log.sizes = Sizes::open(directory, log.next);
-        Ok(log)
-    }
-
-    /// A record read at start may have been written and never flushed, if the engine ended before
-    /// its flush. A log written only by flushed appends can hold such a record only in its newest
-    /// file, which is flushed now, before anything is acknowledged: that is one flush per pane,
-    /// not one per retained file. The older files stay owed: a log written off the lock (the
-    /// terminal, by `prepare` and `commit`) can hold one in any of them, and `take_unsynced`
-    /// flushes them before the pane's output is acknowledged.
-    fn settle_unsynced_at_start(&mut self) -> Result<()> {
-        let Some(newest) = self.segments.back().map(|segment| segment.number) else {
-            return Ok(());
-        };
-        if self.unsynced.remove(&newest) {
-            Unsynced {
-                files: vec![(newest, self.directory.join(filename(newest)))],
-                directory: None,
-            }
-            .flush()?;
-        }
-        Ok(())
-    }
-
     pub fn next_offset(&self) -> u64 {
         self.next
     }
@@ -389,9 +311,10 @@ impl Log {
     }
 
     /// Whether the log holds output of a size its files do not say: it was told of the size after
-    /// it took the output in. The next write says it, and one with no records does.
+    /// it took the output in. The next write says it, and one with no records does. A log that
+    /// takes no write owes none.
     pub fn owes_size(&self) -> bool {
-        self.sizes.owes(self.next)
+        self.is_writable() && self.sizes.owes(self.next)
     }
 
     /// The sizes the output from `from` on was written at, oldest first: the one in force there,
@@ -399,6 +322,7 @@ impl Log {
     pub fn sizes_since(&self, from: u64) -> Vec<Size> {
         self.sizes.since(from)
     }
+
     pub fn read(&self, from: u64, to: u64, maximum: usize) -> Result<Vec<Record>> {
         hold_cost::timed(Cost::Segment, || self.reader(from, to, maximum)?.read())
     }
@@ -445,9 +369,17 @@ impl Reader {
             if remaining == 0 {
                 break;
             }
-            let mut file = File::open(self.directory.join(filename(entry.file)))?;
-            file.seek(SeekFrom::Start(entry.position))?;
-            match read_record(&mut file)? {
+            let record = if entry.gap {
+                Record::Gap {
+                    from: entry.from,
+                    to: entry.end,
+                }
+            } else {
+                let mut file = File::open(self.directory.join(filename(entry.file)))?;
+                file.seek(SeekFrom::Start(entry.position))?;
+                read_record(&mut file)?
+            };
+            match record {
                 Record::Data { offset, bytes } => {
                     let start = from.saturating_sub(offset) as usize;
                     let end = bytes

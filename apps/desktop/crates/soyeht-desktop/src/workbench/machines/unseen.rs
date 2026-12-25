@@ -32,7 +32,7 @@ pub(super) fn carry_out(
             for command in commands {
                 let command = place.sized(state, command);
                 let failure = command.failure(&Error::Busy);
-                if engine.send(command).is_err()
+                if engine.send_for(state, command).is_err()
                     && let Some(event) = failure
                 {
                     next.extend(state.apply(event));

@@ -1,7 +1,6 @@
 # ADR 0224: A terminal's history keeps the sizes it was written at
 
-- Status: accepted. The engine keeps the sizes and tells them; the clients draw with them in the next
-  pull request.
+- Status: accepted.
 - Date: 2026-12-23
 - Builds on ADR 0095 (the terminal tick writes without waiting for the disk), ADR 0117 (requests to
   the supervisor go off the Core lock), ADR 0122 (an update keeps the running supervisor), ADR 0168
@@ -62,8 +61,10 @@ byte stream every client reads.
      size at which nothing was written leaves no line: a window edge dragged across five hundred sizes
      with no output between them leaves one, when the next byte comes.
    - It is not flushed where it is written, and nothing waits for it. A size past the end of the log
-     (a power loss took the output) is dropped when the pane opens, and so is a last line that is cut
-     short or says a size no pane has. A file that is missing, empty, not readable or longer than the
+     (a power loss or a damaged file took the output) is dropped when the pane opens, and so is a last
+     line that is cut short or says a size no pane has. The next write takes such lines out of the
+     file, so they are never of the output that comes in that place. A log that takes no write
+     (contract 07, section 5) leaves the file as it is. A file that is missing, empty, not readable or longer than the
      log ever writes is history of no known size, drawn as today. It never stops a pane from opening
      or from taking output: a refused write is logged once, and the sizes are then kept in memory only.
    - **So a line can be lost while its output is kept**: after a power loss, and after a refused write
@@ -109,6 +110,53 @@ byte stream every client reads.
    - Output before the first size of the list is of a size nobody noted: the history from before this
      decision. A client draws it at the size of its view, as today. A list that is absent says that of
      all of the replay.
+   - From the first stretch of another size than the view's on, a client keeps the replay, and draws it
+     in one step once all of it has come and the pane is shown. So no frame shows a size the view
+     does not have, and a tab that is not shown costs no layout until it is. Shown is what the
+     client's own layout says and never that the view exists: the Mac keeps the terminals of a group's
+     tabs in its window, transparent, and its grid tells each one whether its tab is open. The
+     Windows and Linux app draws what a frame paints. On the iPhone and iPad a terminal has a window
+     only while it is on screen (the board makes a card for the open tab alone), and that is the rule
+     there. The Mac, the iPhone and the iPad share one piece for it, `TerminalHistoryDrawing`.
+   - A client holds what it is sent to the same limits: a size is brought within what a pane can have
+     (`limits.paneMaxCells`), a size nothing was written at is dropped, and past
+     `limits.terminalSizes` the oldest output takes the size of the output after it, as in point 4.
+     A size that changes while a replay is on its way, or while output waits, counts with the rest.
+     The sizes whose bytes have not come yet are held to the same rule, with one more.
+   - On Android the draw runs with the replica locked, as each part of a replay did before, and the
+     connection's next event and the calls of the screen wait for it once, when the pane is opened.
+   - A program in a tab that is not shown can write after the replay. On the Mac, the iPhone and the
+     iPad its history is drawn then, for a bell to ring when it rings: one tab in each display frame
+     (`TerminalHistoryTurns`), so with many of them after a reconnect the main thread is held for one
+     replay at most. In the Windows and Linux app, and on Android, which have no terminal bell, what
+     it writes waits with the history, at the size its terminal has then, up to a whole tail and a
+     quarter. Past that it is drawn, one pane in each turn of the loop that applies events, and what
+     comes next waits again, at its size, until the pane is shown. From then on the pane is fed as
+     before this decision. Tests prove it with 30 tabs, and with two full screen programs. A tab that is
+     shown draws each of its own panes that waited, one after the other, before its first frame.
+   - **A client drops none of what it was sent.** A program says once that it draws the whole screen,
+     that a paste is bracketed or what the arrow keys send, and dropping the oldest output would drop
+     that. The engine's own tail has that fault today, with or without this decision: when a program
+     has written more than a tail since it said so, a replay begins inside its output, and every client
+     draws it on the normal screen until the program says it again or ends. This decision does not
+     change that. It is a fault of the engine's replay and is for the engine to repair.
+   - Drawn at another size than its view's, a program that draws the whole screen keeps what it drew,
+     cut where it does not fit: it was not told of the size, so it would not draw again.
+   - A last line with no line feed (a prompt, or what is typed after it) is cut in the same way in a
+     narrower view, as each client cuts it when a view is made narrower. A client that gives the pane
+     the size of its view gets the line back when the shell draws it again; one that does not shows it
+     cut. This is open. `contracts/vectors/terminal-history.json` has the case, for both libraries.
+   - What waits is at most a replay (2 MiB) for each terminal and what its program writes before its
+     turn on the Mac, and a quarter more, and what comes before its turn, in the Windows and Linux app.
+     With 50 tabs that all have a whole tail with output of another size, that is about 100 MiB on the
+     Mac and 125 MiB in the other app at worst, until each tab is shown. It is of the order of what a
+     drawn terminal holds in the Windows and Linux app, where a full history takes 1.4 to 1.6 MB
+     (ADR 0144); the same figure of the Mac was not measured. A replay that needs no other size is
+     drawn at once and keeps nothing.
+   - A client could drop it, end the subscription and ask the engine again when the tab is shown. It
+     would keep no memory, and would pay with a request and up to 2 MiB more to receive before the
+     tab shows anything, and on the Mac with the bells of the tabs it left. It is not done: this
+     memory is for a reconnect only, and the first look at a tab gives it back.
 6. **The shell is never resized for a reader.** A list is what was, not a request.
 
 ## What this does not do

@@ -131,6 +131,7 @@ CROSS_READS = (
 # (`macos_places`) and fails on a place that is not here.
 MACOS_ENGINE = (
     "engine/soyeht-platform/",
+    "engine/soyeht-powerd/",
     "engine/soyeht-process/",
     "engine/soyeht-ptyd/",
     "engine/soyeht-service/",
@@ -147,7 +148,6 @@ MACOS_ENGINE = (
     "engine/soyeht-engine/src/agents/filesystem/unix.rs",
     "engine/soyeht-engine/src/editor/trash.rs",
     "engine/soyeht-engine/src/keep_awake/",
-    "engine/soyeht-engine/src/log_rotation",
     "engine/soyeht-engine/src/machine.rs",
     "engine/soyeht-engine/src/network/unix.rs",
     "engine/soyeht-engine/src/pairing",
@@ -351,7 +351,8 @@ def review_reasons(path: str) -> list[str]:
          or path in {"contracts/protocol.json", "contracts/profiles.json"}),
         ("editor", path.startswith(("apps/mac/Sources/Editor", "engine/soyeht-editor/", engine + "editor/"))
          or desktop_editor(path)),
-        ("security", path.startswith(("engine/soyeht-platform/src/", "engine/soyeht-ptyd/", *CARRY))
+        ("security", path.startswith(("engine/soyeht-platform/src/", "engine/soyeht-ptyd/", "engine/soyeht-powerd/",
+                                      *CARRY))
          or name.startswith(SECURITY_ENGINE)
          or ("permissions" in path and "web" in path)),
         ("secret keeping", path.startswith(SECRET_KEEPING)),
