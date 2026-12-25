@@ -339,7 +339,7 @@ impl Outbox {
         let wait = if control {
             self.wait_for(self.marks.now())
         } else {
-            Wait::default()
+            Wait::NONE
         };
         self.enqueue(frame, control, wait, None, None)
     }
@@ -371,7 +371,7 @@ impl Outbox {
 
     /// The bytes of a terminal and the notices between them, which wait for no commit.
     pub fn send_stream(&self, frame: Frame, current: Arc<AtomicBool>) -> bool {
-        self.enqueue(frame, false, Wait::default(), Some(current), None)
+        self.enqueue(frame, false, Wait::NONE, Some(current), None)
     }
 
     fn enqueue(
@@ -516,7 +516,7 @@ impl Receiver {
             _permit: None,
             sent: None,
             // It tells of nothing that is stored.
-            wait: Wait::default(),
+            wait: Wait::NONE,
             current: None,
             close_after_write: Some(CloseReason::SlowConsumer),
         }))
@@ -524,7 +524,7 @@ impl Receiver {
 
     pub async fn next(&mut self) -> crate::errors::Result<Option<Packet>> {
         loop {
-            let wait_of = |held: Option<&Packet>| held.map_or_else(Wait::default, |held| held.wait);
+            let wait_of = |held: Option<&Packet>| held.map_or(Wait::NONE, |held| held.wait);
             let control_wait = wait_of(self.held.as_ref());
             let answer_wait = wait_of(self.held_answers.front());
             let packet = tokio::select! {
@@ -612,17 +612,12 @@ mod tests {
         assert!(outbox.is_closed());
         // The answer of a request that ran at the same time is not the one the close waits for,
         // and a close asked for afterwards does not take that one away.
-        assert!(!outbox.send_answer(frame("{}"), method::STATE_SNAPSHOT, Mark::default()));
+        assert!(!outbox.send_answer(frame("{}"), method::STATE_SNAPSHOT, Mark::NONE));
         assert!(!outbox.send(terminal(1)));
-        assert!(
-            outbox
-                .write_page(frame("{}"), Mark::default())
-                .await
-                .is_err()
-        );
+        assert!(outbox.write_page(frame("{}"), Mark::NONE).await.is_err());
         outbox.close(CloseReason::WorkerFailed);
-        assert!(outbox.send_answer(frame("[1]"), method::DEVICE_REVOKE, Mark::default()));
-        assert!(!outbox.send_answer(frame("[2]"), method::DEVICE_REVOKE, Mark::default()));
+        assert!(outbox.send_answer(frame("[1]"), method::DEVICE_REVOKE, Mark::NONE));
+        assert!(!outbox.send_answer(frame("[2]"), method::DEVICE_REVOKE, Mark::NONE));
         let answer = receiver.next().await.unwrap().unwrap();
         assert_eq!(answer.closes_connection(), Some(CloseReason::DeviceRevoked));
         assert!(matches!(&answer.frame, Frame::Json(bytes) if bytes == b"[1]"));
@@ -651,7 +646,7 @@ mod tests {
         assert!(outbox.send_ordered_answer(
             Frame::Json(b"{}".to_vec()),
             method::DEVICE_REVOKE,
-            Wait::default()
+            Wait::NONE
         ));
         let answer = receiver.next().await.unwrap().unwrap();
         assert_eq!(answer.closes_connection(), Some(CloseReason::DeviceRevoked));
@@ -710,7 +705,7 @@ mod tests {
         let writing = outbox.clone();
         let task = tokio::spawn(async move {
             writing
-                .write_page(Frame::Json(b"{}".to_vec()), Mark::default())
+                .write_page(Frame::Json(b"{}".to_vec()), Mark::NONE)
                 .await
         });
         let mut packet = receiver.next().await.unwrap().unwrap();

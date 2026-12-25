@@ -43,7 +43,7 @@ fn revoke_itself(rig: &mut Rig, connection: &str, id: &str) {
     rig.core.pump_streams().unwrap();
     let answer = model::response(method::DEVICE_REVOKE, json!(7), result).unwrap();
     let outbox = &rig.core.clients[connection].outbox;
-    assert!(outbox.send_answer(answer, method::DEVICE_REVOKE, Mark::default()));
+    assert!(outbox.send_answer(answer, method::DEVICE_REVOKE, Mark::NONE));
 }
 
 /// What the writer of `connection` was given since the last call.
@@ -342,7 +342,7 @@ async fn only_an_answer_that_was_written_in_time_counts_as_given() {
         assert!(outbox.send_answer(
             Frame::Json(b"{}".to_vec()),
             method::DEVICE_REVOKE,
-            Mark::default()
+            Mark::NONE
         ));
         let reason = crate::frames::write_frames(receiver, writer).await;
         assert_eq!(reason, outbox::CloseReason::DeviceRevoked);

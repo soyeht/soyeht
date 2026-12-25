@@ -7,7 +7,7 @@ use crate::{
 };
 use serde_json::json;
 use soyeht_protocol::{frame::Frame, method};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 fn told(text: &str) -> Frame {
     Frame::Json(text.into())
@@ -177,4 +177,45 @@ async fn a_frame_and_an_answer_have_the_mark_of_their_moment_and_wait_for_nothin
     assert!(refused.is_err());
     assert_eq!(after.0 - mark.0, 1, "an error tells of its commits too");
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+/// The files whose code may say that something waits for no commit, or count commits of its own, and
+/// for what. Anything else that leaves without a mark would leave too early once commits are flushed
+/// after they are made, and no other test could see it today.
+const WITHOUT_A_MARK: [(&str, &str); 3] = [
+    ("core.rs", "the engine's own count begins here"),
+    ("core_lock.rs", "a hold that never began made no commit"),
+    (
+        "outbox.rs",
+        "a terminal's bytes, and the error of a queue that is full",
+    ),
+];
+
+#[test]
+fn only_the_files_that_say_why_send_something_without_a_mark() {
+    let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut without = Vec::new();
+    let mut folders = vec![sources.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if path.is_dir() {
+                folders.push(path);
+            } else if !name.ends_with("tests.rs") && !path.iter().any(|part| part == "tests") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let (code, _) = text.split_once("\nmod tests {").unwrap_or((&text, ""));
+                if ["Mark::NONE", "Wait::NONE", "Marks::default()"]
+                    .iter()
+                    .any(|word| code.contains(word))
+                {
+                    let file = path.strip_prefix(&sources).unwrap();
+                    without.push(file.to_str().unwrap().replace('\\', "/"));
+                }
+            }
+        }
+    }
+    without.sort();
+    without.retain(|file| file != "commit_marks.rs");
+    assert_eq!(without, WITHOUT_A_MARK.map(|(file, _)| file));
 }

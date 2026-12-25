@@ -149,10 +149,10 @@ where
             (result, core.marks.now())
         }
         // There was no hold, and so no commit.
-        Err(error) => (Err(error), Mark::default()),
+        Err(error) => (Err(error), Mark::NONE),
     })
     .await
-    .unwrap_or_else(|error| (Err(Error::Join(error)), Mark::default()))
+    .unwrap_or_else(|error| (Err(Error::Join(error)), Mark::NONE))
 }
 
 impl Drop for CoreGuard<'_> {

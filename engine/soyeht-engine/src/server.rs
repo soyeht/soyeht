@@ -316,6 +316,7 @@ async fn read_requests(
                         request_id,
                         operation,
                         offload,
+                        mark,
                     },
                     permit,
                 ));
@@ -371,6 +372,8 @@ struct Concurrent {
     request_id: Value,
     operation: OperationTimer,
     offload: Offload,
+    /// Of the hold that gave the work.
+    mark: Mark,
 }
 
 async fn answer_concurrent(
@@ -380,7 +383,7 @@ async fn answer_concurrent(
     _permit: OwnedSemaphorePermit,
 ) {
     let offload = Ok(Outcome::Offload(request.offload));
-    let (outcome, mark) = resolve_offload(&core, offload, Mark::default(), false).await;
+    let (outcome, mark) = resolve_offload(&core, offload, request.mark, false).await;
     request.operation.finish(&outcome);
     if let Err(reason) = send_outcome(
         &outbox,
@@ -622,6 +625,8 @@ fn send_attachment_response(
 #[cfg(test)]
 mod catalog_tests;
 #[cfg(test)]
+mod mark_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
@@ -637,7 +642,7 @@ mod tests {
             serde_json::json!(1),
             false,
             outcome,
-            Mark::default(),
+            Mark::NONE,
         )
         .await
         .unwrap();
@@ -712,7 +717,7 @@ mod tests {
             },
             |_, result| result.map(|()| Outcome::Queued),
         );
-        let result = resolve_offload(&core, Ok(Outcome::Offload(offload)), Mark::default(), false)
+        let result = resolve_offload(&core, Ok(Outcome::Offload(offload)), Mark::NONE, false)
             .await
             .0;
         assert!(matches!(
