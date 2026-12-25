@@ -69,7 +69,7 @@ fn unsynced_records_are_readable_and_owe_one_flush_per_segment_until_it_is_taken
     owed.flush().unwrap();
     assert!(log.take_unsynced().is_none(), "the flush is owed once");
 
-    // A flush that failed is owed again, and a later synchronous append covers its segment.
+    // A flush that failed is owed again.
     let gap = |n: u64| Record::Gap {
         from: 10 * 65536 + n,
         to: 10 * 65536 + n + 1,
@@ -79,12 +79,10 @@ fn unsynced_records_are_readable_and_owe_one_flush_per_segment_until_it_is_taken
     log.restore_unsynced(&failed);
     assert!(log.take_unsynced().is_some());
     append_unsynced(&mut log, gap(1)).unwrap();
-    log.append(gap(2)).unwrap();
-    assert!(log.take_unsynced().is_none());
 
     drop(log);
     let log = Log::open(&directory.0).unwrap();
-    assert_eq!(log.next_offset(), 10 * 65536 + 3);
+    assert_eq!(log.next_offset(), 10 * 65536 + 2);
 }
 
 #[test]
@@ -191,8 +189,7 @@ fn a_smaller_record_after_a_failed_rotation_leaves_a_log_that_opens() {
     let (directory, mut log) = log_of(7);
     log.prepare(vec![chunk(7)]).unwrap().write().unwrap();
     let from = 7 * CHUNK as u64;
-    log.append(SharedRecord::Gap { from, to: from + 1 })
-        .unwrap();
+    append_unsynced(&mut log, SharedRecord::Gap { from, to: from + 1 }).unwrap();
     drop(log);
     assert_eq!(Log::open(&directory.0).unwrap().next_offset(), from + 1);
 }

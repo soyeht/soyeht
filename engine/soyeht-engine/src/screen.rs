@@ -5,6 +5,8 @@ use std::{collections::VecDeque, path::Path, sync::Arc};
 
 mod recorder;
 mod shown;
+#[cfg(test)]
+mod written;
 pub use recorder::Recorder;
 pub use shown::{GaveUp, Look};
 
@@ -32,8 +34,12 @@ pub struct Screen {
     live: VecDeque<LiveRecord>,
     live_bytes: usize,
     next: u64,
-    /// Where the output starts that the supervisor was not told to drop.
+    /// Where the output starts whose flush was not handed out ([`Screen::take_durable`]), or whose
+    /// acknowledgement the supervisor did not take.
     acknowledged: u64,
+    /// Where the output ends whose flush this engine did, or 0: files of an engine before it can owe
+    /// theirs.
+    flushed: u64,
     pub recording: bool,
 }
 
@@ -86,6 +92,7 @@ impl Screen {
         Ok(Self {
             next: disk.next_offset(),
             acknowledged: disk.next_offset(),
+            flushed: 0,
             disk: Some(Recorder::new(disk)),
             live: VecDeque::new(),
             live_bytes: 0,
@@ -101,6 +108,7 @@ impl Screen {
             live_bytes: 0,
             next: 0,
             acknowledged: 0,
+            flushed: 0,
             recording: false,
         }
     }
@@ -129,32 +137,15 @@ impl Screen {
         on_disk.min(self.live.front().map(Record::from).unwrap_or(self.next))
     }
 
-    /// Takes in `record`, written to the disk and flushed. It waits for the disk: a terminal's
-    /// output goes through [`Screen::append_deferred`].
-    pub fn append_flushed(&mut self, record: Record) -> Result<()> {
-        self.take_in(record.into(), Recorder::append_flushed)
-    }
-
     /// Takes in `record` without the disk: it is readable at once, and is written off the Core
     /// lock (see [`Recorder`]). The caller asks [`Screen::has_room`] first.
     pub fn append_deferred(&mut self, record: SharedRecord) -> Result<()> {
-        self.take_in(record, |disk, record| {
-            disk.queue(record);
-            Ok(())
-        })
-    }
-
-    fn take_in(
-        &mut self,
-        record: LiveRecord,
-        write: fn(&mut Recorder, LiveRecord) -> Result<()>,
-    ) -> Result<()> {
         let disk = self.disk.as_mut().ok_or_else(closed_screen)?;
         if record.from() != self.next {
             return Err(errors::internal("Noncontiguous screen record"));
         }
         if self.recording {
-            write(disk, record.clone())?;
+            disk.queue(record.clone());
         }
         self.next = record.end();
         self.keep_live(record);
@@ -197,6 +188,16 @@ impl Screen {
             from,
             through,
         })
+    }
+
+    /// The flush of `durable` is done.
+    pub fn note_flushed(&mut self, durable: &Durable) {
+        self.flushed = self.flushed.max(durable.through);
+    }
+
+    /// Where the output ends that is on the disk to stay, or was never to be there.
+    pub fn flushed_through(&self) -> u64 {
+        self.flushed
     }
 
     /// Owes the acknowledgement of `durable` again, when the supervisor did not take it.
@@ -250,15 +251,16 @@ impl Screen {
         self.disk.as_ref().map(|disk| &disk.log)
     }
 
-    /// Takes in `bytes` in records of the size a terminal frame holds, each written and flushed.
-    pub fn append_data_flushed(&mut self, offset: u64, bytes: Vec<u8>) -> Result<()> {
+    /// [`Screen::append_deferred`] for `bytes` of any length, in records of the size a terminal frame
+    /// holds.
+    pub fn append_data_deferred(&mut self, offset: u64, bytes: Vec<u8>) -> Result<()> {
         if offset != self.next {
             return Err(errors::internal("Noncontiguous screen bytes"));
         }
         for chunk in bytes.chunks(limits::TERMINAL_PAYLOAD_BYTES) {
-            self.append_flushed(Record::Data {
+            self.append_deferred(LiveRecord::Data {
                 offset: self.next,
-                bytes: chunk.to_vec(),
+                bytes: Arc::new(chunk.to_vec()),
             })?;
         }
         Ok(())

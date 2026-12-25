@@ -420,6 +420,13 @@ fn an_explicit_domain_actor_is_not_replaced_by_the_request_actor() {
     );
 }
 
+/// Writes `record` to the log.
+fn append(log: &mut Log, record: SharedRecord) -> Result<(), Error> {
+    let append = log.prepare(vec![record])?;
+    append.write()?;
+    log.commit(&append)
+}
+
 /// A data record to append.
 fn data(offset: u64, bytes: Vec<u8>) -> SharedRecord {
     Record::Data { offset, bytes }.into()
@@ -429,9 +436,9 @@ fn data(offset: u64, bytes: Vec<u8>) -> SharedRecord {
 fn output_gap_and_delta_survive_reopen_without_inventing_bytes() {
     let directory = Profile::new();
     let mut log = Log::open(&directory.0).unwrap();
-    log.append(data(0, b"abcdef".to_vec())).unwrap();
-    log.append(Record::Gap { from: 6, to: 100 }).unwrap();
-    log.append(data(100, b"xyz".to_vec())).unwrap();
+    append(&mut log, data(0, b"abcdef".to_vec())).unwrap();
+    append(&mut log, Record::Gap { from: 6, to: 100 }).unwrap();
+    append(&mut log, data(100, b"xyz".to_vec())).unwrap();
     drop(log);
     let log = Log::open(&directory.0).unwrap();
     assert_eq!(log.next_offset(), 103);
@@ -458,13 +465,12 @@ fn a_reader_holds_what_it_needs_so_the_log_can_go_on_while_it_reads() {
     let directory = Profile::new();
     let mut log = Log::open(&directory.0).unwrap();
     for n in 0..4u64 {
-        log.append(data(n * 3, format!("{n}{n}{n}").into_bytes()))
-            .unwrap();
+        append(&mut log, data(n * 3, format!("{n}{n}{n}").into_bytes())).unwrap();
     }
     let reader = log.reader(2, 12, 4).unwrap();
     let whole = log.read(2, 12, 4).unwrap();
     // The log goes on, and is not needed to read what the reader was taken for.
-    log.append(data(12, b"later".to_vec())).unwrap();
+    append(&mut log, data(12, b"later".to_vec())).unwrap();
     let records = reader.read().unwrap();
     assert_eq!(records, whole);
     assert_eq!(
@@ -487,7 +493,7 @@ fn a_reader_holds_what_it_needs_so_the_log_can_go_on_while_it_reads() {
 fn incomplete_last_record_is_truncated_but_checksum_corruption_is_refused() {
     let directory = Profile::new();
     let mut log = Log::open(&directory.0).unwrap();
-    log.append(data(0, b"stable".to_vec())).unwrap();
+    append(&mut log, data(0, b"stable".to_vec())).unwrap();
     drop(log);
     let path = directory.0.join("0000000000000000.pty");
     let good_length = fs::metadata(&path).unwrap().len();
@@ -520,7 +526,7 @@ fn segments_rotate_and_retention_removes_only_whole_old_segments() {
     let directory = Profile::new();
     let mut log = Log::open(&directory.0).unwrap();
     for n in 0..520 {
-        log.append(data(n * 65536, vec![65; 65536])).unwrap();
+        append(&mut log, data(n * 65536, vec![65; 65536])).unwrap();
     }
     assert!(log.first_offset() > 0);
     assert_eq!(log.next_offset(), 520 * 65536);

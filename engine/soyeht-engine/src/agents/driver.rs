@@ -356,6 +356,7 @@ impl Core {
         }
         let hooks = Arc::clone(&self.hooks);
         hooks.before_agent_poll(self, pane)?;
+        self.reach_process_start(pane)?;
         self.decode_agent_log(pane)?;
         let stored = &self.pane(pane)?.stored;
         let sequence_base = stored.sequence_base;
@@ -363,6 +364,11 @@ impl Core {
             stored.instance_id.clone(),
             "Agent process has no adopted instance",
         )?;
+        if !self.pane(pane)?.screen.has_room() {
+            // The disk has not taken what is here, and the supervisor keeps the rest. The agent goes
+            // on with what is asked of it.
+            return self.advance_if_due(pane);
+        }
         let seq = self.pane(pane)?.screen.next_offset() - sequence_base;
         // The read waits for the supervisor off the lock (ADR 0119): with none ready the agent
         // waits for the next tick.
@@ -380,16 +386,9 @@ impl Core {
             self.start_read(&owner, &instance_id, next, false)?;
         }
         self.decode_agent_log(pane)?;
-        let running = errors::invariant(self.agents.get_mut(pane), "Agent runtime disappeared")?;
-        let acknowledged = running.state.acknowledged_offset;
-        let idle = &mut running.idle;
-        if idle.needs_acknowledgement(&instance_id, acknowledged) {
-            // Nobody waits for it: the supervisor keeps the output a little longer if it fails.
-            self.send_later(Request::Ack {
-                instance_id,
-                seq: acknowledged,
-            });
-        }
+        // A flush that could not be made is asked for again here.
+        self.acknowledge_when_durable(pane, &instance_id)?;
+        self.acknowledge_agent(pane);
         if output.exited {
             // Exit does not imply that the last page has been consumed. Keep
             // draining before retiring the process or trying to write to it.
@@ -402,11 +401,36 @@ impl Core {
                 return self.fail_agent(pane, "Agent process exited");
             }
         }
-        // An idle agent has nothing to advance until its state changes.
+        self.advance_if_due(pane)
+    }
+
+    /// An idle agent has nothing to advance until its state changes.
+    fn advance_if_due(&mut self, pane: &str) -> Result<()> {
         if self.agents.require(pane)?.is_settled(self.now_ms()) {
             return Ok(());
         }
         self.advance_pass(pane)
+    }
+
+    /// Tells the supervisor what it may drop of the output of the agent `pane`: what its log has on
+    /// the disk to stay, and no more than the checkpoint of its state covers. It is asked where either
+    /// of the two moves.
+    pub(crate) fn acknowledge_agent(&mut self, pane: &str) {
+        let Some((instance_id, flushed)) = self.panes.get(pane).and_then(|running| {
+            let base = running.stored.sequence_base;
+            let flushed = running.screen.flushed_through().saturating_sub(base);
+            Some((running.stored.instance_id.clone()?, flushed))
+        }) else {
+            return;
+        };
+        let Some(running) = self.agents.get_mut(pane) else {
+            return;
+        };
+        let seq = flushed.min(running.state.acknowledged_offset);
+        if running.idle.needs_acknowledgement(&instance_id, seq) {
+            // Nobody waits for it: the supervisor keeps the output a little longer if it fails.
+            self.send_later(Request::Ack { instance_id, seq });
+        }
     }
 
     /// What an agent that is not at rest does next: the only way to the start of a queued prompt.

@@ -29,7 +29,7 @@ pub enum Cost {
     /// The checkpoint that SQLite runs inside a commit once the log is long. SQLite has ended the
     /// statement by then, so it is in neither [`Cost::Commit`] nor [`Cost::Sql`].
     Checkpoint,
-    /// A read or an append of a terminal's segment file.
+    /// A read of a pane's segment files.
     Segment,
     /// A call of the editor's file port.
     File,

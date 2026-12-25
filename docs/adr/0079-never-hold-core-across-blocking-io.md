@@ -242,7 +242,7 @@ step 1b).
 The rule covers external commands, network IO and tree walks. These remain
 under the lock, and each is bounded:
 
-- The terminal path itself: appending a pane's output to its screen (and its segment file) and
+- The terminal path itself: appending a pane's output to its screen, in memory (ADR 0095), and
   pumping it to the clients. The requests to the supervisor were moved off the lock by ADRs 0117,
   0119 and 0126. ADR 0147 plans the rest, with the measurement of where the lock time goes.
 - SQLite reads and writes. Among them are the deletes of the minute prune and their commit. The

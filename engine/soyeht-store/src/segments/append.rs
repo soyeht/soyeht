@@ -6,7 +6,6 @@
 
 use super::{
     CHECKSUM, Entry, Error, HEADER, Log, MAGIC, Record, Result, Segment, SharedRecord, filename,
-    flush_directory, flush_to_disk,
 };
 use soyeht_platform::{fs::OpenOptionsPrivateExt, hold_cost};
 use soyeht_protocol::limits;
@@ -25,12 +24,12 @@ pub struct Append {
     /// left. They go before a byte changes: a file is there only while the one before it is
     /// whole, so whoever opens the log finds a torn record in the newest file or nowhere.
     leftovers: Vec<u64>,
-    pub(super) parts: Vec<Part>,
+    parts: Vec<Part>,
 }
 
 /// The records one write puts in one segment file.
-pub(super) struct Part {
-    pub(super) number: u64,
+struct Part {
+    number: u64,
     /// The write creates the file.
     creates: bool,
     /// Where the first record goes: what the file holds from there on is of a write that failed.
@@ -152,7 +151,17 @@ impl Append {
         if hold_cost::is_holding() {
             return Err(Error::SegmentWriteUnderLock);
         }
-        self.write_files(false)
+        for number in self.expired.iter().chain(&self.leftovers) {
+            match fs::remove_file(self.directory.join(filename(*number))) {
+                Ok(()) => {}
+                // A write that failed had removed the file, or had not got as far as making it.
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        self.parts
+            .iter()
+            .try_for_each(|part| part.write(&self.directory))
     }
 
     /// Where the first record starts.
@@ -162,33 +171,15 @@ impl Append {
     }
 
     /// Whether the write creates or removes a file.
-    pub(super) fn changes_directory(&self) -> bool {
+    fn changes_directory(&self) -> bool {
         !self.expired.is_empty()
             || !self.leftovers.is_empty()
             || self.parts.iter().any(|part| part.creates)
     }
-
-    pub(super) fn write_files(&self, flush: bool) -> Result<()> {
-        for number in self.expired.iter().chain(&self.leftovers) {
-            match fs::remove_file(self.directory.join(filename(*number))) {
-                Ok(()) => {}
-                // A write that failed had removed the file, or had not got as far as making it.
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-        for part in &self.parts {
-            part.write(&self.directory, flush)?;
-        }
-        if flush && self.changes_directory() {
-            flush_directory(&self.directory)?;
-        }
-        Ok(())
-    }
 }
 
 impl Part {
-    fn write(&self, directory: &Path, flush: bool) -> Result<()> {
+    fn write(&self, directory: &Path) -> Result<()> {
         // A segment starts with its header, which a write that creates one puts there.
         let start = if self.creates { 0 } else { self.start };
         let mut bytes = Vec::with_capacity((self.end - start) as usize);
@@ -208,11 +199,7 @@ impl Part {
         let mut file = options.open_no_follow(&path)?;
         file.set_len(start)?;
         file.seek(SeekFrom::Start(start))?;
-        put(&mut file, &bytes)?;
-        if flush {
-            flush_to_disk(&file, &path)?;
-        }
-        Ok(())
+        Ok(put(&mut file, &bytes)?)
     }
 }
 

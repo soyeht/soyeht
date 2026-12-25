@@ -253,9 +253,10 @@ impl Core {
         Ok(())
     }
 
-    /// Tells the supervisor it may drop the output of pane `id` that is written, once it is on the
-    /// disk to stay. The flush and the acknowledgement run off the lock, one job at a time per
-    /// pane; what is written while it runs is flushed by the next one.
+    /// Flushes the output of pane `id` that is written, and then tells the supervisor it may drop it.
+    /// Both run off the lock, one job at a time per pane; what is written while it runs is flushed by
+    /// the next one. An agent's output is decoded from its log, so what its supervisor is told is
+    /// decided once the flush ended ([`Core::acknowledge_agent`]).
     pub(crate) fn acknowledge_when_durable(&mut self, id: &str, instance_id: &str) -> Result<()> {
         let job = flush_job(id);
         if !self.background.accepts(&job) {
@@ -267,8 +268,14 @@ impl Core {
         }) else {
             return Ok(());
         };
-        let supervisor = match self.supervisor() {
-            Ok(supervisor) => supervisor,
+        let terminal = !self.agents.has(id);
+        let tell = match terminal.then(|| self.supervisor()).transpose() {
+            Ok(supervisor) => supervisor.map(|supervisor| {
+                // Output of a process before this one says nothing to this one's supervisor.
+                let seq = durable.through.saturating_sub(base);
+                let instance_id = instance_id.to_owned();
+                (supervisor, Request::Ack { instance_id, seq })
+            }),
             Err(error) => {
                 if let Some(running) = self.panes.get_mut(id) {
                     running.screen.restore_durable(&durable);
@@ -276,15 +283,9 @@ impl Core {
                 return Err(error);
             }
         };
-        let request = Request::Ack {
-            instance_id: instance_id.to_owned(),
-            // Output of a process before this one says nothing to this one's supervisor.
-            seq: durable.through.saturating_sub(base),
-        };
         let pane_id = id.to_owned();
         let durable = Arc::new(durable);
         let (waiting, applying) = (Arc::clone(&durable), Arc::clone(&durable));
-        let used = supervisor.clone();
         let started = self.spawn_background(
             job,
             move || {
@@ -293,13 +294,23 @@ impl Core {
                 if waiting.pending() {
                     waiting.flush()?;
                 }
-                Ok(supervisor.call(request))
+                Ok(tell.map(|(supervisor, request)| {
+                    let told = supervisor.call(request);
+                    (supervisor, told)
+                }))
             },
             move |core, flushed| match flushed {
-                Ok(acknowledged) => {
-                    let acknowledged = core.settle_if_current(&used, acknowledged);
+                Ok(told) => {
                     if let Some(running) = core.panes.get_mut(&pane_id) {
-                        if !matches!(acknowledged, Ok(Some(_))) {
+                        running.screen.note_flushed(&applying);
+                    }
+                    core.acknowledge_agent(&pane_id);
+                    let acknowledged = told.map_or(Ok(true), |(used, told)| {
+                        let settled = core.settle_if_current(&used, told);
+                        settled.map(|told| told.is_some())
+                    });
+                    if let Some(running) = core.panes.get_mut(&pane_id) {
+                        if !matches!(acknowledged, Ok(true)) {
                             // The flush is done: only the acknowledgement is owed again.
                             running.screen.owe_acknowledgement(&applying);
                         } else if running.screen.written_unacknowledged().is_some() {

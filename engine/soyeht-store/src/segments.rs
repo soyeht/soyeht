@@ -292,11 +292,9 @@ impl Log {
     }
 
     /// A record read at start may have been written and never flushed, if the engine ended before
-    /// its flush. A log written only by flushed appends can hold such a record only in its newest
-    /// file, which is flushed now, before anything is acknowledged: that is one flush per pane,
-    /// not one per retained file. The older files stay owed: a log written off the lock (the
-    /// terminal, by `prepare` and `commit`) can hold one in any of them, and `take_unsynced`
-    /// flushes them before the pane's output is acknowledged.
+    /// its flush. Most often it is in the newest file, which is flushed now: that is one flush per
+    /// pane, not one per retained file. The older files stay owed, and `take_unsynced` flushes them
+    /// before more output of the pane is acknowledged.
     fn settle_unsynced_at_start(&mut self) -> Result<()> {
         let Some(newest) = self.segments.back().map(|segment| segment.number) else {
             return Ok(());
@@ -327,22 +325,6 @@ impl Log {
             .find(|entry| entry.from >= offset)
             .map(|entry| entry.from)
             .unwrap_or(self.next)
-    }
-
-    /// Writes the record and flushes it to the disk before returning.
-    pub fn append(&mut self, record: SharedRecord) -> Result<()> {
-        hold_cost::timed(Cost::Segment, || {
-            let append = self.prepare(vec![record])?;
-            append.write_files(true)?;
-            let directory_was_owed = self.directory_unsynced && !append.changes_directory();
-            self.commit(&append)?;
-            // One flush covers every earlier write to these files.
-            for part in &append.parts {
-                self.unsynced.remove(&part.number);
-            }
-            self.directory_unsynced = directory_was_owed;
-            Ok(())
-        })
     }
 
     /// The flush owed for the records `commit` took in, once.

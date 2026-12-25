@@ -41,8 +41,8 @@ last durable position. A flush that fails is owed again by the next job
 (`Log::restore_unsynced`), and so is an acknowledgement the supervisor refused after a successful flush;
 a job that cannot start gives the owed flush back and logs it, and never stops the drain of the other panes. Creating a segment
 and removing the oldest one owe the flush of the directory with the records, so a rotation does not wait for the disk either.
-A pane that is not recorded is acknowledged at once. Agent panes
-and the other callers of `Screen::append_flushed` still write and flush before they return.
+A pane that is not recorded is acknowledged at once. The output of an agent goes the same way since
+2026-12-24 (see "Agents too").
 
 **A folder that is not a repository has an empty diff.** `file.diff` answers with no hunks and
 no blame, without starting `git`, when no folder above the workspace holds a `.git` entry. It
@@ -106,11 +106,30 @@ the new one logged none, and spent none. On an SSD neither had a slow hold. The 
 0.7 % of one core for a pane that prints all the time (SSD, 2.3 % before and 3.0 % after), because a write is
 a job of its own with a second pass through the lock.
 
-**Not moved.** Agent panes still write and flush under the lock (`Screen::append_flushed`: two places in
-`agents/recovery.rs`, one in `agents/switching/commit.rs`), and the synchronous reads of
-`Screen::read`. `tests/blocking_io_rule.rs` lists the writes by file; the list may not grow. The flushes
-still share the four background workers: enough of them on a disk that stands still delay the reads of
-the other panes, though not the requests.
+**Not moved.** The synchronous reads of `Screen::read`. The flushes still share the four background
+workers: enough of them on a disk that stands still delay the reads of the other panes, though not the
+requests.
+
+## Agents too (2026-12-24)
+
+An agent's output was written and flushed under the lock, once per read, by a flush that takes seconds on
+a busy Mac. It now goes through the same queue, writer and flush job as a terminal's, and no code of the
+engine can write a segment file and flush it in one call: `Log::append` is gone, and
+`tests/blocking_io_rule/segments.rs` refuses a new one.
+
+- **What the supervisor is told.** An agent's messages are decoded from its output as it comes, before it
+  is on the disk, and the state in the database holds the position they were decoded up to. The supervisor
+  is told the lower of that position and the end of what was flushed (`Core::acknowledge_agent`), when
+  either of them moves; the end of a flush does it for an agent at rest, which nobody polls.
+- **A crash.** The position in the database can now be past the end of the log. The next engine reads the
+  output again from the supervisor into the log, and decodes only what is past the position, so the
+  conversation has each message once. When the process ended too, the next one starts past the end of
+  the log (`sequence_base`), and what is between is a gap in the log. The messages are in the
+  database all the same.
+- **After a start** the supervisor is told nothing until this engine did a flush, which covers the files
+  an engine before it left without one.
+- **Bound.** The one above. An agent whose output the disk does not take is not read any further; what the
+  person asks of it (a cancel, an answer, a message) still goes to it.
 
 ## Consequences
 
