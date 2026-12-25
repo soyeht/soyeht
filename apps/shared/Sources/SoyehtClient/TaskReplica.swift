@@ -163,18 +163,23 @@ extension EngineClient {
     }
   }
 
+  @discardableResult
   public func setLoop(
     paneId: String, prompt: String, interval: UInt32, maxRounds: UInt32,
     stopWhen: LoopStopWhen, enabled: Bool
-  ) {
-    perform {
-      let result = try await self.mutation(
+  ) async -> Bool {
+    do {
+      let result = try await mutation(
         .loopSet,
         LoopSetParams(
           paneId: paneId, prompt: prompt, interval: interval, maxRounds: maxRounds,
           stopWhen: stopWhen, enabled: enabled, idempotencyKey: UUID().uuidString)
       ).decoded(LoopSetResult.self)
-      self.paneLoops[paneId] = result.config
+      paneLoops[paneId] = result.config
+      return true
+    } catch {
+      tell(error)
+      return false
     }
   }
 
