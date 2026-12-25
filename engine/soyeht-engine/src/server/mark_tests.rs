@@ -12,6 +12,9 @@ use std::{
     time::Duration,
 };
 
+/// Only ends a test that would hang.
+const HANGS: Duration = Duration::from_secs(60);
+
 /// Makes a commit while a request does its disk work, off the lock: what the request answers is made
 /// after that commit.
 #[derive(Default)]
@@ -78,8 +81,7 @@ impl Served {
     }
 
     async fn frame(&mut self) -> Frame {
-        // Only ends a test that would hang.
-        tokio::time::timeout(Duration::from_secs(60), self.reader.next())
+        tokio::time::timeout(HANGS, self.reader.next())
             .await
             .expect("no frame came")
             .unwrap()
@@ -103,14 +105,15 @@ impl Served {
     /// it comes.
     async fn frames_after_the_flush(&mut self) -> Vec<Frame> {
         // Either it is held back, or it comes: no time is compared.
+        let held_back = async {
+            while !self.marks.hold_something_back() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
         tokio::select! {
             biased;
             early = self.reader.next() => panic!("left before its commit was durable: {early:?}"),
-            () = async {
-                while !self.marks.hold_something_back() {
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                }
-            } => (),
+            held = tokio::time::timeout(HANGS, held_back) => held.expect("nothing came or was held back"),
         }
         let printed = Frame::Terminal {
             pane_ref: 1,
