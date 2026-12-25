@@ -448,7 +448,7 @@ extension EngineClient {
   /// while the document has more, at the start of the text while the caret is not on screen
   /// (the text view only draws its own there, and what goes elsewhere, a drop, has its place),
   /// and until what an Undo or a Redo left is on screen.
-  private func mayType(
+  func mayType(
     in text: WritingViewportText, over range: NSRange, caret: EditorCaretKeeper,
     of fileId: String
   ) -> Bool {
