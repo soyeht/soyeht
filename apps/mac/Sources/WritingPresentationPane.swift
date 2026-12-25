@@ -19,16 +19,16 @@ struct WritingPresentationPane: View {
   let layoutActionsDisabled: Bool
   @State private var selectedSlide: UInt32 = 0
   @State private var activeLine: UInt32 = 0
-  @State private var targetLine: UInt32?
   @State private var showingOptions = false
   @State private var chrome = WritingChromeModel()
+  @Environment(\.askToClosePane) private var askToClosePane
 
   private var context: WritingPaneContext { WritingPaneContext(client: client, pane: pane) }
   private var slides: [WritingSlide] { context.writing?.structure?.slides ?? [] }
 
   var body: some View {
     WritingPaneChrome(
-      chrome: chrome, clipsPage: true, footnote: context.footnote,
+      chrome: chrome, context: context, clipsPage: true, footnote: context.footnote,
       discard: context.client.discardOffer(in: context.file),
       pastLimits: context.pastLimits,
       resolve: { size -> WritingResolvedPane<PresentationReady>? in
@@ -43,7 +43,7 @@ struct WritingPresentationPane: View {
       header: { _ in presentationHeader },
       surface: { _, ready in plannedSurface(presentationPlan: ready.plan, file: ready.file) }
     )
-    .writingPaneLifecycle(context, chrome: chrome)
+    .writingPaneLifecycle(context)
     .onChange(of: showingOptions) { _, value in
       chrome.send(.menuChanged(value))
     }
@@ -77,7 +77,7 @@ struct WritingPresentationPane: View {
 
   private var presentationHeader: some View {
     WritingChromeHeader(
-      paneId: pane.paneId, title: context.documentFileName,
+      context: context,
       metadata: context.writing?.structure.map {
         WritingDisplayText.count($0.slides.count, kind: .slide)
       },
@@ -100,7 +100,7 @@ struct WritingPresentationPane: View {
       groups: MacPaneLayoutMetrics.chromePolicy.plan(kind: .presentation).menuGroups,
       connected: client.connected, layoutActionsDisabled: layoutActionsDisabled,
       dismiss: { showingOptions = false }, onSplit: onSplit,
-      onClose: { chrome.requestClose(context) },
+      onClose: { askToClosePane(pane.paneId) },
       specific: { action in
         if action == .present {
           WritingOptionButton(action, paneId: pane.paneId, disabled: slides.isEmpty) {
@@ -166,7 +166,8 @@ struct WritingPresentationPane: View {
 
   private func presentationStage(_ file: EditorFileView) -> some View {
     WritingPresentationViewport(
-      client: client, view: file, activeLine: $activeLine, targetLine: $targetLine,
+      client: client, view: file, activeLine: $activeLine,
+      navigationTarget: client.editorNavigationTarget,
       paneId: pane.paneId, viewportRegistry: viewportRegistry,
       onEditingActivity: { chrome.send(.edited) }
     )
@@ -199,8 +200,8 @@ struct WritingPresentationPane: View {
 
   private func select(_ slide: WritingSlide) {
     selectedSlide = slide.index
-    targetLine = slide.startLine
-    context.revealLine(slide.startLine)
+    activeLine = slide.startLine
+    context.jump(toLine: slide.startLine)
   }
 }
 
@@ -263,7 +264,8 @@ private struct WritingPresentationViewport: NSViewRepresentable {
   @Bindable var client: EngineClient
   let view: EditorFileView
   @Binding var activeLine: UInt32
-  @Binding var targetLine: UInt32?
+  /// The jump the client holds: a new one draws the pane again.
+  let navigationTarget: EditorNavigationTarget?
   let paneId: String
   let viewportRegistry: WritingPresentationViewportRegistry?
   let onEditingActivity: () -> Void
@@ -278,6 +280,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     context.coordinator.parent = self
     viewportRegistry?.attach(scrollView, paneId: paneId)
     context.coordinator.redraw()
+    context.coordinator.takeKeyboard(context.environment.paneKeyboard)
   }
 
   static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
@@ -305,7 +308,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     }
 
     func redraw() {
-      guard let (viewport, taken, landing) = takePage() else { return }
+      guard let (_, taken, landing) = takePage() else { return }
       // This pane does not page as it is scrolled, so it shows the page of the caret.
       if taken != nil { caret.bringBack() }
       if taken != nil || renderedTheme != SoyehtThemeStore.shared.activeTheme {
@@ -313,10 +316,6 @@ private struct WritingPresentationViewport: NSViewRepresentable {
         render(selection: taken ?? textView.selectedRange())
       }
       if let landing { textView.showLanding(landing) }
-      if let line = parent.targetLine, line >= viewport.fromLine, line < viewport.toLine {
-        scroll(to: line)
-        parent.targetLine = nil
-      }
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -342,14 +341,6 @@ private struct WritingPresentationViewport: NSViewRepresentable {
       textView.setSelectedRange(text.clamped(selection))
       textView.needsDisplay = true
       applying = false
-    }
-
-    private func scroll(to line: UInt32) {
-      guard let location = text.utf16Location(ofLine: line) else { return }
-      textView.placeCaret(at: location)
-      // The text view says nothing when it already showed its caret there.
-      placeCaret()
-      parent.activeLine = line
     }
 
     private func configure() {

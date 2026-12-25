@@ -64,6 +64,28 @@
     #expect(pane.caret == [10, 7])
   }
 
+  /// A pane that shows the page of the caret asks for it by itself. When that page does not come no
+  /// key was lost, so nothing is said, and the next key still finds the caret.
+  @MainActor @Test(arguments: WritingSurfaceKind.allCases)
+  func aPageWithoutTheCaretRaisesNoNotice(kind: WritingSurfaceKind) async throws {
+    let pane = try WritingSurface(numberedLines(6_000), kind, opened: 2_000)
+    let client = pane.engine.client
+    try pane.click(line: 10)
+    try await client.loadEditorViewport(fileId: "file-1", fromLine: 4_500)
+    let reads = pane.engine.reads
+    pane.engine.beforeRead = { _ in throw ClientFailure.remote("internal_error", "no") }
+    try pane.draw()
+    #expect(pane.caretIsAway)
+    try await until { pane.engine.reads > reads }
+    for _ in 0..<200 { await Task.yield() }
+    #expect(client.problem == nil)
+
+    pane.engine.beforeRead = nil
+    pane.press("x")
+    try await pane.drawing { $0.source.contains("line 11x\n") }
+    #expect(client.problem == nil)
+  }
+
   /// A writing pane has no status bar to say it in, so each key that is not taken is answered.
   @MainActor @Test func aKeyForACaretThatIsAwayIsToldWithoutAConnection() async throws {
     let pane = try await scrolledAway(.text)

@@ -217,27 +217,6 @@ struct PaneLayoutChooserDropDelegate: DropDelegate {
   }
 }
 
-struct PaneDropTargetModifier: ViewModifier {
-  let interaction: PaneLayoutInteractionState?
-  let workspaceId: String
-  let paneId: String
-  let size: CGSize?
-  let onPaneDrop: (String, String, PaneLayoutDropZone) -> Void
-
-  @ViewBuilder
-  func body(content: Content) -> some View {
-    if let interaction, let size {
-      content.onDrop(
-        of: PaneDragTransfer.acceptedTypes,
-        delegate: PaneLayoutPaneDropDelegate(
-          interaction: interaction, workspaceId: workspaceId, targetPaneId: paneId,
-          targetSize: size, onPaneDrop: onPaneDrop))
-    } else {
-      content
-    }
-  }
-}
-
 struct PaneDropZonesOverlay: View {
   let paneId: String
   let size: CGSize

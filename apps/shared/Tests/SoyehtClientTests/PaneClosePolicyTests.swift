@@ -204,6 +204,39 @@ private func textEdit() -> TextEdit {
   #expect(sent.closed)
 }
 
+/// No file of the workspace gets an answer the client can use: the first close sends them all, and
+/// the next asks for them all.
+@MainActor @Test func theSecondCloseOfAWorkspaceNamesEveryFileWithoutAnAnswer() async throws {
+  let client = EngineClient(socket: "/tmp/pane-close-unanswered.sock")
+  client.upsertWorkspace(workspace("repo"))
+  connect(client)
+  var methods: [RequestMethod] = []
+  client.requestStub = { method, _ in
+    methods.append(method)
+    if method == .fileWrite { throw ClientFailure.invalidFrame }
+    return .object([:])
+  }
+  for (fileId, paneId) in [("f", "p"), ("g", "q")] {
+    var document = file(path: "/repo/\(fileId).txt")
+    (document.fileId, document.paneId) = (fileId, paneId)
+    client.upsertPane(pane(paneId, mode: .editor))
+    client.editorFiles[fileId] = EditorFileView(file: document)
+    client.enqueueEditorEdits(fileId: fileId, edits: [textEdit()])
+    await client.settleEditorWrites(fileId)
+  }
+  #expect(client.closeConfirmation(forWorkspace: "w")?.losingEditsIn == [])
+
+  #expect(await !client.closeWorkspaceReportingFailure("w"))
+  #expect(client.problem?.hasSuffix(ClientPolicy.editorEditsCloseAgain) == true)
+  #expect(!methods.contains(.workspaceClose))
+
+  let question = try #require(client.closeConfirmation(forWorkspace: "w"))
+  #expect(question.losingEditsIn == ["f", "g"])
+  #expect(question.message.hasPrefix("f.txt, g.txt: \(ClientPolicy.editorEditsLostOnClose)"))
+  #expect(await client.closeWorkspaceReportingFailure("w", answered: question))
+  #expect(methods.last == .workspaceClose)
+}
+
 /// Without a connection the edit is only here: the workspace stays with it.
 @MainActor @Test func aWorkspaceWhoseEditsAreOnlyHereStays() async throws {
   let kept = try await requestsWhenTheWorkspaceCloses(editedFileIn: "w", connected: false)
@@ -338,6 +371,23 @@ private struct PlayedClose {
   }
 }
 
+/// The writing pane's close button asks through the window, as every other close does.
+@MainActor @Test func aTextSavedWhileItsCloseQuestionIsUpClosesOnce() throws {
+  let client = try client(asking: .writing, dirty: true)
+  var waiting: String? = "p"
+  var closed: [String] = []
+  let asked = try #require(client.pendingClose(forPane: "p").question)
+  let question = QuestionPresentation.closing(asked, about: "p")
+  #expect(question.keys(of: .confirm) == [.commandDelete], "unsaved text is not lost on Return")
+  client.pendingClose(forPane: "p").settle(&waiting) { closed.append($0) }
+  #expect(waiting == "p" && closed.isEmpty)
+
+  client.editorFiles["f"] = EditorFileView(file: file(path: "/repo/texts/essay.md"))
+  #expect(client.pendingClose(forPane: "p").question == nil, "the question goes")
+  client.pendingClose(forPane: "p").settle(&waiting) { closed.append($0) }
+  #expect(waiting == nil && closed == ["p"])
+}
+
 @MainActor @Test func aPaneThatWentAwayLeavesNothingToClose() throws {
   for mode in [PaneMode.terminal, .agent, .web, .writing, .editor] {
     let client = try client(asking: mode, dirty: true, conflicted: true)
@@ -364,6 +414,26 @@ func closingAPaneAlreadyGoneSaysNothing(mode: PaneMode) async throws {
   try await waitUntil { client.panes.isEmpty }
 
   #expect(client.problem == nil)
+}
+
+/// The answer is that of the close itself, whatever the pane is: the keyboard goes back by it.
+@MainActor @Test(arguments: [PaneMode.terminal, .agent, .web, .writing, .editor])
+func aRefusedCloseSaysThatThePaneIsStillThere(mode: PaneMode) async throws {
+  let client = try client(asking: mode)
+  client.requestStub = { _, _ in throw ClientFailure.remote("internal_error", "Engine failed") }
+  #expect(await !client.closePaneSavingEdits("p"))
+  #expect(client.problem != nil && client.panes.map(\.paneId) == ["p"])
+
+  // The first try is lost and the second gets through.
+  client.connected = true
+  var (closes, stalls) = (0, 0)
+  client.requestStub = { method, _ in
+    if method == .paneClose { closes += 1 }
+    if closes == 1 { throw ClientFailure.requestTimeout("close") }
+    return .object([:])
+  }
+  #expect(await client.closePaneSavingEdits("p", stalled: { stalls += 1 }))
+  #expect(closes == 2 && stalls == 1)
 }
 
 @MainActor @Test func aWorkspaceClosedElsewhereIsNeverClosedAgain() throws {

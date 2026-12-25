@@ -92,7 +92,7 @@ All of contract 22, section 2, still holds. In particular:
 | A draft the person typed and did not send | yes | in the transcript artifact |
 | The place of the pane in a window | no | the arrival is placed by the target as any new pane of that workspace is. The source's window is not copied |
 | Other panes of the workspace (terminals, editors, web panes) | no | one move is one agent pane. Moving a whole workspace is several moves, a later slice |
-| A raw terminal pane | no | the process is the state. The button is disabled with the words of contract 01, "In a terminal, the conversation belongs to the program that runs there" |
+| A raw terminal pane | no | the process is the state. The sizes its output was written at (ADR 0224) are part of its output log and stay with it, and the arrival is an agent pane, whose output has none. The button is disabled with the words of contract 01, "In a terminal, the conversation belongs to the program that runs there" |
 | Ignored files (build output, dependency folders, caches) and any file of a folder outside the repository | no | the person's own setup rebuilds them. The sheet shows the count that stayed |
 | Files that look like secrets | **never** | section 5.4 |
 | **Credentials, harness logins and secrets** | **never** | the harness on the target is signed in by the person on the target (section 7). The move carries no token, key, cookie, `.env` file or login file of the harness, and no environment variable of the pane |
@@ -466,6 +466,9 @@ you want more." Permission to skip questions is decided per machine.
 arrive in the target's queue **paused** (`queuePaused`) and shown, with their text, to the person;
 they run only when the person presses resume, as for any paused queue. This holds whatever the
 person chose below, because the queue is text from another machine.
+
+A file attached to a prompt that waits does not move: the prompt arrives with a line that names the
+files that stayed on the source, for the person and for the agent.
 
 The sheet has one choice, **After the move: continue the work / wait for me**. It is "continue" when
 the agent was in the middle of a turn and "wait" otherwise, and the person can change it. It is a
@@ -849,7 +852,9 @@ the engine's own message sequence, which the target keeps (the source's clock is
 order or to compare), and are imported before the arrival's own first message. An attachment of a
 message travels as its description only (name, type, size and a thumbnail within
 `promptAttachmentThumbnailBytes`); its bytes stay on the source, and the imported message says
-"attachment not carried".
+"attachment not carried". A prompt that goes in the queue goes only there: a row it has already
+(contract 04, R17) stays on the source, because rows and prompts get new ids on the target, which
+could not tell that the two are one message. It gets its row there when it runs.
 
 The transcript artifact is one JSON document, `{"version": 1, "messages": [...], "queue": [...]}`,
 and the git artifact is the bundle file `soyeht-vcs` writes (section 5.1); the commit ids of the

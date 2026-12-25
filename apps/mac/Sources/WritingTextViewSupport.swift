@@ -3,38 +3,6 @@ import SoyehtClient
 import SoyehtProtocol
 import SwiftUI
 
-/// What a writing text viewport's coordinator does for its scroll view.
-@MainActor protocol WritingViewportCoordinator: NSObject {
-  associatedtype Parent
-  init(_ parent: Parent)
-  var parent: Parent { get set }
-  func makeScrollView() -> NSScrollView
-  func update(_ scrollView: NSScrollView)
-}
-
-/// A writing text viewport: a scroll view of text that its coordinator keeps in step with the
-/// document, and that tells the coordinator when it scrolls.
-protocol WritingScrollViewport: NSViewRepresentable
-where
-  NSViewType == NSScrollView, Coordinator: WritingViewportCoordinator, Coordinator.Parent == Self
-{}
-
-extension WritingScrollViewport {
-  func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-  func makeNSView(context: Context) -> NSScrollView { context.coordinator.makeScrollView() }
-
-  func updateNSView(_ scrollView: NSScrollView, context: Context) {
-    context.coordinator.parent = self
-    context.coordinator.update(scrollView)
-  }
-
-  static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
-    NotificationCenter.default.removeObserver(
-      coordinator, name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
-  }
-}
-
 extension NSScrollView {
   /// The scroll view a writing text sits in: the face background and overlay scrollers.
   @MainActor static func writingScrollView() -> NSScrollView {
@@ -71,7 +39,12 @@ extension NSTextView {
     self.delegate = delegate
     isRichText = false
     importsGraphics = false
-    allowsUndo = true
+    // Undo is the engine's history of the file (`WritingDocumentTextView`): AppKit's would bring
+    // back text the engine does not have.
+    allowsUndo = false
+    (self as? WritingDocumentTextView)?.nothingToRedo = {
+      NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)
+    }
     // A prediction is drawn as composed text, which can end up in the document.
     inlinePredictionType = .no
     usesFindPanel = true
@@ -103,7 +76,7 @@ extension NSTextView {
   }
 }
 
-extension WritingTextCoordinator {
+extension WritingTextCoordinator where TextView: HostFileTextView {
   func takePalette() { textView.applyWritingPalette() }
 }
 

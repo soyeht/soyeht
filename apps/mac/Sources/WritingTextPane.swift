@@ -18,12 +18,13 @@ struct WritingTextPane: View {
   @State private var showingOptions = false
   @State private var clearPointerOpenedOptionsFocus = false
   @State private var chrome = WritingChromeModel()
+  @Environment(\.askToClosePane) private var askToClosePane
 
   private var context: WritingPaneContext { WritingPaneContext(client: client, pane: pane) }
 
   var body: some View {
     WritingPaneChrome(
-      chrome: chrome, footnote: context.footnote,
+      chrome: chrome, context: context, footnote: context.footnote,
       discard: context.client.discardOffer(in: context.file),
       resolve: { size -> WritingResolvedPane<WritingDocument>? in
         guard let document = context.writing?.document,
@@ -34,7 +35,7 @@ struct WritingTextPane: View {
       header: { writingHeader(document: $0) },
       surface: { plan, document in plannedSurface(plan: plan, document: document) }
     )
-    .writingPaneLifecycle(context, chrome: chrome, loadsOnlyWithoutViewport: true)
+    .writingPaneLifecycle(context, loadsOnlyWithoutViewport: true)
     .onChange(of: hasSelection) { _, value in
       chrome.send(.selectionChanged(value))
       if !value { selectionGeometry = nil }
@@ -96,8 +97,7 @@ struct WritingTextPane: View {
 
   private func writingHeader(document: WritingDocument?) -> some View {
     WritingChromeHeader(
-      paneId: pane.paneId, title: context.documentFileName,
-      metadata: wordCountLabel,
+      context: context, metadata: wordCountLabel,
       companionLinked: companionLinked, opacity: chrome.opacity,
       headerDrag: headerDrag,
       onHover: { chrome.send(.headerHoverChanged($0)) },
@@ -132,7 +132,7 @@ struct WritingTextPane: View {
       connected: client.connected, layoutActionsDisabled: layoutActionsDisabled,
       skipsKeyboardFocus: false,
       dismiss: { showingOptions = false }, onSplit: onSplit,
-      onClose: { chrome.requestClose(context) },
+      onClose: { askToClosePane(pane.paneId) },
       specific: { action in
         switch action {
         case .font:
@@ -231,6 +231,9 @@ private struct WritingSelectionToolbar: View {
   @Binding var destinationKind: WritingFormatKind?
   @Binding var destination: String
   let apply: (WritingFormatKind, String?) -> Void
+  /// Its keys work only in the pane that has the keyboard: a button behind another tab, or beside
+  /// the pane typed in, would take them too.
+  @Environment(\.paneKeyboard) private var keyboard
 
   var body: some View {
     HStack(spacing: WritingChromeMetrics.standard.toolbarGap) {
@@ -245,14 +248,6 @@ private struct WritingSelectionToolbar: View {
     )
     .background(MacTheme.face, in: Capsule())
     .floatingHairline(in: Capsule())
-    .popover(
-      isPresented: Binding(
-        get: { destinationKind != nil },
-        set: { if !$0 { destinationKind = nil } }),
-      arrowEdge: .bottom
-    ) {
-      destinationPopover
-    }
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Formatting selection")
     .accessibilityIdentifier("writing-selection-toolbar-\(paneId)")
@@ -267,6 +262,15 @@ private struct WritingSelectionToolbar: View {
         guard hasSelection else { return }
         destination = ""
         destinationKind = kind
+      }
+      // On the button that asks, so the arrow points at it.
+      .popover(
+        isPresented: Binding(
+          get: { destinationKind == kind },
+          set: { if !$0, destinationKind == kind { destinationKind = nil } }),
+        arrowEdge: .bottom
+      ) {
+        destinationPopover
       }
     } else {
       Menu {
@@ -296,7 +300,7 @@ private struct WritingSelectionToolbar: View {
     .help(action.title())
     .accessibilityLabel(action.title())
     .accessibilityIdentifier(action.accessibilityIdentifier(paneId: paneId))
-    .commandShortcut(action.shortcutKey)
+    .commandShortcut(keyboard.takes ? action.shortcutKey : nil)
   }
 
   private func icon(_ action: WritingChromeAction) -> some View {

@@ -9,14 +9,22 @@
   // Text typed on a file that changed meanwhile can be an hour of work: it stays, and typing
   // pauses.
 
+  /// `document` is in a writing pane, with the caret at its end.
+  @MainActor private func writingPane(
+    of document: String, _ kind: WritingSurfaceKind, onPhone: Bool = false
+  ) async throws -> WritingSurface {
+    let pane = try WritingSurface(document, kind, onPhone: onPhone)
+    pane.engine.mode = .writing
+    pane.engine.client.disconnect()
+    try await pane.engine.connect()
+    return pane
+  }
+
   /// "abc" is in the file.
   @MainActor private func writingPane(
     _ kind: WritingSurfaceKind, onPhone: Bool = false
   ) async throws -> WritingSurface {
-    let pane = try WritingSurface("", kind, onPhone: onPhone)
-    pane.engine.mode = .writing
-    pane.engine.client.disconnect()
-    try await pane.engine.connect()
+    let pane = try await writingPane(of: "", kind, onPhone: onPhone)
     try pane.type("abc")
     try await pane.settle()
     pane.engine.client.problem = nil
@@ -24,7 +32,7 @@
   }
 
   /// "abc" is in the file, and the engine refuses the next key.
-  @MainActor private func paneRefusing(
+  @MainActor func paneRefusing(
     _ error: ErrorKind, _ kind: WritingSurfaceKind = .text
   ) async throws -> WritingSurface {
     let pane = try await writingPane(kind)
@@ -45,7 +53,7 @@
     if !onPhone { client.disconnect() }
     try pane.type(" and more")
     if onPhone { client.disconnect() }
-    pane.engine.rewriteUnseen(["theirs"])
+    pane.engine.change(to: "theirs")
     try await pane.engine.connect()
     try await until { pane.engine.view?.refusal != nil }
     try pane.draw()
@@ -131,6 +139,10 @@
       try await client.deleteWritingBeat(fileId: "file-1", beatId: "beat-1")
     }
     #expect([put, deleted].map { $0?.localizedDescription } == [said, said])
+    // Undo would take back what is under the text on screen, so the engine is not asked.
+    await client.replayWritingHistory("file-1", .undo)?.value
+    #expect(pane.engine.replays.isEmpty)
+    #expect(client.problem == ClientPolicy.editorEditsHeld)
 
     client.discardOffer(in: pane.engine.view)?()
     #expect(pane.engine.view?.asksToDiscard == true)
@@ -148,6 +160,38 @@
     try pane.type("!")
     try await pane.settle()
     #expect(pane.engine.text.contains("!") && pane.engine.text == pane.source)
+  }
+
+  /// Another writer changes the text while the person types, connected. The key goes on its line
+  /// when it is sure which one that is, and pauses the pane when it is not.
+  @MainActor @Test(arguments: WritingSurfaceKind.allCases, [true, false])
+  func aKeyOnATextThatChangedGoesOnItsLineOrPausesThePane(
+    kind: WritingSurfaceKind, isSure: Bool
+  ) async throws {
+    let pane = try await writingPane(of: "one\ntwo\nthree", kind)
+    let (engine, client) = (pane.engine, pane.engine.client)
+    try pane.draw()
+    let theirs = isSure ? "zero\none\ntwo\nthree" : "one\ntwo\nother"
+    engine.change(to: theirs)
+    try pane.type("!")
+    guard isSure else {
+      try await until { engine.view?.refusal != nil }
+      try pane.draw()
+      let said = engine.view.flatMap(client.editorPauseText)
+      #expect(said?.hasPrefix(ClientPolicy.editorEditsStale) == true)
+      #expect(pane.source == "one\ntwo\nthree!")
+      #expect(engine.text == theirs)
+      #expect(client.problem == nil, "the pane says it, not an alert")
+      return
+    }
+    try await pane.settle()
+    #expect(engine.view?.takesEdits == true)
+    try pane.type("?")
+    try await pane.settle()
+    #expect(engine.text == "zero\none\ntwo\nthree!?")
+    #expect(pane.source == engine.text)
+    #expect(pane.caret == [3, 7])
+    #expect(client.problem == nil)
   }
 
   /// Without a structure a screenplay and a presentation show nothing, so the engine is asked.
@@ -201,6 +245,7 @@
       throw ClientFailure.remote(ErrorKind.not_found.rawValue, "Open file not found")
     }
     try await until { client.problem == paused }
+    #expect(client.editorFiles["file-1"]?.headerStatus == .notSaved)
     try pane.draw()
     #expect(pane.source == "abcd")
 
@@ -214,6 +259,7 @@
     client.disconnect()
     try await pane.engine.connect()
     try await until { client.problem == nil }
+    #expect(client.editorFiles["file-1"]?.headerStatus != .notSaved)
     try await pane.takesTheNextKeyAfterABC()
   }
 
@@ -221,13 +267,15 @@
   @MainActor @Test func aPaneWhosePageDoesNotComeSaysThatTypingIsPaused() async throws {
     let pane = try await paneRefusing(.disk_full)
     let client = pane.engine.client
-    let paused = "The engine did not respond in time. \(ClientPolicy.editorEditsPaused)"
+    let paused = "\(ClientPolicy.requestNotAnswered) \(ClientPolicy.editorEditsPaused)"
     let read = HeldRead()
     pane.engine.beforeRead = { _ in
       try await read.hold()
       throw ClientFailure.timeout
     }
     try await until { read.isAsked }
+    // The read has no answer yet, and the refused letter is still on screen.
+    #expect(client.editorFiles["file-1"]?.headerStatus == .notSaved)
     client.problem = nil
     #expect(try !pane.takes("e"))
     #expect(client.problem == nil)

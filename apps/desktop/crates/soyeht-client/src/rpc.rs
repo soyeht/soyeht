@@ -27,14 +27,16 @@ const REQUEST_TIMEOUT: Duration = Duration::from_millis(client_policy::REQUEST_T
 
 /// How long `request` may wait for its answer. Most answer within the contract's request time.
 /// A switch of harness and a change of a configuration option wait on an agent that may start
-/// cold (30 to 35 seconds on a slow machine), and the keep-awake switch on the system taking or
-/// letting go of the wake lock; the engine gives each its own deadline: the
-/// client waits that deadline and the margin, as the Mac does (`engineDeadlineTimeout`). Giving
-/// up earlier shows a failure for a switch that then completes, and ends the connection.
+/// cold (30 to 35 seconds on a slow machine), a folder listing may wait on a question on the
+/// engine's screen and the keep-awake switch on the system taking or letting go of the wake lock;
+/// the engine gives each its own deadline: the client waits that deadline and the margin, as the
+/// Mac does (`engineDeadlineTimeout`). Giving up earlier shows a failure for a switch that then
+/// completes, and ends the connection.
 fn answer_deadline(request: &Request) -> Duration {
     let engine_seconds = match request {
         Request::PaneHarnessSwitch(_) => limits::HARNESS_SWITCH_TIMEOUT_SEC,
         Request::PaneConfigSet(_) => limits::NO_SIGNAL_SEC,
+        Request::FolderList(_) => limits::FOLDER_LIST_TIMEOUT_SEC,
         // The source pushes to the person's origin with its own access, which can take longer
         // than a request; the engine answers when it has finished or at this deadline.
         Request::MovePush(_) => limits::MOVE_PUSH_TIMEOUT_SEC,
@@ -292,6 +294,16 @@ mod tests {
         assert_eq!(
             answer_deadline(&set),
             Duration::from_secs(limits::NO_SIGNAL_SEC as u64)
+                + Duration::from_millis(client_policy::ENGINE_DEADLINE_MARGIN_MS)
+        );
+    }
+
+    #[test]
+    fn a_folder_listing_is_heard_to_say_that_it_is_late() {
+        let list = request("folder.list", json!({}));
+        assert_eq!(
+            answer_deadline(&list),
+            Duration::from_secs(limits::FOLDER_LIST_TIMEOUT_SEC as u64)
                 + Duration::from_millis(client_policy::ENGINE_DEADLINE_MARGIN_MS)
         );
     }

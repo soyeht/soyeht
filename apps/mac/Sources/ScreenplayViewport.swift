@@ -11,7 +11,8 @@ struct ScreenplayViewport: WritingScrollViewport {
   let pageSize: PaneLayoutSize
   let scale: Double
   @Binding var activeLine: UInt32
-  @Binding var targetLine: UInt32?
+  /// The jump the client holds: a new one draws the pane again.
+  let navigationTarget: EditorNavigationTarget?
   @Binding var editRequest: ScreenplayEditRequest?
   @Binding var hoveredLine: UInt32?
   @Binding var hoverY: CGFloat
@@ -22,7 +23,7 @@ struct ScreenplayViewport: WritingScrollViewport {
   let onEditingActivity: () -> Void
 
   @MainActor
-  final class Coordinator: WritingTextDelegate, WritingTextCoordinator, WritingViewportCoordinator {
+  final class Coordinator: WritingTextDelegate, WritingViewportCoordinator {
     var parent: ScreenplayViewport
     var client: EngineClient { parent.client }
     var file: EditorFileView { parent.view }
@@ -70,8 +71,10 @@ struct ScreenplayViewport: WritingScrollViewport {
       if let landing { textView.showLanding(landing) }
       if let request = parent.editRequest, request.id != appliedRequest {
         appliedRequest = request.id
-        // Consume before applying so a remounted viewport can never replay this request.
-        parent.editRequest = nil
+        // Taken from the pane so a remounted viewport cannot replay it, once this update of
+        // the view is over: a write made inside it can be lost.
+        let held = parent.$editRequest
+        Task { if held.wrappedValue?.id == request.id { held.wrappedValue = nil } }
         if ScreenplayInteraction.editRequestMatchesViewport(
           requestFileId: request.fileId, requestRevision: request.revision,
           viewportFileId: parent.view.file.fileId,
@@ -79,10 +82,6 @@ struct ScreenplayViewport: WritingScrollViewport {
         {
           apply(request)
         }
-      }
-      if let line = parent.targetLine, line >= viewport.fromLine, line < viewport.toLine {
-        scroll(to: line)
-        parent.targetLine = nil
       }
       textView.hoverHandler = { [weak self] point in self?.hover(at: point) }
       publishElementMenuAnchor(deferred: true)
@@ -272,15 +271,6 @@ struct ScreenplayViewport: WritingScrollViewport {
         rect.midY + textView.textContainerOrigin.y - visibleText.minY
     }
 
-    private func scroll(to line: UInt32) {
-      guard let location = text.utf16Location(ofLine: line) else { return }
-      textView.placeCaret(at: location)
-      // The text view says nothing when it already showed its caret there.
-      placeCaret()
-      parent.activeLine = line
-      publishElementMenuAnchor(deferred: true)
-    }
-
     @objc private func viewportDidScroll(_ notification: Notification) {
       publishElementMenuAnchor()
       pager.needsPage()
@@ -383,7 +373,7 @@ struct ScreenplayViewport: WritingScrollViewport {
   }
 }
 
-@MainActor final class ScreenplayTextView: HostFileTextView {
+@MainActor final class ScreenplayTextView: WritingDocumentTextView {
   var hoverHandler: ((NSPoint) -> Void)?
   private var hoverArea: NSTrackingArea?
 

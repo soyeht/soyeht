@@ -7,7 +7,7 @@ import SoyehtProtocol
 /// message, a reply, two tool rows, a pending permission and the composer's effort and
 /// permission menus.
 @MainActor enum PaneInteriorFixture {
-  static let paneId = "pane-codex"
+  nonisolated static let paneId = "pane-codex"
 
   /// A reply that uses every part of the Markdown subset, for the render tests and the shots.
   static let markdownReply = """
@@ -129,5 +129,19 @@ import SoyehtProtocol
       contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
     window.contentView = host
     return (host, window)
+  }
+
+  /// The scroll view of a transcript drawn in `host`: the one with the tallest content, since the
+  /// composer has one of its own.
+  @MainActor func transcriptScrollView(in host: NSView) -> NSScrollView? {
+    var found: [NSScrollView] = []
+    func walk(_ view: NSView) {
+      if let scrollView = view as? NSScrollView { found.append(scrollView) }
+      view.subviews.forEach(walk)
+    }
+    walk(host)
+    return found.max {
+      ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0)
+    }
   }
 #endif

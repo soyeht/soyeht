@@ -5,7 +5,6 @@ import SwiftUI
 /// What a pane shows under its header: the web page, the agent conversation, or the terminal.
 struct PaneCardBody: View {
   @Bindable var client: EngineClient
-  @Environment(\.terminalKeyboardInputEnabled) private var terminalKeyboardInputEnabled
   let webHost: MacWebHost
   let pane: Pane
   let isVisible: Bool
@@ -84,11 +83,7 @@ struct PaneCardBody: View {
       if let notice = TerminalStatePresentation.notice(for: pane.state, exitCode: pane.exitCode) {
         stateBanner(notice, identifier: "terminal-state-\(pane.paneId)")
       }
-      MacTerminal(client: client, paneId: pane.paneId)
-        .environment(
-          \.terminalKeyboardInputEnabled,
-          terminalKeyboardInputEnabled && client.selectedPaneId == pane.paneId
-        )
+      MacTerminal(client: client, paneId: pane.paneId, isShown: isVisible)
         .modifier(PaneShownReport(client: client, paneId: pane.paneId, isVisible: isVisible))
       if let gap = client.gapText(for: pane.paneId) {
         Label(gap, systemImage: TerminalStatePresentation.recordedGap.systemImage)

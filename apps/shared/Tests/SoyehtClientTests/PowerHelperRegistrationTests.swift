@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtProtocol
 import Testing
 
 @testable import SoyehtClient
@@ -8,6 +9,10 @@ import Testing
 #endif
 
 @Suite struct PowerHelperRegistrationTests {
+  /// How long a stand-in that answers at once may take on a busy machine. A test that passes does
+  /// not spend it.
+  private static let answer = 60.0
+
   @Test func aHelperThatIsNotRegisteredIsRegisteredAndWaitsForApproval() {
     let service = FakePowerHelperService(.notRegistered)
     let registration = PowerHelperRegistration(service: service)
@@ -45,6 +50,40 @@ import Testing
     #expect(service.opened == 0, "registering never opens Settings")
     registration.openApprovalSettings()
     #expect(service.opened == 1)
+  }
+
+  @Test func anUninstallTakesBackWhatWasRegisteredAndNothingElse() {
+    let never = FakePowerHelperService(.notRegistered)
+    #expect(PowerHelperRegistration(service: never).unregister(within: Self.answer))
+    #expect(never.unregistered == 0)
+    for status in [PowerHelperStatus.requiresApproval, .enabled] {
+      let service = FakePowerHelperService(status)
+      #expect(PowerHelperRegistration(service: service).unregister(within: Self.answer))
+      #expect(service.unregistered == 1)
+      #expect(service.status == .notRegistered)
+    }
+  }
+
+  @Test func aRegistrationThatStaysOrDoesNotAnswerIsAFailure() {
+    let refused = FakePowerHelperService(.enabled, fails: true)
+    #expect(!PowerHelperRegistration(service: refused).unregister(within: Self.answer))
+    let late = FakePowerHelperService(.enabled)
+    late.unregistering.lock()
+    #expect(!PowerHelperRegistration(service: late).unregister(within: 0.05))
+    late.unregistering.unlock()
+  }
+
+  @Test func theProgramTakesTheRegistrationBackOnlyWhenStartedToDoIt() {
+    let service = FakePowerHelperService(.enabled)
+    let registration = { PowerHelperRegistration(service: service) }
+    let flag = ClientPolicy.uninstallUnregisterHelperFlag
+    #expect(
+      PowerHelperRegistration.uninstallExit(arguments: ["app"], registration: registration) == nil)
+    #expect(service.unregistered == 0)
+    #expect(
+      PowerHelperRegistration.uninstallExit(arguments: ["app", flag], registration: registration)
+        == EXIT_SUCCESS)
+    #expect(service.unregistered == 1)
   }
 
   #if os(macOS)

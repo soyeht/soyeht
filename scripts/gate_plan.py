@@ -9,7 +9,9 @@ and the unit tests (`--lib --bins`) of the selected engine, Swift and TypeScript
 seconds), the end-to-end suites when the change reaches the engine's programs, and the Swift
 tests that read a shared vector file (`swift_vectors`). The other Swift tests, the engine
 integration tests, the Mac, iOS and Android app builds, the editor measurement and the timing
-tests run only in the full tier, after the merge (`FULL_ONLY_AREAS`). Rules, first match wins:
+tests run only in the full tier, after the merge (`FULL_ONLY_AREAS`). The hosted check reads the same
+areas and runs, before the merge, the `full` steps of the Apple ones on its Macs (`hosted_gate.py`).
+Rules, first match wins:
 
 - a change to the contracts, `engine/soyeht-protocol`, the gate tooling (`scripts/`,
   `.github/`, `.githooks/`), the lockfiles or the workspace manifests selects every
@@ -23,8 +25,10 @@ tests run only in the full tier, after the merge (`FULL_ONLY_AREAS`). Rules, fir
   workspace depends on also selects `desktop`;
 - the Android core is also selected by a change to the desktop client or to an engine crate the
   desktop workspace depends on, which it reuses (ADR 0134);
-- `apps/shared` and `contracts/swift` also select `swift_vectors`, the fast step that runs the Swift
-  tests which read a vector file and the `protocol-vectors` program;
+- a path of the Swift code selects what is built from it (`APPLE_AREAS`): the shared package and its
+  tests (`swift`), the client's integration test (`swift_client`), the tests which read a vector file and the
+  `protocol-vectors` program (`swift_vectors`), the format check (`swift_format`), the watch build
+  (`watch_app`), the dictation tests and the two apps;
 - the other code directories select their own area;
 - documentation selects only `always`;
 - an unknown path selects every code area.
@@ -33,7 +37,7 @@ Two areas are derived, not mapped from a path:
 
 - `e2e` is selected when the engine selection is the whole workspace, or its reverse closure
   contains an engine program that the suites start (`E2E_PROGRAMS`). A change to a library
-  crate that none of those programs depends on does not select it. It also selects `swift`:
+  crate that none of those programs depends on does not select it. It also selects `swift_client`:
   the Swift client's integration test starts the same programs (`swift:test-shared-fast`).
 - `gate_scripts` (the unit tests of the gate scripts themselves) is selected when a path under
   `scripts/`, `contracts/*.py` or `.githooks/` changes, and by the full tier. Other changes
@@ -66,7 +70,8 @@ from gate_base import BaseError, main_health_dir, resolve_base
 from post_merge_lengths import list_lines
 
 ROOT = Path(__file__).resolve().parents[1]
-CODE_AREAS = ("engine", "desktop", "android_core", "swift", "swift_vectors", "protocol_vectors", "typescript")
+CODE_AREAS = ("engine", "desktop", "android_core", "swift", "swift_client", "swift_vectors", "swift_format",
+              "watch_app", "protocol_vectors", "typescript")
 # Areas that only the full tier (the run after the merge) covers: the dictation tests, the
 # Mac, iOS and Android app builds, the editor measurement and the timing tests. The Swift packages and
 # the engine workspace also have steps that are full-only.
@@ -98,12 +103,41 @@ DOC_ROOT_FILES = {"AGENTS.md", "CLAUDE.md", "README.md", "LICENSE"}
 # Markdown that the engine compiles in (`include_str!`), so it is code.
 ENGINE_PROMPTS = "docs/contracts/prompts/"
 
+# What is built from each directory of Swift code: (path prefix, areas). Both the local gate and the hosted
+# check select by it; an area with only `full` steps (the dictation tests, the apps) adds none to the fast
+# tier. The watch links four small targets of the shared package and what they depend on, never the client:
+# test_gate_plan_apple reads Package.swift and the Xcode project and fails on an input that is not here.
+APPLE_AREAS = (
+    ("apps/shared/", ("swift", "swift_client", "swift_vectors", "swift_format", "dictation", "mac_app", "ios_app")),
+    ("contracts/swift/", ("swift", "swift_client", "swift_vectors", "watch_app", "dictation", "mac_app", "ios_app")),
+    ("apps/dictation/", ("swift_format", "dictation", "mac_app", "ios_app")),
+    ("apps/mac/", ("swift_format", "mac_app")),
+    ("apps/ios/", ("swift_format", "ios_app")),
+    *((path, ("watch_app",)) for path in (
+        "apps/shared/Package.swift", "apps/shared/Package.resolved", "apps/shared/Sources/SoyehtAvatar/",
+        "apps/shared/Sources/SoyehtAvatarRaster/", "apps/shared/Sources/SoyehtVoice/",
+        "apps/shared/Sources/SoyehtWatchRelay/", "apps/shared/Sources/SoyehtTheme/", "apps/ios/Sources/Watch/",
+        "apps/ios/Resources/", "apps/ios/WatchInfo.plist", "apps/ios/SoyehtPhone.xcodeproj/",
+    )),
+)
+
 # Files that another directory reads at build or test time, which neither the directory
 # layout nor Cargo shows: (path prefix, areas it also selects, engine crates it also tests).
-# test_gate_plan scans the engine and desktop sources and fails on a read that is not here.
+# test_gate_plan scans the engine and desktop sources, test_gate_plan_apple the Swift tests, and each fails
+# on a read that is not here.
 CROSS_READS = (
-    ("apps/mac/SoyehtMac.xcodeproj/", ("swift", "engine"), ("soyeht-engine",)),
-    ("apps/mac/Resources/Fonts/", ("swift", "desktop"), ()),
+    # The AppImage launcher, which a test of `soyeht uninstall` reads for the folder it copies the
+    # programs into: `include_str!` in `soyeht-cli`.
+    ("apps/desktop/packaging/linux/AppRun", ("engine",), ("soyeht-cli",)),
+    ("apps/mac/SoyehtMac.xcodeproj/", ("engine",), ("soyeht-engine",)),
+    ("apps/mac/Resources/Fonts/", ("swift", "desktop", "ios_app"), ()),
+    # A test of the shared package reads the sources of the iPhone app (`NoProgramStartTests`).
+    ("apps/ios/Sources/", ("swift",), ()),
+    # The iPhone app and its watch app carry them, and the project of both resolves the dictation package.
+    ("LICENSE", ("ios_app",), ()),
+    ("NOTICE", ("ios_app", "watch_app"), ()),
+    ("THIRD-PARTY-NOTICES.txt", ("ios_app", "watch_app"), ()),
+    ("apps/dictation/Package.swift", ("watch_app",), ()),
     ("apps/shared/Sources/SoyehtClient/Resources/", ("swift", "desktop"), ()),
     # The entitlements the Mac package signs with, which `test_package_mac.py` reads and checks
     # against ADR 0120.
@@ -147,6 +181,7 @@ MACOS_ENGINE = (
     "engine/soyeht-engine/src/accept_loop.rs",
     "engine/soyeht-engine/src/agents/filesystem/unix.rs",
     "engine/soyeht-engine/src/editor/trash.rs",
+    "engine/soyeht-engine/src/folder_list/tests.rs",
     "engine/soyeht-engine/src/keep_awake/",
     "engine/soyeht-engine/src/machine.rs",
     "engine/soyeht-engine/src/network/unix.rs",
@@ -437,10 +472,8 @@ def make_plan(
             # The core is built and tested on the host in the fast tier; the Gradle build, the NDK
             # builds and the emulator are too much for it (ADR 0134): only the full tier builds the app.
             areas.update(("android_core", "android_app"))
-        elif path.startswith(("apps/dictation/", "apps/shared/", "contracts/swift/", "apps/mac/", "apps/ios/")):
-            areas.add("swift")
-            if path.startswith(("apps/shared/", "contracts/swift/")):
-                areas.add("swift_vectors")
+        elif built := {area for prefix, names in APPLE_AREAS if path.startswith(prefix) for area in names}:
+            areas.update(built)
         elif path.startswith("contracts/typescript/"):
             areas.add("typescript")
         else:
@@ -453,7 +486,7 @@ def make_plan(
         selection = tuple(sorted(closure | readers))
     if "engine" in areas and (selection is None or closure & set(E2E_PROGRAMS)):
         # The suites and the Swift client's integration test start those programs.
-        areas.update((E2E_AREA, "swift"))
+        areas.update((E2E_AREA, "swift_client"))
     reasons = sorted({reason for path in files for reason in review_reasons(path)})
     upgrade = tuple(sorted(path for path in files if gate_runner(path)))
     return Plan(

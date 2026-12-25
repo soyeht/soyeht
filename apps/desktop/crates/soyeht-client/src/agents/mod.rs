@@ -141,16 +141,7 @@ impl State {
         shows: impl Fn(&Pane) -> bool,
     ) -> Option<WorkspacePaneLayoutNode> {
         let workspace = self.workspace(workspace_id)?;
-        let waiting = self.waiting_for_place(workspace_id);
-        let panes: Vec<&Pane> = self
-            .panes_of(workspace_id)
-            .filter(|pane| shows(pane) && !waiting.contains(&pane.pane_id.as_str()))
-            .filter(|pane| {
-                // Every editor pane of the workspace shares one slot, which shows the active tab.
-                let selected = self.focused_pane().map(|focused| focused.pane_id.as_str());
-                self.editors.shows(pane, selected, &self.panes)
-            })
-            .collect();
+        let panes = self.drawn_panes(workspace_id, shows);
         let resolved = layout::resolve(&workspace.layout, &panes, &self.sizing_of(workspace_id))?;
         // A dragged arrangement shows while it still has the panes that are on show.
         match &self.layout_draft {
@@ -161,6 +152,23 @@ impl State {
             }
             _ => Some(resolved),
         }
+    }
+
+    /// The panes of a workspace that `shows`, less those that are not drawn in a slot of their own.
+    pub(crate) fn drawn_panes<'a>(
+        &'a self,
+        workspace_id: &'a str,
+        shows: impl Fn(&Pane) -> bool,
+    ) -> Vec<&'a Pane> {
+        let waiting = self.waiting_for_place(workspace_id);
+        self.panes_of(workspace_id)
+            .filter(|pane| shows(pane) && !waiting.contains(&pane.pane_id.as_str()))
+            .filter(|pane| {
+                // Every editor pane of the workspace shares one slot, which shows the active tab.
+                let selected = self.focused_pane().map(|focused| focused.pane_id.as_str());
+                self.editors.shows(pane, selected, &self.panes)
+            })
+            .collect()
     }
 
     /// The panes of `workspace_id` that wait to be told whether they are the one a split is
@@ -198,6 +206,7 @@ impl State {
             pane_id: None,
             arrivals: Vec::new(),
             start: None,
+            asked_from: self.selected_workspace_id(),
         });
     }
 
@@ -244,6 +253,7 @@ impl State {
                 cwd: self.pane_folder(&workspace_id, cwd),
                 workspace_id,
                 harness: None,
+                size: None,
                 ticket,
             },
         }
@@ -265,6 +275,7 @@ impl State {
                 workspace_id,
                 harness: Some(harness),
                 cwd,
+                size: None,
                 ticket,
             })
     }
@@ -305,7 +316,8 @@ impl State {
             return Vec::new();
         };
         let expected = self.expected.remove(at);
-        let mut effects = vec![Effect::FocusPane(pane_id.to_owned())];
+        let mut effects = Vec::new();
+        effects.extend(self.focus_answered(pane_id, expected.asked_from.as_deref()));
         if let Some(start) = &expected.start
             && !start.first_prompt().is_empty()
         {

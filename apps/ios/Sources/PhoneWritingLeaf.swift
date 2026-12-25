@@ -14,7 +14,8 @@ struct PhoneWritingLeaf: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var scenePhase
   @State private var chromeActivity = WritingChromeActivityState()
-  @State private var showingCloseConfirmation = false
+  /// The question before the pane closes, while it waits for its answer.
+  @State private var closeQuestion: CloseConfirmation?
   @State private var showingIdeaBoard = false
   @State private var showingScenes = false
   @State private var presentingSlides = false
@@ -31,25 +32,35 @@ struct PhoneWritingLeaf: View {
     return client.editorFiles[fileId]
   }
 
+  private var fileState: FileState { FileState(file) }
+
   var body: some View {
     VStack(spacing: 0) {
       header
         .frame(width: leaf.headerRect.size.width, height: leaf.headerRect.size.height)
       if leaf.expanded, let content = leaf.contentRect {
-        contentView
-          .frame(width: content.size.width, height: content.size.height)
+        VStack(spacing: 0) {
+          fileNotices
+          // What the banners leave of the planned content, which is all of it most of the time.
+          GeometryReader { proxy in
+            contentView(PaneLayoutSize(width: proxy.size.width, height: proxy.size.height))
+              .frame(width: proxy.size.width, height: proxy.size.height)
+          }
+        }
+        .frame(width: content.size.width, height: content.size.height)
       }
     }
     .frame(width: leaf.rowRect.size.width, height: leaf.rowRect.size.height, alignment: .top)
     .background(PhonePalette.face, in: RoundedRectangle(cornerRadius: DesignTokens.Radius.panel))
     .accessibilityElement(children: .contain)
     .confirmationDialog(
-      closeTitle, isPresented: $showingCloseConfirmation, titleVisibility: .visible
-    ) {
-      Button("Close pane", role: .destructive) { closePane() }
+      closeQuestion?.title ?? "", isPresented: askingToClose, titleVisibility: .visible,
+      presenting: closeQuestion
+    ) { question in
+      Button(question.confirmTitle, role: .destructive) { closePane(answered: question) }
       Button("Cancel", role: .cancel) {}
-    } message: {
-      Text("Unsaved changes will be lost.")
+    } message: { question in
+      Text(question.message)
     }
     // Only its two buttons close it, and each of them is an answer.
     .alert(
@@ -91,13 +102,26 @@ struct PhoneWritingLeaf: View {
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { updateChrome(.pointerMoved) }
     }
-    .task(
-      id: leaf.expanded
-        ? "\(leaf.identity.paneId):\(writing?.loadIdentity ?? "missing")" : nil
-    ) {
+    .task(id: leaf.expanded ? client.writingLoadKey(leaf.identity.paneId) : nil) {
       guard leaf.expanded else { return }
-      do { try await client.loadWritingPane(leaf.identity.paneId) } catch {
+      do { try await client.loadWritingPaneForItsView(leaf.identity.paneId) } catch {
         client.problem = "Could not load the writing document."
+      }
+    }
+  }
+
+  /// The banners of the document, the ones the editor pane shows for a file.
+  @ViewBuilder private var fileNotices: some View {
+    if let file {
+      let notices = file.notices(
+        offering: FileNoticeAction.writingPane, canChoose: client.offersConflictChoice)
+      if !notices.isEmpty {
+        VStack(spacing: DesignTokens.Space.x8) {
+          FileNoticeBanners(notices, paneId: leaf.identity.paneId, style: .phoneWriting) { action in
+            client.performFileNotice(action, of: file.file)
+          }
+        }
+        .padding(.horizontal, DesignTokens.Space.x10).padding(.bottom, DesignTokens.Space.x6)
       }
     }
   }
@@ -154,6 +178,23 @@ struct PhoneWritingLeaf: View {
             .layoutPriority(1)
             .accessibilityLabel(metadataLabel)
         }
+        if let word = fileState.wordWhileOffDisk {
+          Text(word)
+            .font(
+              .custom(
+                DesignTokens.Fonts.chrome,
+                size: PhoneWritingLayoutMetrics.standard.headerCountPointSize,
+                relativeTo: .subheadline
+              ).weight(.bold)
+            )
+            .foregroundStyle(
+              fileState.tone.phoneColor
+            )
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.leading, DesignTokens.Space.x6)
+            .accessibilityIdentifier("phone-writing-file-state-\(leaf.identity.paneId)")
+        }
         if leaf.companionAgentPaneId != nil {
           Image(systemName: "link")
             .font(.system(size: DesignTokens.TypeScale.body))
@@ -183,7 +224,7 @@ struct PhoneWritingLeaf: View {
         minHeight: chromePlan.headerHeight,
         maxHeight: chromePlan.headerHeight
       )
-      .opacity(chromeOpacity)
+      .opacity(fileState.tone == .attention ? 1 : chromeOpacity)
 
       if leaf.companionAgentPaneId != nil {
         HStack(spacing: 0) {
@@ -274,7 +315,7 @@ struct PhoneWritingLeaf: View {
     }
   }
 
-  @ViewBuilder private var contentView: some View {
+  @ViewBuilder private func contentView(_ size: PaneLayoutSize) -> some View {
     if leaf.activeTab == .agent, let agentPaneId = leaf.companionAgentPaneId {
       AgentConversationView(
         client: client, paneId: agentPaneId, showsConfiguration: false,
@@ -290,7 +331,7 @@ struct PhoneWritingLeaf: View {
       }
     } else {
       VStack(spacing: 0) {
-        documentContent
+        documentContent(documentSize(in: size))
         if let footnote {
           VStack(spacing: DesignTokens.Space.x8) {
             Text(footnote)
@@ -320,12 +361,9 @@ struct PhoneWritingLeaf: View {
   }
 
   /// The room for the document, above the line under it.
-  private var documentSize: PaneLayoutSize? {
-    leaf.contentRect.map {
-      PaneLayoutSize(
-        width: $0.size.width,
-        height: max(0, $0.size.height - (footnote == nil ? 0 : footnoteHeight)))
-    }
+  private func documentSize(in room: PaneLayoutSize) -> PaneLayoutSize {
+    PaneLayoutSize(
+      width: room.width, height: max(0, room.height - (footnote == nil ? 0 : footnoteHeight)))
   }
 
   @ViewBuilder private func loading(_ title: String) -> some View {
@@ -338,14 +376,14 @@ struct PhoneWritingLeaf: View {
     }
   }
 
-  @ViewBuilder private var documentContent: some View {
+  @ViewBuilder private func documentContent(_ size: PaneLayoutSize) -> some View {
     switch leaf.availability {
     case .missingDocument:
       writingState("Loading document", systemImage: "arrow.trianglehead.2.clockwise")
     case .inconsistentDocument:
       writingState("This document needs to reload", systemImage: "exclamationmark.triangle")
     case .ready:
-      if leaf.kind == .text, let writing, let size = documentSize {
+      if leaf.kind == .text, let writing {
         PhoneWritingTextSurface(
           client: client, pane: pane, writing: writing, file: file,
           size: size, font: leaf.font ?? PhoneWritingMetrics.fonts.prose,
@@ -355,7 +393,7 @@ struct PhoneWritingLeaf: View {
           onScrollActivity: { updateChrome(.pointerMoved) })
       } else if leaf.kind == .screenplay {
         if let writing, let file, let structure = writing.structure,
-          let size = documentSize, let pageSize = leaf.screenplayPageSize,
+          let pageSize = leaf.screenplayPageSize,
           let fitScale = leaf.screenplayFitScale
         {
           PhoneWritingScreenplaySurface(
@@ -373,9 +411,7 @@ struct PhoneWritingLeaf: View {
           loading("Loading screenplay")
         }
       } else if leaf.kind == .presentation {
-        if let writing, let file, let structure = writing.structure,
-          let size = documentSize
-        {
+        if let writing, let file, let structure = writing.structure {
           PhoneWritingPresentationSurface(
             client: client, writing: writing, file: file, structure: structure,
             size: size, font: leaf.font ?? PhoneWritingMetrics.fonts.prose,
@@ -443,7 +479,9 @@ struct PhoneWritingLeaf: View {
       ? WritingChromeMetrics.standard.dimmedOpacity : 1
   }
 
-  private var closeTitle: String { "Close \(documentFileName)?" }
+  private var askingToClose: Binding<Bool> {
+    Binding(get: { closeQuestion != nil }, set: { if !$0 { closeQuestion = nil } })
+  }
 
   private func updateChrome(_ event: WritingChromeActivityEvent) {
     let before = chromeActivity.visibility
@@ -536,17 +574,13 @@ struct PhoneWritingLeaf: View {
 
   private func requestClose() {
     updateChrome(.menuChanged(false))
-    let dirty = file?.file.dirty == true
-    switch PhoneWritingMetrics.chromePolicy.writingChrome.closeDisposition(
-      fileName: documentFileName, dirty: dirty)
-    {
-    case .closeImmediately: closePane()
-    case .confirm: showingCloseConfirmation = true
-    }
+    closeQuestion = client.closeConfirmation(forPane: leaf.identity.paneId)
+    if closeQuestion == nil { closePane(answered: nil) }
   }
 
-  private func closePane() {
-    Task { @MainActor in await client.closePaneSavingEdits(leaf.identity.paneId) }
+  private func closePane(answered question: CloseConfirmation?) {
+    let paneId = leaf.identity.paneId
+    Task { @MainActor in await client.closePaneSavingEdits(paneId, answered: question) }
   }
 
   private func tabButton(
@@ -584,5 +618,32 @@ struct PhoneWritingLeaf: View {
       }
       onAction(.toggle(leaf.identity))
     }
+  }
+}
+
+extension FileState.Tone {
+  @MainActor var phoneColor: Color {
+    switch self {
+    case .quiet: PhonePalette.muted
+    case .pending: PhonePalette.warning
+    case .attention: PhonePalette.danger
+    }
+  }
+}
+
+extension FileNoticeBannerStyle {
+  /// The banners of a writing document on the phone and the iPad: system text styles, so Dynamic
+  /// Type scales them, and a button a finger can press.
+  @MainActor static var phoneWriting: FileNoticeBannerStyle {
+    FileNoticeBannerStyle(
+      ink: PhonePalette.ink, danger: PhonePalette.danger, well: SoyehtThemeColors.well,
+      textFont: .system(.subheadline, design: .rounded, weight: .semibold),
+      iconFont: .system(.subheadline, weight: .semibold),
+      button: PanePillButtonStyle(
+        .secondary, font: .system(.subheadline, design: .rounded, weight: .bold),
+        ink: PhonePalette.ink, face: PhonePalette.face, well: PhonePalette.canvas,
+        danger: PhonePalette.danger),
+      radius: DesignTokens.Radius.compact,
+      actionHeight: PaneInteriorMetrics.touchTarget - 2 * PaneInteriorMetrics.pillVerticalPadding)
   }
 }

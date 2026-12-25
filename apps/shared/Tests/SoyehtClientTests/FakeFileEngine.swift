@@ -11,6 +11,8 @@ import SoyehtProtocol
   var diskRevision = 1
   var dirty = false
   var conflicted = false
+  /// What another program wrote over a draft.
+  private(set) var theirs: [String] = []
   var paneOpen = true
   /// The next write is taken, and the connection ends before its answer.
   var losesNextAnswer = false
@@ -19,6 +21,14 @@ import SoyehtProtocol
   var unanswered = 0
   /// What the next writes fail with on this side, on a connection that stays up.
   var unreadableAnswer: (any Error)?
+  /// The program stands still: it answers nothing, and does what it was sent once it goes on.
+  private(set) var frozen = false
+  private var sentWhileFrozen: [(RequestMethod, JsonValue)] = []
+  /// Undo and redo are done, each step one write; without it they are given an answer that cannot
+  /// be read.
+  var keepsHistory = false
+  private var past: [[String]] = []
+  private var undone: [[String]] = []
   /// Runs once, after the next answer of this method is made and before it is given.
   var beforeAnswer: (method: RequestMethod, run: () -> Void)?
   private(set) var closes = 0
@@ -28,19 +38,31 @@ import SoyehtProtocol
   private(set) var commands: [(method: RequestMethod, base: String, lines: [String])] = []
   private var receipts: [String: JsonValue] = [:]
   let client = EngineClient(socket: "/tmp/editor-reconnect.sock")
+  /// The file's path in its folder.
+  let path: String
   let pane = Pane(
     paneId: "pane-1", workspaceId: "workspace-1", name: "a.txt", cwd: "/repo", mode: .editor,
     state: .idle, source: .protocol, confidence: 1, phrase: "editing a.txt", generation: 1,
     cols: 80, rows: 24, record: false)
 
-  init(lines: [String]) {
+  init(lines: [String], path: String = "src/a.txt") {
     self.lines = lines
+    self.path = path
     client.requestStub = { [unowned self] in try self.answer($0, $1) }
+    client.lastOffered = [EngineCapability.conflict_choice.rawValue]
+  }
+
+  /// A pane that shows "one", whose edits the engine refuses.
+  static func refusing(_ kind: ErrorKind, _ words: String) async throws -> FakeFileEngine {
+    let engine = FakeFileEngine(lines: ["one"])
+    try await engine.open()
+    engine.refusal = .remote(kind.rawValue, words)
+    return engine
   }
 
   var document: FileDocument {
     FileDocument(
-      fileId: "file-1", paneId: "pane-1", workspaceId: "workspace-1", path: "src/a.txt",
+      fileId: "file-1", paneId: "pane-1", workspaceId: "workspace-1", path: path,
       language: .plain_text, revision: "\(revision)", diskRevision: "\(diskRevision)",
       lineCount: UInt32(lines.count), byteCount: "9", dirty: dirty, conflicted: conflicted,
       watching: true)
@@ -58,6 +80,12 @@ import SoyehtProtocol
 
   private func answer(_ method: RequestMethod, _ params: JsonValue) throws -> JsonValue {
     guard client.connected else { throw ClientFailure.disconnected }
+    if method == .fileUndo { undosSent += 1 }
+    guard !frozen else {
+      sentWhileFrozen.append((method, params))
+      client.disconnect()
+      throw ClientFailure.requestTimeout(method.rawValue)
+    }
     let result = try result(method, params)
     if let hook = beforeAnswer, hook.method == method {
       beforeAnswer = nil
@@ -72,9 +100,12 @@ import SoyehtProtocol
       return try .encoded(
         page(from: params["fromLine"].int ?? 0, count: params["lineCount"].int ?? 0))
     case .fileWrite: return try write(params)
+    case .fileUndo where keepsHistory: return try step(params, from: &past, to: &undone)
+    case .fileRedo where keepsHistory: return try step(params, from: &undone, to: &past)
     case .fileFormat, .fileRevert, .fileUndo, .fileRedo, .fileReplace, .fileSearch,
       .editorReviewAccept, .editorReviewReject, .writingFormat, .writingVariantSelect,
-      .writingVariantRemove:
+      .writingVariantRemove, .projectEntryCreate, .projectEntryRename, .projectEntryDelete,
+      .editorReviewComment:
       commands.append((method, params["baseRevision"].string ?? "", lines))
       if method == .fileSearch, dirty {
         throw ClientFailure.remote(
@@ -82,6 +113,7 @@ import SoyehtProtocol
       }
       return .object([:])
     case .fileSave:
+      if let keep = params["keep"].string { return try choose(keep, params) }
       commands.append((method, params["baseRevision"].string ?? "", lines))
       dirty = false
       return .object([:])
@@ -90,6 +122,36 @@ import SoyehtProtocol
       return .object([:])
     default: return .object([:])
     }
+  }
+
+  private func step(
+    _ params: JsonValue, from: inout [[String]], to: inout [[String]]
+  ) throws -> JsonValue {
+    let request = try params.decoded(FileUndoParams.self)
+    guard request.baseRevision == "\(revision)" else {
+      throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "File revision changed")
+    }
+    guard let text = from.popLast() else {
+      return try .encoded(FileUndoResult(file: document, applied: false, changedLines: []))
+    }
+    to.append(lines)
+    (lines, revision, dirty) = (text, revision + 1, true)
+    return try .encoded(
+      FileUndoResult(
+        file: document, applied: true, changedLines: [], cursor: TextPosition(line: 0, column: 0)))
+  }
+
+  /// Every undo that left the client, answered or not.
+  private(set) var undosSent = 0
+
+  func freeze() { frozen = true }
+
+  /// The program goes on: what was sent to it meanwhile is done, whoever still waits for it.
+  func thaw() {
+    frozen = false
+    // Nobody hears the answers: the connection they are for is over.
+    for (method, params) in sentWhileFrozen { _ = try? result(method, params) }
+    sentWhileFrozen = []
   }
 
   private func write(_ params: JsonValue) throws -> JsonValue {
@@ -106,6 +168,7 @@ import SoyehtProtocol
     guard request.baseRevision == "\(revision)" else {
       throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "File revision changed")
     }
+    (past, undone) = (past + [lines], [])
     lines = try page(from: 0, count: lines.count).applying(request.edits).lines.map(\.text)
     revision += 1
     (dirty, conflicted) = (true, false)
@@ -119,11 +182,33 @@ import SoyehtProtocol
     return result
   }
 
+  private func choose(_ keep: String, _ params: JsonValue) throws -> JsonValue {
+    guard conflicted, params["baseRevision"].string == "\(revision)",
+      params["diskRevision"].string == "\(diskRevision)"
+    else { throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "Stale choice") }
+    commands.append((.fileSave, "\(revision)", lines))
+    conflicted = false
+    if keep == FileConflictChoice.disk.rawValue {
+      lines = theirs
+      revision += 1
+      dirty = false
+    }
+    return try .encoded(FileSaveResult(file: document))
+  }
+
+  /// The person keeps the draft, shown to them at `revision`.
+  func keepDraft(at revision: String) async throws {
+    var shown = document
+    shown.revision = revision
+    try await client.resolveEditorConflict(keeping: .draft, of: shown)
+  }
+
   /// Another program writes the file. With a draft the engine keeps both versions; without one it
   /// takes the new text.
   func changeOnDisk(_ text: [String]) {
     diskRevision += 1
     if dirty {
+      theirs = text
       conflicted = true
     } else {
       lines = text
@@ -150,6 +235,30 @@ import SoyehtProtocol
   /// The same, with one edit the engine has.
   func openWithADraft() async throws {
     try await open()
+    type("!", line: 0, column: 3)
+    await client.settleEditorWrites("file-1")
+  }
+
+  func showAsWriting() {
+    client.writingDocuments["file-1"] = WritingDocumentView(
+      document: WritingDocument(
+        file: document, kind: .text, section: .texts, sidecarRevision: "0", font: .sans,
+        focusMode: false, fullWidth: false))
+  }
+
+  /// A file holding text typed without a connection, which only this app has.
+  static func typedOffline() async throws -> FakeFileEngine {
+    let engine = FakeFileEngine(lines: ["one"])
+    try await engine.open()
+    engine.client.disconnect()
+    engine.type("!", line: 0, column: 3)
+    return engine
+  }
+
+  /// Text typed while the answer to its write cannot be read: the edit stays here with no try of
+  /// its own, on a connection that stays up.
+  func typeWithAnUnreadableAnswer() async {
+    unreadableAnswer = ClientFailure.invalidFrame
     type("!", line: 0, column: 3)
     await client.settleEditorWrites("file-1")
   }

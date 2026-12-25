@@ -24,11 +24,17 @@ public struct EditorFileView: Sendable {
   public var diff: EditorDiffState = .none
   /// Why the engine does not take what was typed, when it does not; the pane says it.
   public internal(set) var refusal: EditorEditRefusal?
+  /// What the pane says of the last command when the engine did not do it or did not say so, until
+  /// the next key, the next command or the next connection.
+  var commandNotice: String?
   /// Whether the pane asks if the refused edits are to be given up.
   public internal(set) var asksToDiscard = false
-  /// The revision of the text on screen while the engine has another: after a snapshot, until
-  /// the page is read again. An edit typed in between is an edit of this one.
+  /// The revision of the text on screen while the engine has another: after a snapshot or a
+  /// change of another writer, until the page is read again. An edit typed in between is an edit
+  /// of this one.
   var textRevision: String?
+  /// The lines the last page that took typed text to another place moved.
+  public internal(set) var lineMove: EditorLineMove?
   /// How many times the person gave up typed text: the page that follows is another text, also
   /// when its revision is the one that was on screen.
   var textDiscards = 0
@@ -56,9 +62,12 @@ public struct EditorFileView: Sendable {
     pageRead = held.pageRead
     viewportRequestedLines = held.viewportRequestedLines
     refusal = held.refusal
+    // The snapshot does not say why a save failed, and the pane does not read its page again.
+    if file.dirty { saveStatus = held.saveStatus }
     asksToDiscard = held.asksToDiscard
     textDiscards = held.textDiscards
     awaitedPage = held.awaitedPage
+    lineMove = held.lineMove
     selectionNotice = held.selectionNotice
     let shown = held.textRevision ?? held.file.revision
     if shown == file.revision {
@@ -68,6 +77,11 @@ public struct EditorFileView: Sendable {
     } else {
       textRevision = shown
     }
+  }
+
+  /// The engine has `revision` now, and the page on screen is not read again yet.
+  mutating func keepTextRevision(before revision: String) {
+    if viewport != nil, file.revision != revision { textRevision = textRevision ?? file.revision }
   }
 }
 
@@ -106,6 +120,9 @@ extension EngineClient {
       dropEditorWrites(fileId, path: editorFiles[fileId]?.file.path)
     }
     editorFiles = replacement
+    editorPlaces.keep(only: livePanes)
+    writingHistoryHolds = writingHistoryHolds.filter { replacement[$0.key] != nil }
+    writingHistoryAsks = writingHistoryAsks.filter { replacement[$0.key] != nil }
     if let target = editorNavigationTarget, replacement[target.fileId] == nil {
       editorNavigationTarget = nil
     }
@@ -173,10 +190,12 @@ extension EngineClient {
       editorPageTurns[fileId] = nil
       editorCommandReads[fileId] = nil
       editorDroppedScrolls[fileId] = nil
+      (writingHistoryHolds[fileId], writingHistoryAsks[fileId]) = (nil, nil)
       dropEditorWrites(fileId, path: editorFiles[fileId]?.file.path)
     }
     backgroundLoads[.editorPane(paneId: paneId)] = nil
     editorFiles = editorFiles.filter { $0.value.file.paneId != paneId }
+    editorPlaces.forget(paneId)
     if let target = editorNavigationTarget, discardedFileIds.contains(target.fileId) {
       editorNavigationTarget = nil
     }
@@ -187,6 +206,8 @@ extension EngineClient {
     workspaceId: String, path: String, line: UInt32? = nil, column: UInt32? = nil,
     preview: Bool = false
   ) async throws -> FileOpenResult {
+    let asked = shownWorkspaceId
+    let preview = preview && !previewHasUnsentEdits(in: workspaceId)
     let result = try await mutation(
       .fileOpen,
       FileOpenParams(
@@ -202,7 +223,8 @@ extension EngineClient {
     } else {
       editorNavigationTarget = nil
     }
-    activateEditorTab(result.pane.paneId)
+    rememberEditorTab(result.pane.paneId)
+    selectAnswered(result.pane.paneId, in: result.pane.workspaceId, askedFrom: asked)
     return result
   }
 
@@ -314,11 +336,12 @@ extension EngineClient {
     // A read asked before this write answers without it, and the reload that was due is owed.
     invalidateEditorRefresh(fileId)
     defer { scheduleEditorReload(fileId) }
-    let result = try await mutation(
+    let result = try await sendEditorCommand(
       .fileWrite,
       FileWriteParams(
         fileId: fileId, baseRevision: baseRevision, edits: edits,
-        author: FileAuthor(actor: actor, name: "you"), idempotencyKey: UUID().uuidString)
+        author: FileAuthor(actor: actor, name: "you"), idempotencyKey: UUID().uuidString),
+      of: fileId
     ).decoded(FileWriteResult.self)
     upsertEditor(result.file) { $0.changedLines = result.changedLines }
     return result
@@ -378,7 +401,8 @@ extension EngineClient {
     guard !pattern.isEmpty else {
       throw ClientFailure.editorCommand("The substitution pattern cannot be empty.")
     }
-    try await reloadEditorFile(fileId)
+    try await takeEditorCommand(fileId)
+    try await refreshEditorFile(fileId)
     guard let baseRevision = editorFiles[fileId]?.file.revision else {
       throw ClientFailure.invalidSnapshot
     }
@@ -423,18 +447,23 @@ extension EngineClient {
   public func replayEditorHistory(
     _ fileId: String, direction: EditorHistoryDirection
   ) async throws -> FileUndoResult {
-    try await settleEditorWritesFully(fileId)
+    try await takeEditorCommand(fileId)
+    // The read that waited after a write is still owed when nothing is undone.
+    var owed = editorRefreshTasks[fileId] != nil
+    defer { if owed { scheduleEditorReload(fileId) } }
     invalidateEditorRefresh(fileId)
     guard let revision = editorFiles[fileId]?.file.revision else {
       throw ClientFailure.invalidSnapshot
     }
-    let result = try await mutation(
+    let result = try await sendEditorCommand(
       direction.method,
-      FileUndoParams(fileId: fileId, baseRevision: revision, idempotencyKey: UUID().uuidString)
+      FileUndoParams(fileId: fileId, baseRevision: revision, idempotencyKey: UUID().uuidString),
+      of: fileId
     ).decoded(FileUndoResult.self)
     upsertEditor(result.file) { $0.changedLines = result.changedLines }
     guard result.applied else { return result }
     try await reloadEditorPage(fileId, showing: result.cursor?.line)
+    owed = false
     if let cursor = result.cursor {
       editorNavigationTarget = EditorNavigationTarget(
         id: UUID().uuidString, fileId: fileId, position: cursor)
@@ -446,9 +475,11 @@ extension EngineClient {
   /// `line` lies outside the loaded page.
   func reloadEditorPage(_ fileId: String, showing line: UInt32?) async throws {
     guard let loaded = editorFiles[fileId]?.viewport else { return }
+    // A page that ends the document is short for that: the engine did not cut it.
+    let ends = loaded.toLine >= loaded.file.lineCount
     let fromLine = EditorViewportPaging.landingStart(
       line: line ?? loaded.fromLine, loadedFrom: loaded.fromLine, loadedTo: loaded.toLine,
-      askedLines: editorFiles[fileId]?.viewportRequestedLines)
+      askedLines: ends ? nil : editorFiles[fileId]?.viewportRequestedLines)
     try await readEditorLines(fileId, from: fromLine, holding: line)
   }
 
@@ -488,47 +519,9 @@ extension EngineClient {
     }
   }
 
-  // A command that names a line counts it in the whole file: the loaded page is only what is
-  // drawn.
-
-  /// Puts the caret on `line` of the file and shows it. A line past the end is the last one.
-  public func goToEditorLine(_ fileId: String, line: UInt32, column: UInt32 = 0) async throws {
-    await settleEditorWrites(fileId)
-    guard let file = editorFiles[fileId]?.file else { throw ClientFailure.invalidSnapshot }
-    let position = TextPosition(line: min(line, max(file.lineCount, 1) - 1), column: column)
-    try await showEditorTarget(
-      EditorNavigationTarget(id: UUID().uuidString, fileId: fileId, position: position))
-  }
-
-  /// Names the target before its page is read, so the view gets both together: a page without
-  /// its target is scrolled where the last one was, and the view asks for the page of that
-  /// place instead. `start` is the page to read for it when the caller knows a better one.
-  /// `other` is a second line the page has to hold, for a move with two ends.
-  func showEditorTarget(
-    _ target: EditorNavigationTarget, reading start: UInt32? = nil, and other: UInt32? = nil
-  ) async throws {
-    editorNavigationTarget = target
-    do {
-      try await loadEditorPage(
-        target.fileId, holding: target.position.line, and: other, from: start)
-    } catch {
-      // Left pending, it would move the caret when its line came into view later.
-      if editorNavigationTarget?.id == target.id { editorNavigationTarget = nil }
-      throw error
-    }
-    // A later page request won: a target left behind would move the caret whenever its line
-    // came into view.
-    if editorNavigationTarget?.id == target.id, let view = editorFiles[target.fileId],
-      let page = view.viewport
-    {
-      let line = min(target.position.line, max(view.file.lineCount, 1) - 1)
-      if line < page.fromLine || line >= page.toLine { editorNavigationTarget = nil }
-    }
-  }
-
   /// Reads the page that holds `line` when the loaded one does not. `start` is the page to read
   /// when the caller knows a better one.
-  private func loadEditorPage(
+  func loadEditorPage(
     _ fileId: String, holding line: UInt32, and other: UInt32?, from start: UInt32?
   ) async throws {
     guard let loaded = editorFiles[fileId]?.viewport else { return }
@@ -547,31 +540,16 @@ extension EngineClient {
   }
 
   @discardableResult
-  public func keepEditorDraft(fileId: String, baseRevision: String) async throws
-    -> FileWriteResult
-  {
-    let origin = TextPosition(line: 0, column: 0)
-    let editsWaited = hasUnacknowledgedEdits(fileId)
-    if let kept = try await releaseEditsHeldByConflict(fileId) { return kept }
-    // What was typed over the conflict and got no answer yet is part of the draft: it goes first,
-    // and the keep names the text it made.
-    try await settleEditorWritesFully(fileId)
-    let current = editsWaited ? editorFiles[fileId]?.file.revision : nil
-    return try await writeEditorFile(
-      fileId: fileId, baseRevision: current ?? baseRevision,
-      edits: [TextEdit(range: TextRange(start: origin, end: origin), text: "")])
-  }
-
-  @discardableResult
   public func revertEditorFile(
     _ fileId: String, versionId: String, baseRevision: String
   ) async throws -> FileRevertResult {
-    try await settleEditorWritesFully(fileId)
-    let result = try await mutation(
+    try await takeEditorCommand(fileId)
+    let result = try await sendEditorCommand(
       .fileRevert,
       FileRevertParams(
         fileId: fileId, versionId: versionId, baseRevision: baseRevision,
-        idempotencyKey: UUID().uuidString)
+        idempotencyKey: UUID().uuidString),
+      of: fileId
     ).decoded(FileRevertResult.self)
     upsertEditor(result.file)
     try await refreshEditorFile(fileId)
@@ -583,21 +561,20 @@ extension EngineClient {
     replacement: String? = nil, caseSensitive: Bool = false,
     limit: UInt32 = UInt32(ProtocolLimits.editorSearchResults)
   ) async throws -> FileSearchResult {
-    // A replacement writes the files themselves.
-    if replacement != nil {
-      for file in filesWithUnsentEdits where file.workspaceId == workspaceId {
-        try await settleEditorWritesFully(file.fileId)
-      }
+    let params = FileSearchParams(
+      workspaceId: workspaceId, scope: scope, query: query, replacement: replacement,
+      caseSensitive: caseSensitive,
+      limit: min(limit, UInt32(ProtocolLimits.editorSearchResults)),
+      idempotencyKey: UUID().uuidString)
+    guard replacement != nil else {
+      return try await mutation(.fileSearch, params).decoded(FileSearchResult.self)
     }
-    return try await mutation(
-      .fileSearch,
-      FileSearchParams(
-        workspaceId: workspaceId, scope: scope, query: query, replacement: replacement,
-        caseSensitive: caseSensitive,
-        limit: min(limit, UInt32(ProtocolLimits.editorSearchResults)),
-        idempotencyKey: UUID().uuidString)
-    )
-    .decoded(FileSearchResult.self)
+    // A replacement writes the files themselves.
+    try await requireEngineAnswer()
+    for file in filesWithUnsentEdits where file.workspaceId == workspaceId {
+      try await settleEditorWritesFully(file.fileId)
+    }
+    return try await sendEditorCommand(.fileSearch, params).decoded(FileSearchResult.self)
   }
 
   public func editorDiff(fileId: String, revision: String) async throws -> FileDiffResult {
@@ -627,7 +604,8 @@ extension EngineClient {
   public func commentOnEditorReview(
     fileId: String, range: SoyehtProtocol.TextRange, body: String
   ) async throws -> EditorReviewCommentResult {
-    try await mutation(
+    try await requireEngineAnswer()
+    return try await sendEditorCommand(
       .editorReviewComment,
       EditorReviewCommentParams(
         fileId: fileId, range: range, body: body, idempotencyKey: UUID().uuidString)
@@ -636,14 +614,15 @@ extension EngineClient {
 
   @discardableResult
   public func formatEditorFile(_ fileId: String) async throws -> FileFormatResult {
-    try await settleEditorWritesFully(fileId)
+    try await takeEditorCommand(fileId)
     guard let revision = editorFiles[fileId]?.file.revision else {
       throw ClientFailure.invalidSnapshot
     }
-    let result = try await mutation(
+    let result = try await sendEditorCommand(
       .fileFormat,
       FileFormatParams(
-        fileId: fileId, baseRevision: revision, idempotencyKey: UUID().uuidString)
+        fileId: fileId, baseRevision: revision, idempotencyKey: UUID().uuidString),
+      of: fileId
     ).decoded(FileFormatResult.self)
     upsertEditor(result.file)
     try await refreshEditorFile(fileId)
@@ -751,7 +730,9 @@ extension EngineClient {
       view.diagnosticRevision = nil
     }
     if view.review?.revision != file.revision { view.review = nil }
+    view.keepTextRevision(before: file.revision)
     view.file = file
+    if !file.conflicted { view.conflict = nil }
     view.file.dirty = file.dirty || hasUnacknowledgedEdits(file.fileId)
     update(&view)
     if view.refusal == .full, !hasUnacknowledgedEdits(file.fileId) { view.refusal = nil }
@@ -772,12 +753,13 @@ extension EngineClient {
   private func resolveEditorReview(
     method: RequestMethod, fileId: String, hunkId: String, baseRevision: String
   ) async throws -> EditorReviewResult {
-    try await settleEditorWritesFully(fileId)
-    let result = try await mutation(
+    try await takeEditorCommand(fileId)
+    let result = try await sendEditorCommand(
       method,
       EditorReviewParams(
         fileId: fileId, hunkId: hunkId, baseRevision: baseRevision,
-        idempotencyKey: UUID().uuidString)
+        idempotencyKey: UUID().uuidString),
+      of: fileId
     ).decoded(EditorReviewResult.self)
     upsertEditor(result.file)
     try await refreshEditorFile(fileId)

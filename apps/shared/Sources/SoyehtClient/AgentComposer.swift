@@ -90,7 +90,7 @@ struct AgentComposer<HarnessControl: View>: View {
       accept: acceptSlash
     )
     .onAppear { dictation.onTranscript = insert }
-    .onDisappear { dictation.cancel() }
+    .endsDictationUnderCover(dictation)
     #if os(macOS)
       .appSheet(isPresented: $showingRace) {
         if let workspaceId = pane?.workspaceId {
@@ -223,12 +223,59 @@ struct AgentComposer<HarnessControl: View>: View {
   }
 }
 
+#if os(macOS)
+  /// A composer that was asked to take the keyboard back, and whether that is why it has it. It takes
+  /// it a moment later, which is long when the app is busy; if it never does, a later click must not
+  /// have its cursor moved. A field that takes the keyboard by itself selects all its text, and a
+  /// click puts a cursor in it: that tells the two apart once the wait is over.
+  struct ComposerReturn {
+    private var asked: UUID?
+    private var overdue = false
+
+    mutating func ask() -> UUID {
+      let request = UUID()
+      (asked, overdue) = (request, false)
+      return request
+    }
+
+    mutating func waited(for request: UUID) {
+      if asked == request { overdue = true }
+    }
+
+    /// The field has the keyboard. Answers the request, if there is one.
+    mutating func took(wholeDraftSelected: Bool) -> Bool {
+      defer { asked = nil }
+      return asked != nil && (!overdue || wholeDraftSelected)
+    }
+  }
+#endif
+
 /// The composer's cursor, where dictation inserts its transcript. The selection-aware text
 /// field exists from macOS 15 and iOS 18; earlier systems append at the end.
 @MainActor @Observable final class AgentComposerCaret {
+  /// What SwiftUI is given to draw, a `TextSelection`.
   private var selection: Any?
+  /// Where it was when the person went to another pane, for as long as the field stays drawn.
+  @ObservationIgnored private var kept: Int?
+  #if os(macOS)
+    /// Lies behind the field, and tells it from every other field of the window.
+    @ObservationIgnored weak var fieldPlace: NSView?
+    /// Where the cursor of the field is, in UTF-16: as it was placed, or as the field last said while
+    /// it had the keyboard.
+    @ObservationIgnored private var seen: Int?
+    /// The place given back in this turn of the main queue, which the field need not show yet, and
+    /// the draft it is in.
+    @ObservationIgnored private var given: (offset: Int, text: String)?
+  #endif
 
-  @ViewBuilder func textField(text: Binding<String>) -> some View {
+  func textField(text: Binding<String>) -> some View {
+    field(text: text)
+      #if os(macOS)
+        .background(ComposerFieldPlace(caret: self))
+      #endif
+  }
+
+  @ViewBuilder private func field(text: Binding<String>) -> some View {
     if #available(macOS 15, iOS 18, *) {
       TextField("", text: text, selection: binding(for: text), axis: .vertical)
     } else {
@@ -237,9 +284,112 @@ struct AgentComposer<HarnessControl: View>: View {
   }
 
   /// Forgets the cursor: a field drawn again starts without one.
-  func reset() { selection = nil }
+  func reset() {
+    (selection, kept) = (nil, nil)
+    #if os(macOS)
+      (seen, given) = (nil, nil)
+    #endif
+  }
+
+  /// One passed over keeps the place it had: its field, which has no keyboard, may say another.
+  func keep(in text: String) {
+    guard kept == nil else { return }
+    kept = offset(in: text)
+    #if os(macOS)
+      given = nil
+    #endif
+  }
+
+  #if os(macOS)
+    /// The cursor of the field, in UTF-16, while the field has the keyboard.
+    private var cursor: Int? { editor.map { NSMaxRange($0.selectedRange()) } }
+
+    /// Whether the field has the keyboard and all of its text, which is not empty, is selected.
+    var selectsAll: Bool {
+      guard let editor, !editor.string.isEmpty else { return false }
+      return editor.selectedRange().length == editor.string.utf16.count
+    }
+
+    /// The composer has the keyboard back, and its cursor goes to `offset`. SwiftUI puts `selection`
+    /// into the field only when it draws; until then a key would be typed, and `keep` would read, where
+    /// taking the keyboard left the cursor. So it is put there at once, as a click would, and again
+    /// a turn later: the field can take the keyboard, and select its text, after this is told.
+    func giveBack(_ offset: Int, in text: String) {
+      guard offset <= text.count else { return }
+      place(at: offset, in: text)
+      given = (offset, text)
+      put(offset, in: text)
+      DispatchQueue.main.async { [weak self] in self?.settle(offset, in: text) }
+    }
+
+    private func settle(_ offset: Int, in text: String) {
+      guard given?.offset == offset, given?.text == text else { return }
+      given = nil
+      put(offset, in: text)
+    }
+
+    /// Not once the person has typed: the cursor is where that left it.
+    private func put(_ offset: Int, in text: String) {
+      guard let editor, editor.string == text else { return }
+      editor.setSelectedRange(NSRange(location: text.prefix(offset).utf16.count, length: 0))
+    }
+
+    /// SwiftUI also gives a field the selection of other texts of the app, which can fit in this one,
+    /// and would draw it here. So `said` only says that a cursor moved, and the field where this one
+    /// is; while the field has no keyboard, or a place is being given back, nothing did.
+    @available(macOS 15, *)
+    private func takeOwn(_ said: TextSelection?, in text: String) {
+      guard let editor else { return }
+      let shown = editor.string == text
+      if shown, given?.text == text { return }
+      let range = editor.selectedRange()
+      seen = NSMaxRange(range)
+      // With a key on its way to the draft, the place in the draft is not known yet.
+      guard shown, editor.selectedRanges.count == 1, let own = Range(range, in: text) else {
+        selection = said
+        return
+      }
+      // SwiftUI's own value stays as it is: it can say at which end of a wrapped line the cursor is.
+      let places = [own, Range(range, in: editor.string) ?? own]
+      let isOwn = { (selection: TextSelection?) in
+        places.contains { selection?.indices == TextSelection.Indices.selection($0) }
+      }
+      if isOwn(said) {
+        selection = said
+      } else if !isOwn(selection as? TextSelection) {
+        selection =
+          own.isEmpty
+          ? TextSelection(insertionPoint: own.lowerBound) : TextSelection(range: own)
+      }
+    }
+
+    /// What the field is typed into while it has the keyboard. An overlay can lie over it with a
+    /// field of its own.
+    private var editor: NSTextView? {
+      guard let fieldPlace, let window = fieldPlace.window, window.panesTakeKeys,
+        let editor = window.firstResponder as? NSTextView, editor.isFieldEditor
+      else { return nil }
+      let typedIn = editor.delegate as? NSView ?? editor.superview ?? editor
+      let frame = typedIn.convert(typedIn.bounds, to: fieldPlace)
+      guard fieldPlace.bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) else { return nil }
+      return editor
+    }
+  #endif
+
+  /// The place kept, once.
+  func takeKept() -> Int? {
+    defer { kept = nil }
+    return kept
+  }
 
   func offset(in text: String) -> Int? {
+    #if os(macOS)
+      if let given, given.text == text { return given.offset }
+      if fieldPlace != nil {
+        let place = (cursor ?? seen).flatMap { Range(NSRange(location: 0, length: $0), in: text) }
+        return place.map { text.distance(from: $0.lowerBound, to: $0.upperBound) }
+      }
+    #endif
     guard #available(macOS 15, iOS 18, *), let selection = selection as? TextSelection,
       case .selection(let range) = selection.indices,
       range.upperBound == text.endIndex || text.indices.contains(range.upperBound)
@@ -250,6 +400,9 @@ struct AgentComposer<HarnessControl: View>: View {
   func place(at offset: Int, in text: String) {
     guard #available(macOS 15, iOS 18, *), offset <= text.count else { return }
     selection = TextSelection(insertionPoint: text.index(text.startIndex, offsetBy: offset))
+    #if os(macOS)
+      seen = text.prefix(offset).utf16.count
+    #endif
   }
 
   /// The stored selection, or none once the text is empty. Sending clears the prompt while the
@@ -259,6 +412,10 @@ struct AgentComposer<HarnessControl: View>: View {
   func selection(in text: String) -> TextSelection? {
     guard !text.isEmpty else {
       selection = nil
+      #if os(macOS)
+        // Nor is the next text, which may come while the field has no keyboard, the one it was in.
+        seen = nil
+      #endif
       return nil
     }
     return selection as? TextSelection
@@ -268,6 +425,24 @@ struct AgentComposer<HarnessControl: View>: View {
   private func binding(for text: Binding<String>) -> Binding<TextSelection?> {
     Binding(
       get: { self.selection(in: text.wrappedValue) },
-      set: { self.selection = $0 })
+      set: { self.take($0, in: text.wrappedValue) })
+  }
+
+  @available(macOS 15, iOS 18, *)
+  func take(_ said: TextSelection?, in text: String) {
+    #if os(macOS)
+      if fieldPlace != nil { return takeOwn(said, in: text) }
+    #endif
+    selection = said
   }
 }
+
+#if os(macOS)
+  private struct ComposerFieldPlace: NSViewRepresentable {
+    let caret: AgentComposerCaret
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) { caret.fieldPlace = view }
+  }
+#endif

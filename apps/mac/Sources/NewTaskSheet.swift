@@ -20,6 +20,7 @@ struct NewTaskSheet: View {
   @State private var dependencies: Set<String> = []
   @State private var showHowToVerify = false
   @State private var submitting = false
+  @State private var failure: String?
 
   private var valid: Bool {
     missingRequiredFields.isEmpty && (workspaceDefault || !harness.isEmpty)
@@ -42,46 +43,58 @@ struct NewTaskSheet: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
-      HStack(alignment: .top, spacing: MacTheme.Space.x8) {
-        VStack(alignment: .leading, spacing: 3) {
-          Text("New task").font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
-          Text("It enters this workspace list. An agent can claim it, or you can dispatch it.")
-            .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
+    MacSheetSurface(kind: .newTask) { plan in
+      ScrollingSheet(
+        heightLimit: plan.heightLimit, spacing: MacTheme.Space.x14,
+        insets: EdgeInsets(top: 18, leading: 22, bottom: 18, trailing: 22)
+      ) {
+        header
+      } fields: {
+        fields
+      } footer: {
+        if let failure {
+          Text(failure).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
+            .foregroundStyle(MacTheme.danger)
         }
-        Spacer()
-        Button {
-          isPresented = false
-        } label: {
-          Image(systemName: "xmark").font(.system(size: MacTheme.TypeScale.label, weight: .medium))
-            .foregroundStyle(MacTheme.muted)
-        }.buttonStyle(.plain)
+        actions
       }
-      TaskField(client: client, title: "Title · required", text: $title)
-      TaskEditor(
-        client: client, title: "Description · required", text: $description, showsAccessories: true,
-        accessoryAction: { showHowToVerify = true }
-      )
-      .popover(isPresented: $showHowToVerify, arrowEdge: .bottom) { verificationEditor }
-      TaskEditor(
-        client: client, title: "Must not change · required", text: $mustNotChange,
-        showsAccessories: true)
-      runnerOptions
-      taskOptions
-      actions
     }
-    .padding(EdgeInsets(top: 18, leading: 22, bottom: 18, trailing: 22))
-    .frame(maxWidth: .infinity).foregroundStyle(MacTheme.ink)
-    .floatingSurface(.sheet)
-    .macCover(.newTask)
+    .background(MacTheme.face).foregroundStyle(MacTheme.ink)
+    .closesOnEscape { isPresented = false }
     .onAppear { client.refreshHarnesses() }
-    .onExitCommand { isPresented = false }
     .onChange(of: harness) { _, value in
       model = ""
       effort = ""
       permissionMode = nil
       if !value.isEmpty { client.refreshCatalogue(harness: value) }
     }
+  }
+
+  private var header: some View {
+    HStack(alignment: .top, spacing: MacTheme.Space.x8) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text("New task").font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
+        Text("It enters this workspace list. An agent can claim it, or you can dispatch it.")
+          .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
+      }
+      Spacer()
+      TaskSheetCloseButton { isPresented = false }
+    }
+  }
+
+  @ViewBuilder private var fields: some View {
+    TaskField(client: client, title: "Title · required", text: $title)
+    TaskEditor(
+      client: client, title: "Description · required", text: $description, showsAccessories: true,
+      accessoryAction: { showHowToVerify = true }
+    )
+    .popover(isPresented: $showHowToVerify, arrowEdge: .bottom) { verificationEditor }
+    TaskEditor(
+      client: client, title: "Must not change · required", text: $mustNotChange,
+      showsAccessories: true)
+    runnerOptions
+    // A Mac set to show its scroll bars always would cut a gutter into the form.
+    taskOptions.forceEnclosingOverlayScrollers()
   }
 
   private var runnerOptions: some View {
@@ -267,6 +280,7 @@ struct NewTaskSheet: View {
   private func create(dispatch: Bool) {
     guard valid, !submitting else { return }
     submitting = true
+    failure = nil
     let executor = TaskExecutor(
       workspaceDefault: workspaceDefault,
       harness: workspaceDefault ? nil : harness,
@@ -282,7 +296,8 @@ struct NewTaskSheet: View {
         isPresented = false
       } catch {
         submitting = false
-        client.problem = error.localizedDescription
+        // The window's own alert would wait behind this sheet.
+        failure = error.localizedDescription
       }
     }
   }
