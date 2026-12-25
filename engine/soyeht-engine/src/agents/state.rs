@@ -652,6 +652,18 @@ impl State {
         Ok(Some(prompt))
     }
 
+    /// The messages that wait. The engine's own packages are none: no client lists, counts or
+    /// removes them, and an interruption does not hold a queue for them.
+    pub(super) fn waiting_messages(&self) -> impl Iterator<Item = &PromptItem> {
+        self.queue
+            .iter()
+            .filter(|prompt| !super::continuation::is_package(&prompt.prompt_id))
+    }
+
+    pub(crate) fn only_packages_wait(&self) -> bool {
+        self.waiting_messages().next().is_none()
+    }
+
     pub fn queue_page(
         &self,
         cursor: Option<&str>,

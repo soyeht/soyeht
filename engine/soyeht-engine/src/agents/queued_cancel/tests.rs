@@ -1,10 +1,5 @@
 use super::*;
-use crate::{
-    agents::{continuation, responses},
-    core::Core,
-    model::StoredPane,
-    test_panes,
-};
+use crate::{agents::responses, core::Core, model::StoredPane, test_panes};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::json;
 use soyeht_protocol::{PromptOrigin, event, method};
@@ -304,15 +299,16 @@ fn a_cancel_with_no_turn_and_nothing_about_to_start_changes_nothing() {
             state.queue[0].origin = PromptOrigin::Automatic;
             state.draft_until_ms = i64::MAX;
         }),
-        ("waits for sign-in", &["waits"], |state, _| {
+        ("the package waits for sign-in", &["waits"], |state, _| {
             state.phase = Phase::NeedsLogin;
+            state.queue[0].prompt_id = PACKAGE.into();
         }),
         ("the agent stopped", &["waits"], |state, saved| {
             state.phase = Phase::Faulted;
             saved.pane.state = PaneState::Dead;
         }),
         ("the engine's package", &["waits"], |state, _| {
-            state.queue[0].prompt_id = format!("{}one", continuation::PROMPT_PREFIX);
+            state.queue[0].prompt_id = PACKAGE.into();
         }),
     ];
     for (case, messages, prepare) in cases {
@@ -389,6 +385,49 @@ fn a_queue_held_behind_the_package_survives_a_restart_and_resumes_with_the_packa
     assert_eq!(office.runs().as_deref(), Some("package"));
     office.turn_ends("end_turn");
     assert_eq!(office.runs().as_deref(), Some("first"));
+    office.end();
+}
+
+#[test]
+fn a_cancel_while_the_pane_needs_sign_in_holds_the_queue_until_the_resume() {
+    let mut office = Office::new(&["first"]);
+    office.change(|state, saved| {
+        state.phase = Phase::NeedsLogin;
+        saved.pane.state = PaneState::WaitingForYou;
+    });
+    let since = office.now();
+
+    let answer = office.cancel();
+
+    assert_eq!(answer, json!({"paneId":PANE,"cancelling":false}));
+    let paused = json!([null, "interrupted", null]);
+    let told = [(event::PANE_QUEUE_PAUSED.to_owned(), paused)];
+    assert_eq!(office.told(since), told);
+    let held = office.seen();
+    assert_eq!(held.waiting, ["first"]);
+    assert!(held.paused);
+    let mut office = office.restart();
+    assert_eq!(office.seen(), held);
+    // The person signs in.
+    office.change(|state, saved| {
+        state.phase = Phase::Ready;
+        saved.pane.state = PaneState::Idle;
+    });
+    assert_eq!(office.runs(), None);
+    office.ask(method::PANE_QUEUE_RESUME, json!({}));
+    assert_eq!(office.runs().as_deref(), Some("first"));
+    office.end();
+}
+
+#[test]
+fn a_queue_an_older_build_left_held_with_only_the_package_is_given_back_on_a_restart() {
+    let mut office = Office::behind(PACKAGE, &[]);
+    office.change(|state, _| state.queue_paused = true);
+
+    let mut office = office.restart();
+
+    assert!(!office.seen().paused);
+    assert_eq!(office.runs().as_deref(), Some("package"));
     office.end();
 }
 
@@ -482,7 +521,8 @@ fn the_count_of_what_waits_leaves_the_package_out() {
         let (_, events) = office.core.store.replay(since).unwrap();
         let mut queued = events.iter().filter(|e| e.method == event::PANE_QUEUED);
         let told = &queued.next().unwrap().params;
-        assert_eq!((&told["n"], &told["promptIds"]), (&json!(1), &json!([first])));
+        assert_eq!(told["n"], 1);
+        assert_eq!(told["promptIds"], json!([first]));
         assert!(queued.next().is_none());
         office.end();
     }

@@ -3,7 +3,8 @@
 //! `pane.prompt` puts a message in the queue and the turn begins at a later step of the agent,
 //! later still while the files of the message are read. A person who presses Stop in between means
 //! that message: it leaves the queue without reaching the agent and ends as a cancelled turn does.
-//! The engine's own package is not the person's to cancel: what waits behind it is held.
+//! The engine's own package is not the person's to cancel: what waits behind it is held, as is what
+//! waits for the pane's sign-in.
 
 use super::{
     Changes, carried, continuation, methods, questions, sign_in,
@@ -22,20 +23,6 @@ use soyeht_protocol::{
 
 /// What the transcript says after a turn the person cancelled.
 pub(super) const CANCELLED_NOTICE: &str = "Turn cancelled by the user.";
-
-impl State {
-    /// The messages that wait. The engine's own packages are none: no client lists, counts or
-    /// removes them, and an interruption does not hold a queue for them.
-    pub(super) fn waiting_messages(&self) -> impl Iterator<Item = &PromptItem> {
-        self.queue
-            .iter()
-            .filter(|prompt| !continuation::is_package(&prompt.prompt_id))
-    }
-
-    pub(super) fn only_packages_wait(&self) -> bool {
-        self.waiting_messages().next().is_none()
-    }
-}
 
 /// Whether the queue goes on with nobody's word: no turn runs, and nothing waits for the person, as
 /// a queue an interruption holds and an agent that needs sign-in or has stopped do.
@@ -58,14 +45,19 @@ fn about_to_start(state: &State, now_ms: i64) -> Option<PromptItem> {
         .cloned()
 }
 
-/// Holds the queue when the engine's package is next and anything else waits behind it.
-fn hold_behind_package(pane: &str, state: &mut State, changes: &mut Changes) {
+/// Holds what waits when a Stop finds no turn and no prompt to cancel: behind the engine's package,
+/// or for the pane's sign-in. No client offers a Stop for work behind a draft or for a stopped
+/// agent, so those are left alone.
+fn hold_what_waits(pane: &str, state: &mut State, changes: &mut Changes) {
     // A package goes before every other prompt, so the first one says whether there is any.
     let package_next = state
         .queue
         .front()
         .is_some_and(|prompt| continuation::is_package(&prompt.prompt_id));
-    if goes_on_by_itself(state) && package_next && !state.only_packages_wait() {
+    let needs_sign_in =
+        state.phase == Phase::NeedsLogin && state.active.is_none() && !state.queue_paused;
+    let holds = needs_sign_in || (package_next && goes_on_by_itself(state));
+    if holds && !state.only_packages_wait() {
         state.queue_paused = true;
         changes.events.push(carried::queue_held(pane));
     }
@@ -82,7 +74,7 @@ pub(super) fn pane_cancel(
 ) -> Result<Value> {
     let pane = saved.pane.pane_id.clone();
     let Some(prompt) = about_to_start(state, now_ms) else {
-        hold_behind_package(&pane, state, changes);
+        hold_what_waits(&pane, state, changes);
         return methods::cancel(store, &pane, state, saved, changes, now_ms, timestamp);
     };
     let generation = saved.pane.generation;
