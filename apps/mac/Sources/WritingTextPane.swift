@@ -245,14 +245,6 @@ private struct WritingSelectionToolbar: View {
     )
     .background(MacTheme.face, in: Capsule())
     .floatingHairline(in: Capsule())
-    .popover(
-      isPresented: Binding(
-        get: { destinationKind != nil },
-        set: { if !$0 { destinationKind = nil } }),
-      arrowEdge: .bottom
-    ) {
-      destinationPopover
-    }
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Formatting selection")
     .accessibilityIdentifier("writing-selection-toolbar-\(paneId)")
@@ -267,6 +259,15 @@ private struct WritingSelectionToolbar: View {
         guard hasSelection else { return }
         destination = ""
         destinationKind = kind
+      }
+      // On the button that asks, so the arrow points at it.
+      .popover(
+        isPresented: Binding(
+          get: { destinationKind == kind },
+          set: { if !$0, destinationKind == kind { destinationKind = nil } }),
+        arrowEdge: .bottom
+      ) {
+        destinationPopover
       }
     } else {
       Menu {
