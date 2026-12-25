@@ -13,7 +13,7 @@ mod find;
 pub(crate) mod interfered_files;
 #[cfg(test)]
 mod keystroke_tests;
-mod persistence;
+pub(crate) mod persistence;
 mod project_delete;
 mod project_entries;
 mod project_files;

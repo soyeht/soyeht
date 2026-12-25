@@ -19,6 +19,7 @@ use std::{
 thread_local! {
     static STATEMENTS: Cell<u64> = const { Cell::new(0) };
     static THREAD_COMMITS: Cell<u64> = const { Cell::new(0) };
+    static REFUSES_COMMITS: Cell<bool> = const { Cell::new(false) };
     static FLUSHED: RefCell<Option<Vec<PathBuf>>> = const { RefCell::new(None) };
 }
 
@@ -57,6 +58,26 @@ static COMMITS: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn commit_made() {
     COMMITS.fetch_add(1, Ordering::Relaxed);
     THREAD_COMMITS.with(|count| count.set(count.get() + 1));
+}
+
+/// Refuses every commit this thread makes, in a transaction or outside one, until it is dropped.
+/// The transaction is rolled back and its caller gets SQLite's error, as when the disk is full.
+#[must_use]
+pub struct RefusedCommits(());
+
+pub fn refuse_commits() -> RefusedCommits {
+    REFUSES_COMMITS.set(true);
+    RefusedCommits(())
+}
+
+impl Drop for RefusedCommits {
+    fn drop(&mut self) {
+        REFUSES_COMMITS.set(false);
+    }
+}
+
+pub(crate) fn refuses_commits() -> bool {
+    REFUSES_COMMITS.get()
 }
 
 /// Commits made by every store of this process since it began, for a test that counts the

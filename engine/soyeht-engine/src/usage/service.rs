@@ -307,6 +307,18 @@ impl Service {
         }
     }
 
+    /// What the rings show, to put back when the store does not take what a refresh found.
+    pub fn readings(&self) -> Vec<Reading> {
+        self.readings.clone()
+    }
+
+    /// Shows `readings` again: the store refused the ones that replaced them, and no client heard of
+    /// them, so the next refresh that finds the same must still count as a change. That the sources
+    /// were asked stays: they are not asked again before their time.
+    pub fn put_back(&mut self, readings: Vec<Reading>) {
+        self.readings = readings;
+    }
+
     pub fn commit(&mut self, batch: RefreshBatch) -> Vec<Committed> {
         let mut committed = Vec::with_capacity(batch.outcomes.len() + batch.panicked.len());
         for provider in &batch.panicked {

@@ -13,7 +13,7 @@ mod process;
 mod service;
 mod terminal;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(feature = "test-hooks")]
 pub use fixture_host::FixtureHost;
@@ -132,6 +132,14 @@ impl Core {
         }
     }
 
+    /// Takes in what a refresh found. The first answer is what the rings showed before it.
+    fn usage_take_in(&mut self, batch: RefreshBatch) -> (Vec<Reading>, Vec<Committed>) {
+        let before = self.usage.readings();
+        let committed = self.usage.commit(batch);
+        log_streaks(&committed);
+        (before, committed)
+    }
+
     /// Commits a click's readings, stores the fresh ones and publishes every provider.
     pub(crate) fn usage_refresh_finish(
         &mut self,
@@ -139,8 +147,7 @@ impl Core {
         batch: RefreshBatch,
     ) -> Result<Value> {
         let now_sec = nonnegative_time(self.clock.now_unix());
-        let committed = self.usage.commit(batch);
-        log_streaks(&committed);
+        let (before, committed) = self.usage_take_in(batch);
         let readings: Vec<UsageReading> = committed
             .iter()
             .map(|item| wire_reading(&item.shown.for_display(now_sec)))
@@ -161,7 +168,8 @@ impl Core {
                 }
                 Ok((result, events))
             },
-        )?;
+        );
+        let mutation = mutation.inspect_err(|_| self.usage.put_back(before))?;
         Ok(mutation.result)
     }
 
@@ -176,8 +184,7 @@ impl Core {
     /// Commits a background refresh; only readings that changed are published.
     pub(crate) fn usage_automatic_commit(&mut self, batch: RefreshBatch) -> Result<()> {
         let now_sec = nonnegative_time(self.clock.now_unix());
-        let committed = self.usage.commit(batch);
-        log_streaks(&committed);
+        let (before, committed) = self.usage_take_in(batch);
         let changed: Vec<UsageReading> = committed
             .iter()
             .filter(|item| item.changed || item.fresh)
@@ -199,8 +206,11 @@ impl Core {
                 }
                 Ok((json!({}), events))
             },
-        )
-        .map_err(errors::storage)?;
+        );
+        let mutation = mutation.map_err(|error| {
+            self.usage.put_back(before);
+            errors::storage(error)
+        })?;
         self.publish(&mutation.events)
     }
 }
