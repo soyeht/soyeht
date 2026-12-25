@@ -104,6 +104,7 @@ SCALAR_GROUPS = (
     "responseAttachments",
     "packageFetch",
     "editor",
+    "writing",
     "voice",
     "avatar",
     "watch",

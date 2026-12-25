@@ -8,8 +8,11 @@
 
 mod delivery;
 mod held;
+mod refusal;
 mod retype;
 mod search;
+
+pub use refusal::Paused;
 
 use super::at_least;
 use super::{
@@ -64,6 +67,10 @@ pub struct EditorFile {
     pub save_status: SaveStatus,
     pub search: Search,
     queue: WriteQueue,
+    /// What the engine refused, while the person has not sent it again or given it up.
+    refusal: Option<refusal::Refusal>,
+    /// How many times the engine's text was asked for, for a discard.
+    discard_asks: u64,
     /// The connection is gone: nothing is sent until the next one.
     offline: bool,
     /// The text is shown in a field (`retype.rs`), where a conflict does not hold the edits.
@@ -113,6 +120,8 @@ impl EditorFile {
             save_status: SaveStatus::default(),
             search: Search::default(),
             queue: WriteQueue::default(),
+            refusal: None,
+            discard_asks: 0,
             offline: false,
             writing: false,
             backoff: Backoff::default(),
@@ -451,6 +460,10 @@ impl EditorFile {
     }
 
     fn defer(&mut self, step: Deferred) {
+        // While typing is paused, nothing asked is kept to be done when the person has moved on.
+        if self.refusal.is_some() && step != Deferred::Reload {
+            return;
+        }
         if !self.deferred.contains(&step) {
             self.deferred.push(step);
         }

@@ -133,3 +133,33 @@ private func section(_ name: String?) throws -> WritingSection {
     policy.plan(kind: .text, hasSelection: false).selectionActions.map(\.rawValue)
       == (toolbar["withoutSelection"].array ?? []).compactMap(\.string))
 }
+
+/// The clock under the events of each case: an edit on its way holds a count back until its answer.
+@Test func aDocumentIsCountedWhenTheVectorSays() throws {
+  for item in ContractVector.cases(try vector(), "counting") {
+    var clock = WritingCountClock()
+    var (counts, onTheirWay): ([Int], Int) = ([], 0)
+    var due: Int?
+    func count(at time: Int) {
+      clock.asked(at: time)
+      counts.append(time)
+      due = nil
+    }
+    for event in item["events"].array ?? [] {
+      let at = try #require(event["at"].int)
+      if let time = due, time < at, onTheirWay == 0 { count(at: time) }
+      switch event["is"].string {
+      case "key":
+        onTheirWay += 1
+        continue
+      case "answer": onTheirWay -= 1
+      default: #expect(event["is"].string == "change")
+      }
+      let next = clock.changed(at: at)
+      if next <= at { count(at: at) } else { due = next }
+    }
+    if let due { count(at: due) }
+    let expected = (item["counts"].array ?? []).compactMap(\.int)
+    #expect(counts == expected, "\(item["name"].string ?? "")")
+  }
+}

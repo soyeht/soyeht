@@ -254,11 +254,16 @@ private func decoded<T: Decodable>(_ type: T.Type, _ object: Any) throws -> T {
   let cases = try #require(try webReadVector()["outputScale"] as? [[String: Any]])
   #expect(!cases.isEmpty)
   for item in cases {
+    let width = try #require(item["width"] as? Double)
+    let height = try #require(item["height"] as? Double)
+    let native = try #require(item["nativeScale"] as? Double)
+    let budget = try #require(item["pixelBudget"] as? Double)
     let scale = WebReadStitch.outputScale(
-      width: try #require(item["width"] as? Double),
-      height: try #require(item["height"] as? Double),
-      nativeScale: try #require(item["nativeScale"] as? Double),
-      pixelBudget: try #require(item["pixelBudget"] as? Double))
+      width: width, height: height, nativeScale: native, pixelBudget: budget)
     #expect(abs(scale - (item["scale"] as? Double ?? .nan)) < 1e-9)
+    let wide = WebReadStitch.outputSide(points: width, scale: scale)
+    let high = WebReadStitch.outputSide(points: height, scale: scale)
+    #expect(wide == item["wide"] as? Int && high == item["high"] as? Int, "\(wide) x \(high)")
+    #expect(Double(wide * high) <= budget)
   }
 }

@@ -28,12 +28,14 @@ enum RenderedViewFixture {
   static func page(
     _ paneId: String = "p", epoch: String = "e1", state: RenderedViewState = .live,
     items: [RenderedItem], lastSeq: UInt64? = nil, hasMore: Bool = false, earlier: Bool = false,
-    reset: Bool = false, ignored: UInt32 = 0
+    reset: Bool = false, ignored: UInt32 = 0, reports: Bool = true, started: Bool = true,
+    idle: Bool = true
   ) -> PaneViewPage {
     PaneViewPage(
       paneId: paneId, harness: "registry.claude-acp", state: state, items: items,
       epoch: epoch, lastSeq: String(lastSeq ?? items.compactMap { UInt64($0.seq) }.max() ?? 0),
-      hasMore: hasMore, earlier: earlier, reset: reset, ignoredRecords: ignored)
+      hasMore: hasMore, earlier: earlier, reset: reset, ignoredRecords: ignored,
+      reportsQuestions: reports, started: started, idle: idle)
   }
 
   static func ids(_ view: RenderedView) -> [String] { view.items.map(\.localId) }
