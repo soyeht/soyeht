@@ -212,6 +212,25 @@
     #expect(uninstall.projects == nil)
   }
 
+  @MainActor @Test func escapeClosesTheQuestionAndNotAnUninstallUnderWay() async throws {
+    let uninstall = flow(ScriptedUninstall(), Quits())
+    let window = hiddenWindow(width: DesignTokens.Sheet.width, height: 600)
+    defer { window.close() }
+    window.contentView = NSHostingView(rootView: UninstallSheetView(uninstall: uninstall))
+    window.contentView?.layoutSubtreeIfNeeded()
+    let escape = try keyPress("\u{1b}", code: 53, in: window)
+    uninstall.ask()
+    #expect(
+      await settles(within: 10000) {
+        window.sendEvent(escape)
+        return !uninstall.isPresented
+      })
+    uninstall.ask()
+    await uninstall.uninstall(deletingData: false)
+    window.sendEvent(escape)
+    #expect(uninstall.isPresented)
+  }
+
   /// The sheet lays out with and without the choice, in the palette only.
   @MainActor @Test func theSheetGrowsWithTheProjectsChoiceAndDrawsNoWhite() async throws {
     PaneInteriorRendering.registerFonts()

@@ -412,10 +412,11 @@ public final class EngineClient {
         }
       })
   }
-  /// Retry only connection loss, with the same mutation parameters and idempotency key.
+  /// Retry only connection loss, with the same mutation parameters and idempotency key. `stalled`
+  /// hears of each try that failed and is followed by another.
   func mutation<T: Encodable>(
     _ method: RequestMethod, _ params: T, timeoutSeconds: Double = defaultRequestTimeout,
-    attachments: [WebHostAttachment] = []
+    attachments: [WebHostAttachment] = [], stalled: () -> Void = {}
   ) async throws -> JsonValue {
     let value = try JsonValue.encoded(params)
     for attempt in 0..<3 {
@@ -426,6 +427,7 @@ public final class EngineClient {
         as ClientFailure
         where error.canRetry && attempt < 2
       {
+        stalled()
         for _ in 0..<120 {
           if connected { break }
           try await Task.sleep(for: .milliseconds(100))
@@ -657,11 +659,9 @@ public final class EngineClient {
     paneLayouts.synchronize(
       workspaceId: workspace.workspaceId, confirmed: paneLayoutState(for: workspace))
   }
-  public func closePane(_ id: String) {
-    perform(onPane: id) {
-      _ = try await self.mutation(
-        .paneClose, PaneCloseParams(paneId: id, idempotencyKey: UUID().uuidString))
-    }
+  func closePane(_ id: String, stalled: () -> Void) async throws {
+    _ = try await mutation(
+      .paneClose, PaneCloseParams(paneId: id, idempotencyKey: UUID().uuidString), stalled: stalled)
   }
   /// Runs `action` without waiting for it; a failure becomes the visible `problem`.
   public func perform(_ action: @escaping @MainActor () async throws -> Void) {

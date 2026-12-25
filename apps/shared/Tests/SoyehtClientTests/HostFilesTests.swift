@@ -169,6 +169,8 @@
     private func puttingAPathIn(sendsBytes: Bool, windows: Int = 1, rewritten: Bool = false)
       async throws
     {
+      try await LentFieldEditor.take()
+      defer { LentFieldEditor.giveBack() }
       let path = "/Users/ana/secret.txt"
       let files = holding(path)
       defer { files.releaseGlobally() }

@@ -43,6 +43,17 @@ private func harness(_ id: String, name: String? = nil, available: Bool = true) 
   #expect(!form.canCreate(harnesses: [], submitting: true))
 }
 
+@Test func theFormSaysWhyItCannotCreateThePane() {
+  func refusal(_ directory: String, answers: Bool = true, folders: Bool = true) -> String? {
+    NewPaneForm(kind: .terminal, directory: directory)
+      .refusal(harnesses: [], engineAnswers: answers, choosesFolders: folders)
+  }
+  #expect(refusal("/w") == nil)
+  #expect(refusal("") == NewPaneBlocker.noFolder.explanation)
+  #expect(refusal("", folders: false) == ClientPolicy.machineFolderNotChoosable)
+  #expect(refusal("/w", answers: false) == PaneMenuAvailability.waitsForEngine)
+}
+
 @Test func choosingAnotherHarnessDropsTheModelEffortAndModeOfTheOldOne() {
   var form = NewPaneForm()
   form.chooseHarness("a")
