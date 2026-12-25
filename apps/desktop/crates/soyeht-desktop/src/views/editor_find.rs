@@ -10,7 +10,11 @@ use crate::{
     editor_ui::FindBar,
     theme::{Palette, desktop, editor, pane_interior, radius, space, type_scale},
 };
-use soyeht_protocol::{FileFindResult, Pane};
+use soyeht_protocol::{
+    FileFindResult, Pane,
+    client_policy::{EDITOR_FIND_WAIT_MS, EDITOR_FIND_WAITING},
+};
+use std::time::Duration;
 
 /// "3 of 41", "No results", or nothing while there is no count.
 fn count(find: &FindBar, result: Option<&FileFindResult>) -> String {
@@ -82,6 +86,7 @@ impl Workbench {
         if !find.open {
             return None;
         }
+        self.watch_find_wait(&pane.pane_id, cx);
         let search = self
             .state
             .editors
@@ -91,7 +96,14 @@ impl Workbench {
         let problem = search
             .and_then(|search| search.problem.as_deref())
             .filter(|_| !find.query.is_empty());
-        let status = find_status(&pane.pane_id, count(&find, result), problem, palette);
+        let waiting = search.is_some_and(|search| search.waiting) && !find.query.is_empty();
+        let status = find_status(
+            &pane.pane_id,
+            count(&find, result),
+            problem,
+            waiting,
+            palette,
+        );
         let matches = result.is_some_and(|result| result.total > 0);
         let toggles = [Toggle::Case, Toggle::Word, Toggle::Regex]
             .map(|toggle| self.find_toggle(&pane.pane_id, toggle, &find, palette, cx));
@@ -125,6 +137,43 @@ impl Workbench {
                 .children(steps)
                 .into_any_element(),
         )
+    }
+
+    /// Times the wait of each search once, so the bar says when the engine is late.
+    fn watch_find_wait(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let pending = self
+            .state
+            .editors
+            .file_of_pane(pane_id)
+            .and_then(|file| Some((file.doc.file_id.clone(), file.search.pending()?)));
+        let ui = &mut self.panes.of(pane_id).editor.find;
+        if ui.timed == pending {
+            return;
+        }
+        ui.timed.clone_from(&pending);
+        let Some((file_id, seq)) = pending else {
+            return;
+        };
+        let pane_id = pane_id.to_owned();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(u64::from(EDITOR_FIND_WAIT_MS)))
+                .await;
+            let told = this.update(cx, |this, cx| {
+                if this
+                    .state
+                    .editors
+                    .file_of_pane_mut(&pane_id)
+                    .is_some_and(|file| file.doc.file_id == file_id && file.search_waited(seq))
+                {
+                    cx.notify();
+                }
+            });
+            if told.is_err() {
+                // The window closed meanwhile; there is nothing to say.
+            }
+        })
+        .detach();
     }
 
     fn find_toggle(
@@ -177,6 +226,7 @@ pub(super) fn find_status(
     pane_id: &str,
     count: String,
     problem: Option<&str>,
+    waiting: bool,
     palette: &'static Palette,
 ) -> AnyElement {
     let status = div()
@@ -186,19 +236,27 @@ pub(super) fn find_status(
         .justify_end()
         .mono()
         .text_size(px(type_scale::SMALL));
-    let Some(problem) = problem else {
+    let message = problem
+        .map(|text| (text, true))
+        .or_else(|| waiting.then_some((EDITOR_FIND_WAITING, false)));
+    let Some((text, is_error)) = message else {
         return status
             .flex_none()
             .text_color(rgb(palette.secondary))
             .child(count)
             .into_any_element();
     };
+    let color = if is_error {
+        palette.danger()
+    } else {
+        palette.secondary
+    };
     // The engine's words for a pattern it cannot read take several lines.
-    let line = problem.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     status
         .flex_1()
-        .text_color(rgb(palette.danger()))
-        .tooltip(hint(problem.to_owned(), palette))
+        .text_color(rgb(color))
+        .tooltip(hint(text.to_owned(), palette))
         .child(div().min_w_0().truncate().child(line))
         .into_any_element()
 }

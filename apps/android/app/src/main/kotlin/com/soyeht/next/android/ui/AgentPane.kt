@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -23,10 +22,10 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
+import androidx.lifecycle.viewModelScope
 import com.soyeht.next.android.AppModel
 import com.soyeht.next.android.eink.ScreenRefresh
 import com.soyeht.next.android.theme.*
@@ -176,7 +175,7 @@ private fun Question(question: PermissionQuestion, agent: String, answer: (Strin
                     OptionKind.REJECT -> Tone.Danger
                     OptionKind.OTHER -> Tone.Neutral
                 }
-                Pill(option.name, { answer(option.optionId) }, tone = tone)
+                Pill(option.name, { answer(option.optionId) }, tone = tone, enabled = !question.answered)
             }
         }
     }
@@ -190,16 +189,29 @@ private fun Question(question: PermissionQuestion, agent: String, answer: (Strin
 private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
-    var field by rememberSaveable(row.paneId, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
-    val controls = model.data(row.paneId).composer
+    val paneId = row.paneId
+    val field = model.drafts[paneId]
+    val controls = model.data(paneId).composer
     val agent = controls?.harness?.title ?: "the agent"
     val focus = remember { FocusRequester() }
     val view = LocalView.current
     val refresh = remember(view) { ScreenRefresh.forView(view) }
-    val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
-    val writing = remember(row.paneId, refresh) {
-        Writing(model.handwriting, refresh, scope, density, read = { field }, write = { field = it }, focus = { focus.requestFocus() })
+    val generation = model.drafts.generation
+    val writing = remember(paneId, refresh, generation) {
+        Writing(
+            model.handwriting,
+            refresh,
+            // What is written as the person leaves the pane is read after the composer is gone.
+            model.viewModelScope,
+            density,
+            read = { model.drafts[paneId] },
+            write = { if (model.drafts.generation == generation) model.drafts.set(paneId, it) },
+            focus = { focus.requestFocus() },
+        )
+    }
+    DisposableEffect(writing) {
+        onDispose { writing.close() }
     }
     Column(
         Modifier
@@ -221,7 +233,7 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
         ) {
             BasicTextField(
                 value = field,
-                onValueChange = { field = it },
+                onValueChange = { model.drafts.set(paneId, it) },
                 textStyle = TextStyle(color = roles.ink, fontSize = metrics.paneBody.sp),
                 cursorBrush = SolidColor(roles.accent),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
@@ -240,11 +252,11 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (controls != null) {
                 // A line longer than the room scrolls under the finger; the send button keeps its place.
-                ComposerControlsLine(model, row.paneId, controls, Modifier.weight(1f).horizontalScroll(rememberScrollState()))
+                ComposerControlsLine(model, paneId, controls, Modifier.weight(1f).horizontalScroll(rememberScrollState()))
             } else {
                 Spacer(Modifier.weight(1f))
             }
-            SendButton { model.prompt(row.paneId, field.text); field = TextFieldValue() }
+            SendButton { model.prompt(paneId) }
         }
     }
 }
