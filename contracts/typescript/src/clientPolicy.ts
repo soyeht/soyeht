@@ -49,6 +49,7 @@ export const clientPolicy = {
     "webLinks": 128,
     "modelPages": 32,
     "tickerHistory": 3,
+    "tickerSubjectChars": 60,
     "inboxSummaryChars": 120,
     "heldMessages": 300,
     "heldMoveNotes": 32,
@@ -168,6 +169,12 @@ export const clientPolicy = {
     "addressPrefixes": "http://|https://|www.",
     "addressOpeners": "([{<\"'",
     "repliesRemembered": 64
+  },
+  "avatar": {
+    "stepsPerSecond": 30,
+    "speakingStepsPerSecond": 60,
+    "idleStepsPerSecond": 10,
+    "settleMs": 1500
   },
   "watch": {
     "version": 1,
@@ -292,6 +299,7 @@ export const clientPolicy = {
     "keepAwakeModeWhileWorking": "While an agent works",
     "keepAwakeAgentWorking": "Awake: an agent is working.",
     "keepAwakeAgentIdle": "Idle: no agent is working.",
+    "keepAwakeStaysUntil": "Stays awake until {time}.",
     "keepAwakeTitle": "Keep awake",
     "keepAwakeHelp": "Keep the computer awake for agents. The screen can still turn off.",
     "keepAwakeLidNote": "Closing the lid of the computer Soyeht runs on may still put it to sleep.",
@@ -302,6 +310,8 @@ export const clientPolicy = {
     "keepAwakeBatteryFloorOnly": "Never on battery",
     "keepAwakeUnsupported": "This computer cannot be kept awake from Soyeht.",
     "keepAwakeFailed": "Soyeht could not keep the computer awake. Try again.",
+    "keepAwakeNeedsApproval": "To keep running with the lid closed, approve Soyeht once in System Settings > General > Login Items.",
+    "keepAwakeApprove": "Open System Settings",
     "copyCode": "Copy code",
     "copiedCode": "Copied",
     "crashNoticeTitle": "Soyeht closed unexpectedly",

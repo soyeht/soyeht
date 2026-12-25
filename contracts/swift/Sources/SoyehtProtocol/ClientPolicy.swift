@@ -67,6 +67,7 @@ public enum ClientPolicy {
     public static let capsWebLinks = 128
     public static let capsModelPages = 32
     public static let capsTickerHistory = 3
+    public static let capsTickerSubjectChars = 60
     public static let capsInboxSummaryChars = 120
     public static let capsHeldMessages = 300
     public static let capsHeldMoveNotes = 32
@@ -145,6 +146,7 @@ public enum ClientPolicy {
     public static let keepAwakeModeWhileWorking = "While an agent works"
     public static let keepAwakeAgentWorking = "Awake: an agent is working."
     public static let keepAwakeAgentIdle = "Idle: no agent is working."
+    public static let keepAwakeStaysUntil = "Stays awake until {time}."
     public static let keepAwakeTitle = "Keep awake"
     public static let keepAwakeHelp = "Keep the computer awake for agents. The screen can still turn off."
     public static let keepAwakeLidNote = "Closing the lid of the computer Soyeht runs on may still put it to sleep."
@@ -155,6 +157,8 @@ public enum ClientPolicy {
     public static let keepAwakeBatteryFloorOnly = "Never on battery"
     public static let keepAwakeUnsupported = "This computer cannot be kept awake from Soyeht."
     public static let keepAwakeFailed = "Soyeht could not keep the computer awake. Try again."
+    public static let keepAwakeNeedsApproval = "To keep running with the lid closed, approve Soyeht once in System Settings > General > Login Items."
+    public static let keepAwakeApprove = "Open System Settings"
     public static let copyCode = "Copy code"
     public static let copiedCode = "Copied"
     public static let crashNoticeTitle = "Soyeht closed unexpectedly"
@@ -469,6 +473,11 @@ public enum ClientPolicy {
     public static let voiceAddressPrefixes = "http://|https://|www."
     public static let voiceAddressOpeners = "([{<\"'"
     public static let voiceRepliesRemembered = 64
+    public static let avatarStepsPerSecond = 30
+    public static let avatarSpeakingStepsPerSecond = 60
+    public static let avatarIdleStepsPerSecond = 10
+    public static let avatarSettleMs = 1500
+    public static let avatarSettleSeconds: Double = 1.5
     public static let watchVersion = 1
     public static let watchMinVersion = 1
     public static let watchIdChars = 128
