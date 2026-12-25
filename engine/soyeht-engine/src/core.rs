@@ -76,6 +76,8 @@ pub struct Core {
     pub(crate) orphan_inputs: BTreeMap<String, i64>,
     /// The folder of each workspace whose files the editor watches, until it is closed.
     pub(crate) workspace_roots: BTreeMap<String, PathBuf>,
+    /// The commits that were made and are durable (ADR 0227).
+    pub(crate) marks: crate::commit_marks::Marks,
     /// What the supervisor says about its processes' output (ADR 0147, step 1a).
     pub(crate) watch: crate::supervisor_watch::Watch,
     pub clock: Arc<dyn Clock>,
@@ -220,6 +222,7 @@ impl Core {
             input_receipts: Vec::new(),
             orphan_inputs: BTreeMap::new(),
             workspace_roots: BTreeMap::new(),
+            marks: Default::default(),
             watch: Default::default(),
             clock: Arc::new(SystemClock),
             hooks: Arc::clone(&hooks),

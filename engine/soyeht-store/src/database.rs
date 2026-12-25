@@ -401,7 +401,7 @@ impl Store {
         connection.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
         )?;
-        crate::checkpoint::checkpoint_long_logs(&connection);
+        crate::checkpoint::watch_commits(&connection);
         if version < SCHEMA_VERSION {
             if existed {
                 backup_before_migration(&connection, directory)?;
