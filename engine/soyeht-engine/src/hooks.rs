@@ -55,6 +55,12 @@ pub trait Hooks: Send + Sync {
     /// one request there and sees that the others, and terminal output, go on.
     fn before_disk_work(&self, _method: &str) {}
 
+    /// How long the files of a message may take, in place of the engine's own. A test that holds
+    /// them back shortens it, so that it does not wait for as long as a person does.
+    fn prompt_files_wait(&self) -> Option<std::time::Duration> {
+        None
+    }
+
     /// Runs in the job that writes the output of the terminal pane `pane` to its segment file, just
     /// before the write and off the Core lock (ADR 0095); an error fails that write. A test holds
     /// the write of one pane there, or has the disk refuse it.
