@@ -82,15 +82,23 @@
     /// The palette of the app with an ink no other part of the pane uses: the send button and the
     /// request's primary button are filled with it, so they are found by it in a rendering.
     static let inkColor = (255, 0, 255)
-    static var palette: SoyehtThemePalette {
+    static var palette: SoyehtThemePalette { palette(marking: .ink) }
+
+    /// The color of the palette that a rendering is searched for.
+    enum Marked { case ink, warning }
+
+    static func palette(marking marked: Marked) -> SoyehtThemePalette {
       let p = SoyehtThemeColors.palette
+      var ansi = p.ansi
+      if marked == .warning { ansi[3] = "#FF00FF" }
       return SoyehtThemePalette(
         screen: p.screen, canvas: p.canvas, face: p.face, hover: p.hover, well: p.well,
-        window: p.window, ink: "#FF00FF", secondary: p.secondary, muted: p.muted, accent: p.accent,
+        window: p.window, ink: marked == .ink ? "#FF00FF" : p.ink, secondary: p.secondary,
+        muted: p.muted, accent: p.accent,
         onAccent: p.onAccent, shadowDark: p.shadowDark, shadowLight: p.shadowLight,
         wellShadow: p.wellShadow, wellRim: p.wellRim, track: p.track, cast: p.cast,
         wellLip: p.wellLip,
-        selection: p.selection, agentPlates: p.agentPlates, ansi: p.ansi,
+        selection: p.selection, agentPlates: p.agentPlates, ansi: ansi,
         syntaxType: p.syntaxType, diffAdded: p.diffAdded,
         presentationLetterbox: p.presentationLetterbox)
     }
@@ -110,7 +118,9 @@
 
     /// The real column in `state`, with stand-ins of the Mac's task row and banner at the
     /// heights the Mac draws them.
-    static func column(_ state: State, session: AvatarPaneSession) -> some View {
+    static func column(_ state: State, session: AvatarPaneSession, marking marked: Marked = .ink)
+      -> some View
+    {
       let client = PaneInteriorFixture.client()
       if !state.permission { client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil }
       client.agentPanes[PaneInteriorFixture.paneId]?.queue = (0..<state.queued).map { index in
@@ -133,7 +143,8 @@
           images: [])
       }
       AgentPromptDrafts.shared.set(state.draft, for: PaneInteriorFixture.paneId)
-      let style = AgentConversationStyle.pane(SoyehtThemeColorSet(palette: palette))
+      let style = AgentConversationStyle.pane(
+        SoyehtThemeColorSet(palette: palette(marking: marked)))
       return AgentPaneColumn(
         client: client, pane: client.pane(PaneInteriorFixture.paneId)!, isVisible: true,
         style: style, avatar: state.avatar ? session : nil, openAvatarSettings: {},
@@ -276,14 +287,17 @@
     let body = CGSize(
       width: AgentColumnBench.bodyWidth + wider, height: AgentColumnBench.floorBodyHeight + taller)
     let state = AgentColumnBench.State(avatar: true)
-    let style = AgentConversationStyle.pane(SoyehtThemeColorSet(palette: AgentColumnBench.palette))
+    // The theme's own warning color is near other parts of the pane on some Macs.
+    let style = AgentConversationStyle.pane(
+      SoyehtThemeColorSet(palette: AgentColumnBench.palette(marking: .warning)))
     func ink(_ view: some View, _ size: CGSize) throws -> Double {
       try AgentColumnBench.ink(of: view, size: size, color: style.warning)
     }
     let whole = try ink(
       Text(refusedMicrophone).font(style.captionFont).foregroundStyle(style.warning).fixedSize(),
       CGSize(width: 900, height: 40))
-    let shown = try ink(AgentColumnBench.column(state, session: session), body)
+    let shown = try ink(
+      AgentColumnBench.column(state, session: session, marking: .warning), body)
     #expect(whole > 0 && abs(shown / whole - 1) < 0.05, "\(shown) of \(whole) in \(body)")
     // Each drawing holds the main actor of the whole suite: the button is looked for once.
     guard wider == 0, taller == 0 else { return }

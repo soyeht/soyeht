@@ -19,6 +19,14 @@ public struct WritingDocumentView: Sendable {
 }
 
 extension EngineClient {
+  /// What a writing pane keys its load on: its document and the connection. The snapshot of a new
+  /// connection holds no structure of a writing document (its scenes and slides), so the pane reads
+  /// its document again.
+  public func writingLoadKey(_ paneId: String) -> String {
+    let view = writingDocuments.values.first { $0.document.file.paneId == paneId }
+    return "\(view?.loadIdentity ?? paneId):\(connectionRevision)"
+  }
+
   func applyWritingSnapshot(_ sections: [String: [JsonValue]], panes: [Pane]) throws {
     let live = Dictionary(
       uniqueKeysWithValues: panes.lazy.filter { $0.mode == .writing }.map { ($0.paneId, $0) })
@@ -57,6 +65,18 @@ extension EngineClient {
     }.map(\.document.file.fileId)
     for fileId in fileIds { writingCounts.stop(fileId) }
     writingDocuments = writingDocuments.filter { $0.value.document.file.paneId != paneId }
+  }
+
+  /// The load a writing pane starts itself, when it appears and when its load key changes. A new
+  /// connection reads the selected pane as it settles, so that pane does not ask again: a key
+  /// pressed between a read and its answer can be redrawn away, and two reads double that time.
+  public func loadWritingPaneForItsView(_ paneId: String) async throws {
+    // Only a load that is skipped takes the promise, so the settle knows which pane waits.
+    if writingPaneReadByConnection == paneId, selectedPaneId == paneId {
+      writingPaneReadByConnection = nil
+      return
+    }
+    try await loadWritingPane(paneId)
   }
 
   public func loadWritingPane(_ paneId: String) async throws {

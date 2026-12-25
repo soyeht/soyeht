@@ -190,6 +190,8 @@ private func words(_ rows: [RenderedRow]) -> [String] {
   client.renderedViews.beatInterval = .seconds(3600)
   client.paneSizes.settleDelay = .zero
   client.upsertPane(pane())
+  // Another test may remove a pane of the same name, and the draft with it.
+  client.drafts = AgentPromptDrafts()
   return client
 }
 
@@ -286,7 +288,7 @@ actor Typed {
 
 /// Puts `text` in the field of `p`, as the person does, and sends it.
 @MainActor func send(_ text: String, from client: EngineClient) -> Bool {
-  AgentPromptDrafts.shared.set(text, for: "p")
+  client.drafts.set(text, for: "p")
   return client.sendRenderedMessage(text, to: "p")
 }
 
@@ -307,8 +309,7 @@ actor Typed {
   #expect(engine.reads > before, "a waiting message reads at every event")
 }
 
-// The field of the pane `p` is one for the process: the tests that write it run one at a time.
-@Suite(.serialized) @MainActor struct PhoneMessageTests {
+@MainActor struct PhoneMessageTests {
   @Test func aMessageGoesWithPaneViewSayAndTheClientTypesNothingOfIt() async throws {
     let (engine, client, owner) = try await showing([Fixture.item("a", seq: 1)])
     let typed = recordInput(client)
@@ -317,7 +318,7 @@ actor Typed {
     #expect(!client.sendRenderedMessage("more", to: "p"), "one at a time")
     #expect(client.renderedViews.message(of: "p")?.state == .sending)
     await settle { client.renderedViews.message(of: "p") == nil }
-    #expect(AgentPromptDrafts.shared.text(for: "p") == "", "it is in the pane")
+    #expect(client.drafts.text(for: "p") == "", "it is in the pane")
     let sent = try said(engine)
     #expect(sent.map(\.text) == ["fix this\r\nand that"], "the engine cleans what it types")
     #expect(sent.first?.paneId == "p" && sent.first?.epoch == "e1")
@@ -340,7 +341,7 @@ actor Typed {
     await settle { client.terminalInput.isIdle }
     #expect(await typed.pieces.isEmpty, "and nothing is typed with pane.input instead")
     #expect(engine.count(.paneViewSay) == 0)
-    #expect(AgentPromptDrafts.shared.text(for: "p") == "hi")
+    #expect(client.drafts.text(for: "p") == "hi")
     #expect(client.renderedInputBlock("p") == nil, "the stop key is as before")
     client.hideRenderedView("p", owner: owner)
   }
@@ -371,7 +372,7 @@ actor Typed {
       #expect(client.renderedViews.message(of: "p")?.state == .refused(refusal), "\(kind)")
       await readAgain(client, engine)
       #expect(engine.count(.paneViewSay) == 1, "\(kind)")
-      #expect(AgentPromptDrafts.shared.text(for: "p") == "hi")
+      #expect(client.drafts.text(for: "p") == "hi")
       #expect(client.problem == nil, "the view says it, not an alert")
       client.hideRenderedView("p", owner: owner)
     }
@@ -389,7 +390,7 @@ actor Typed {
       #expect(send("hi", from: client))
       await settle { client.renderedViews.message(of: "p")?.state == .refused(refusal) }
       #expect(client.renderedViews.message(of: "p")?.state == .refused(refusal))
-      #expect(AgentPromptDrafts.shared.text(for: "p") == "hi")
+      #expect(client.drafts.text(for: "p") == "hi")
       client.hideRenderedView("p", owner: owner)
     }
   }
@@ -431,7 +432,7 @@ actor Typed {
     let sent = try said(engine)
     #expect(sent.map(\.text) == ["next", "next"])
     #expect(Set(sent.map(\.idempotencyKey)).count == 2, "a new key")
-    #expect(AgentPromptDrafts.shared.text(for: "p") == "")
+    #expect(client.drafts.text(for: "p") == "")
     client.hideRenderedView("p", owner: owner)
   }
 
@@ -452,11 +453,11 @@ actor Typed {
     let (engine, client, owner) = try await showing([Fixture.item("a", seq: 1)])
     engine.saying = [.harness_busy]
     #expect(send("next", from: client))
-    AgentPromptDrafts.shared.set("something else", for: "p")
+    client.drafts.set("something else", for: "p")
     client.renderedDraftChanged("something else", in: "p")
     await settle { client.renderedViews.message(of: "p")?.state == .refused(.notTyped) }
     #expect(client.renderedViews.message(of: "p")?.state == .refused(.notTyped))
-    #expect(AgentPromptDrafts.shared.text(for: "p") == "something else")
+    #expect(client.drafts.text(for: "p") == "something else")
     client.hideRenderedView("p", owner: owner)
   }
 
@@ -465,11 +466,11 @@ actor Typed {
       (
         "changed",
         { client in
-          AgentPromptDrafts.shared.set("next, and", for: "p")
+          client.drafts.set("next, and", for: "p")
           client.renderedDraftChanged("next, and", in: "p")
         }
       ),
-      ("changed with no notice of it", { _ in AgentPromptDrafts.shared.set("", for: "p") }),
+      ("changed with no notice of it", { client in client.drafts.set("", for: "p") }),
       ("given up", { client in client.dropRenderedMessage("p") }),
     ]
     for (name, drop) in dropped {
