@@ -1,5 +1,6 @@
 #if os(macOS)
   import AppKit
+  import SoyehtProtocol
   import SwiftTerm
   import SwiftUI
   import Testing
