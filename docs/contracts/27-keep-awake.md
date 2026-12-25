@@ -61,14 +61,34 @@ offers exactly `Setting.powerBatteryFloorPercentChoices` (Swift) or
 What a client says comes from `x-clientPolicy.texts` (`keepAwakeTitle`, `keepAwakeHelp`,
 `keepAwakeLidNote`, `keepAwakeBatteryNote`, `keepAwakePausedFloor` with `{percent}`,
 `keepAwakePausedBatteryOnly`, `keepAwakeBatteryFloorTitle`, `keepAwakeBatteryFloorOnly`,
-`keepAwakeUnsupported`, `keepAwakeFailed`, `keepAwakeNeedsApproval`). The switch reads on while the
-wish is on: in the accent colour while the state is `held`, and in the warning colour, with the
-reason, while the wish is on and the lock is not held (`paused`, `failed`, `unsupported`, or a state
-a build does not know). A `paused` switch shows the reason ("Paused: battery at 20%."), a `failed`
-or `unsupported` one the matching text, and `keepAwakeLidNote` is shown while `held` and
-`lidCovered` is false. In `needs_approval`, which only a Mac reports, the switch reads on and
-`keepAwakeNeedsApproval` is shown with a button that opens System Settings at Login Items (only when
-the person clicks it). The popover of the switch and Preferences show the same two settings.
+`keepAwakeUnsupported`, `keepAwakeFailed`, `keepAwakeNeedsApproval`, `keepAwakeApprove`). A `paused`
+switch shows the reason ("Paused: battery at 20%.", the floor the person chose), a `failed` or
+`unsupported` one the matching text, and `keepAwakeLidNote` is shown while `held` and `lidCovered`
+is false. The popover of the switch and Preferences show the same two settings. In the Windows and
+Linux app the switch reads on while the wish is on: in the accent colour while the state is `held`,
+and in the warning colour, with the reason, while the wish is on and the lock is not held (`paused`,
+`failed`, `unsupported`, or a state a build does not know). On the Mac the button in the window
+reads on while the state is `held` or `needs_approval`, and the switch inside its popover shows what
+the person asked for (`keepAwake`), not what the engine did, so a paused or failed request can still
+be turned off, and it is pending until the engine answers. The floor picker offers exactly the
+choices of the contract and names the largest one `keepAwakeBatteryFloorOnly`.
+
+On the Mac, while the lid waits for the helper of section 4 and the switch is on, the popover
+shows `keepAwakeNeedsApproval` with a button, `keepAwakeApprove`, that opens the place where it is
+approved. The state is the engine's `needs_approval`, or `held` while the Mac's own reading of the
+system (`PowerReplica.helperNeedsApproval`) says the helper waits, which is the faster word. The
+engine knows whether the computer has a lid, so only its `needs_approval` brings the helper in: a
+Mac with no lid never registers it and never shows the note. The helper is registered with the
+system (`PowerHelperRegistration`, off the main actor; the system shows its own notice of a
+background item) by two actions of the person's on this computer and by nothing else: turning the
+switch on, once the engine took the wish, arms the registration, and the first `needs_approval`
+after that (or one that came before the engine's reply) registers it, once, with no retry when
+`needs_approval` comes again; and a click on the button registers it when the system does not know
+it, then opens System Settings at Login Items, unless the wish went off meanwhile
+(`PowerReplica.requestHelperApproval`). A wish that was already on when the app started (set from
+the phone or the command line) only reads the system's state, so the note shows with the button,
+and nothing registers until the person clicks. Nothing registers at launch, and a client with no
+registration (the phone) never registers or opens anything.
 
 ## 3. The battery
 
