@@ -97,18 +97,36 @@
         characterWidth: Double(characterWidth))
     }
 
+    /// The height of a document of `rows` rows with `margin` above and below it.
+    public static func documentHeight(
+      rows: Int, lineHeight: CGFloat, margin: CGFloat
+    ) -> CGFloat {
+      2 * margin + CGFloat(rows) * lineHeight
+    }
+
+    /// Places the text held in its document: the `lines` of the file above it are part of the top
+    /// inset, one row each, and the view gets the height of the document (`fit`).
+    public static func place(
+      _ textView: EditorKeyCommandTextView, below lines: UInt32, lineHeight: CGFloat,
+      margin: CGFloat, visible: NSSize, documentHeight: CGFloat
+    ) {
+      textView.linesAbove = CGFloat(lines) * lineHeight
+      textView.textContainerInset = NSSize(width: margin, height: margin + textView.linesAbove)
+      fit(textView, visible: visible, documentHeight: documentHeight)
+    }
+
     /// Sizes the text view for the whole virtual document: at least the
     /// visible width, so a click past a short line's end still reaches the
     /// text view, which puts the caret at that line's end. With soft wrap it
     /// is exactly the visible width, so nothing scrolls sideways.
     ///
-    /// `documentHeight` is the least height. The view is taller only while the text held ends
+    /// `documentHeight` is the least height. The editor's view is taller only while the text ends
     /// below it: lines typed that the engine has not counted yet, or separators at which only
     /// AppKit starts a row.
     public static func fit(_ textView: NSTextView, visible: NSSize, documentHeight: CGFloat) {
       let least = max(visible.height, documentHeight)
       textView.minSize = NSSize(width: visible.width, height: least)
-      let height = max(least, heldTextEnd(textView))
+      let height = max(least, (textView as? EditorKeyCommandTextView)?.heldTextEnd ?? 0)
       let wraps = !textView.isHorizontallyResizable
       let width = wraps ? visible.width : max(visible.width, textView.frame.width)
       if abs(textView.frame.height - height) > 0.5 || textView.frame.width < visible.width
@@ -116,21 +134,6 @@
       {
         textView.setFrameSize(NSSize(width: width, height: height))
       }
-    }
-
-    /// The part of the top inset that stands for the lines of the file above the text held; the
-    /// rest is the margin, as wide as at the sides.
-    static func linesAbove(_ textView: NSTextView) -> CGFloat {
-      max(0, textView.textContainerInset.height - textView.textContainerInset.width)
-    }
-
-    /// Where the text laid out so far ends in the view, with the margin below it.
-    static func heldTextEnd(_ textView: NSTextView) -> CGFloat {
-      guard textView.textLayoutManager == nil, let layout = textView.layoutManager,
-        let container = textView.textContainer
-      else { return 0 }
-      let inset = textView.textContainerInset
-      return linesAbove(textView) + layout.usedRect(for: container).maxY + 2 * inset.width
     }
   }
 #endif

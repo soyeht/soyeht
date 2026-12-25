@@ -4,9 +4,9 @@
 
   @testable import SoyehtClient
 
-  /// The Mac code view with one page of a longer file in it, placed as the editor places it: the
-  /// lines above the page are the text's top inset. There is no window; AppKit lays the text out
-  /// and sizes the view by itself.
+  /// The Mac code view with one page of a longer file in it, placed by what the editor places it
+  /// with (`EditorTextLayout.place`). There is no window; AppKit lays the text out and sizes the
+  /// view by itself.
   @MainActor private final class PagedView {
     static let row: CGFloat = 19
     static let margin: CGFloat = 10
@@ -58,15 +58,17 @@
     }
 
     private func place(of total: UInt32) {
-      textView.textContainerInset = NSSize(
-        width: Self.margin, height: Self.margin + CGFloat(first) * Self.row)
       let rows = EditorWrapLayout(text: textView.string, columns: columns)
         .documentRows(totalLines: total)
-      documentHeight = 2 * Self.margin + CGFloat(rows) * Self.row
-      fit()
+      documentHeight = EditorTextLayout.documentHeight(
+        rows: rows, lineHeight: Self.row, margin: Self.margin)
+      EditorTextLayout.place(
+        textView, below: UInt32(first), lineHeight: Self.row, margin: Self.margin,
+        visible: scroll.contentSize, documentHeight: documentHeight)
     }
 
-    /// What every update of the editor does, also while an edit waits for the engine's answer.
+    /// What the editor does when its visible part gets another size, also while an edit waits for
+    /// the engine's answer. An update then keeps the text and does not size the view.
     func fit() {
       EditorTextLayout.fit(textView, visible: scroll.contentSize, documentHeight: documentHeight)
     }
@@ -119,6 +121,8 @@
     }
   }
 
+  /// Passes without the resize rule too (`setConstrainedFrameSize`): in a new view `place` makes
+  /// AppKit lay out all the text at once, and nothing is left to make the view grow later.
   @MainActor @Test(arguments: [false, true])
   func aPageAtTheEndOfTheFileMakesTheViewNoTallerThanTheFile(wraps: Bool) throws {
     let view = PagedView.lastPage(wraps: wraps)
@@ -128,7 +132,8 @@
   }
 
   /// The knob is still held when the page arrives. Letting go of it, like the next movement, puts
-  /// the view where the knob stands in the height the view has by then.
+  /// the view where the knob stands in the height the view has by then. Passes without the resize
+  /// rule too, for the same reason as the test above.
   @MainActor @Test func aDragOfTheScrollBarEndsAtTheLineItPointsTo() throws {
     let view = PagedView.lastPage()
     view.dragKnob(to: 0.78)
@@ -153,6 +158,7 @@
     #expect(try view.rowInView() == row)
   }
 
+  /// Passes without the resize rule too: it guards that the height of the last file is not kept.
   @MainActor @Test func aPageThatFollowsAnotherHasTheHeightOfItsOwnFile() throws {
     let view = PagedView.lastPage()
     try view.layOutAll()
@@ -170,13 +176,16 @@
     EditorTextLayout.select(
       [NSRange(location: view.textView.string.utf16.count, length: 0)], in: view.textView)
     let before = view.textView.string
+    let withARowMore = view.documentHeight + PagedView.row
     try view.type("\n")
+    #expect(view.textView.frame.height == withARowMore)
     view.fit()
+    #expect(view.textView.frame.height == withARowMore)
     try view.type("A")
     view.fit()
     #expect(view.textView.string == before + "\nA")
     #expect(view.textView.selectedRange().location == view.textView.string.utf16.count)
-    #expect(view.textView.frame.height == view.documentHeight + PagedView.row)
+    #expect(view.textView.frame.height == withARowMore)
     #expect(try view.endIsInView())
   }
 
