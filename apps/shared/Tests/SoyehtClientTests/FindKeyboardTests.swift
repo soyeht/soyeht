@@ -79,10 +79,87 @@
       #expect(keyboard.monitor != nil, "in the same turn")
       for key in ["4", "\r"] { try desk.press(key) }
       #expect(text.keys == 0 && desk.has(text), "the keyboard stays, for when it is answered")
+      let quit = try keyPress("q", code: 12, .command, in: desk.window)
+      #expect(keyboard.filter(quit) === quit, "the application's")
       desk.select("a")
       #expect(keyboard.monitor == nil)
       try desk.press("X")
       #expect(text.keys == 1 && text.string.contains("X"))
+    }
+
+    /// The text is without the keyboard no longer than the limit, and what waited goes nowhere.
+    @Test func aFieldThatNeverComesGivesTheTextItsKeyboardBack() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let text = try #require(desk.editor("a"))
+      let keyboard = try #require(desk.keyboard)
+      desk.window.makeFirstResponder(text)
+      keyboard.fieldComing()
+      try desk.press("4")
+      #expect(await desk.until { desk.clock.begun == 1 })
+      #expect(desk.window.firstResponder === keyboard && text.keys == 0)
+      desk.clock.pass(0)
+      #expect(await desk.until { desk.has(text) })
+      #expect(keyboard.monitor == nil)
+      try desk.press("X")
+      #expect(text.keys == 1 && text.string.contains("X") && !text.string.contains("4"))
+
+      keyboard.fieldComing()
+      #expect(keyboard.acceptsFirstResponder)
+      keyboard.removeFromSuperview()
+      #expect(!keyboard.acceptsFirstResponder && keyboard.monitor == nil, "out of the window")
+    }
+
+    /// The system may never attach a sheet, and a window without a key would be worse than the leak.
+    @Test func aSheetThatNeverComesGivesThePaneItsKeysBackUntilTheNextIsAskedFor() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let text = try #require(desk.editor("a"))
+      let keyboard = try #require(desk.keyboard)
+      desk.window.makeFirstResponder(text)
+      desk.select("a")
+      for earlier in 0...1 {
+        desk.menu.asks(for: \.closingPane)
+        #expect(keyboard.monitor != nil)
+        try desk.press("4")
+        #expect(text.keys == earlier)
+        #expect(await desk.until { desk.clock.begun == earlier + 1 })
+        #expect(!desk.menu.panesTakeKeys)
+        desk.clock.pass(earlier)
+        #expect(await desk.until { desk.menu.panesTakeKeys })
+        #expect(keyboard.monitor == nil)
+        try desk.press("X")
+        #expect(text.keys == earlier + 1)
+      }
+      #expect(!text.string.contains("4"))
+    }
+
+    @Test func everyRequestForASheetHasTheWholeLimit() async {
+      let (clock, view) = (StoppedClock(), UUID())
+      let menu = clock.menu()
+      let shown = PaneWindowFacts(destination: .agents)
+      menu.report(shown, by: view)
+      menu.asks(for: \.closingPane)
+      #expect(await settles(within: 10000) { clock.begun == 1 })
+      menu.asks(for: \.closingWorkspace)
+      #expect(await settles(within: 10000) { clock.begun == 2 })
+      clock.pass(0)
+      #expect(await settles(within: 10000) { clock.ended == 1 })
+      for _ in 0..<20 { await Task.yield() }
+      #expect(!menu.panesTakeKeys, "the time of the first is not the second's")
+      clock.pass(1)
+      #expect(await settles(within: 10000) { menu.panesTakeKeys && menu.allows(.showsSheet) })
+
+      // It comes after all, and goes while the window still says it asks.
+      menu.reportSheet(attached: true, by: view)
+      #expect(!menu.panesTakeKeys && !menu.allows(.showsSheet))
+      menu.reportSheet(attached: false, by: view)
+      #expect(!menu.panesTakeKeys)
+      #expect(await settles(within: 10000) { clock.begun == 3 })
+      clock.pass(2)
+      #expect(await settles(within: 10000) { menu.panesTakeKeys })
+      menu.report(shown, by: view)
+      #expect(menu.panesTakeKeys && clock.begun == 3, "nothing is asked for")
     }
 
     /// A file with nothing to ask closes at once for the person, and later for the engine.

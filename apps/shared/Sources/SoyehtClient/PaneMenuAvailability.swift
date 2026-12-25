@@ -27,6 +27,15 @@ public struct PaneWindowFacts: Equatable, Sendable {
   fileprivate var asksForSheet: Bool {
     pairing || closingPane || closingWorkspace || revokingDevice
   }
+
+  /// The names of what it asked for, for the log.
+  fileprivate var askedSheets: String {
+    let sheets = [
+      ("pairing", pairing), ("closingPane", closingPane), ("closingWorkspace", closingWorkspace),
+      ("revokingDevice", revokingDevice),
+    ]
+    return sheets.filter { $0.1 }.map { $0.0 }.joined(separator: ",")
+  }
 }
 
 /// One mouse-down of the window, as a pane's view saw it.
@@ -94,7 +103,32 @@ public final class PaneMenuAvailability {
   @ObservationIgnored private var workingSince: [UUID: TimeInterval] = [:]
   @ObservationIgnored private var covers: [UUID: (name: String, frame: CGRect)] = [:]
 
-  public init() {}
+  /// How long the window waits for a sheet or a field that was asked for. The longest wait for a field
+  /// seen on screen was 0.6 s.
+  private static let waitLimit = Duration.seconds(2)
+  /// Returns when the time has passed; throws when it is cancelled.
+  @ObservationIgnored private let wait: @Sendable (Duration) async throws -> Void
+  /// Ends the wait for a sheet. It stays once it has, until the window asks again or asks no more.
+  @ObservationIgnored private var sheetLimit: Task<Void, Never>?
+  /// The window still says it asked for a sheet, and has waited for it long enough.
+  private var sheetNeverCame = false
+
+  /// A test passes a clock of its own. Time the computer slept is no wait.
+  public init(
+    wait: @escaping @Sendable (Duration) async throws -> Void = {
+      try await Task.sleep(for: $0, clock: .suspending)
+    }
+  ) {
+    self.wait = wait
+  }
+
+  /// Runs `work` when what the window waits for is late, unless the task is cancelled first.
+  func whenLate(_ work: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+    Task { [wait] in
+      do { try await wait(Self.waitLimit) } catch { return }
+      if !Task.isCancelled { work() }
+    }
+  }
 
   private var window: Window { shownWindow.flatMap { windows[$0] } ?? Window() }
 
@@ -126,7 +160,8 @@ public final class PaneMenuAvailability {
   public var newPaneRefusal: String? { engineAnswers ? nil : Self.waitsForEngine }
   nonisolated static let waitsForEngine = "Reconnecting to the engine…"
 
-  var asksForSheet: Bool { window.facts?.asksForSheet == true }
+  /// A sheet was asked for, and may still come. One that comes late holds the window as any does.
+  var asksForSheet: Bool { window.facts?.asksForSheet == true && !sheetNeverCame }
 
   private var underSheet: Bool { window.sheet || asksForSheet }
 
@@ -259,21 +294,50 @@ public final class PaneMenuAvailability {
   /// The first facts of a view make it the one the window shows. Later ones do not: a view being
   /// replaced may still have something to say. What was up over the old one goes with it.
   public func report(_ facts: PaneWindowFacts, by owner: UUID) {
-    if windows[owner]?.facts == nil {
-      if shownWindow != nil { closeAll() }
-      shownWindow = owner
+    sheetMayCome {
+      if windows[owner]?.facts == nil {
+        if shownWindow != nil { closeAll() }
+        shownWindow = owner
+      }
+      windows[owner, default: Window()].facts = facts
     }
-    let asked = asksForSheet
-    windows[owner, default: Window()].facts = facts
-    if asksForSheet != asked { keyboard?.sheetAsked() }
   }
 
   /// The window asks for `sheet` in this call. The facts that say so come with its next update, and
-  /// keys can come before.
+  /// keys can come before. Each request has the whole limit.
   public func asks(for sheet: WritableKeyPath<PaneWindowFacts, Bool>) {
     guard let shownWindow, var facts = window.facts else { return }
     facts[keyPath: sheet] = true
-    report(facts, by: shownWindow)
+    sheetMayCome {
+      endSheetLimit()
+      windows[shownWindow]?.facts = facts
+    }
+  }
+
+  /// Runs `change`, after which the window may wait for a sheet, or wait no more. The wait has a
+  /// limit: the system may never attach the sheet, and until it does no key of the window acts.
+  private func sheetMayCome(after change: () -> Void) {
+    let asked = asksForSheet
+    change()
+    if window.facts?.asksForSheet != true || window.sheet {
+      endSheetLimit()
+    } else if sheetLimit == nil {
+      sheetLimit = whenLate { [weak self] in self?.sheetIsLate() }
+    }
+    if asksForSheet != asked { keyboard?.sheetAsked() }
+  }
+
+  private func endSheetLimit() {
+    sheetLimit?.cancel()
+    sheetLimit = nil
+    if sheetNeverCame { sheetNeverCame = false }
+  }
+
+  private func sheetIsLate() {
+    let asked = window.facts?.askedSheets ?? ""
+    clientLogger.error("mac.sheet_never_came asked=\(asked, privacy: .public)")
+    sheetNeverCame = true
+    keyboard?.sheetAsked()
   }
 
   private func closeAll() { for overlay in WindowOverlay.allCases { close(overlay) } }
@@ -293,7 +357,7 @@ public final class PaneMenuAvailability {
 
   /// Any sheet, alert or dialog attached to the window, whoever asked for it.
   public func reportSheet(attached: Bool, by owner: UUID) {
-    windows[owner, default: Window()].sheet = attached
+    sheetMayCome { windows[owner, default: Window()].sheet = attached }
   }
 
   public func report(minimized: Bool, by owner: UUID) {
@@ -324,11 +388,13 @@ public final class PaneMenuAvailability {
   /// and there is nothing for a pane command to act on. The covers stay: each view takes its own
   /// back as it goes, and one that lives on does not report again.
   public func windowClosed(by owner: UUID) {
-    windows[owner] = nil
     workingSince[owner] = nil
-    if shownWindow == owner {
-      closeAll()
-      shownWindow = nil
+    sheetMayCome {
+      windows[owner] = nil
+      if shownWindow == owner {
+        closeAll()
+        shownWindow = nil
+      }
     }
   }
 }

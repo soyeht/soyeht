@@ -184,6 +184,8 @@
     private var typedAhead: [NSEvent] = []
     /// What had the keyboard when a pane asked for a field of its own, until the field has it.
     private var awaiting: Holder?
+    /// Ends that wait: the field may never be drawn.
+    private var fieldLimit: Task<Void, Never>?
     /// What had the keyboard in a pane that is closing.
     private var closing: Holder?
     private var watch: NSKeyValueObservation?
@@ -216,6 +218,7 @@
         rule.keyboard = self
         if let overlay = rule.keyboardOverlay { overlayOpened(overlay) }
       } else {
+        stopAwaiting()
         stopWatching()
         if rule.keyboard === self { rule.keyboard = nil }
       }
@@ -280,10 +283,21 @@
     func fieldComing() {
       guard let window, rule.keyboardOverlay == nil else { return }
       (givenBack, chosen) = (nil, nil)
+      stopAwaiting()
       awaiting = Self.holder(of: window)
-      typedAhead = []
+      fieldLimit = rule.whenLate { [weak self] in self?.fieldIsLate() }
       window.makeFirstResponder(self)
       startWatching(window)
+    }
+
+    /// What asked for the field has the keyboard again. The keys that waited are for nobody.
+    private func fieldIsLate() {
+      seeField()
+      guard let awaiting, let window else { return }
+      clientLogger.error("mac.field_never_came")
+      stopAwaiting()
+      stopWatchingIfIdle()
+      if !give(awaiting, in: window) { window.makeFirstResponder(nil) }
     }
 
     /// What has the keyboard now is the field, which gets the keys that waited, or it is where the
@@ -298,7 +312,8 @@
     }
 
     private func stopAwaiting() {
-      awaiting = nil
+      fieldLimit?.cancel()
+      (awaiting, fieldLimit) = (nil, nil)
       typedAhead = []
     }
 
@@ -462,10 +477,14 @@
 
     /// A key that reached the window with an overlay up: nil once it is dealt with here. A sheet
     /// over the overlay has a window, and keys, of its own. Until one that was asked for has them, a key
-    /// is for nobody: a Return typed for what is behind must not answer it either.
+    /// is for nobody: a Return typed for what is behind must not answer it either. Command-Q is the
+    /// application's.
     func filter(_ event: NSEvent) -> NSEvent? {
       guard let window, event.window === window, window.attachedSheet == nil else { return event }
-      if rule.asksForSheet { return nil }
+      let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+      if rule.asksForSheet {
+        return event.charactersIgnoringModifiers == "q" && flags == .command ? event : nil
+      }
       seeField()
       if let awaiting { return wait(event, for: awaiting, in: window) }
       guard let overlay = rule.keyboardOverlay else { return event }
@@ -474,7 +493,6 @@
       let responder = window.firstResponder
       // Escape and Return belong to a word an input method is composing.
       if (responder as? any NSTextInputClient)?.hasMarkedText() == true { return event }
-      let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
       if !overlay.readsPlainKeys, Self.closes(event, flags) {
         rule.close(overlay)
         return nil

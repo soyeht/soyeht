@@ -20,11 +20,31 @@
     static func giveBack() { held = false }
   }
 
+  /// Time that stands still: a wait ends when the test says so, or with its task.
+  @MainActor final class StoppedClock {
+    private var waits: [AsyncStream<Void>.Continuation] = []
+    private(set) var ended = 0
+    var begun: Int { waits.count }
+
+    func wait() async {
+      let (passing, wait) = AsyncStream.makeStream(of: Void.self)
+      waits.append(wait)
+      for await _ in passing {}
+      ended += 1
+    }
+
+    /// The time of the wait that began as number `index` has passed.
+    func pass(_ index: Int) { waits[index].finish() }
+
+    func menu() -> PaneMenuAvailability { PaneMenuAvailability(wait: { _ in await self.wait() }) }
+  }
+
   /// Two panes that take keys in different ways, as SwiftUI and AppKit draw them, a button of a
   /// pane with a key of its own, and an overlay with a text field.
   @MainActor final class Desk {
     let window: NSWindow
-    let menu = PaneMenuAvailability()
+    let clock: StoppedClock
+    let menu: PaneMenuAvailability
     let view = UUID()
     let model = Model()
     let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
@@ -189,6 +209,8 @@
     /// Nothing after the editor is held can throw, so the `close` of the test always gives it back.
     init() async throws {
       try await LentFieldEditor.take()
+      let clock = StoppedClock()
+      (self.clock, menu) = (clock, clock.menu())
       _ = NSApplication.shared
       PaneInteriorRendering.registerFonts()
       window = NSWindow(
