@@ -118,7 +118,7 @@ pub(crate) fn cancel_waiting(
         end_cancelled(state, saved, changes, prompt)?;
     }
     // With nothing left there is nothing to hold; a harness switch holds the queue until it ends.
-    if state.queue.is_empty() && state.harness_switch.is_none() {
+    if state.only_packages_wait() && state.harness_switch.is_none() {
         methods::resume_queue(&saved.pane.pane_id, state, changes);
     }
     if saved.pane.state == PaneState::Idle {
