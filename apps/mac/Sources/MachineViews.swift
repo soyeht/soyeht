@@ -98,6 +98,7 @@ struct MachineSwitcher: View {
     .padding(MacTheme.Space.x10)
     .frame(minWidth: DesignTokens.Layout.machineListMinWidth)
     .background(MacTheme.canvas).foregroundStyle(MacTheme.ink)
+    .ignoresStrayKeys()
   }
 
   private func row(
@@ -338,12 +339,13 @@ struct AddMachineSheet: View {
       HStack {
         Spacer()
         Button("Cancel", action: cancel).buttonStyle(.paneSecondary)
-          .keyboardShortcut(.cancelAction).accessibilityIdentifier("machine-cancel")
+          .accessibilityIdentifier("machine-cancel")
         Button("Add", action: add).buttonStyle(.panePrimary).disabled(!valid || pairing != nil)
           .keyboardShortcut(.defaultAction).accessibilityIdentifier("machine-save")
       }
     }
     .padding(MacTheme.Space.x18)
+    .closesOnEscape(cancel)
     .macSheetSurface(.addMachine).background(MacTheme.canvas).foregroundStyle(MacTheme.ink)
     .onAppear { focused = true }
   }

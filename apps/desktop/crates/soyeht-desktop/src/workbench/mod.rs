@@ -157,6 +157,9 @@ pub struct Workbench {
     /// The computers a session of the machine in view can move between, as the machines of the
     /// window last changed (`machines::hand_to_moves`).
     pub(crate) computers: crate::move_ui::Computers,
+    /// What the window asked the engine in view for, in this order.
+    #[cfg(test)]
+    pub(crate) sent: Vec<Command>,
     _web_signals: Option<Task<()>>,
     /// Repaints once a second while an agent runs a turn, so the time in its header counts.
     _clock: Task<()>,
@@ -246,6 +249,8 @@ impl Workbench {
             moving: None,
             move_updates: None,
             computers: crate::move_ui::Computers::default(),
+            #[cfg(test)]
+            sent: Vec::new(),
             _web_signals: None,
             _clock: clock,
         };
@@ -309,7 +314,12 @@ impl Workbench {
                 self.panes.face_changed(&report.avatar_id);
             }
             repaint |= self.state.changes_view(&event);
+            let of_an_editor = matches!(event, Event::Editor(_));
             let effects = self.state.apply(event);
+            if of_an_editor {
+                // A count that is due goes before the next write.
+                self.count_writings(cx);
+            }
             self.run_effects(effects);
         }
         self.state.draw_one_overdue_history();
@@ -337,6 +347,8 @@ impl Workbench {
     /// command the queue cannot take is reported to the user instead; false means it was not taken.
     pub(crate) fn send(&mut self, command: Command) -> bool {
         let command = self.sized(command);
+        #[cfg(test)]
+        self.sent.push(command.clone());
         let sent = match self.machines.engine() {
             Some(engine) => engine.send_for(&mut self.state, command),
             None => Err(soyeht_client::Error::Disconnected),

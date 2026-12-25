@@ -7,7 +7,7 @@
 
   /// Every cover of the window that had a fixed width of its own.
   private let covers: [MacSheetKind] = [
-    .editorPalette, .needsYou, .pairRequest, .crashNotice, .newTask,
+    .editorPalette, .needsYou, .pairRequest, .crashNotice,
   ]
 
   /// The width a cover is drawn at in a window `window` wide.
@@ -29,6 +29,6 @@
 
   @Test func theCoversKeepTheirDesignedWidths() {
     let policy = MacSheetLayoutPolicy()
-    #expect(covers.map { policy.preferredSize(for: $0).width } == [620, 560, 420, 380, 560])
+    #expect(covers.map { policy.preferredSize(for: $0).width } == [620, 560, 420, 380])
   }
 #endif

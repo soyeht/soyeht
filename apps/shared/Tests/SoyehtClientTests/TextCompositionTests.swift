@@ -18,8 +18,6 @@
     let undo = UndoManager()
     var text = WritingViewportText()
     private(set) var file: EditorFileView
-    /// The text of each edit the engine was sent.
-    private(set) var sent: [String] = []
     /// The lines the text view said its caret was on.
     private(set) var caretLines: Set<UInt32> = []
     private var drawing = false
@@ -34,13 +32,6 @@
       engine = try TextEngine(text, opened: opened)
       file = try #require(engine.view)
       super.init()
-      let answer = try #require(client.requestStub)
-      client.requestStub = { [weak self] method, params in
-        if method == .fileWrite {
-          self?.sent += try params.decoded(FileWriteParams.self).edits.map(\.text)
-        }
-        return try await answer(method, params)
-      }
       textView.delegate = self
       textView.allowsUndo = true
       listen()
@@ -63,16 +54,10 @@
     }
 
     override func edit(_ range: NSRange, _ replacement: String) {
-      let cursor: Int?
-      if kind == .screenplay {
-        if waits(range, replacement) { return }
-        let edit = file.screenplayTyping(in: text, range: range, replacement: replacement)
-        let made = edit.map { client.type($0, in: &text, caret: caret, of: fileId) } ?? false
-        cursor = made ? edit?.cursor : nil
-      } else {
-        cursor = type(replacement, over: range)?.cursor
+      if kind == .screenplay, waits(range, replacement) { return }
+      if let cursor = write(replacement, over: range, as: kind) {
+        draw(NSRange(location: cursor, length: 0))
       }
-      if let cursor { draw(NSRange(location: cursor, length: 0)) }
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
@@ -87,6 +72,18 @@
     func settle() async throws {
       try await until { engine.isSettled }
       redraw()
+    }
+  }
+
+  extension WritingTextCoordinator {
+    /// Makes an edit as the pane of `kind` does. Returns where the caret goes, or nil when it is
+    /// not made.
+    func write(_ replacement: String, over range: NSRange, as kind: WritingSurfaceKind) -> Int? {
+      guard kind == .screenplay else { return type(replacement, over: range)?.cursor }
+      guard let edit = file.screenplayTyping(in: text, range: range, replacement: replacement),
+        client.type(edit, in: &text, caret: caret, of: fileId)
+      else { return nil }
+      return edit.cursor
     }
   }
 
@@ -118,7 +115,7 @@
     #expect(pane.textView.selectedRange() == NSRange(location: 2, length: 0))
     try await pane.settle()
     #expect(pane.engine.text == "a\(letter)bc")
-    #expect(pane.sent == [letter])
+    #expect(pane.engine.sent == [letter])
     #expect(!pane.undo.canUndo)
   }
 
@@ -154,7 +151,7 @@
     #expect(pane.textView.string == "a日本bc")
     try await pane.settle()
     #expect(pane.engine.text == "a日本bc")
-    #expect(pane.sent == ["日本"])
+    #expect(pane.engine.sent == ["日本"])
   }
 
   @MainActor @Test func aPageThatArrivesDoesNotReplaceTextThatIsComposed() async throws {
@@ -171,7 +168,7 @@
     try await pane.settle()
     #expect(pane.textView.string == "axébc")
     #expect(pane.engine.text == "axébc")
-    #expect(pane.sent == ["x", "é"])
+    #expect(pane.engine.sent == ["x", "é"])
   }
 
   /// An agent writes while text is composed. Its page is drawn before the letter is typed, so the
@@ -205,7 +202,7 @@
       !pane.textView.shouldChangeText(in: NSRange(location: 2, length: 1), replacementString: "x"))
 
     #expect(pane.textView.string == "a´bc")
-    #expect(pane.engine.isSettled && pane.sent.isEmpty)
+    #expect(pane.engine.isSettled && pane.engine.sent.isEmpty)
   }
 
   /// The page that came meanwhile is drawn when the composition ends, however it does.
@@ -221,7 +218,7 @@
     #expect(pane.textView.string == "axbc")
     try await until { pane.text.holds(pane.file) }
     #expect(pane.textView.selectedRange() == NSRange(location: 2, length: 0))
-    #expect(pane.sent == ["x"])
+    #expect(pane.engine.sent == ["x"])
   }
 
   @MainActor @Test func aCompositionTakesThePlaceOfTheSelection() async throws {
@@ -235,7 +232,7 @@
     try await pane.settle()
     #expect(pane.textView.string == "éc")
     #expect(pane.engine.text == "éc")
-    #expect(pane.sent.filter { !$0.isEmpty } == ["é"])
+    #expect(pane.engine.sent.filter { !$0.isEmpty } == ["é"])
   }
 
   /// All of the page is selected and the document has more: the selection cannot be deleted, so
@@ -255,7 +252,7 @@
     pane.press("é")
     #expect(pane.textView.string == shown)
     #expect(pane.textView.selectedRange().length == shown.utf16.count, "it is still selected")
-    #expect(pane.engine.isSettled && pane.sent.isEmpty)
+    #expect(pane.engine.isSettled && pane.engine.sent.isEmpty)
   }
 
   /// Each way a composition ends is told once, and not before. Only the marked text leaves the

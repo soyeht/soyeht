@@ -479,7 +479,6 @@ pub mod layout {
     pub const SWITCH_CONFIGURATION_HEIGHT: f32 = 132.0;
     pub const SEARCH_FIELD_HEIGHT: f32 = 32.0;
     pub const MODEL_FIELD_HEIGHT: f32 = 30.0;
-    pub const NEW_TASK_SHEET_TOP_INSET: f32 = 47.0;
     pub const TASK_DOT: f32 = 6.0;
     pub const NEW_TASK_SHEET_WIDTH: f32 = 560.0;
     pub const TASK_LIST_MINIMUM_WIDTH: f32 = 960.0;

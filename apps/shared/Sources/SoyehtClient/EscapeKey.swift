@@ -17,6 +17,11 @@
     }
   }
 
+  extension NSWindow {
+    /// An input method is composing a word in what has the keyboard: Escape and Return belong to it.
+    var composesText: Bool { (firstResponder as? any NSTextInputClient)?.hasMarkedText() == true }
+  }
+
   /// Draws nothing, takes no click and refuses the keyboard: it only sees the window's key
   /// equivalents.
   final class EscapeKeyView: NSView {
@@ -35,7 +40,7 @@
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-      guard event.type == .keyDown, Self.cancels(event) else {
+      guard event.type == .keyDown, Self.cancels(event), window?.composesText != true else {
         return super.performKeyEquivalent(with: event)
       }
       action()
