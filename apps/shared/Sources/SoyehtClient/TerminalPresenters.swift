@@ -336,12 +336,18 @@ extension EngineClient: TerminalStreamControl {
     type(data, into: pane)
   }
   /// Queues `data` for a terminal pane's `pane.input`, the one way anything is typed into it.
-  /// False when nothing was queued: no connection, no such terminal, or too much waiting.
+  /// False when nothing was queued: no connection, which the person is told, no such terminal, or
+  /// too much waiting.
   @discardableResult
   func type(_ data: Data, into pane: String) -> Bool {
-    guard connected, panes.contains(where: { $0.paneId == pane && $0.mode == .terminal }),
-      !data.isEmpty
-    else { return false }
+    guard !data.isEmpty else { return false }
+    guard connected else {
+      // A terminal also sends on its own (a focus report, the answer to a query), always from an
+      // escape on: only what the person typed is worth words.
+      if data.first != 0x1B { tell(ClientFailure.disconnected) }
+      return false
+    }
+    guard panes.contains(where: { $0.paneId == pane && $0.mode == .terminal }) else { return false }
     let queued = terminalInput.enqueue(data, paneId: pane)
     if !queued { problem = "Input is too large. Wait for the keyboard queue to empty." }
     return queued

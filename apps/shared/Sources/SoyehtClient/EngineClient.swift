@@ -152,6 +152,9 @@ public final class EngineClient {
   /// The wire and the requests waiting on it, used off the main actor too.
   @ObservationIgnored let channel = RequestChannel()
   var wire: Wire? { channel.wire }
+  /// Whether a request sent now can arrive. The wire of a connection that just failed is closed
+  /// before `connected` says so, and a try on it would be spent for nothing.
+  var canReachEngine: Bool { connected && wire?.isOpen != false }
   #if DEBUG
     @ObservationIgnored var requestStub: RequestStub?
   #endif
@@ -172,7 +175,7 @@ public final class EngineClient {
   @ObservationIgnored var incomingQueueBytes = ClientPolicy.capsIncomingQueueBytes
   /// Terminal input leaves from its own task, never behind the main actor.
   @ObservationIgnored lazy var terminalInput = TerminalInputQueue.sending(
-    through: channel, isConnected: { [weak self] in await self?.connected == true },
+    through: channel, isConnected: { [weak self] in await self?.canReachEngine == true },
     failed: { [weak self] in
       let text = $0.localizedDescription
       Task { @MainActor in self?.problem = text }
@@ -448,7 +451,7 @@ public final class EngineClient {
       {
         stalled()
         for _ in 0..<120 {
-          if connected { break }
+          if canReachEngine { break }
           try await Task.sleep(for: .milliseconds(100))
         }
       }

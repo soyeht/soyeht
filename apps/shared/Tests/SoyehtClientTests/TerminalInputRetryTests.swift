@@ -259,4 +259,58 @@ private final class Answers: @unchecked Sendable {
     #expect(Set(keys).count == 3)
     #expect(Set(inputs.compactMap { $0.params["bytes"].string }).count == 1)
   }
+
+  @MainActor @Test func aConnectionThatDiedTakesNoTryBeforeTheNextOneIsThere() async throws {
+    let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
+    let taking = try await Link(
+      answer: { _ in .object(["acceptedBytes": .integer(1)]) }, channel: client.channel)
+    defer { taking.stop() }
+    let dying = try await Link(answer: { _ in nil }, channel: client.channel)
+    client.connected = true
+    #expect(client.canReachEngine)
+    #expect(client.terminalInput.enqueue(Data("x".utf8), paneId: "p"))
+    while dying.server.requests.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    // Lost with the key in flight: the wire is closed and the client still says it is connected.
+    dying.wire.close()
+    client.channel.pending.failAll(ClientFailure.disconnected)
+    #expect(client.connected && !client.canReachEngine)
+    // Three tries on the dead wire would all be over by now.
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(!client.terminalInput.isIdle)
+    client.channel.attach(taking.wire)
+    while !client.terminalInput.isIdle { try await Task.sleep(for: .milliseconds(5)) }
+    let keys = [dying.server, taking.server].map {
+      $0.requests.compactMap { $0.params["idempotencyKey"].string }
+    }
+    #expect(keys[0].count == 1)
+    #expect(keys[0] == keys[1])
+    #expect(client.problem == nil)
+    dying.stop()
+  }
+
+  @MainActor @Test func inputWhoseConnectionDoesNotComeBackFailsOnceWithNoMoreTries() async throws {
+    let link = try await Link(answer: { _ in nil })
+    let log = Sends()
+    let input = TerminalInputQueue.sending(
+      through: link.channel, isConnected: { false }, pause: { await log.waited($0) },
+      failed: { error in Task { await log.failed(error) } })
+    #expect(input.enqueue(Data("x".utf8), paneId: "p"))
+    while link.server.requests.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    link.channel.pending.failAll(ClientFailure.disconnected)
+    try await wait(for: input) { await !log.failures.isEmpty }
+    #expect(await log.waits == Array(repeating: 100, count: 120))
+    #expect(await log.failures.count == 1)
+    #expect(link.server.requests.count == 1)
+    link.stop()
+  }
 #endif
+
+@MainActor @Test func whatIsTypedWithNoConnectionIsRefusedInWords() {
+  let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
+  // A focus report: the terminal sent it, not the person.
+  #expect(!client.type(Data("\u{1B}[I".utf8), into: "p"))
+  #expect(client.problem == nil)
+  #expect(!client.type(Data("l".utf8), into: "p"))
+  #expect(client.problem == ClientFailure.disconnected.localizedDescription)
+  #expect(client.problemIsLostConnection)
+}

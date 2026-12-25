@@ -125,10 +125,14 @@ final class SendQueue<Unit: Sendable>: Sendable {
         try await transmit(entry.unit)
         entry.completion(nil)
       } catch {
-        let first = state.withLock { $0.failure == nil }
+        let first = state.withLock { state in
+          defer { if state.failure == nil { state.failure = error } }
+          return state.failure == nil
+        }
+        // First, so that a caller who hears of the failure finds the transport ended.
+        if first { onFailure(error) }
         fail(error)
         entry.completion(error)
-        if first { onFailure(error) }
       }
     }
   }
