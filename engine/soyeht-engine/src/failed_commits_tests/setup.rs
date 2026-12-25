@@ -6,7 +6,7 @@ use crate::{
     avatar_builder::AvatarBuilder,
     editor::persistence::stored_version,
     hooks::Hooks,
-    keep_awake::{Applied, AwakePort},
+    keep_awake::{Applied, AwakePort, Helper},
     test_panes,
 };
 use serde_json::{Value, json};
@@ -35,7 +35,7 @@ impl Hooks for StandIns {
 }
 
 impl AwakePort for StandIns {
-    fn apply(&mut self, _: bool) -> Result<Applied, power::Error> {
+    fn apply(&mut self, _: bool, _: Helper<'_>) -> Result<Applied, power::Error> {
         Err(power::Error::Unsupported)
     }
 

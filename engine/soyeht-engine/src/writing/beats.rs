@@ -2,15 +2,17 @@ use super::{
     documents::{changed_event, public_document, require_revision},
     variants::authorize_agent_workspace,
 };
-use crate::{core::Core, errors, errors::Result};
+use crate::{core::Core, editor::require_person, errors, errors::Result};
 use serde_json::Value;
 use soyeht_protocol::{
-    BeatCard, FileAuthor, Role, WritingBeatDeleteParams, WritingBeatListParams,
-    WritingBeatListResult, WritingBeatPutParams, WritingBeatResult, WritingKind, event, method,
+    BeatCard, FileAuthor, WritingBeatDeleteParams, WritingBeatListParams, WritingBeatListResult,
+    WritingBeatPutParams, WritingBeatResult, WritingKind, event, method,
 };
 use soyeht_store::{editor::EditorFile, writing::WritingDocumentRecord};
 use soyeht_writing::BeatBoard;
 use uuid::Uuid;
+
+const PERSON_ONLY: &str = "Only a person may change the writing beat board";
 
 impl Core {
     pub(super) fn writing_beat_list(&self, connection: &str, params: &Value) -> Result<Value> {
@@ -32,7 +34,7 @@ impl Core {
         }
         let request: WritingBeatPutParams = parameters(params, "beat put")?;
         let author = self.file_author(connection)?;
-        require_person(&author)?;
+        require_person(&author, PERSON_ONLY)?;
         let mut context = self.beat_context(&request.file_id, &request.base_revision)?;
         let beat_id = request
             .beat_id
@@ -78,7 +80,7 @@ impl Core {
         }
         let request: WritingBeatDeleteParams = parameters(params, "beat delete")?;
         let author = self.file_author(connection)?;
-        require_person(&author)?;
+        require_person(&author, PERSON_ONLY)?;
         let mut context = self.beat_context(&request.file_id, &request.base_revision)?;
         context.board.delete(&request.beat_id)?;
         self.persist_beat_change(
@@ -164,15 +166,6 @@ fn beat_result(
         beat,
     })
     .map_err(|_| errors::internal("Writing beat result cannot be encoded"))
-}
-
-fn require_person(author: &FileAuthor) -> Result<()> {
-    if !matches!(author.actor.role, Role::HumanLocal | Role::HumanDevice) {
-        return Err(errors::forbidden_role(
-            "Only a person may change the writing beat board",
-        ));
-    }
-    Ok(())
 }
 
 fn parameters<T: serde::de::DeserializeOwned>(params: &Value, name: &str) -> Result<T> {

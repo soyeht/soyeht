@@ -9,7 +9,7 @@ use super::{
     *,
 };
 use crate::{
-    agents::state::HarnessSwitchCheckpoint,
+    agents::switching::tests::checkpoint,
     offload::SharedPort,
     ports::testing::{FixedClock, Worktrees},
     spawn_retry::MAX_ATTEMPTS,
@@ -149,20 +149,7 @@ fn the_last_try_gives_the_task_back_when_a_request_makes_it_and_the_clients_lear
 #[test]
 fn a_task_whose_pane_cannot_be_closed_yet_goes_back_at_a_later_try() {
     let (mut core, directory, _) = core_waiting_for_a_worktree(u32::MAX);
-    let switch = HarnessSwitchCheckpoint {
-        user: crate::agents::pending::UserOperation {
-            scope: "person".into(),
-            key: "switch".into(),
-        },
-        from_harness: "test".into(),
-        to_harness: "other".into(),
-        to_name: "Other".into(),
-        candidate_instance_key: "candidate".into(),
-        previous_queue_paused: false,
-        model: None,
-        effort: None,
-    };
-    core.agents.get_mut("pane-1").unwrap().state.harness_switch = Some(switch);
+    core.agents.get_mut("pane-1").unwrap().state.harness_switch = Some(checkpoint(false));
     for _ in 0..MAX_ATTEMPTS {
         try_again(&mut core);
     }

@@ -217,9 +217,10 @@ view.
 - A person's pointer, wheel and keys in the pane are the page's own, so the window does not see
   them as it does on Linux. The page's window tells it instead (`ViewUpdate::Person`) when the page
   takes the keyboard for a reason of the person's (a click on it, not the focus the window asked
-  for a moment ago) and when a key is pressed in it; the pane is then the person's until "Hand back
-  to the agent", as on Linux. A wheel turned over a page that already has the keyboard is not seen:
-  that is a known gap.
+  for a moment ago) and when a key held with Ctrl or Alt, or one that types no character, is pressed
+  in it; the pane is then the person's until "Hand back to the agent", as on Linux. In a page that
+  already has the keyboard, plain typing, a click, a wheel turn, a paste from its menu and committed
+  text are not heard: those are known gaps.
 
 ### Focus, scale and the window closing
 
