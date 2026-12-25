@@ -48,7 +48,9 @@ that does it, and every request that edits a buffer stores its result through
 it. A revert replaces both texts and records both: the text found on the disk,
 which has the author of an external change, as above, then the draft with its
 own author. The draft is the newer one because the history drops its oldest
-version first, and the draft is in no other place.
+version first, and the draft is in no other place. Without a conflict a revert
+records the draft too, unless it says what the disk does: the autosave may not
+have reached it, or keeps failing.
 
 A person can also choose. `file.save` takes an optional `keep` (`draft` or
 `disk`) with the `baseRevision` of the draft and the `diskRevision` the person
