@@ -356,7 +356,8 @@ impl crate::core::Core {
             live = true;
             if self.agents.has(id) {
                 self.agent_poll_due(id, next, now);
-            } else if !self.watch.is_active() || self.pane_marked(id) {
+            } else if (!self.watch.is_active() || self.pane_marked(id)) && pane.screen.has_room() {
+                // With no room it is read once the write that makes some has ended.
                 next.now();
             }
         }

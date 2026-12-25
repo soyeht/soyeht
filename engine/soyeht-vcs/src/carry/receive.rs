@@ -34,9 +34,9 @@ pub fn receive(
     bundle: Option<&Path>,
 ) -> Result<Received> {
     validate(move_id, manifest, bundle.is_some())?;
-    require_modern_git(rules.limits.command)?;
+    require_modern_git(rules.environment, rules.limits.command)?;
     let repository = soyeht_platform::fs::canonicalize(repository)?;
-    let git = Git::open(&repository, rules.limits.command)?;
+    let git = Git::open(&repository, rules)?;
     let branch = format!("refs/heads/{}", manifest.branch);
     // A name that starts with a dash would read as an option wherever it is passed on.
     if manifest.branch.starts_with('-') || !git.call(["check-ref-format", &branch]).succeeds()? {

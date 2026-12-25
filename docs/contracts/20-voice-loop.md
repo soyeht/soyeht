@@ -292,7 +292,8 @@ Only one loop runs in a process. The loop cancels its own recognizers before the
 stopping by itself (a device removed, an interruption, a reset of the system's audio services) ends the loop with
 the reason and with `stop`: playback and listening end and the agent's work is **not** cancelled. So does a
 microphone that delivers no frame for `watchdogMs`, or none at all within `firstBufferMs` of the start (the
-machine's own sleeping, or a stop in a debugger, does not count).
+machine's own sleeping, or a stop in a debugger, does not count). A pane that only reads aloud begins
+again by itself after the system stopped it, and reads the next reply (section 6).
 
 **Work off the main actor**: the microphone's samples are framed and read by the voice model on a queue of
 their own, which also keeps the last eight seconds in a ring; the main actor gets the results. The loop stops
@@ -306,9 +307,9 @@ of their own (`SystemAudio`), one at a time and in order (`SystemAudioLine`), an
 - A start has `startDeadlineMs`. It is longer than a wireless device takes to wake and shorter than a dictation
   waits for a first word. It is not `firstBufferMs`, which counts from a start that the system has answered.
 - A start that fails or meets its deadline is given up: a sentence with "There is no speaker to play the voice
-  on.", said once and not for each sentence, and the turn goes on; the loop or a dictation with "There is no
-  microphone to listen with.". A start that comes back later is stopped where it comes back and nothing of it
-  is heard.
+  on.", said once and not for each sentence, and the turn goes on (a pane that only reads aloud stops there and
+  puts its button out: section 6); the loop or a dictation with "There is no microphone to listen with.". A start
+  that comes back later is stopped where it comes back and nothing of it is heard.
 - `stop` and `interrupt` return at once, whatever the system is doing. A press of the dictation's button while
   its microphone opens gives the dictation up.
 - A sentence whose end the system does not tell is over when its own length and `startDeadlineMs` have passed, so
@@ -379,10 +380,28 @@ phone draw a stage (`MacAvatarStage`, `PhoneAvatarStage`) and `AvatarPaneControl
   the person presses the button again, and the permission is asked then. A refusal, a missing device or a failed
   audio leaves the button off and says why under the stage. Replies are spoken whether the words came by voice or by
   keyboard.
+- **A conversation that could not start, or that ended by itself, costs the conversation only.** While the speaker
+  button is lit, replies are spoken: reading aloud begins again by itself, with no press of it. When the
+  microphone never opened (a refusal, no device), a reply that began while the person was being asked is read
+  too, whole; when a conversation ran and its audio stopped, reading aloud begins as any voice does, with what
+  the pane holds as history.
 - **Speak replies** (the speaker button), voice off: the replies are read aloud and nothing is heard
   (`VoiceLoopController.startSpeaking`: the speaker alone, no microphone, no permission, no voice processing; on the Apple clients the speech plays through an `AVAudioPlayer` and never starts the audio engine, which is the microphone's too; section 4 says what happens when the system holds it). It
   is a preference of the workspace on this device, not a wire value. A stage that is not shown (the pane's tab is
   behind another, or the screen is not showing it) is muted: nothing is read aloud for it.
+  When reading aloud cannot start, or there is no speaker for a sentence, the button goes out, the preference with
+  it, and the reason is said once: the button is never lit over replies that nobody hears. In a conversation a sentence
+  with no speaker is only told, as in section 4: the person is still heard.
+  When the system stops the reading aloud (on the iPhone and the iPad a call, Siri, an alarm, headphones unplugged),
+  the reply being read ends there and is not taken up again, the button and the preference stay as they are, and
+  nothing is said: the next reply is read with no press. If that one cannot be, the button goes out as above.
+- **The notice** under the stage says which permission was refused and what for: the microphone "to talk by voice"
+  in a conversation, "to dictate" in a dictation (`SpeechPermission`), in the words of the system's own settings. It is
+  whole at every width a pane can have: it wraps, and the avatar gives it the height. The reason a conversation did
+  not start stays while the replies are read aloud, because the microphone is still refused and nothing else on the
+  screen says so; it goes when the person presses the microphone again or closes the notice. What the voice that
+  runs says goes when it is no longer so. These sentences are the Apple clients' own: the Windows and Linux app
+  names other places (`guidance.rs`), so they are not shared texts.
 - **Neither**: the avatar only shows what the agent does (thinking while a turn runs).
 - **What the face shows** is `AvatarPaneRule.state`: speaking over everything; listening while the person talks (and
   while the microphone waits with no turn running); thinking while the machine waits for the reply and while the
@@ -489,9 +508,11 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
   replies keeps the agent followed (`State::follow_agent`) when it is not.
 - The face is `<data>/avatar-faces/<avatarId>` or `fixture`, as on the Apple clients, read and decoded
   off the main thread.
-- Not in this version: the turn a person spoke that the engine does not take (the problem line shows it, as
-  for any request; telling the loop that its wait is over is the loop's own business); the mouth follows the loudness of the
-  sentence, as on the Apple clients.
+- Not in this version: reading aloud that begins again by itself after a conversation that could not start, or whose
+  audio stopped (`Conversation::end_voice` turns the mode off, and the speaker button has to be pressed twice), and
+  the notice in several lines with a button that closes it; the turn a person spoke that the engine does not take (the problem line shows it,
+  as for any request; telling the loop that its wait is over is the loop's own business); the mouth follows
+  the loudness of the sentence, as on the Apple clients.
 
 ## 7. The Windows and Linux app
 
@@ -556,11 +577,24 @@ makes the audio of a sentence. The rules of section 2 and 3 are the same; what d
   (`tests/data/onnx_reference.json`, written by `tests/data/reference.py`), and an ignored test runs both real
   models against it.
 - **The audio** is `soyeht-voice-audio`, through cpal (WASAPI on Windows, ALSA on Linux, where PipeWire and
-  PulseAudio answer through their ALSA plug-in): the default input and output devices, each stream on a thread of
-  its own, the microphone mixed down to mono and brought to 16 kHz, a voice brought to the loudspeaker's rate by
+  PulseAudio answer through their ALSA plug-in): the default input and output devices, the microphone mixed down to mono and brought to 16 kHz, a voice brought to the loudspeaker's rate by
   a windowed-sinc resampler, a loudspeaker that opens at the first sentence and stays open until `stop`. The
   system's refusal of the microphone, a missing device and a stream that stops are `AudioError`s with fixed
   texts. No echo cancellation is attempted in this slice.
+- **A device the system holds** (section 4's rules for a start, on this app; ADR 0229): a stream is opened on
+  an audio thread (`line`), one for the microphone and one for the loudspeaker, each one call at a time, and is
+  held and closed by a thread of its own, never by the thread that draws. A close waits for nothing, not for a
+  held loudspeaker and not for a microphone that another pane is opening, and a device's next stream is made after
+  its closing ones are closed. A start has `startDeadlineMs`; past it,
+  the start is "There is no loudspeaker." or "There is no microphone to listen with.", the turn goes on, and a
+  stream that comes back later is dropped before it plays or records. While the system still holds that call,
+  every new start of either device is refused at once with the same text; a held call is never given up on its
+  thread, so the next start works once the system returns it. A stop closes the
+  microphone from the thread that asks (`Cutoff` of its `MicSink`), not when the loop hears of it: the loop may
+  be waiting on the loudspeaker. A microphone that was cut delivers nothing, and one that is still opening is not
+  started. The avatar speaks (`currentSentence`, the phase) from the moment the loudspeaker has started the
+  sentence. The loop's own thread waits for a start, up to the deadline, so what else is asked of the loop
+  meanwhile is read after it.
 - **When the voice cannot start for a reason the person can fix**, the line under the stage names the exact
   place, in the words of the system's own settings, so that nobody needs a terminal; the Mac's first words
   ("Allow the microphone for Soyeht in ...", "There is no microphone to listen with.") are kept. A failure

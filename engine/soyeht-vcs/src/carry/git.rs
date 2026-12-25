@@ -1,8 +1,8 @@
 //! One hardened way to run git on a repository: the person's configuration names programs
 //! (hooks, filters, the file monitor, a signing program), and none of them may start.
 
-use super::{Error, Result};
-use crate::port::process_error;
+use super::{Error, Result, Rules};
+use crate::{GitEnvironment, port::process_error};
 use soyeht_platform::git::Probe;
 use soyeht_process::{Limits, Output, ReadOnlyGit};
 use std::{
@@ -35,8 +35,8 @@ const REDIRECTING_ENVIRONMENT: [&str; 9] = [
 /// The checks the module makes on the target do not depend on the version of git (the paths are
 /// read from the trees before anything is written), but the hardening of the commands needs git
 /// to read settings from the environment: git 2.31 or later.
-pub(super) fn require_modern_git(limits: Limits) -> Result<()> {
-    soyeht_process::require_config_environment(&Probe::system(), limits)
+pub(super) fn require_modern_git(environment: GitEnvironment, limits: Limits) -> Result<()> {
+    soyeht_process::require_config_environment(&environment(), limits)
         .map_err(|error| Error::Command(process_error(error)))
 }
 
@@ -48,22 +48,32 @@ pub(super) struct Git {
 }
 
 impl Git {
-    pub(super) fn open(directory: &Path, limits: Limits) -> Result<Self> {
-        Self::prepared(ReadOnlyGit::prepare_with, directory, limits)
+    pub(super) fn open(directory: &Path, rules: &Rules) -> Result<Self> {
+        Self::prepared(
+            ReadOnlyGit::prepare_with,
+            directory,
+            rules.environment,
+            rules.limits.command,
+        )
     }
 
     /// For the commands that write the sender's files on this machine, where no filter driver
     /// runs: see [`ReadOnlyGit::prepare_arrival`].
-    pub(super) fn open_arrival(directory: &Path, limits: Limits) -> Result<Self> {
-        Self::prepared(ReadOnlyGit::prepare_arrival, directory, limits)
+    pub(super) fn open_arrival(
+        directory: &Path,
+        environment: GitEnvironment,
+        limits: Limits,
+    ) -> Result<Self> {
+        Self::prepared(ReadOnlyGit::prepare_arrival, directory, environment, limits)
     }
 
     fn prepared(
         prepare: fn(&Probe, &Path, Limits) -> soyeht_process::Result<ReadOnlyGit>,
         directory: &Path,
+        environment: GitEnvironment,
         limits: Limits,
     ) -> Result<Self> {
-        let probe = Probe::system();
+        let probe = environment();
         let hardened = prepare(&probe, directory, limits).map_err(process_error)?;
         Ok(Self {
             probe,

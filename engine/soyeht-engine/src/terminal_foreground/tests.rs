@@ -24,6 +24,8 @@ use std::{
     },
 };
 
+pub(crate) mod stuck_disk;
+
 const WORKSPACE: &str = "workspace-1";
 
 pub(crate) fn program(pid: u32, exe: &str, arguments: &[&str]) -> Program {
@@ -69,7 +71,7 @@ impl Programs {
     }
 
     /// A supervisor of this build, which lists the `foreground` feature.
-    fn supervisor(&self) -> Box<dyn crate::ports::SupervisorPort> {
+    pub(crate) fn supervisor(&self) -> Box<dyn crate::ports::SupervisorPort> {
         Box::new(Featured(self.answering(), vec![FEATURE_FOREGROUND.into()]))
     }
 
@@ -710,5 +712,33 @@ fn a_process_that_is_adopted_is_read_once_so_a_running_idle_harness_is_labelled(
     };
     rig.core.adopt(&pane, &process).unwrap();
     assert!(rig.core.foreground().printed.contains(&pane));
+    rig.finish();
+}
+
+#[test]
+fn the_version_of_an_npm_install_is_read_once_and_stays_while_the_pane_prints() {
+    let folder = crate::test_paths::scratch_folder("npm-pane");
+    let run = |version, pid| stuck_disk::installed(&folder, "@opencode/cli", version, pid);
+
+    let (mut rig, pane, instance) = Rig::scanned(run("2.2.5", 12));
+    let version = |rig: &Rig| rig.harness_of(&pane).unwrap().version;
+    assert_eq!(version(&rig).as_deref(), Some("2.2.5"));
+    // It is what the process was started with, whatever the package says by now.
+    run("2.2.6", 12);
+    rig.rescan(&pane);
+    assert_eq!(rig.programs.asked(), 2);
+    assert_eq!(version(&rig).as_deref(), Some("2.2.5"));
+    // The person puts it aside for the shell, and takes it up again.
+    rig.programs
+        .set(&instance, vec![program(1, "/bin/zsh", &["zsh"])]);
+    rig.rescan(&pane);
+    assert_eq!(rig.harness_of(&pane), None);
+    rig.programs.set(&instance, run("2.2.6", 12));
+    rig.rescan(&pane);
+    assert_eq!(version(&rig).as_deref(), Some("2.2.5"));
+    // The harness is started again.
+    rig.programs.set(&instance, run("2.2.6", 13));
+    rig.rescan(&pane);
+    assert_eq!(version(&rig).as_deref(), Some("2.2.6"));
     rig.finish();
 }

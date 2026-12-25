@@ -105,6 +105,7 @@ SCALAR_GROUPS = (
     "packageFetch",
     "editor",
     "voice",
+    "avatar",
     "watch",
     "remote",
     "race",

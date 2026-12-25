@@ -3,10 +3,38 @@
 //! they are, and everything else sits under one collapsed "More agents" entry, so that a
 //! catalogue of dozens of registry adapters does not bury the few that can run.
 
-use soyeht_protocol::{HarnessInfo, HarnessSetupReason, HarnessSetupState, ModelInfo, ProbeResult};
+use soyeht_protocol::{
+    HarnessEnvironmentIssue, HarnessInfo, HarnessSetupReason, HarnessSetupState, ModelInfo,
+    ProbeResult, client_policy,
+};
 
 /// The title of the collapsed entry.
 pub const MORE_TITLE: &str = "More agents";
+
+/// What a list the engine holds nothing in says, in one line: the two sentences the Mac shows as
+/// its title and description.
+pub fn none_available() -> String {
+    format!(
+        "{}. {}",
+        client_policy::HARNESSES_NONE_AVAILABLE,
+        client_policy::HARNESSES_NONE_AVAILABLE_HINT
+    )
+}
+
+/// What the engine's trouble with the machine's environment says.
+pub fn environment_issue_text(issue: &HarnessEnvironmentIssue) -> &'static str {
+    use HarnessEnvironmentIssue as Issue;
+    match issue {
+        Issue::MissingShell => client_policy::HARNESS_ENVIRONMENT_MISSING_SHELL,
+        Issue::UnsupportedShell => client_policy::HARNESS_ENVIRONMENT_UNSUPPORTED_SHELL,
+        Issue::UnavailableShell => client_policy::HARNESS_ENVIRONMENT_UNAVAILABLE_SHELL,
+        Issue::ProbeFailed => client_policy::HARNESS_ENVIRONMENT_PROBE_FAILED,
+        Issue::ProbeTimedOut => client_policy::HARNESS_ENVIRONMENT_PROBE_TIMED_OUT,
+        Issue::OutputTooLarge => client_policy::HARNESS_ENVIRONMENT_OUTPUT_TOO_LARGE,
+        Issue::InvalidOutput => client_policy::HARNESS_ENVIRONMENT_INVALID_OUTPUT,
+        Issue::Unknown => client_policy::HARNESS_ENVIRONMENT_UNKNOWN,
+    }
+}
 
 /// How ready an installed harness is; the order here is the order of the groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

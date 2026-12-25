@@ -1,3 +1,4 @@
+import SoyehtProtocol
 import SwiftUI
 
 /// The key that switches the dictation engine from the keyboard: the Mac menu and the iPad's
@@ -203,7 +204,7 @@ struct DictationModelStatus: View {
       note(text)
       Spacer(minLength: 0)
       if case .failed = store.phase {
-        Button("Retry", action: actions.install)
+        Button(ClientPolicy.retry, action: actions.install)
           .buttonStyle(PanePillButtonStyle(.secondary, style: style))
           .accessibilityIdentifier("dictation-model-retry")
       }

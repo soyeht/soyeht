@@ -75,8 +75,8 @@
     #expect(!client.projectTrust.needsDecision(ids[0]))
     #expect(!client.projectTrust.needsDecision(ids[1]))
     #expect(client.projectTrust.needsDecision(ids[2]))
-    #expect(client.projectTrust.promptedWorkspace(selected: ids[0]) == nil)
-    #expect(client.projectTrust.promptedWorkspace(selected: ids[1]) == nil)
-    #expect(client.projectTrust.promptedWorkspace(selected: ids[2]) == ids[2])
+    #expect(client.projectTrust.promptedWorkspace(selected: ids[0], folder: nil) == nil)
+    #expect(client.projectTrust.promptedWorkspace(selected: ids[1], folder: nil) == nil)
+    #expect(client.projectTrust.promptedWorkspace(selected: ids[2], folder: nil) == ids[2])
   }
 #endif

@@ -65,6 +65,10 @@ impl EditorFile {
         let Some(change) = document::change_between(&before, after, 0) else {
             return Ok(Vec::new());
         };
+        self.writing = true;
+        if self.is_full() {
+            return Err(self.full_words());
+        }
         // A document that breaks its lines with `\r\n` takes the new lines the same way.
         let ending = page.ending(change.range.start.line);
         let text = if ending == CRLF {
@@ -97,6 +101,10 @@ impl EditorFile {
 
     /// Formats the part of the text the engine is told of, once the edits before it have arrived.
     pub fn format(&mut self, range: TextRange, kind: WritingFormatKind) -> Vec<Effect> {
+        // Formatting text the engine does not have would be done on another text.
+        if self.is_stalled() {
+            return Vec::new();
+        }
         if self.has_unsent() {
             self.defer(Deferred::Format { range, kind });
             return Vec::new();
