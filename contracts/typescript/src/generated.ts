@@ -19,7 +19,7 @@ export type StateSource = "protocol" | "hook" | "osc" | "screen" | "none";
 
 export type SnapshotSection = "workspaces" | "panes" | "tasks" | "requests" | "attention" | "loops" | "devices" | "capabilities" | "streams" | "files" | "writing" | "trust" | "moves" | (string & {});
 
-export type ErrorKind = "not_found" | "invalid_params" | "unauthorized" | "forbidden_role" | "pane_busy" | "task_has_owner" | "transition_refused" | "stale_version" | "idempotency_conflict" | "harness_unavailable" | "needs_login" | "cursor_too_old" | "resync_required" | "slow_consumer" | "protocol_version_unsupported" | "disk_full" | "ptyd_unavailable" | "stale_engine_generation" | "internal_error" | "snapshot_too_large" | "engine_identity_changed" | "stale_attempt" | "dependency_cycle" | "dependency_open" | "rate_limited" | "stale_reference" | "human_took_over" | "web_host_unavailable" | "navigation_refused" | "writing_kind_refused" | "writing_limit_exceeded" | "writing_sidecar_conflict" | "writing_line_not_found" | "writing_scene_not_found" | "writing_section_refused" | "harness_switch_failed" | "attachment_limit_exceeded" | "platform_unsupported" | "git_unavailable" | "file_not_text" | "file_too_large" | "adapter_not_acknowledged" | "workspace_folder_missing" | "push_unavailable" | "ink_unsupported" | "ink_language_unavailable" | "ink_limit_exceeded" | "ink_recognition_failed" | "pairing_code_invalid" | "too_many_open_files" | "move_refused" | "terminal_only" | "harness_busy" | "sender_unidentified" | "connection_limit_reached" | "input_left" | (string & {});
+export type ErrorKind = "not_found" | "invalid_params" | "unauthorized" | "forbidden_role" | "pane_busy" | "task_has_owner" | "transition_refused" | "stale_version" | "idempotency_conflict" | "harness_unavailable" | "needs_login" | "cursor_too_old" | "resync_required" | "slow_consumer" | "protocol_version_unsupported" | "disk_full" | "ptyd_unavailable" | "stale_engine_generation" | "internal_error" | "snapshot_too_large" | "engine_identity_changed" | "stale_attempt" | "dependency_cycle" | "dependency_open" | "rate_limited" | "stale_reference" | "human_took_over" | "web_host_unavailable" | "navigation_refused" | "writing_kind_refused" | "writing_limit_exceeded" | "writing_sidecar_conflict" | "writing_line_not_found" | "writing_scene_not_found" | "writing_section_refused" | "harness_switch_failed" | "attachment_limit_exceeded" | "platform_unsupported" | "git_unavailable" | "file_not_text" | "file_too_large" | "adapter_not_acknowledged" | "workspace_folder_missing" | "push_unavailable" | "ink_unsupported" | "ink_language_unavailable" | "ink_limit_exceeded" | "ink_recognition_failed" | "pairing_code_invalid" | "too_many_open_files" | "move_refused" | "terminal_only" | "harness_busy" | "folder_unanswered" | "sender_unidentified" | "connection_limit_reached" | "input_left" | (string & {});
 
 export interface RpcError {
   "code": number;
@@ -2856,6 +2856,18 @@ export interface ProjectFolderCreateResult {
   "path": string;
 }
 
+export interface FolderListParams {
+  "path"?: string;
+  "name"?: string;
+}
+
+export interface FolderListResult {
+  "path": string;
+  "parent"?: string;
+  "folders": Array<string>;
+  "truncated": boolean;
+}
+
 export interface ProjectEntryRenameParams {
   "workspaceId": Id;
   "from": string;
@@ -3202,7 +3214,7 @@ export interface EditorReviewRequestedEvent {
 
 export type ClientCapability = "web_host";
 
-export type EngineCapability = "terminal" | "workspaces" | "snapshot-parts" | "event-replay" | "terminal-replay" | "device-pairing" | "workspace-tasks" | "subscription-usage" | "push" | "ink-recognition" | "pairing-code" | "avatars" | "session-move" | "view-say" | "conflict-choice";
+export type EngineCapability = "terminal" | "workspaces" | "snapshot-parts" | "event-replay" | "terminal-replay" | "device-pairing" | "workspace-tasks" | "subscription-usage" | "push" | "ink-recognition" | "pairing-code" | "avatars" | "session-move" | "view-say" | "conflict-choice" | "folder-list";
 
 export type WebInteractionMode = "structured" | "human";
 
@@ -4576,6 +4588,7 @@ export interface Methods {
   "file.format": { params: FileFormatParams; result: FileFormatResult };
   "project.tree.list": { params: ProjectTreeListParams; result: ProjectTreeListResult };
   "project.tree.watch": { params: ProjectTreeWatchParams; result: ProjectTreeWatchResult };
+  "folder.list": { params: FolderListParams; result: FolderListResult };
   "project.folder.create": { params: ProjectFolderCreateParams; result: ProjectFolderCreateResult };
   "project.entry.create": { params: ProjectEntryCreateParams; result: ProjectEntryCreateResult };
   "project.entry.rename": { params: ProjectEntryRenameParams; result: ProjectEntryRenameResult };

@@ -709,6 +709,7 @@
     "webAddressMinimumWidth": 160,
     "pairingQrSide": 260,
     "checkboxSide": 18,
-    "checkboxRadius": 4
+    "checkboxRadius": 4,
+    "folderListHeight": 336
   }
 }

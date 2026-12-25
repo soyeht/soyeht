@@ -107,6 +107,8 @@ pub struct Workbench {
     pub(crate) field_request: Option<FocusHandle>,
     /// Whether a sheet that owns the keys holds the keyboard (`hold_sheet_keys`).
     pub(crate) sheet_holds_keys: bool,
+    /// The picker of another machine's folders while it is open.
+    pub(crate) folder_choice: Option<crate::folder_flow::FolderChoice>,
     /// The workspace whose close waits for the person's answer to its question.
     pub(crate) closing_workspace: Option<String>,
     /// The name of a workspace or pane being edited in place.
@@ -224,6 +226,7 @@ impl Workbench {
             focus_request: None,
             field_request: None,
             sheet_holds_keys: false,
+            folder_choice: None,
             closing_workspace: None,
             rename: None,
             panels: ProjectPanels::default(),
@@ -277,6 +280,20 @@ impl Workbench {
             )
         });
         for event in events {
+            // What the folder picker is shown goes to it and nowhere else.
+            let event = match event {
+                Event::FolderListed { ticket, listing } => {
+                    crate::folder_flow::listed(self, ticket, listing);
+                    repaint = true;
+                    continue;
+                }
+                Event::FolderListFailed { ticket, why } => {
+                    crate::folder_flow::not_listed(self, ticket, why);
+                    repaint = true;
+                    continue;
+                }
+                event => event,
+            };
             if let Event::PromptReturned(returned) = &event {
                 crate::avatar_actions::prompt_returned(self, &returned.pane_id, &returned.typed);
             }
