@@ -157,6 +157,7 @@ fn resize_of(instance: &str, cols: u16) -> Request {
         instance_id: instance.into(),
         cols,
         rows: 24,
+        read_through: None,
     }
 }
 
@@ -268,22 +269,17 @@ fn follow_ups_go_in_order_and_a_size_not_yet_sent_is_replaced() {
     let (mut stub, _, sizes) = Stub::new(Duration::ZERO);
     stub.gate = Some(Mutex::new(gate));
     core.link_supervisor(Box::new(stub));
-    let resize = |instance: &str, cols| Request::Resize {
-        instance_id: instance.into(),
-        cols,
-        rows: 24,
-    };
 
-    core.send_later(resize("a", 80));
+    core.send_later(resize_of("a", 80));
     let deadline = Instant::now() + Duration::from_secs(30);
     while sizes.lock().unwrap().is_empty() {
         assert!(Instant::now() < deadline, "the first size was never sent");
         thread::sleep(Duration::from_millis(1));
     }
     // The first is in flight; these wait for it. The second size of "b" replaces the first.
-    core.send_later(resize("b", 90));
-    core.send_later(resize("b", 100));
-    core.send_later(resize("a", 110));
+    core.send_later(resize_of("b", 90));
+    core.send_later(resize_of("b", 100));
+    core.send_later(resize_of("a", 110));
     for _ in 0..3 {
         release.send(()).unwrap();
     }
@@ -572,11 +568,7 @@ fn typing_does_not_wait_for_a_free_worker() {
         )
         .unwrap();
     }
-    core.send_later(Request::Resize {
-        instance_id: INSTANCE.into(),
-        cols: 80,
-        rows: 24,
-    });
+    core.send_later(resize_of(INSTANCE, 80));
     let (_, work, _) = type_into(&mut core, &ids, "typed", "bHMK").into_parts();
 
     drop(work());

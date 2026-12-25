@@ -322,7 +322,7 @@ impl Hooks for FileHooks {
     fn before_switch_commit(&self, pane: &mut RunningPane) -> errors::Result<()> {
         if self.marker(ADVANCE_SCREEN_BEFORE_SWITCH).exists() {
             let from = pane.screen.next_offset();
-            pane.screen.append_flushed(Record::Gap {
+            pane.screen.append_deferred(Record::Gap {
                 from,
                 to: from.saturating_add(1),
             })?;

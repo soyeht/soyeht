@@ -696,8 +696,8 @@ So a pull request of its own comes before 2, with the mechanism of #653 and no s
 
 - **The three appends go together** to `Screen::append_deferred`, and `terminal_writes` writes and flushes.
   A log has one writer at a time: a flushed append is refused while output waits, so one left behind would
-  fail. `Screen::append_flushed` goes away, with its rows in the table of
-  `tests/blocking_io_rule/segments.rs`. The table is then empty, so the old call fails that rule.
+  fail. `Screen::append_flushed` and `Screen::append_data_flushed` go away, with their rows in the table
+  of `tests/blocking_io_rule/segments.rs`. The table is then empty, so either old call fails that rule.
 - **The acknowledgement** to the supervisor says the lower of two positions: up to where the log is
   flushed, and the checkpoint. It is sent when a flush ends and when the checkpoint moves, whichever is
   later, from one function. An agent at rest is not polled, so the end of the flush must send it. The

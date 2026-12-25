@@ -106,6 +106,16 @@ fn run_the_tick(core: &mut Core) {
     }
 }
 
+/// Applies the jobs, and sends the confirmations that wait for a pass of the core: one batch of them
+/// may be on its way when the next is queued.
+fn apply_and_confirm(core: &mut Core) {
+    apply_until_idle(core);
+    for _ in 0..2 {
+        core.flush_later();
+        apply_until_idle(core);
+    }
+}
+
 fn pass(core: &mut Core, ms: i64) {
     core.clock = Arc::new(crate::ports::testing::FixedClock(core.now_ms() + ms));
 }
@@ -397,7 +407,7 @@ fn typing_in_two_documents_leaves_one_change_of_each_waiting() {
     ];
     assert_eq!(waiting(&core, &key), expected);
 
-    apply_until_idle(&mut core);
+    apply_and_confirm(&mut core);
     let received = received.lock().unwrap();
     assert_eq!(texts(&received.bytes), ["text 0", "text 19", "text 19"]);
     assert_settled(&received);
@@ -443,11 +453,7 @@ fn a_server_dropped_in_the_middle_of_a_write_leaves_no_receipt() {
             assert!(!core.languages.keeps_receipt("of-nobody"));
         }
         crate::languages::parking::park(&mut core, &key, None).unwrap();
-        // One batch of confirmations may be on its way when the next is queued.
-        for _ in 0..2 {
-            core.flush_later();
-            apply_until_idle(&mut core);
-        }
+        apply_and_confirm(&mut core);
 
         assert_eq!(state(&core, &key).2, 0);
         assert_settled(&received.lock().unwrap());
@@ -472,7 +478,7 @@ fn a_document_that_outgrows_the_limit_is_closed_and_opened_again_when_it_is_smal
     let server = language(&core.languages, &key).unwrap();
     assert!(server.diagnostics.is_empty() && server.lost_diagnostics.is_empty());
     edit(&mut core, &key, &mut file, "small");
-    apply_until_idle(&mut core);
+    apply_and_confirm(&mut core);
 
     let received = received.lock().unwrap();
     assert_eq!(texts(&received.bytes), ["fn main() {}\n", "", "small"]);

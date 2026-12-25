@@ -262,14 +262,18 @@ extension EngineClient: TerminalStreamControl {
     perform { try await self.subscribe(paneId) }
   }
   public func gapText(for paneId: String) -> String? { terminalGapTexts[paneId] }
-  func claimTerminalOutput(owner: AnyObject, sink: @escaping (Data, Bool) -> Void) {
-    terminalSinks.claimSelected(owner: owner, sink: sink)
+  func claimTerminalOutput(
+    owner: AnyObject, sizes: TerminalOutputSinks.Sizes? = nil,
+    sink: @escaping (Data, Bool) -> Void
+  ) {
+    terminalSinks.claimSelected(owner: owner, sizes: sizes, sink: sink)
   }
   func releaseTerminalOutput(owner: AnyObject) { terminalSinks.releaseSelected(owner: owner) }
   func claimTerminalOutput(
-    paneId: String, owner: AnyObject, sink: @escaping (Data, Bool) -> Void
+    paneId: String, owner: AnyObject, sizes: TerminalOutputSinks.Sizes? = nil,
+    sink: @escaping (Data, Bool) -> Void
   ) {
-    terminalSinks.claim(paneId: paneId, owner: owner, sink: sink)
+    terminalSinks.claim(paneId: paneId, owner: owner, sizes: sizes, sink: sink)
   }
   /// Whether `owner` held the pane's sink, which is now released.
   @discardableResult func releaseTerminalOutput(paneId: String, owner: AnyObject) -> Bool {
@@ -279,6 +283,23 @@ extension EngineClient: TerminalStreamControl {
     let taken = terminalSinks.deliver(
       to: paneId, bytes: bytes, reset: reset, selectedPaneId: selectedPaneId)
     if !taken && !bytes.isEmpty { terminalsWithDroppedOutput.insert(paneId) }
+  }
+  /// Delivers output, telling its surface where the size it was written at changes.
+  func deliverTerminalOutput(_ delivery: TerminalStreamDelivery) {
+    var rest = delivery.bytes
+    for change in delivery.sizes {
+      let head = rest.prefix(max(0, change.at - (delivery.bytes.count - rest.count)))
+      if !head.isEmpty {
+        deliverTerminalOutput(to: delivery.paneId, bytes: Data(head), reset: false)
+        rest = rest.dropFirst(head.count)
+      }
+      tellTerminalSize(
+        delivery.isReplay ? .replayed(change.grid) : .live(change.grid), paneId: delivery.paneId)
+    }
+    deliverTerminalOutput(to: delivery.paneId, bytes: Data(rest), reset: false)
+  }
+  func tellTerminalSize(_ size: TerminalOutputSize, paneId: String) {
+    terminalSinks.tell(size, paneId: paneId, selectedPaneId: selectedPaneId)
   }
   var terminalOutputSinkCount: Int { terminalSinks.count }
   /// The pane's stream is gone: a subscribe waiting for its replay stops waiting.

@@ -526,8 +526,8 @@ impl Workbench {
                     .id(super::ui::id("terminal", &pane.pane_id))
                     .flex_1()
                     .min_h_0()
-                    .px(px(space::X2))
-                    .pt(px(space::X8))
+                    .px(px(terminal_view::SCREEN_SIDE))
+                    .pt(px(terminal_view::SCREEN_TOP))
                     .on_scroll_wheel(cx.listener({
                         let id = id.clone();
                         move |this, event, _, cx| this.scroll_terminal(&id, event, cx)

@@ -93,6 +93,8 @@ mod writing;
 use crate::{
     assets::Icon,
     avatar_settings_ui::{self, OpenAvatarSettings},
+    stage::Room,
+    terminal_view::CellSize,
     theme::{desktop, fonts, glyph, pane_layout, space, type_scale},
     workbench::{ToggleInbox, Workbench},
 };
@@ -254,6 +256,29 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Div {
         let outer = pane_layout::SCREEN_PADDING + pane_layout::GRID_PADDING;
+        let left = if self.rail_open {
+            pane_layout::GRID_PADDING
+        } else {
+            outer
+        };
+        // What the panes have is measured whatever the stage shows: a new terminal starts at it.
+        let workbench = cx.entity();
+        let room = gpui::canvas(
+            move |bounds, _, cx| {
+                let size = (
+                    f64::from(f32::from(bounds.size.width)),
+                    f64::from(f32::from(bounds.size.height)),
+                );
+                let cell = CellSize::measure(cx);
+                workbench.update(cx, |this, _| this.stage.room = Some(Room { size, cell }));
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .top(px(outer))
+        .bottom(px(outer))
+        .right(px(outer))
+        .left(px(left));
         let stage = div()
             .flex_1()
             .min_w_0()
@@ -263,12 +288,12 @@ impl Workbench {
             .pt(px(outer))
             .pb(px(outer))
             .pr(px(outer))
-            .pl(px(if self.rail_open {
-                pane_layout::GRID_PADDING
-            } else {
-                outer
-            }));
-        stage.child(self.tiles(on_stage, palette, cx))
+            .pl(px(left));
+        // The room is placed in the stage, over the same area as the panes.
+        stage
+            .relative()
+            .child(room)
+            .child(self.tiles(on_stage, palette, cx))
     }
 }
 

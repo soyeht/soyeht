@@ -3,12 +3,24 @@
 //! drag of a divider or a pane.
 
 use crate::layout_edit::Gestures;
+use crate::terminal_view::CellSize;
 use gpui::ScrollHandle;
 use soyeht_client::avatar_settings::face_file;
 use soyeht_client::pane_zoom::PaneZoom;
 use std::{cell::RefCell, collections::HashMap, path::PathBuf};
 
+/// What the panes are laid out in, as the last frame measured it: kept while the window shows no
+/// pane too, so that the first terminal of a workspace starts at the size it will have.
+#[derive(Clone, Copy)]
+pub(crate) struct Room {
+    /// The width and height the panes share, without the halo around them.
+    pub(crate) size: (f64, f64),
+    pub(crate) cell: CellSize,
+}
+
 pub(crate) struct Stage {
+    /// None until a frame was drawn.
+    pub(crate) room: Option<Room>,
     /// The sideways scroll of the stage, when the panes need more room than the window has.
     pub(crate) scroll: ScrollHandle,
     /// The sideways scroll of the workspace tabs.
@@ -50,6 +62,7 @@ impl Stage {
 
     pub(crate) fn new() -> Self {
         Self {
+            room: None,
             scroll: ScrollHandle::new(),
             tab_scroll: ScrollHandle::new(),
             board_scroll: ScrollHandle::new(),

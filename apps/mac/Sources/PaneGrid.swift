@@ -368,6 +368,7 @@ private struct PaneLayoutTreeSurface: View {
 }
 
 struct PaneLayoutNodeSurface: View {
+  @Environment(EditorInputPreferences.self) private var editorPreferences
   @Bindable var client: EngineClient
   let webHost: MacWebHost
   let panesById: [String: PaneOutline]
@@ -432,6 +433,9 @@ struct PaneLayoutNodeSurface: View {
     return NewPaneSheet(
       client: client, workspaceId: presentation.draft.workspaceId,
       slotWorkspaceId: presentation.draft.slotWorkspaceId,
+      room: MacPaneLayoutMetrics.newTerminalRoom(
+        viewport: viewportSize, projectPanel: editorPreferences.projectPanel(for: workspaceId)),
+      slot: presentation.draft.insertion,
       mode: Binding(
         get: {
           presentation.draft.insertion.placeholder.kind == .agent ? .agent : .terminal

@@ -122,6 +122,21 @@ watches the disk, keeps history); the app renders and edits.
     place the view draws the caret instead: in the code view and in a writing pane it waits until
     the caret's page is read and is done there. When that page does not come, or more than 1,000 keys wait for it,
     the client says once that not everything typed was added.
+9f. Undo and Redo of a writing pane (text, screenplay, presentation) are the history of item 9a,
+    asked with `file.undo` and `file.redo` as by the code view: on the Mac `Cmd+Z`, `Cmd+Shift+Z`
+    and the Edit menu, on iPhone and iPad a keyboard's keys and the system's own Undo and Redo. A
+    writing view has no undo of its own, which would show text the engine does not have. One step
+    is what the engine's history makes it: the writes at most 300 ms apart, so a burst of typing,
+    with a Return or a format that came within it; a screenplay or a presentation has no step of
+    its own for a key or an element. The engine keeps at most 200 steps and 16 MiB a file. What was
+    typed and is still on its way is written first; when the engine refuses it, nothing is undone.
+    Without a connection, or when the engine refuses, the text does not change and the person is
+    told. The caret goes where the change was made, and the pane keeps the lines above it. No key
+    is taken from the moment Undo or Redo is asked until the pane shows what it left: a key pressed
+    then is dropped, no composed text is begun, and a format or a change of take is refused. When
+    that page cannot be read, each key says so and asks for it again, as after a refused edit.
+    While text is composed no Undo or Redo is asked. The menu never dims them, and `Cmd+Shift+Z`
+    with nothing to redo zooms the pane, both as in the code view.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
@@ -254,7 +269,8 @@ watches the disk, keeps history); the app renders and edits.
       and never because of a key. The other writing panes (presentations, the iPhone and the iPad)
       show the page of the caret.
       A scene of the list, and a slide on the Mac, is a jump as in 9c: the caret goes to its first
-      line, so it is the page of the caret that is read.
+      line, so it is the page of the caret that is read. The jump is made once, also when the page
+      holds the line: no later drawing of the pane moves the caret again.
     - A writing pane has no status bar: without a connection, a key for a caret that is not on
       the page is not typed, and the client says so at each key.
     - A page does not replace text that is being composed. On the Mac an accent of a dead key and

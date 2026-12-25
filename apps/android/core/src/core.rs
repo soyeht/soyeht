@@ -79,6 +79,7 @@ impl Replica {
             self.refused = refusal;
         }
         let effects = self.state.apply(event);
+        self.state.draw_one_overdue_history();
         // A device that is accepted again is no longer refused: a later lost line is only that.
         if self.state.connection == Connection::Connected {
             self.refused = None;
@@ -225,7 +226,7 @@ impl Core {
     pub fn terminal(&self, pane_id: String) -> Option<TerminalFrame> {
         lock(&self.replica)
             .state
-            .screen(&pane_id)
+            .shown_screen(&pane_id)
             .map(terminal::frame)
     }
 
@@ -363,7 +364,7 @@ impl Core {
 mod tests {
     use super::*;
     use crate::overview::Link;
-    use soyeht_client::HarnessList;
+    use soyeht_client::{HarnessList, streams::StreamOutput};
     use soyeht_protocol::{
         ErrorKind,
         client_policy::{DEVICE_CONNECTION_LIMIT, DEVICE_REVOKED},
@@ -502,6 +503,39 @@ mod tests {
             after(ErrorKind::ConnectionLimitReached),
             Link::Disconnected { reason } if reason == DEVICE_CONNECTION_LIMIT
         ));
+    }
+
+    /// The history of a terminal nobody looks at waits, up to what may wait (ADR 0224).
+    #[test]
+    fn the_history_of_a_hidden_terminal_is_drawn_when_more_of_it_waits_than_may() {
+        let mut replica = Replica::default();
+        let pane = serde_json::json!({
+            "paneId": "t", "workspaceId": "w", "name": "t", "cwd": "/work", "mode": "terminal",
+            "state": "idle", "source": "none", "confidence": 0.0, "phrase": "", "generation": 1,
+            "cols": 80, "rows": 24, "record": false
+        });
+        replica.take(Event::Connected(soyeht_client::Snapshot {
+            panes: vec![serde_json::from_value(pane).unwrap()],
+            ..soyeht_client::Snapshot::default()
+        }));
+        let pane_id = || "t".to_owned();
+        let size = Some((24, 120));
+        replica.take(Event::Terminal(StreamOutput::WrittenAt {
+            pane_id: pane_id(),
+            size,
+        }));
+        let drawn = |replica: &Replica| {
+            let screen = replica.state.screen("t").unwrap();
+            screen.contents().contains("line")
+        };
+        let bytes = b"line\r\n".repeat(limits::TAIL_BYTES / 10);
+        for expected in [false, false, true] {
+            replica.take(Event::Terminal(StreamOutput::Bytes {
+                pane_id: pane_id(),
+                bytes: bytes.clone(),
+            }));
+            assert_eq!(drawn(&replica), expected);
+        }
     }
 
     #[test]
