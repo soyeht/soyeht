@@ -241,7 +241,8 @@ struct AgentComposer<HarnessControl: View>: View {
   /// Forgets the cursor: a field drawn again starts without one.
   func reset() { (selection, kept) = (nil, nil) }
 
-  func keep(in text: String) { kept = offset(in: text) }
+  /// A field that had no keyboard has no cursor: one passed over keeps the place it had.
+  func keep(in text: String) { kept = offset(in: text) ?? kept }
 
   /// The place kept, once.
   func takeKept() -> Int? {

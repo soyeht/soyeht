@@ -151,6 +151,8 @@
       }
     }
 
+    func layOut() { host.layoutSubtreeIfNeeded() }
+
     /// Waits until the tabs are drawn as they are selected.
     func drawn(covered: Bool = false) async throws {
       host.rootView.covered = covered
@@ -249,6 +251,27 @@
     await tabs.wait { tabs.composing?.selectedRange() == NSRange(location: 1, length: 0) }
     try tabs.window.type("b")
     #expect(tabs.client.drafts.text(for: TabKind.agent.paneId) == "abc")
+  }
+
+  /// Two pane keys, there and on, before the composer has the keyboard back: it does not take it
+  /// from the pane the person went on to, and has it, at its place, the next time.
+  @MainActor @Test func aComposerPassedOverTakesNoKeyboard() async throws {
+    let tabs = TabWindow(.editor, .agent, beside: true)
+    defer { tabs.window.close() }
+    try await tabs.drawn()
+    try await tabs.compose("ac", caret: 1)
+    tabs.client.select(TabKind.editor.paneId)
+    try await tabs.drawn()
+
+    tabs.client.select(TabKind.agent.paneId)
+    tabs.layOut()
+    tabs.client.select(TabKind.editor.paneId)
+    try await tabs.drawn()
+    try await Task.sleep(for: .milliseconds(700))
+    #expect(tabs.hasKeyboard(.editor), tabs.holder)
+
+    tabs.client.select(TabKind.agent.paneId)
+    await tabs.wait { tabs.composing?.selectedRange() == NSRange(location: 1, length: 0) }
   }
 
   /// A click in the pane that is not in the composer, as on a message to copy, selects the pane and

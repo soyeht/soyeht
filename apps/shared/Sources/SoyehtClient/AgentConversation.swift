@@ -173,6 +173,8 @@ extension AgentConversationView where HarnessControl == EmptyView {
   @State private var caretToPlace: Int?
   #if os(macOS)
     @Environment(\.paneKeyboard) private var keyboard
+    /// `keyboard.takes` as last drawn, which a task that is on its way can ask.
+    @State private var takesKeyboard = false
   #endif
 
   public init(
@@ -258,7 +260,10 @@ extension AgentConversationView where HarnessControl == EmptyView {
     .modifier(PaneShownReport(client: client, paneId: paneId, isVisible: isVisible))
     #if os(macOS)
       .background(ComposerPlace(state: keyboard))
-      .onChange(of: keyboard.takes, initial: true) { _, takes in restoreKeyboard(takes) }
+      .onChange(of: keyboard.takes, initial: true) { _, takes in
+        takesKeyboard = takes
+        if takes { restoreKeyboard() }
+      }
       .onChange(of: client.selectedPaneId == paneId && isVisible, initial: true) { _, selected in
         if InitialComposerFocus.shared.claim(selectedAndShown: selected) {
           Task { @MainActor in promptFocused = true }
@@ -276,6 +281,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
     .onDisappear {
       #if os(macOS)
         client.drafts.caret(for: paneId).reset()
+        takesKeyboard = false
       #endif
       if !prompt.isEmpty { client.setDraft(paneId, active: false) }
     }
@@ -622,11 +628,14 @@ extension AgentConversationView where HarnessControl == EmptyView {
     /// panes. The cursor is where it was, or after the draft when the field is drawn anew. Only on
     /// the Mac: a phone or a tablet raises its software keyboard when a field takes focus, which
     /// the person asks for by tapping.
-    private func restoreKeyboard(_ takes: Bool) {
-      // One that kept the keyboard under an overlay keeps its note too.
-      guard takes, !promptFocused, client.drafts.takeFocus(for: paneId) else { return }
-      caretToPlace = client.drafts.caret(for: paneId).takeKept() ?? .max
+    private func restoreKeyboard() {
       Task { @MainActor in
+        // The pane can have been left again or covered before this runs; the note then stays for
+        // the next time. So does that of a composer that kept the keyboard under an overlay.
+        guard client.selectedPaneId == paneId, takesKeyboard, !promptFocused,
+          client.drafts.takeFocus(for: paneId)
+        else { return }
+        caretToPlace = client.drafts.caret(for: paneId).takeKept() ?? .max
         promptFocused = true
         // The cursor is placed when the field takes the keyboard; if it never does, a later click
         // must not be moved.
