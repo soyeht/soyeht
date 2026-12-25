@@ -750,12 +750,14 @@ extension EngineClient {
   }
 
   public func removeQueuedPrompt(_ paneId: String, promptId: String) {
-    perform {
-      _ = try await self.mutation(
-        .paneQueueRemove,
-        PaneQueueRemoveParams(
-          paneId: paneId, promptId: promptId, idempotencyKey: UUID().uuidString))
-    }
+    perform { try await self.takeOutQueuedPrompt(paneId, promptId: promptId) }
+  }
+
+  func takeOutQueuedPrompt(_ paneId: String, promptId: String) async throws {
+    _ = try await mutation(
+      .paneQueueRemove,
+      PaneQueueRemoveParams(
+        paneId: paneId, promptId: promptId, idempotencyKey: UUID().uuidString))
   }
 
   public func resumeAgentQueue(_ paneId: String) {

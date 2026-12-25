@@ -110,15 +110,22 @@ watches the disk, keeps history); the app renders and edits.
     again with a growing wait, and a language request answers `harness_unavailable` while it
     waits. With no process supervisor a language request answers `ptyd_unavailable`.
     One long message never costs the file its other errors: a message over
-    `limits.diagnosticMessageChars` characters is cut to that many, the last one a `…`, and a
-    list too long to send loses items from its end, with the number lost in the engine's log.
+    `limits.diagnosticMessageChars` characters is cut to that many, the last one a `…`. Errors come
+    first in the list, then warnings, then the rest, so a list too long to send loses the least
+    important items; one that cannot be read is left out alone. The engine's log has the number lost.
     A file with more than 1 MiB of text is not given to its server, which goes on with the other
-    files; a language request about it answers `file_too_large`.
+    files; a language request about it answers `file_too_large`. A file that grows past that while
+    it is open is closed in the server, and opened there again when it is small enough.
+    A message of a server that is over 1 MiB, or no JSON, costs only itself: the request it answers,
+    if there is one, answers `harness_unavailable`, and the server goes on. A length over 64 MiB is
+    taken for a broken header: the server is stopped, and the next edit, status or language request
+    starts it again.
 13. The same LSP provides go to definition, references and the symbol list.
     The symbol list has the symbols inside others too, each after the one that holds it, whichever
     form the server answers in. A kind the clients have no name for is given as the nearest one, or
     as `variable`: it never costs the file its list. A name over `limits.fileSymbolNameChars`
-    characters is cut to that many. A list too long to send keeps its start.
+    characters is cut to that many. A list too long to send, of symbols or of references, keeps its
+    start.
 
 **File and disk**
 14. Autosave (500 ms debounce); unsaved text survives engine and app restarts
@@ -148,8 +155,9 @@ watches the disk, keeps history); the app renders and edits.
       holds every edit the engine does not have, so what was refused is always on the page the
       pane shows; a command that needs another page (9c, 9d) sends the edits once more when they had
       no answer, and says that they are held when that page cannot be shown. One line in the pane
-      says why and offers to load the current text (`Cmd+Shift+Delete` in the text), which is the
-      only thing that discards what was typed. It asks once first, and Return and Escape keep the
+      says why and offers to load the current text (`Cmd+Shift+Delete` in the text,
+      `Ctrl+Shift+Backspace` on Linux and Windows), which is the only thing that discards what was
+      typed. It asks once first, and Return and Escape keep the
       text; the discard shows the same lines of the current text. When that text cannot be loaded,
       as without a connection, nothing is discarded and the client says so.
       After `stale_version` (the file changed and there was no draft) and `not_found` the text
@@ -176,6 +184,10 @@ watches the disk, keeps history); the app renders and edits.
       file closes it without them.
     - A pane that the engine or another client closes takes its unsent edits with it, and the
       client says so, with the file.
+    - While the engine lacks text typed in the preview tab of a workspace, a file opened there as
+      a preview opens as a permanent tab, so that no preview takes the place of that text. A tab
+      the client does not know to be permanent counts as the preview. A preview that another
+      client opens in the same workspace still takes the place of such a tab.
     - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
       over a conflict, and an edit the engine refuses is told and dropped, with what was typed
       after it. The pane then shows the text the engine has, also when the refusal left the file
@@ -202,12 +214,16 @@ watches the disk, keeps history); the app renders and edits.
       one, as the code view does (9c). The line at the top of the view stays where it is on screen
       when the page changes. The scroll bar is that of the document: lines that are not loaded
       count with the average height of the page that is, so it moves a little when a page comes,
-      and never because of a key. A page does not replace text that is being composed. The other
-      writing panes (presentations, the iPhone and the iPad) show the page of the caret.
+      and never because of a key. The other writing panes (presentations, the iPhone and the iPad)
+      show the page of the caret.
       A scene of the list, and a slide on the Mac, is a jump as in 9c: the caret goes to its first
       line, so it is the page of the caret that is read.
     - A writing pane has no status bar: without a connection, a key for a caret that is not on
       the page is not typed, and the client says so at each key.
+    - A page does not replace text that is being composed. On the Mac an accent of a dead key and
+      the text of an input method stay in the pane until the composition ends, and are then one
+      edit, after the selection they replace is deleted. The edit goes to the caret's place (9e) in
+      the page that waited.
     - A pane that is loaded again (chosen again, a new connection) stays on its page.
     - A screenplay past `writingElements` or `writingScenes`, for which the engine gives no
       structure, says so with those limits in place of the page, and so does a presentation past

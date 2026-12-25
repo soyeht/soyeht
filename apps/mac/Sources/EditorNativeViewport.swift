@@ -580,6 +580,8 @@ struct EditorNativeViewport: NSViewRepresentable {
 
     private func configureTextView() {
       (textView.delegate, textView.documentEngine) = (self, parent.client)
+      // Drawn at a caret that is not on screen, a composition would be committed there.
+      textView.onCompose = { [weak self] in self?.bringsCaretBack() == true }
       textView.inputDelegate = self
       textView.isRichText = false
       textView.importsGraphics = false

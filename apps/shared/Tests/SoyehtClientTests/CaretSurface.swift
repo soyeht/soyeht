@@ -60,9 +60,12 @@
       try await client.settleConnection(followsEveryTerminal: false)
     }
 
-    /// Another program leaves only the first `count` lines, and the engine says the file changed.
-    func truncate(to count: Int) throws {
-      lines = Array(lines.prefix(count))
+    /// Another program leaves only the first `count` lines.
+    func truncate(to count: Int) throws { try rewrite(Array(lines.prefix(count))) }
+
+    /// Another program writes the file, and the engine says that it changed.
+    func rewrite(_ lines: [String]) throws {
+      self.lines = lines
       revision += 1
       try client.applyEditorEvent(
         .fileChangedOnDisk,

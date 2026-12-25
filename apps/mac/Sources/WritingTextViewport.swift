@@ -82,8 +82,7 @@ struct WritingTextViewport: WritingScrollViewport {
     func textViewDidChangeSelection(_ notification: Notification) {
       guard !rendering else { return }
       let range = textView.selectedRange()
-      placeCaret()
-      guard let selected = text.wireRange(range) else { return }
+      guard placeCaret() != nil, let selected = text.wireRange(range) else { return }
       parent.selection = selected
       publishSelectionGeometry()
       if parent.activeLine != selected.start.line {
