@@ -35,12 +35,150 @@ enum HostPathText {
 #if os(macOS)
   /// The text view of a pane's document. Left to itself AppKit writes the path of a dropped or
   /// pasted file into the text; a document of another machine refuses that file.
+  ///
+  /// Text that is composed (a dead key, an input method) stays in the text view, which the document
+  /// does not hear of, until the composition ends. It is then one insertion, like a typed letter.
   @MainActor open class HostFileTextView: NSTextView {
     /// The client of the engine whose document this is.
     public weak var documentEngine: EngineClient?
+    /// Runs after every click, also one that leaves the selection as it was, of which the text
+    /// view tells nothing else.
+    public var onClick: (() -> Void)?
+    /// Runs before text is composed (a dead key, an input method). True: it is not, because the
+    /// caret is not on screen and its page is on its way.
+    public var onCompose: (() -> Bool)?
+    /// Runs when a composition ends with text, which is out of the text view and not yet in the
+    /// document. The selection of the text view is where it goes: a page that waited is drawn now.
+    public var onCommit: (() -> Void)?
+    /// Runs when the composition is over, however it ended.
+    public var onComposed: (() -> Void)?
+    /// Runs after the selection was copied, on its way to a cut too.
+    public var onCopy: (() -> Void)?
+    /// AppKit is changing the text that is composed.
+    public private(set) var isComposing = false
+
+    open override func mouseDown(with event: NSEvent) {
+      super.mouseDown(with: event)
+      onClick?()
+    }
+
+    open override func setMarkedText(
+      _ string: Any, selectedRange: NSRange, replacementRange: NSRange
+    ) {
+      let composed = hasMarkedText()
+      var replaced = replacementRange
+      if !composed {
+        if Self.plain(string)?.isEmpty == true || onCompose?() == true { return }
+        // What the composition takes the place of leaves the document first. When that is refused
+        // nothing is composed: the text on screen would no longer be the document's.
+        if replaced.location != NSNotFound { setSelectedRange(replaced) }
+        if !selected.isEmpty {
+          selectedRanges = selected
+          deleteBackward(nil)
+          guard selected.isEmpty else { return }
+        }
+        replaced = Self.atSelection
+      }
+      compose {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replaced)
+      }
+      // AppKit comes here too while a composition is taken out, whose end is told there.
+      if composed, !isComposing, !hasMarkedText() { onComposed?() }
+    }
+
+    open override func unmarkText() {
+      // AppKit comes back here while a commit already takes the marked text.
+      guard !isComposing, let composed = takeMarkedText() else { return super.unmarkText() }
+      if !composed.isEmpty {
+        onCommit?()
+        type(composed, at: Self.atSelection)
+      }
+      onComposed?()
+    }
+
+    open override func insertText(_ string: Any, replacementRange: NSRange) {
+      // AppKit ends a composition by inserting its text, which stays here too.
+      if isComposing { return super.insertText(string, replacementRange: replacementRange) }
+      let composed = takeMarkedText() != nil
+      if composed { onCommit?() }
+      type(string, at: composed ? Self.atSelection : replacementRange)
+      if composed { onComposed?() }
+    }
+
+    /// Puts `text` in place of `ranges` in the document. False: AppKit does, which asks the
+    /// delegate as for every other change.
+    open func types(_ text: String, over ranges: [NSRange]) -> Bool { false }
+
+    open override func shouldChangeText(
+      inRanges affectedRanges: [NSValue], replacementStrings: [String]?
+    ) -> Bool {
+      isComposing
+        ? isEditable
+        : super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
+    }
+
+    private static let atSelection = NSRange(location: NSNotFound, length: 0)
+
+    /// What is selected, without the carets that select nothing.
+    private var selected: [NSValue] { selectedRanges.filter { $0.rangeValue.length > 0 } }
+
+    private func type(_ string: Any, at replaced: NSRange) {
+      let ranges = replaced.location == NSNotFound ? selectedRanges.map(\.rangeValue) : [replaced]
+      if let text = Self.plain(string), types(text, over: ranges) { return }
+      super.insertText(string, replacementRange: replaced)
+    }
+
+    private func compose(_ change: () -> Void) {
+      let wasComposing = isComposing
+      isComposing = true
+      defer { isComposing = wasComposing }
+      change()
+    }
+
+    /// Ends the composition and takes its text out of the text view, with the caret where it was.
+    private func takeMarkedText() -> String? {
+      guard hasMarkedText() else { return nil }
+      let marked = markedRange()
+      let text = (string as NSString).substring(with: marked)
+      compose {
+        super.unmarkText()
+        textStorage?.replaceCharacters(in: marked, with: "")
+        setSelectedRange(NSRange(location: marked.location, length: 0))
+      }
+      return text
+    }
+
+    private static func plain(_ value: Any) -> String? {
+      (value as? String) ?? (value as? NSAttributedString)?.string
+    }
+
+    /// What every update takes from the file: whether the text is edited, or only read, selected
+    /// and copied.
+    public func takeEdits(as file: EditorFileView) {
+      if isEditable != file.takesEdits { isEditable = file.takesEdits }
+    }
+
+    /// AppKit's text view gives the keyboard away at Return and Tab while it is read-only: a copy
+    /// would then reach nothing. Here they do nothing.
+    open override func keyDown(with event: NSEvent) {
+      if !isEditable, !event.modifierFlags.contains(.control),
+        let key = event.charactersIgnoringModifiers, Self.keysThatLeave.contains(key)
+      {
+        return
+      }
+      super.keyDown(with: event)
+    }
+
+    /// Return, Enter, Tab and Shift+Tab.
+    private static let keysThatLeave: Set<String> = ["\r", "\u{3}", "\t", "\u{19}"]
 
     private func refuses(_ pasteboard: NSPasteboard) -> Bool {
       documentEngine?.refuseHostFiles(pasteboard) == true
+    }
+
+    open override func copy(_ sender: Any?) {
+      super.copy(sender)
+      onCopy?()
     }
 
     open override func paste(_ sender: Any?) {

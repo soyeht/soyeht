@@ -155,34 +155,33 @@ impl LoopCore {
         self.play(sentence, speech);
     }
 
+    /// Plays the sentence. The avatar speaks from the moment the loudspeaker has started it, and
+    /// never for one that did not start: a device may take until its deadline to answer.
     pub(super) fn play(&mut self, sentence: String, speech: Arc<SynthesizedSpeech>) {
         self.speaking = Speaking::Playing {
             sentence: sentence.clone(),
             speech: speech.clone(),
         };
-        self.publish(|status| {
-            status.current_sentence = Some(sentence.clone());
-            status.current_speech = Some(speech.clone());
-            status.playback_position = 0.0;
-        });
-        self.send(VoiceTurnInput::SentenceStarted { text: &sentence });
-        // A phase that took the floor in between has already cut the speaking.
-        if !matches!(self.speaking, Speaking::Playing { .. }) {
-            return;
-        }
         let epoch = self.speech_epoch;
         let mailbox = self.mailbox.clone();
         let done = PlaybackDone::new(move |result| {
             mailbox.post(Event::PlaybackEnded { epoch, result });
         });
-        if let Err(error) = self.speaker.play(speech, done) {
+        if let Err(error) = self.speaker.play(speech.clone(), done) {
             self.clear_current();
             self.speaking = Speaking::Idle;
             self.publish(|status| status.fail(error.to_string()));
             // A loudspeaker that could not play is closed, so that the next sentence opens it again.
             self.speaker.stop();
             self.advance();
+            return;
         }
+        self.publish(|status| {
+            status.current_sentence = Some(sentence.clone());
+            status.current_speech = Some(speech);
+            status.playback_position = 0.0;
+        });
+        self.send(VoiceTurnInput::SentenceStarted { text: &sentence });
     }
 
     pub(super) fn playback_ended(&mut self, epoch: u64, result: Result<(), AudioError>) {

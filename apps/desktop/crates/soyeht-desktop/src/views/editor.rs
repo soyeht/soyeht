@@ -18,8 +18,14 @@ use crate::{
     theme::{Palette, desktop, editor, glyph, radius, space, type_scale},
 };
 use gpui::{Entity, MouseButton};
-use soyeht_client::editor::{EditorFile, PaneLoad, page::CRLF, refusal::Refusal};
-use soyeht_protocol::{EditorLanguage, Pane, client_policy::EDITOR_SAVE_AGAIN};
+use soyeht_client::editor::{EditorFile, PaneLoad, Paused, page::CRLF, refusal::Refusal};
+use soyeht_protocol::{
+    EditorLanguage, Pane,
+    client_policy::{
+        EDITOR_DISCARD_FAILED, EDITOR_DISCARD_KEEP, EDITOR_DISCARD_NOTE, EDITOR_DISCARD_QUESTION,
+        EDITOR_EDITS_DISCARD, EDITOR_SAVE_AGAIN, RETRY, TRY_AGAIN,
+    },
+};
 
 /// The language as the status bar names it.
 fn language_name(file: &EditorFile) -> &'static str {
@@ -48,11 +54,13 @@ pub(super) fn file_status(
         Some(file) if file.doc.conflicted => ("\u{b7} conflict", palette.danger()),
         // The caret is on its way to a page the engine has not sent: keys wait for it.
         Some(file) if file.is_landing() => ("\u{b7} moving", palette.muted),
-        // The engine could not save it: the pane says why under the tabs.
-        Some(file) if file.save_status.failure().is_some() => {
+        // The engine could not save it, or would not take what was typed: the pane says why
+        // under the tabs.
+        Some(file) if file.save_status.failure().is_some() || file.paused().is_some() => {
             ("\u{b7} not saved", palette.danger())
         }
-        Some(file) if file.doc.dirty => ("\u{b7} unsaved", palette.warning()),
+        // "Saved" is only said of text the engine has.
+        Some(file) if file.doc.dirty || file.has_unsent() => ("\u{b7} unsaved", palette.warning()),
         Some(_) => ("\u{b7} saved", palette.muted),
     }
 }
@@ -146,6 +154,7 @@ impl Workbench {
         let file = self.state.editors.file_of_pane(&pane.pane_id);
         let conflicted = file.is_some_and(|file| file.doc.conflicted);
         let save_failure = file.and_then(|file| file.save_status.text());
+        let paused = file.and_then(EditorFile::paused);
         let loaded = file.is_some_and(|file| file.page.is_some());
         let status = file.map(|file| {
             let head = &file.selection.head;
@@ -160,10 +169,7 @@ impl Workbench {
                 format!("Ln {}, Col {}", head.line + 1, head.column + 1),
             ]
         });
-        let notice = file
-            .map(|file| file.dropped_keys)
-            .filter(|dropped| *dropped > 0)
-            .map(|dropped| format!("{dropped} keys could not be applied"));
+        let notice = file.and_then(status_notice);
         let hidden = self.state.project_panel_hidden(&workspace);
         let tabs = self.editor_tabs(cx, palette, pane);
         let finding = self.find_bar(pane, cx, palette);
@@ -214,6 +220,7 @@ impl Workbench {
                     .children(
                         save_failure.map(|text| save_failure_banner(text, &pane_id, palette, cx)),
                     )
+                    .children(paused.map(|paused| paused_banner(paused, &pane_id, palette, cx)))
                     .children(finding)
                     .child(text)
                     .child(status_bar(status, notice, palette)),
@@ -236,14 +243,9 @@ impl Workbench {
             Some(SharedString::from(reason)),
         )
         .child(
-            button(
-                id("editor-retry", pane_id),
-                Role::Secondary,
-                "Retry",
-                palette,
-            )
-            .own_press()
-            .on_click(acting(cx, pane_id, Workbench::retry_editor_load)),
+            button(id("editor-retry", pane_id), Role::Secondary, RETRY, palette)
+                .own_press()
+                .on_click(acting(cx, pane_id, Workbench::retry_editor_load)),
         )
         .into_any_element()
     }
@@ -393,6 +395,74 @@ pub(super) fn save_failure_banner(
         .into_any_element()
 }
 
+/// The line under the tabs while the engine will not take what was typed: why, and what the person
+/// can do. Before anything is discarded it asks, in the same place.
+fn paused_banner(
+    paused: Paused,
+    pane_id: &str,
+    palette: &Palette,
+    cx: &mut Context<Workbench>,
+) -> AnyElement {
+    let mut choice = |key: &'static str, role, text: &'static str, act| {
+        button(id(key, pane_id), role, text, palette)
+            .own_press()
+            .on_click(acting(cx, pane_id, act))
+    };
+    let (words, choices) = if paused.asks {
+        let words = format!("{EDITOR_DISCARD_QUESTION} {EDITOR_DISCARD_NOTE}");
+        let keep = choice(
+            "editor-keep-refused",
+            Role::Secondary,
+            EDITOR_DISCARD_KEEP,
+            Workbench::keep_refused_text,
+        );
+        let discard = choice(
+            "editor-discard-refused",
+            Role::Destructive,
+            EDITOR_EDITS_DISCARD,
+            Workbench::discard_refused_text,
+        );
+        (words, vec![keep, discard])
+    } else {
+        let mut words = paused.text;
+        if paused.load_failed {
+            words = format!("{words} {EDITOR_DISCARD_FAILED}");
+        }
+        let again = paused.retry.then(|| {
+            choice(
+                "editor-try-refused-again",
+                Role::Secondary,
+                TRY_AGAIN,
+                Workbench::try_refused_again,
+            )
+        });
+        let discard = choice(
+            "editor-ask-discard",
+            Role::Secondary,
+            EDITOR_EDITS_DISCARD,
+            Workbench::ask_to_discard_refused,
+        );
+        (words, again.into_iter().chain([discard]).collect())
+    };
+    strip(palette)
+        .flex_col()
+        .items_stretch()
+        .child(
+            row()
+                .gap(px(space::X8))
+                .child(icon(Icon::Alert, glyph::CHEVRON, palette.danger()))
+                .child(div().flex_1().min_w_0().child(words)),
+        )
+        .child(
+            row()
+                .flex_wrap()
+                .justify_end()
+                .gap(px(space::X8))
+                .children(choices),
+        )
+        .into_any_element()
+}
+
 /// A line of words on a well, under the header of a pane, with room around it.
 pub(super) fn strip(palette: &Palette) -> Div {
     well_row(palette)
@@ -405,6 +475,15 @@ pub(super) fn strip(palette: &Palette) -> Div {
         .mb(px(space::X6))
         .py(px(space::X8))
         .text_color(rgb(palette.ink))
+}
+
+/// What the strip under the lines warns of: edits the engine does not have before keys that
+/// could not be applied.
+fn status_notice(file: &EditorFile) -> Option<String> {
+    let dropped = file.dropped_keys;
+    file.notice()
+        .map(str::to_owned)
+        .or_else(|| (dropped > 0).then(|| format!("{dropped} keys could not be applied")))
 }
 
 /// The strip under the lines: the language, the encoding, the line ending and the caret.
@@ -433,8 +512,14 @@ fn status_bar(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::ThemeName;
-    use soyeht_protocol::{EditorSaveFailure, FileDocument};
+    use crate::{theme::ThemeName, workbench::machines::testing};
+    use soyeht_client::{
+        Event, State,
+        editor::{Because, EditorEvent, Failure, Unsent},
+    };
+    use soyeht_protocol::{
+        EditorSaveFailure, FileDocument, FileReadResult, client_policy::EDITOR_NOT_CONNECTED,
+    };
 
     fn file(dirty: bool) -> EditorFile {
         let doc: FileDocument = serde_json::from_value(serde_json::json!({
@@ -444,6 +529,15 @@ mod tests {
         }))
         .unwrap();
         EditorFile::new(doc)
+    }
+
+    /// The page of `doc` that holds its one line, `a`.
+    fn page_of(doc: &FileDocument) -> FileReadResult {
+        serde_json::from_value(serde_json::json!({
+            "file": doc, "source": "buffer", "fromLine": 0, "toLine": 1,
+            "lines": [{"line": 0, "text": "a", "highlights": []}]
+        }))
+        .unwrap()
     }
 
     #[test]
@@ -461,5 +555,45 @@ mod tests {
         );
         file.save_status.saved();
         assert_eq!(file_status(Some(&file), false, palette).0, "\u{b7} unsaved");
+    }
+
+    #[test]
+    fn text_the_engine_does_not_have_is_not_said_saved_and_the_strip_says_why() {
+        let palette = ThemeName::DEFAULT.palette();
+        let mut file = file(false);
+        let page = page_of(&file.doc);
+        file.install(&page, 1);
+        assert!(file.retype("ax", (2, 2)).is_ok());
+        file.doc.dirty = false;
+        assert_eq!(file_status(Some(&file), false, palette).0, "\u{b7} unsaved");
+        assert_eq!(status_notice(&file), None);
+
+        file.disconnected();
+        assert_eq!(status_notice(&file).as_deref(), Some(EDITOR_NOT_CONNECTED));
+    }
+
+    #[test]
+    fn text_the_engine_refused_is_said_not_saved_and_the_line_has_the_say() {
+        let palette = ThemeName::DEFAULT.palette();
+        let page = page_of(&file(false).doc);
+        let mut pane = testing::snapshot("editor").panes.remove(0);
+        pane.pane_id = "p".into();
+        let mut state = State::default();
+        state
+            .editors
+            .apply(EditorEvent::Page(Box::new(page)), &[pane]);
+        state.editors.insert("p", "x");
+        state.apply(Event::Editor(EditorEvent::Failed(Failure::Write {
+            file_id: "f".into(),
+            send: 1,
+            why: Unsent::Refused(Because::Other),
+            reason: "The disk is full.".into(),
+        })));
+        let file = state.editors.file("f").unwrap();
+        assert_eq!(
+            file_status(Some(file), false, palette).0,
+            "\u{b7} not saved"
+        );
+        assert_eq!(status_notice(file), None);
     }
 }

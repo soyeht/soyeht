@@ -137,6 +137,16 @@ Raw terminal panes continue to exist and do not use this path.
    `cancelled`; if it does not arrive within 10 s, kill the process and mark the pane. The engine
    sends `session/cancel` again every second until the prompt answers or the 10 s deadline passes,
    since an agent drops a cancel that reaches it before its turn has begun.
+   A tool call that was running when its turn was cancelled ends `cancelled`, never `completed`:
+   an adapter may report the command it has just interrupted as completed, so while a cancel is
+   pending the engine keeps a call's status and sets the reported end aside until the turn says how
+   it ended. A turn that ends cancelled gives that status to every call that had not ended when the
+   cancel was sent; an agent that dropped the cancel and ran its turn to the end keeps what it
+   reported.
+   A session load replaces the stored transcript with the harness's own record, which may hold the
+   interrupted command as completed: a call the stored transcript holds as `cancelled` stays
+   `cancelled`, matched by its tool call id. An id that the transcript also holds as `completed` or
+   `failed` names more than one call, and keeps what the replay says.
 10. **Resume** (§6) and **close** (`session/close`, then terminate the process).
 
 ## 3. Prompt while the agent is busy
@@ -146,6 +156,9 @@ a turn, the engine stores it and sends it when `idle` arrives. The pane shows
 “1 queued”. With ⌘. the user cancels the current turn, and the queue is sent next.
 (Only some harnesses support mid-turn “steering”; standard ACP does not promise
 this, so we do not depend on it.)
+
+Changed since: a cancel no longer sends the queue next. The queue waits for the person (addendum,
+“Steer”).
 
 ## 4. Permission
 
@@ -361,7 +374,7 @@ Rule: the engine has ONE internal lifecycle (prompt accepted → working → end
 
 **R16 · switching, configuration and cancellation are serialized per pane.** During a harness switch: the prompt queue freezes; the continuation package includes the queue; the old harness is terminated only after the new one accepts the first prompt. ACP does not acknowledge a prompt (its response is the end of the whole turn), so the new agent has accepted the package at the first of these it sends after it: output of the turn (a message, a thought, a tool call, a plan, a subagent), a request to the engine, or the response itself when it is not an error (ADR 0226). Usage, configuration, mode and command updates are not acceptance. The switch commits there: `pane.harness_switch_done` and the reply go out, and the pane is `working` on the first turn of the new agent, which is a turn like any other (its output is in the transcript, its requests follow the pane's rules, the person can stop it, prompts queue behind it, and `pane.turn_ended` ends it). Without a package (nothing was said before the switch) it commits when the session is open and configured, and the pane is `idle`. Before the commit, an error response to the package, the end of the process, a request the new agent makes while its session is opened and configured, or `harnessSwitchTimeoutSec` with no sign fails the switch: the original process never stopped and goes on in its session, the queue is given back (`pane.harness_switch_failed {restored}`), and the package is never sent twice. What the new agent announced while it started (commands, usage, configuration, mode) is the pane's after the commit. The queued prompts the package carried leave the queue at the commit; when the first turn ends with an answer they are done, and when it ends in an error, a refusal or an interruption, or its process is lost, they return to the front of the queue in their order and the queue waits for the person (`pane.queue.paused` with the reason `interrupted`), since the agent may have acted on some of them. An engine restart before the commit restores the original session; after it, the pane is on the new agent and the turn goes on, or is recovered, as any turn a restart meets. `pane.config_changed` reports `sessionPreserved`.
 
-**R17 · transcript = normalized messages, not raw notifications.** The engine records every accepted prompt (`user` role, `promptId`) and agent messages assembled from chunks (`assistant` role, `localId`, `generation`, `seq`, `complete`). A prompt queued by another pane through `agent.message` (an agent pane, or a terminal pane that presents its binding, in any workspace) keeps its sender as `agentMessage {paneId, name, harness, kind, workspaceName}` in the queue and the transcript, with `kind` `agent` or `terminal`; clients label the bubble with the sender's name, never "You". The `pane.queued` event of that prompt carries the same `agentMessage` and the recipient's `paneName`: for `messageFlowMs` the sender's header reads `→ <recipient>`, the recipient's reads `← <sender>` and its pane is lit without taking the focus (ADR 0188; an event older than that is a reconnect's replay and shows nothing; `vectors/agent-message-flow.json`). Only the prompt sent to the harness adds the header `[sender → recipient · m:ID]` and a newline before the words (ADR 0165), so no bubble shows it: the names are the panes' names reduced to one line of at most `agentNameChars` characters without `[`, `]`, `(`, `)`, `·`, `→` or `@`, the first character is always `[`, and `m:ID` is a short message id the engine resolves (`inReplyTo` of `agent.message`). The header carries no pane identifier and no reply route: the instructions and the tool descriptions of the pane's own `soyeht-workspace` MCP server say once that a prompt with this header is answered with `message_agent` to that name. The engine reduces the words and every name to printable characters, newline and tab (no control, format, private-use or unassigned code point), and a reply (`inReplyTo`) goes to the pane that wrote the message it answers, in whatever workspace, otherwise a name that one agent pane of the sender's own workspace carries is that pane, while a name two panes carry across the workspaces is an error that lists them, never the first. A native replay of that prompt is folded back into the attributed form. A prompt from an agent is never queued into a pane whose current mode is full access (`forbidden_role`): what an agent sends is text it read somewhere, and a pane that approves everything would act on it with nothing left to ask. `session/load`/`resume` replay reconciles by identity (same generation and seq) or replaces the bounded section, never duplicates. `prompts/harness-switch.en.md` is rendered only from the body after `---`; single literal substitution of each `{{field}}`; if metadata alone exceeds 16,000 characters, error (never a package without a message).
+**R17 · transcript = normalized messages, not raw notifications.** The engine records every accepted prompt (`user` role, `promptId`) and agent messages assembled from chunks (`assistant` role, `localId`, `generation`, `seq`, `complete`). The queued prompts that the package of a harness switch carries get their rows in the commit of the switch (R16), after its marker and in their order. A row written before the prompt's own turn starts (one of these, or one that waits for sign-in) has no `promptId`, because the prompt can still be in the queue, and the prompt gets no second row when it runs. A prompt that a switch gave its new agent, and whose turn ended without an answer, keeps its row and is again in the queue, where the person runs it or removes it; if the agent then asks for sign-in, the notice that explains the wait follows the row. A prompt queued by another pane through `agent.message` (an agent pane, or a terminal pane that presents its binding, in any workspace) keeps its sender as `agentMessage {paneId, name, harness, kind, workspaceName}` in the queue and the transcript, with `kind` `agent` or `terminal`; clients label the bubble with the sender's name, never "You". The `pane.queued` event of that prompt carries the same `agentMessage` and the recipient's `paneName`: for `messageFlowMs` the sender's header reads `→ <recipient>`, the recipient's reads `← <sender>` and its pane is lit without taking the focus (ADR 0188; an event older than that is a reconnect's replay and shows nothing; `vectors/agent-message-flow.json`). Only the prompt sent to the harness adds the header `[sender → recipient · m:ID]` and a newline before the words (ADR 0165), so no bubble shows it: the names are the panes' names reduced to one line of at most `agentNameChars` characters without `[`, `]`, `(`, `)`, `·`, `→` or `@`, the first character is always `[`, and `m:ID` is a short message id the engine resolves (`inReplyTo` of `agent.message`). The header carries no pane identifier and no reply route: the instructions and the tool descriptions of the pane's own `soyeht-workspace` MCP server say once that a prompt with this header is answered with `message_agent` to that name. The engine reduces the words and every name to printable characters, newline and tab (no control, format, private-use or unassigned code point), puts a space in front of a line of the words that is shaped like a header (only the first line of what a harness receives is one), and a reply (`inReplyTo`) goes to the pane that wrote the message it answers, in whatever workspace, otherwise a name that one pane of the sender's own workspace carries (an agent pane, or a terminal pane that runs a known harness) is that pane, while a name two panes carry across the workspaces is an error that lists them, never the first. A native replay of that prompt is folded back into the attributed form. A prompt from an agent is never queued into a pane whose current mode is full access (`forbidden_role`): what an agent sends is text it read somewhere, and a pane that approves everything would act on it with nothing left to ask. A message for the harness of a **terminal pane** joins no prompt queue: the engine reduces its words by the same rule and stores it in the table of terminal messages (contract 07 §2) in the order it accepts them, with no rule on the harness's mode, and answers a `delivery` and its `reason`. Nothing types it yet, so it stays `queued`, publishes no event and is in no transcript; contract 08 holds the bound, the size and the refusals. `session/load`/`resume` replay reconciles by identity (same generation and seq) or replaces the bounded section, never duplicates. `prompts/harness-switch.en.md` is rendered only from the body after `---`; single literal substitution of each `{{field}}`; if metadata alone exceeds 16,000 characters, error (never a package without a message).
 
 **R25 · probing in a disposable session.** The §2.3 probe runs in its own session with valid parameters, a 10 s deadline and cleanup; results are classified as `worked | unsupported | unauthenticated | inconclusive`. Only proven `unsupported` or proven session loss triggers the fallback (new session + package); timeout or a parameter error does NOT restart a conversation.
 
@@ -392,6 +405,31 @@ with nothing waiting, it publishes one `pane.queue.resumed`. The pane takes no p
 progress, and it draws no card on any client: "0 queued" with a Resume button that cannot work
 would help no one.
 Slice 2 events are `pane.queue.paused` and `pane.queue.resumed`.
+
+Changed since: a cancel while no turn runs interrupts nothing only when none is about to begin
+either. A `pane.cancel` that arrives after a prompt was queued and before its turn begins cancels
+that prompt: it is not sent to the agent, it is recorded and ends as a cancelled turn does
+(`pane.turn_ended` with the reason `cancelled`), the answer says `cancelling: true`, and the messages
+behind it are held. So a `pane.cancel` meant for a turn that has just ended by itself takes the next
+queued message, which stays in the transcript as cancelled. A prompt that waits for the person (a
+paused queue, one a draft holds, a pane that needs sign-in or whose agent stopped) is not about to
+begin, and the engine's own continuation package is not cancelled this way.
+
+When the package is next and anything else waits behind it, the cancel holds the queue: nothing
+leaves it, the answer says `cancelling: false`, and one `pane.queue.paused` tells the clients. A
+restart of the engine does not end the hold. Resume sends the package first and then the rest, so
+the new session has its context. A pane that needs sign-in, one with a draft that holds its queue
+and one whose agent stopped keep their queue as it was. The prompt a move starts its arrival with
+runs although the queue is paused (contract 26, section 6.4).
+
+The package is not a message that waits, so an interruption never leaves a queue paused with only
+the package in it: a cancel then holds nothing, and when the person removes the last other message
+of a paused queue, the engine gives the queue back and the package runs. No client lists, counts or
+removes what the engine queued this way: `pane.queue.list` and `pane.queued` leave it out, and
+`pane.queue.remove` with its id answers `removed: false`, as for an id that is not in the queue. The
+`agent.queue` of a snapshot differs on purpose: it is what the pane still has to do and carries no
+text, so it names the package too, and whoever waits for the pane to rest sees that a turn is still
+to come.
 
 **Context meter.** The agent pane header shows a small ring with the
 fraction of the model's context window in use, only when the harness

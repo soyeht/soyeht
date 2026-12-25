@@ -195,7 +195,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
   private var pane: Pane? { client.pane(paneId) }
   /// The folder of the pane's workspace.
   private var workspaceRoot: String? {
-    pane.flatMap { pane in client.workspaces.first { $0.workspaceId == pane.workspaceId }?.path }
+    client.workspaceFolder(ofPane: paneId)
   }
   /// What is typed and not sent; it outlives this view (see `AgentPromptDrafts`).
   private var prompt: String {
@@ -280,7 +280,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
   /// Whether a row waits between the transcript and the composer.
   private var hasAttention: Bool {
     pane?.agent?.silentSince != nil || signIn != .hidden || view.permission != nil
-      || view.elicitation != nil
+      || view.elicitation != nil || client.harnessSwitchStatus(paneId) != nil
       || AgentQueuePresentation.isShown(items: view.queue)
       || client.agentWebDrafts[paneId] != nil
   }
@@ -304,6 +304,12 @@ extension AgentConversationView where HarnessControl == EmptyView {
               draft: draft, style: style,
               remove: { client.discardWebAttachmentDraft(paneId) }
             )
+            .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
+          }
+          if let status = client.harnessSwitchStatus(paneId) {
+            AgentHarnessSwitchCard(status: status, style: style) {
+              client.dismissHarnessSwitchFailure(paneId)
+            }
             .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
           }
           if signIn != .hidden {

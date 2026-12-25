@@ -219,7 +219,8 @@ fn login_listener_survives_a_repeated_start_and_an_engine_restart() {
     rig.kill_engine();
     rig.start();
     let mut client = rig.client();
-    assert_ne!(client.pane(&terminal)["state"], "dead");
+    let found = client.pane(&terminal);
+    assert_ne!(found["state"], "dead", "{found}");
     assert_eq!(login_phase(&mut client, &pane), "waiting");
     assert_eq!(
         start_login(&mut client, &pane, "login-start-after-restart"),

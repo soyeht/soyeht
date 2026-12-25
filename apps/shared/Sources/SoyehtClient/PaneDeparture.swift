@@ -28,6 +28,7 @@ extension EngineClient {
     guard !closedPaneIds.contains(pane.paneId) else { return false }
     paneStore.upsert(pane)
     paneSizes.holderChanged(pane.paneId)
+    renderedViews.paneChanged(pane)
     return true
   }
 
@@ -36,7 +37,7 @@ extension EngineClient {
   func perform(onPane paneId: String, _ action: @escaping @MainActor () async throws -> Void) {
     Task {
       do { try await action() } catch {
-        if !absorbMissingPane(paneId, error) { problem = error.localizedDescription }
+        if !absorbMissingPane(paneId, error) { tell(error) }
       }
     }
   }
@@ -68,7 +69,7 @@ extension EngineClient {
     guard let paneId else { return }
     closedPaneIds.insert(paneId)
     avatarPanes.close(paneId)
-    renderedViews.forget(paneId)
+    renderedViews.remove(paneId)
     paneSizes.forget(paneId)
     let closing = pane(paneId)
     let workspaceId = closing?.workspaceId
@@ -111,7 +112,7 @@ extension EngineClient {
     _ error: any Error, kind: String, key: String, rereading paneId: String? = nil
   ) {
     guard let failure = error as? ClientFailure, failure.isTransient else {
-      problem = error.localizedDescription
+      tell(error)
       return
     }
     ClientDiagnostics.reportOnce(

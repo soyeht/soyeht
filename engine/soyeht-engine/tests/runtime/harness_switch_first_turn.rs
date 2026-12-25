@@ -4,10 +4,12 @@
 use super::*;
 
 /// The turn ends only when the test releases it, after a first sign of the agent.
-const HELD: &str = "quiet-then-resume";
+const HELD: &str = HELD_TURN;
 const HELD_REPLY: &str = "Resumed after the quiet interval";
 /// The agent works on the package without a sign of it: usage and a command list, no output.
 const NO_SIGN: &str = "silent-no-output";
+/// The prompts that wait when the person switches.
+pub(super) const WAITING: [&str; 2] = ["first-waiting", "second-waiting"];
 const DONE: &str = "pane.harness_switch_done";
 const FAILED: &str = "pane.harness_switch_failed";
 const TIME_IS_OVER: &str = "test-harness-switch-time-is-over";
@@ -40,6 +42,23 @@ fn switch(client: &mut Client, pane: &str) -> String {
     result["newSessionId"].as_str().unwrap().to_owned()
 }
 
+/// Starts the next agent with `arguments` too, from its next start on.
+fn give_the_next_agent(rig: &Rig, arguments: &[&str]) {
+    let mut harnesses: Value =
+        serde_json::from_slice(&fs::read(rig.path.join("harnesses.json")).unwrap()).unwrap();
+    let next = harnesses
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry["id"] == "next-agent")
+        .unwrap();
+    next["args"]
+        .as_array_mut()
+        .unwrap()
+        .extend(arguments.iter().map(|argument| json!(argument)));
+    rig.write_harnesses(&harnesses);
+}
+
 /// Lets the turn that runs `HELD` in `session` go on to its end.
 fn release(rig: &Rig, session: &str) {
     let marker = format!("next-native/{HELD}-{session}.release");
@@ -57,7 +76,7 @@ fn wait_until_begun(rig: &Rig, script: &str) {
     });
 }
 
-fn queue_texts(client: &mut Client, pane: &str) -> Vec<String> {
+pub(super) fn queue_texts(client: &mut Client, pane: &str) -> Vec<String> {
     client.call("pane.queue.list", json!({"paneId":pane,"limit":64}))["items"]
         .as_array()
         .unwrap()
@@ -201,7 +220,9 @@ fn a_permission_the_new_agent_asks_for_in_its_first_turn_is_asked_of_the_person(
 #[test]
 fn a_file_the_new_agent_reads_in_its_first_turn_is_served() {
     let (rig, mut client, pane) = handover("");
-    let note = rig.path.join("first-turn-note.txt");
+    // By the folder the agent was given: the rig's own spelling has a link in it on macOS.
+    let folder = client.pane(&pane)["cwd"].as_str().unwrap().to_owned();
+    let note = Path::new(&folder).join("first-turn-note.txt");
     fs::write(&note, "from the workspace").unwrap();
     fs::write(
         rig.path.join("next-native/first-turn"),
@@ -272,20 +293,8 @@ fn a_first_turn_that_outlives_the_time_of_the_switch_goes_on() {
 #[test]
 fn the_commands_the_new_agent_announces_at_start_up_are_the_panes() {
     let (rig, mut client, pane) = handover(HELD);
-    let mut harnesses: Value =
-        serde_json::from_slice(&fs::read(rig.path.join("harnesses.json")).unwrap()).unwrap();
-    let next = harnesses
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|entry| entry["id"] == "next-agent")
-        .unwrap();
     // Announced once, before the answer that names the session: the earliest a list can come.
-    next["args"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("--updates-around-results"));
-    rig.write_harnesses(&harnesses);
+    give_the_next_agent(&rig, &["--updates-around-results"]);
 
     let session = switch(&mut client, &pane);
     let commands = client.call("pane.commands.list", json!({"paneId":pane}));
@@ -301,26 +310,102 @@ fn the_commands_the_new_agent_announces_at_start_up_are_the_panes() {
     client.wait_state(&pane, "idle");
 }
 
-/// Queues two prompts behind a turn that runs, so that the package of the switch takes them in,
-/// and switches.
-fn switch_with_two_waiting(client: &mut Client, pane: &str) -> String {
+/// Queues two prompts behind a turn that runs, so that the package of the switch takes them in.
+/// The first has `attachments`.
+fn queue_two_behind_a_turn(client: &mut Client, pane: &str, attachments: &Value) {
     client.call(
         "pane.prompt",
         json!({"paneId":pane,"text":"slow","idempotencyKey":"active"}),
     );
     client.wait_state(pane, "working");
-    for text in ["first-waiting", "second-waiting"] {
-        let queued = client.call(
-            "pane.prompt",
-            json!({"paneId":pane,"text":text,"idempotencyKey":text}),
-        );
+    for text in WAITING {
+        let mut prompt = json!({"paneId":pane,"text":text,"idempotencyKey":text});
+        if text == WAITING[0] && !attachments.is_null() {
+            prompt["attachments"] = attachments.clone();
+        }
+        let queued = client.call("pane.prompt", prompt);
         assert_eq!(queued["queued"], true);
     }
+}
+
+/// The same, and switches.
+pub(super) fn switch_with_two_waiting(client: &mut Client, pane: &str) -> String {
+    queue_two_behind_a_turn(client, pane, &Value::Null);
     switch(client, pane)
 }
 
+/// The places of the user rows that say `text`.
+pub(super) fn asked_at(items: &[Value], text: &str) -> Vec<usize> {
+    (0..items.len())
+        .filter(|at| items[*at]["role"] == "user" && items[*at]["text"] == text)
+        .collect()
+}
+
+/// What a client shows of the two prompts, which reads the queue and then the transcript: each is
+/// in one of them. Returns the queue and the transcript it read.
+fn assert_both_on_screen(client: &mut Client, pane: &str) -> (Vec<String>, Vec<Value>) {
+    let queue = queue_texts(client, pane);
+    let items = transcript_items(client, pane);
+    for text in WAITING {
+        let rows = asked_at(&items, text).len();
+        assert!(rows <= 1, "{text} has {rows} rows: {items:?}");
+        assert!(
+            rows == 1 || queue.iter().any(|waiting| waiting == text),
+            "{text} is nowhere: {queue:?} {items:?}"
+        );
+    }
+    (queue, items)
+}
+
+/// Contract 04, R17: the prompts that a switch gives to the new agent inside the package have their
+/// rows from the commit that takes them out of the queue.
+#[test]
+fn the_prompts_in_the_package_are_on_screen_at_every_moment_of_the_switch() {
+    let (rig, mut client, pane) = handover(HELD);
+    let notes = json!([{"kind":"text","name":"notes.md","mimeType":"text/markdown","bytes":"9",
+        "data":STANDARD.encode("# Notes\n\n")}]);
+    queue_two_behind_a_turn(&mut client, &pane, &notes);
+    let mut reader = rig.client();
+    let request = client.send("pane.harness.switch", switch_params(&pane));
+    eventually("the switch did not commit", || {
+        let (_, items) = assert_both_on_screen(&mut reader, &pane);
+        if items.iter().any(|item| item["kind"] == "handover") {
+            Ok(())
+        } else {
+            Err(format!("{items:?}"))
+        }
+    });
+    let switched = client.wait(request);
+    let session = switched["result"]["newSessionId"].as_str().unwrap();
+
+    // The new agent works on them: they left the queue, and stand after the marker in their order.
+    let (queue, items) = assert_both_on_screen(&mut reader, &pane);
+    assert!(queue.is_empty(), "{queue:?}");
+    let marker = items.iter().position(|item| item["kind"] == "handover");
+    let places = WAITING.map(|text| asked_at(&items, text)[0]);
+    assert!(
+        marker.unwrap() < places[0] && places[0] < places[1],
+        "{items:?}"
+    );
+    let files = places.map(|at| items[at]["attachments"].as_array().map_or(0, Vec::len));
+    assert_eq!(files, [1, 0], "{items:?}");
+
+    release(&rig, session);
+    wait_for_transcript(&mut client, &pane, "the turn did not go on", |item| {
+        item["text"] == HELD_REPLY
+    });
+    client.wait_state(&pane, "idle");
+    let (queue, items) = assert_both_on_screen(&mut reader, &pane);
+    assert!(queue.is_empty(), "{queue:?}");
+    let reply = items.iter().position(|item| item["text"] == HELD_REPLY);
+    assert!(
+        asked_at(&items, WAITING[1])[0] < reply.unwrap(),
+        "{items:?}"
+    );
+}
+
 /// Waits until the queue holds the two prompts again, in their order, and waits for the person.
-fn wait_for_the_prompts_back(client: &mut Client, pane: &str) {
+pub(super) fn wait_for_the_prompts_back(client: &mut Client, pane: &str) {
     eventually("the prompts did not come back", || {
         let queue = client.call("pane.queue.list", json!({"paneId":pane,"limit":64}));
         let texts: Vec<&str> = queue["items"]
@@ -329,7 +414,7 @@ fn wait_for_the_prompts_back(client: &mut Client, pane: &str) {
             .iter()
             .map(|item| item["text"].as_str().unwrap())
             .collect();
-        if texts == ["first-waiting", "second-waiting"] && queue["paused"] == true {
+        if texts == WAITING && queue["paused"] == true {
             Ok(())
         } else {
             Err(queue.to_string())
@@ -337,8 +422,21 @@ fn wait_for_the_prompts_back(client: &mut Client, pane: &str) {
     });
 }
 
+/// The two prompts are in the waiting list again and keep the one row the switch wrote. The row
+/// does not name its prompt: a client hides a waiting prompt that a row names.
+pub(super) fn assert_back_with_their_rows(client: &mut Client, pane: &str) -> Vec<Value> {
+    let (queue, items) = assert_both_on_screen(client, pane);
+    assert_eq!(queue, WAITING);
+    for text in WAITING {
+        let rows = asked_at(&items, text);
+        assert_eq!(rows.len(), 1, "{text}: {items:?}");
+        assert!(items[rows[0]]["promptId"].is_null(), "{items:?}");
+    }
+    items
+}
+
 /// Gives the queue back and waits until the new agent has answered both prompts, once each.
-fn resume_and_wait_for_both(client: &mut Client, pane: &str) {
+pub(super) fn resume_and_wait_for_both(client: &mut Client, pane: &str) {
     client.call(
         "pane.queue.resume",
         json!({"paneId":pane,"idempotencyKey":"resume"}),
@@ -347,12 +445,12 @@ fn resume_and_wait_for_both(client: &mut Client, pane: &str) {
         item["text"] == "Echo: second-waiting"
     });
     let items = transcript_items(client, pane);
-    for text in ["first-waiting", "second-waiting"] {
-        let asked = items
-            .iter()
-            .filter(|item| item["role"] == "user" && item["text"] == text)
-            .count();
-        assert_eq!(asked, 1, "{text} is not in the transcript once: {items:?}");
+    for text in WAITING {
+        assert_eq!(
+            asked_at(&items, text).len(),
+            1,
+            "{text} is not in the transcript once: {items:?}"
+        );
         let answer = format!("Echo: {text}");
         assert!(items.iter().any(|item| item["text"] == *answer));
     }
@@ -365,12 +463,31 @@ fn the_prompts_in_the_package_come_back_when_the_first_turn_fails() {
     wait_for_the_prompts_back(&mut client, &pane);
     let failed = client.pane(&pane);
     assert_eq!(failed["agent"]["harness"], "next-agent");
-    let said = transcript_items(&mut client, &pane);
+    let said = assert_back_with_their_rows(&mut client, &pane);
     assert!(said.iter().any(|item| item["text"] == "Started on it."));
     assert_eq!(ended(&rig, "error"), 1);
     // The switch was over before the turn failed, so its failure is the turn's alone.
     assert_ended_once(&rig, DONE);
     resume_and_wait_for_both(&mut client, &pane);
+}
+
+/// The new agent asks for sign-in in its first turn: the prompts wait for it with the rows they
+/// have, and the notice that explains the wait comes once, after them.
+#[test]
+fn the_prompts_in_the_package_wait_with_the_notice_when_the_first_turn_asks_for_sign_in() {
+    let (rig, mut client, pane) = handover("auth-expired-with-chunk");
+    switch_with_two_waiting(&mut client, &pane);
+    wait_for_the_prompts_back(&mut client, &pane);
+    let items = assert_back_with_their_rows(&mut client, &pane);
+    let notices: Vec<usize> = (0..items.len())
+        .filter(|at| {
+            let text = items[*at]["text"].as_str().unwrap_or_default();
+            text.starts_with("Sign-in is required")
+        })
+        .collect();
+    assert_eq!(notices.len(), 1, "{items:?}");
+    assert!(asked_at(&items, WAITING[1])[0] < notices[0], "{items:?}");
+    assert_ended_once(&rig, DONE);
 }
 
 #[test]
@@ -388,6 +505,91 @@ fn the_prompts_in_the_package_come_back_when_the_agent_is_lost_in_the_first_turn
     assert_ended_once(&rig, DONE);
     wait_until("the agent to start again", || client.agent_started(&pane));
     resume_and_wait_for_both(&mut client, &pane);
+}
+
+/// The agent that keeps its sessions in `folder` was given the conversation without `texts`, which
+/// waited in the queue then, and ran each of them once in `session`. Returns what it was given.
+pub(super) fn assert_each_ran_once_after_the_package(
+    rig: &Rig,
+    (folder, session): (&str, &str),
+    texts: &[&str],
+) -> String {
+    let file = rig.path.join(folder).join(format!("{session}.json"));
+    eventually("the prompts did not run once each", || {
+        let saved: Value = fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let asked: Vec<&str> = saved["history"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|turn| turn[0].as_str())
+            .collect();
+        let (package, prompts) = asked.split_first().ok_or("nothing ran")?;
+        assert!(package.contains("[last messages]"), "{package}");
+        for text in texts {
+            assert!(!package.contains(text), "{text} is delivered: {package}");
+        }
+        if prompts == texts {
+            Ok((*package).to_owned())
+        } else {
+            Err(format!("{prompts:?}"))
+        }
+    })
+}
+
+#[test]
+fn a_second_switch_does_not_give_the_prompts_that_came_back_as_delivered() {
+    let (rig, mut client, pane) = handover("fail-after-output");
+    switch_with_two_waiting(&mut client, &pane);
+    wait_for_the_prompts_back(&mut client, &pane);
+    // The pane is busy until the engine has closed the process that the first switch left. A refused
+    // request is not recorded, so the same key asks anew.
+    let again = eventually("the pane did not take a second switch", || {
+        let answer = client.request(
+            "pane.harness.switch",
+            json!({"paneId":pane,"harness":"chunked-agent","idempotencyKey":"again"}),
+        );
+        match answer.get("error") {
+            None => Ok(answer["result"].clone()),
+            Some(error) if error["data"]["kind"] == "pane_busy" => Err(error.to_string()),
+            Some(error) => panic!("{error}"),
+        }
+    });
+    client.wait_state(&pane, "idle");
+    // The person's hold stays, so the prompts are not in the package either as waiting ones.
+    assert_back_with_their_rows(&mut client, &pane);
+    resume_and_wait_for_both(&mut client, &pane);
+    let session = again["newSessionId"].as_str().unwrap();
+    assert_each_ran_once_after_the_package(&rig, ("chunked-native", session), &WAITING);
+}
+
+#[test]
+fn a_session_lost_in_the_first_turn_does_not_give_the_prompts_as_delivered() {
+    let (mut rig, mut client, pane) = handover(HELD);
+    give_the_next_agent(&rig, &["--load", "missing"]);
+    let lost = switch_with_two_waiting(&mut client, &pane);
+    drop(client);
+    rig.kill_engine();
+    rig.restart_ptyd();
+    // The package of the lost session is answered like any prompt.
+    fs::remove_file(rig.path.join("next-native/first-turn")).unwrap();
+    rig.start();
+    let mut client = rig.client();
+    let mut session = String::new();
+    wait_until("a new session in place of the lost one", || {
+        let view = client.pane(&pane);
+        session = view["agent"]["sessionId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        !session.is_empty() && session != lost && view["agent"]["queuePaused"] == true
+    });
+    let queue = queue_texts(&mut client, &pane);
+    assert!(queue.ends_with(&WAITING.map(str::to_owned)), "{queue:?}");
+    resume_and_wait_for_both(&mut client, &pane);
+    assert_each_ran_once_after_the_package(&rig, ("next-native", &session), &WAITING);
 }
 
 #[test]

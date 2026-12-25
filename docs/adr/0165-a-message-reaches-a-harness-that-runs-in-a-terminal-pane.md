@@ -846,10 +846,10 @@ sending and the retry and confirmation rules are not cut.
 
 The design above decides "safe to type" from the screen alone. Two pieces written since say it
 better. The hooks a harness is given at its launch say when it is started, at work, asking a
-question or back at its prompt, and the engine types a person's message from that in two checked
-writes (contract 28, section 5, and ADR 0194; pull request 534, open on this date). The engine also
-reads the rows a pane's screen shows, to hold a question's answer to the dialog on it (ADR 0194;
-pull request 545, merged on 2026-12-22).
+question or back at its prompt, and the engine types a person's message from that, into the input
+prompt it sees on the screen, in two checked writes (contract 28, section 5, and ADR 0194). The
+engine also reads the rows a pane's screen shows, to hold a question's answer to the dialog on it
+(ADR 0194).
 
 So slice 3 (a terminal model off the lock with its own paste-mode tracking, a profile per harness, a
 decision function, a guarded write and an echo check) and slice 4 (1000 labelled screens per harness

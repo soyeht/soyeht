@@ -1,63 +1,49 @@
 //! Terminal output keeps flowing while a slow external source blocks (ADR 0079).
-//! The fixture is a POSIX shell script that sleeps, so the check runs where there is a
-//! shell; the lock rule itself is the same on every system.
+//! The fixture is a POSIX shell script that waits until the test lets it go, so the check runs
+//! where there is a shell; the lock rule itself is the same on every system.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 #[path = "support/disk_gate.rs"]
 mod disk_gate;
+#[path = "support/holds.rs"]
+mod holds;
 mod support;
 
 use disk_gate::{Gate, reply_after_the_others};
+use holds::{Holds, HostStoodStill, MEASURE, TICK, in_a_quiet_window, request};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    os::unix::fs::PermissionsExt,
-    process::Command,
-    thread,
-    time::{Duration, Instant},
-};
-use support::{Client, Rig, Ticker, longest_gap, wait_until};
+use soyeht_platform::testing::Held;
+use soyeht_protocol::event;
+use std::{fs, path::Path, process::Command, thread, time::Duration};
+use support::{Client, Rig, Ticker, wait_until, waits_while_held, write_script};
 
-/// How long the fake usage source blocks. Before ADR 0079 the engine held its
-/// Core lock for all of it, and no terminal output reached any client.
-const SLOW_SOURCE: Duration = Duration::from_secs(5);
-/// A window with no slow work, measured first on the same rig and load.
-const CONTROL_WINDOW: Duration = Duration::from_secs(2);
-/// A gap under the slow source is allowed this many times the control gap,
-/// for scheduling noise on a loaded machine.
-const CONTROL_FACTOR: u32 = 4;
-/// The floor of the allowed gap, so a very quiet control does not make the
-/// bound flaky.
-const GAP_FLOOR: Duration = Duration::from_millis(750);
-/// The ceiling of the allowed gap: half the blocking source, so the old
-/// behaviour (one gap as long as the source) can never pass.
-const GAP_CEILING: Duration = Duration::from_millis(2_500);
-
-fn install_slow_usage_source(rig: &Rig) {
-    let directory = rig.usage_readers();
-    fs::create_dir_all(&directory).unwrap();
-    let source = directory.join("second-source");
-    fs::write(
-        &source,
-        format!("#!/bin/sh\nexec sleep {}\n", SLOW_SOURCE.as_secs()),
-    )
-    .unwrap();
-    fs::set_permissions(&source, fs::Permissions::from_mode(0o755)).unwrap();
+/// A rig that tells of every hold of the Core lock ([`Holds`]).
+fn measured() -> Rig {
+    Rig::with_environment(&[MEASURE])
 }
 
 /// The agent asks for a file as `prompt` says, its `method` is held at the disk, and the others are
 /// served meanwhile. What the agent was told.
-fn answer_after_the_others(note: &str, method: &str, prompt: &str) -> String {
-    let rig = Rig::new();
-    let path = rig.path.join("agent-note.txt");
-    fs::write(&path, note).unwrap();
+fn answer_after_the_others(
+    note: &str,
+    method: &str,
+    prompt: &str,
+) -> Result<String, HostStoodStill> {
+    let rig = measured();
     let (mut client, pane) = rig.agent();
+    // The agent names the file by the folder it was given, which holds no link: the rig's own does
+    // on macOS.
+    let folder = client.pane(&pane)["cwd"].as_str().unwrap().to_owned();
+    let path = Path::new(&folder).join("agent-note.txt");
+    fs::write(&path, note).unwrap();
     let text = format!("{prompt}:{}", path.display());
+    let holds = Holds::from_now(&rig);
     disk_gate::others_served_during(&rig, method, || {
         let prompt = json!({"paneId":pane,"text":text,"idempotencyKey":"file"});
         client.call("pane.prompt", prompt)
     });
+    let short = holds.all_short(&[request("pane.prompt"), TICK]);
     client.wait_state(&pane, "idle");
     let mut told = None;
     wait_until("the agent says what it was told", || {
@@ -68,35 +54,47 @@ fn answer_after_the_others(note: &str, method: &str, prompt: &str) -> String {
         told.is_some()
     });
     let told = told.unwrap()["text"].as_str().unwrap().to_owned();
-    format!("{told}\n{}", fs::read_to_string(&path).unwrap())
+    short.map(|()| format!("{told}\n{}", fs::read_to_string(&path).unwrap()))
 }
 
 /// A write is flushed twice before it is done, which takes as long as the disk needs.
 #[test]
 fn the_write_of_an_agent_holds_back_nobody_else() {
-    let told = answer_after_the_others("before\n", "fs/write_text_file", "fs-write");
+    let told =
+        in_a_quiet_window(|| answer_after_the_others("before\n", "fs/write_text_file", "fs-write"));
     assert_eq!(told, "fs/write_text_file: {}\nattacker\n");
 }
 
 #[test]
 fn the_read_of_an_agent_holds_back_nobody_else() {
-    let told = answer_after_the_others("before\n", "fs/read_text_file", "fs-read");
+    let told =
+        in_a_quiet_window(|| answer_after_the_others("before\n", "fs/read_text_file", "fs-read"));
     let read = "fs/read_text_file: {\"content\":\"before\\n\"}\nbefore\n";
     assert_eq!(told, read);
 }
 
+/// Before ADR 0079 the engine held its Core lock for as long as a usage source took, and no
+/// terminal output reached any client. This one does not answer until the test lets it go; the
+/// engine gives up on it by itself after 15 seconds, so the end of the refresh is checked too.
 #[test]
 fn terminal_output_keeps_flowing_while_a_usage_source_blocks() {
-    let rig = Rig::new();
-    install_slow_usage_source(&rig);
+    in_a_quiet_window(output_flows_while_a_usage_source_blocks);
+}
+
+fn output_flows_while_a_usage_source_blocks() -> Result<(), HostStoodStill> {
+    let rig = measured();
+    let marker = rig.path.join("test-hold-usage");
+    fs::create_dir_all(rig.usage_readers()).unwrap();
+    write_script(
+        &rig.usage_readers().join("second-source"),
+        &format!("#!/bin/sh\n{}\n", waits_while_held(&marker, "source")),
+    );
     let mut client = rig.client();
     let (_, pane) = client.create(&rig);
     let ticker = Ticker::start(&rig, &mut client, &pane);
-    let control_start = Instant::now();
-    thread::sleep(CONTROL_WINDOW);
-    let control_end = Instant::now();
 
-    let slow_start = Instant::now();
+    let source = Held::at(marker).unwrap();
+    let holds = Holds::from_now(&rig);
     let refresh = thread::spawn({
         let mut caller = rig.client();
         move || {
@@ -106,46 +104,27 @@ fn terminal_output_keeps_flowing_while_a_usage_source_blocks() {
             )
         }
     });
-    // Another connection's request is answered while the source blocks.
-    thread::sleep(Duration::from_millis(500));
-    let status_started = Instant::now();
-    let status = client.call("engine.status", json!({}));
-    let status_latency = status_started.elapsed();
-    let reply: Value = refresh.join().unwrap();
-    let slow_end = Instant::now();
-    let arrivals = ticker.finish();
-
-    let refresh_duration = slow_end - slow_start;
-    let control_gap = longest_gap(&arrivals, control_start, control_end);
-    let slow_gap = longest_gap(&arrivals, slow_start, slow_end);
-    let allowed = (control_gap * CONTROL_FACTOR).clamp(GAP_FLOOR, GAP_CEILING);
-    eprintln!(
-        "core lock: refresh={refresh_duration:?} control_gap={control_gap:?} slow_gap={slow_gap:?} allowed={allowed:?} status_latency={status_latency:?} frames={}",
-        arrivals.len()
+    wait_until("the usage source is read", || source.reached("source"));
+    // Terminal output, and the requests of another connection.
+    ticker.assert_flowing(&mut client);
+    assert!(
+        !refresh.is_finished(),
+        "nothing came before the usage source ended"
     );
+    let short = holds.all_short(&[request("usage.refresh"), TICK]);
+    drop(source);
+    ticker.finish();
+    let reply = refresh.join().unwrap();
     assert!(reply.get("error").is_none(), "{reply}");
     assert_eq!(reply["result"]["providers"][0]["state"], "unavailable");
-    assert!(
-        refresh_duration >= SLOW_SOURCE - Duration::from_millis(500),
-        "the fake usage source did not block: {refresh_duration:?}"
-    );
-    assert!(status["generation"].is_number());
-    assert!(
-        status_latency < GAP_CEILING,
-        "another connection waited behind the usage source: {status_latency:?}"
-    );
-    assert!(
-        slow_gap <= allowed,
-        "terminal output stalled for {slow_gap:?} behind the usage source (control {control_gap:?})"
-    );
+    short
 }
 
-/// How long the supervisor stays stopped: longer than its client waits for an answer
-/// (`soyeht_ptyd::client::IO_TIMEOUT`, five seconds), so the calls in flight time out and the
-/// connection is dropped while the supervisor still holds their requests. The engine's tick asks
-/// it for output every few milliseconds, so before ADR 0117 the Core lock was held for that
-/// whole wait, and several waits in a row.
-const STOPPED_FOR: Duration = Duration::from_millis(6_500);
+/// How many requests must be answered while the engine waits for the stopped supervisor, and the
+/// pause between them. They take one of the five seconds such a wait lasts
+/// (`soyeht_ptyd::client::IO_TIMEOUT`), so a host that stalls has the other four.
+const ANSWERS: usize = 20;
+const BETWEEN: Duration = Duration::from_millis(50);
 
 /// Stops the supervisor process, and continues it when dropped, so a failed assertion does not
 /// leave a stopped process behind.
@@ -173,30 +152,60 @@ impl Drop for Stopped {
     }
 }
 
-/// Stops the supervisor for [`STOPPED_FOR`] and returns the longest wait of a status request on
-/// another connection in that time. The tick's reads are waiting for the supervisor meanwhile,
-/// and so is whatever `meanwhile` starts once the supervisor is stopped.
-fn worst_status_latency_while_the_supervisor_is_stopped(
-    rig: &Rig,
-    other: &mut support::Client,
-    meanwhile: impl FnOnce(),
-) -> Duration {
-    assert!(other.call("engine.status", json!({}))["generation"].is_number());
-    let stopped = Stopped::new(rig.ptyd.id());
-    meanwhile();
-    thread::sleep(Duration::from_millis(300));
-    let window = Instant::now() + STOPPED_FOR;
-    let mut worst = Duration::ZERO;
-    while Instant::now() < window {
-        let started = Instant::now();
-        let status = other.call("engine.status", json!({}));
-        worst = worst.max(started.elapsed());
-        assert!(status["generation"].is_number());
-        thread::sleep(Duration::from_millis(50));
+/// Asks for the status until `ended`, at most [`ANSWERS`] times; how many were answered before it.
+fn answers_before(other: &mut Client, ended: impl Fn(&Client) -> bool) -> usize {
+    for answered in 0..ANSWERS {
+        assert!(other.call("engine.status", json!({}))["generation"].is_number());
+        if ended(other) {
+            return answered;
+        }
+        thread::sleep(BETWEEN);
     }
+    ANSWERS
+}
+
+/// Stops the supervisor and proves that another connection's requests go on while the engine
+/// waits for it, twice: for the answer to the call in flight, until that call times out and the
+/// link is lost, and then for the welcome to a new connection, until that attempt fails. The
+/// engine's own reads are waiting meanwhile, and so is whatever `meanwhile` starts once the
+/// supervisor is stopped. An engine that waited with the Core lock held (it did, before ADR 0117)
+/// answers next to nothing before the end of each wait, however long the host makes it. A single
+/// shorter wait would let all of them pass, so no hold of the lock may be long either: not the one
+/// that takes `asked`, the request of `meanwhile`, nor a turn of the tick.
+fn requests_go_on_while_the_supervisor_is_stopped(
+    rig: &Rig,
+    asked: Option<&str>,
+    meanwhile: impl FnOnce(),
+) -> Result<(), HostStoodStill> {
+    let mut other = rig.subscribed_client();
+    // How often the engine has said that it could not connect: once more when an attempt fails.
+    let refusals = || {
+        let log = fs::read_to_string(rig.path.join("engine.log")).unwrap();
+        log.matches("engine.supervisor_unavailable").count()
+    };
+    let before = refusals();
+    let stopped = Stopped::new(rig.ptyd.id());
+    let holds = Holds::from_now(rig);
+    meanwhile();
+    let lost = |other: &Client| !other.notifications(event::PTYD_LOST).is_empty();
+    let answered = answers_before(&mut other, lost);
+    assert_eq!(
+        answered, ANSWERS,
+        "requests waited behind a call to the stopped supervisor"
+    );
+    wait_until("the call times out", || {
+        other.call("engine.status", json!({}));
+        lost(&other)
+    });
+    let answered = answers_before(&mut other, |_| refusals() > before);
+    assert_eq!(
+        answered, ANSWERS,
+        "requests waited behind a connection to the stopped supervisor"
+    );
+    let expected: Vec<_> = asked.map(request).into_iter().chain([TICK]).collect();
+    let short = holds.all_short(&expected);
     drop(stopped);
-    eprintln!("core lock: worst status latency with the supervisor stopped = {worst:?}");
-    worst
+    short
 }
 
 fn prompt_with_a_file(pane: &str) -> Value {
@@ -208,9 +217,29 @@ fn prompt_with_a_file(pane: &str) -> Value {
 /// A message carries up to 20 MiB of files, each flushed before the message is queued.
 #[test]
 fn writing_the_files_of_a_message_holds_back_nobody_else() {
-    let rig = Rig::new();
+    in_a_quiet_window(others_go_on_while_files_are_written);
+}
+
+fn others_go_on_while_files_are_written() -> Result<(), HostStoodStill> {
+    let rig = measured();
     let (mut client, pane) = rig.agent();
     let params = prompt_with_a_file(&pane);
+    let holds = Holds::from_now(&rig);
+    let reply = disk_gate::reply_after_the_others(&rig, &mut client, "pane.prompt", params);
+    let short = holds.all_short(&[request("pane.prompt")]);
+    assert_eq!(reply["result"]["queued"], true, "{reply}");
+    short
+}
+
+/// A file already on this computer is only looked up, but its disk can be as slow as any other.
+#[test]
+fn finding_a_file_a_message_names_holds_back_nobody_else() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let file = rig.path.join("report.pdf");
+    fs::write(&file, b"report").unwrap();
+    let params = json!({"paneId":pane,"text":"look at this","idempotencyKey":"named","attachments":[
+        {"kind":"file","name":"report.pdf","mimeType":"application/pdf","bytes":"6","path":file}]});
     let reply = disk_gate::reply_after_the_others(&rig, &mut client, "pane.prompt", params);
     assert_eq!(reply["result"]["queued"], true, "{reply}");
 }
@@ -234,17 +263,16 @@ fn reading_the_files_of_the_next_message_holds_back_nobody_else() {
 
 #[test]
 fn a_supervisor_that_stops_answering_does_not_stall_requests_that_do_not_need_it() {
-    let rig = Rig::new();
+    in_a_quiet_window(requests_go_on_beside_a_terminal);
+}
+
+fn requests_go_on_beside_a_terminal() -> Result<(), HostStoodStill> {
+    let rig = measured();
     let mut client = rig.client();
     let (_, pane) = client.create(&rig);
-    let mut other = rig.client();
 
-    let worst = worst_status_latency_while_the_supervisor_is_stopped(&rig, &mut other, || {});
+    let short = requests_go_on_while_the_supervisor_is_stopped(&rig, None, || {});
 
-    assert!(
-        worst < GAP_FLOOR,
-        "a request waited {worst:?} behind the stopped supervisor"
-    );
     // The engine connects again once the supervisor answers, and the terminal works: the
     // requests that timed out are not answered to the ones after them.
     let mut attempt = 0;
@@ -256,22 +284,22 @@ fn a_supervisor_that_stops_answering_does_not_stall_requests_that_do_not_need_it
         );
         reply.get("error").is_none()
     });
+    short
 }
 
 /// An agent polls the supervisor for its output, its terminals and its language servers on every
 /// tick (ADR 0119); that wait is off the lock too.
 #[test]
 fn a_supervisor_that_stops_answering_does_not_stall_requests_while_an_agent_polls_it() {
-    let rig = Rig::new();
+    in_a_quiet_window(requests_go_on_while_an_agent_is_polled);
+}
+
+fn requests_go_on_while_an_agent_is_polled() -> Result<(), HostStoodStill> {
+    let rig = measured();
     let (mut client, pane) = rig.agent();
-    let mut other = rig.client();
 
-    let worst = worst_status_latency_while_the_supervisor_is_stopped(&rig, &mut other, || {});
+    let short = requests_go_on_while_the_supervisor_is_stopped(&rig, None, || {});
 
-    assert!(
-        worst < GAP_FLOOR,
-        "a request waited {worst:?} behind the stopped supervisor"
-    );
     // The agent is polled again once the supervisor answers, and answers a prompt.
     client.call(
         "pane.prompt",
@@ -279,20 +307,25 @@ fn a_supervisor_that_stops_answering_does_not_stall_requests_while_an_agent_poll
     );
     client.wait_state(&pane, "idle");
     assert!(client.pane(&pane)["agent"]["sessionId"].is_string());
+    short
 }
 
 /// A pane that is created while the supervisor is stopped asks it for the process, and that wait
 /// is off the lock too (ADR 0126): the reply waits, the other connections do not.
 #[test]
 fn a_supervisor_that_stops_answering_does_not_stall_requests_while_a_pane_starts() {
-    let rig = Rig::new();
+    in_a_quiet_window(requests_go_on_while_a_pane_starts);
+}
+
+fn requests_go_on_while_a_pane_starts() -> Result<(), HostStoodStill> {
+    let rig = measured();
     let mut client = rig.client();
     let (workspace, _) = client.create(&rig);
     let mut other = rig.client();
     let mut creator = rig.client();
 
     let mut created = None;
-    let worst = worst_status_latency_while_the_supervisor_is_stopped(&rig, &mut other, || {
+    let short = requests_go_on_while_the_supervisor_is_stopped(&rig, Some("pane.create"), || {
         created = Some(thread::spawn(move || {
             creator.call(
                 "pane.create",
@@ -302,10 +335,6 @@ fn a_supervisor_that_stops_answering_does_not_stall_requests_while_a_pane_starts
         }));
     });
 
-    assert!(
-        worst < GAP_FLOOR,
-        "a request waited {worst:?} behind the pane that was starting"
-    );
     // The pane exists whatever happened to its first start, and gets its process once the
     // supervisor answers again: the tick starts it, or the reconciliation of the new link does.
     let pane = created.unwrap().join().unwrap()["paneId"]
@@ -316,27 +345,27 @@ fn a_supervisor_that_stops_answering_does_not_stall_requests_while_a_pane_starts
         "the pane started while the supervisor was stopped has a process",
         || !other.pane(&pane)["pid"].is_null(),
     );
+    short
 }
 
 /// A prompt is delivered to the agent's process page by page; each page waits for the
 /// supervisor off the lock too (ADR 0126).
 #[test]
 fn a_supervisor_that_stops_answering_does_not_stall_requests_while_a_prompt_is_delivered() {
-    let rig = Rig::new();
-    let (mut client, pane) = rig.agent();
-    let mut other = rig.client();
+    in_a_quiet_window(requests_go_on_while_a_prompt_is_delivered);
+}
 
-    let worst = worst_status_latency_while_the_supervisor_is_stopped(&rig, &mut other, || {
+fn requests_go_on_while_a_prompt_is_delivered() -> Result<(), HostStoodStill> {
+    let rig = measured();
+    let (mut client, pane) = rig.agent();
+
+    let short = requests_go_on_while_the_supervisor_is_stopped(&rig, Some("pane.prompt"), || {
         client.call(
             "pane.prompt",
             json!({"paneId":pane,"text":"while stopped","idempotencyKey":"prompt-while-stopped"}),
         );
     });
 
-    assert!(
-        worst < GAP_FLOOR,
-        "a request waited {worst:?} behind the delivery of a prompt"
-    );
     // The prompt is delivered once the supervisor answers again, and the agent answers it.
     client.wait_state(&pane, "idle");
     wait_until("the prompt reached the agent", || {
@@ -344,6 +373,7 @@ fn a_supervisor_that_stops_answering_does_not_stall_requests_while_a_prompt_is_d
             .iter()
             .any(|message| message["role"] == "user" && message["text"] == "while stopped")
     });
+    short
 }
 
 /// The user's skill `name`, which an agent gave a folder of its own, and the folder of the skill.
@@ -421,4 +451,56 @@ fn a_skill_being_removed_is_changed_by_nobody_else() {
     let reply = asker.wait(delete);
     assert_eq!(reply["result"]["removed"], true, "{reply}");
     assert!(!folder.exists());
+}
+
+/// The limit on a hold is a time, and a host that stands still makes any time long. The probe of
+/// [`Holds`] tells that from a wait of the engine's.
+#[test]
+fn a_long_hold_is_a_fault_unless_the_host_stood_still_through_it() {
+    use holds::{Stall, Verdict, judge};
+    let ms = Duration::from_millis;
+    let still = |from, to| Stall {
+        from: ms(from),
+        to: ms(to),
+        still: ms(to - from),
+    };
+    // Each hold ends at 10 s.
+    let hold = |held, disk, stalls: &[Stall]| judge(ms(10_000), ms(held), ms(disk), stalls);
+    assert_eq!(hold(499, 0, &[]), Verdict::Short);
+    assert_eq!(hold(5_000, 4_600, &[]), Verdict::Short);
+    assert_eq!(hold(1_000, 0, &[]), Verdict::TooLong);
+    let explained = [still(9_100, 9_800)];
+    assert_eq!(hold(1_000, 0, &explained), Verdict::HostStoodStill);
+    let together = [still(9_100, 9_400), still(9_500, 9_800)];
+    assert_eq!(hold(1_000, 0, &together), Verdict::HostStoodStill);
+    // One before the hold, one that is too short, and one with too little of it in the hold.
+    for other in [
+        still(7_000, 8_900),
+        still(9_100, 9_500),
+        still(8_000, 9_300),
+    ] {
+        assert_eq!(hold(1_000, 0, &[other]), Verdict::TooLong);
+    }
+}
+
+#[test]
+fn a_run_the_host_stood_still_through_is_made_again_and_never_passes() {
+    let stalled = || HostStoodStill("a hold".into());
+    let mut runs = 0;
+    let shown = in_a_quiet_window(|| {
+        runs += 1;
+        if runs == 1 { Err(stalled()) } else { Ok(runs) }
+    });
+    assert_eq!(shown, 2);
+
+    let mut runs = 0;
+    let never = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        in_a_quiet_window(|| -> Result<(), _> {
+            runs += 1;
+            Err(stalled())
+        });
+    }));
+    let said = *never.unwrap_err().downcast::<String>().unwrap();
+    assert!(said.contains("never gave a quiet window"), "{said}");
+    assert_eq!(runs, holds::TRIES);
 }

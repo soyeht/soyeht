@@ -34,7 +34,7 @@ import SwiftUI
   private var pane: Pane? { client.pane(paneId) }
   private var view: RenderedView { client.renderedViews.view(of: paneId) }
   private var workspaceRoot: String? {
-    pane.flatMap { pane in client.workspaces.first { $0.workspaceId == pane.workspaceId }?.path }
+    client.workspaceFolder(ofPane: paneId)
   }
   private var draft: String { AgentPromptDrafts.shared.text(for: paneId) }
   private var draftBinding: Binding<String> {
@@ -128,11 +128,15 @@ import SwiftUI
   }
 
   private var composer: some View {
+    let message = client.renderedViews.message(of: paneId)
     let state = RenderedComposerState(
-      block: client.renderedInputBlock(paneId, message: draft),
+      keys: client.renderedInputBlock(paneId),
+      message: client.renderedMessageBlock(paneId, message: draft),
+      sending: message?.state == .sending, waiting: message?.state == .waiting,
       draftIsEmpty: draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       turnRunning: pane?.state.isTurnRunning == true)
     return VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
+      if let message { delivery(message.state) }
       if let block = refused ?? state.notice { blocked(block) }
       HStack(alignment: .bottom, spacing: AgentComposerMetrics.controlSpacing) {
         caret.textField(text: draftBinding)
@@ -155,14 +159,30 @@ import SwiftUI
       .paneInteriorFill(style.canvas, radius: PaneInteriorMetrics.composerRadius)
     }
     .padding(.horizontal, inset).padding(.vertical, PaneInteriorMetrics.cardVerticalPadding)
-    .onChange(of: draft) { _, _ in refused = nil }
+    .onChange(of: draft) { _, draft in
+      refused = nil
+      client.renderedDraftChanged(draft, in: paneId)
+    }
+  }
+
+  @ViewBuilder private func delivery(_ state: RenderedDelivery) -> some View {
+    HStack(spacing: PaneInteriorMetrics.compactSpacing) {
+      note(state.sentence)
+      if state == .waiting {
+        Button(ClientPolicy.renderedDoNotSend) { client.dropRenderedMessage(paneId) }
+          .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+      } else if state.terminalHelps {
+        Button(ClientPolicy.renderedTypeInTerminal, action: openTerminal)
+          .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+      }
+    }
   }
 
   private func blocked(_ block: RenderedInputBlock) -> some View {
     HStack(spacing: PaneInteriorMetrics.compactSpacing) {
       note(block.sentence)
       if block.terminalHelps {
-        Button("Type in the terminal", action: openTerminal)
+        Button(ClientPolicy.renderedTypeInTerminal, action: openTerminal)
           .buttonStyle(PanePillButtonStyle(.secondary, style: style))
       }
     }
@@ -172,7 +192,9 @@ import SwiftUI
   @ViewBuilder private func sendButton(_ action: AgentComposerAction) -> some View {
     let button = AgentComposerActionButton(
       action: action, style: style, send: submit,
-      stop: { if !client.interruptRenderedTurn(paneId) { sayWhy() } })
+      stop: {
+        if !client.interruptRenderedTurn(paneId) { refused = client.renderedInputBlock(paneId) }
+      })
     #if os(iOS)
       button.keyboardShortcut(.return, modifiers: .command)
     #else
@@ -180,14 +202,13 @@ import SwiftUI
     #endif
   }
 
-  private func sayWhy() { refused = client.renderedInputBlock(paneId, message: draft) }
+  private func sayWhy() { refused = client.renderedMessageBlock(paneId, message: draft) }
 
   private func submit() {
     guard client.sendRenderedMessage(draft, to: paneId) else {
       sayWhy()
       return
     }
-    AgentPromptDrafts.shared.set("", for: paneId)
     pin.repin()
     focused = true
   }
@@ -197,28 +218,6 @@ import SwiftUI
     AgentPromptDrafts.shared.set(result.text, for: paneId)
     caret.place(at: result.cursor, in: result.text)
     focused = true
-  }
-}
-
-extension RenderedInputBlock {
-  fileprivate var sentence: String {
-    switch self {
-    case .disconnected: "Not connected to the computer."
-    case .ended: "The program has ended."
-    case .question: "Answer the question first."
-    case .notLive: "This conversation is not live: a dialog could be waiting on the terminal."
-    case .reading: "Still reading the conversation. Send again."
-    case .unreportedHarness: "A dialog of this program would not show here."
-    case .tooLong: "Too long to type from here in one piece."
-    }
-  }
-
-  /// The terminal face takes what this one refuses.
-  fileprivate var terminalHelps: Bool {
-    switch self {
-    case .disconnected, .ended, .reading: false
-    case .question, .notLive, .unreportedHarness, .tooLong: true
-    }
   }
 }
 

@@ -67,28 +67,35 @@ struct WritingAssetImage: View {
 }
 
 enum WritingImageInsertion {
-  /// Inserts the image on `pasteboard` at the selection of `textView`. Returns false when the
-  /// pasteboard holds no image, so the view can paste it as text.
+  /// Inserts the image on `pasteboard` at `selection`, which is asked for when the caret of the
+  /// pane is on screen. Returns false when the pasteboard holds no image, so the view can paste it
+  /// as text.
   @MainActor static func insert(
-    from pasteboard: NSPasteboard, in textView: NSTextView, text: WritingViewportText,
-    client: EngineClient, fileId: String
+    from pasteboard: NSPasteboard, caret: EditorCaretKeeper, client: EngineClient, fileId: String,
+    at selection: @escaping @MainActor () -> SoyehtProtocol.TextRange?
   ) -> Bool {
-    let selection = textView.selectedRange()
-    guard let start = text.position(utf16Offset: selection.location),
-      let end = text.position(utf16Offset: NSMaxRange(selection)),
-      let image = NSImage(pasteboard: pasteboard)
-    else { return false }
+    guard let image = NSImage(pasteboard: pasteboard) else { return false }
+    let key: EditorCaretKeeper.Key = {
+      insert(image, client: client, fileId: fileId, at: selection)
+    }
+    if !client.keeps(key, for: caret) { key() }
+    return true
+  }
+
+  @MainActor private static func insert(
+    _ image: NSImage, client: EngineClient, fileId: String,
+    at selection: () -> SoyehtProtocol.TextRange?
+  ) {
+    guard let range = selection() else { return }
     let attachment: WebHostAttachment
     do { attachment = try WritingImageAttachment.make(from: image) } catch {
       client.problem = error.localizedDescription
-      return true
+      return
     }
-    let range = SoyehtProtocol.TextRange(start: start, end: end)
     client.perform {
       _ = try await client.formatWritingDocument(
         fileId: fileId, range: range, kind: .image, image: attachment)
     }
-    return true
   }
 }
 

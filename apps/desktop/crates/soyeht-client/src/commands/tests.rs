@@ -369,6 +369,36 @@ fn a_page_of_the_transcript_carries_its_cursor() {
 }
 
 #[test]
+fn a_prompt_the_engine_took_is_told_by_its_id_to_whoever_typed_it() {
+    let sent = Command::Prompt {
+        pane_id: "p".into(),
+        text: "sent".into(),
+        attachments: vec![],
+        typed: Some("typed".into()),
+    };
+    let answer = serde_json::json!({"promptId": "p7", "queued": true});
+    let Some(Event::PromptTaken {
+        pane_id,
+        typed,
+        prompt_id,
+    }) = outcome(&sent, answer).unwrap()
+    else {
+        panic!("the id is told");
+    };
+    assert_eq!([pane_id, typed, prompt_id], ["p", "typed", "p7"]);
+    // The engine has the message: an answer that says less does not send it back.
+    assert!(outcome(&sent, serde_json::json!({})).unwrap().is_none());
+    let removal = Command::RemoveQueued {
+        pane_id: "p".into(),
+        prompt_id: "p7".into(),
+    };
+    assert!(matches!(
+        removal.failure(&crate::Error::Busy),
+        Some(Event::RemovalFailed { pane_id, prompt_id }) if pane_id == "p" && prompt_id == "p7"
+    ));
+}
+
+#[test]
 fn only_fetches_run_in_the_background_and_only_opening_a_pane_has_a_ticket() {
     assert!(Command::LoadUsage.is_background());
     assert!(
@@ -579,13 +609,8 @@ fn settings_are_written_under_the_keys_the_engine_names() {
 }
 
 #[test]
-fn a_rescan_and_a_model_page_are_ordinary_requests() {
-    let rescan =
-        serde_json::to_value(request(&Command::LoadHarnesses { rescan: true }).unwrap()).unwrap();
-    assert_eq!(rescan["params"]["rescan"], true);
-    let plain =
-        serde_json::to_value(request(&Command::LoadHarnesses { rescan: false }).unwrap()).unwrap();
-    assert!(plain["params"].get("rescan").is_none());
+fn a_model_page_is_an_ordinary_request_and_the_harness_list_is_read_in_pages() {
+    assert!(request(&Command::LoadHarnesses { rescan: true }).is_none());
     let page = serde_json::to_value(crate::preference_requests::catalogue_request(
         "codex",
         Some("c2".into()),
