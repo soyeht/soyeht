@@ -72,11 +72,16 @@ fn types(window: &Entity<Workbench>, cx: &mut TestAppContext, letters: usize) {
     });
 }
 
-/// The engine took an edit, which made `revision`.
-fn taken(revision: usize) -> Event {
+/// The engine took the write that was sent last, which made `revision`.
+fn taken(window: &Workbench, revision: usize) -> Event {
     let result = json!({ "file": file(revision), "changedLines": [0] });
+    let key = window.sent.iter().rev().find_map(|command| match command {
+        Command::Editor(EditorCommand::Write { key, .. }) => Some(key.clone()),
+        _ => None,
+    });
     Event::Editor(EditorEvent::Written {
         file_id: "f".into(),
+        key: key.expect("a write was sent"),
         result: Box::new(typed(result)),
     })
 }
@@ -86,7 +91,8 @@ fn told(window: &Entity<Workbench>, cx: &mut TestAppContext, event: Event) {
 }
 
 fn written(window: &Entity<Workbench>, cx: &mut TestAppContext, revision: usize) {
-    told(window, cx, taken(revision));
+    let event = window.read_with(cx, |this, _| taken(this, revision));
+    told(window, cx, event);
 }
 
 /// The engine answers with the count of `revision`.
@@ -132,7 +138,8 @@ fn a_timer_that_wakes_early_waits_for_what_is_left(cx: &mut TestAppContext) {
     types(&window, cx, 1);
     window.update(cx, |this, cx| {
         // As `count_writings` does when the answer comes, but for the time.
-        this.state.apply(taken(2));
+        let event = taken(this, 2);
+        this.state.apply(event);
         let now = cx.background_executor().now();
         assert!(this.state.writing_tick(now).is_empty());
         let wait = this.state.writings.until_next_count(now).unwrap();

@@ -35,16 +35,13 @@ fn requests_answer_while_a_rescan_waits_for_the_login_shell_during_an_agent_turn
     assert!(SLOW_SHELL < Duration::from_millis(REQUEST_TIMEOUT_MS));
     let mut rig = Rig::new();
     let shell_directory = rig.path.join("shell");
-    fs::create_dir(&shell_directory).unwrap();
-    // The probe takes the last marked `PATH` of its output; the delay is the person's startup files.
-    write_script(
-        &shell_directory.join("bash"),
-        &format!(
-            "#!/bin/sh\nif [ -e '{}' ]; then sleep {}; fi\nprintf '\\036%s\\037' \"$PATH\"\n",
-            shell_directory.join("slow").display(),
-            SLOW_SHELL.as_secs()
-        ),
+    // The delay is the person's startup files.
+    let startup = format!(
+        "if [ -e '{}' ]; then sleep {}; fi\n",
+        shell_directory.join("slow").display(),
+        SLOW_SHELL.as_secs()
     );
+    Rig::write_login_shell(&shell_directory.join("bash"), &startup, "\"$PATH\"");
     rig.kill_engine();
     rig.login_shell = Some(shell_directory.join("bash"));
     rig.start();

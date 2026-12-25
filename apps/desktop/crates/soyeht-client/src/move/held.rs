@@ -226,7 +226,12 @@ impl Held {
         let pane = state.pane(pane_id)?;
         // The last other machine may have been removed under a sheet that asks to try again.
         computers.others.first()?;
-        let sheet = Sheet::new(pane_id, &harness_name(state, pane), &computers.names());
+        let sheet = Sheet::new(
+            pane_id,
+            computers.source_name(),
+            &harness_name(state, pane),
+            &computers.names(),
+        );
         let mover = Self::mover(computers, deliver)?;
         mover.check(pane_id);
         Some(Self::with(sheet, &pane.name, mover))
@@ -325,6 +330,7 @@ impl Held {
     ) -> Option<Self> {
         let sheet = Sheet::over_open_move(
             &pane.pane_id,
+            computers.source_name(),
             &harness_name(state, pane),
             &computers.names(),
             index,

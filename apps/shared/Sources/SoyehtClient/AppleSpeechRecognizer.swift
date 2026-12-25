@@ -14,13 +14,11 @@ import Foundation
 
   public func authorize() async -> DictationAuthorization {
     let speech = await SystemCallback.value { SFSpeechRecognizer.requestAuthorization($0) }
-    guard speech == .authorized else {
-      return .denied("Allow speech recognition for Soyeht in System Settings to dictate.")
-    }
+    guard speech == .authorized else { return .denied(.speechRecognition) }
     let microphone = await MicrophoneCapture.authorization()
     guard microphone == .authorized else { return microphone }
     guard Self.recognizer(for: nil)?.isAvailable == true else {
-      return .unavailable("Dictation is not available for this language right now.")
+      return .unavailable("Speech recognition is not available for this language now.")
     }
     return .authorized
   }

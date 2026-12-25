@@ -556,7 +556,7 @@ fn carry_out(engine: &Engine, state: &mut State, effects: Vec<Effect>) {
             }
             for command in commands {
                 let failure = command.failure(&Error::Busy);
-                if engine.send(command).is_err()
+                if engine.send_for(state, command).is_err()
                     && let Some(event) = failure
                 {
                     next.extend(state.apply(event));

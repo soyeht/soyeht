@@ -8,8 +8,8 @@ use super::{
 };
 use crate::{
     Command, Effect, Event, Snapshot, State,
-    editor::{EditorCommand, EditorEvent},
-    testing::{event, pane_json, stored_layout, workspace},
+    editor::{EditorCommand, EditorEvent, Unsent},
+    testing::{answer, event, fail_write, pane_json, stored_layout, workspace},
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{
@@ -67,6 +67,7 @@ fn page_of(revision: u64, texts: &[&str], total: u32) -> Event {
 fn written(revision: u64, lines: u32) -> Event {
     Event::Editor(EditorEvent::Written {
         file_id: "f1".into(),
+        key: String::new(),
         result: Box::new(
             serde_json::from_value(json!({
                 "file": file(revision, lines, true), "changedLines": [0]
@@ -189,7 +190,7 @@ fn typing_in_the_field_is_the_one_edit_the_engine_is_sent() {
         .writing_retype("p1", "hello!?\nworld", (7, 7))
         .unwrap();
     assert!(sent_edits(&second).is_empty());
-    let answered = state.apply(written(2, 2));
+    let answered = answer(&mut state, written(2, 2));
     assert_eq!(sent_edits(&answered)[0].0, "2");
     assert_eq!(sent_edits(&answered)[0].1[0].text, "?");
 }
@@ -201,7 +202,7 @@ fn a_line_break_and_a_join_are_edits_across_lines() {
     let edit = &sent_edits(&split)[0].1[0];
     assert_eq!((edit.range.start.line, edit.range.start.column), (0, 3));
     assert_eq!(edit.text, "\n");
-    state.apply(written(2, 2));
+    answer(&mut state, written(2, 2));
     let joined = state.writing_retype("p1", "onetwo", (3, 3)).unwrap();
     let edit = &sent_edits(&joined)[0].1[0];
     assert_eq!(
@@ -291,7 +292,7 @@ fn a_format_waits_for_the_edits_before_it() {
         .unwrap();
     let waiting = bold_first_word(&mut state, "hello world!");
     assert!(sent_writing(&waiting).is_empty());
-    let answered = state.apply(written(2, 1));
+    let answered = answer(&mut state, written(2, 1));
     let Some(WritingCommand::Format { base, .. }) = sent_writing(&answered).pop() else {
         panic!("the format did not follow the edit: {answered:?}");
     };
@@ -309,8 +310,8 @@ fn typing_after_a_format_was_chosen_drops_it() {
     state
         .writing_retype("p1", "hello world!!", (13, 13))
         .unwrap();
-    state.apply(written(2, 1));
-    let rest = state.apply(written(3, 1));
+    answer(&mut state, written(2, 1));
+    let rest = answer(&mut state, written(3, 1));
     assert!(sent_writing(&rest).is_empty());
 }
 
@@ -368,7 +369,7 @@ fn a_document_is_counted_when_it_opens_and_once_its_text_is_still() {
         .writing_retype("p1", "one two three four", (18, 18))
         .unwrap();
     assert!(state.writing_tick(now).is_empty());
-    state.apply(written(2, 1));
+    answer(&mut state, written(2, 1));
     // The next count is a second after the last one, however short the pause.
     let every = Duration::from_millis(WRITING_COUNT_EVERY_MS);
     assert!(state.writing_tick(now).is_empty());
@@ -388,7 +389,7 @@ fn one_count_waits_for_the_answer_to_another() {
     let opened = Instant::now();
     assert_eq!(counts(&state.writing_tick(opened)), ["1"]);
     state.writing_retype("p1", "one a", (5, 5)).unwrap();
-    state.apply(written(2, 1));
+    answer(&mut state, written(2, 1));
     state.writing_tick(opened);
     let later = opened + Duration::from_millis(WRITING_COUNT_EVERY_MS);
     assert!(state.writing_tick(later).is_empty());
@@ -407,7 +408,7 @@ fn typing_faster_than_the_engine(now: Instant) -> State {
             .writing_retype("p1", text, (text.len(), text.len()))
             .unwrap();
     }
-    state.apply(written(2, 1));
+    answer(&mut state, written(2, 1));
     state
 }
 
@@ -418,7 +419,7 @@ fn a_count_that_is_late_does_not_wait_for_the_edits_on_their_way() {
     let mut state = typing_faster_than_the_engine(opened);
     let first = opened + every;
     assert!(state.writing_tick(first).is_empty(), "the pause may come");
-    state.apply(written(3, 1));
+    answer(&mut state, written(3, 1));
     assert_eq!(counts(&state.writing_tick(first + every)), ["3"]);
 }
 
@@ -440,7 +441,7 @@ fn a_window_that_looks_early_waits_for_what_is_left() {
     state.writing_tick(now);
     state.apply(structure(1, 1));
     state.writing_retype("p1", "one a", (5, 5)).unwrap();
-    state.apply(written(2, 1));
+    answer(&mut state, written(2, 1));
     state.writing_tick(now);
     let wait = state.writings.until_next_count(now).unwrap();
 
@@ -463,7 +464,7 @@ fn a_count_that_failed_is_asked_again_only_when_the_text_changes() {
     let later = now + Duration::from_millis(WRITING_COUNT_EVERY_MS + WRITING_COUNT_STILL_MS);
     assert!(state.writing_tick(later).is_empty());
     state.writing_retype("p1", "one a", (5, 5)).unwrap();
-    state.apply(written(2, 1));
+    answer(&mut state, written(2, 1));
     state.writing_tick(later);
     let still = Duration::from_millis(WRITING_COUNT_STILL_MS);
     assert_eq!(counts(&state.writing_tick(later + still)), ["2"]);
@@ -504,7 +505,7 @@ fn closing_a_writing_pane_waits_for_its_edits() {
     let mut state = open(&["hello"]);
     state.writing_retype("p1", "hello!", (6, 6)).unwrap();
     assert!(state.close_pane_effects("p1").is_empty());
-    let answered = state.apply(written(2, 1));
+    let answered = answer(&mut state, written(2, 1));
     assert!(
         answered
             .iter()
@@ -574,9 +575,7 @@ fn a_format_waits_for_edits_that_then_fail_and_is_dropped() {
     state.writing_retype("p1", "alpha beta?", (11, 11)).unwrap();
     assert!(sent_writing(&bold_first_word(&mut state, "alpha beta?")).is_empty());
     // The write fails: the text the range was chosen on is gone, so the format is not sent.
-    let failed = state.apply(Event::Editor(EditorEvent::Failed(
-        crate::editor::Failure::Edit("f1".into()),
-    )));
+    let failed = fail_write(&mut state, "f1", Unsent::Refused);
     assert!(sent_writing(&failed).is_empty(), "{failed:?}");
     assert!(reads(&failed));
 }
