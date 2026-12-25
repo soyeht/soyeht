@@ -179,7 +179,8 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
 }
 
 /// The text view of a writing document. UIKit goes to the ends of the text it has with a
-/// keyboard's Command and arrow keys; here they are the ends of the document.
+/// keyboard's Command and arrow keys; here they are the ends of the document. Its Undo and Redo
+/// are the engine's history of the file (`WritingHistoryUndoManager`), not UIKit's.
 @MainActor final class PhoneWritingTextView: UITextView {
   /// Does the command when the page does not reach that end, and says whether it did.
   var onEndCommand: ((WritingEndCommand) -> Bool)?
@@ -189,6 +190,14 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
   var onCompose: (() -> Bool)?
   /// Runs when the composition is over, however it ended.
   var onComposed: (() -> Void)?
+  /// Undo or Redo was asked for, by any of the ways UIKit has.
+  var onHistory: ((EditorHistoryDirection) -> Void)?
+  private lazy var history: WritingHistoryUndoManager = .init { [weak self] in
+    self?.onHistory?($0)
+  }
+
+  override var undoManager: UndoManager? { history }
+
   /// Keeps a Backspace while the caret is not on screen, and says whether it did: at the start of
   /// the text, where the text view then has its own, UIKit tells the delegate of none.
   var onDelete: (() -> Bool)?
@@ -248,7 +257,16 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
         return command
       }
     }
-    return (super.keyCommands ?? []) + commands
+    let replays = [UIKeyModifierFlags.command, [.command, .shift]].map { flags in
+      let command = UIKeyCommand(input: "z", modifierFlags: flags, action: #selector(replay(_:)))
+      command.wantsPriorityOverSystemBehavior = true
+      return command
+    }
+    return (super.keyCommands ?? []) + commands + replays
+  }
+
+  @objc private func replay(_ key: UIKeyCommand) {
+    if key.modifierFlags.contains(.shift) { history.redo() } else { history.undo() }
   }
 
   @objc private func goToEnd(_ key: UIKeyCommand) {
@@ -292,6 +310,7 @@ extension WritingChangeCoordinator where TextView == PhoneWritingTextView {
   func listen() {
     // A prediction is drawn as composed text, and is not the person's.
     textView.inlinePredictionType = .no
+    textView.onHistory = { [weak self] in _ = self?.replayHistory($0) }
     textView.onEndCommand = { [weak self] in
       guard let self else { return false }
       return client.does($0, in: fileId)

@@ -24,7 +24,8 @@ use crate::{
 use gpui::{Context, FocusHandle, Task, actions};
 use soyeht_client::{
     Command, Event, PackageOutcome, State, diagnostics, login_start::LoginStart, loops,
-    machines::Set, screen::TerminalScreen, state::problem::kind, update::Updates,
+    machines::Set, screen::TerminalScreen, state::problem::kind, uninstall::Uninstall,
+    update::Updates,
 };
 use soyeht_platform::log::Failure;
 
@@ -128,6 +129,8 @@ pub struct Workbench {
     pub(crate) login_start: LoginStart,
     /// How the last "Copy diagnostics" went (contract 14, section 4).
     pub(crate) diagnostics: diagnostics::Phase,
+    /// How this copy of the app is removed, and the question while it is open (ADR 0118).
+    pub(crate) uninstall: Uninstall,
     /// What the pairing sheet and the list of devices keep: the field of each code.
     pub(crate) pairing_ui: PairingUi,
     /// Makes the voice loop of an avatar pane when one starts. The window has none until the voice
@@ -234,6 +237,7 @@ impl Workbench {
             update_loop: None,
             login_start: LoginStart::default(),
             diagnostics: diagnostics::Phase::default(),
+            uninstall: Uninstall::here(),
             pairing_ui: PairingUi::default(),
             crash_notice: Vec::new(),
             moving: None,
@@ -291,6 +295,7 @@ impl Workbench {
             let effects = self.state.apply(event);
             self.run_effects(effects);
         }
+        self.state.draw_one_overdue_history();
         if web_panes_may_change {
             self.sync_web();
         }
@@ -314,6 +319,7 @@ impl Workbench {
     /// Queues a command for the engine. Typing and clicking never wait for the engine, so a
     /// command the queue cannot take is reported to the user instead; false means it was not taken.
     pub(crate) fn send(&mut self, command: Command) -> bool {
+        let command = self.sized(command);
         let sent = match self.machines.engine() {
             Some(engine) => engine.send_for(&mut self.state, command),
             None => Err(soyeht_client::Error::Disconnected),

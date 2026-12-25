@@ -429,7 +429,11 @@ impl Router {
                 let output = self.streams.gap(&serde_json::from_value(params)?)?;
                 self.emit_terminal(output)
             }
-            EventName::StreamReplayDone => self.streams.finish(&serde_json::from_value(params)?),
+            EventName::StreamReplayDone => {
+                let output = self.streams.finish(&serde_json::from_value(params)?)?;
+                self.emit_terminal(output)
+            }
+            EventName::StreamResized => self.streams.resized(&serde_json::from_value(params)?),
             EventName::PaneClosed => {
                 // The pane's stream positions end with it, so they cannot pile up.
                 let event: PaneClosedEvent = serde_json::from_value(params.clone())?;
@@ -440,8 +444,13 @@ impl Router {
         }
     }
 
-    fn emit_terminal(&self, output: Option<crate::streams::StreamOutput>) -> Result<()> {
-        output.map_or(Ok(()), |output| self.emit(Event::Terminal(output)))
+    fn emit_terminal(
+        &self,
+        output: impl IntoIterator<Item = crate::streams::StreamOutput>,
+    ) -> Result<()> {
+        output
+            .into_iter()
+            .try_for_each(|output| self.emit(Event::Terminal(output)))
     }
 
     /// Blocks while the application has `EVENT_QUEUE` events waiting: a reader that waits stops

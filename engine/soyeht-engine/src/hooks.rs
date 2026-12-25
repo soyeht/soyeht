@@ -52,7 +52,8 @@ pub trait Hooks: Send + Sync {
 
     /// Runs where a request does its disk work, or counts a whole document, just before it: on a
     /// thread that does not hold the Core lock (ADR 0079). `method` is the request's. A test holds
-    /// one request there and sees that the others, and terminal output, go on.
+    /// one request there and sees that the others, and terminal output, go on. Work the engine
+    /// starts itself gives its own name: `editor.syntax` is the parse of an open file.
     fn before_disk_work(&self, _method: &str) {}
 
     /// How long the files of a message may take, in place of the engine's own. A test that holds
@@ -66,6 +67,12 @@ pub trait Hooks: Send + Sync {
     /// the write of one pane there, or has the disk refuse it.
     fn before_segment_write(&self, _pane: &str) -> Result<()> {
         Ok(())
+    }
+
+    /// How long the parse of an open file may take, in place of `engine`, the engine's own. A test
+    /// gives none, so that a parse is given up.
+    fn syntax_budget(&self, engine: std::time::Duration) -> std::time::Duration {
+        engine
     }
 
     /// The file that says an administrator manages the servers of Claude Code (ADR 0165), in place

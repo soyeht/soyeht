@@ -148,6 +148,16 @@ extension WritingChangeCoordinator {
     }
   }
 
+  /// Undo or Redo was asked for. Not while text is composed: it would move where that goes. What
+  /// the text view changed and the document has not is sent first, as a composition may end
+  /// without a word.
+  @discardableResult
+  public func replayHistory(_ direction: EditorHistoryDirection) -> Task<Void, Never>? {
+    guard !textView.hasComposition else { return nil }
+    sendChange()
+    return client.replayWritingHistory(fileId, direction)
+  }
+
   /// Draws the page that waited for the end of a composition, which does not have the composed
   /// text, and returns where `range` is in it. Nil when none waited.
   private func takeWaitingPage(for range: NSRange) -> NSRange? {
@@ -196,7 +206,8 @@ extension WritingChangeCoordinator {
       textView.onClick = { [weak self] in _ = self?.placeCaret() }
       textView.onCompose = { [weak self] in
         guard let self else { return false }
-        return client.keeps({}, for: caret)
+        // Composed over a hold, it would end as a key that is not taken.
+        return client.keeps({}, for: caret) || client.holdsKeyForHistory(text, of: fileId)
       }
       textView.onCommit = { [weak self] in self?.redraw() }
       textView.onComposed = { [weak self] in Task { self?.redraw() } }

@@ -287,7 +287,9 @@ import Testing
     pane.textView.compose(composed)
     if !composed.isEmpty { pane.textView.unmark() }
     try await isToldAndNotMade(pane)
-    #expect(pane.textView.shownSelection.location == pane.text.utf16Location(ofLine: 10))
+    #expect(
+      pane.textView.shownSelection.location
+        == pane.text.range(fromLine: 10, throughLine: 10)?.location)
   }
 
   /// A mark typed onto a letter changes that letter. Sent for a line that left the page it would
@@ -316,6 +318,63 @@ import Testing
     #expect(pane.engine.text == "the cat sat down")
     #expect(pane.textView.shownText == "the cat sat down")
     #expect(pane.engine.sent == ["he", " down"])
+  }
+
+  /// An Undo would move where the composed text goes. It is asked for again once that is written.
+  @MainActor @Test(arguments: [WritingSurfaceKind.text, .screenplay])
+  func aPhoneAsksForNoUndoWhileItComposes(kind: WritingSurfaceKind) async throws {
+    let pane = try PhonePane("abc", kind, caretAt: 3)
+    pane.textView.insert("d")
+    try await pane.settle()
+    pane.engine.history.pause()
+
+    pane.textView.compose("´")
+    #expect(pane.replayHistory(.undo) == nil)
+    #expect(pane.textView.hasComposition && pane.textView.shownText == "abcd´")
+    pane.textView.insert("é")
+    try await pane.settle()
+    #expect(pane.engine.text == "abcdé" && pane.engine.replays.isEmpty)
+
+    await pane.replayHistory(.undo)?.value
+    try await pane.settle()
+    #expect(pane.engine.text == "abcd" && pane.textView.shownText == "abcd")
+  }
+
+  /// Until the pane shows what an Undo left, nothing is composed or typed, asked about or not.
+  @MainActor @Test(arguments: kindsAndAnswers)
+  func aPhoneTakesNothingUntilItShowsWhatAnUndoLeft(
+    kind: WritingSurfaceKind, asks: Bool
+  ) async throws {
+    let pane = try PhonePane("abc", kind, asks: asks, caretAt: 3)
+    pane.textView.insert("d")
+    try await pane.settle()
+
+    let undo = pane.replayHistory(.undo)
+    pane.textView.compose("´")
+    #expect(!pane.textView.hasComposition)
+    pane.textView.insert("x")
+    #expect(pane.textView.shownText == "abcd")
+    await undo?.value
+    try await pane.settle()
+    #expect(pane.engine.text == "abc" && pane.textView.shownText == "abc")
+
+    pane.textView.compose("´")
+    #expect(pane.textView.hasComposition)
+  }
+
+  /// The composition ended without a word. The Undo takes that text back, not the words before it.
+  @MainActor @Test func anUndoOfAPhoneFirstSendsWhatIsOnlyOnTheScreen() async throws {
+    let pane = try PhonePane("abc", caretAt: 1)
+    pane.textView.insert("x")
+    try await pane.settle()
+    pane.engine.history.pause()
+    pane.textView.compose("に")
+    pane.textView.endSilently()
+
+    await pane.replayHistory(.undo)?.value
+    try await pane.settle()
+    #expect(pane.engine.sent == ["x", "に"])
+    #expect(pane.engine.text == "axbc" && pane.textView.shownText == "axbc")
   }
 
   /// All of the page is selected and the document has more. The text view asks before a key and
