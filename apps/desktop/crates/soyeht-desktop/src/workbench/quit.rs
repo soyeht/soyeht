@@ -350,7 +350,10 @@ mod tests {
         let window = testing::draw(cx, &workbench);
         workbench.update_in(window, |this, window, cx| {
             assert!(this.state.editors.unsent().is_empty());
+            this.state.focus_pane("t");
+            window.focus(&this.focus, cx);
             this.replace_and_mark_text_in_range(None, "e", None, window, cx);
+            assert_eq!(this.preedit_of("t"), Some("e"), "it is being composed");
         });
         assert!(
             !may_close(window, &workbench),
