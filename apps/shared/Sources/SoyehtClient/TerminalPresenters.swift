@@ -143,13 +143,18 @@ extension EngineClient: TerminalStreamControl {
     connectionRevision &+= 1
     (connected, remote.dialling) = (true, false)
     connectionText = ActiveProfile.values.connectedText
+    if problemIsLostConnection { problem = nil }
+    resumeEditorWrites()
     resumeRenderedViews()
     paneSizes.resume()
     if selectedPaneId == nil { selectedPaneId = panes.first?.paneId }
+    // Set with the revision, before any suspension, so that the pane's own load finds it.
+    let promised = selectedPane?.mode == .writing ? selectedPaneId : nil
+    writingPaneReadByConnection = promised
     guard followsEveryTerminal else {
       // A paired device follows its selected terminal and the terminals its views show.
       try await subscribeShownTerminals()
-      try await loadSelectedPane()
+      try await loadSelectedPane(promised: promised)
       return
     }
     // The tmux-style Mac surface keeps every terminal it has current, including hidden ones.
@@ -157,14 +162,24 @@ extension EngineClient: TerminalStreamControl {
     // `macTerminalsToFollow` puts the selected terminal first when it has a surface.
     let selected = shown.first { $0 == selectedPaneId }
     if let selected { try await subscribeWithoutFailingTheSession(selected) }
-    try await loadSelectedPane()
+    try await loadSelectedPane(promised: promised)
     // A pane that was subscribed meanwhile (the person clicked it) is not replayed again.
     for paneId in shown.filter({ $0 != selected }) + others where connected && !hasStream(paneId) {
       try await subscribeWithoutFailingTheSession(paneId)
     }
   }
 
-  private func loadSelectedPane() async throws {
+  /// `promised` is the writing pane whose own load may have left the read to this connection.
+  private func loadSelectedPane(promised: String?) async throws {
+    // The selection moved while the streams came back. A pane that already skipped its load is
+    // read here; one that has not asked yet reads itself when it does.
+    if let promised, promised != selectedPaneId {
+      let skipped = writingPaneReadByConnection != promised
+      writingPaneReadByConnection = nil
+      if skipped, writingDocuments.values.contains(where: { $0.document.file.paneId == promised }) {
+        try await loadWritingPane(promised)
+      }
+    }
     guard let pane = selectedPane else { return }
     switch pane.mode {
     case .agent:
@@ -328,7 +343,7 @@ extension EngineClient: TerminalStreamControl {
             paneId: pane,
             cols: UInt32(min(cols, 1000)), rows: UInt32(min(rows, 1000)),
             idempotencyKey: UUID().uuidString))
-      } catch is CancellationError {} catch { problem = error.localizedDescription }
+      } catch is CancellationError {} catch { tell(error) }
       if resizeGenerations[pane] == generation {
         resizeTasks.removeValue(forKey: pane)
         resizeGenerations.removeValue(forKey: pane)

@@ -4,10 +4,12 @@ use soyeht_acp::{Client, config::Options, session::Initialization};
 use soyeht_protocol::{
     AgentCommand, AgentHarnessSwitch, AgentPaneRole, AgentSession, ConfigOperation, ConfigValue,
     HarnessLaunch, PaneQueueListResult, PromptAttachment, PromptItem, PromptOrigin, PromptStatus,
-    QueuedPromptSummary, Role, TaskExecutor, limits,
+    QueuedPromptSummary, Role, TaskExecutor, ToolStatus, limits,
 };
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use uuid::Uuid;
+
+use super::early_rows::EarlyRows;
 
 pub(crate) use super::continuation::InternalContinuation;
 
@@ -160,10 +162,14 @@ pub struct State {
     #[serde(skip)]
     pub queue: VecDeque<PromptItem>,
     pub queue_revision: u64,
-    /// Queued prompts already written to the transcript because the agent could
-    /// not start them (it waits for sign-in). Starting one does not record it again.
+    /// The prompts written to the transcript before their own turn, with their rows. It replaces
+    /// `transcribed_prompts`, a list of the prompts alone, and is read from one too.
+    #[serde(default, alias = "transcribed_prompts")]
+    pub(crate) early_rows: EarlyRows,
+    /// The queued prompts the package of a harness switch gave the new agent, until the turn that
+    /// answers the package ends (`agents::carried`).
     #[serde(default)]
-    pub(crate) transcribed_prompts: BTreeSet<String>,
+    pub(crate) carried: Vec<PromptItem>,
     #[serde(default)]
     pub queue_paused: bool,
     pub active: Option<PromptItem>,
@@ -171,6 +177,8 @@ pub struct State {
     pub active_output_observed: bool,
     #[serde(default)]
     pub active_silent_since_ms: Option<i64>,
+    /// Until when a person's unsent draft holds automatic work (`draft.rs`): not zero from the
+    /// begin to the end of a hold that clients were told of. Renewals are not stored.
     pub draft_until_ms: i64,
     pub cancel_at_ms: Option<i64>,
     /// The turn being cancelled is cancelled by the engine because the agent raised its mode
@@ -187,6 +195,10 @@ pub struct State {
     pub discard_until_newline: bool,
     pub next_message_seq: u64,
     pub open_messages: BTreeMap<String, u64>,
+    /// How the adapter said a tool call ended while its turn was being cancelled, keyed as
+    /// `open_messages`, until the turn says how it ended (`tool_outcome`).
+    #[serde(default)]
+    pub(crate) held_tool_outcomes: BTreeMap<String, ToolStatus>,
     /// Subagent sessions the harness reported, by session ID.
     #[serde(default)]
     pub(crate) subagents: BTreeMap<String, super::subagents::Tracked>,
@@ -227,9 +239,6 @@ pub struct State {
     pub(crate) internal_continuation: Option<InternalContinuation>,
     #[serde(skip)]
     pub(crate) replay_user: Option<ReplayedUserMessage>,
-    /// Replay is inside the continuation turn, which the handover marker represents.
-    #[serde(skip)]
-    pub(crate) replay_continuation_turn: bool,
     #[serde(default)]
     pub(crate) retired_processes: Vec<RetiredAgentProcess>,
     /// The session a move placed for the harness to load, until it is known whether the harness
@@ -241,6 +250,12 @@ pub struct State {
 }
 
 impl State {
+    /// Forgets the transcript items still being written, and what was held of their tool calls.
+    pub(crate) fn forget_open_messages(&mut self) {
+        self.open_messages.clear();
+        self.held_tool_outcomes.clear();
+    }
+
     /// Forgets the updates held for a session that was never named: the open ended in an error, a
     /// sign-in, a fault or a restart, or a new open begins.
     pub(crate) fn release_held_updates(&mut self) {
@@ -286,7 +301,8 @@ impl State {
             initial_config_failed: false,
             queue: VecDeque::new(),
             queue_revision: 0,
-            transcribed_prompts: BTreeSet::new(),
+            early_rows: EarlyRows::default(),
+            carried: Vec::new(),
             queue_paused: false,
             active: None,
             active_output_observed: true,
@@ -300,6 +316,7 @@ impl State {
             discard_until_newline: false,
             next_message_seq: 0,
             open_messages: BTreeMap::new(),
+            held_tool_outcomes: BTreeMap::new(),
             subagents: BTreeMap::new(),
             folded_waits: VecDeque::new(),
             replay_role: None,
@@ -316,7 +333,6 @@ impl State {
             harness_switch: None,
             internal_continuation: None,
             replay_user: None,
-            replay_continuation_turn: false,
             retired_processes: Vec::new(),
             moved_session: None,
             _clone_probe: Default::default(),
@@ -448,7 +464,7 @@ impl State {
         }
     }
 
-    fn changed_queue(&mut self) -> Result<()> {
+    pub(super) fn changed_queue(&mut self) -> Result<()> {
         self.queue_revision = self
             .queue_revision
             .checked_add(1)
@@ -504,7 +520,7 @@ impl State {
                 "Prompt must contain 1 to 65536 UTF-8 bytes",
             ));
         }
-        if self.queue.len() >= limits::PROMPT_QUEUE_COUNT {
+        if self.queue_is_full() {
             return Err(errors::pane_busy("Prompt queue is full"));
         }
         self.changed_queue()?;
@@ -537,7 +553,7 @@ impl State {
     pub(crate) fn adopt_queue(&mut self, from: &State) {
         self.queue = from.queue.clone();
         self.queue_revision = from.queue_revision;
-        self.transcribed_prompts = from.transcribed_prompts.clone();
+        self.early_rows = from.early_rows.clone();
     }
 
     pub(crate) fn restore_queue(&mut self, queue: Vec<PromptItem>) {
@@ -545,7 +561,7 @@ impl State {
         self.prioritize_queue();
     }
 
-    fn prioritize_queue(&mut self) {
+    pub(super) fn prioritize_queue(&mut self) {
         self.queue.make_contiguous().sort_by_key(prompt_priority);
     }
 
@@ -555,7 +571,7 @@ impl State {
         };
         self.changed_queue()?;
         self.queue.remove(index);
-        self.transcribed_prompts.remove(id);
+        self.early_rows.forget(id);
         Ok(true)
     }
 
@@ -582,6 +598,30 @@ impl State {
         !self.queue.is_empty() && (!self.queue_paused || self.move_prompt_waits())
     }
 
+    /// The place in the queue of the prompt to take next, `held` while a draft holds the queue.
+    pub(super) fn next_index(&self, held: bool) -> Option<usize> {
+        if self
+            .queue
+            .iter()
+            .any(|p| super::continuation::is_package(&p.prompt_id))
+        {
+            // The package is the first prompt of its session: nothing runs before it, so a
+            // draft that holds it holds the person's prompts too, until the draft is sent.
+            (!held).then_some(0)
+        } else {
+            self.queue
+                .iter()
+                .position(|p| p.origin == PromptOrigin::Human)
+                .or_else(|| (!held && !self.queue.is_empty()).then_some(0))
+        }
+    }
+
+    /// The end of a draft hold that keeps everything queued waiting.
+    pub(crate) fn held_until(&self, now_ms: i64) -> Option<i64> {
+        (self.draft_until_ms > now_ms && self.queued_work() && self.next_index(true).is_none())
+            .then_some(self.draft_until_ms)
+    }
+
     /// The driver also checks open requests before taking a prompt. Human
     /// messages take priority; draft presence holds only automatic work.
     pub fn take_next(
@@ -600,22 +640,9 @@ impl State {
         {
             return Ok(None);
         }
-        let held = self.draft_until_ms > now_ms;
-        let index = if self
-            .queue
-            .iter()
-            .any(|p| super::continuation::is_package(&p.prompt_id))
-        {
-            // The package is the first prompt of its session: nothing runs before it, so a
-            // draft that holds it holds the person's prompts too, until the draft is sent.
-            (!held).then_some(0)
-        } else {
-            self.queue
-                .iter()
-                .position(|p| p.origin == PromptOrigin::Human)
-                .or_else(|| (!held && !self.queue.is_empty()).then_some(0))
+        let Some(index) = self.next_index(self.draft_until_ms > now_ms) else {
+            return Ok(None);
         };
-        let Some(index) = index else { return Ok(None) };
         self.changed_queue()?;
         let mut prompt = self
             .queue
@@ -625,6 +652,18 @@ impl State {
         prompt.status = PromptStatus::Active;
         self.active = Some(prompt.clone());
         Ok(Some(prompt))
+    }
+
+    /// The messages that wait. The engine's own packages are none: no client lists, counts or
+    /// removes them, and an interruption does not hold a queue for them.
+    pub(super) fn waiting_messages(&self) -> impl Iterator<Item = &PromptItem> {
+        self.queue
+            .iter()
+            .filter(|prompt| !super::continuation::is_package(&prompt.prompt_id))
+    }
+
+    pub(crate) fn only_packages_wait(&self) -> bool {
+        self.waiting_messages().next().is_none()
     }
 
     pub fn queue_page(
@@ -654,12 +693,13 @@ impl State {
         } else {
             0
         };
-        if start > self.queue.len() {
+        let waiting: Vec<&PromptItem> = self.waiting_messages().collect();
+        if start > waiting.len() {
             return Err(errors::invalid("Queue cursor is out of range"));
         }
         let mut items = Vec::new();
         let mut bytes = 0;
-        for item in self.queue.iter().skip(start).take(limit) {
+        for item in waiting.iter().copied().skip(start).take(limit) {
             let size = errors::json_bytes(item)?.len() + 1;
             if bytes + size > limits::TRANSCRIPT_PAGE_BYTES - 256 {
                 break;
@@ -671,7 +711,7 @@ impl State {
         Ok(PaneQueueListResult {
             items,
             draft: self.draft_until_ms > now_ms,
-            next_cursor: (next < self.queue.len())
+            next_cursor: (next < waiting.len())
                 .then(|| format!("{}.{}", self.queue_revision, next)),
             paused: Some(self.queue_paused),
         })

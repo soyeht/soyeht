@@ -5,8 +5,9 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AgentCommand, AvatarListResult, EngineReadinessResult, EventName, HarnessInfo, LoopConfig,
-    ProjectTrust, PromptItem, SkillsListResult, Task, TranscriptMessage, UsageReading, Workspace,
+    AgentCommand, AvatarListResult, EngineReadinessResult, EventName, HarnessEnvironmentIssue,
+    HarnessInfo, LoopConfig, ProjectTrust, PromptItem, SkillsListResult, Task, TranscriptMessage,
+    UsageReading, Workspace,
 };
 
 /// What the connection tells the application, in the order it happened.
@@ -73,11 +74,25 @@ pub enum Event {
     /// The engine did not take a message sent from the composer of `pane_id` (`Command::Prompt`):
     /// what was typed and the files attached to it, to put back.
     PromptReturned(ReturnedPrompt),
+    /// The engine took a message sent from the composer of `pane_id`, as its prompt `prompt_id`.
+    PromptTaken {
+        pane_id: String,
+        typed: String,
+        prompt_id: String,
+    },
+    /// The request to take a waiting message out of the queue (`Command::RemoveQueued`) failed.
+    RemovalFailed { pane_id: String, prompt_id: String },
     /// The read of the newest page of an agent pane's transcript (`Command::LoadTranscript`)
     /// failed, for whatever reason: a read that something waits on is asked for again.
     TranscriptFailed { pane_id: String },
     /// The request to open a pane that `ticket` names failed.
     OpenFailed { ticket: u64 },
+    /// The engine did not take a request to switch a pane's agent, so no switch started.
+    SwitchRefused {
+        pane_id: String,
+        cause: String,
+        reason: String,
+    },
     /// The engine did not store the arrangement of a workspace (`Command::SetLayout`).
     LayoutRejected { workspace_id: String },
     /// The usage of every provider.
@@ -89,8 +104,11 @@ pub enum Event {
     /// A removal or a prune of packages was not carried out: another engine of the client keeps
     /// the folder (contract 22, section 7).
     AvatarPackagesKeptElsewhere,
-    /// The agent harnesses the engine can start.
-    Harnesses(Vec<HarnessInfo>),
+    /// The agent harnesses the engine can start, and what kept it from reading the machine's
+    /// environment to find them.
+    Harnesses(Vec<HarnessInfo>, Option<HarnessEnvironmentIssue>),
+    /// The harnesses could not be read (`Command::LoadHarnesses`): the list already held stays.
+    HarnessesFailed,
     /// The models and options a harness offers.
     Catalogue {
         harness: String,

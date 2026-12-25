@@ -17,7 +17,8 @@ mod find;
 pub(crate) mod interfered_files;
 #[cfg(test)]
 mod keystroke_tests;
-mod persistence;
+pub(crate) mod persistence;
+mod project_delete;
 mod project_entries;
 mod project_files;
 mod project_paths;
@@ -50,6 +51,7 @@ mod undo;
 mod write_lock;
 
 pub(crate) use persistence::require_person;
+pub(crate) use project_delete::ProjectDeletes;
 pub(crate) use project_files::{ProjectFile, checked_wire_path, enumerate_project_files, language};
 pub use project_watch::Watches as ProjectWatches;
 pub use save_failure::ReadOnly;
@@ -82,7 +84,6 @@ pub fn handles(method: &str) -> bool {
             | PROJECT_TREE_WATCH
             | PROJECT_ENTRY_CREATE
             | PROJECT_ENTRY_RENAME
-            | PROJECT_ENTRY_DELETE
             | EDITOR_TABS_LIST
             | EDITOR_TABS_MOVE
             | EDITOR_REVIEW_ACCEPT
@@ -111,7 +112,6 @@ impl Core {
             FILE_REPLACE => self.file_replace(connection, params),
             PROJECT_ENTRY_CREATE => self.project_entry_create(connection, params),
             PROJECT_ENTRY_RENAME => self.project_entry_rename(connection, params),
-            PROJECT_ENTRY_DELETE => self.project_entry_delete(connection, params),
             EDITOR_TABS_LIST => self.editor_tabs_list(params),
             EDITOR_TABS_MOVE => self.editor_tabs_move(connection, params),
             EDITOR_REVIEW_ACCEPT | EDITOR_REVIEW_REJECT => {

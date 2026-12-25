@@ -74,6 +74,14 @@ impl Workbench {
             cx.stop_propagation();
             return;
         }
+        // So are they while the sheet of "Move to..." is, whose close button hides a running move.
+        if crate::move_ui::has_keys(self) {
+            if crate::move_ui::closes(self, &keystroke.key) {
+                crate::move_ui::act(self, crate::move_ui::Act::Close, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         // The avatar screen closes with Escape, as its Cancel button does, whether or not one of
         // its fields has the keyboard. The other keys are left to the field.
         if crate::avatar_settings_ui::shown(self)
@@ -174,13 +182,18 @@ impl Workbench {
         }
     }
 
+    /// Whether the form that starts an agent is open in this place.
+    pub(crate) fn start_shown(&self) -> bool {
+        self.start.as_ref().is_some_and(|start| start.shown)
+    }
+
     /// The pane that takes the keys, the paste and the typed text: the editor or the terminal in
     /// front. It takes them only while the stage shows it: a sheet or a place in front of it, or
     /// a form that has not yet taken the keyboard, keep them, as does a field that holds the
     /// keyboard (the title of a new task, a search line). What is typed there never reaches the
     /// pane behind.
     pub(crate) fn keys_target(&self, window: &Window, cx: &App) -> Option<KeyTarget> {
-        let start_shown = self.start.as_ref().is_some_and(|start| start.shown);
+        let start_shown = self.start_shown();
         let free = panes_take_keys(
             (self.destination, start_shown),
             self.field_request.is_some(),

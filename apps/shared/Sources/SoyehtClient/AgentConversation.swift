@@ -160,7 +160,6 @@ extension AgentConversationView where HarnessControl == EmptyView {
   private let onExplicitRemoteAction: () -> Void
   private let hidesComposerOfRecord: Bool
   private let harnessControl: HarnessControl
-  @State private var viewer = AgentPaneViewer()
   @State private var follow = AgentConversationFollow()
   @State private var bottomVisibleId: String?
   /// Whether the transcript follows its newest line (`AgentTranscriptPin`).
@@ -195,7 +194,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
   private var pane: Pane? { client.pane(paneId) }
   /// The folder of the pane's workspace.
   private var workspaceRoot: String? {
-    pane.flatMap { pane in client.workspaces.first { $0.workspaceId == pane.workspaceId }?.path }
+    client.workspaceFolder(ofPane: paneId)
   }
   /// What is typed and not sent; it outlives this view (see `AgentPromptDrafts`).
   private var prompt: String {
@@ -252,13 +251,9 @@ extension AgentConversationView where HarnessControl == EmptyView {
         do { try await Task.sleep(for: .milliseconds(ClientPolicy.draftBeatMs)) } catch { return }
       }
     }
-    .onChange(of: isVisible, initial: true) { _, shown in
-      client.agentPaneShown(viewer, paneId, shown)
-      #if os(macOS)
-        restoreKeyboard(shown)
-      #endif
-    }
+    .modifier(PaneShownReport(client: client, paneId: paneId, isVisible: isVisible))
     #if os(macOS)
+      .onChange(of: isVisible, initial: true) { _, shown in restoreKeyboard(shown) }
       .onChange(of: client.selectedPaneId == paneId && isVisible, initial: true) { _, selected in
         if InitialComposerFocus.shared.claim(selectedAndShown: selected) {
           Task { @MainActor in promptFocused = true }
@@ -272,12 +267,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
         client.drafts.caret(for: paneId).place(at: prompt.count, in: prompt)
       }
     #endif
-    .onChange(of: paneId) { old, new in
-      client.agentPaneShown(viewer, old, false)
-      client.agentPaneShown(viewer, new, isVisible)
-    }
     .onDisappear {
-      client.agentPaneShown(viewer, paneId, false)
       #if os(macOS)
         client.drafts.keepFocus(promptFocused, for: paneId)
         client.drafts.caret(for: paneId).reset()
@@ -289,7 +279,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
   /// Whether a row waits between the transcript and the composer.
   private var hasAttention: Bool {
     pane?.agent?.silentSince != nil || signIn != .hidden || view.permission != nil
-      || view.elicitation != nil
+      || view.elicitation != nil || client.harnessSwitchStatus(paneId) != nil
       || AgentQueuePresentation.isShown(items: view.queue)
       || client.agentWebDrafts[paneId] != nil
   }
@@ -313,6 +303,12 @@ extension AgentConversationView where HarnessControl == EmptyView {
               draft: draft, style: style,
               remove: { client.discardWebAttachmentDraft(paneId) }
             )
+            .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
+          }
+          if let status = client.harnessSwitchStatus(paneId) {
+            AgentHarnessSwitchCard(status: status, style: style) {
+              client.dismissHarnessSwitchFailure(paneId)
+            }
             .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
           }
           if signIn != .hidden {

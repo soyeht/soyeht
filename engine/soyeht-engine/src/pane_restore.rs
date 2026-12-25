@@ -13,15 +13,43 @@ use std::path::Path;
 use uuid::Uuid;
 
 /// The screen of a pane read from the database. Nobody reads the output of a closed pane, so its
-/// segment files are not opened.
-fn restored_screen(directory: &Path, stored: &StoredPane) -> Result<Screen> {
+/// segment files are not opened. History that is damaged, or cannot be read, never keeps the engine
+/// from starting: what can be read is restored (contract 07, section 5).
+fn restored_screen(directory: &Path, stored: &StoredPane) -> Screen {
     if stored.closed {
-        return Ok(Screen::closed());
+        return Screen::closed();
     }
-    Screen::open(
-        &directory.join("sessions").join(&stored.pane.pane_id),
-        stored.pane.record,
-    )
+    let pane = &stored.pane.pane_id;
+    let folder = directory.join("sessions").join(pane);
+    let screen = match Screen::open(&folder, stored.pane.record) {
+        Ok(screen) => screen,
+        Err(error) => {
+            log::failure_with(
+                "engine.pane_history_unavailable",
+                &[("paneId", pane)],
+                &error,
+            );
+            return Screen::in_memory(&folder, stored.pane.record);
+        }
+    };
+    if let Some(damage) = screen.damage() {
+        let recorded = screen.records().to_string();
+        let files = damage.files.to_string();
+        let mut fields = vec![
+            ("paneId", pane.as_str()),
+            ("kind", &damage.kind),
+            ("files", &files),
+            ("recorded", &recorded),
+        ];
+        fields.extend(
+            damage
+                .refusal
+                .as_deref()
+                .map(|refusal| ("refusal", refusal)),
+        );
+        log::event("engine.pane_history_damaged", &fields);
+    }
+    screen
 }
 
 impl Core {
@@ -65,14 +93,28 @@ impl Core {
             )
             .map_err(errors::storage)?;
         }
+        state.restart_draft_hold(self.now_ms());
         state.restore_queue(self.store.agent_queue(pane).map_err(errors::storage)?);
+        // An older build could leave a queue held with only the engine's package in it, which no
+        // client shows. A harness switch that was running gives the queue back itself.
+        if state.only_packages_wait() && state.harness_switch.is_none() {
+            state.queue_paused = false;
+        }
         Ok(state)
     }
 
     pub(crate) fn restore_panes(&mut self, directory: &Path) -> Result<()> {
         for stored in model::panes(&self.store)? {
+            let mut screen = restored_screen(directory, &stored);
             if stored.pane.mode == soyeht_protocol::PaneMode::Agent {
                 let state = self.restore_agent(&stored)?;
+                if !stored.closed {
+                    // What the agent has decoded is not read again: its output goes on after it.
+                    let decoded = stored
+                        .sequence_base
+                        .saturating_add(state.acknowledged_offset);
+                    screen.go_on_from(decoded);
+                }
                 self.agents.track(stored.pane.pane_id.clone(), state);
             }
             if stored.pane.mode == soyeht_protocol::PaneMode::Terminal
@@ -93,9 +135,19 @@ impl Core {
                 self.terminal_harnesses
                     .insert(stored.pane.pane_id.clone(), session);
             }
-            let screen = restored_screen(directory, &stored)?;
+            if self.terminal_harnesses.contains_key(&stored.pane.pane_id)
+                && stored.pane.state != soyeht_protocol::PaneState::Dead
+            {
+                // Without it a look sees nothing until the program draws again.
+                errors::log_if_failed("engine.screen_recall_failed", screen.recall());
+            }
             self.panes
                 .insert(stored.pane.pane_id.clone(), RunningPane { stored, screen });
+        }
+        // What a harness that goes on running was told before is gone: its screen is looked at.
+        let harnesses: Vec<String> = self.terminal_harnesses.keys().cloned().collect();
+        for pane in harnesses {
+            crate::rendered_view::found_running(self, &pane);
         }
         // The logs of harness processes whose panes are gone are not kept.
         crate::terminal_harness::sweep_logs(
@@ -107,4 +159,26 @@ impl Core {
         );
         Ok(())
     }
+
+    /// Removes the damaged files that were set aside for the pane `id`, which closed. The files of
+    /// its history stay.
+    pub(crate) fn remove_damaged_history(&mut self, id: &str) {
+        let running = self.panes.get_mut(id);
+        if !running.is_some_and(|running| running.screen.take_damaged_files()) {
+            return;
+        }
+        let folder = self.directory.join("sessions").join(id);
+        let queued = self.spawn_background(
+            format!("pane.damaged:{id}"),
+            move || soyeht_store::segments::remove_set_aside(&folder).map_err(errors::io),
+            |_, removed| {
+                errors::log_if_failed("engine.damaged_history_not_removed", removed);
+                Ok(())
+            },
+        );
+        errors::log_if_failed("engine.damaged_history_not_removed", queued);
+    }
 }
+
+#[cfg(test)]
+mod tests;

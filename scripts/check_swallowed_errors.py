@@ -6,8 +6,12 @@ it and is not counted). A Rust `Err(_) =>` arm drops the error it matches the sa
 for example `Err(_) => None` or `Err(_) => break`; give the error a name and log it, or
 keep the arm with a one-line comment saying why the error carries nothing worth keeping.
 The totals are the `swallowed_errors` entries of scripts/quality_baseline.json, which
-scripts/check_quality.py does not let grow. Test code (Swift `Tests` directories, Rust
-`tests/` directories, `tests.rs` files and `#[cfg(test)]` items) is not counted.
+scripts/check_quality.py does not let grow. Test code is not counted: any
+directory named `Tests`, `tests` or `benches`, test-support files by name, `#[cfg(test)]` items,
+and modules in a file of their own that `#[cfg(test)] mod x;` declares, with their submodules
+(`hardening_gate.test_module_files`, as in the other gate checks). A module that is also compiled
+without `test` (`#[cfg(any(test, feature = "x"))]`) is counted. Generated files, the other names
+of `IGNORED_FILES`, are not counted either.
 
 Two forms are not counted, because neither loses a failure the logs should know about:
 
@@ -28,6 +32,9 @@ import argparse
 import re
 from pathlib import Path
 
+from generated_outputs import GENERATED_NAMES
+from hardening_gate import mask, test_module_files
+
 ROOT = Path(__file__).resolve().parents[1]
 SWIFT_AREAS = {
     "shared": "apps/shared/Sources",
@@ -35,11 +42,10 @@ SWIFT_AREAS = {
     "ios": "apps/ios/Sources",
 }
 RUST_ROOTS = ("engine", "apps/desktop", "apps/android")
-IGNORED_PARTS = {"target", ".build", ".cache", "node_modules", "tests", "Tests"}
-# Test-only helper modules compiled under `#[cfg(test)]` or a test-support feature.
+IGNORED_PARTS = {"target", ".build", ".cache", "node_modules", "benches", "tests", "Tests"}
+# The generated names, and test-only helper modules compiled under `#[cfg(test)]` or a test-support feature.
 IGNORED_FILES = {
-    "generated.rs",
-    "Generated.swift",
+    *GENERATED_NAMES,
     "tests.rs",
     "test_support.rs",
     "test_fixture.rs",
@@ -222,6 +228,19 @@ def production_files(root: Path, relative: str, suffix: str) -> list[Path]:
     )
 
 
+def rust_files(root: Path) -> list[Path]:
+    """The production Rust files, without the modules only a `#[cfg(test)] mod x;` declares."""
+    files = {
+        path.relative_to(root).as_posix(): path
+        for relative in RUST_ROOTS
+        for path in production_files(root, relative, ".rs")
+    }
+    test_modules = test_module_files(
+        {name: mask(path.read_text(encoding="utf-8"))[0] for name, path in files.items()}
+    )
+    return [path for name, path in files.items() if name not in test_modules]
+
+
 def sites(root: Path) -> list[tuple[str, str, int]]:
     """Return (metric, path, line) for every counted site."""
     return [(metric, path, line) for metric, path, line, exempt in classified(root) if not exempt]
@@ -236,8 +255,7 @@ def classified(root: Path) -> list[tuple[str, str, int, str]]:
         for path in production_files(root, relative, ".swift")
     ] + [
         (path, ("rust_ok", "rust_let_underscore", "rust_err_wildcard"))
-        for relative in RUST_ROOTS
-        for path in production_files(root, relative, ".rs")
+        for path in rust_files(root)
     ]
     for path, metrics in files:
         source = path.read_text(encoding="utf-8")

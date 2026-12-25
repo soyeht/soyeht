@@ -52,7 +52,9 @@ private struct PhoneWorkspaceActions: ViewModifier {
         confirmation?.title ?? "", isPresented: asking, presenting: confirmation
       ) { confirmation in
         Button("Cancel", role: .cancel) { action = nil }
-        Button(confirmation.confirmTitle, role: .destructive) { carryOut(action) }
+        Button(confirmation.confirmTitle, role: .destructive) {
+          carryOut(action, answered: confirmation)
+        }
       } message: { confirmation in
         Text(confirmation.message)
       }
@@ -127,13 +129,15 @@ private struct PhoneWorkspaceActions: ViewModifier {
     }
   }
 
-  private func carryOut(_ next: PhoneWorkspaceAction?) {
+  private func carryOut(
+    _ next: PhoneWorkspaceAction?, answered question: CloseConfirmation? = nil
+  ) {
     action = nil
     switch next {
     case .closePane(let id):
-      Task { await client.closePaneSavingEdits(id) }
+      Task { await client.closePaneSavingEdits(id, answered: question) }
     case .closeWorkspace(let id):
-      Task { await client.closeWorkspaceReportingFailure(id) }
+      Task { await client.closeWorkspaceReportingFailure(id, answered: question) }
     default:
       break
     }

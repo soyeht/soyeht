@@ -18,12 +18,13 @@ struct WritingTextPane: View {
   @State private var showingOptions = false
   @State private var clearPointerOpenedOptionsFocus = false
   @State private var chrome = WritingChromeModel()
+  @Environment(\.askToClosePane) private var askToClosePane
 
   private var context: WritingPaneContext { WritingPaneContext(client: client, pane: pane) }
 
   var body: some View {
     WritingPaneChrome(
-      chrome: chrome, context: context,
+      chrome: chrome, context: context, footnote: context.footnote,
       resolve: { size -> WritingResolvedPane<WritingDocument>? in
         guard let document = context.writing?.document,
           let plan = layoutPlan(size: size, document: document)
@@ -33,7 +34,7 @@ struct WritingTextPane: View {
       header: { writingHeader(document: $0) },
       surface: { plan, document in plannedSurface(plan: plan, document: document) }
     )
-    .writingPaneLifecycle(context, chrome: chrome, loadsOnlyWithoutViewport: true)
+    .writingPaneLifecycle(context, loadsOnlyWithoutViewport: true)
     .onChange(of: hasSelection) { _, value in
       chrome.send(.selectionChanged(value))
       if !value { selectionGeometry = nil }
@@ -130,7 +131,7 @@ struct WritingTextPane: View {
       connected: client.connected, layoutActionsDisabled: layoutActionsDisabled,
       skipsKeyboardFocus: false,
       dismiss: { showingOptions = false }, onSplit: onSplit,
-      onClose: { chrome.requestClose(context) },
+      onClose: { askToClosePane(pane.paneId) },
       specific: { action in
         switch action {
         case .font:
@@ -242,19 +243,7 @@ private struct WritingSelectionToolbar: View {
       height: WritingChromeMetrics.standard.toolbarSize.height
     )
     .background(MacTheme.face, in: Capsule())
-    .shadow(
-      color: MacTheme.shadowDark.opacity(0.40),
-      radius: WritingChromeMetrics.standard.toolbarShadowBlur / 2,
-      x: 0, y: WritingChromeMetrics.standard.toolbarShadowOffset
-    )
-    .popover(
-      isPresented: Binding(
-        get: { destinationKind != nil },
-        set: { if !$0 { destinationKind = nil } }),
-      arrowEdge: .bottom
-    ) {
-      destinationPopover
-    }
+    .floatingHairline(in: Capsule())
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Formatting selection")
     .accessibilityIdentifier("writing-selection-toolbar-\(paneId)")
@@ -269,6 +258,15 @@ private struct WritingSelectionToolbar: View {
         guard hasSelection else { return }
         destination = ""
         destinationKind = kind
+      }
+      // On the button that asks, so the arrow points at it.
+      .popover(
+        isPresented: Binding(
+          get: { destinationKind == kind },
+          set: { if !$0, destinationKind == kind { destinationKind = nil } }),
+        arrowEdge: .bottom
+      ) {
+        destinationPopover
       }
     } else {
       Menu {
@@ -321,19 +319,19 @@ private struct WritingSelectionToolbar: View {
     let prompt = destinationKind?.destinationPrompt
     return VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
       Text(prompt?.title ?? "")
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
+        .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
       TextField(prompt?.placeholder ?? "", text: $destination)
         .textFieldStyle(.plain).font(MacTheme.mono(MacTheme.TypeScale.control))
-        .padding(MacTheme.Space.x8).neoWell(radius: MacTheme.Radius.compact)
+        .floatingField()
         .keepsHostPathsOut(of: $destination, for: client)
       HStack {
-        Button("Cancel") { destinationKind = nil }
+        Button("Cancel") { destinationKind = nil }.buttonStyle(.floatingSecondary)
         Spacer()
         Button("Apply") {
           if let kind = destinationKind { apply(kind, destination) }
           destinationKind = nil
         }
-        .buttonStyle(NeoPillButtonStyle(accent: true)).disabled(destination.isEmpty)
+        .buttonStyle(.floatingPrimary).disabled(destination.isEmpty)
       }
     }
     .padding(MacTheme.Space.x16).frame(width: 320).background(MacTheme.face)
@@ -362,11 +360,11 @@ private struct WritingTextReviewStrip: View {
       Image(systemName: "person.crop.circle.badge.checkmark")
         .foregroundStyle(MacTheme.accent)
       Text("Agent changes ready to review")
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
+        .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
       Button("Review") { showingReview = true }
-        .buttonStyle(NeoPillButtonStyle())
+        .buttonStyle(.paneSecondary)
         .accessibilityIdentifier("writing-review-\(view.file.fileId)")
     }
     .padding(.horizontal, MacTheme.Space.x10)

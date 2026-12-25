@@ -9,7 +9,10 @@ use crate::{
     move_ui::{self, Act},
     theme::{Palette, desktop, type_scale},
 };
-use soyeht_client::r#move::{Action, menu::Entry};
+use soyeht_client::{
+    Connection,
+    r#move::{Action, menu::Entry, offers},
+};
 use soyeht_protocol::{
     Pane,
     client_policy::{MOVE_CANCEL_MOVE, MOVE_FINISH, MOVE_MENU},
@@ -47,11 +50,10 @@ pub(super) fn move_chip(
     wb: &Workbench,
     palette: &'static Palette,
 ) -> Option<AnyElement> {
-    let text = wb.state.move_chip(&pane.pane_id)?;
-    let reopens = wb
-        .moving
-        .as_ref()
-        .is_some_and(|held| held.is_of(&pane.pane_id));
+    let open = wb.moving.as_ref();
+    let told = wb.state.move_chip(&pane.pane_id);
+    let text = told.or_else(|| open?.chip(&pane.pane_id))?;
+    let reopens = open.is_some_and(|held| held.is_of(&pane.pane_id));
     let chip = row()
         .id(id("move-chip", &pane.pane_id))
         .flex_none()
@@ -87,33 +89,25 @@ pub(super) fn unfinished_banner(
         .unfinished_moves(&move_ui::driven(wb), &arrived_on(wb))
         .into_iter()
         .next()?;
-    // The carrier of this window starts from this computer's end of a move; the other end's
-    // banner only says which computer to open, and where the other end is not in the window
-    // there is nothing to press (the one rule that opens the sheet too).
-    let reachable = wb.computers.holds_other_end(&open).is_some();
-    let buttons = reachable.then(|| {
-        let (finish, cancel) = (open.move_id.clone(), open.move_id.clone());
-        row()
-            .flex_none()
-            .gap(px(crate::theme::space::X8))
-            .child(
-                hairline_button(palette, "move-unfinished-finish".into(), None, MOVE_FINISH)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        move_ui::decide_unfinished(this, &finish, Action::Finish, cx);
-                    })),
-            )
-            .child(
-                hairline_button(
-                    palette,
-                    "move-unfinished-cancel".into(),
-                    None,
-                    MOVE_CANCEL_MOVE,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    move_ui::decide_unfinished(this, &cancel, Action::CancelMove, cx);
-                })),
-            )
+    let reaches = wb.computers.holds_other_end(&open).is_some();
+    let answers = wb.state.connection == Connection::Connected;
+    let offered = offers(&open.side, &open.state, reaches, answers).iter();
+    let buttons = offered.map(|action| {
+        let (move_id, action) = (open.move_id.clone(), *action);
+        let (key, text) = match action {
+            Action::Finish => ("move-unfinished-finish", MOVE_FINISH),
+            _ => ("move-unfinished-cancel", MOVE_CANCEL_MOVE),
+        };
+        hairline_button(palette, key.into(), None, text).on_click(cx.listener(
+            move |this, _: &ClickEvent, _, cx| {
+                move_ui::decide_unfinished(this, &move_id, action, cx);
+            },
+        ))
     });
+    let buttons = row()
+        .flex_none()
+        .gap(px(crate::theme::space::X8))
+        .children(buttons);
     Some(
         notice_row()
             .id("move-unfinished")
@@ -126,7 +120,7 @@ pub(super) fn unfinished_banner(
                     .text_color(rgb(palette.ink))
                     .child(SharedString::from(open.text)),
             )
-            .children(buttons)
+            .child(buttons)
             .into_any_element(),
     )
 }

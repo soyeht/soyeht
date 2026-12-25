@@ -556,3 +556,70 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
     #expect(client.editorFiles["file-1"]?.conflict != nil)
   }
 }
+
+/// A key typed over an open conflict got no answer, and the person keeps their draft: the key is
+/// part of it, so it goes out before the choice. While it cannot be sent nothing is chosen.
+@MainActor @Test func aKeptDraftHasTheKeyThatGotNoAnswer() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.openWithADraft()
+  engine.changeOnDisk(["theirs"])
+  engine.client.upsertEditor(engine.document)
+  let shown = engine.document
+  engine.unreadableAnswer = ClientFailure.invalidFrame
+  engine.type("?", line: 0, column: 4)
+  await engine.client.settleEditorWrites("file-1")
+
+  await #expect(throws: ClientFailure.self) {
+    try await engine.client.resolveEditorConflict(keeping: .draft, of: shown)
+  }
+  #expect(engine.commands.isEmpty)
+  #expect(engine.conflicted)
+
+  engine.unreadableAnswer = nil
+  try await engine.client.resolveEditorConflict(keeping: .draft, of: shown)
+  #expect(engine.lines == ["one!?"])
+  #expect(!engine.conflicted)
+  #expect(!engine.client.hasUnacknowledgedEdits("file-1"))
+}
+
+/// The same key, and the person takes the disk text: it is never sent, and nothing is left of it.
+@MainActor @Test func aDiskChoiceSendsNothingThatIsHeld() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.openWithADraft()
+  engine.changeOnDisk(["theirs"])
+  engine.client.upsertEditor(engine.document)
+  engine.unanswered = 1
+  engine.type("?", line: 0, column: 4)
+  await engine.client.settleEditorWrites("file-1")
+  let sent = engine.writes.count
+
+  try await engine.client.resolveEditorConflict(keeping: .disk, of: engine.document)
+
+  #expect(engine.writes.count == sent)
+  #expect(engine.lines == ["theirs"])
+  #expect(engine.shown == ["theirs"])
+  #expect(!engine.client.hasUnacknowledgedEdits("file-1"))
+  #expect(engine.view?.refusal == nil)
+}
+
+/// A refused choice lifts its hold: the key it did not send can still reach the file.
+@MainActor @Test func aRefusedChoiceLeavesTheHeldKeyToBeSent() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.openWithADraft()
+  engine.changeOnDisk(["theirs"])
+  engine.client.upsertEditor(engine.document)
+  let shown = engine.document
+  engine.unanswered = 1
+  engine.type("?", line: 0, column: 4)
+  await engine.client.settleEditorWrites("file-1")
+  engine.changeOnDisk(["theirs again"])
+
+  await #expect(throws: ClientFailure.self) {
+    try await engine.client.resolveEditorConflict(keeping: .disk, of: shown)
+  }
+
+  #expect(engine.client.editorWriteQueues["file-1"]?.heldForChoice == false)
+  #expect(engine.client.hasUnacknowledgedEdits("file-1"))
+  try await engine.client.settleEditorWritesFully("file-1")
+  #expect(engine.lines == ["one!?"])
+}

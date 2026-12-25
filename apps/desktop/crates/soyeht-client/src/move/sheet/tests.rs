@@ -1,5 +1,9 @@
 use super::*;
-use soyeht_protocol::{MoveSummary, MoveTargetCheckResult};
+use crate::testing::vector;
+use soyeht_protocol::{MoveSummary, MoveTargetCheckResult, client_policy::MOVE_THIS_COMPUTER};
+
+/// What the window of these tests calls the source.
+const HERE: &str = "Laptop";
 
 fn summary(turn_running: bool, native_likely: bool) -> MoveSummary {
     serde_json::from_value(serde_json::json!({
@@ -38,6 +42,7 @@ fn checked(turn_running: bool) -> Checked {
 fn sheet() -> Sheet {
     Sheet::new(
         "pane-1",
+        HERE,
         "Claude Code",
         &[
             ("e1".to_owned(), "Linux box".to_owned()),
@@ -114,6 +119,7 @@ fn a_turn_that_runs_moves_only_when_the_person_stops_it() {
     assert!(sheet.choice().unwrap().1.stop_turn);
     let mut idle = Sheet::new(
         "pane-1",
+        HERE,
         "Claude Code",
         &[("e1".into(), "Linux box".into())],
     );
@@ -122,6 +128,40 @@ fn a_turn_that_runs_moves_only_when_the_person_stops_it() {
         !idle.continue_work,
         "an agent that waits continues only when asked"
     );
+}
+
+/// The `preselected` section of `contracts/vectors/move.json`, which the Mac passes too.
+#[test]
+fn the_sheet_chooses_the_computer_the_vector_says() {
+    for case in vector("move")["preselected"]["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let computers: Vec<_> = (0..case["computers"].as_u64().unwrap())
+            .map(|index| (format!("e{index}"), format!("Computer {index}")))
+            .collect();
+        let mut sheet = Sheet::new("pane-1", HERE, "Claude Code", &computers);
+        for step in case["steps"].as_array().unwrap() {
+            let index = step["computer"].as_u64().map(|index| index as usize);
+            match (step["does"].as_str().unwrap(), index) {
+                ("asksAgain", None) => sheet.check_again(),
+                ("ready", Some(index)) => ready(&mut sheet, index, false),
+                ("picked", Some(index)) => sheet.choose(index),
+                ("refused", Some(index)) => sheet.apply(Update::Checked {
+                    index,
+                    answer: Err(refusal("repository_not_found")),
+                }),
+                ("failed", Some(index)) => sheet.apply(Update::Checked {
+                    index,
+                    answer: Err(Box::new(Outcome::Stopped {
+                        cause: Cause::Failed("timeout".into()),
+                        try_again: true,
+                    })),
+                }),
+                step => panic!("{name}: unknown step {step:?}"),
+            }
+            let chosen = step["chosen"].as_u64().map(|index| index as usize);
+            assert_eq!(sheet.chosen, chosen, "{name}: after {step}");
+        }
+    }
 }
 
 #[test]
@@ -202,18 +242,65 @@ fn a_report_about_another_computer_is_not_this_moves() {
     assert_eq!(sheet.progress(), None);
 }
 
+/// A sheet that moves a session of the computer `case` calls the source to the vector's machine,
+/// after the phase the carrier last told.
+fn named(case: &serde_json::Value) -> Sheet {
+    let source = case["source"].as_str().unwrap_or(MOVE_THIS_COMPUTER);
+    let vector = vector("move");
+    let machine = vector["sourceNamed"]["machine"].as_str().unwrap();
+    let computers = [("e1".to_owned(), machine.to_owned())];
+    let mut sheet = Sheet::new("pane-1", source, "Claude Code", &computers);
+    ready(&mut sheet, 0, false);
+    sheet.begin();
+    if let Some(phase) = case.get("phase").filter(|phase| !phase.is_null()) {
+        let report = Report::Phase(serde_json::from_value(phase.clone()).unwrap());
+        sheet.apply(Update::Report { index: 0, report });
+    }
+    sheet
+}
+
+/// The `sourceNamed` section of `contracts/vectors/move.json`, which the Mac passes too.
 #[test]
-fn the_sheet_says_what_a_cancel_waits_for_and_the_pauses_of_a_commit_and_of_this_computer() {
+fn the_sheet_names_the_source_and_the_end_it_waits_for_as_the_vector_says() {
+    let vector = vector("move");
+    let cases = |list: &str| vector["sourceNamed"][list].as_array().unwrap().clone();
+    for case in cases("silent") {
+        let mut sheet = named(&case);
+        let report = Report::Unreachable(match case["end"].as_str().unwrap() {
+            "source" => End::Source,
+            _ => End::Target,
+        });
+        sheet.apply(Update::Report { index: 0, report });
+        assert_eq!(sheet.silent().as_deref(), case["text"].as_str());
+        assert_eq!(sheet.waiting(), None);
+    }
+    for case in cases("waiting") {
+        let mut sheet = named(&case);
+        let report = Report::Waiting(End::Source);
+        sheet.apply(Update::Report { index: 0, report });
+        assert_eq!(sheet.waiting().as_deref(), case["text"].as_str());
+        assert_eq!(sheet.silent(), None);
+    }
+    for case in cases("pauses") {
+        let pause = match case["at"].as_str().unwrap() {
+            "nowhere" => Pause::Nowhere,
+            "cancelling_here" => Pause::CancellingHere,
+            "committing" => Pause::Committing,
+            other => panic!("{other}"),
+        };
+        let Ended::Paused { lines, .. } = ended(&mut named(&case), Outcome::Paused(pause)) else {
+            panic!("not paused")
+        };
+        assert_eq!(lines, [case["text"].as_str().unwrap()]);
+    }
+}
+
+#[test]
+fn the_sheet_says_that_it_waits_for_the_other_computer_and_a_cancel_not_taken_can_be_asked_again() {
     let mut sheet = sheet();
     ready(&mut sheet, 0, false);
     sheet.begin();
     let say = |sheet: &mut Sheet, report| sheet.apply(Update::Report { index: 0, report });
-    say(&mut sheet, Report::Waiting(End::Source));
-    assert_eq!(
-        sheet.waiting().as_deref(),
-        Some("Waiting for this computer to finish the move.")
-    );
-    assert_eq!(sheet.silent(), None);
     say(&mut sheet, Report::Waiting(End::Target));
     assert_eq!(
         sheet.waiting().as_deref(),
@@ -221,20 +308,10 @@ fn the_sheet_says_what_a_cancel_waits_for_and_the_pauses_of_a_commit_and_of_this
     );
     say(&mut sheet, Report::Reached(End::Target));
     assert_eq!(sheet.waiting(), None);
-    for (pause, text) in [
-        (
-            Pause::Committing,
-            "This computer is still finishing the move to Linux box",
-        ),
-        (
-            Pause::CancellingHere,
-            "This computer did not answer the cancel",
-        ),
-    ] {
-        let Ended::Paused { lines, actions, .. } = ended(&mut sheet, Outcome::Paused(pause)) else {
+    for pause in [Pause::Committing, Pause::CancellingHere] {
+        let Ended::Paused { actions, .. } = ended(&mut sheet, Outcome::Paused(pause)) else {
             panic!("not paused")
         };
-        assert!(lines[0].starts_with(text), "{}", lines[0]);
         assert_eq!(actions, [Action::CancelMove]);
     }
 }
@@ -344,7 +421,7 @@ fn an_engine_refusal_while_moving_ends_the_sheet_with_its_words() {
 #[test]
 fn a_sheet_over_an_open_move_is_already_moving_and_decides_with_the_states_of_the_engines() {
     let computers = [("e1".to_owned(), "Linux box".to_owned())];
-    let mut over = Sheet::over_open_move("pane-1", "Claude Code", &computers, 0, "move-9");
+    let mut over = Sheet::over_open_move("pane-1", HERE, "Claude Code", &computers, 0, "move-9");
     assert!(matches!(over.stage, Stage::Moving { .. }));
     assert_eq!(over.move_id.as_deref(), Some("move-9"));
     let (index, move_id, choice, decision) = over.deciding(Action::Finish).unwrap();
@@ -353,7 +430,7 @@ fn a_sheet_over_an_open_move_is_already_moving_and_decides_with_the_states_of_th
     assert!(choice.workspace_id.is_empty());
     assert_eq!(decision, Action::Finish.decision());
     // A computer that is not in the list is no computer to finish on.
-    over = Sheet::over_open_move("pane-1", "Claude Code", &computers, 4, "move-9");
+    over = Sheet::over_open_move("pane-1", HERE, "Claude Code", &computers, 4, "move-9");
     assert!(over.deciding(Action::Finish).is_none());
 }
 
@@ -491,13 +568,22 @@ fn pushing_sheet() -> Sheet {
 
 #[test]
 fn a_push_that_did_not_work_ends_on_its_words_and_may_be_tried_again() {
-    let mut sheet = pushing_sheet();
-    sheet.apply(Update::Pushed(Err(refusal("push_failed"))));
-    let Stage::Ended(Ended::Stopped { lines, try_again }) = &sheet.stage else {
-        panic!("{:?}", sheet.stage);
-    };
-    assert!(*try_again && lines[0].starts_with("The branch could not be pushed"));
-    assert!(!sheet.pushed);
+    // The source refused, or failed with an error of its own: the words are the same.
+    let failed = Box::new(Outcome::Stopped {
+        cause: Cause::Failed("internal_error".to_owned()),
+        try_again: true,
+    });
+    for outcome in [refusal("push_failed"), failed] {
+        let mut sheet = pushing_sheet();
+        sheet.apply(Update::Pushed(Err(outcome)));
+        let Stage::Ended(Ended::Stopped { lines, try_again }) = &sheet.stage else {
+            panic!("{:?}", sheet.stage);
+        };
+        assert!(*try_again && lines[0].starts_with("The branch could not be pushed"));
+        let named = format!("Check that {HERE} can reach the origin");
+        assert!(lines[0].contains(&named), "{lines:?}");
+        assert!(!sheet.pushed);
+    }
 }
 
 #[test]

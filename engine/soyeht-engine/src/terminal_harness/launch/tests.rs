@@ -31,6 +31,23 @@ fn started_as(harness: &str, directory: &Path, program: &Path) -> Start {
     .unwrap()
 }
 
+#[test]
+fn a_thread_holding_the_core_lock_cannot_prepare_a_launch() {
+    let directory = folder();
+    let program = gemini_program(&directory, "0.46.0");
+    let _held = soyeht_process::forbid("Core");
+    let refused = start(
+        &directory,
+        GEMINI,
+        &program,
+        "instance-1",
+        &Binding::generate().unwrap(),
+        &tools(directory.join("no-managed-servers")),
+    );
+    let refused = refused.err().unwrap().to_string();
+    assert!(refused.contains("Core lock is held"), "{refused}");
+}
+
 /// A machine with the Soyeht server installed, and `managed` as the administrator's file.
 pub(in crate::terminal_harness) fn tools(managed: PathBuf) -> Tools {
     let args = ["--data-dir".to_owned(), "/data".to_owned()];
@@ -66,6 +83,15 @@ fn a_harness_whose_server_can_know_its_pane_is_given_the_soyeht_server_and_no_ot
 }
 
 #[test]
+fn a_codex_that_cannot_be_told_its_session_still_gets_the_server_and_no_hook() {
+    let directory = folder();
+    let tools = tools(directory.join("no-managed-servers"));
+    let start = codex(&directory, Path::new("/bin/codex"), false, &tools).unwrap();
+    assert_eq!(start.args.len(), CODEX_SERVER_WORDS);
+    assert!(start.args.join(" ").contains(SERVER_NAME));
+}
+
+#[test]
 fn a_claude_that_cannot_have_the_server_starts_without_it_and_is_not_told_of_it() {
     let directory = folder();
     let managed = directory.join("managed-mcp.json");
@@ -73,14 +99,15 @@ fn a_claude_that_cannot_have_the_server_starts_without_it_and_is_not_told_of_it(
     let mut missing = tools(directory.join("no-managed-servers"));
     missing.server = None;
     for tools in [&tools(managed), &missing] {
-        let start = claude(&directory, &Binding::generate().unwrap(), tools).unwrap();
+        let program = directory.join("bin/claude");
+        let start = claude(&directory, &program, &Binding::generate().unwrap(), tools).unwrap();
         assert_eq!(start.args[0], "--settings");
         assert_eq!(start.args[2], "--session-id");
         assert_eq!(start.args.len(), 4);
         let settings: Value = serde_json::from_str(&start.args[1]).unwrap();
         assert!(settings.get("autoMode").is_none() && settings["hooks"].is_object());
     }
-    let codex = codex(&directory, &missing).unwrap();
+    let codex = codex(&directory, Path::new("/bin/codex"), true, &missing).unwrap();
     assert!(!codex.args.join(" ").contains(SERVER_NAME));
     assert!(claude_managed_servers().ends_with("managed-mcp.json"));
 }
@@ -177,6 +204,43 @@ fn claude_is_given_the_hook_and_the_session_id_it_names_its_record_by() {
 
 #[cfg(unix)]
 #[test]
+fn the_hook_of_a_failed_turn_is_written_only_for_a_release_known_to_have_it() {
+    let directory = folder();
+    let package = directory.join("lib/node_modules/@anthropic-ai/claude-code");
+    std::fs::create_dir_all(&package).unwrap();
+    for (release, written) in [
+        (Some("2.1.77"), false),
+        (Some("2.1.78"), true),
+        (Some("2.1.354"), true),
+        (Some("soon"), false),
+        // Installed another way: nothing says its release.
+        (None, false),
+    ] {
+        let program = match release {
+            Some(release) => {
+                let manifest = json!({"name":CLAUDE_PACKAGE,"version":release});
+                std::fs::write(package.join("package.json"), manifest.to_string()).unwrap();
+                package.join("cli.js")
+            }
+            None => directory.join("bin/claude"),
+        };
+        let start = started_as(CLAUDE_HARNESS_ID, &directory, &program);
+        let at = start
+            .args
+            .iter()
+            .position(|arg| arg == "--settings")
+            .unwrap();
+        let settings: Value = serde_json::from_str(&start.args[at + 1]).unwrap();
+        assert_eq!(
+            settings["hooks"]["StopFailure"].is_array(),
+            written,
+            "{release:?}"
+        );
+        assert!(settings["hooks"]["Stop"].is_array());
+    }
+}
+
+#[test]
 fn codex_gets_an_override_of_its_configuration_for_each_event_and_no_file() {
     let directory = folder();
     let start = started(CODEX, &directory);
@@ -195,6 +259,19 @@ fn codex_gets_an_override_of_its_configuration_for_each_event_and_no_file() {
     }
     assert!(start.session_id.is_empty());
     assert!(!directory.join(HOOK_FILES).exists());
+}
+
+#[test]
+fn codex_is_started_without_its_shared_server_when_its_release_can_be() {
+    let directory = folder();
+    let last = |release: &str| {
+        let program = format!("/opt/homebrew/Caskroom/codex/{release}/codex");
+        started_as(CODEX, &directory, Path::new(&program))
+            .args
+            .pop()
+    };
+    assert_eq!(last("0.179.0").as_deref(), Some("--no-daemon"));
+    assert_ne!(last("0.155.0").as_deref(), Some("--no-daemon"));
 }
 
 #[test]
@@ -365,6 +442,64 @@ fn a_harness_with_no_way_to_be_told_is_not_started() {
     .err()
     .unwrap();
     assert!(matches!(error, crate::errors::Error::HarnessUnavailable(_)));
+    // Its program is not even looked for.
+    assert!(!starts_bound("registry.other", || unreachable!()));
+    assert!(starts_bound(OPENCODE, || Some("/unused".into())));
+    assert!(!starts_bound(OPENCODE, || None));
+}
+
+#[test]
+fn a_pane_starts_bound_only_where_its_harness_can_be_told() {
+    let bound = |line_hooks, gemini| {
+        WAYS.iter()
+            .filter(|(_, way)| told(*way, line_hooks, || gemini))
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(bound(true, GeminiWay::Hook), WAYS.map(|(id, _)| id));
+    assert_eq!(
+        bound(true, GeminiWay::Untold),
+        [CLAUDE_HARNESS_ID, CODEX, CURSOR, OPENCODE, ANTIGRAVITY]
+    );
+    // Windows: the hooks of one command line are not given, and an id needs none.
+    assert_eq!(
+        bound(false, GeminiWay::Id),
+        [CLAUDE_HARNESS_ID, GEMINI, OPENCODE, ANTIGRAVITY]
+    );
+}
+
+#[test]
+fn the_release_of_gemini_says_how_it_is_told_its_session() {
+    let old = Some(Version::new(0, 46, 0));
+    let root_owned = Some(GEMINI_ROOT_OWNED_DEFAULTS);
+    assert_eq!(gemini_way(root_owned, false, || true), GeminiWay::Id);
+    assert_eq!(gemini_way(old, true, || false), GeminiWay::Hook);
+    // The machine has defaults of its own, which are not replaced.
+    assert_eq!(gemini_way(old, true, || true), GeminiWay::Untold);
+    assert_eq!(gemini_way(old, false, || false), GeminiWay::Untold);
+    assert_eq!(gemini_way(None, true, || false), GeminiWay::Untold);
+}
+
+#[test]
+fn a_gemini_pane_starts_bound_by_the_release_of_the_program_it_is_given() {
+    let directory = folder();
+    let bound = |release| {
+        let program = gemini_program(&directory, release);
+        starts_bound(GEMINI, || Some(program))
+    };
+    assert!(bound("0.60.0"));
+    assert!(!bound("soon"));
+    #[cfg(unix)]
+    assert_eq!(bound("0.46.0"), !gemini_defaults_taken());
+}
+
+/// The pane's header and `agent.list` name a harness only when the scan of the foreground
+/// knows it: one that can be started and is not known there would run unnamed.
+#[test]
+fn every_harness_a_pane_can_start_is_known_by_the_foreground_scan() {
+    for (harness, _) in WAYS {
+        assert!(crate::terminal_foreground::knows(harness), "{harness}");
+    }
 }
 
 #[test]

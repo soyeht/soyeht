@@ -10,9 +10,10 @@ use crate::{
     usage::{self, UsageGauge},
 };
 use soyeht_client::{
-    Command, Engine, Error, Event, PackageFolder, State,
+    Command, Effect, Engine, Error, Event, PackageFolder, State,
     device::{self, Cancel, Credential, PairingFailure},
     keys,
+    state::Connection,
 };
 use soyeht_protocol::{
     client_policy::{CLIENT_NAME_ANDROID, CLIENT_NAME_ANDROID_DEV},
@@ -59,6 +60,31 @@ struct Replica {
     state: State,
     /// The computer refused this device's access: the person has to pair again.
     refused: Option<String>,
+}
+
+impl Replica {
+    /// Applies what the engine's connection said, and returns what the client does next.
+    fn take(&mut self, event: Event) -> Vec<Effect> {
+        let refusal = match &event {
+            Event::Problem { cause, message } if Credential::refused_cause(cause) => {
+                Some(overview::refusal_text(cause, message))
+            }
+            _ => None,
+        };
+        // A server that is gone, or that refused this device, leaves nothing to show.
+        if refusal.is_some() || matches!(event, Event::Disconnected(_)) {
+            self.state = State::default();
+        }
+        if refusal.is_some() {
+            self.refused = refusal;
+        }
+        let effects = self.state.apply(event);
+        // A device that is accepted again is no longer refused: a later lost line is only that.
+        if self.state.connection == Connection::Connected {
+            self.refused = None;
+        }
+        effects
+    }
 }
 
 #[derive(uniffi::Object)]
@@ -147,33 +173,29 @@ impl Core {
                     if epoch.load(Ordering::Acquire) != mine {
                         break;
                     }
-                    // A server that is gone, or that refused this device, leaves nothing to show.
-                    let refusal = match &event {
-                        Event::Problem { cause, message } if Credential::refused_cause(cause) => {
-                            Some(message.clone())
-                        }
-                        _ => None,
-                    };
-                    if refusal.is_some() || matches!(event, Event::Disconnected(_)) {
-                        replica.state = State::default();
-                    }
-                    if refusal.is_some() {
-                        replica.refused = refusal;
-                    }
-                    replica.state.apply(event)
+                    replica.take(event)
                 };
                 let Some(engine) = weak.upgrade() else {
                     break;
                 };
                 for effect in effects {
                     for command in effect.commands() {
+                        let sent = {
+                            let mut replica = lock(&replica);
+                            // A newer connection has a replica of its own, which waits for
+                            // nothing this one asks.
+                            if epoch.load(Ordering::Acquire) != mine {
+                                break;
+                            }
+                            engine.send_for(&mut replica.state, command)
+                        };
                         // A command the queue refuses is a connection that stopped answering; the
                         // engine reconnects and the replica starts again from a snapshot.
-                        if engine.send(command).is_err() {
+                        if sent.is_err() {
                             engine.resync();
                         }
                     }
-                    if matches!(effect, soyeht_client::Effect::Resync) {
+                    if matches!(effect, Effect::Resync) {
                         engine.resync();
                     }
                 }
@@ -325,8 +347,10 @@ impl Core {
 
 impl Core {
     fn send(&self, command: Command) {
-        let engine = lock(&self.engine).clone();
-        let sent = engine.as_ref().map(|engine| engine.send(command));
+        // The engine is held across the send, so no new connection replaces the replica meanwhile.
+        let sent = lock(&self.engine)
+            .as_ref()
+            .map(|engine| engine.send_for(&mut lock(&self.replica).state, command));
         if !matches!(sent, Some(Ok(()))) {
             // A command nobody could take is a connection that is not there: the views show the
             // link, and the person tries again.
@@ -339,6 +363,12 @@ impl Core {
 mod tests {
     use super::*;
     use crate::overview::Link;
+    use soyeht_client::HarnessList;
+    use soyeht_protocol::{
+        ErrorKind,
+        client_policy::{DEVICE_CONNECTION_LIMIT, DEVICE_REVOKED},
+    };
+    use std::path::PathBuf;
 
     struct Silent;
 
@@ -414,6 +444,22 @@ mod tests {
     }
 
     #[test]
+    fn a_harness_list_asked_for_again_says_that_it_loads() {
+        let core = Core::new(Arc::new(Silent));
+        let (engine, _inbox) = Engine::start(PathBuf::from("no-engine.sock"));
+        *lock(&core.engine) = Some(Arc::new(engine));
+        {
+            let state = &mut lock(&core.replica).state;
+            state.apply(Event::Connected(Default::default()));
+            state.apply(Event::HarnessesFailed);
+            assert_eq!(state.harness_list(None), HarnessList::Failed);
+        }
+        core.load_harnesses(false);
+        let listed = lock(&core.replica).state.harness_list(None);
+        assert_eq!(listed, HarnessList::Loading);
+    }
+
+    #[test]
     fn disconnecting_forgets_what_the_replica_held() {
         let core = Core::new(Arc::new(Silent));
         let created = Event::Notification {
@@ -426,6 +472,47 @@ mod tests {
         core.disconnect();
         assert!(core.overview().workspaces.is_empty());
         assert!(matches!(core.overview().link, Link::Connecting));
+    }
+
+    fn problem(cause: ErrorKind) -> Event {
+        let cause = serde_json::to_value(cause).unwrap();
+        Event::Problem {
+            cause: cause.as_str().unwrap().to_owned(),
+            message: "The engine's own words".to_owned(),
+        }
+    }
+
+    fn link(replica: &Replica) -> Link {
+        overview::overview(&replica.state, replica.refused.as_deref()).link
+    }
+
+    #[test]
+    fn only_a_refused_access_shows_the_refusal_not_a_connection_limit() {
+        let after = |cause: ErrorKind| {
+            let mut replica = Replica::default();
+            replica.take(Event::Disconnected(DEVICE_CONNECTION_LIMIT.to_owned()));
+            replica.take(problem(cause));
+            link(&replica)
+        };
+        assert!(matches!(
+            after(ErrorKind::Unauthorized),
+            Link::AccessRefused { reason } if reason == DEVICE_REVOKED
+        ));
+        assert!(matches!(
+            after(ErrorKind::ConnectionLimitReached),
+            Link::Disconnected { reason } if reason == DEVICE_CONNECTION_LIMIT
+        ));
+    }
+
+    #[test]
+    fn a_device_that_is_accepted_again_is_no_longer_refused() {
+        let mut replica = Replica::default();
+        replica.take(problem(ErrorKind::Unauthorized));
+        assert!(matches!(link(&replica), Link::AccessRefused { .. }));
+        replica.take(Event::Connected(soyeht_client::Snapshot::default()));
+        assert!(matches!(link(&replica), Link::Connected));
+        replica.take(Event::Disconnected("lost".to_owned()));
+        assert!(matches!(link(&replica), Link::Disconnected { .. }));
     }
 
     #[test]

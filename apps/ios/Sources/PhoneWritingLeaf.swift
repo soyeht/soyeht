@@ -19,6 +19,7 @@ struct PhoneWritingLeaf: View {
   @State private var showingScenes = false
   @State private var presentingSlides = false
   @State private var selectedPresentationSlide: UInt32 = 0
+  @State private var footnoteHeight = WritingChromeMetrics.standard.headerHeight
 
   private var writing: WritingDocumentView? {
     guard let fileId = leaf.identity.fileId else { return nil }
@@ -91,7 +92,7 @@ struct PhoneWritingLeaf: View {
     }
     .task(id: leaf.expanded ? client.writingLoadKey(leaf.identity.paneId) : nil) {
       guard leaf.expanded else { return }
-      do { try await client.loadWritingPane(leaf.identity.paneId) } catch {
+      do { try await client.loadWritingPaneForItsView(leaf.identity.paneId) } catch {
         client.problem = "Could not load the writing document."
       }
     }
@@ -317,7 +318,36 @@ struct PhoneWritingLeaf: View {
         }
       }
     } else {
-      documentContent(size)
+      VStack(spacing: 0) {
+        documentContent(documentSize(in: size))
+        if let footnote {
+          Text(footnote)
+            .font(.caption)
+            .foregroundStyle(PhonePalette.secondary)
+            .writingFootnote(height: $footnoteHeight)
+        }
+      }
+    }
+  }
+
+  /// The line under the document (`WritingDisplayText.footnote`).
+  private var footnote: String? {
+    leaf.availability == .ready ? WritingDisplayText.footnote(file?.viewport, of: writing) : nil
+  }
+
+  /// The room for the document, above the line under it.
+  private func documentSize(in room: PaneLayoutSize) -> PaneLayoutSize {
+    PaneLayoutSize(
+      width: room.width, height: max(0, room.height - (footnote == nil ? 0 : footnoteHeight)))
+  }
+
+  @ViewBuilder private func loading(_ title: String) -> some View {
+    if let writing, writing.isPastLimits {
+      writingState(
+        WritingDisplayText.pastLimits(writing.document.kind),
+        systemImage: "exclamationmark.triangle")
+    } else {
+      writingState(title, systemImage: "arrow.trianglehead.2.clockwise")
     }
   }
 
@@ -343,8 +373,8 @@ struct PhoneWritingLeaf: View {
         {
           PhoneWritingScreenplaySurface(
             client: client, identity: leaf.identity, writing: writing, file: file,
-            structure: structure, viewportSize: size, pageSize: pageSize,
-            fitScale: fitScale, zoomMultiplier: leaf.screenplayZoom,
+            structure: structure, target: client.editorNavigationTarget, viewportSize: size,
+            pageSize: pageSize, fitScale: fitScale, zoomMultiplier: leaf.screenplayZoom,
             accessibilityName: leaf.name,
             onEditingActivity: { updateChrome(.edited) },
             onSelectionActivity: { updateChrome(.selectionChanged($0)) },
@@ -353,7 +383,7 @@ struct PhoneWritingLeaf: View {
               onAction(.setScreenplayZoom(leaf.identity, zoom))
             })
         } else {
-          writingState("Loading screenplay", systemImage: "arrow.trianglehead.2.clockwise")
+          loading("Loading screenplay")
         }
       } else if leaf.kind == .presentation {
         if let writing, let file, let structure = writing.structure {
@@ -364,7 +394,7 @@ struct PhoneWritingLeaf: View {
             selectedSlide: $selectedPresentationSlide,
             onActivity: { updateChrome(.pointerMoved) })
         } else {
-          writingState("Loading presentation", systemImage: "arrow.trianglehead.2.clockwise")
+          loading("Loading presentation")
         }
       } else {
         writingState("Open this document on the computer", systemImage: icon)

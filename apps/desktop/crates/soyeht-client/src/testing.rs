@@ -1,6 +1,9 @@
 //! Fixtures shared by the unit tests of this crate.
 
-use crate::Effect;
+use crate::{
+    Effect, Event, State,
+    editor::{EditorEvent, EditorFile, Failure, Unsent},
+};
 use serde_json::{Value, json};
 use soyeht_protocol::{AgentSession, Pane, Workspace, WorkspacePaneLayoutNode};
 
@@ -74,6 +77,14 @@ pub fn vector(name: &str) -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
+/// The harnesses a new-pane case lists, by name from its vector's catalogue.
+pub fn case_harnesses(vector: &Value, case: &Value) -> Vec<soyeht_protocol::HarnessInfo> {
+    strings(&case["harnesses"])
+        .iter()
+        .map(|name| serde_json::from_value(vector["catalogue"][name].clone()).unwrap())
+        .collect()
+}
+
 /// The numbers of a vector's array of milliseconds.
 pub fn millis(value: &Value) -> Vec<u128> {
     value
@@ -139,6 +150,27 @@ pub fn agent_pane(id: &str, workspace: &str, fields: Value) -> Pane {
     serde_json::from_value(value).unwrap()
 }
 
+/// A state that lists workspace `w` with the agent pane `a`, whose session carries `session`.
+pub fn state_with_agent(session: Value) -> crate::State {
+    let mut state = crate::State::default();
+    state.apply(crate::Event::Connected(crate::Snapshot {
+        workspaces: vec![workspace("w")],
+        panes: vec![agent_pane("a", "w", session)],
+        ..crate::Snapshot::default()
+    }));
+    state
+}
+
+/// The phase of a switch that a shared vector names.
+pub fn switch_phase(name: &str) -> crate::switch::Phase {
+    match name {
+        "switching" => crate::switch::Phase::Switching,
+        "restarted" => crate::switch::Phase::Restarted,
+        "failed" => crate::switch::Phase::Failed,
+        other => panic!("unknown switch {other}"),
+    }
+}
+
 /// An avatar of the library.
 pub fn avatar(id: &str, name: &str) -> soyeht_protocol::Avatar {
     serde_json::from_value(json!({"avatarId": id, "name": name, "kind": "uploaded",
@@ -175,4 +207,30 @@ pub fn refused(kind: soyeht_protocol::ErrorKind) -> crate::Error {
             side: None,
         },
     })
+}
+
+/// The engine's answer to the write that is on its way: `event`, a `Written` made by a test,
+/// under the key that write carries.
+pub(crate) fn answer(state: &mut State, mut event: Event) -> Vec<Effect> {
+    if let Event::Editor(EditorEvent::Written { file_id, key, .. }) = &mut event
+        && let Some((sent, _)) = state.editors.file(file_id).and_then(EditorFile::on_its_way)
+    {
+        sent.clone_into(key);
+    }
+    state.apply(event)
+}
+
+/// The write of `file_id` that is on its way does not come through, for `why`.
+pub(crate) fn fail_write(state: &mut State, file_id: &str, why: Unsent) -> Vec<Effect> {
+    let send = state
+        .editors
+        .file(file_id)
+        .and_then(EditorFile::on_its_way)
+        .map_or(0, |(_, send)| send);
+    state.apply(Event::Editor(EditorEvent::Failed(Failure::Write {
+        file_id: file_id.into(),
+        send,
+        why,
+        reason: "The engine said no.".into(),
+    })))
 }

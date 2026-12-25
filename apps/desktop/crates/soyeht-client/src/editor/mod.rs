@@ -22,10 +22,11 @@ pub mod tree;
 mod trees;
 mod viewport;
 mod workspace_close;
+mod write_queue;
 
-pub use commands::{EditorCommand, EditorEvent, Failure};
+pub use commands::{Because, EditorCommand, EditorEvent, Failure, Unsent};
 use file::Action;
-pub use file::EditorFile;
+pub use file::{EditorFile, Paused};
 pub use load::PaneLoad;
 pub use trees::ProjectTrees;
 pub use viewport::PAGE_LINES;
@@ -352,11 +353,12 @@ impl Editors {
         })
     }
 
-    /// The connection was lost: a place asked for will not be answered.
+    /// The connection was lost: a place asked for will not be answered, and what was typed waits.
     pub fn connection_lost(&mut self) {
+        self.files.values_mut().for_each(EditorFile::disconnected);
         self.jumps.clear();
-        // The edits that were on their way are lost with the connection: a close that waited for
-        // them is not made on the next one, where the person has not seen what was kept.
+        // A close that waited for edits is not made on the next connection, where the person has
+        // not seen what became of them.
         self.closing.clear();
     }
 
@@ -391,10 +393,19 @@ impl Editors {
                     .or_insert_with(|| EditorFile::new(read.file.clone()))
                     .install(&read, PAGE_LINES)
             }
-            EditorEvent::Written { file_id, result } => self
+            EditorEvent::Current { ask, read } => self
+                .files
+                .get_mut(&read.file.file_id)
+                .map(|file| file.current(ask, &read))
+                .unwrap_or_default(),
+            EditorEvent::Written {
+                file_id,
+                key,
+                result,
+            } => self
                 .files
                 .get_mut(&file_id)
-                .map(|file| file.written(*result))
+                .map(|file| file.written(&key, *result))
                 .unwrap_or_default(),
             EditorEvent::Replayed { file_id, result } => self
                 .files
@@ -442,10 +453,36 @@ impl Editors {
 
     fn failed(&mut self, failure: Failure, panes: &[Pane]) -> Vec<Effect> {
         match failure {
-            Failure::Edit(file_id) => self
+            Failure::Write {
+                file_id,
+                send,
+                why,
+                reason,
+            } => {
+                let Some(file) = self.files.get_mut(&file_id) else {
+                    return Vec::new();
+                };
+                let effects = file.write_failed(send, &why, &reason);
+                // A close that waited for edits the engine refuses is not made once the person
+                // has decided about them.
+                if file.paused().is_some() {
+                    self.closing.remove(&file.doc.workspace_id);
+                }
+                effects
+            }
+            Failure::Current {
+                file_id,
+                from_line,
+                ask,
+            } => self
                 .files
                 .get_mut(&file_id)
-                .map(EditorFile::edit_failed)
+                .map(|file| file.current_failed(ask, from_line))
+                .unwrap_or_default(),
+            Failure::Replay(file_id) => self
+                .files
+                .get_mut(&file_id)
+                .map(EditorFile::replay_failed)
                 .unwrap_or_default(),
             Failure::Read {
                 file_id, attempt, ..
@@ -489,6 +526,16 @@ impl Editors {
             } => {
                 self.jumps.remove(&workspace_id);
                 self.refusals.insert(workspace_id, refusal);
+                Vec::new()
+            }
+            Failure::Find {
+                file_id,
+                seq,
+                reason,
+            } => {
+                if let Some(file) = self.files.get_mut(&file_id) {
+                    file.find_failed(seq, reason);
+                }
                 Vec::new()
             }
         }
@@ -684,6 +731,10 @@ impl Editors {
     }
 }
 
+#[cfg(test)]
+mod delivery_tests;
+#[cfg(test)]
+mod find_tests;
 #[cfg(test)]
 mod jump_tests;
 #[cfg(test)]

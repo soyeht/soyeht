@@ -3,7 +3,10 @@
 //! This feature keeps driver access and query text inside the persistence
 //! crate while letting process-level tests inspect durable boundaries.
 
-use crate::database::{Error, Result};
+use crate::{
+    database::{Error, Result},
+    segments::{Log, SharedRecord},
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use std::{
@@ -15,6 +18,9 @@ use std::{
 
 thread_local! {
     static STATEMENTS: Cell<u64> = const { Cell::new(0) };
+    static THREAD_COMMITS: Cell<u64> = const { Cell::new(0) };
+    static REFUSES_COMMITS: Cell<bool> = const { Cell::new(false) };
+    static REFUSED_COMMITS: Cell<u64> = const { Cell::new(0) };
     static FLUSHED: RefCell<Option<Vec<PathBuf>>> = const { RefCell::new(None) };
 }
 
@@ -34,6 +40,13 @@ pub fn take_flushed() -> Vec<PathBuf> {
     FLUSHED.replace(Some(Vec::new())).unwrap_or_default()
 }
 
+/// Writes `record` to the log without flushing it, as the engine's writer does off its lock.
+pub fn append_unsynced(log: &mut Log, record: SharedRecord) -> Result<()> {
+    let append = log.prepare(vec![record])?;
+    append.write()?;
+    log.commit(&append)
+}
+
 /// Counts a statement the engine's connection starts, per thread, so a test can assert that a
 /// code path runs no SQL.
 pub(crate) fn statement_started() {
@@ -45,12 +58,52 @@ static COMMITS: AtomicU64 = AtomicU64::new(0);
 /// Counts a commit of any connection a store opened, in a transaction or not.
 pub(crate) fn commit_made() {
     COMMITS.fetch_add(1, Ordering::Relaxed);
+    THREAD_COMMITS.with(|count| count.set(count.get() + 1));
+}
+
+/// Refuses every commit this thread makes, in a transaction or outside one, until it is dropped.
+/// The transaction is rolled back and its caller gets SQLite's error, as when the disk is full.
+#[must_use]
+pub struct RefusedCommits(());
+
+pub fn refuse_commits() -> RefusedCommits {
+    REFUSES_COMMITS.set(true);
+    REFUSED_COMMITS.set(0);
+    RefusedCommits(())
+}
+
+impl RefusedCommits {
+    /// How many commits were refused so far, for a test that has to know its commit was reached.
+    pub fn count(&self) -> u64 {
+        REFUSED_COMMITS.get()
+    }
+}
+
+impl Drop for RefusedCommits {
+    fn drop(&mut self) {
+        REFUSES_COMMITS.set(false);
+    }
+}
+
+/// Whether the commit being made is refused, which counts it.
+pub(crate) fn refuses_commit() -> bool {
+    let refused = REFUSES_COMMITS.get();
+    if refused {
+        REFUSED_COMMITS.set(REFUSED_COMMITS.get() + 1);
+    }
+    refused
 }
 
 /// Commits made by every store of this process since it began, for a test that counts the
 /// durable writes of a code path.
 pub fn commits_made() -> u64 {
     COMMITS.load(Ordering::Relaxed)
+}
+
+/// Commits made on this thread since it began: what `commits_made` counts, without the commits of
+/// the tests that run beside this one.
+pub fn commits_made_here() -> u64 {
+    THREAD_COMMITS.with(Cell::get)
 }
 
 /// Statements started by stores opened on this thread, since the thread began.
@@ -67,6 +120,42 @@ impl DatabaseProbe {
         let connection = Connection::open(directory.join("soyeht.db"))?;
         connection.busy_timeout(Duration::from_secs(5))?;
         Ok(Self { connection })
+    }
+
+    /// How many pages the write-ahead log has.
+    pub fn log_pages(&self) -> Result<i64> {
+        Ok(crate::checkpoint::log_pages(&self.connection)?.0)
+    }
+
+    /// Keeps the log from starting again while this probe lives, so that it only grows.
+    pub fn keep_log(&self) -> Result<()> {
+        let read = "BEGIN; SELECT count(*) FROM events";
+        Ok(self.connection.execute_batch(read)?)
+    }
+
+    /// Makes the store refuse to write a move, or lets it again.
+    pub fn refuse_move_writes(&self, refuse: bool) -> Result<()> {
+        self.refuse_inserts("refuse_moves", "moves", "1", refuse)
+    }
+
+    /// Makes the store refuse the idempotency receipt of a client's request, or lets it again.
+    /// The receipts of the engine's own writes are still taken.
+    pub fn refuse_client_receipts(&self, refuse: bool) -> Result<()> {
+        let of_a_client = "NEW.scope NOT LIKE 'engine-%'";
+        self.refuse_inserts("refuse_receipts", "idempotency", of_a_client, refuse)
+    }
+
+    fn refuse_inserts(&self, trigger: &str, table: &str, when: &str, refuse: bool) -> Result<()> {
+        let statement = if refuse {
+            format!(
+                "CREATE TRIGGER {trigger} BEFORE INSERT ON {table} WHEN {when} \
+                 BEGIN SELECT RAISE(ABORT, 'refused by a test'); END"
+            )
+        } else {
+            format!("DROP TRIGGER {trigger}")
+        };
+        self.connection.execute_batch(&statement)?;
+        Ok(())
     }
 
     pub fn age_agent(&self, pane_id: &str, cancel: bool) -> Result<()> {

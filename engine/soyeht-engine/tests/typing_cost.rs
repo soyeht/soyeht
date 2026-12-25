@@ -16,13 +16,20 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::Value;
-use std::{collections::BTreeMap, fs, time::Duration};
+use std::{
+    collections::BTreeMap,
+    fs,
+    time::{Duration, Instant},
+};
 
+#[path = "support/holds.rs"]
+mod holds;
 mod support;
+use holds::MEASURE;
 use support::*;
 
-const MEASURE: (&str, &str) = ("SOYEHT_TEST_MEASURE_COST", "1");
-/// Time for the shell's prompt and what the engine does about it to be over.
+/// Time for the shell's prompt to be over before the keys of a typing test. The outcome of that start
+/// can still be recorded among the keys: the limits of those tests allow for it.
 const SETTLE: Duration = Duration::from_secs(3);
 /// Time for the carried work of the last key to be over; its outcome waits for the linger and is
 /// not in the window.
@@ -129,6 +136,27 @@ fn log_len(rig: &Rig) -> usize {
     fs::metadata(rig.path.join("engine.log")).map_or(0, |meta| usize::try_from(meta.len()).unwrap())
 }
 
+/// Waits until nothing is left to do for what was typed so far: the supervisor has been told to
+/// forget every input, which the engine does after it has recorded their outcomes. It lets them
+/// linger for seconds first, so this is also the end of what the shell's start caused.
+fn wait_for_outcomes(rig: &Rig) {
+    let log = rig.path.join("engine.log");
+    let deadline = Instant::now() + assertion_timeout();
+    loop {
+        let requests = read_window(&log, 0, log_len(rig)).requests;
+        let count = |kind| requests.get(kind).map_or(0, Vec::len);
+        let (inputs, confirmed) = (count("input"), count("confirm_input"));
+        if inputs > 0 && confirmed == inputs {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the supervisor was sent {inputs} inputs and {confirmed} confirmations of an input"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Types `keys` letters one request each into an idle shell, `gap` after the echo of each, and
 /// returns what the log says of that and how long each echo took.
 fn type_keys(rig: &Rig, keys: usize, gap: Duration) -> Typed {
@@ -216,7 +244,7 @@ fn an_idle_shell_makes_no_commit_and_only_reads_its_output() {
     let rig = Rig::with_environment(&[MEASURE]);
     let (mut client, mut watcher, _, pane, pane_ref) = watched_shell(&rig);
     wait_for_shell(&mut client, &mut watcher, &pane, pane_ref);
-    std::thread::sleep(SETTLE);
+    wait_for_outcomes(&rig);
     let start = log_len(&rig);
     std::thread::sleep(Duration::from_secs(5));
     let window = read_window(&rig.path.join("engine.log"), start, log_len(&rig));

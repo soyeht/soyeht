@@ -3,7 +3,7 @@
 # no step list of their own (scripts/test_gate_workflows.py enforces it).
 #
 #   check_all.sh [--tier fast|full] [--only STEP_ID[,STEP_ID...]] [--pr-text only|skip]
-#                [--list] [scanner arguments]
+#                [--merged] [--list] [scanner arguments]
 #
 # Every step is one `step AREA TIERS ID command...` line (ADR 0089):
 #   AREA   always | gate_scripts | engine | protocol_vectors | desktop | swift | swift_vectors | dictation
@@ -30,7 +30,10 @@
 # (test_gate_list.py checks that). A change to the scripts that run the gate upgrades a
 # fast run to the full tier. `--pr-text only` runs the steps whose result depends on the text of
 # the pull request (`pr_text_steps`) and `--pr-text skip` every other step of the tier, so that the
-# hosted check judges an edited title or body without a build (ADR 0092, amendment). Exit codes: 64 bad usage, 70 unknown tier in a step,
+# hosted check judges an edited title or body without a build (ADR 0092, amendment). `--merged` says that the
+# commit has landed: `hardening:function-length` reports and does not fail (scripts/post_merge_lengths.py). The
+# post-merge run passes it, and a fast run refuses it. Never give it by hand before a merge: a full run would
+# pass with a function that the gate must refuse. Exit codes: 64 bad usage, 70 unknown tier in a step,
 # 71 unknown area in a step, 78 --only names no step.
 set -euo pipefail
 
@@ -42,6 +45,7 @@ only=""
 pr_text=""
 list=0
 base=""
+merged=""
 gate_args=()
 while (($#)); do
     case "$1" in
@@ -51,12 +55,14 @@ while (($#)); do
         --pr-text) pr_text="${2:?--pr-text needs only or skip}"; shift 2 ;;
         --pr-text=*) pr_text="${1#--pr-text=}"; : "${pr_text:?--pr-text needs only or skip}"; shift ;;
         --list) list=1; shift ;;
+        --merged) merged=1; shift ;;
         --base) base="${2:?--base needs a commit}"; gate_args+=("$1" "$2"); shift 2 ;;
         --base=*) base="${1#--base=}"; gate_args+=("$1"); shift ;;
         *) gate_args+=("$1"); shift ;;
     esac
 done
 case "$tier" in fast | full) ;; *) echo "check_all: --tier must be fast or full" >&2; exit 64 ;; esac
+if [[ -n "$merged" && "$tier" == fast ]]; then echo "check_all: --merged is for the full tier, after the merge" >&2; exit 64; fi
 # The steps that read the pull request's title or body. They alone receive the scanner arguments
 # (`"$@"`, with the `--event-file`); every other step gets at most the base (test_gate_list.py).
 pr_text_steps="forbidden-terms:scan hardening:verification-not-weakened hardening:test-growth"
@@ -315,6 +321,7 @@ step always both growth-gate:unit uv run python -m unittest discover -s scripts 
 step gate_scripts both gate-list:unit uv run python -m unittest discover -s scripts -p 'test_gate_list.py'
 step gate_scripts both gate-workflows:unit uv run python -m unittest discover -s scripts -p 'test_gate_workflows.py'
 step always both gate-plan:unit uv run python -m unittest discover -s scripts -p 'test_gate_plan.py'
+step always both gate-plan-macos:unit uv run python -m unittest discover -s scripts -p 'test_gate_plan_macos.py'
 # Reads the sources of every client for the shared vector files, so any change can break it.
 step always both gate-vectors:unit uv run python -m unittest discover -s scripts -p 'test_gate_vectors.py'
 step gate_scripts both hosted-gate:unit uv run python -m unittest discover -s scripts -p 'test_hosted_gate.py'
@@ -328,10 +335,13 @@ step gate_scripts both post-merge-load:unit uv run python -m unittest discover -
 step gate_scripts both post-merge-waiver:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_waiver.py'
 step gate_scripts both post-merge-prerequisites:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_prerequisites.py'
 step gate_scripts both post-merge-control:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_control.py'
+step gate_scripts both post-merge-lengths:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_lengths.py'
+step gate_scripts both post-merge-mac:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_mac.py'
 step gate_scripts both e2e-swift-client:unit uv run python -m unittest discover -s scripts -p 'test_e2e_swift_client.py'
 # Reads every Rust and Swift test for one that starts the engine programs without an empty home.
 step always both e2e-package-fetch:unit uv run python -m unittest discover -s scripts -p 'test_e2e_package_fetch.py'
 step gate_scripts both e2e-real-harnesses:unit uv run python -m unittest discover -s scripts -p 'test_e2e_real_harnesses.py'
+step gate_scripts both e2e-real-terminal-messaging:unit uv run python -m unittest discover -s scripts -p 'test_e2e_real_terminal_messaging.py'
 step gate_scripts both main-watch:unit uv run python -m unittest discover -s scripts -p 'test_main_watch.py'
 step gate_scripts both main-watch-baseline:unit uv run python -m unittest discover -s scripts -p 'test_main_watch_baseline.py'
 step always both require-one-rust-test:unit uv run python -m unittest discover -s scripts -p 'test_require_one_rust_test.py'
@@ -340,7 +350,7 @@ step always both require-one-rust-test:unit uv run python -m unittest discover -
 step always both hardening:no-sql-outside-store uv run python scripts/hardening_gate.py check-no-sql-outside-store ${base:+--base "$base"}
 step always both hardening:no-panic-in-production uv run python scripts/hardening_gate.py check-no-panic-in-production ${base:+--base "$base"}
 step always both hardening:verification-not-weakened uv run python scripts/hardening_gate.py check-verification-not-weakened "$@"
-step always both hardening:function-length uv run python scripts/hardening_gate.py check-function-length ${base:+--base "$base"}
+step always both hardening:function-length uv run python scripts/hardening_gate.py check-function-length ${merged:+--report} ${base:+--base "$base"}
 step always both hardening:test-growth uv run python scripts/growth_gate.py "$@"
 step gate_scripts both quality:unit uv run python -m unittest discover -s scripts -p 'test_check_quality.py'
 step gate_scripts both quality-ratchet:unit uv run python -m unittest discover -s scripts -p 'test_quality_ratchet.py'
@@ -533,6 +543,20 @@ if [[ "${SOYEHT_REAL_ACP:-}" == 1 ]]; then
     step e2e full e2e:real-agent-messaging uv run python scripts/e2e_real_agent_messaging.py --report .cache/e2e-real-agent-messaging.json
     step e2e full e2e:real-harnesses uv run python scripts/e2e_real_harnesses.py --report .cache/e2e-real-harnesses.json
 fi
+# Real harness programs in terminal panes with a stand-in model: it spends no account, so the Linux
+# gate host runs it (`remote_gate.sh` opts in). Never on macOS: nothing there keeps the programs off
+# the network, and some look for a keychain in the scratch home they are given.
+terminal_messaging() {
+    if [[ "$(uname)" != Linux ]]; then
+        skip_note 'no harness ran in a terminal pane: only Linux can limit them to the loopback address'
+    elif [[ "${SOYEHT_TERMINAL_RIG:-}" != 1 ]]; then
+        skip_note 'no harness ran in a terminal pane: set SOYEHT_TERMINAL_RIG=1 to let this host fetch and run them'
+    else
+        uv run python scripts/e2e_real_terminal_messaging.py --install --require stand-in \
+            --require-loopback --report .cache/e2e-terminal-messaging.json
+    fi
+}
+step e2e full e2e:terminal-messaging terminal_messaging
 step e2e both e2e:tcc-check uv run python scripts/tcc_guard.py check .cache/tcc-guard.json
 
 step swift full swift:check-swift bash scripts/check_swift.sh
@@ -544,6 +568,8 @@ step always both mac-identifier-text:unit uv run python -m unittest discover -s 
 step always both mac-identifier-text:check uv run python scripts/check_mac_identifier_text.py
 step always both mac-path-fields:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_path_fields.py'
 step always both mac-path-fields:check uv run python scripts/check_mac_path_fields.py
+step always both mac-questions:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_questions.py'
+step always both mac-questions:check uv run python scripts/check_mac_questions.py
 step always both mac-view-colors:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_view_colors.py'
 step always both mac-view-colors:check uv run python scripts/check_mac_view_colors.py
 step always both representable-updates:unit uv run python -m unittest discover -s scripts -p 'test_check_representable_updates.py'

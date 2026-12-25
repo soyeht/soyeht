@@ -144,7 +144,7 @@ impl Core {
             intent.section.clone(),
             intent.pane_id.clone(),
         );
-        let saved_pane = stored_pane(pane.clone());
+        let saved_pane = model::stored_pane(pane.clone());
         let file = new_file_with_id(
             workspace,
             &pane,
@@ -391,7 +391,7 @@ impl Core {
         );
         file.pane_id = Some(pane.pane_id.clone());
         file.watching = true;
-        let saved_pane = stored_pane(pane.clone());
+        let saved_pane = model::stored_pane(pane.clone());
         self.commit_new_writing(context, saved_pane, file, versions)
     }
 
@@ -403,7 +403,7 @@ impl Core {
             context.kind.clone(),
             context.section.clone(),
         );
-        let saved_pane = stored_pane(pane.clone());
+        let saved_pane = model::stored_pane(pane.clone());
         let file = new_file(
             context.workspace,
             &pane,
@@ -674,17 +674,6 @@ fn writing_pane_with_id(
             workspace.path.clone(),
         )
         .with_id(pane_id)
-    }
-}
-
-fn stored_pane(pane: Pane) -> StoredPane {
-    StoredPane {
-        pane,
-        closed: false,
-        instance_key: Uuid::new_v4().to_string(),
-        instance_id: None,
-        supervisor_id: None,
-        sequence_base: 0,
     }
 }
 

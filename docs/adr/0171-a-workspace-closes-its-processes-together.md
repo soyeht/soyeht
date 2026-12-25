@@ -58,6 +58,16 @@ supervisor, so the costs added up and nothing could overlap.
    the feature, in batches of at most 256, and otherwise, or when a batch fails, closes each
    process with its own `Close`, which settles and retries each by itself (ADR 0119). The wire
    of the engine's protocol (`contracts/protocol.json`) does not change.
+6. **A start waits for what a close is giving back.** The answer of a close says the processes are
+   gone, not that the supervisor's own descriptors for them are: the threads that read the output
+   and waited for the exit close theirs when they next run. A `Spawn` that finds no descriptor left
+   while a closed process still holds some is made again as they are given back, for at most the
+   2 s limit of a close, with the state released. Close does not wait for them instead: a program
+   the person detached from the shell keeps the terminal open for as long as it runs (on Linux;
+   macOS takes the terminal from it when the shell ends), so every such close would last the whole
+   limit. For the same reason a closed process that has outlived one whole wait is not waited for
+   again (`ptyd.closed_process_still_held` in the log, one line for each wait, with the count of
+   processes it marked).
 
 ## Consequences
 
@@ -67,6 +77,12 @@ supervisor, so the costs added up and nothing could overlap.
   all of them. Pruning them is a separate change: a spawn with the key of a closed instance
   answers with that instance today.
 - A close of one pane writes the registry once, not twice.
+- While a start waits (point 6), the engine's other requests on that connection wait too, so the
+  output and the input of every terminal pause. It happens only with no descriptor left and a
+  closed process still holding some: normally until its threads have run, and at most 2 s when a
+  detached program holds it. One full wait marks every holder present together, so several that are
+  stuck at the same time cost 2 s in all and not 2 s each; one that gets stuck later costs its own
+  2 s. The starts the engine then tries again (ADR 0126) are refused at once.
 - Follow-up: the durable write of `closed` has no reader (a restart marks every instance closed
   when it loads the registry), so dropping it would make every single `pane.close` fast too. It is
   left as it is here.

@@ -27,7 +27,9 @@ struct PaneCardHeader: View {
       availableWidth: MacPaneLayoutMetrics.paneHeaderAvailableWidth(cardWidth: cardWidth),
       actionCount: actionCount,
       hasSummary: showsSummary, hasStatus: pane.mode == .agent,
-      summaryIsOptional: pane.mode == .terminal, hasMode: showsModeChip)
+      summaryIsOptional: pane.mode == .terminal,
+      // A terminal's harness chip takes the place an agent's mode chip has; a pane has one.
+      hasMode: showsModeChip || harness != nil)
     return content(plan: plan)
       .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .medium))
       .foregroundStyle(MacTheme.secondary)
@@ -36,13 +38,11 @@ struct PaneCardHeader: View {
       .contentShape(Rectangle())
       .paneInteriorSeparator(MacTheme.border)
       .paneHeaderDrag(dragConfiguration)
-      .alert(PaneResetPolicy.confirmation.title, isPresented: $askingToStartOver) {
-        Button("Cancel", role: .cancel) {}
-        Button(PaneResetPolicy.confirmation.confirmTitle, role: .destructive) {
-          client.startConversationOver(pane.paneId)
-        }
-      } message: {
-        Text(PaneResetPolicy.confirmation.message)
+      .questionSheet(
+        askingToStartOver ? .startingOver(about: pane.paneId) : nil
+      ) { answer in
+        askingToStartOver = false
+        if answer == .confirm { client.startConversationOver(pane.paneId) }
       }
       .raceKeepConfirmation(isPresented: $confirmingKeep, plan: keepPlan) {
         guard let plan = client.raceKeepPlan(for: pane.paneId) else { return }
@@ -92,12 +92,31 @@ struct PaneCardHeader: View {
         RaceKeepButton { confirmingKeep = true }.layoutPriority(4)
       }
       if showsModeChip { PaneModeChip(client: client, paneId: pane.paneId) }
+      if let harness { harnessChip(harness) }
       if plan.actionPlacement == .inline {
         inlineActions
       } else {
         compactActions
       }
     }
+  }
+
+  /// The harness a terminal pane runs; `nil` for a shell and for every other kind of pane.
+  private var harness: TerminalHarnessBadge? { TerminalHarnessBadge(pane: pane) }
+
+  private func harnessChip(_ harness: TerminalHarnessBadge) -> some View {
+    Label(harness.title, systemImage: TerminalHarnessBadge.systemImage)
+      .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
+      .foregroundStyle(MacTheme.secondary)
+      .lineLimit(1).truncationMode(.tail)
+      .frame(
+        maxWidth: CGFloat(PaneLayoutContentMetrics.genericPaneHeaderModeChipWidth),
+        alignment: .leading
+      )
+      .fixedSize()
+      .help(harness.help)
+      .accessibilityLabel(harness.help)
+      .accessibilityIdentifier("pane-header-harness-\(pane.paneId)")
   }
 
   /// An agent pane draws its ticker after the name and a terminal its folder.
@@ -242,7 +261,8 @@ struct PaneCardHeader: View {
     }
     return AgentPaneStatusPresentation.title(
       state: pane.state, needsAuthentication: pane.agent?.authMethods.isEmpty == false,
-      hasSession: pane.agent?.sessionId != nil)
+      hasSession: pane.agent?.sessionId != nil,
+      switching: HarnessSwitchModel.isSwitching(client.agentPanes[pane.paneId]?.harnessSwitch))
   }
 
   private var recordsExperiments: Bool { [.terminal, .agent].contains(pane.mode) }

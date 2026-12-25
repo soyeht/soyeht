@@ -96,10 +96,7 @@ private struct PanePill<Label: View>: View {
       .font(font)
       .foregroundStyle(foreground)
       .lineLimit(1)
-      .padding(.horizontal, PaneInteriorMetrics.pillHorizontalPadding)
-      .padding(.vertical, PaneInteriorMetrics.pillVerticalPadding)
-      .background(fill, in: Capsule())
-      .contentShape(Capsule())
+      .panePill(fill: fill)
       .opacity(
         !isEnabled
           ? PaneInteriorMetrics.disabledOpacity
@@ -138,10 +135,28 @@ extension View {
     background(color, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
   }
 
+  /// The shape of a flat pill: its padding and a capsule of `fill`. `PanePillButtonStyle` draws
+  /// with it, and so does a menu's label, which takes no button style.
+  public func panePill(fill: Color) -> some View {
+    padding(.horizontal, PaneInteriorMetrics.pillHorizontalPadding)
+      .padding(.vertical, PaneInteriorMetrics.pillVerticalPadding)
+      .background(fill, in: Capsule())
+      .contentShape(Capsule())
+  }
+
   /// A thin separator under a row, as between the approved tool rows.
   public func paneInteriorSeparator(_ color: Color) -> some View {
     overlay(alignment: .bottom) {
       Rectangle().fill(color).frame(height: PaneInteriorMetrics.separatorWidth)
     }
+  }
+}
+
+/// Draws the label as it is, also while disabled, and dims it only while pressed. `.plain` fades
+/// a disabled label: the composer's send keeps the approved full `ink`, and a row that cannot be
+/// chosen yet keeps words that can be read.
+struct UnfadedButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.opacity(configuration.isPressed ? PaneInteriorMetrics.pressedOpacity : 1)
   }
 }

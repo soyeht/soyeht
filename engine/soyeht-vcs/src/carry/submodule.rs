@@ -41,7 +41,7 @@ fn pushed(source: &Source, rules: &Rules, path: &str) -> Result<bool> {
     if !directory.join(".git").exists() {
         return Ok(true);
     }
-    let inside = Git::open(&directory, rules.limits.command)?;
+    let inside = Git::open(&directory, rules)?;
     let head = inside
         .call(["rev-parse", "--verify", "-q", "HEAD"])
         .run_any()?;

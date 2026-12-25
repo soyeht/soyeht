@@ -14,9 +14,12 @@ public enum AgentPaneStatusPresentation {
     return titles.max { $0.count < $1.count } ?? ""
   }
 
+  /// `switching`: the engine is restarting the pane on another agent, so it is starting, not
+  /// ready, whatever the agent it leaves says.
   public static func title(
-    state: PaneState, needsAuthentication: Bool, hasSession: Bool
+    state: PaneState, needsAuthentication: Bool, hasSession: Bool, switching: Bool = false
   ) -> String {
+    if switching { return PaneState.starting.rawValue }
     if needsAuthentication { return "Sign in" }
     if state == .starting && hasSession { return "ready" }
     return state.rawValue.replacingOccurrences(of: "_", with: " ")
@@ -100,28 +103,6 @@ public struct AgentConversationFollow: Equatable, Sendable {
 
   public mutating func revealed() {
     hasUnseenMessages = false
-  }
-}
-
-public struct AgentHarnessSwitchView: Sendable {
-  public enum Phase: Sendable, Equatable {
-    case switching
-    case restarted
-    case failed
-  }
-
-  public let fromHarness: String
-  public let toHarness: String
-  public let phase: Phase
-  public let reason: String?
-
-  public init(
-    fromHarness: String, toHarness: String, phase: Phase, reason: String? = nil
-  ) {
-    self.fromHarness = fromHarness
-    self.toHarness = toHarness
-    self.phase = phase
-    self.reason = reason
   }
 }
 
@@ -216,8 +197,9 @@ extension EngineClient {
     try await loadAgentPane(paneId, replacing: true)
   }
 
-  /// A view of the conversation of `paneId` is on screen or no longer is. A pane that no view
-  /// shows keeps the small window, and what it holds beyond it goes at once. One that is shown
+  /// A view of `paneId` (an agent's conversation, or a terminal) is on screen or no longer is, which
+  /// `PaneShownReport` tells. What was unseen of a pane that is shown is seen. An agent pane that no
+  /// view shows keeps the small window, and what it holds beyond it goes at once. One that is shown
   /// again with less than a page, and more at the engine, reads the newest page.
   func agentPaneShown(_ viewer: AgentPaneViewer, _ paneId: String, _ shown: Bool) {
     guard agentPanes.setViewer(viewer, paneId, shown: shown) else { return }
@@ -266,6 +248,7 @@ extension EngineClient {
     partials.flush()
     let paneIds = Set(panes.filter { $0.mode == .agent }.map(\.paneId))
     agentPanes.retainOnly(paneIds)
+    agentPanes.noteSnapshot(panes)
     agentTranscriptRevisions = agentTranscriptRevisions.filter { paneIds.contains($0.key) }
     agentSessionStarts = agentSessionStarts.filter { paneIds.contains($0.key) }
     agentTranscriptLoadsInFlight = agentTranscriptLoadsInFlight.filter { paneIds.contains($0.key) }
@@ -310,7 +293,7 @@ extension EngineClient {
         return
       }
       let update = try params.decoded(PaneUpdateEvent.self)
-      let (paneId, message) = transcriptMessage(update)
+      guard let (paneId, message) = transcriptMessage(update) else { return }
       if AgentPartialUpdates.isPartial(message) {
         partials.offer(paneId: paneId, message)
       } else {
@@ -388,9 +371,11 @@ extension EngineClient {
       agentPanes[event.paneId, default: AgentPaneView()].notice = event.reason
     case .paneHarnessSwitchStarted:
       let event = try params.decoded(PaneHarnessSwitchStartedEvent.self)
-      agentPanes[event.paneId, default: AgentPaneView()].harnessSwitch =
-        AgentHarnessSwitchView(
-          fromHarness: event.fromHarness, toHarness: event.toHarness, phase: .switching)
+      var view = agentPanes[event.paneId, default: AgentPaneView()]
+      view.harnessSwitch = AgentHarnessSwitchView(
+        fromHarness: event.fromHarness, toHarness: event.toHarness, phase: .switching)
+      view.switchesStarted += 1
+      agentPanes[event.paneId] = view
     case .paneHarnessSwitchDone:
       let event = try params.decoded(PaneHarnessSwitchDoneEvent.self)
       var view = agentPanes[event.paneId, default: AgentPaneView()]
@@ -405,11 +390,7 @@ extension EngineClient {
       var view = agentPanes[event.paneId, default: AgentPaneView()]
       view.harnessSwitch = AgentHarnessSwitchView(
         fromHarness: event.fromHarness, toHarness: event.toHarness, phase: .failed,
-        reason: event.reason)
-      view.notice =
-        event.restored
-        ? "The switch failed. The original agent is still running."
-        : "The switch failed."
+        reason: event.reason, restored: event.restored)
       agentPanes[event.paneId] = view
     default: break
     }
@@ -428,7 +409,7 @@ extension EngineClient {
     )
   }
 
-  private func transcriptMessage(_ update: PaneUpdateEvent) -> (String, TranscriptMessage) {
+  private func transcriptMessage(_ update: PaneUpdateEvent) -> (String, TranscriptMessage)? {
     switch update {
     case .v0(let value):
       return (
@@ -479,11 +460,13 @@ extension EngineClient {
             truncated: value.truncated))
       )
     case .v7(let value):
+      // The line is the engine's. Without it (an older engine) the transcript brings it.
+      guard let text = value.text else { return nil }
       return (
         value.paneId,
         TranscriptMessage(
           localId: value.localId, generation: value.generation, seq: value.seq,
-          role: .system, kind: .system, text: "Agent configuration changed", complete: true)
+          role: .system, kind: .system, text: text, complete: true)
       )
     case .v8(let value):
       return (
@@ -739,6 +722,8 @@ extension EngineClient {
   }
 
   public func setAgentConfig(_ paneId: String, configId: String, value: ConfigValue) {
+    // The engine takes no change while a switch runs, from a menu or from the keyboard.
+    guard !HarnessSwitchModel.isSwitching(agentPanes[paneId]?.harnessSwitch) else { return }
     perform {
       _ = try await self.mutation(
         .paneConfigSet,
@@ -765,12 +750,14 @@ extension EngineClient {
   }
 
   public func removeQueuedPrompt(_ paneId: String, promptId: String) {
-    perform {
-      _ = try await self.mutation(
-        .paneQueueRemove,
-        PaneQueueRemoveParams(
-          paneId: paneId, promptId: promptId, idempotencyKey: UUID().uuidString))
-    }
+    perform { try await self.takeOutQueuedPrompt(paneId, promptId: promptId) }
+  }
+
+  func takeOutQueuedPrompt(_ paneId: String, promptId: String) async throws {
+    _ = try await mutation(
+      .paneQueueRemove,
+      PaneQueueRemoveParams(
+        paneId: paneId, promptId: promptId, idempotencyKey: UUID().uuidString))
   }
 
   public func resumeAgentQueue(_ paneId: String) {

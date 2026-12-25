@@ -16,24 +16,31 @@ struct TaskWorkspaceView: View {
   let workspaceId: String
   let onOpenPane: (String) -> Void
   @State private var mode = TaskViewMode.board
+  @State private var options = TaskViewOptions()
   @State private var showNewTask = false
   @State private var showAttention = false
   @State private var selectedTask: SelectedTask?
 
   private var tasks: [TaskRecord] { client.tasks(in: workspaceId) }
   private var attention: [AttentionItem] { client.attention(in: workspaceId) }
+  private var newTaskPlace: TaskNewTaskPlace { TaskNewTaskPlace(hasTasks: !tasks.isEmpty) }
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
       paneHeader
       VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
         toolbar
-        if tasks.isEmpty {
+        if let notice = options.filterNotice(tasks) { filterNotice(notice) }
+        if newTaskPlace == .emptyState {
           emptyState
         } else if mode == .board {
-          TaskBoard(client: client, tasks: tasks, open: openTask)
+          TaskBoard(
+            client: client, tasks: options.shown(tasks), states: options.boardStates(tasks),
+            open: openTask)
         } else {
-          TaskList(client: client, tasks: tasks, open: openTask)
+          TaskList(
+            client: client, groups: options.groups(tasks) { client.ownerName(of: $0) },
+            open: openTask)
         }
       }
       .padding(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
@@ -66,6 +73,7 @@ struct TaskWorkspaceView: View {
       }
     }
     .onAppear { client.refreshTasks(workspaceId) }
+    .onChange(of: workspaceId) { options.clearFilters() }
   }
 
   private var paneHeader: some View {
@@ -117,40 +125,75 @@ struct TaskWorkspaceView: View {
 
   private func toolbar(density: TaskToolbarDensity) -> some View {
     HStack(spacing: MacTheme.Space.x12) {
-      ForEach(density.items(listMode: mode == .list), id: \.self) { item in
+      ForEach(density.items(listMode: mode == .list, newTask: newTaskPlace), id: \.self) { item in
         switch item {
         case .viewToggle:
           TaskViewToggle(mode: $mode, showsLabels: density.showsLabel(of: item))
           Spacer(minLength: 0)
         case .filter:
-          TaskToolbarLabel(
-            "Filter", icon: "line.3.horizontal.decrease", trailingIcon: "chevron.down",
-            showsTitle: density.showsLabel(of: item)
-          ).accessibilityHidden(true)
+          chip(
+            options.stateChipTitle, icon: "line.3.horizontal.decrease",
+            showsTitle: density.showsLabel(of: item),
+            values: [nil] + TaskState.allCases.map(Optional.some), chosen: options.state,
+            name: TaskViewOptions.title, pick: { options.state = $0 })
         case .priority:
-          TaskToolbarLabel(
-            "Priority", icon: "arrow.up.arrow.down", trailingIcon: "chevron.down",
-            showsTitle: density.showsLabel(of: item)
-          ).accessibilityHidden(true)
+          chip(
+            options.priorityChipTitle, icon: "flag", showsTitle: density.showsLabel(of: item),
+            values: [nil] + TaskPresentation.priorities.map(Optional.some),
+            chosen: options.priority, name: TaskViewOptions.title,
+            pick: { options.priority = $0 })
         case .group:
-          TaskToolbarLabel(
-            "Group: state", icon: "rectangle.3.group", trailingIcon: "chevron.down",
-            showsTitle: density.showsLabel(of: item)
-          ).accessibilityHidden(true)
+          chip(
+            options.groupChipTitle, icon: "rectangle.3.group",
+            showsTitle: density.showsLabel(of: item), values: TaskGrouping.allCases,
+            chosen: options.grouping, name: TaskViewOptions.title,
+            pick: { options.grouping = $0 })
         case .dispatch:
           Spacer(minLength: 0)
           dispatchMenu(showsTitle: density.showsLabel(of: item))
         case .newTask:
-          Button {
-            showNewTask = true
-          } label: {
-            TaskToolbarLabel(
-              "New task", icon: "plus", trailingIcon: nil, accent: true,
-              showsTitle: density.showsLabel(of: item))
-          }.disabled(!client.connected).buttonStyle(.plain)
+          newTaskButton
         }
       }
     }
+  }
+
+  /// A toolbar chip and the flat menu of its values, the chosen one checked.
+  private func chip<Value: Equatable>(
+    _ title: String, icon: String, showsTitle: Bool, values: [Value], chosen: Value,
+    name: @escaping (Value) -> String, pick: @escaping (Value) -> Void
+  ) -> some View {
+    FloatingMenuPopover {
+      TaskToolbarLabel(title, icon: icon, showsTitle: showsTitle)
+    } choices: { dismiss in
+      values.map { value in
+        FloatingMenuChoice(name(value), selected: value == chosen) {
+          pick(value)
+          dismiss()
+        }
+      }
+    }
+    .accessibilityLabel(title)
+  }
+
+  /// What stands under the toolbar while a filter hides tasks, whatever chips the width keeps.
+  private func filterNotice(_ text: String) -> some View {
+    HStack(spacing: MacTheme.Space.x8) {
+      Text(text).font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
+        .foregroundStyle(MacTheme.secondary)
+      Button(TaskViewOptions.clearFiltersTitle) { options.clearFilters() }
+        .buttonStyle(.paneSecondary)
+    }
+  }
+
+  /// The one primary of the surface (`TaskNewTaskPlace` says where it goes).
+  private var newTaskButton: some View {
+    Button {
+      showNewTask = true
+    } label: {
+      Label("New task", systemImage: "plus")
+    }
+    .buttonStyle(.panePrimary).fixedSize().disabled(!client.connected)
   }
 
   private var emptyState: some View {
@@ -159,8 +202,8 @@ struct TaskWorkspaceView: View {
     } description: {
       Text(TaskPresentation.emptyDetail)
     } actions: {
-      Button("New task") { showNewTask = true }.buttonStyle(NeoPillButtonStyle(accent: true))
-    }.font(MacTheme.chrome(MacTheme.TypeScale.body))
+      newTaskButton
+    }.font(MacTheme.ui(MacTheme.TypeScale.body))
       .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
@@ -183,8 +226,7 @@ struct TaskWorkspaceView: View {
         }
       }
     } label: {
-      TaskToolbarLabel(
-        "Dispatch", icon: "paperplane", trailingIcon: "chevron.down", showsTitle: showsTitle)
+      TaskToolbarLabel("Dispatch", icon: "paperplane", showsTitle: showsTitle)
     }.menuIndicator(.hidden).buttonStyle(.plain).fixedSize().disabled(!client.connected)
   }
 
@@ -196,30 +238,5 @@ struct TaskWorkspaceView: View {
   private func openAttentionPane(_ paneId: String) {
     showAttention = false
     onOpenPane(paneId)
-  }
-}
-
-private struct AttentionPopover: View {
-  let items: [AttentionItem]
-  let workspaceId: String
-  let openPane: (String) -> Void
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      Text("\(items.count) need you").font(.headline)
-      if items.isEmpty {
-        Text("Nothing needs your attention.").foregroundStyle(MacTheme.secondary)
-      } else {
-        ForEach(items, id: \.attentionId) { item in
-          VStack(alignment: .leading, spacing: 8) {
-            FilePathText(item.message, workspaceId: workspaceId)
-              .font(MacTheme.chrome(MacTheme.TypeScale.control))
-              .fixedSize(horizontal: false, vertical: true)
-            Button("Go to pane") { openPane(item.paneId) }.buttonStyle(.bordered)
-          }.padding(MacTheme.Space.x12).neoWell(radius: MacTheme.Radius.compact)
-        }
-      }
-    }.padding(MacTheme.Space.x20).attentionPopoverFrame().background(MacTheme.face).foregroundStyle(
-      MacTheme.ink)
   }
 }

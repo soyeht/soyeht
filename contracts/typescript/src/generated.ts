@@ -19,7 +19,7 @@ export type StateSource = "protocol" | "hook" | "osc" | "screen" | "none";
 
 export type SnapshotSection = "workspaces" | "panes" | "tasks" | "requests" | "attention" | "loops" | "devices" | "capabilities" | "streams" | "files" | "writing" | "trust" | "moves" | (string & {});
 
-export type ErrorKind = "not_found" | "invalid_params" | "unauthorized" | "forbidden_role" | "pane_busy" | "task_has_owner" | "transition_refused" | "stale_version" | "idempotency_conflict" | "harness_unavailable" | "needs_login" | "cursor_too_old" | "resync_required" | "slow_consumer" | "protocol_version_unsupported" | "disk_full" | "ptyd_unavailable" | "stale_engine_generation" | "internal_error" | "snapshot_too_large" | "engine_identity_changed" | "stale_attempt" | "dependency_cycle" | "dependency_open" | "rate_limited" | "stale_reference" | "human_took_over" | "web_host_unavailable" | "navigation_refused" | "writing_kind_refused" | "writing_limit_exceeded" | "writing_sidecar_conflict" | "writing_line_not_found" | "writing_scene_not_found" | "writing_section_refused" | "harness_switch_failed" | "attachment_limit_exceeded" | "platform_unsupported" | "git_unavailable" | "file_not_text" | "file_too_large" | "adapter_not_acknowledged" | "workspace_folder_missing" | "push_unavailable" | "ink_unsupported" | "ink_language_unavailable" | "ink_limit_exceeded" | "ink_recognition_failed" | "pairing_code_invalid" | "too_many_open_files" | "move_refused" | "terminal_only" | "harness_busy" | (string & {});
+export type ErrorKind = "not_found" | "invalid_params" | "unauthorized" | "forbidden_role" | "pane_busy" | "task_has_owner" | "transition_refused" | "stale_version" | "idempotency_conflict" | "harness_unavailable" | "needs_login" | "cursor_too_old" | "resync_required" | "slow_consumer" | "protocol_version_unsupported" | "disk_full" | "ptyd_unavailable" | "stale_engine_generation" | "internal_error" | "snapshot_too_large" | "engine_identity_changed" | "stale_attempt" | "dependency_cycle" | "dependency_open" | "rate_limited" | "stale_reference" | "human_took_over" | "web_host_unavailable" | "navigation_refused" | "writing_kind_refused" | "writing_limit_exceeded" | "writing_sidecar_conflict" | "writing_line_not_found" | "writing_scene_not_found" | "writing_section_refused" | "harness_switch_failed" | "attachment_limit_exceeded" | "platform_unsupported" | "git_unavailable" | "file_not_text" | "file_too_large" | "adapter_not_acknowledged" | "workspace_folder_missing" | "push_unavailable" | "ink_unsupported" | "ink_language_unavailable" | "ink_limit_exceeded" | "ink_recognition_failed" | "pairing_code_invalid" | "too_many_open_files" | "move_refused" | "terminal_only" | "harness_busy" | "sender_unidentified" | "connection_limit_reached" | "input_left" | (string & {});
 
 export interface RpcError {
   "code": number;
@@ -600,7 +600,7 @@ export interface PowerStatusParams {
 
 }
 
-export type PowerState = "off" | "held" | "paused" | "unsupported" | "failed" | (string & {});
+export type PowerState = "off" | "held" | "paused" | "unsupported" | "failed" | "needs_approval" | (string & {});
 
 export type PowerPauseReason = "battery_floor" | "battery_only" | "no_agent_working" | (string & {});
 
@@ -642,6 +642,7 @@ export interface PaneViewBindParams {
   "sessionId": string;
   "transcriptPath"?: string;
   "source"?: string;
+  "attemptId"?: string;
 }
 
 export interface PaneViewBindResult {
@@ -658,6 +659,7 @@ export interface PaneViewAskParams {
   "summary"?: string;
   "truncated"?: boolean;
   "turnEnded"?: boolean;
+  "promptSent"?: boolean;
 }
 
 export interface PaneViewAskResult {
@@ -955,7 +957,7 @@ export type ProbeResult = "worked" | "unsupported" | "unauthenticated" | "inconc
 
 export type ConfigType = "select" | "boolean";
 
-export type ToolStatus = "pending" | "in_progress" | "completed" | "failed" | (string & {});
+export type ToolStatus = "pending" | "in_progress" | "completed" | "failed" | "cancelled" | (string & {});
 
 export type PlanStatus = "pending" | "in_progress" | "completed";
 
@@ -1020,8 +1022,18 @@ export interface AgentListParams {
 
 }
 
+export interface AgentListItem {
+  "paneId": Id;
+  "name": string;
+  "harness": string;
+  "kind"?: AgentMessageKind;
+  "workspaceName"?: string;
+  "canReceive"?: boolean;
+  "reason"?: AgentMessageReason;
+}
+
 export interface AgentListResult {
-  "items": Array<AgentMessageSource>;
+  "items": Array<AgentListItem>;
 }
 
 export interface AgentMessageParams {
@@ -1036,7 +1048,13 @@ export interface AgentMessageResult {
   "promptId": Id;
   "queued": boolean;
   "messageId"?: string;
+  "delivery"?: AgentMessageDelivery;
+  "reason"?: AgentMessageReason;
 }
+
+export type AgentMessageDelivery = "typing_now" | "waiting" | "held" | (string & {});
+
+export type AgentMessageReason = "busy" | "draft" | "question" | "starting" | "behind" | "not_running" | "turn_end" | "by_hand" | "unverified" | "no_paste" | (string & {});
 
 export type AgentProblemKind = "tool_failed" | "limit_reached" | "instruction_unclear" | "environment_broken" | "other";
 
@@ -1273,6 +1291,7 @@ export interface HarnessInfo {
   "lastReadyAtMs"?: Decimal;
   "package"?: string;
   "packageLocked"?: boolean;
+  "startsInTerminal"?: boolean;
 }
 
 export interface ModelRefusal {
@@ -1929,6 +1948,7 @@ export interface ConfigOptionUpdate {
   "seq": Decimal;
   "localId": Id;
   "options": Array<ConfigOption>;
+  "text"?: string;
 }
 
 export type PaneUpdateEvent = AgentMessageUpdate | AgentThoughtUpdate | ToolCallUpdate | ToolProgressUpdate | PlanUpdate | UsageUpdate | TerminalOutputUpdate | ConfigOptionUpdate | SubagentUpdate;

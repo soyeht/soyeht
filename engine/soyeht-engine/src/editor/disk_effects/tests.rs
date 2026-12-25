@@ -9,6 +9,7 @@ use crate::{
         test_fixture::EditorFixture,
     },
     offload::Background,
+    test_panes::GATE_HANG,
 };
 use serde_json::json;
 use soyeht_platform::testing::load_scaled;
@@ -30,6 +31,8 @@ struct Gate {
     armed: AtomicBool,
     denied: AtomicBool,
     entered: AtomicUsize,
+    /// Set when an operation stopped waiting for `release`: see there.
+    gave_up: AtomicBool,
     open: Mutex<bool>,
     changed: Condvar,
 }
@@ -51,15 +54,24 @@ impl Gate {
         self.entered.fetch_add(1, Ordering::SeqCst);
         let open = self.open.lock().unwrap();
         // A test that fails must not leave the worker waiting for good.
-        let _ = self
+        let (_open, waited) = self
             .changed
-            .wait_timeout_while(open, load_scaled(Duration::from_secs(5)), |open| !*open)
+            .wait_timeout_while(open, GATE_HANG, |open| !*open)
             .unwrap();
+        if waited.timed_out() {
+            self.gave_up.store(true, Ordering::SeqCst);
+        }
     }
 
+    /// Lets the disk go on. It fails when an operation gave up waiting: something waited for the
+    /// held disk before the test could get here to let it go.
     fn release(&self) {
         *self.open.lock().unwrap() = true;
         self.changed.notify_all();
+        assert!(
+            !self.gave_up.load(Ordering::SeqCst),
+            "hung: a call waited at a held disk until it gave up"
+        );
     }
 
     /// Holds the next operation again, after a `release`.
@@ -151,15 +163,13 @@ impl Rig {
     }
 
     /// The draft "alpha beta" of `main.rs` being saved: its writes are held at a gate, and the
-    /// job has started and waits for the disk. Also returns how long the tick took.
-    async fn saving() -> (Self, Duration) {
+    /// job has started and waits for the disk.
+    async fn saving() -> Self {
         let mut rig = Self::typed_over_a_held_disk().await;
         rig.fixture.at(10_000);
-        let started = Instant::now();
         rig.fixture.core.advance_editor_effects();
-        let tick = started.elapsed();
         rig.writes.wait_for_visitors(1);
-        (rig, tick)
+        rig
     }
 
     fn file(&self) -> soyeht_store::editor::EditorFile {
@@ -380,19 +390,14 @@ async fn a_result_for_a_file_closed_meanwhile_is_dropped() {
 
 #[tokio::test]
 async fn a_save_waiting_for_the_disk_holds_neither_the_tick_nor_a_second_write() {
-    let (mut rig, tick) = Rig::saving().await;
-    assert!(
-        tick < Duration::from_secs(1),
-        "the tick waited {tick:?} for the write"
-    );
+    // The tick returned while the write is held: the disk answers only at `release` below.
+    let mut rig = Rig::saving().await;
 
     // Later ticks neither wait nor start a second write for the file, and neither does a
     // person's close-time save.
     for step in 1..=3 {
         rig.fixture.at(10_000 + step * 600);
-        let started = Instant::now();
         rig.fixture.core.advance_editor_effects();
-        assert!(started.elapsed() < Duration::from_secs(1));
     }
     // A close-time save leaves the file to the job that is writing it.
     let file_id = rig.file_id.clone();
@@ -424,13 +429,7 @@ async fn a_disk_check_waiting_for_the_disk_does_not_hold_the_tick() {
     rig.reads.arm();
     fs::write(rig.path(), "external\n").unwrap();
 
-    let started = Instant::now();
     rig.tick_at(10_000);
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "the tick waited {:?} for the read",
-        started.elapsed()
-    );
     rig.reads.wait_for_visitors(1);
     assert_eq!(
         rig.file().disk_text,
@@ -454,6 +453,19 @@ async fn a_disk_check_waiting_for_the_disk_does_not_hold_the_tick() {
 /// Whether a disk job, or the job that saves a closed tab, is working on the file.
 fn job_running(core: &crate::core::Core, file_id: &str) -> bool {
     core.background.is_active(&job_key(file_id)) || core.background.is_active(&close_key(file_id))
+}
+
+/// Waits for every job on a thread of its own to end; their results are not applied. It fails
+/// when one of `disks` gave up: a job ended there although nobody let it go on.
+fn end_jobs(core: &crate::core::Core, disks: &[Arc<Gate>]) {
+    for (key, done) in core.background.alone_jobs() {
+        let ended = done.wait(load_scaled(Duration::from_secs(60)));
+        assert!(ended, "{key} never ended");
+    }
+    assert!(
+        !disks.iter().any(|disk| disk.gave_up.load(Ordering::SeqCst)),
+        "hung: a job waited at a held disk until it gave up"
+    );
 }
 
 impl Rig {
@@ -483,15 +495,9 @@ async fn closing_a_tab_with_a_draft_does_not_wait_for_the_disk() {
     let mut rig = Rig::typed_over_a_held_disk().await;
     let pane = rig.file().pane_id.unwrap();
 
-    let started = Instant::now();
     rig.fixture.call(
         "pane.close",
         json!({"paneId":pane,"idempotencyKey":"close"}),
-    );
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "the close waited {:?} for the write",
-        started.elapsed()
     );
     // The save has started and is held at the disk: nothing is written, and the tab is closed.
     rig.writes.wait_for_visitors(1);
@@ -519,9 +525,20 @@ impl Rig {
         self.fixture.core.dispatch(&connection, request).unwrap()
     }
 
-    /// Lets the request wait, as the server does, and checks that the delete was carried out.
+    /// Lets the request wait as the server does, but each time only once the jobs it waits for
+    /// have ended, so its deadlines decide nothing however slow the disk is.
+    fn answer(&mut self, offload: crate::offload::Offload) -> crate::errors::Result<Outcome> {
+        let disks = self.disks();
+        offload.run_inline_after(&mut self.fixture.core, |core| end_jobs(core, &disks))
+    }
+
+    fn disks(&self) -> [Arc<Gate>; 2] {
+        [Arc::clone(&self.reads), Arc::clone(&self.writes)]
+    }
+
+    /// Answers the request and checks that the delete was carried out.
     fn finish_deleting(&mut self, offload: crate::offload::Offload) {
-        let Outcome::Reply(reply) = offload.run_inline(&mut self.fixture.core).unwrap() else {
+        let Outcome::Reply(reply) = self.answer(offload).unwrap() else {
             panic!("expected the reply to the delete");
         };
         assert_eq!(reply["outcome"], "deleted");
@@ -540,13 +557,7 @@ impl Rig {
 async fn deleting_a_file_with_a_draft_does_not_wait_for_the_disk_and_then_deletes_it() {
     let mut rig = Rig::typed_over_a_held_disk().await;
 
-    let started = Instant::now();
     let outcome = rig.delete("main.rs");
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "the delete waited {:?} for the write",
-        started.elapsed()
-    );
     // The request is answered once the save is done: it waits for the job off the lock.
     let offload = Rig::waiting(outcome);
     rig.writes.wait_for_visitors(1);
@@ -589,7 +600,7 @@ async fn text_typed_while_a_delete_waits_for_the_save_refuses_the_delete_and_kee
     rig.type_at(10, " gamma");
 
     rig.writes.release();
-    let refused = offload.run_inline(&mut rig.fixture.core).err().unwrap();
+    let refused = rig.answer(offload).err().unwrap();
     assert!(refused.to_string().contains("unsaved changes"), "{refused}");
     // What was saved is on the disk, what was typed after it is still a draft, nothing was removed.
     assert_eq!(fs::read_to_string(rig.path()).unwrap(), "alpha beta\n");
@@ -604,7 +615,7 @@ async fn a_save_that_fails_refuses_the_delete_and_says_why() {
     rig.type_at(5, " beta");
 
     let offload = Rig::waiting(rig.delete("main.rs"));
-    let refused = offload.run_inline(&mut rig.fixture.core).err().unwrap();
+    let refused = rig.answer(offload).err().unwrap();
     let message = refused.to_string();
     assert!(message.contains("unsaved changes"), "{message}");
     assert!(message.contains("permission was denied"), "{message}");
@@ -649,6 +660,7 @@ async fn deleting_a_folder_saves_every_draft_under_it_and_then_deletes_it() {
     }
 }
 
+mod deletes;
 mod races;
 
 #[test]

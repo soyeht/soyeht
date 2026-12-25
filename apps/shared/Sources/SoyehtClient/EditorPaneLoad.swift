@@ -14,6 +14,41 @@ public enum EditorPaneLoad: Equatable, Sendable {
   case failed(String)
 }
 
+/// What an editor pane knows of its file's diff against HEAD. The text never waits for it: the
+/// diff is asked for only once a page is held, and the gutter shows it when it arrives.
+public enum EditorDiffState: Sendable {
+  case none
+  case loading(revision: String)
+  case ready(FileDiffResult)
+  case failed(revision: String, reason: String)
+
+  /// The revision this state was asked for or answers; nil before any ask.
+  var revision: String? {
+    switch self {
+    case .none: nil
+    case .loading(let revision): revision
+    case .ready(let result): result.revision
+    case .failed(let revision, _): revision
+    }
+  }
+}
+
+extension EditorFileView {
+  /// The diff of the revision the pane shows, once it has arrived.
+  public var readyDiff: FileDiffResult? {
+    guard case .ready(let result) = diff, result.revision == file.revision else { return nil }
+    return result
+  }
+
+  /// Why the diff of the revision the pane shows could not be read.
+  public var diffProblem: String? {
+    guard case .failed(let revision, let reason) = diff, revision == file.revision else {
+      return nil
+    }
+    return reason
+  }
+}
+
 extension EngineClient {
   /// "Save again": the engine forgets the failure, tries at once and creates a file that is gone.
   public func saveEditorFileAgain(_ fileId: String) {
@@ -61,15 +96,17 @@ extension EngineClient {
       return
     }
     if let view = editorFiles.values.first(where: { $0.file.paneId == paneId }) {
-      guard view.viewport == nil || refreshing else { return }
-      // The conflict may have been ended elsewhere by a text shorter than the page held.
-      if view.viewport != nil, view.file.conflicted {
-        return try await readAfterConflict(view.file.fileId)
+      if view.viewport == nil {
+        try await readFirstEditorPage(view.file.fileId)
+      } else if refreshing {
+        await settleEditorWrites(view.file.fileId)
+        // The conflict may have been ended elsewhere by a text shorter than the page held.
+        if view.file.conflicted {
+          try await readAfterConflict(view.file.fileId)
+        } else {
+          try await refreshEditorFile(view.file.fileId)
+        }
       }
-      let held = view.viewport.map { $0.toLine - $0.fromLine }
-      _ = try await readEditorFile(
-        fileId: view.file.fileId, fromLine: view.viewport?.fromLine ?? 0,
-        lineCount: held ?? EditorViewportPaging.pageLines)
       return
     }
     try await loadEditorTabs(workspaceId: pane.workspaceId)
@@ -78,9 +115,133 @@ extension EngineClient {
     else {
       throw ClientFailure.editorCommand(ClientPolicy.editorNoFile)
     }
-    _ = try await readEditorFile(
-      fileId: tab.fileId, fromLine: 0, lineCount: EditorViewportPaging.pageLines)
+    try await readFirstEditorPage(tab.fileId)
   }
+
+  private func readFirstEditorPage(_ fileId: String) async throws {
+    try await readEditorFile(
+      fileId: fileId, fromLine: 0, lineCount: EditorViewportPaging.pageLines)
+  }
+
+  /// Reads the page the replica holds again; nil when it holds none.
+  func readHeldEditorPage(_ fileId: String) async throws -> FileReadResult? {
+    guard let page = editorFiles[fileId]?.viewport else { return nil }
+    return try await fullEditorPage(fileId, from: page.fromLine)
+  }
+
+  /// The text the engine holds from `start` on, as many lines as a page has: an edit may have
+  /// added lines to the page that is loaded, and the caret is on one of them. A file that got too
+  /// short for it is read from where its last page starts.
+  func fullEditorPage(_ fileId: String, from start: UInt32) async throws -> FileReadResult {
+    let count = EditorViewportPaging.pageLines
+    do {
+      return try await previewEditorFile(
+        fileId: fileId, source: .buffer, fromLine: start, lineCount: count)
+    } catch ClientFailure.remote(ErrorKind.invalid_params.rawValue, _, _) where start > 0 {
+      let first = try await previewEditorFile(fileId: fileId, source: .buffer, lineCount: count)
+      let total = first.file.lineCount
+      guard total > first.toLine else { return first }
+      return try await previewEditorFile(
+        fileId: fileId, source: .buffer, fromLine: total - min(total, count), lineCount: count)
+    }
+  }
+
+  /// How long a revision stays unchanged before its diff is read: typing, or a file that the
+  /// person is passing over, asks for none.
+  static let editorDiffSettleMilliseconds = 120
+
+  /// Reads the diff of a file's current revision, once per revision. Nothing is asked before the
+  /// file's first page is held, and a revision that was asked for (or answered, or refused) is
+  /// not asked again when a pane appears again. A cancelled caller leaves no mark, so the next
+  /// one asks; a request that left already ends in the replica, whoever waits for it.
+  public func loadEditorDiff(fileId: String) async {
+    guard wantsEditorDiff(fileId) != nil else { return }
+    do {
+      try await Task.sleep(for: .milliseconds(Self.editorDiffSettleMilliseconds))
+    } catch { return }
+    guard let revision = wantsEditorDiff(fileId) else { return }
+    updateEditor(fileId) { $0.diff = .loading(revision: revision) }
+    do {
+      let result = try await editorDiff(fileId: fileId, revision: revision)
+      updateEditor(fileId) {
+        if $0.file.revision == result.revision {
+          $0.diff = .ready(result)
+        } else if $0.diff.revision == revision {
+          $0.diff = .none
+        }
+      }
+    } catch {
+      if let workspaceId = editorFiles[fileId]?.file.workspaceId {
+        noteMissingWorkspaceFolder(error, workspaceId: workspaceId)
+      }
+      updateEditor(fileId) {
+        if $0.diff.revision == revision {
+          $0.diff = .failed(revision: revision, reason: error.localizedDescription)
+        }
+      }
+    }
+  }
+
+  /// The revision whose diff should be asked for now, or nil when its page is not held yet or
+  /// the revision was already asked for.
+  private func wantsEditorDiff(_ fileId: String) -> String? {
+    guard let held = editorFiles[fileId], held.viewport != nil,
+      held.diff.revision != held.file.revision
+    else { return nil }
+    return held.file.revision
+  }
+
+  // Where the page and the person's caret meet (`EditorCaretKeeper`).
+
+  /// Whether an editor pane asks for another page. Without a connection none comes, and while the
+  /// engine refuses what was typed the page with that text stays.
+  public func readsEditorPages(_ fileId: String) -> Bool {
+    connected && editorFiles[fileId]?.takesEdits == true
+  }
+
+  /// Reads the page that holds the caret's line. False when it could not be read, or when a later
+  /// request for another page won.
+  func bringEditorCaret(_ fileId: String, to caret: TextPosition) async -> Bool {
+    do {
+      try await goToEditorLine(fileId, line: caret.line, column: caret.column)
+    } catch {
+      ClientDiagnostics.reportOnce("editor_caret_page_failed", key: fileId, error: error)
+      return false
+    }
+    return editorPage(fileId, holds: caret)
+  }
+
+  /// Whether typed text waits here with nothing sending it.
+  func holdsEditorEdits(_ fileId: String) -> Bool {
+    hasUnacknowledgedEdits(fileId) && editorWriteTasks[fileId] == nil
+  }
+
+  /// Whether the page the client holds has the line of `caret`, or the last one of a file that got
+  /// shorter than that.
+  func editorPage(_ fileId: String, holds caret: TextPosition?) -> Bool {
+    guard let caret, let page = editorFiles[fileId]?.viewport else { return false }
+    return page.holds(min(caret.line, max(page.file.lineCount, 1) - 1))
+  }
+
+  /// Drops the jump to `place`, which the person moved the caret away from before it landed.
+  func forgetEditorTarget(_ fileId: String, at place: TextPosition) {
+    guard let target = editorNavigationTarget, target.fileId == fileId,
+      (target.position.line, target.position.column) == (place.line, place.column)
+    else { return }
+    editorNavigationTarget = nil
+  }
+
+  /// What an editor pane says of the connection while there is none: also that a key has no place,
+  /// when the caret is not on the page the pane has. A pane that takes no edits says why itself.
+  public func editorConnectionNotice(_ view: EditorFileView, caret: TextPosition?) -> String? {
+    guard !connected, view.takesEdits, let caret, view.viewport?.holds(caret.line) == false
+    else { return editorConnectionNotice }
+    return ClientPolicy.editorNotConnectedCaretAway
+  }
+}
+
+extension FileReadResult {
+  fileprivate func holds(_ line: UInt32) -> Bool { line >= fromLine && line < toLine }
 }
 
 /// The two texts of a file that changed on disk while a draft of it was open (ADR 0047). Only
@@ -103,6 +264,9 @@ extension EngineClient {
   /// throws, with the question open, when the engine cannot be asked or does not take choices.
   /// A choice that was taken does not throw when the read after it fails: whoever asked may be
   /// gone with the question, so the failure is the client's `problem`.
+  ///
+  /// Text typed here that the engine has not taken is part of the draft. "Keep my draft" sends it
+  /// first. "Use the disk version" sends none of it and drops it once the engine took the choice.
   public func resolveEditorConflict(
     keeping keep: FileConflictChoice, of shown: FileDocument
   ) async throws {
@@ -110,15 +274,28 @@ extension EngineClient {
       throw ClientFailure.editorCommand(ClientPolicy.editorConflictNotTaken)
     }
     let fileId = shown.fileId
-    // What was typed is written first: it is part of the draft, and a choice made on the text
-    // before it is refused.
-    await settleEditorWrites(fileId)
+    let waited = hasUnacknowledgedEdits(fileId)
+    var baseRevision = shown.revision
+    if keep == .draft, waited {
+      guard let sent = try await sendHeldDraft(shown) else { return }
+      baseRevision = sent
+    }
+    defer { liftEditorChoiceHold(fileId) }
+    if keep == .disk, waited {
+      holdEditorEditsForChoice(fileId)
+      // One already on its way cannot be called back.
+      await settleEditorWrites(fileId)
+      // The engine may have taken an edit whose answer was lost: its revision is the one to name.
+      baseRevision = try await previewEditorFile(
+        fileId: fileId, source: .buffer, fromLine: 0, lineCount: 1
+      ).file.revision
+    }
     do {
       let result = try await request(
         .fileSave,
         .encoded(
           FileSaveParams(
-            fileId: fileId, keep: keep, baseRevision: shown.revision,
+            fileId: fileId, keep: keep, baseRevision: baseRevision,
             diskRevision: shown.diskRevision))
       ).decoded(FileSaveResult.self)
       var answered = result.file
@@ -127,6 +304,7 @@ extension EngineClient {
       if keep == .disk, let onScreen = editorFiles[fileId]?.file.revision {
         answered.revision = onScreen
       }
+      if keep == .disk, !result.file.conflicted, waited { forgetEditorEditsGivenUp(fileId) }
       upsertEditor(answered)
       guard !result.file.conflicted else {
         throw ClientFailure.editorCommand(ClientPolicy.editorConflictNotTaken)
@@ -142,6 +320,22 @@ extension EngineClient {
         throw ClientFailure.editorCommand(ClientPolicy.editorConflictChanged)
       }
     }
+  }
+
+  /// Sends what is held of the draft before it is kept, and answers the revision the choice then
+  /// names; nil when sending it already ended the conflict as the draft. It goes over the disk
+  /// text the client has, so that must be the one the person saw.
+  private func sendHeldDraft(_ shown: FileDocument) async throws -> String? {
+    let fileId = shown.fileId
+    if editorFiles[fileId]?.file.diskRevision != shown.diskRevision {
+      try await readAfterConflict(fileId)
+      guard editorFiles[fileId]?.file.conflicted == true else { return nil }
+      throw ClientFailure.editorCommand(ClientPolicy.editorConflictChanged)
+    }
+    if try await releaseEditsHeldByConflict(fileId) != nil { return nil }
+    try await settleEditorWritesFully(fileId)
+    guard let file = editorFiles[fileId]?.file, file.conflicted else { return nil }
+    return file.revision
   }
 
   /// Reads the page of the file again, from the top when the text became shorter than the line

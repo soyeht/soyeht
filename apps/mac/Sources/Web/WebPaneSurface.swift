@@ -9,12 +9,14 @@ struct WebPaneSurface: View {
   @Bindable var client: EngineClient
   let host: MacWebHost
   let pane: Pane
+  let isVisible: Bool
   @State private var address: String
 
-  init(client: EngineClient, host: MacWebHost, pane: Pane) {
+  init(client: EngineClient, host: MacWebHost, pane: Pane, isVisible: Bool) {
     self.client = client
     self.host = host
     self.pane = pane
+    self.isVisible = isVisible
     _address = State(initialValue: pane.url ?? "")
   }
 
@@ -53,7 +55,7 @@ struct WebPaneSurface: View {
           attach: attachSelection)
       }
       .overlay(alignment: .topTrailing) {
-        WebControlBadge(
+        WebControlBadgeView(
           session: session, view: client.webPanes[pane.paneId], url: pane.url)
       }
       WebStatusBar(
@@ -70,13 +72,13 @@ struct WebPaneSurface: View {
   {
     if let viewport, viewport.preset != .responsive {
       ScrollView([.horizontal, .vertical]) {
-        HostedWebView(session: session, url: pane.url)
+        HostedWebView(session: session, url: pane.url, isVisible: isVisible)
           .frame(width: CGFloat(viewport.width), height: CGFloat(viewport.height))
       }
       .background(MacTheme.face)
       .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.control, style: .continuous))
     } else {
-      HostedWebView(session: session, url: pane.url)
+      HostedWebView(session: session, url: pane.url, isVisible: isVisible)
         .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.control, style: .continuous))
     }
   }
@@ -114,13 +116,14 @@ struct WebPaneSurface: View {
   }
 }
 
-private struct WebControlBadge: View {
+private struct WebControlBadgeView: View {
   let session: MacWebSession
   let view: WebPaneView?
   let url: String?
 
   var body: some View {
-    if session.humanHasControl {
+    switch badge {
+    case .yourTurn:
       Button(action: session.handBack) {
         Label("Your turn · Hand control back", systemImage: "hand.raised.fill")
           .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
@@ -131,19 +134,24 @@ private struct WebControlBadge: View {
       }
       .buttonStyle(.plain)
       .padding(MacTheme.Space.x12)
-    } else if session.agentCommandRunning || view?.agentDriving == true {
-      Label("Agent driving · \(domain)", systemImage: "cursorarrow.motionlines")
+    case .agentDriving(let words):
+      Label(words, systemImage: "cursorarrow.motionlines")
         .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
         .foregroundStyle(MacTheme.accent)
         .padding(.horizontal, MacTheme.Space.x10)
         .frame(height: 28)
         .paneCard(radius: MacTheme.Radius.pill)
         .padding(MacTheme.Space.x12)
+    case .nothing:
+      EmptyView()
     }
   }
 
-  private var domain: String {
-    view?.drivingDomain ?? URL(string: url ?? "")?.host ?? "web pane"
+  private var badge: WebControlBadge {
+    WebControlBadge(
+      personHasControl: session.humanHasControl,
+      agentActive: session.agentCommandRunning || view?.agentDriving == true,
+      domain: view?.drivingDomain, address: url)
   }
 }
 
@@ -160,6 +168,9 @@ private struct WebNavigationBar: View {
   @State private var inspectorPresented = false
   @State private var findText = ""
   @State private var findMatched: Bool?
+  @State private var addressRowWidth: CGFloat = 0
+  @State private var addressWidth: CGFloat = 0
+  @State private var serverLabelWidth: CGFloat = 0
 
   var body: some View {
     HStack(spacing: MacTheme.Space.x8) {
@@ -285,7 +296,7 @@ private struct WebNavigationBar: View {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [.png]
     panel.nameFieldStringValue = "screenshot.png"
-    guard panel.runModal() == .OK, let url = panel.url else { return }
+    guard panel.runModalLettingQuit() == .OK, let url = panel.url else { return }
     try data.write(to: url, options: .atomic)
   }
 
@@ -350,22 +361,42 @@ private struct WebNavigationBar: View {
     HStack(spacing: MacTheme.Space.x6) {
       Image(systemName: secure ? "lock.fill" : "exclamationmark.triangle.fill")
         .foregroundStyle(secure ? MacTheme.muted : MacTheme.warning)
-      TextField("Address", text: $address)
-        .textFieldStyle(.plain)
-        .font(MacTheme.mono(MacTheme.TypeScale.small))
-        .simultaneousGesture(TapGesture().onEnded { session.noteHumanInput() })
-        .onSubmit { navigate(address, nil) }
-        .keepsHostPathsOut(of: $address, for: client)
-      if let label = serverLabel {
-        Text(label)
-          .font(MacTheme.ui(MacTheme.TypeScale.micro))
-          .foregroundStyle(MacTheme.muted)
-          .lineLimit(1)
+      HStack(spacing: MacTheme.Space.x6) {
+        TextField("Address", text: $address)
+          .textFieldStyle(.plain)
+          .font(MacTheme.mono(MacTheme.TypeScale.small))
+          .lineLimit(1).truncationMode(.tail)
+          .simultaneousGesture(TapGesture().onEnded { session.noteHumanInput() })
+          .onSubmit { navigate(address, nil) }
+          .keepsHostPathsOut(of: $address, for: client)
+        if let label = serverLabel, showsServerLabel {
+          serverLabelText(label).foregroundStyle(MacTheme.muted)
+        }
+      }
+      .onGeometryChange(for: CGFloat.self, of: \.size.width) { addressRowWidth = $0 }
+      .background {
+        // Both texts at their whole widths, for `WebAddressFieldPlan`.
+        ZStack {
+          Text(address).font(MacTheme.mono(MacTheme.TypeScale.small)).fixedSize()
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { addressWidth = $0 }
+          serverLabelText(serverLabel ?? "")
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { serverLabelWidth = $0 }
+        }.hidden()
       }
     }
     .padding(.horizontal, MacTheme.Space.x10)
     .frame(height: 20)
     .paneWell(radius: MacTheme.Radius.pill)
+  }
+
+  private var showsServerLabel: Bool {
+    WebAddressFieldPlan.showsServerLabel(
+      fieldWidth: addressRowWidth, addressWidth: addressWidth, labelWidth: serverLabelWidth,
+      spacing: MacTheme.Space.x6)
+  }
+
+  private func serverLabelText(_ label: String) -> some View {
+    Text(label).font(MacTheme.ui(MacTheme.TypeScale.micro)).lineLimit(1).fixedSize()
   }
 
   private var secure: Bool { URL(string: pane.url ?? "")?.scheme == "https" }
@@ -627,12 +658,16 @@ private struct WebObservationPanel: View {
 private struct HostedWebView: NSViewRepresentable {
   let session: MacWebSession
   let url: String?
+  let isVisible: Bool
 
   func makeNSView(context: Context) -> WKWebView {
     session.webView
   }
 
   func updateNSView(_ webView: WKWebView, context: Context) {
+    session.onScreen = isVisible
+    // What is typed after the tab changes must not reach the page left behind.
+    if !isVisible { WebPagePersonInput.releaseKeyboard(of: webView) }
     session.loadIfNeeded(url)
   }
 }

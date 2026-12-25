@@ -8,6 +8,7 @@ use crate::{
     theme::{Palette, desktop, layout, pane_interior, space, type_scale},
     views::{
         form_fields::{editor, label, single_line},
+        harness_menu::not_listed,
         menus,
         prelude::*,
         sheet,
@@ -15,7 +16,7 @@ use crate::{
     },
 };
 use gpui::{App, Entity};
-use soyeht_client::tasks;
+use soyeht_client::{harness_picker, tasks};
 use soyeht_protocol::TaskPriority;
 
 /// The wording of the form.
@@ -163,6 +164,44 @@ impl Workbench {
         });
     }
 
+    /// The agents that can run the task, or why there is none to pick.
+    fn runner_choices(
+        &mut self,
+        palette: &'static Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let rows: Vec<AnyElement> = self
+            .state
+            .available_harnesses()
+            .map(|harness| {
+                let (harness_id, name) = (harness.id.clone(), harness.name.clone());
+                let checked = self.tasks_ui.form.as_ref().is_some_and(|form| {
+                    !form.workspace_default && form.harness.as_deref() == Some(harness.id.as_str())
+                });
+                menus::on_pick(
+                    menus::choice(palette, &harness_id.clone(), name, checked),
+                    cx,
+                    move |this, cx| {
+                        let harness_id = harness_id.clone();
+                        this.edit_new_task(cx, move |form| {
+                            form.workspace_default = false;
+                            form.harness = Some(harness_id);
+                            form.choice = None;
+                        })
+                    },
+                )
+            })
+            .collect();
+        if !rows.is_empty() {
+            return rows;
+        }
+        let list = self.state.harness_list(None);
+        let unlisted = not_listed(list, palette, "retry-runners", cx);
+        let why =
+            unlisted.unwrap_or_else(|| menus::note(palette, harness_picker::none_available()));
+        vec![why.into_any_element()]
+    }
+
     /// The choices of the option that is open.
     fn new_task_choices(
         &mut self,
@@ -251,31 +290,7 @@ impl Workbench {
                     })
                     .collect()
             }
-            NewChoice::Runner => self
-                .state
-                .harnesses()
-                .iter()
-                .filter(|harness| harness.available)
-                .map(|harness| {
-                    let (harness_id, name) = (harness.id.clone(), harness.name.clone());
-                    let checked = self.tasks_ui.form.as_ref().is_some_and(|form| {
-                        !form.workspace_default
-                            && form.harness.as_deref() == Some(harness.id.as_str())
-                    });
-                    menus::on_pick(
-                        menus::choice(palette, &harness_id.clone(), name, checked),
-                        cx,
-                        move |this, cx| {
-                            let harness_id = harness_id.clone();
-                            this.edit_new_task(cx, move |form| {
-                                form.workspace_default = false;
-                                form.harness = Some(harness_id);
-                                form.choice = None;
-                            })
-                        },
-                    )
-                })
-                .collect(),
+            NewChoice::Runner => self.runner_choices(palette, cx),
         };
         Some(menus::list(rows).max_h(px(pane_interior::STACK_SPACING * 14.0)))
     }
