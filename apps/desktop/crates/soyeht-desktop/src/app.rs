@@ -187,7 +187,7 @@ pub(crate) fn launch(notice: Notice, setup: impl FnOnce() -> Setup + 'static) {
     application().with_assets(Assets).run(move |cx: &mut App| {
         fonts::register(cx);
         let setup = setup();
-        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &Quit, cx| crate::workbench::quit::request_from_anywhere(cx));
         bind_keys(cx);
         cx.set_menus([
             Menu::new("Soyeht").items([MenuItem::action("Quit Soyeht", Quit)]),
@@ -356,6 +356,7 @@ pub(crate) fn build_workbench(
     let focus = workbench.read(cx).focus.clone();
     window.focus(&focus, cx);
     workbench.update(cx, |workbench, cx| workbench.listen_for_alerts(window, cx));
+    crate::workbench::quit::watch_close(window, cx, &workbench);
     let specs = window.gpu_specs();
     graphics::log_software_renderer(specs.as_ref());
     // Setup shows it too, under "Graphics": a line in the window would crowd the panes of a

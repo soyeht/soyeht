@@ -9,6 +9,7 @@
 mod closing;
 mod delivery;
 mod held;
+mod quit;
 mod refusal;
 mod retype;
 mod search;
@@ -69,6 +70,11 @@ pub struct EditorFile {
     queue: WriteQueue,
     /// What the engine refused, while the person has not sent it again or given it up.
     refusal: Option<refusal::Refusal>,
+    /// A quit is being decided: nothing typed is dropped meanwhile.
+    quitting: bool,
+    /// The engine's words for what it refused of a writing document while a quit was decided,
+    /// which is kept until more is typed.
+    kept: Option<String>,
     /// How many times the engine's text was asked for, for a discard.
     discard_asks: u64,
     /// The connection is gone: nothing is sent until the next one.
@@ -124,6 +130,8 @@ impl EditorFile {
             search: Search::default(),
             queue: WriteQueue::default(),
             refusal: None,
+            quitting: false,
+            kept: None,
             discard_asks: 0,
             offline: false,
             writing: false,
@@ -402,6 +410,8 @@ impl EditorFile {
         self.doc.dirty = true;
         self.reveal = true;
         self.closes.start_over();
+        // What was refused during a quit goes again with what is typed now.
+        self.kept = None;
         // A format waits for the edits before it, not for the ones that come after: its range was
         // chosen on the text as it stood.
         self.deferred

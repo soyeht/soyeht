@@ -10,6 +10,7 @@ pub(crate) mod form;
 mod listing;
 mod press;
 mod unseen;
+pub(crate) mod unsent;
 
 use super::Workbench;
 use crate::{
@@ -472,6 +473,13 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
         .get(id)
         .and_then(|presence| presence.changed_to().map(str::to_owned));
     if let Some(answered) = answered {
+        // The replica goes with the old engine, and text only it holds with it.
+        if unsent::change_note(window, id).is_some()
+            && !window.menus.confirm(&unsent::change_key(id))
+        {
+            cx.notify();
+            return;
+        }
         let replaced = window.machines.set.confirm(id, &answered);
         end_moves_of(window, id, replaced.as_deref());
         show_dialling(window, id, cx);
@@ -571,6 +579,16 @@ pub(crate) mod testing {
             Ok(id) | Err(NotAdded::Unsaved(id)) => id,
             Err(refused) => panic!("{refused:?}"),
         }
+    }
+
+    /// The engines of this computer and of the machine in view are known as `e-this` and
+    /// `e-box`, so that a move between them holds that machine, whose id this gives.
+    pub(crate) fn name_engines(window: &Workbench) -> MachineId {
+        let id = window.machines.in_view().clone();
+        let set = &window.machines.set;
+        set.replay_engine(&MachineId::local(), ("e-this", "here"), Vec::new());
+        set.replay_engine(&id, ("e-box", "box"), Vec::new());
+        id
     }
 
     pub(crate) fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {

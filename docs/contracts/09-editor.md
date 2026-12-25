@@ -254,6 +254,22 @@ watches the disk, keeps history); the app renders and edits.
       covered: text typed without a connection, and an engine that does not answer the pin,
       where a preview that another client opens in the same workspace still takes the place of
       the tab.
+    - The Windows and Linux app does not quit with this text while no engine has it without
+      asking: from its shortcut or menu, its close button or the window system's own close. It sends
+      the text first, for at most `x-clientPolicy.timeouts.machineProbeMs`, and quits when all of it
+      arrived, or when there was none. An edit the engine refuses in that time has not arrived, and is
+      not dropped, in a writing document either; one refused before the request is not sent again.
+      Text an input method is still composing is committed first. Otherwise one question over the
+      window gives the engine's words for what it refused and names the files
+      (`x-clientPolicy.caps.quitFilesNamed` of them, then how many more; files that share a name each
+      behind its folder). Keeping the app open is the primary answer, given by Return and Escape; only
+      the button that says so quits and loses the text, so the app can always be quit. Removing a saved
+      machine, and going on with a changed engine of one, say which files of that machine lose their
+      changes; a removal sends them first, in the same time, and the change of engine asks for a second
+      press. Not covered: signing out, restarting or shutting down the computer, and ending the
+      process. Windows and Linux then end the app without asking. The question's words and what each
+      send leads to are the cases of `contracts/vectors/quit-unsent-edits.json`, for every client that
+      asks.
     - The pane of a writing document offers the choice of a conflict in its banner (item 15)
       and shows no refusal: its draft goes on over the conflict, and an edit the
       engine refuses is told and dropped, with what was typed after it. The pane then shows the
