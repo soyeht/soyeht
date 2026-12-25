@@ -132,6 +132,41 @@ import Testing
   #expect(client.agentPanes["pane-agent"]?.messages.first?.text == "last words")
 }
 
+/// The line of a configuration change is the engine's, live and read back: one row, its words.
+@MainActor @Test func aConfigurationChangeIsOneLineInTheEnginesWords() throws {
+  let client = EngineClient(socket: "/tmp/sn-agent-replica-config/engine.sock")
+  let line = "Agent updated its configuration"
+  func apply(text: String?) throws {
+    let update = PaneUpdateEvent.v7(
+      ConfigOptionUpdate(
+        eventId: "1", at: "2026-09-11T00:00:00Z", paneId: "pane-agent",
+        kind: .config_option_update, generation: 1, seq: "3", localId: "change-1", options: [],
+        text: text))
+    try client.applyAgentEvent(
+      .paneUpdate,
+      JSONDecoder().decode(JsonValue.self, from: JSONEncoder().encode(update)))
+  }
+  func lines() -> [String] {
+    client.agentPanes["pane-agent"]?.messages.map(\.text) ?? []
+  }
+  // An engine that sends no line leaves the row to the transcript: no words of this client's.
+  try apply(text: nil)
+  #expect(lines() == [])
+
+  try apply(text: line)
+  #expect(lines() == [line])
+  #expect(client.agentPanes["pane-agent"]?.messages.first?.role == .system)
+  let read = TranscriptMessage(
+    localId: "change-1", generation: 1, seq: "3", role: .system, kind: .system, text: line,
+    complete: true)
+  for replacing in [false, true] {
+    client.agentPanes.update("pane-agent") {
+      $0.mergeTranscriptPage(PaneTranscriptResult(items: [read]), replacing: replacing)
+    }
+    #expect(lines() == [line])
+  }
+}
+
 @MainActor @Test func agentReplicaReplacesChunksTracksQuestionsAndResetsSnapshotState() throws {
   let client = EngineClient(socket: "/tmp/sn-agent-replica/engine.sock")
   let paneId = "pane-agent"

@@ -278,7 +278,7 @@ private func text(_ data: Data?) -> String { String(decoding: data ?? Data(), as
   // The provider's terms are not known, so nothing is said about commercial use.
   #expect(speech.license.commercialUse == nil)
   #expect(!(speech.cloud?.sentUnencrypted ?? true))
-  #expect(speech.requiresInstall == false)
+  #expect(speech.model == nil)
   #expect(speech.voices().map(\.id) == ["river", "stone"])
   #expect(dictation.usesVocabulary)
   #expect(dictation.languages.prefix(2).map(\.id) == ["system", "auto"])

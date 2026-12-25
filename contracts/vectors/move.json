@@ -1,5 +1,5 @@
 {
-  "description": "The rules of moving a live agent session that every implementation passes (contract 26): the repository key of an origin (section 2), the names that look like secrets and stay behind (section 5.4, `x-moveSecretNames`), the words of each refusal (section 7), the banner of a move that did not finish on each side (section 10.5, `unfinished`) and what the target warned of (section 9.6, `warnings`). `here` is the name of the computer that shows the words, or null when the client does not know it: `moveThisComputer`, with a capital when it opens the sentence. The row \"Move to…\" and the computer its sheet chooses (section 10.2) are `menu` and `preselected`. The steps of the carrier and its failures (sections 8.3 and 10.1) are `carrier`, which the Rust carrier passes (slice M7) and the Swift carrier will.",
+  "description": "The rules of moving a live agent session that every implementation passes (contract 26): the repository key of an origin (section 2), the names that look like secrets and stay behind (section 5.4, `x-moveSecretNames`), the words of each refusal (section 7), the banner of a move that did not finish on each side (section 10.5, `unfinished`) and what the target warned of (section 9.6, `warnings`). `here` is the name of the computer that shows the words, or null when the client does not know it: `moveThisComputer`, with a capital when it opens the sentence. The row \"Move to…\" and the computer its sheet chooses (section 10.2) are `menu` and `preselected`. The steps of the carrier and its failures (sections 8.3 and 10.1) are `carrier`, which the Rust and the Swift carriers pass. The move whose other computer is not in the window is `alone`.",
   "repoKeys": [
     {
       "name": "https with a .git suffix",
@@ -2592,6 +2592,223 @@
         }
       },
       {
+        "name": "cancelling a move whose source does not answer stops asking after a request's time (13 tries: requestTimeoutMs / 1000 + 1, for a retry pause of 1 s)",
+        "section": "8.3",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.status",
+            "do": "disconnect",
+            "times": 13
+          }
+        ],
+        "actions": [
+          "cancel",
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          },
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "the person cancels the wait for the source after Cancel the move: the cancel is not done here yet",
+        "section": "8.3",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.status",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "person": {
+          "cancelAfter": {
+            "call": "source move.status",
+            "count": 2
+          }
+        },
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "source move.status"
+        ],
+        "states": {
+          "source": "prepared",
+          "target": "arrived"
+        }
+      },
+      {
+        "name": "cancelling a move whose source is lost at its own cancel leaves the pause that says this computer did not answer",
+        "section": "8.3",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "disconnect",
+            "times": 4
+          }
+        ],
+        "actions": [
+          "cancel",
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          },
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "cancelling a move whose source is busy at its own cancel leaves the pause that says this computer is still committing",
+        "section": "8.3",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "busy"
+          }
+        ],
+        "actions": [
+          "cancel",
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "committing"
+          },
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel",
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "a step fails before the commit and the source does not answer its cancel: the pause says this computer did not answer",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "target move.receive",
+            "do": "refuse",
+            "reason": "no_space"
+          },
+          {
+            "on": "source move.cancel",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "prepared"
+        }
+      },
+      {
         "name": "bringing it back after the commit asks the target first and releases the source on its answer",
         "section": "8.3",
         "start": {
@@ -3449,6 +3666,545 @@
         "states": {
           "source": "released",
           "target": "cancelled"
+        }
+      }
+    ]
+  },
+  "alone": {
+    "description": "A move whose other computer is not a machine of the window (contract 26, sections 8.3 and 10.5): the client has nobody to ask at the other end. `offers` is what the banner (every state but `committed`) and the record (`committed`) offer; `reaches` says that the other end is a machine of the window, and `answers` that the machine in view, which holds the pane, does. `question` is the second press before `force` when `reaches` is false, whose Return and Escape keep the session as it is. `leftOfLease` is what the person reads when the source refuses the release because its lease runs: `sinceCommitSec` is the client's clock less the source's `at`, null when there is no `at`; a value outside the lease is a clock that disagrees, and the whole lease is said. `pauses` is what a paused sheet over such a move offers. `cases` are like those of `carrier`, with two actions more: `cancelAlone` and `forceAlone`, the cancel and the release that ask only the source. The Mac and the Windows and Linux app pass this section.",
+    "offers": [
+      {
+        "side": "source",
+        "state": "preparing",
+        "reaches": true,
+        "answers": true,
+        "offers": [
+          "finish",
+          "cancel"
+        ]
+      },
+      {
+        "side": "source",
+        "state": "preparing",
+        "reaches": true,
+        "answers": false,
+        "offers": [
+          "finish",
+          "cancel"
+        ]
+      },
+      {
+        "side": "source",
+        "state": "preparing",
+        "reaches": false,
+        "answers": true,
+        "offers": [
+          "cancel"
+        ]
+      },
+      {
+        "side": "source",
+        "state": "preparing",
+        "reaches": false,
+        "answers": false,
+        "offers": []
+      },
+      {
+        "side": "source",
+        "state": "prepared",
+        "reaches": true,
+        "answers": true,
+        "offers": [
+          "finish",
+          "cancel"
+        ]
+      },
+      {
+        "side": "source",
+        "state": "prepared",
+        "reaches": true,
+        "answers": false,
+        "offers": [
+          "finish",
+          "cancel"
+        ]
+      },
+      {
+        "side": "source",
+        "state": "prepared",
+        "reaches": false,
+        "answers": true,
+        "offers": [
+          "cancel"
+        ]
+      },
+      {
+        "side": "source",
+        "state": "prepared",
+        "reaches": false,
+        "answers": false,
+        "offers": []
+      },
+      {
+        "side": "source",
+        "state": "committing",
+        "reaches": true,
+        "answers": true,
+        "offers": [
+          "finish",
+          "cancel"
+        ]
+      },
+      {
+        "side": "source",
+        "state": "committing",
+        "reaches": true,
+        "answers": false,
+        "offers": [
+          "finish",
+          "cancel"
+        ]
+      },
+      {
+        "side": "source",
+        "state": "committing",
+        "reaches": false,
+        "answers": true,
+        "offers": [
+          "cancel"
+        ]
+      },
+      {
+        "side": "source",
+        "state": "committing",
+        "reaches": false,
+        "answers": false,
+        "offers": []
+      },
+      {
+        "side": "source",
+        "state": "committed",
+        "reaches": true,
+        "answers": true,
+        "offers": [
+          "cancel"
+        ]
+      },
+      {
+        "side": "source",
+        "state": "committed",
+        "reaches": true,
+        "answers": false,
+        "offers": [
+          "cancel"
+        ]
+      },
+      {
+        "side": "source",
+        "state": "committed",
+        "reaches": false,
+        "answers": true,
+        "offers": [
+          "force"
+        ]
+      },
+      {
+        "side": "source",
+        "state": "committed",
+        "reaches": false,
+        "answers": false,
+        "offers": []
+      },
+      {
+        "side": "target",
+        "state": "arrived",
+        "reaches": true,
+        "answers": true,
+        "offers": []
+      },
+      {
+        "side": "target",
+        "state": "arrived",
+        "reaches": false,
+        "answers": true,
+        "offers": []
+      }
+    ],
+    "question": {
+      "machine": "Linux box",
+      "source": "Mac Studio",
+      "text": "If Linux box started the session, it is still running there. Releasing it here starts it again on Mac Studio."
+    },
+    "leftOfLease": [
+      {
+        "sinceCommitSec": 0,
+        "source": "Mac Studio",
+        "text": "It is too soon to release this session on Mac Studio. You can do it in 5m."
+      },
+      {
+        "sinceCommitSec": 30,
+        "source": "Mac Studio",
+        "text": "It is too soon to release this session on Mac Studio. You can do it in 5m."
+      },
+      {
+        "sinceCommitSec": 61,
+        "source": "Mac Studio",
+        "text": "It is too soon to release this session on Mac Studio. You can do it in 4m."
+      },
+      {
+        "sinceCommitSec": 290,
+        "source": "Mac Studio",
+        "text": "It is too soon to release this session on Mac Studio. You can do it in 1m."
+      },
+      {
+        "sinceCommitSec": 301,
+        "source": "Mac Studio",
+        "text": "It is too soon to release this session on Mac Studio. You can do it in 5m."
+      },
+      {
+        "sinceCommitSec": -30,
+        "source": "Mac Studio",
+        "text": "It is too soon to release this session on Mac Studio. You can do it in 5m."
+      },
+      {
+        "sinceCommitSec": null,
+        "source": "Mac Studio",
+        "text": "It is too soon to release this session on Mac Studio. You can do it in 5m."
+      }
+    ],
+    "pauses": [
+      {
+        "at": "copying",
+        "offers": [
+          "cancel"
+        ]
+      },
+      {
+        "at": "nowhere",
+        "offers": [
+          "force"
+        ]
+      },
+      {
+        "at": "cannot_finish",
+        "offers": [
+          "cancel"
+        ]
+      },
+      {
+        "at": "too_soon",
+        "offers": [
+          "force"
+        ]
+      },
+      {
+        "at": "cancelling",
+        "offers": [
+          "cancel"
+        ]
+      },
+      {
+        "at": "cancelling_here",
+        "offers": [
+          "cancel"
+        ]
+      },
+      {
+        "at": "committing",
+        "offers": [
+          "cancel"
+        ]
+      }
+    ],
+    "cases": [
+      {
+        "name": "a move that did not commit is cancelled on the source alone, with no try at the other end",
+        "section": "8.3",
+        "start": {
+          "source": "prepared"
+        },
+        "actions": [
+          "cancelAlone"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released"
+        }
+      },
+      {
+        "name": "a source that committed is not cancelled: the person is offered the release",
+        "section": "8.3",
+        "start": {
+          "source": "committed"
+        },
+        "actions": [
+          "cancelAlone"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "nowhere"
+          }
+        ],
+        "calls": [
+          "source move.status"
+        ],
+        "states": {
+          "source": "committed"
+        }
+      },
+      {
+        "name": "a source that is committing is asked again by the person",
+        "section": "8.3",
+        "start": {
+          "source": "committing"
+        },
+        "actions": [
+          "cancelAlone"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "committing"
+          }
+        ],
+        "calls": [
+          "source move.status"
+        ],
+        "states": {
+          "source": "committing"
+        }
+      },
+      {
+        "name": "a commit that began after the source was read is asked again by the person",
+        "section": "8.3",
+        "start": {
+          "source": "prepared"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "busy"
+          }
+        ],
+        "actions": [
+          "cancelAlone"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "committing"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "prepared"
+        }
+      },
+      {
+        "name": "a source that no longer holds the move has nothing to cancel",
+        "section": "8.3",
+        "start": {},
+        "actions": [
+          "cancelAlone"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status"
+        ]
+      },
+      {
+        "name": "a source that does not answer is asked for a request's time and then left to the person",
+        "section": "8.3",
+        "start": {
+          "source": "prepared"
+        },
+        "faults": [
+          {
+            "on": "source move.status",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "cancelAlone"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status"
+        ],
+        "states": {
+          "source": "prepared"
+        }
+      },
+      {
+        "name": "the person cancels the wait for a source that does not answer: the cancel is not done here yet",
+        "section": "8.3",
+        "start": {
+          "source": "prepared"
+        },
+        "faults": [
+          {
+            "on": "source move.status",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "person": {
+          "cancelAfter": {
+            "call": "source move.status",
+            "count": 2
+          }
+        },
+        "actions": [
+          "cancelAlone"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "source move.status"
+        ],
+        "states": {
+          "source": "prepared"
+        }
+      },
+      {
+        "name": "a source that does not answer the cancel is still to be released",
+        "section": "8.3",
+        "start": {
+          "source": "prepared"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "cancelAlone"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "prepared"
+        }
+      },
+      {
+        "name": "a release waits for the source's lease and for nothing of the carrier's",
+        "section": "8.3",
+        "start": {
+          "source": "committed"
+        },
+        "actions": [
+          "forceAlone",
+          "wait:300000",
+          "forceAlone"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "too_soon"
+          },
+          {
+            "kind": "waited"
+          },
+          {
+            "kind": "stopped",
+            "cause": "forced",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released"
+        }
+      },
+      {
+        "name": "a source that does not answer the release is still to be released",
+        "section": "8.3",
+        "start": {
+          "source": "committed"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "forceAlone"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          }
+        ],
+        "calls": [
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "committed"
         }
       }
     ]
