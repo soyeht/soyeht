@@ -665,10 +665,11 @@ const FOLDER_WALKS: &[(&str, usize, &str)] = &[
         "Backups::remove_old, one level: see CALLS_THAT_WALK",
     ),
     (
-        "soyeht-store/src/segments.rs",
-        1,
+        "soyeht-store/src/segments/restore.rs",
+        4,
         "one level of a pane's own output folder: empty for a pane being made under the lock, and read \
-         in Core::open, before the Core is shared, for one that is restored",
+         in Core::open, before the Core is shared, for one that is restored; the removal of what was \
+         set aside: see CALLS_THAT_WALK",
     ),
 ];
 
@@ -693,6 +694,12 @@ const CALLS_THAT_WALK: &[(&str, &str, usize, &str)] = &[
         1,
         "under the lock today, at most `skillEntries` manifests: skills.list and the listing after a \
          file event (ADR 0147, step 5)",
+    ),
+    (
+        "::remove_set_aside",
+        "soyeht-engine/src/pane_restore.rs",
+        1,
+        "job: the damaged files of a pane that closed",
     ),
 ];
 
