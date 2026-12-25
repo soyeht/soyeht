@@ -12,8 +12,8 @@ public enum EditorPageDrawing: Sendable {
 }
 
 /// Tells a page that has every edit of the text on screen from one read before the last of them,
-/// which would take that edit off the screen and put the next key in the wrong place. The code
-/// pane (`EditorCaretKeeper`) and the writing panes (`WritingViewportText`) ask the same one.
+/// which would take that edit off the screen and put the next key in the wrong place
+/// (`EditorCaretKeeper`).
 struct EditorPageEdits: Sendable {
   /// The newest page the client held when the text on screen was last edited.
   private var editedOver: UInt64?

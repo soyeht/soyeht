@@ -136,6 +136,12 @@ import SoyehtProtocol
     return true
   }
 
+  /// Asks for the caret's page without a key to do there, for a view that shows no page the person
+  /// chose by scrolling.
+  public func bringBack() {
+    if let caret = away, asking == nil, readsPages { ask(for: caret) }
+  }
+
   /// Whether a command that moves the caret moves it on the page the pane has, from where the
   /// text view shows it, because the pane asks for no other page. The caret is then there.
   public func movesOnPage(_ command: String) -> Bool {
@@ -158,7 +164,7 @@ import SoyehtProtocol
       let came = await client?.bringEditorCaret(fileId, to: caret) == true
       guard asking == request else { return }
       asking = nil
-      if !came { dropWaiting() }
+      if !came, !waiting.isEmpty { dropWaiting() }
     }
   }
 

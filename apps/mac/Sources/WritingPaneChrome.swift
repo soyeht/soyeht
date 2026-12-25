@@ -56,7 +56,7 @@ import SwiftUI
     guard let fileId = writing?.document.file.fileId, let viewport = file?.viewport,
       line < viewport.fromLine || line >= viewport.toLine
     else { return }
-    client.perform { try await client.loadEditorViewport(fileId: fileId, fromLine: line) }
+    client.perform { try await client.goToEditorLine(fileId, line: line) }
   }
 }
 

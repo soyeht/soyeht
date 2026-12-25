@@ -63,8 +63,10 @@
   @MainActor @Test func anEditOfAWritingPaneThatChangesNothingIsNotSent() throws {
     let engine = try TextEngine("one")
     var text = WritingViewportText()
-    _ = text.take(try #require(engine.view), selection: .init())
-    let made = engine.client.type("", over: .init(), in: &text, of: "file-1")
+    let caret = EditorCaretKeeper()
+    let view = try #require(engine.view)
+    _ = text.take(view, selection: .init(), caret: caret, in: engine.client)
+    let made = engine.client.type("", over: .init(), in: &text, caret: caret, of: "file-1")
     #expect(made == nil)
     #expect(!engine.client.hasUnacknowledgedEdits("file-1"))
   }
