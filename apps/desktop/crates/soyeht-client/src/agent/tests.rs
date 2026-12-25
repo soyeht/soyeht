@@ -48,6 +48,46 @@ fn a_message_update_becomes_a_transcript_message() {
     assert!(!message.complete);
 }
 
+fn configuration_update(pane: &str, text: Option<&str>) -> Value {
+    let mut event = json!({
+        "eventId": "9", "at": "now", "paneId": pane, "kind": "config_option_update",
+        "generation": 1, "seq": "3", "localId": "m", "options": []
+    });
+    if let Some(text) = text {
+        event["text"] = json!(text);
+    }
+    event
+}
+
+/// The line of a configuration change is the engine's, live and read back: one row, its words.
+#[test]
+fn a_configuration_change_is_one_line_in_the_engines_words() {
+    let event = |text: Option<&str>| -> PaneUpdateEvent {
+        serde_json::from_value(configuration_update("p", text)).unwrap()
+    };
+    let line = "Agent updated its configuration";
+    let (pane_id, live) = message_of(event(Some(line))).unwrap();
+    assert_eq!(pane_id, "p");
+    let read: TranscriptMessage = serde_json::from_value(json!({
+        "localId": "m", "generation": 1, "seq": "3", "role": "system", "kind": "system",
+        "text": line, "complete": true
+    }))
+    .unwrap();
+    let mut view = AgentView::default();
+    let lines = |view: &AgentView| -> Vec<(TranscriptRole, String)> {
+        view.messages()
+            .iter()
+            .map(|message| (message.role.clone(), message.text.clone()))
+            .collect()
+    };
+    view.merge(live).unwrap();
+    assert_eq!(lines(&view), [(TranscriptRole::System, line.to_owned())]);
+    view.merge_page(vec![read]).unwrap();
+    assert_eq!(lines(&view), [(TranscriptRole::System, line.to_owned())]);
+    // An engine that sends no line leaves the row to the transcript: no words of this client's.
+    assert!(message_of(event(None)).is_none());
+}
+
 #[test]
 fn a_tool_update_carries_the_call_and_completes_with_it() {
     let update: PaneUpdateEvent = serde_json::from_value(json!({
@@ -62,7 +102,7 @@ fn a_tool_update_carries_the_call_and_completes_with_it() {
     assert!(message.complete);
     let mut view = AgentView::default();
     view.merge(message).unwrap();
-    assert_eq!(view.ticker(None), ["\u{2713} Ran ls"]);
+    assert_eq!(view.ticker(None, None), ["\u{2713} Ran ls"]);
 }
 
 #[test]
@@ -84,7 +124,7 @@ fn a_tool_status_this_build_does_not_know_is_under_way_and_keeps_its_title() {
     ] {
         let call = tool(status);
         assert_eq!(progress(&call.status), reached);
-        assert_eq!(action::describe(&call), text);
+        assert_eq!(action::describe(&call, None), text);
     }
     assert_eq!(tool("paused").status, ToolStatus::Unknown);
 }
@@ -325,6 +365,26 @@ fn only_the_panes_of_the_selected_workspace_hold_the_large_window() {
         held(&state, "p"),
         soyeht_protocol::client_policy::CAPS_OFFSCREEN_MESSAGES
     );
+}
+
+/// It is no growing text, so a pane that is not shown is not left to read it again.
+#[test]
+fn a_configuration_change_reaches_a_pane_that_is_not_shown() {
+    let mut state = two_workspaces(&[("p", "a"), ("q", "b")]);
+    assert!(state.agent("p").unwrap().is_shown());
+    assert!(!state.agent("q").unwrap().is_shown());
+    let line = "Agent updated its mode";
+    for pane in ["p", "q"] {
+        state
+            .agent_notification(
+                EventName::PaneUpdate,
+                configuration_update(pane, Some(line)),
+            )
+            .unwrap();
+        let rows: Vec<_> = state.agent(pane).unwrap().messages().iter().collect();
+        assert_eq!(rows.len(), 1, "{pane}");
+        assert_eq!(rows[0].text, line, "{pane}");
+    }
 }
 
 #[test]
