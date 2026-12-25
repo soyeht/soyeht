@@ -654,6 +654,18 @@ impl State {
         Ok(Some(prompt))
     }
 
+    /// The messages that wait. The engine's own packages are none: no client lists, counts or
+    /// removes them, and an interruption does not hold a queue for them.
+    pub(super) fn waiting_messages(&self) -> impl Iterator<Item = &PromptItem> {
+        self.queue
+            .iter()
+            .filter(|prompt| !super::continuation::is_package(&prompt.prompt_id))
+    }
+
+    pub(crate) fn only_packages_wait(&self) -> bool {
+        self.waiting_messages().next().is_none()
+    }
+
     pub fn queue_page(
         &self,
         cursor: Option<&str>,
@@ -681,12 +693,13 @@ impl State {
         } else {
             0
         };
-        if start > self.queue.len() {
+        let waiting: Vec<&PromptItem> = self.waiting_messages().collect();
+        if start > waiting.len() {
             return Err(errors::invalid("Queue cursor is out of range"));
         }
         let mut items = Vec::new();
         let mut bytes = 0;
-        for item in self.queue.iter().skip(start).take(limit) {
+        for item in waiting.iter().copied().skip(start).take(limit) {
             let size = errors::json_bytes(item)?.len() + 1;
             if bytes + size > limits::TRANSCRIPT_PAGE_BYTES - 256 {
                 break;
@@ -698,7 +711,7 @@ impl State {
         Ok(PaneQueueListResult {
             items,
             draft: self.draft_until_ms > now_ms,
-            next_cursor: (next < self.queue.len())
+            next_cursor: (next < waiting.len())
                 .then(|| format!("{}.{}", self.queue_revision, next)),
             paused: Some(self.queue_paused),
         })
