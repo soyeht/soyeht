@@ -331,11 +331,9 @@ impl Log {
     /// never written in full is cut.
     ///
     /// A record read at start may have been written and never flushed, if the engine ended before
-    /// its flush. A log written only by flushed appends can hold such a record only in its newest
-    /// file, which is flushed now, before anything is acknowledged: that is one flush per pane,
-    /// not one per retained file. The older files stay owed: a log written off the lock (the
-    /// terminal, by `prepare` and `commit`) can hold one in any of them, and `take_unsynced`
-    /// flushes them before the pane's output is acknowledged.
+    /// its flush. Most often it is in the newest file, which is flushed now: that is one flush per
+    /// pane, not one per retained file. The older files stay owed, and `take_unsynced` flushes them
+    /// before more output of the pane is acknowledged.
     fn settle_files(&mut self, found: &[Found], mut changed: bool) -> Result<()> {
         for file in found {
             if file.damage.is_some() {

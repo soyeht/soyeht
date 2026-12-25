@@ -259,22 +259,6 @@ impl Log {
             .unwrap_or(self.next)
     }
 
-    /// Writes the record and flushes it to the disk before returning.
-    pub fn append(&mut self, record: SharedRecord) -> Result<()> {
-        hold_cost::timed(Cost::Segment, || {
-            let append = self.prepare(vec![record])?;
-            append.write_files(true)?;
-            let directory_was_owed = self.directory_unsynced && !append.changes_directory();
-            self.commit(&append)?;
-            // One flush covers every earlier write to these files.
-            for part in &append.parts {
-                self.unsynced.remove(&part.number);
-            }
-            self.directory_unsynced = directory_was_owed;
-            Ok(())
-        })
-    }
-
     /// The flush owed for the records `commit` took in, once.
     pub fn take_unsynced(&mut self) -> Option<Unsynced> {
         if self.unsynced.is_empty() && !self.directory_unsynced {
