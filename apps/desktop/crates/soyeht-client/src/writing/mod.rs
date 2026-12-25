@@ -15,7 +15,10 @@ pub mod screenplay;
 
 pub use commands::{Command, Failure, Opened, WritingEvent};
 
-use crate::{Effect, editor::Editors};
+use crate::{
+    Effect,
+    editor::{EditorFile, Editors},
+};
 use soyeht_protocol::{
     ScreenplayElementKind, WritingDocument, WritingSection, WritingSectionEntry,
     WritingSectionListResult, WritingSlide, WritingStructureResult,
@@ -99,18 +102,27 @@ impl Writings {
 
     /// A fresh connection: the documents the engine lists are the open ones. A count that was
     /// made for the revision the engine still has stays.
-    pub fn adopt(&mut self, docs: Vec<WritingDocument>) {
+    pub fn adopt(&mut self, docs: Vec<WritingDocument>, editors: &Editors) {
         let mut known = std::mem::take(&mut self.documents);
         for doc in docs {
-            let mut document = Document::new(doc);
-            if let Some(old) = known.remove(&document.doc.file.file_id) {
-                document.counted = old
-                    .counted
-                    .filter(|(_, revision)| *revision == document.doc.file.revision);
-                if document.counted.is_some() {
-                    document.slides = old.slides;
+            // What was counted stays while it is of the engine's text, or while the pane shows
+            // text the engine does not have, which no count of the engine's is of.
+            let unsent = editors
+                .file(&doc.file.file_id)
+                .is_some_and(EditorFile::has_unsent);
+            let document = match known.remove(&doc.file.file_id) {
+                Some(old)
+                    if (old.counted.as_ref())
+                        .is_some_and(|(_, at)| unsent || *at == doc.file.revision) =>
+                {
+                    Document {
+                        doc,
+                        asked: None,
+                        ..old
+                    }
                 }
-            }
+                _ => Document::new(doc),
+            };
             self.documents
                 .insert(document.doc.file.file_id.clone(), document);
         }

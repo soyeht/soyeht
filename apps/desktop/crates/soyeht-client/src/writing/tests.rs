@@ -679,3 +679,19 @@ fn no_close_that_waited_is_made_when_a_writing_pane_gives_edits_up() {
     // And a press again closes it.
     assert!(closes(&state.close_workspace_effects("w", &[])));
 }
+
+#[test]
+fn a_count_stays_across_a_connection_that_finds_the_pane_paused_over_another_text() {
+    let mut state = open(&["hello"]);
+    state.apply(structure(1, 3));
+    state.writing_retype("p1", "hello!", (6, 6)).unwrap();
+    refused(&mut state, Because::FileChanged);
+    state.apply(Event::Connected(Snapshot {
+        workspaces: vec![workspace("w")],
+        panes: vec![writing_pane()],
+        files: vec![serde_json::from_value(file(2, 1, false)).unwrap()],
+        writing: vec![document(2, 1)],
+        ..Snapshot::default()
+    }));
+    assert_eq!(state.writings.of_pane("p1").unwrap().words(), Some(3));
+}

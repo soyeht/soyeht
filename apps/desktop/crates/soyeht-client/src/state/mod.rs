@@ -527,7 +527,7 @@ impl State {
         self.adopt_moves(snapshot.moves);
         self.adopt_tasks(&snapshot.tasks, &snapshot.attention);
         effects.extend(self.editors.adopt(snapshot.files, &self.panes));
-        self.writings.adopt(snapshot.writing);
+        self.writings.adopt(snapshot.writing, &self.editors);
         self.trust.adopt(snapshot.trust);
         let focus = snapshot.focus;
         let keep =

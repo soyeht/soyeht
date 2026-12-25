@@ -445,6 +445,7 @@ pub(super) fn paused_banner(
         (words, again.into_iter().chain([discard]).collect())
     };
     strip(palette)
+        .debug_selector(|| "paused-line".to_owned())
         .flex_col()
         .items_stretch()
         .child(

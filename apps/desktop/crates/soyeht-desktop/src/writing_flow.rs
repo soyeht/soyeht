@@ -518,6 +518,7 @@ mod tests {
         });
         let paused = (typed.0.clone(), Some(false));
         assert_eq!(held(window, &workbench), paused);
+        assert!(window.debug_bounds("paused-line").is_some());
         window.simulate_input("y");
         window.simulate_keystrokes("enter tab shift-tab backspace delete ctrl-z ctrl-x");
         assert_eq!(held(window, &workbench), paused);
