@@ -695,3 +695,52 @@ fn a_count_stays_across_a_connection_that_finds_the_pane_paused_over_another_tex
     }));
     assert_eq!(state.writings.of_pane("p1").unwrap().words(), Some(3));
 }
+
+fn connected(revision: u64) -> Event {
+    Event::Connected(Snapshot {
+        workspaces: vec![workspace("w")],
+        panes: vec![writing_pane()],
+        files: vec![serde_json::from_value(file(revision, 1, false)).unwrap()],
+        writing: vec![document(revision, 1)],
+        ..Snapshot::default()
+    })
+}
+
+fn bold_hello(state: &mut State) -> Vec<Effect> {
+    state.writing_format("p1", WritingFormatKind::Bold, "hello!", (0, 5))
+}
+
+#[test]
+fn a_format_in_a_pane_that_takes_no_key_says_nothing_untrue() {
+    let mut state = typed_hello();
+    refused(&mut state, Because::FileChanged);
+    assert!(said(&bold_hello(&mut state)).is_empty());
+
+    let mut state = typed_hello();
+    refused(&mut state, Because::Other);
+    assert!(said(&bold_hello(&mut state)).is_empty());
+    let words = said(&read_failed(&mut state)).join("");
+    assert_eq!(said(&bold_hello(&mut state)), [words.as_str()]);
+}
+
+#[test]
+fn a_new_connection_says_anew_why_the_page_cannot_be_read() {
+    let mut state = typed_hello();
+    refused(&mut state, Because::Other);
+    read_failed(&mut state);
+    state.apply(connected(1));
+    assert!(state.writing_key_refused("p1").is_empty());
+    assert_eq!(said(&read_failed(&mut state)).len(), 1);
+}
+
+#[test]
+fn no_count_of_the_engines_is_shown_beside_an_edit_that_was_dropped() {
+    let mut state = open(&["hello"]);
+    state.apply(structure(1, 3));
+    state.writing_retype("p1", "hello!", (6, 6)).unwrap();
+    refused(&mut state, Because::Other);
+    state.apply(connected(2));
+    assert_eq!(state.writings.of_pane("p1").unwrap().words(), Some(3));
+    let asked = state.writing_tick();
+    assert!(sent_writing(&asked).is_empty(), "{asked:?}");
+}

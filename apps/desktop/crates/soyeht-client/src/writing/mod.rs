@@ -109,7 +109,7 @@ impl Writings {
             // text the engine does not have, which no count of the engine's is of.
             let unsent = editors
                 .file(&doc.file.file_id)
-                .is_some_and(EditorFile::has_unsent);
+                .is_some_and(EditorFile::differs_from_engine);
             let document = match known.remove(&doc.file.file_id) {
                 Some(old)
                     if (old.counted.as_ref())
@@ -344,7 +344,7 @@ impl Writings {
                 .counted
                 .as_ref()
                 .is_some_and(|(_, counted)| counted == revision);
-            if file.has_unsent() || counted || document.asked.as_ref() == Some(revision) {
+            if file.differs_from_engine() || counted || document.asked.as_ref() == Some(revision) {
                 continue;
             }
             document.asked = Some(revision.clone());

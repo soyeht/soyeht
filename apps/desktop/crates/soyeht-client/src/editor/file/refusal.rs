@@ -1,6 +1,7 @@
 //! What the engine refused (contract 09, item 14a): the text stays in the pane, to be selected and
 //! copied, and typing is paused until the person sends it again or gives it up, as on the Mac.
-//! The pane of a writing document has nowhere to say it: there the edit is told and dropped.
+//! The pane of a writing document has that line only for a file that changed under it: any other
+//! refused edit is told and dropped there.
 
 use super::{Deferred, EditorFile, send};
 use crate::{
@@ -68,6 +69,12 @@ fn reason_of(because: Because, reason: &str) -> &str {
 }
 
 impl EditorFile {
+    /// Whether what the pane shows may differ from the engine's text: it has edits the engine
+    /// does not, or still shows one that was dropped.
+    pub(crate) fn differs_from_engine(&self) -> bool {
+        self.has_unsent() || !self.takes_keys()
+    }
+
     /// Whether an edit of the person's is taken: not while typing is paused, nor while a writing
     /// pane still shows an edit the engine would not have.
     pub fn takes_keys(&self) -> bool {

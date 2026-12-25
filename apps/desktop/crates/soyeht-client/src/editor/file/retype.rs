@@ -105,8 +105,16 @@ impl EditorFile {
 
     /// Formats the part of the text the engine is told of, once the edits before it have arrived.
     pub fn format(&mut self, range: TextRange, kind: WritingFormatKind) -> Vec<Effect> {
+        // A writing pane that waits for its page says why, if it has a reason to; a paused one
+        // has its line on screen.
+        if self.awaited.is_some() {
+            return self.key_refused();
+        }
+        if !self.takes_keys() {
+            return Vec::new();
+        }
         // Formatting text the engine does not have would be done on another text.
-        if self.is_stalled() || !self.takes_keys() {
+        if self.is_stalled() {
             return self.not_done();
         }
         if self.has_unsent() {

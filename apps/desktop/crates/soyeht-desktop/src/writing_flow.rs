@@ -237,12 +237,17 @@ impl Workbench {
         self.menus.close();
         let selected = self.field_text(pane_id, cx);
         if let Some((text, selection)) = selected.filter(|_| self.require_connection(cx)) {
+            let file = self.state.editors.file_of_pane(pane_id);
+            let taken = file.is_some_and(|file| file.takes_keys());
             let formatting = self.state.writing_format(pane_id, kind, &text, selection);
             self.run_effects(formatting);
             // The text comes back from the engine with its marks: the selection of the old text
             // would not be the same words.
-            let field = self.writing_field(cx, pane_id);
-            field.update(cx, |field, cx| field.collapse(cx));
+            // A pane that takes no key keeps it: the person selects there to copy.
+            if taken {
+                let field = self.writing_field(cx, pane_id);
+                field.update(cx, |field, cx| field.collapse(cx));
+            }
         }
         cx.notify();
     }
@@ -442,6 +447,7 @@ mod tests {
         Event, Snapshot,
         editor::{Because, EditorEvent, Failure, Unsent},
     };
+    use soyeht_protocol::WritingFormatKind;
 
     fn file() -> Value {
         json!({
@@ -519,6 +525,12 @@ mod tests {
         let paused = (typed.0.clone(), Some(false));
         assert_eq!(held(window, &workbench), paused);
         assert!(window.debug_bounds("paused-line").is_some());
+        window.simulate_keystrokes("secondary-a");
+        workbench.update(window, |this, cx| {
+            this.format_selection("t", WritingFormatKind::Bold, cx);
+            let field = this.writing_field(cx, "t");
+            assert!(field.read(cx).draft().has_selection());
+        });
         window.simulate_input("y");
         window.simulate_keystrokes("enter tab shift-tab backspace delete ctrl-z ctrl-x");
         assert_eq!(held(window, &workbench), paused);

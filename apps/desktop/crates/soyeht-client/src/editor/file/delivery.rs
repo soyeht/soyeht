@@ -275,6 +275,8 @@ impl EditorFile {
     pub fn reconnect(&mut self, doc: FileDocument) -> Vec<Effect> {
         self.offline = false;
         self.kept = None;
+        // A page that could not be read is asked for on this connection, and says why anew.
+        self.awaited = self.awaited.take().map(|_| refusal::Awaited::Asked);
         // Why there was no count was about the connection that ended.
         self.search.problem = None;
         self.queue.stop();
