@@ -99,7 +99,8 @@
   }
 
   @MainActor @Test func formattingAllOfADocumentThatIsNotAllLoadedChangesNothing() async throws {
-    let client = try longPane().engine.client
+    let pane = try longPane()
+    let client = pane.engine.client
     var formats = 0
     let answer = try #require(client.requestStub)
     let file = try #require(client.editorFiles["file-1"]?.file)
@@ -126,6 +127,8 @@
     // A selection that stops before the end of the page is one the person made.
     _ = await bold(to: TextPosition(line: 1_999, column: 0))
     #expect(formats == 1)
+    // The pane is used to the end: its engine answers whether it is there before each format.
+    #expect(pane.engine.text == numbered(3_000))
   }
 
   /// A document past its limits is a long one, so which lines are loaded is said as well.
