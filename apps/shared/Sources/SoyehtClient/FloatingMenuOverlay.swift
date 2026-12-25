@@ -16,12 +16,15 @@ public enum FloatingMenuDismissal {
   /// A floating menu drawn inside the window, over the view that carries it, where a popover is a
   /// window of its own that can run past the window's edge and be cut off. The parent places it
   /// (an `overlay` with its alignment and offset), so it stays inside the parent. A click outside
-  /// it or Escape closes it; a click on the control that opened it reaches that control first.
+  /// it, Escape, or something that comes over the panes closes it; a click on the control that opened
+  /// it reaches that control first. Opened beside the form of a new pane, it has the keys until it goes.
   public struct FloatingMenuOverlay: View {
     let choices: [FloatingMenuChoice]
     let close: () -> Void
     @State private var frame = CGRect.zero
     @State private var monitor: Any?
+    @State private var window = WindowReference()
+    @Environment(PaneMenuAvailability.self) private var menu: PaneMenuAvailability?
 
     public init(choices: [FloatingMenuChoice], close: @escaping () -> Void) {
       self.choices = choices
@@ -37,18 +40,23 @@ public enum FloatingMenuDismissal {
         } action: {
           frame = $0
         }
+        .background(HostWindowReader(reference: window))
+        .onChange(of: menu?.panesTakeKeys) { _, takeKeys in if takeKeys == false { close() } }
         .onAppear(perform: start)
         .onDisappear(perform: stop)
     }
 
     private func start() {
+      if menu?.paneMenuOpened() == false { return close() }
+      let window = window
       monitor = NSEvent.addLocalMonitorForEvents(matching: [
         .leftMouseUp, .rightMouseDown, .keyDown,
       ]) { event in
         if event.type == .keyDown {
-          guard event.keyCode == Self.escape else { return event }
-          MainActor.assumeIsolated { close() }
-          return nil
+          guard event.keyCode == Self.escape,
+            let source = event.window.map(ObjectIdentifier.init)
+          else { return event }
+          return MainActor.assumeIsolated { window.take(source) { close() } } ? nil : event
         }
         // A left click is read as it ends, when a button's action runs, so the control that opened
         // the menu closes it by itself. The click's point is in the window's top-left space, the
@@ -64,8 +72,11 @@ public enum FloatingMenuDismissal {
     }
 
     private func stop() {
-      if let monitor { NSEvent.removeMonitor(monitor) }
-      monitor = nil
+      // One that was refused never had the keys.
+      guard let monitor else { return }
+      NSEvent.removeMonitor(monitor)
+      self.monitor = nil
+      menu?.keyboard?.paneMenuClosed()
     }
   }
 #endif
