@@ -15,7 +15,7 @@ use soyeht_protocol::client_policy::PaneShortcut;
 /// the sheet says where the move stays and that its pane offers to end it.
 pub(super) fn a_pause_over_a_computer_that_left_says_what_stays_open_and_closes()
 -> Result<(), String> {
-    let sentence = "This window no longer reaches the Soyeht this move went to";
+    let sentence = "This window does not reach the Soyeht this move went to";
     for changed in [false, true] {
         let (mut window, mut closed) = (settled_moves_window()?, false);
         window.update(|wb, _, cx| {

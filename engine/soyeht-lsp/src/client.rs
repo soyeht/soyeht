@@ -1,11 +1,12 @@
-use crate::model::{diagnostic, edit, location, symbol};
-use crate::{Diagnostic, Error, Location, Result, Symbol, TextEdit};
+use crate::model::{diagnostic, edit, location};
+use crate::symbols::LAST_KIND;
+use crate::{Diagnostic, Error, Location, Result, TextEdit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const PENDING_LIMIT: usize = 128;
-const RESULT_LIMIT: usize = 500;
+pub(crate) const RESULT_LIMIT: usize = 500;
 const DID_CHANGE: &str = "textDocument/didChange";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,7 +86,10 @@ impl Client {
             "capabilities":{
                 "general":{"positionEncodings":["utf-16"]},
                 "textDocument":{
-                    "publishDiagnostics":{},"documentSymbol":{},"definition":{},
+                    "publishDiagnostics":{},"documentSymbol":{
+                        "hierarchicalDocumentSymbolSupport":true,
+                        "symbolKind":{"valueSet":(1..=LAST_KIND).collect::<Vec<_>>()}
+                    },"definition":{},
                     "references":{},"formatting":{}
                 }
             },
@@ -209,10 +213,6 @@ pub fn changed_document(message: &Value) -> Option<&str> {
         .filter(|_| message["method"] == DID_CHANGE)
 }
 
-pub fn symbols(value: &Value) -> Result<Vec<Symbol>> {
-    array_or_null(value)?.iter().map(symbol).collect()
-}
-
 pub fn locations(value: &Value) -> Result<Vec<Location>> {
     if value.is_object() {
         return Ok(vec![location(value)?]);
@@ -304,19 +304,13 @@ mod tests {
     }
 
     #[test]
-    fn mappings_cover_diagnostics_symbols_locations_and_edits() {
+    fn mappings_cover_diagnostics_locations_and_edits() {
         let range = json!({"start":{"line":1,"character":2},"end":{"line":1,"character":5}});
         let mut client = Client::default();
         let event = client.accept(json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{
             "uri":"file:///workspace/main.rs","diagnostics":[{"range":range,"severity":2,"message":"warning","source":"fake"}]}})).unwrap();
         assert!(
             matches!(event, Incoming::Diagnostics(published) if published.diagnostics[0].severity == soyeht_protocol::DiagnosticSeverity::Warning)
-        );
-        assert_eq!(
-            symbols(&json!([{"name":"main","kind":12,"range":range,"selectionRange":range}]))
-                .unwrap()[0]
-                .name,
-            "main"
         );
         assert_eq!(
             locations(&json!({"uri":"file:///workspace/main.rs","range":range}))
@@ -402,7 +396,7 @@ mod tests {
         assert!(client.has_context("symbols:file-1:1"));
         assert!(!client.has_context("symbols:file-2:1"));
         assert!(matches!(
-            symbols(&json!(vec![Value::Null; RESULT_LIMIT + 1])),
+            locations(&json!(vec![Value::Null; RESULT_LIMIT + 1])),
             Err(Error::InvalidPayload("result"))
         ));
     }

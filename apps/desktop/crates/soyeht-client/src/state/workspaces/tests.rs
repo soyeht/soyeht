@@ -220,7 +220,7 @@ fn with_agent(state: &mut State) {
         "authMethods": [], "installed": true, "setupState": "ready"
     }))
     .unwrap();
-    state.apply(Event::Harnesses(vec![agent]));
+    state.apply(Event::Harnesses(vec![agent], None));
 }
 
 #[test]
@@ -236,10 +236,13 @@ fn an_agent_whose_package_the_runner_downloads_unchecked_starts_with_its_acknowl
             }))
             .unwrap()
         };
-    state.apply(Event::Harnesses(vec![
-        harness("fetched", json!("some-adapter@1.2.3"), false),
-        harness("installed", json!("locked-adapter@4.5.6"), true),
-    ]));
+    state.apply(Event::Harnesses(
+        vec![
+            harness("fetched", json!("some-adapter@1.2.3"), false),
+            harness("installed", json!("locked-adapter@4.5.6"), true),
+        ],
+        None,
+    ));
     let sent = |state: &mut State, harness: &str| {
         let mut form = form("/a", "");
         form.harness = harness.into();
