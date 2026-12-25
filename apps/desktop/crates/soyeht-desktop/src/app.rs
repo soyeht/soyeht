@@ -309,6 +309,10 @@ pub(crate) fn build_workbench(
             .voice_models
             .clone()
             .map(crate::voice_session::session_factory);
+        workbench.kept_drafts = setup
+            .preferences
+            .as_ref()
+            .map(|dir| soyeht_client::composer::KeptDrafts::load(dir.clone()));
         workbench.preferences = setup.preferences;
         if setup.update_checks {
             workbench.start_update_checks(cx);

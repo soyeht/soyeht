@@ -217,6 +217,15 @@ impl Workbench {
     /// Drops what is kept per pane for panes that are gone, and per message for messages that are.
     pub(crate) fn forget_closed_panes(&mut self) {
         self.panes.forget_closed(&self.state, &mut self.markdown);
+        if self.machines.in_view_is_local()
+            && self.state.connection == soyeht_client::Connection::Connected
+            && let Some(kept) = self.kept_drafts.as_mut()
+        {
+            kept.prune(
+                self.state.panes().iter().map(|pane| pane.pane_id.as_str()),
+                std::time::Instant::now(),
+            );
+        }
         self.state.forget_closed_panels();
         let open = |id: &String| {
             self.state
@@ -263,6 +272,14 @@ impl Workbench {
             this.complete_slash(&owner, *event, cx)
         })
         .detach();
+        if self.machines.in_view_is_local()
+            && let Some(text) = self
+                .kept_drafts
+                .as_mut()
+                .and_then(|kept| kept.take_restored(pane_id))
+        {
+            field.update(cx, |field, cx| field.replace(&text, cx));
+        }
         self.panes.of(pane_id).field = Some(field.clone());
         field
     }

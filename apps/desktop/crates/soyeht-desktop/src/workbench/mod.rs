@@ -64,6 +64,8 @@ pub struct Workbench {
     pub(crate) theme: ThemeName,
     /// Where the choices this device keeps for itself are written; `None` writes nowhere.
     pub(crate) preferences: Option<std::path::PathBuf>,
+    /// Unsent composer texts of this computer's own engine, kept across restarts.
+    pub(crate) kept_drafts: Option<soyeht_client::composer::KeptDrafts>,
     /// What the window says about drawing on a software renderer, when it does: the Setup page
     /// shows it. The log has it too (`graphics::log_software_renderer`).
     pub(crate) graphics_note: Option<String>,
@@ -177,6 +179,7 @@ impl Workbench {
                 let repaint = this.update(cx, |this, cx| {
                     machines::check_wake(this);
                     this.beat_drafts(cx);
+                    this.sync_kept_drafts(cx);
                     if this.state.pairing.counting() {
                         crate::pairing_ui::settle(this, cx);
                         cx.notify();
@@ -208,6 +211,7 @@ impl Workbench {
             state: State::default().with_sizing(crate::views::sizing),
             theme: ThemeName::DEFAULT,
             preferences: None,
+            kept_drafts: None,
             graphics_note: None,
             focus: cx.focus_handle(),
             destination: Destination::default(),
@@ -309,6 +313,9 @@ impl Workbench {
             } = &event
             {
                 crate::avatar_actions::prompt_taken(self, pane_id, typed, prompt_id);
+                if let Some(kept) = self.drafts_in_view() {
+                    kept.taken(pane_id, typed, std::time::Instant::now());
+                }
             }
             if let Event::RemovalFailed { pane_id, prompt_id } = &event {
                 crate::avatar_actions::removal_failed(self, pane_id, prompt_id);

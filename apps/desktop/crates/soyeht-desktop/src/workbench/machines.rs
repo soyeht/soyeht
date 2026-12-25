@@ -300,6 +300,13 @@ impl Roster {
         self.parked.get(id).map(|parked| &parked.state)
     }
 
+    /// The panes of this computer when another machine is in view.
+    pub(crate) fn parked_local_panes(&self) -> Option<&PaneUis> {
+        self.parked
+            .get(&MachineId::local())
+            .map(|parked| &parked.panes)
+    }
+
     /// The open moves of the machines that are not in view.
     pub(crate) fn parked_moves(&self) -> impl Iterator<Item = &Held> {
         self.parked
@@ -400,6 +407,12 @@ fn apply_from(
             .iter()
             .any(|event| !matches!(event, Event::Terminal(_)));
         for event in events {
+            if id == &MachineId::local()
+                && let Event::PromptTaken { pane_id, typed, .. } = &event
+                && let Some(kept) = window.kept_drafts.as_mut()
+            {
+                kept.taken(pane_id, typed, std::time::Instant::now());
+            }
             let effects = parked.state.apply(event);
             unseen::carry_out(&machine.engine, &mut parked.state, place, effects);
         }

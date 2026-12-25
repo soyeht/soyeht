@@ -55,6 +55,51 @@ impl Workbench {
         }
     }
 
+    /// The kept drafts, when the machine in view is this computer: only its texts are kept.
+    pub(crate) fn drafts_in_view(&mut self) -> Option<&mut soyeht_client::composer::KeptDrafts> {
+        self.kept_drafts
+            .as_mut()
+            .filter(|_| self.machines.in_view_is_local())
+    }
+
+    /// Syncs the local engine's open composer fields into `kept_drafts` and writes when due.
+    pub(crate) fn sync_kept_drafts(&mut self, cx: &Context<Self>) {
+        let now = Instant::now();
+        self.record_local_drafts(now, cx);
+        if let Some(kept) = self.kept_drafts.as_mut() {
+            kept.tick(now);
+        }
+    }
+
+    /// Writes the local engine's unsent composer drafts at once, on the way to quitting.
+    pub(crate) fn flush_kept_drafts(&mut self, cx: &Context<Self>) {
+        self.record_local_drafts(Instant::now(), cx);
+        if let Some(kept) = self.kept_drafts.as_mut() {
+            kept.flush();
+        }
+    }
+
+    fn record_local_drafts(&mut self, now: Instant, cx: &Context<Self>) {
+        let Some(kept) = self.kept_drafts.as_mut() else {
+            return;
+        };
+        let panes = if self.machines.in_view_is_local() {
+            Some(&self.panes)
+        } else {
+            self.machines.parked_local_panes()
+        };
+        let Some(panes) = panes else {
+            return;
+        };
+        kept.sync(
+            panes.iter().filter_map(|(pane_id, ui)| {
+                let field = ui.field.as_ref()?;
+                Some((pane_id.as_str(), field.read(cx).draft().text()))
+            }),
+            now,
+        );
+    }
+
     pub(crate) fn toggle_subagent(
         &mut self,
         pane_id: &str,
@@ -208,6 +253,9 @@ impl Workbench {
         };
         if self.send(command) {
             field.update(cx, |field, cx| field.clear(cx));
+            if let Some(kept) = self.drafts_in_view() {
+                kept.sent(pane_id, typed, Instant::now());
+            }
             if let Some(staged) = self
                 .panes
                 .get_mut(pane_id)
@@ -228,6 +276,9 @@ impl Workbench {
             let newer = field.read(cx).draft().text().to_owned();
             let text = returned_text(&prompt.typed, &newer);
             field.update(cx, |field, cx| field.replace(&text, cx));
+            if let Some(kept) = self.drafts_in_view() {
+                kept.returned(&prompt.pane_id, &prompt.typed, &text, Instant::now());
+            }
             self.panes
                 .of(&prompt.pane_id)
                 .staged

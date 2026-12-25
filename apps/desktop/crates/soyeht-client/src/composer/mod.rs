@@ -3,7 +3,9 @@
 //! line and the staged files, asks here, and carries out the answer.
 
 mod beat;
+mod kept;
 mod prompt;
 
 pub use beat::DraftBeat;
+pub use kept::KeptDrafts;
 pub use prompt::{ReturnedPrompt, Submission, returned_text};

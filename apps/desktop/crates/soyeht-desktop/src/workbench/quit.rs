@@ -148,6 +148,7 @@ pub(crate) fn answer(workbench: &mut Workbench, quit: bool, cx: &mut Context<Wor
 
 fn leave_if_decided(workbench: &mut Workbench, cx: &mut Context<Workbench>) {
     if workbench.quit.rule == Quit::Leaving {
+        workbench.flush_kept_drafts(cx);
         match workbench.quit.then.take() {
             Some(begin) => begin(workbench, cx),
             None => cx.quit(),
