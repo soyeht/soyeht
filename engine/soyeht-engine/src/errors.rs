@@ -51,6 +51,7 @@ pub enum Error {
     ConnectionLimitReached(String),
     TerminalOnly(String),
     HarnessBusy(String),
+    InputLeft(String),
     SenderUnidentified(String),
     Internal(String),
     SnapshotTooLarge(String),
@@ -110,6 +111,7 @@ constructor!(stale_attempt, StaleAttempt);
 constructor!(stale_reference, StaleReference);
 constructor!(terminal_only, TerminalOnly);
 constructor!(harness_busy, HarnessBusy);
+constructor!(input_left, InputLeft);
 constructor!(stale_version, StaleVersion);
 constructor!(dependency_cycle, DependencyCycle);
 constructor!(dependency_open, DependencyOpen);
@@ -241,6 +243,7 @@ impl soyeht_platform::log::Failure for Error {
     fn failure_kind(&self) -> String {
         match self {
             Self::Io(error) => format!("io:{:?}", error.kind()),
+            Self::Lsp(error) => error.kind().to_owned(),
             _ => wire_name(&kind(self)),
         }
     }
@@ -333,6 +336,7 @@ pub fn kind(error: &Error) -> ErrorKind {
         Error::ConnectionLimitReached(_) => ErrorKind::ConnectionLimitReached,
         Error::TerminalOnly(_) => ErrorKind::TerminalOnly,
         Error::HarnessBusy(_) => ErrorKind::HarnessBusy,
+        Error::InputLeft(_) => ErrorKind::InputLeft,
         Error::SenderUnidentified(_) => ErrorKind::SenderUnidentified,
         Error::Internal(_)
         | Error::Protocol(_)
@@ -382,13 +386,10 @@ pub fn missing_supervisor_instance(error: &Error) -> bool {
     )
 }
 
-/// Only boundaries shared by every pane may stop one polling cycle.
-///
-/// Native/protocol/state failures belong to the pane that produced them. The
-/// caller records those through `fail_agent` and keeps polling independent
-/// panes. Storage durability, supervisor transport/generation and exhausted
-/// storage are global because continuing could publish state that the engine
-/// cannot durably commit or reconcile.
+/// Only what every pane shares may stop one polling cycle: storage durability, the supervisor's
+/// transport or generation and exhausted storage, where continuing could publish state that cannot
+/// be committed or reconciled. A pane's own failure is recorded by `fail_agent` and the other
+/// panes are polled on.
 pub fn agent_poll_failure_is_global(error: &Error) -> bool {
     match error {
         Error::Storage(_)
@@ -455,6 +456,7 @@ fn message(error: &Error) -> String {
         | Error::ConnectionLimitReached(message)
         | Error::TerminalOnly(message)
         | Error::HarnessBusy(message)
+        | Error::InputLeft(message)
         | Error::SenderUnidentified(message)
         | Error::Internal(message)
         | Error::SnapshotTooLarge(message) => message.clone(),

@@ -89,9 +89,12 @@ func paneInteriorTextIsReadableInEveryPalette(theme: TerminalColorTheme) {
   }
 
   @MainActor enum PaneInteriorRendering {
-    private static var fontsRegistered = false
+    /// Only the test of `bitmap` takes it back; registering a face again changes nothing.
+    static var fontsRegistered = false
 
-    /// The Mac app bundles these faces; the test registers them from the repository.
+    /// The Mac app bundles these faces; the test registers them from the repository. They are the
+    /// whole process's from then on, so a view measured before and again after can have two sizes:
+    /// whatever measures a view registers them first.
     static func registerFonts() {
       guard !fontsRegistered else { return }
       fontsRegistered = true
@@ -105,8 +108,10 @@ func paneInteriorTextIsReadableInEveryPalette(theme: TerminalColorTheme) {
       }
     }
 
-    /// Renders through AppKit at 2x, so scroll views and text fields draw as on screen.
+    /// Renders through AppKit at 2x, so scroll views and text fields draw as on screen, in the
+    /// faces of the app whatever test ran before.
     static func bitmap(_ view: some View, size: CGSize, turns: Int = 6) -> NSBitmapImageRep? {
+      registerFonts()
       let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
       host.frame = CGRect(origin: .zero, size: size)
       let window = NSWindow(
