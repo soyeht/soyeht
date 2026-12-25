@@ -17,6 +17,36 @@ watches the disk, keeps history); the app renders and edits.
   in a 100k-line file; project search over 1 GB in < 1 s.
 - Large files are handled in pieces (rope or piece table); highlighting is
   incremental (tree-sitter); never reparse the whole file per keystroke.
+- No key and no read waits for a parse with the engine held: `file.write` stores
+  the edit and answers, and the engine parses the text apart, one parse per file
+  at a time, the newest text last. What a client gets as `highlights`:
+  - The page of `file.open` and of `file.read` has the colors of its text when they
+    are ready, or are ready within 250 ms, which is what the request waits. Else
+    `file.read` answers with the colors of the last text parsed, moved by the edits
+    since and never past the end of a line; a line that was edited may miss some.
+    With no text parsed yet the lines have none.
+  - No event says that the colors changed. A client has them from the next page it
+    reads. The Mac and the iPhone read again after a write is acknowledged and after
+    `file.saved` and `file.changed_on_disk`; the Windows and Linux app reads again
+    after the two events. All draw the colors they hold, moved by the typing,
+    meanwhile.
+  - A parse that takes longer than 500 ms after a key, or 5 s when nobody is typing
+    or the file has no colors yet, is given up, with one line in the log
+    (`engine.editor_syntax_given_up`). The file has no colors then, or the older ones
+    if somebody typed meanwhile, until it has been left alone for 2 s (longer each
+    time it fails again) and is parsed in time.
+  - A text longer than 2 MB (`PARSED_TEXT_BYTES`) is never parsed: it is shown
+    without colors.
+  - A page of a version or of a text in a conflict is parsed for its request alone,
+    and has no colors when that takes more than 500 ms.
+  - A `file.read` that names a `revision` and waited for colors answers
+    `stale_version` when a key landed meanwhile, as it does for any older revision.
+  - A text is parsed when a page of it is asked for, and from then on when somebody
+    types in it, never because its tab is open. The engine keeps the colors of the
+    files last used, at most eight with 2 MB of text together. The next page of another
+    file has its text parsed again. For a moment there is more in memory: up to four
+    parses run at once, each of a text of at most 2 MB, and the trees that were let go
+    of wait for the job that frees them.
 - While no language server runs for a file, a key makes one durable write, once
   the file is noted: the draft. The engine stores once that the file is open for
   the server, not each revision of it, and tells the server the text it has when
@@ -52,8 +82,9 @@ watches the disk, keeps history); the app renders and edits.
 **Editing**
 7. Syntax highlighting (tree-sitter) for Rust, Swift, TypeScript, Python,
    JSON and shell; plain text for everything else. Markdown is plain text here,
-   in the code pane and in a writing document: the engine never parses it, so a
-   key costs the same however long the prose is.
+   in the code pane and in a writing document: the engine never parses it. A key
+   still copies the text once and stores the draft, so it costs more in a longer
+   one.
 8. Multi-cursor: `Cmd+D` selects the next occurrence, `Opt+click` adds a cursor.
 9. Auto-close brackets and quotes, auto-indent, toggle line comment (`Cmd+/`).
 9a. Undo and redo (`Cmd+Z`, `Cmd+Shift+Z`, Vim `u`) over an engine-owned,
@@ -88,10 +119,24 @@ watches the disk, keeps history); the app renders and edits.
     the file. A reload reads a full page, so it holds the lines an edit added; when the file got
     too short for the page, its last page is read, and a caret whose line is gone is at the end
     of the file. While the loaded page does not hold the caret's line, a key is never done at the
-    place the view draws the caret instead: in the code view it waits until the caret's page is
-    read and is done there. When that page does not come, or more than 1,000 keys wait for it,
-    the client says once that not everything typed was added. In a writing pane, which has one
-    page, nothing is typed until the person places the caret.
+    place the view draws the caret instead: in the code view and in a writing pane it waits until
+    the caret's page is read and is done there. When that page does not come, or more than 1,000 keys wait for it,
+    the client says once that not everything typed was added.
+9f. Undo and Redo of a writing pane (text, screenplay, presentation) are the history of item 9a,
+    asked with `file.undo` and `file.redo` as by the code view: on the Mac `Cmd+Z`, `Cmd+Shift+Z`
+    and the Edit menu, on iPhone and iPad a keyboard's keys and the system's own Undo and Redo. A
+    writing view has no undo of its own, which would show text the engine does not have. One step
+    is what the engine's history makes it: the writes at most 300 ms apart, so a burst of typing,
+    with a Return or a format that came within it; a screenplay or a presentation has no step of
+    its own for a key or an element. The engine keeps at most 200 steps and 16 MiB a file. What was
+    typed and is still on its way is written first; when the engine refuses it, nothing is undone.
+    Without a connection, or when the engine refuses, the text does not change and the person is
+    told. The caret goes where the change was made, and the pane keeps the lines above it. No key
+    is taken from the moment Undo or Redo is asked until the pane shows what it left: a key pressed
+    then is dropped, no composed text is begun, and a format or a change of take is refused. When
+    that page cannot be read, each key says so and asks for it again, as after a refused edit.
+    While text is composed no Undo or Redo is asked. The menu never dims them, and `Cmd+Shift+Z`
+    with nothing to redo zooms the pane, both as in the code view.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
@@ -111,15 +156,22 @@ watches the disk, keeps history); the app renders and edits.
     again with a growing wait, and a language request answers `harness_unavailable` while it
     waits. With no process supervisor a language request answers `ptyd_unavailable`.
     One long message never costs the file its other errors: a message over
-    `limits.diagnosticMessageChars` characters is cut to that many, the last one a `…`, and a
-    list too long to send loses items from its end, with the number lost in the engine's log.
+    `limits.diagnosticMessageChars` characters is cut to that many, the last one a `…`. Errors come
+    first in the list, then warnings, then the rest, so a list too long to send loses the least
+    important items; one that cannot be read is left out alone. The engine's log has the number lost.
     A file with more than 1 MiB of text is not given to its server, which goes on with the other
-    files; a language request about it answers `file_too_large`.
+    files; a language request about it answers `file_too_large`. A file that grows past that while
+    it is open is closed in the server, and opened there again when it is small enough.
+    A message of a server that is over 1 MiB, or no JSON, costs only itself: the request it answers,
+    if there is one, answers `harness_unavailable`, and the server goes on. A length over 64 MiB is
+    taken for a broken header: the server is stopped, and the next edit, status or language request
+    starts it again.
 13. The same LSP provides go to definition, references and the symbol list.
     The symbol list has the symbols inside others too, each after the one that holds it, whichever
     form the server answers in. A kind the clients have no name for is given as the nearest one, or
     as `variable`: it never costs the file its list. A name over `limits.fileSymbolNameChars`
-    characters is cut to that many. A list too long to send keeps its start.
+    characters is cut to that many. A list too long to send, of symbols or of references, keeps its
+    start.
 
 **File and disk**
 14. Autosave (500 ms debounce); unsaved text survives engine and app restarts
@@ -127,7 +179,10 @@ watches the disk, keeps history); the app renders and edits.
     clients with its reason (`file.save_failed`, `saveFailure` of the file: the file is
     gone, permission denied, the disk is full, or another cause); the pane shows it with a
     button that saves again (`file.save`, which also creates a file that is gone). The engine
-    keeps the draft and retries with a growing wait (ADR 0107).
+    keeps the draft and retries with a growing wait (ADR 0107). A writing pane is backed by the
+    same file and says the same, with the same button, and its header stops looking saved. A
+    watched file that is removed or becomes unreadable while nothing is unsaved is not announced:
+    the pane says so only after a save fails.
 14a. Text typed without a connection to the engine stays in the pane and in the client, and the
     next connection sends it, with the revision it was typed on and the same idempotency key, so
     an edit whose answer was lost is made once. The client holds it in memory only: until the
@@ -149,8 +204,9 @@ watches the disk, keeps history); the app renders and edits.
       holds every edit the engine does not have, so what was refused is always on the page the
       pane shows; a command that needs another page (9c, 9d) sends the edits once more when they had
       no answer, and says that they are held when that page cannot be shown. One line in the pane
-      says why and offers to load the current text (`Cmd+Shift+Delete` in the text), which is the
-      only thing that discards what was typed. It asks once first, and Return and Escape keep the
+      says why and offers to load the current text (`Cmd+Shift+Delete` in the text,
+      `Ctrl+Shift+Backspace` on Linux and Windows), which is the only thing that discards what was
+      typed. It asks once first, and Return and Escape keep the
       text; the discard shows the same lines of the current text. When that text cannot be loaded,
       as without a connection, nothing is discarded and the client says so.
       After `stale_version` (the file changed and there was no draft) and `not_found` the text
@@ -177,8 +233,64 @@ watches the disk, keeps history); the app renders and edits.
       file closes it without them.
     - A pane that the engine or another client closes takes its unsent edits with it, and the
       client says so, with the file.
-    - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
-      over a conflict, and an edit the engine refuses is told and dropped.
+    - While the engine lacks text typed in the preview tab of a workspace, a file opened there as
+      a preview opens as a permanent tab, so that no preview takes the place of that text. A tab
+      the client does not know to be permanent counts as the preview. A preview that another
+      client opens in the same workspace still takes the place of such a tab.
+    - The pane of a writing document offers no choice in a conflict and shows no refusal: it
+      says that the file changed (item 15), its draft goes on over the conflict, and an edit the
+      engine refuses is told and dropped, with what was typed after it. The pane then shows the
+      text the engine has, also when the refusal left the file
+      at the same revision (`disk_full`), and takes no key until that text is on screen: a key
+      typed on the refused one would go to the wrong place. When that text cannot be
+      read, as after `not_found` or when no answer comes within `requestTimeoutMs`, the pane keeps
+      what it shows, to be selected and copied, and typing is paused: the person is told so, with
+      the reason, then and again at each key after the read failed. While the page is still being
+      read a key is not taken either, and nothing is said. A read that got no answer is made again
+      by itself, and a key, the choice of the pane or the next connection asks again too.
+      The pause and its message end when the text is read.
+      The pane's header says that the text is not saved while as much waits as the client keeps,
+      and from the refusal of an edit until the text is read.
+14b. The pane of a writing document holds one page of at most `editorViewportLines` lines, and
+    says which lines those are when the document has more. "The end", "the start" and "all" mean
+    the document, not the page:
+    - Going to the end or the start (`Cmd+Down`, `Cmd+Up`) reads the page of that end when the
+      pane does not have it, and puts the caret there. Go to Line does the same for its line, and
+      moves the caret at once when the page has it. When the page cannot be read the caret stays and
+      the person is told.
+    - An edit or a format of all the text of the page, as after Select All, changes nothing while
+      the document has more, and a selection does not extend to an end the page does not have. The
+      person is told which lines are loaded. A copy of all of it is made, and says which lines it
+      has.
+    - On the Mac a text or a screenplay that is scrolled near the end of its page reads the next
+      one, as the code view does (9c). The line at the top of the view stays where it is on screen
+      when the page changes. The scroll bar is that of the document: lines that are not loaded
+      count with the average height of the page that is, so it moves a little when a page comes,
+      and never because of a key. The other writing panes (presentations, the iPhone and the iPad)
+      show the page of the caret.
+      A scene of the list, and a slide on the Mac, is a jump as in 9c: the caret goes to its first
+      line, so it is the page of the caret that is read. The jump is made once, also when the page
+      holds the line: no later drawing of the pane moves the caret again.
+    - A writing pane has no status bar: without a connection, a key for a caret that is not on
+      the page is not typed, and the client says so at each key.
+    - A page does not replace text that is being composed. An accent of a dead key and the text of
+      an input method stay in the pane until the composition ends, and are then one edit, after the
+      selection they replace is deleted. The edit goes to the caret's place (9e) in the page that
+      waited. The iPhone and the iPad send the deletion in the same edit.
+    - What the text view of the iPhone or the iPad changes without asking first (a correction, a
+      chosen candidate) reaches the document as one edit too.
+    - A pane that is loaded again (chosen again, a new connection) stays on its page.
+    - A screenplay past `writingElements` or `writingScenes`, for which the engine gives no
+      structure, says so with those limits in place of the page, and so does a presentation past
+      `writingSlides`. One that passes them while it is open keeps its page, and the line under it
+      says that it will not open again, until a count succeeds. Neither is an alert.
+    - The count of words, scenes or slides follows the writing (`writing.structure`): it is asked
+      for when the text has been still for `x-clientPolicy.writing.countStillMs`, and once in
+      `countEveryMs` while it never is, never more often. It goes between two writes, which do not
+      wait for its answer, so a count that is late or fails stops no key. The engine counts beside
+      its writes and refuses (`stale_version`) the count of a text that changed meanwhile. So while
+      keys wait to be written a count may not succeed: the one that does comes when the last of
+      them is written, within `countEveryMs`. The cases are `counting` of `contracts/vectors/writing.json`.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently. Whatever ends the conflict
@@ -195,6 +307,7 @@ watches the disk, keeps history); the app renders and edits.
     engine that takes `keep` lists `conflict-choice` in its `capabilities`. For
     one that does not, by its latest greeting, a client sends no `keep` and
     shows `editorConflictNotTaken` in place of the choices (ADR 0047).
+    A writing pane says that the file changed; comparing the two versions is the editor's.
 16. Local history for every file, even without git: every write becomes a
     version in the engine, with who wrote it (you or which agent); "restore
     this version".

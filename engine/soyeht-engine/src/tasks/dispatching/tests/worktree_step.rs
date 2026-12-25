@@ -11,43 +11,12 @@ use super::{
 use crate::{
     agents::switching::tests::checkpoint,
     offload::SharedPort,
-    ports::testing::FixedClock,
+    ports::testing::{FixedClock, Worktrees},
     spawn_retry::MAX_ATTEMPTS,
-    tasks::worktree::{CleanOutcome, PreparedWorktree, WorktreePort},
 };
 
 const FIRST: &str = "The worktree of this task could not be made: no room";
 const LAST: &str = "returned: its worktree could not be made: no room";
-
-/// Fails the first `failures` times it has to make a worktree.
-struct Port {
-    failures: u32,
-}
-
-impl WorktreePort for Port {
-    fn prepare(&mut self, _: &Path, branch: &str) -> Result<PreparedWorktree> {
-        if self.failures > 0 {
-            self.failures -= 1;
-            return Err(errors::worktree_unavailable("no room"));
-        }
-        Ok(PreparedWorktree {
-            path: "/work/task".into(),
-            branch: branch.into(),
-        })
-    }
-
-    fn prepare_received(&mut self, _: &Path, _: &str) -> Result<PreparedWorktree> {
-        unreachable!("a dispatch receives nothing")
-    }
-
-    fn locate(&mut self, _: &Path, _: &str) -> Result<Option<PathBuf>> {
-        unreachable!("a dispatch does not ask")
-    }
-
-    fn clean(&mut self, _: &Path, _: &Path, _: &str) -> Result<CleanOutcome> {
-        unreachable!("a dispatch cleans nothing")
-    }
-}
 
 /// `A-1` waiting for its worktree, which fails `failures` times. `pane-1`, which holds it, was made
 /// for it and never ran.
@@ -55,7 +24,7 @@ fn core_waiting_for_a_worktree(
     failures: u32,
 ) -> (Core, std::path::PathBuf, Arc<Mutex<Vec<String>>>) {
     let (mut core, directory) = core_with_dispatch_waiting_for_a_link();
-    core.worktrees = SharedPort::new(Box::new(Port { failures }));
+    core.worktrees = SharedPort::new(Box::new(Worktrees { failures }));
     let reserved = DispatchCheckpoint {
         stage: "reserved".into(),
         worktree_path: None,

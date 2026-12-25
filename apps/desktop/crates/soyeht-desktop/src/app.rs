@@ -103,6 +103,8 @@ pub fn run(notice: Notice) {
             std::process::exit(2);
         }
     };
+    // Held until the program ends: an uninstall asked from another window refuses while it is.
+    let _window = soyeht_client::uninstall::announce();
     launch(notice, move || {
         let preferences = local_preferences::directory(&socket);
         // Read before the window opens, so the first frame is already in the chosen theme.
@@ -272,7 +274,11 @@ fn open_window(cx: &mut App, setup: Setup, notice: Notice) {
         }),
         ..WindowOptions::default()
     };
-    let opened = cx.open_window(options, |window, cx| build_workbench(setup, window, cx));
+    let opened = cx.open_window(options, |window, cx| {
+        let workbench = build_workbench(setup, window, cx);
+        workbench.update(cx, |_, cx| crate::motion::follow(window, cx));
+        workbench
+    });
     if let Err(error) = opened {
         logging::announce_fatal(
             notice,

@@ -89,9 +89,15 @@ own (`run_alone`) and waits for it off the lock.
 **An agent's reads and writes are jobs too** (`agents/effects.rs`). A write is flushed twice before it
 is done, and a read is up to 1 MiB.
 
+- *Where a path leads is asked off the lock.* The job of a read resolves the path and reads. A write has
+  two jobs: the first finds the file its path names, and refuses one that is not the agent's to write
+  (ADR 0151); the second writes it. The functions that resolve the path of an agent refuse a thread that
+  holds the lock.
 - *The decision is made under the lock, on a copy of the inputs, before a byte is written*: that the
-  request is of the agent's own session, that the path is one it may write (ADR 0151), and that the
-  editor, if it has the file open, can record the change. The work gets that copy and nothing else.
+  request is of the agent's own session, and, for the file the first job found, that the editor can record
+  the change if it has the file open. The work gets that copy and nothing else.
+- *The write goes to the file it was decided for.* The second job resolves the path once more. If a folder
+  became a link meanwhile, the write is refused and logged (`engine.agent_write_refused`, `reason=moved`).
 - *One job per agent runs at a time*, so its requests take effect in the order it made them, and a read
   or a command asked after a write sees it. Reads that follow each other go in one job. The write of
   a file the editor has open runs under that file's key, so it takes its turn with the save and the
@@ -108,9 +114,8 @@ is done, and a read is up to 1 MiB.
 - *A disk that does not answer* cannot be interrupted either. After 60 s the agent is told so, for the
   request that is out and for those behind it, and may read the file before it writes it again.
   Nothing else is read or written for it until the work ends, and a write that ends then is still
-  recorded as its own. This does not cover the decision: when it is a write, the engine resolves the
-  path of the file under the lock, before there is a thread or a clock, and a disk that does not answer
-  there stops the whole engine.
+  recorded as its own. The two jobs of a write share the 60 s, and so does the wait for another job on
+  the same file. A write that had not begun when the agent was told is not made.
 - *What the agent is told is what happened.* A write whose thread could not be started is answered as one
   that never ran, and is not looked for on the disk. A write that is on the disk but that the editor cannot
   record is told as done, and logged (`engine.agent_write_unrecorded`). It has no review: the editor's row

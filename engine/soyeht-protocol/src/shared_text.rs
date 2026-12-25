@@ -13,6 +13,12 @@ impl SharedText {
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }
+
+    /// Whether `other` is a clone of this very text. It compares no bytes, so two texts that are
+    /// equal but were made apart are not the same.
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl From<String> for SharedText {
@@ -85,5 +91,7 @@ mod tests {
         assert_eq!(shared.as_ptr(), address);
         assert_eq!(&*clone, "a large document");
         assert_eq!(clone, shared);
+        assert!(clone.is_same(&shared));
+        assert!(!shared.is_same(&SharedText::from("a large document")));
     }
 }

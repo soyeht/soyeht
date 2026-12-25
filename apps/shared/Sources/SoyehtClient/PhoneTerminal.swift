@@ -72,6 +72,7 @@
         host?.redraw()
       }
       context.coordinator.attach(view)
+      view.onShown = { [weak host = context.coordinator] in host?.shown($0) }
       return view
     }
     public func updateUIView(_ view: PhoneTerminalSurface, context: Context) {
@@ -107,6 +108,8 @@
 
   public final class PhoneTerminalSurface: TerminalView {
     var onActivate: (() -> Void)?
+    /// Told whether the view is on screen.
+    var onShown: ((Bool) -> Void)?
     var claimsKeyboardFocus = false {
       didSet {
         if claimsKeyboardFocus && !oldValue { claimFocus() }
@@ -154,6 +157,7 @@
 
     public override func didMoveToWindow() {
       super.didMoveToWindow()
+      onShown?(window != nil)
       if claimsKeyboardFocus { claimFocus() }
     }
 

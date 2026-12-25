@@ -72,12 +72,6 @@ extension View {
       minHeight: DesignTokens.Layout.taskColumnMinHeight, alignment: .top)
   }
 
-  func taskSheetFrame() -> some View {
-    frame(
-      width: DesignTokens.Layout.taskSheetWidth, height: DesignTokens.Layout.taskSheetHeight,
-      alignment: .topLeading)
-  }
-
   func attentionPopoverFrame() -> some View {
     frame(width: DesignTokens.Layout.attentionPopoverWidth)
   }

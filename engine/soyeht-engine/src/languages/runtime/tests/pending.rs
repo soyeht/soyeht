@@ -24,7 +24,7 @@ pub(super) fn edit(core: &mut Core, key: &str, file: &mut EditorFile, text: &str
     core.sync_language_document(key, file).unwrap();
 }
 
-/// The method, document and text of a frame written to a server.
+/// The method, document and text (empty when it has none) of a frame written to a server.
 pub(super) fn read_frame(frame: &[u8]) -> (String, String, String) {
     let frame = std::str::from_utf8(frame).unwrap();
     let (_, body) = frame.split_once("\r\n\r\n").unwrap();
@@ -45,11 +45,11 @@ pub(super) fn read_frame(frame: &[u8]) -> (String, String, String) {
             .next()
             .unwrap()
             .into(),
-        text.unwrap().into(),
+        text.unwrap_or_default().into(),
     )
 }
 
-fn waiting(core: &Core, key: &str) -> Vec<(String, String, String)> {
+pub(super) fn waiting(core: &Core, key: &str) -> Vec<(String, String, String)> {
     let server = language(&core.languages, key).unwrap();
     server
         .pending_writes
@@ -58,7 +58,7 @@ fn waiting(core: &Core, key: &str) -> Vec<(String, String, String)> {
         .collect()
 }
 
-fn written(method: &str, document: &str, text: &str) -> (String, String, String) {
+pub(super) fn written(method: &str, document: &str, text: &str) -> (String, String, String) {
     (method.into(), document.into(), text.into())
 }
 

@@ -11,8 +11,8 @@ use crate::{
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{
-    EditorContentSource, FileOpenParams, FileOpenResult, FileReadParams, FileReadResult,
-    FileSaveParams, FileSaveResult, Pane, PaneMode, method, shared_text::SharedText,
+    EditorContentSource, FileOpenParams, FileOpenResult, FileReadResult, FileSaveParams,
+    FileSaveResult, Pane, PaneMode, method, shared_text::SharedText,
 };
 use soyeht_store::editor::{EditorFile, StoredFileVersion, document};
 use std::path::Path;
@@ -189,54 +189,6 @@ impl Core {
         Ok(result)
     }
 
-    pub fn file_read(&mut self, params: &Value) -> Result<Value> {
-        let request: FileReadParams = serde_json::from_value(params.clone())
-            .map_err(|_| errors::invalid("Invalid file read parameters"))?;
-        let file = self.editor.stored(&request.file_id)?;
-        if request
-            .revision
-            .as_deref()
-            .is_some_and(|revision| revision.parse::<u64>().ok() != Some(file.revision))
-        {
-            return Err(errors::stale_version("File revision changed"));
-        }
-        let buffer = request.version_id.is_none()
-            && request
-                .source
-                .as_ref()
-                .is_none_or(|source| *source == EditorContentSource::Buffer);
-        let (source, lines) = if buffer {
-            // The common read: the lines come from the text the editor holds, not from a copy.
-            let lines = self.editor.viewport_of_buffer(
-                &request.file_id,
-                request.from_line as usize,
-                request.line_count as usize,
-            )?;
-            (EditorContentSource::Buffer, lines)
-        } else {
-            let file = file.clone();
-            let (source, text) = self.read_source(&file, &request)?;
-            let lines = self.editor.viewport(
-                &file.file_id,
-                &text,
-                file.language.clone(),
-                request.from_line as usize,
-                request.line_count as usize,
-            )?;
-            (source, lines)
-        };
-        let to_line = request.from_line.saturating_add(lines.len() as u32);
-        serde_json::to_value(FileReadResult {
-            file: document(self.editor.stored(&request.file_id)?).map_err(errors::storage)?,
-            save_failure: self.editor.save_failure(&request.file_id),
-            source,
-            from_line: request.from_line,
-            to_line,
-            lines,
-        })
-        .map_err(|_| errors::internal("File read result serialization failed"))
-    }
-
     /// Saves the file now, instead of after the autosave delay or the backoff of a failing
     /// save, and creates it again if it is gone from the disk. The answer is the file as it
     /// is now; the save itself happens on the next tick, and its outcome is `file.saved` or
@@ -253,46 +205,6 @@ impl Core {
             file: document(self.editor.stored(&request.file_id)?).map_err(errors::storage)?,
         })
         .map_err(|_| errors::internal("File save result serialization failed"))
-    }
-
-    fn read_source(
-        &self,
-        file: &EditorFile,
-        request: &FileReadParams,
-    ) -> Result<(EditorContentSource, SharedText)> {
-        let source = request
-            .source
-            .clone()
-            .unwrap_or(EditorContentSource::Buffer);
-        if source != EditorContentSource::History && request.version_id.is_some() {
-            return Err(errors::invalid("versionId is only valid for history reads"));
-        }
-        let text = match source {
-            EditorContentSource::Buffer => file
-                .draft_text
-                .clone()
-                .unwrap_or_else(|| file.disk_text.clone()),
-            EditorContentSource::Disk => file
-                .conflict_text
-                .clone()
-                .unwrap_or_else(|| file.disk_text.clone()),
-            EditorContentSource::Draft => file
-                .draft_text
-                .clone()
-                .ok_or_else(|| errors::not_found("File has no draft"))?,
-            EditorContentSource::History => {
-                let version = request
-                    .version_id
-                    .as_deref()
-                    .ok_or_else(|| errors::invalid("History reads require versionId"))?;
-                self.store
-                    .file_version(&file.file_id, version)
-                    .map_err(errors::storage)?
-                    .ok_or_else(|| errors::not_found("File version not found"))?
-                    .content
-            }
-        };
-        Ok((source, text))
     }
 
     fn open_result(
@@ -396,6 +308,8 @@ pub(crate) fn pane_created_event(
     })
 }
 
+/// The reply to a request that opens `file`, and the document of its text. The page has no colors:
+/// the text is parsed off the Core lock (`syntax_trees`), after the file is open.
 pub(crate) fn initial_open_result(
     file: &EditorFile,
     pane: &Pane,
@@ -403,7 +317,7 @@ pub(crate) fn initial_open_result(
     column: Option<u32>,
 ) -> Result<(FileOpenResult, soyeht_editor::SyntaxDocument)> {
     let text = file.draft_text.as_ref().unwrap_or(&file.disk_text);
-    let syntax = soyeht_editor::SyntaxDocument::new(text.clone(), file.language.clone())?;
+    let syntax = soyeht_editor::SyntaxDocument::new(text.clone(), file.language.clone());
     let last = syntax.buffer().line_count().saturating_sub(1);
     let from = (line.unwrap_or(0) as usize).min(last);
     syntax.buffer().byte_at(&soyeht_protocol::TextPosition {

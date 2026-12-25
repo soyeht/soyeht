@@ -75,6 +75,8 @@ public final class EngineClient {
   public internal(set) var localServers: [LocalServer] = []
   public internal(set) var connected = false
   public internal(set) var connectionRevision: UInt64 = 0
+  /// The writing pane the current connection reads, until that pane's own load has asked.
+  @ObservationIgnored var writingPaneReadByConnection: String?
   /// Per agent pane, how many times the engine loaded its session again: it replays the stored
   /// transcript with ids of its own, so what a follower reads then is not news.
   var agentSessionStarts: [String: UInt64] = [:]
@@ -184,8 +186,10 @@ public final class EngineClient {
   @ObservationIgnored var editorCommandReads: [String: Int] = [:]
   /// The line a scroll asked for while a command was reading, and the page it was worked out from.
   @ObservationIgnored var editorDroppedScrolls: [String: (line: UInt32, page: UInt64)] = [:]
-  @ObservationIgnored var writingRefreshTasks: [String: Task<Void, Never>] = [:]
-  @ObservationIgnored var writingRefreshGeneration: [String: UInt64] = [:]
+  @ObservationIgnored var writingHistoryHolds: [String: WritingHistoryHold] = [:]
+  /// How many times an Undo or a Redo of a writing pane was asked, by file.
+  @ObservationIgnored var writingHistoryAsks: [String: Int] = [:]
+  @ObservationIgnored lazy var writingCounts = WritingCounts(self)
   @ObservationIgnored let socket: String
   @ObservationIgnored let credential: DeviceCredential?
   @ObservationIgnored let webHost: (any WebHostPort)?
@@ -276,9 +280,7 @@ public final class EngineClient {
     editorPageTurns.removeAll()
     editorCommandReads.removeAll()
     editorDroppedScrolls.removeAll()
-    for task in writingRefreshTasks.values { task.cancel() }
-    writingRefreshTasks.removeAll()
-    writingRefreshGeneration.removeAll()
+    writingCounts.stop()
     for replica in replicas { replica.cancelInFlight() }
     for task in webHostTasks.values { task.cancel() }
     webHostTasks.removeAll()
@@ -410,10 +412,11 @@ public final class EngineClient {
         }
       })
   }
-  /// Retry only connection loss, with the same mutation parameters and idempotency key.
+  /// Retry only connection loss, with the same mutation parameters and idempotency key. `stalled`
+  /// hears of each try that failed and is followed by another.
   func mutation<T: Encodable>(
     _ method: RequestMethod, _ params: T, timeoutSeconds: Double = defaultRequestTimeout,
-    attachments: [WebHostAttachment] = []
+    attachments: [WebHostAttachment] = [], stalled: () -> Void = {}
   ) async throws -> JsonValue {
     let value = try JsonValue.encoded(params)
     for attempt in 0..<3 {
@@ -424,6 +427,7 @@ public final class EngineClient {
         as ClientFailure
         where error.canRetry && attempt < 2
       {
+        stalled()
         for _ in 0..<120 {
           if connected { break }
           try await Task.sleep(for: .milliseconds(100))
@@ -467,8 +471,10 @@ public final class EngineClient {
       if let paneId = try terminalStreams.gap(params.decoded(StreamGapEvent.self)) {
         replayGate.progress(paneId)
       }
+    case .streamResized: try terminalStreams.resized(params.decoded(StreamResizedEvent.self))
     case .streamReplayDone:
       if let paneId = try terminalStreams.finish(params.decoded(StreamReplayDoneEvent.self)) {
+        tellTerminalSize(.replayOver, paneId: paneId)
         replayGate.replayEnded(paneId)
       }
     case .devicePairRequested, .devicePaired, .deviceRevoked:
@@ -653,11 +659,9 @@ public final class EngineClient {
     paneLayouts.synchronize(
       workspaceId: workspace.workspaceId, confirmed: paneLayoutState(for: workspace))
   }
-  public func closePane(_ id: String) {
-    perform(onPane: id) {
-      _ = try await self.mutation(
-        .paneClose, PaneCloseParams(paneId: id, idempotencyKey: UUID().uuidString))
-    }
+  func closePane(_ id: String, stalled: () -> Void) async throws {
+    _ = try await mutation(
+      .paneClose, PaneCloseParams(paneId: id, idempotencyKey: UUID().uuidString), stalled: stalled)
   }
   /// Runs `action` without waiting for it; a failure becomes the visible `problem`.
   public func perform(_ action: @escaping @MainActor () async throws -> Void) {

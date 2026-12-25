@@ -310,12 +310,18 @@ pub fn caption(palette: &Palette) -> Div {
         .text_color(rgb(palette.secondary))
 }
 
+/// The line that stands where a control would be, saying why the machine in view has none; the
+/// tests find it by `selector`.
+pub fn refusal_line(palette: &Palette, selector: &'static str, words: &'static str) -> Div {
+    caption(palette)
+        .debug_selector(move || selector.to_owned())
+        .child(words)
+}
+
 /// The line that stands where a folder would be chosen, for a machine whose folders this window
 /// cannot choose.
 pub fn folder_refusal_line(palette: &Palette, words: &'static str) -> Div {
-    caption(palette)
-        .debug_selector(|| "folder-refusal".to_owned())
-        .child(words)
+    refusal_line(palette, "folder-refusal", words)
 }
 
 /// The row of a menu that chooses a folder, or in its place why none can be chosen.

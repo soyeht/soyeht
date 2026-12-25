@@ -40,6 +40,15 @@ def make_plan(programs=None, arch="x86_64", revision=0):
     return package.Plan("0.1.0", revision, arch, 1_700_000_000, programs or {})
 
 
+# What the installer language gives, of what the script calls.
+INSTALLER_ROUTINES = set(
+    """Add CompareText DeleteFile DirExists Exec ExpandConstant ExpandFileName FileCopy FileExists
+    FindClose FindFirst FindNext GetArrayLength GetDateTimeString IntToStr LoadStringsFromFile Log
+    MsgBox ParamStr RemoveBackslash RenameFile Sleep SuppressibleMsgBox Trim UninstallSilent
+    WizardIsTaskSelected WizardSilent""".split()
+)
+
+
 class ProgramTests(unittest.TestCase):
     def test_the_header_names_the_processor_and_the_subsystem(self):
         self.assertEqual(package.pe_header(pe_file(IMAGE_ARM64, package.GUI)), (IMAGE_ARM64, package.GUI))
@@ -185,6 +194,7 @@ class InstallerScriptTests(unittest.TestCase):
         self.assertEqual(values["AppId"], "com.soyeht.next")
         self.assertEqual(values["EngineTask"], "Soyeht.Next.Engine")
         self.assertEqual(values["PtydTask"], "Soyeht.Next.Ptyd")
+        self.assertEqual(values["DataFolder"], "Soyeht.next")
         self.assertEqual(values["OutputName"], "soyeht-0.1.0-windows-aarch64")
         self.assertEqual(self.arguments()[-1], str(package.SCRIPT))
 
@@ -217,15 +227,54 @@ class InstallerScriptTests(unittest.TestCase):
         self.assertEqual(self.script.count("--delete-data"), 1)
         self.assertIn("RunCli('uninstall')", self.script)
         self.assertIn("SwitchGiven('/DELETEDATA')", self.script)
+        # The project folders are the person's: the installer never asks for them to go, and says
+        # where they stay, by the name the programs use.
+        self.assertNotIn("--delete-projects", self.script)
+        rust = (package.ROOT / "engine/soyeht-protocol/src/data_directory.rs").read_text()
+        folder = re.search(r'PROJECTS_DIRECTORY: &str = "([^"]+)"', rust)[1]
+        self.assertIn("{localappdata}\\{#DataFolder}\\" + folder, self.script)
 
     def test_the_uninstall_removes_the_tasks_by_name_when_the_command_line_will_not_run(self):
         # An unsigned command line can be quarantined by the system's antivirus: the tasks would
         # stay and fail at every login. The names are the profile's, given by the script.
         uninstall = self.script[self.script.index("procedure CurUninstallStepChanged") :]
-        self.assertRegex(uninstall, r"Code := RunCli\('uninstall'\);\s+if \(Code <> 0\) and RemoveLoginTasks\(\)")
+        # Refused or failed, it is asked again once the programs are ended: only the command line
+        # puts back what keep-awake changed. The names go last.
+        self.assertRegex(
+            uninstall,
+            r"Code := RunCli\('uninstall'\);\s+if Code <> 0 then\s+begin\s+(//[^\n]*\s+)*"
+            r"EndProgramsOfTheFolder\(True\);\s+Code := RunCli\('uninstall'\);\s+end;\s+"
+            r"if \(Code <> 0\) and RemoveLoginTasks\(\)",
+        )
         self.assertIn("RemoveLoginTask(EngineTask)", self.script)
         self.assertIn("RemoveLoginTask(PtydTask)", self.script)
         self.assertIn("EngineTask = '{#EngineTask}'", self.script)
+
+    def test_an_open_window_is_waited_for_and_asked_about_before_anything_changes(self):
+        starts = self.script[self.script.index("function InitializeUninstall") :]
+        starts = starts[: starts.index("\nend;")]
+        self.assertLess(starts.index("WindowStays()"), starts.index("UninstallSilent()"))
+        self.assertIn("MB_RETRYCANCEL, IDCANCEL) <> IDRETRY", starts)
+        self.assertIn("Result := False", starts)
+        self.assertNotIn("EndProgramsOfTheFolder", starts)
+
+    def test_every_routine_the_code_calls_is_the_installers_own_or_defined_in_the_script(self):
+        # A call of a routine that is not there stops the compiler, and nothing else compiles it.
+        code = self.script[self.script.index("\n[Code]") :]
+        code = re.sub(r"'[^'\n]*'|//[^\n]*|\{[^}]*\}", " ", code)
+        called = set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", code)) - {"and", "if", "not", "or"}
+        defined = set(re.findall(r"(?m)^(?:function|procedure)\s+(\w+)", code))
+        self.assertEqual(called - defined - INSTALLER_ROUTINES, set())
+        # A routine is also declared before its first call.
+        for name in called & defined:
+            first = re.search(rf"\b{name}\b", code).start()
+            self.assertRegex(code[:first][-20:], r"(function|procedure)\s+$", name)
+
+    def test_the_uninstaller_asks_in_the_words_of_the_apps(self):
+        values = dict(argument[2:].split("=", 1) for argument in self.arguments() if argument.startswith("/D"))
+        self.assertEqual(values["UninstallDelete"], "Delete my data")
+        self.assertIn("{#UninstallDelete}?", self.script)
+        self.assertEqual(package.pascal_text("the app's"), "the app''s")
 
     def test_the_command_line_is_given_the_profile_it_was_built_for(self):
         self.assertIn("'--profile ' + Profile", self.script)

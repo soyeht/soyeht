@@ -97,6 +97,7 @@ fn requests_use_the_generated_method_names_and_wire_shapes() {
         workspace_id: "w".into(),
         harness: None,
         cwd: None,
+        size: None,
         ticket: 7,
     });
     assert_eq!(create["method"], "pane.create");
@@ -116,6 +117,7 @@ fn a_pane_is_created_in_the_folder_it_is_asked_for() {
         workspace_id: "w".into(),
         harness: None,
         cwd: Some("/home/ana/notes".into()),
+        size: None,
         ticket: 1,
     });
     assert_eq!(terminal["params"]["cwd"], "/home/ana/notes");
@@ -143,6 +145,7 @@ fn a_pane_is_created_in_the_folder_it_is_asked_for() {
         workspace_id: "w".into(),
         harness: None,
         cwd: None,
+        size: None,
         ticket: 3,
     });
     assert!(default["params"].get("cwd").is_none());
@@ -155,6 +158,7 @@ fn a_terminal_names_the_harness_it_runs_and_a_plain_shell_names_none() {
             workspace_id: "w".into(),
             harness: harness.map(str::to_owned),
             cwd: None,
+            size: Some((30, 90)),
             ticket: 1,
         };
         serde_json::to_value(request(&command).unwrap()).unwrap()["params"].clone()
@@ -163,6 +167,10 @@ fn a_terminal_names_the_harness_it_runs_and_a_plain_shell_names_none() {
     let running = params(Some("registry.claude-acp"));
     assert_eq!(running["mode"], "terminal");
     assert_eq!(running["harness"], "registry.claude-acp");
+    assert_eq!(
+        (running["cols"].as_u64(), running["rows"].as_u64()),
+        (Some(90), Some(30))
+    );
     for unused in ["model", "effort", "permissionMode", "acknowledgedPackage"] {
         assert!(running.get(unused).is_none(), "{unused}");
     }
@@ -369,6 +377,36 @@ fn a_page_of_the_transcript_carries_its_cursor() {
 }
 
 #[test]
+fn a_prompt_the_engine_took_is_told_by_its_id_to_whoever_typed_it() {
+    let sent = Command::Prompt {
+        pane_id: "p".into(),
+        text: "sent".into(),
+        attachments: vec![],
+        typed: Some("typed".into()),
+    };
+    let answer = serde_json::json!({"promptId": "p7", "queued": true});
+    let Some(Event::PromptTaken {
+        pane_id,
+        typed,
+        prompt_id,
+    }) = outcome(&sent, answer).unwrap()
+    else {
+        panic!("the id is told");
+    };
+    assert_eq!([pane_id, typed, prompt_id], ["p", "typed", "p7"]);
+    // The engine has the message: an answer that says less does not send it back.
+    assert!(outcome(&sent, serde_json::json!({})).unwrap().is_none());
+    let removal = Command::RemoveQueued {
+        pane_id: "p".into(),
+        prompt_id: "p7".into(),
+    };
+    assert!(matches!(
+        removal.failure(&crate::Error::Busy),
+        Some(Event::RemovalFailed { pane_id, prompt_id }) if pane_id == "p" && prompt_id == "p7"
+    ));
+}
+
+#[test]
 fn only_fetches_run_in_the_background_and_only_opening_a_pane_has_a_ticket() {
     assert!(Command::LoadUsage.is_background());
     assert!(
@@ -383,6 +421,7 @@ fn only_fetches_run_in_the_background_and_only_opening_a_pane_has_a_ticket() {
         workspace_id: "w".into(),
         harness: None,
         cwd: None,
+        size: None,
         ticket: 3,
     };
     assert_eq!(open.ticket(), Some(3));
@@ -395,6 +434,7 @@ fn the_answer_to_opening_a_pane_carries_its_ticket() {
         workspace_id: "w".into(),
         harness: None,
         cwd: None,
+        size: None,
         ticket: 3,
     };
     let event = outcome(&open, serde_json::json!({"paneId": "p9"})).unwrap();

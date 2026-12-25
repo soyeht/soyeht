@@ -33,7 +33,7 @@ impl Core {
             self.now_ms(),
         )?;
         let result = serde_json::to_value(FileWriteResult {
-            file: document(&prepared.file).map_err(errors::storage)?,
+            file: prepared.document()?,
             changed_lines: prepared.changed_lines.clone(),
         })
         .map_err(|_| errors::internal("File write result serialization failed"))?;
@@ -115,7 +115,7 @@ impl Core {
             .map_err(errors::storage)?
             .ok_or_else(|| errors::not_found("File version not found"))?;
         let mut file = current;
-        let replaced = conflicting_versions(&file, &self.timestamp());
+        let replaced = replaced_versions(&file, &self.timestamp());
         if let Some(disk) = file.conflict_text.take() {
             file.disk_text = disk;
         }
@@ -183,22 +183,13 @@ impl Core {
         let events = vec![conflict_ended(&file, Vec::new())?];
         file.disk_text = disk;
         file.updated_ms = self.now_ms();
-        self.persist_editor_system(
-            "keep-draft",
-            file,
-            outside.as_slice(),
-            json!({}),
-            events,
-            true,
-        )
+        self.persist_editor_system("keep-draft", file, outside.as_slice(), json!({}), events)
     }
 
     /// The text found on the disk becomes the text of the file, and the draft ends. Nothing is
     /// written to the disk.
     fn keep_disk_text(&mut self, mut file: EditorFile) -> Result<()> {
-        let mut versions = conflicting_versions(&file, &self.timestamp());
-        // The history drops its oldest version first, and the draft is in no other place.
-        versions.reverse();
+        let versions = replaced_versions(&file, &self.timestamp());
         let (Some(disk), Some(draft)) = (file.conflict_text.take(), file.draft_text.take()) else {
             return Ok(());
         };
@@ -207,7 +198,7 @@ impl Core {
         file.disk_text = disk;
         file.draft_author = None;
         file.updated_ms = self.now_ms();
-        self.persist_editor_system("keep-disk", file, &versions, json!({}), events, false)
+        self.persist_editor_system("keep-disk", file, &versions, json!({}), events)
     }
 
     pub(super) fn apply_disk_change(
@@ -256,7 +247,7 @@ impl Core {
         let wire = document(&file).map_err(errors::storage)?;
         let result = json!({"file":wire});
         let events = vec![(event::FILE_SAVED.into(), json!({"file":wire,"by":author}))];
-        self.persist_editor_system("save", file, &versions, result, events, true)
+        self.persist_editor_system("save", file, &versions, result, events)
     }
 
     fn reload_editor_file(
@@ -283,7 +274,6 @@ impl Core {
             &[version],
             json!({}),
             vec![(event::FILE_CHANGED_ON_DISK.into(), event)],
-            false,
         )
     }
 
@@ -311,7 +301,6 @@ impl Core {
             earlier.as_slice(),
             json!({}),
             vec![(event::FILE_CONFLICT.into(), event)],
-            true,
         )
     }
 
@@ -322,7 +311,6 @@ impl Core {
         versions: &[StoredFileVersion],
         result: Value,
         events: Vec<(String, Value)>,
-        preserve_syntax: bool,
     ) -> Result<()> {
         let key = format!("{action}:{}:{}", file.file_id, file.disk_revision);
         let saved = file.clone();
@@ -334,12 +322,7 @@ impl Core {
             Ok((result, events))
         })
         .map_err(errors::storage)?;
-        if preserve_syntax {
-            self.editor
-                .replace_preserving_syntax(file.clone(), self.now_ms());
-        } else {
-            self.editor.replace(file.clone(), self.now_ms());
-        }
+        self.editor.replace(file.clone(), self.now_ms());
         self.publish(&mutation.events)?;
         self.track_language_file(&file);
         Ok(())
@@ -429,18 +412,16 @@ pub(super) fn outside_version(file: &EditorFile, created_at: String) -> Option<S
     Some(stored_version(file, text, filesystem_author(), created_at))
 }
 
-/// The history versions of both texts of a conflict, for a request that replaces both: the
-/// draft, then the text found on the disk. Without a conflict there are none.
-fn conflicting_versions(file: &EditorFile, created_at: &str) -> Vec<StoredFileVersion> {
-    let (Some(outside), Some(text), Some(author)) = (
-        outside_version(file, created_at.into()),
-        file.draft_text.clone(),
-        file.draft_author.clone(),
-    ) else {
-        return Vec::new();
-    };
-    let draft = stored_version(file, text, author, created_at.into());
-    vec![draft, outside]
+/// The history versions of the texts that a request replaces when it puts another one in the buffer:
+/// in a conflict the text found on the disk, then the draft that is not saved, unless it says what
+/// the disk does. The history drops its oldest version first, and the draft is in no other place.
+fn replaced_versions(file: &EditorFile, created_at: &str) -> Vec<StoredFileVersion> {
+    let outside = outside_version(file, created_at.into());
+    let unsaved = file.draft_text.clone();
+    let unsaved = unsaved.filter(|text| outside.is_some() || *text != file.disk_text);
+    let draft = unsaved.zip(file.draft_author.clone());
+    let draft = draft.map(|(text, author)| stored_version(file, text, author, created_at.into()));
+    outside.into_iter().chain(draft).collect()
 }
 
 pub(super) fn filesystem_author() -> FileAuthor {

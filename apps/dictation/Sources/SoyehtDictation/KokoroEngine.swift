@@ -31,7 +31,8 @@ public enum KokoroEngine {
       commercialUse: license.commercialUse == true,
       install: { report in try await KokoroModelHolder.shared.install(report: report) },
       isInstalled: { KokoroModelHolder.shared.isInstalled },
-      remove: { try KokoroModelHolder.shared.remove() }),
+      remove: { try KokoroModelHolder.shared.remove() },
+      olderCopy: KokoroModelHolder.shared.olderCopy),
     availability: availability,
     make: { KokoroSpeechSynthesizer(holder: .shared) })
 
