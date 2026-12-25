@@ -440,4 +440,4 @@ pub(crate) fn sweep_orphans(directory: &Path, store: &Store) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

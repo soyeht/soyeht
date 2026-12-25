@@ -75,6 +75,8 @@ public final class EngineClient {
   public internal(set) var localServers: [LocalServer] = []
   public internal(set) var connected = false
   public internal(set) var connectionRevision: UInt64 = 0
+  /// The writing pane the current connection reads, until that pane's own load has asked.
+  @ObservationIgnored var writingPaneReadByConnection: String?
   /// Per agent pane, how many times the engine loaded its session again: it replays the stored
   /// transcript with ids of its own, so what a follower reads then is not news.
   var agentSessionStarts: [String: UInt64] = [:]
@@ -184,8 +186,7 @@ public final class EngineClient {
   @ObservationIgnored var editorCommandReads: [String: Int] = [:]
   /// The line a scroll asked for while a command was reading, and the page it was worked out from.
   @ObservationIgnored var editorDroppedScrolls: [String: (line: UInt32, page: UInt64)] = [:]
-  @ObservationIgnored var writingRefreshTasks: [String: Task<Void, Never>] = [:]
-  @ObservationIgnored var writingRefreshGeneration: [String: UInt64] = [:]
+  @ObservationIgnored lazy var writingCounts = WritingCounts(self)
   @ObservationIgnored let socket: String
   @ObservationIgnored let credential: DeviceCredential?
   @ObservationIgnored let webHost: (any WebHostPort)?
@@ -276,9 +277,7 @@ public final class EngineClient {
     editorPageTurns.removeAll()
     editorCommandReads.removeAll()
     editorDroppedScrolls.removeAll()
-    for task in writingRefreshTasks.values { task.cancel() }
-    writingRefreshTasks.removeAll()
-    writingRefreshGeneration.removeAll()
+    writingCounts.stop()
     for replica in replicas { replica.cancelInFlight() }
     for task in webHostTasks.values { task.cancel() }
     webHostTasks.removeAll()

@@ -28,6 +28,7 @@ struct WritingScreenplayPane: View {
   @State private var targetLine: UInt32?
   @State private var headerPopover: ScreenplayHeaderPopover?
   @State private var chrome = WritingChromeModel()
+  @Environment(\.askToClosePane) private var askToClosePane
   @State private var elementMenuAnchor: PaneLayoutPoint?
   @State private var showingElementMenu = false
   @State private var showingElementKindPicker = false
@@ -51,7 +52,8 @@ struct WritingScreenplayPane: View {
         .paneShell()
       } else {
         WritingPaneChrome(
-          chrome: chrome, clipsPage: true,
+          chrome: chrome, context: context, clipsPage: true, footnote: context.footnote,
+          pastLimits: context.pastLimits,
           resolve: { size -> WritingResolvedPane<ScreenplayReady>? in
             guard let writing = context.writing, let file = context.file, file.viewport != nil,
               let structure = writing.structure, let plan = layoutPlan(size: size),
@@ -75,7 +77,7 @@ struct WritingScreenplayPane: View {
         )
       }
     }
-    .writingPaneLifecycle(context, chrome: chrome)
+    .writingPaneLifecycle(context)
     .onChange(of: headerPopover != nil) { _, value in
       chrome.send(.menuChanged(value))
     }
@@ -112,7 +114,7 @@ struct WritingScreenplayPane: View {
     document: WritingDocument?, structure: WritingStructureResult?
   ) -> some View {
     WritingChromeHeader(
-      paneId: pane.paneId, title: context.documentFileName,
+      context: context,
       metadata: structure.map { WritingDisplayText.count($0.scenes.count, kind: .scene) },
       companionLinked: companionLinked, opacity: chrome.opacity,
       headerDrag: headerDrag,
@@ -149,7 +151,7 @@ struct WritingScreenplayPane: View {
       ).menuGroups,
       connected: client.connected, layoutActionsDisabled: layoutActionsDisabled,
       dismiss: { headerPopover = nil }, onSplit: onSplit,
-      onClose: { chrome.requestClose(context) },
+      onClose: { askToClosePane(pane.paneId) },
       specific: { action in
         switch action {
         case .ideaBoard:

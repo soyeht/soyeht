@@ -88,10 +88,9 @@ watches the disk, keeps history); the app renders and edits.
     the file. A reload reads a full page, so it holds the lines an edit added; when the file got
     too short for the page, its last page is read, and a caret whose line is gone is at the end
     of the file. While the loaded page does not hold the caret's line, a key is never done at the
-    place the view draws the caret instead: in the code view it waits until the caret's page is
-    read and is done there. When that page does not come, or more than 1,000 keys wait for it,
-    the client says once that not everything typed was added. In a writing pane, which has one
-    page, nothing is typed until the person places the caret.
+    place the view draws the caret instead: in the code view and in a writing pane it waits until
+    the caret's page is read and is done there. When that page does not come, or more than 1,000 keys wait for it,
+    the client says once that not everything typed was added.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
@@ -134,7 +133,10 @@ watches the disk, keeps history); the app renders and edits.
     clients with its reason (`file.save_failed`, `saveFailure` of the file: the file is
     gone, permission denied, the disk is full, or another cause); the pane shows it with a
     button that saves again (`file.save`, which also creates a file that is gone). The engine
-    keeps the draft and retries with a growing wait (ADR 0107).
+    keeps the draft and retries with a growing wait (ADR 0107). A writing pane is backed by the
+    same file and says the same, with the same button, and its header stops looking saved. A
+    watched file that is removed or becomes unreadable while nothing is unsaved is not announced:
+    the pane says so only after a save fails.
 14a. Text typed without a connection to the engine stays in the pane and in the client, and the
     next connection sends it, with the revision it was typed on and the same idempotency key, so
     an edit whose answer was lost is made once. The client holds it in memory only: until the
@@ -156,8 +158,9 @@ watches the disk, keeps history); the app renders and edits.
       holds every edit the engine does not have, so what was refused is always on the page the
       pane shows; a command that needs another page (9c, 9d) sends the edits once more when they had
       no answer, and says that they are held when that page cannot be shown. One line in the pane
-      says why and offers to load the current text (`Cmd+Shift+Delete` in the text), which is the
-      only thing that discards what was typed. It asks once first, and Return and Escape keep the
+      says why and offers to load the current text (`Cmd+Shift+Delete` in the text,
+      `Ctrl+Shift+Backspace` on Linux and Windows), which is the only thing that discards what was
+      typed. It asks once first, and Return and Escape keep the
       text; the discard shows the same lines of the current text. When that text cannot be loaded,
       as without a connection, nothing is discarded and the client says so.
       After `stale_version` (the file changed and there was no draft) and `not_found` the text
@@ -184,8 +187,61 @@ watches the disk, keeps history); the app renders and edits.
       file closes it without them.
     - A pane that the engine or another client closes takes its unsent edits with it, and the
       client says so, with the file.
-    - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
-      over a conflict, and an edit the engine refuses is told and dropped.
+    - While the engine lacks text typed in the preview tab of a workspace, a file opened there as
+      a preview opens as a permanent tab, so that no preview takes the place of that text. A tab
+      the client does not know to be permanent counts as the preview. A preview that another
+      client opens in the same workspace still takes the place of such a tab.
+    - The pane of a writing document offers no choice in a conflict and shows no refusal: it
+      says that the file changed (item 15), its draft goes on over the conflict, and an edit the
+      engine refuses is told and dropped, with what was typed after it. The pane then shows the
+      text the engine has, also when the refusal left the file
+      at the same revision (`disk_full`), and takes no key until that text is on screen: a key
+      typed on the refused one would go to the wrong place. When that text cannot be
+      read, as after `not_found` or when no answer comes within `requestTimeoutMs`, the pane keeps
+      what it shows, to be selected and copied, and typing is paused: the person is told so, with
+      the reason, then and again at each key after the read failed. While the page is still being
+      read a key is not taken either, and nothing is said. A read that got no answer is made again
+      by itself, and a key, the choice of the pane or the next connection asks again too.
+      The pause and its message end when the text is read.
+      The pane's header says that the text is not saved while as much waits as the client keeps,
+      and from the refusal of an edit until the text is read.
+14b. The pane of a writing document holds one page of at most `editorViewportLines` lines, and
+    says which lines those are when the document has more. "The end", "the start" and "all" mean
+    the document, not the page:
+    - Going to the end or the start (`Cmd+Down`, `Cmd+Up`) reads the page of that end when the
+      pane does not have it, and puts the caret there. Go to Line does the same for its line, and
+      moves the caret at once when the page has it. When the page cannot be read the caret stays and
+      the person is told.
+    - An edit or a format of all the text of the page, as after Select All, changes nothing while
+      the document has more, and a selection does not extend to an end the page does not have. The
+      person is told which lines are loaded. A copy of all of it is made, and says which lines it
+      has.
+    - On the Mac a text or a screenplay that is scrolled near the end of its page reads the next
+      one, as the code view does (9c). The line at the top of the view stays where it is on screen
+      when the page changes. The scroll bar is that of the document: lines that are not loaded
+      count with the average height of the page that is, so it moves a little when a page comes,
+      and never because of a key. The other writing panes (presentations, the iPhone and the iPad)
+      show the page of the caret.
+      A scene of the list, and a slide on the Mac, is a jump as in 9c: the caret goes to its first
+      line, so it is the page of the caret that is read.
+    - A writing pane has no status bar: without a connection, a key for a caret that is not on
+      the page is not typed, and the client says so at each key.
+    - A page does not replace text that is being composed. On the Mac an accent of a dead key and
+      the text of an input method stay in the pane until the composition ends, and are then one
+      edit, after the selection they replace is deleted. The edit goes to the caret's place (9e) in
+      the page that waited.
+    - A pane that is loaded again (chosen again, a new connection) stays on its page.
+    - A screenplay past `writingElements` or `writingScenes`, for which the engine gives no
+      structure, says so with those limits in place of the page, and so does a presentation past
+      `writingSlides`. One that passes them while it is open keeps its page, and the line under it
+      says that it will not open again, until a count succeeds. Neither is an alert.
+    - The count of words, scenes or slides follows the writing (`writing.structure`): it is asked
+      for when the text has been still for `x-clientPolicy.writing.countStillMs`, and once in
+      `countEveryMs` while it never is, never more often. It goes between two writes, which do not
+      wait for its answer, so a count that is late or fails stops no key. The engine counts beside
+      its writes and refuses (`stale_version`) the count of a text that changed meanwhile. So while
+      keys wait to be written a count may not succeed: the one that does comes when the last of
+      them is written, within `countEveryMs`. The cases are `counting` of `contracts/vectors/writing.json`.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently. Whatever ends the conflict
@@ -202,6 +258,7 @@ watches the disk, keeps history); the app renders and edits.
     engine that takes `keep` lists `conflict-choice` in its `capabilities`. For
     one that does not, by its latest greeting, a client sends no `keep` and
     shows `editorConflictNotTaken` in place of the choices (ADR 0047).
+    A writing pane says that the file changed; comparing the two versions is the editor's.
 16. Local history for every file, even without git: every write becomes a
     version in the engine, with who wrote it (you or which agent); "restore
     this version".

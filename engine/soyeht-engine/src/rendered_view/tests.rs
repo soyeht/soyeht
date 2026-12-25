@@ -21,6 +21,12 @@ mod prompt;
 // What the engine types: on Windows it types nothing (`say_system`).
 #[cfg(not(windows))]
 mod say;
+#[cfg(not(windows))]
+mod say_restart;
+#[cfg(not(windows))]
+mod say_screen;
+#[cfg(not(windows))]
+mod say_stand_in;
 mod say_system;
 #[cfg(unix)]
 mod served;
@@ -54,6 +60,27 @@ impl Hooks for Home {
     }
 }
 
+/// Runs what `outcome` still waits for off the lock to its reply, `meanwhile` before each of it
+/// is applied.
+fn drive(
+    rig: &mut Rig,
+    mut outcome: Outcome,
+    mut meanwhile: impl FnMut(&mut Rig),
+) -> Result<Value> {
+    loop {
+        match outcome {
+            Outcome::Reply(value) => return Ok(value),
+            Outcome::Offload(offload) => {
+                let (_, work, _) = offload.into_parts();
+                let apply = work();
+                meanwhile(rig);
+                outcome = apply(&mut rig.core)?;
+            }
+            _ => panic!("the call gave neither a reply nor work"),
+        }
+    }
+}
+
 struct Rig {
     core: Core,
     connection: String,
@@ -62,6 +89,9 @@ struct Rig {
     home: PathBuf,
     pane: String,
     looks: Arc<Watched>,
+    /// The stand-in terminal of `pane.view.say`, which draws what is pasted into it.
+    #[cfg(not(windows))]
+    terminal: Option<say_stand_in::Terminal>,
     /// The epoch of the last page a read got: the cursor a client holds is the two.
     epoch: Option<String>,
     _folder: crate::test_paths::Folder,
@@ -111,6 +141,8 @@ impl Rig {
             home,
             pane,
             looks,
+            #[cfg(not(windows))]
+            terminal: None,
             epoch: None,
             _folder: crate::test_paths::Folder::new(directory),
         }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    commit_marks::Mark,
     core_lock::Shared,
     listeners::Origin,
     model, outbox, server,
@@ -43,7 +44,7 @@ fn revoke_itself(rig: &mut Rig, connection: &str, id: &str) {
     rig.core.pump_streams().unwrap();
     let answer = model::response(method::DEVICE_REVOKE, json!(7), result).unwrap();
     let outbox = &rig.core.clients[connection].outbox;
-    assert!(outbox.send_answer(answer, method::DEVICE_REVOKE));
+    assert!(outbox.send_answer(answer, method::DEVICE_REVOKE, Mark::NONE));
 }
 
 /// What the writer of `connection` was given since the last call.
@@ -337,7 +338,11 @@ async fn only_an_answer_that_was_written_in_time_counts_as_given() {
         let (outbox, receiver) = outbox::channel();
         let asked = Instant::now();
         outbox.close_after_answer(outbox::CloseReason::DeviceRevoked, method::DEVICE_REVOKE);
-        assert!(outbox.send_answer(Frame::Json(b"{}".to_vec()), method::DEVICE_REVOKE));
+        assert!(outbox.send_answer(
+            Frame::Json(b"{}".to_vec()),
+            method::DEVICE_REVOKE,
+            Mark::NONE
+        ));
         let reason = crate::frames::write_frames(receiver, writer).await;
         assert_eq!(reason, outbox::CloseReason::DeviceRevoked);
         assert_eq!(outbox.has_answered_last(), !socket_is_full);

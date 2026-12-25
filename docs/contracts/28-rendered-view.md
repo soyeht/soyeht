@@ -106,6 +106,14 @@ wrong view is worse than none.
      is only a gap until then; a restart of the pane's process drops it.
    - A new session replaces the old one at once: the view starts again for it, and the clients are
      told with `pane.view.changed`.
+   - `attemptId` names one run of the hook. The command tries its bind a second time when the first
+     had no answer, with the same `attemptId`: the engine takes the first it hears and ignores the
+     other, so a late copy changes nothing, also after the pane was bound again (it keeps the last
+     4). A bind with another `attemptId` is another start, also of the session already bound: a
+     harness started again after it ended in the middle of a turn is back at its prompt. A bind with
+     none (a command that sends none) is read as before: a start of the session already bound, once
+     the harness is past its start, says nothing new. The runs heard are in memory with the rest, so
+     **a retry after a restart of the engine is taken as a new start**.
    - Soyeht gives every harness of the registry its way of telling, **for the launch of the pane
      only** and never by writing the person's own configuration (the table below, and ADR 0194,
      "How each harness tells its session"). The command above is what the hook calls.
@@ -221,7 +229,7 @@ The terminal is the one place input goes, so a harness sees the same bytes whoev
 
 - **A message.** Bracketed paste around the text, then Enter: `ESC [ 2 0 0 ~`, the text,
   `ESC [ 2 0 1 ~`, then `CR`. The paste keeps a newline inside the text from sending it early.
-  With `pane.view.say` **the engine types it** (below).
+  **The engine types it** (`pane.view.say`, below), not the client.
 - **An answer to a question** (`permission_request`): `pane.view.answer` (section 7). The
   `optionId` of the option the person chose is the text typed into the pane: the hotkey the
   harness's own dialog names or a digit of its list, with no terminator (the keys of the dialogs
@@ -238,8 +246,10 @@ The terminal is the one place input goes, so a harness sees the same bytes whoev
   which the engine passes: CRLF and CR become LF, every control character (C0, DEL, C1) but LF and
   tab is left out, and the blanks at both ends go.
 - **When a client types from a rendered view.** A message ends in `CR`, which a dialog takes as
-  the choice it highlights, and the engine does not see the screen. So a client types a message or
-  the stop key from a view only when all of this holds, and otherwise types nothing and offers the
+  the choice it highlights, and a client does not see the screen. So a client sends a message only
+  with `pane.view.say`, never with `pane.input`; against an engine that does not offer `view-say`,
+  a client types no message from this view and says to type in the terminal. It sends the message
+  or the stop key only when all of this holds, and otherwise types nothing and offers the
   terminal: the view is shown, `live` and its last read did not fail; nothing the engine told of it
   is still unread; no question waits; and the harness is one whose dialogs the engine reports
   (`renderedDialogHarnesses` of `x-clientPolicy`, which a test of `soyeht-transcript` holds to the
@@ -248,32 +258,59 @@ The terminal is the one place input goes, so a harness sees the same bytes whoev
   before 0.60.0: from that release its view is `live` and no question is ever told (section 3),
   and a client does not know the release. A view that is `pending` in particular takes no
   message: before its first record a harness may be asking to trust a folder or to sign in. A
-  message longer than one piece of terminal input (`inputChunkBytes`) is refused whole, so no
-  failure part way leaves a paste open.
-- **What this does not close.** A question is known only once its hook told the engine and the
-  client read it, and it ends at any input even when the dialog stays on the screen. An engine that
-  refused a view's message while it holds a question, or a flag on the page that says no dialog is
-  shown, would close this better than the client can. `pane.view.say` below is that refusal; the
-  clients that type from a view do not call it yet.
-- What the phone sends with `pane.input` while the harness is busy is held by the harness's own
-  input line, as it is for a person at the computer. `pane.view.say` refuses it instead
-  (`harness_busy`), and its client sends it when the page says `idle`.
+  message also waits for the page to say `reportsQuestions` and `started`. A message longer than
+  one piece of terminal input (`inputChunkBytes`) is refused whole, so no failure part way leaves
+  a paste open.
+- **Stop is a key, not a message.** It goes with `pane.input` under the rule above, against an
+  older engine too: `ESC` chooses nothing that runs, though it does dismiss a menu or deny a
+  dialog that no hook reported. It is offered while a message waits, whose text is still in the
+  field. Stopping does not drop it: the message goes by itself once a page says the harness is
+  back at its prompt. "Don't send" drops it.
+- **One message at a time.** The client keeps the text in its field while it is on its way, and
+  empties the field once the engine says it was typed whole. It gives each message one
+  idempotency key, so a try after a lost connection or `pane_busy` types it once.
+- **A message submitted after all.** A message that was not said to have arrived (its Enter
+  withheld, cut short, left in the line, or an outcome nobody knows) may be submitted later: the
+  person opens the terminal and presses Enter on it, say. When the view shows a message of the
+  person that reads what the field's message is typed as, **after** the item the view ended at when
+  that message was typed (for one that waited, when it went), the client empties the field and drops
+  the notice, so a tap does not type it a second time. Another text leaves the field as it is. So
+  does a view that cannot tell: one of another `epoch` (another conversation may hold the same
+  words), one that no longer holds that item, and a field the person changed since. The item is
+  found by its `localId`: a record read again numbers its items anew. One case is not told apart:
+  the same words sent again before the view shows the first ones, when that second send ends in
+  doubt. The first one's record may then empty the field although the second was never typed;
+  nothing is typed twice.
+- **A busy harness.** A message refused with `harness_busy` waits in its field, and the client sends
+  it, with a new key, when a page says the harness is back at its prompt. There is **no time
+  limit** while the view is shown and connected and the notice with "Don't send" is on screen: a
+  message written during a turn goes at its end, as the harness's own queued messages do. So after
+  a draft or a menu at the computer it waits until the next turn ends.
+- **A wait that ends otherwise.** The person's own change of the field or "Don't send" drops the
+  message with no word. A view that closes, a connection that drops, a view the engine starts
+  again, a pane that ends or that no longer runs the program viewed give it up: the client says it
+  was not sent, beside the field, until the field changes. A message on its way when one of these
+  happens never starts to wait.
+- **What a client says** of a refusal, of a message and of why it takes none are the sentences of
+  `x-clientPolicy.texts`, the same in every client. A message whose Enter was withheld (`refused`)
+  may be in the program's input line, and one cut short (`complete` false with no `refused`) is
+  `texts.terminalNotTakingInput`: the two are not one.
 
 ### `pane.view.say`
 
 A harness's dialog takes the Enter of a message as the choice of the option it highlights: a folder
-trusted, a tool allowed. `pane.view.say` does not look at the screen (the look of section 7 is for
-a question's answers), and a client only knows what it last read, so the engine types the message
-and only **while what it was told says the harness waits at its input prompt**. `pane.view.say {paneId, epoch, afterSeq, text, idempotencyKey}` does that or
+trusted, a tool allowed. A client only knows what it last read, so the engine types the message,
+and only **while what it was told says the harness waits at its input prompt and the pane's screen
+shows that prompt**. `pane.view.say {paneId, epoch, afterSeq, text, idempotencyKey}` does that or
 refuses. `epoch` and `afterSeq` are the cursor of the view the person was looking at. Only the
 person's own client and a paired device may call it. An engine that has it offers the capability
 `view-say`.
 
 **Not on Windows.** There `pane.view.say` answers `terminal_only` to every message of a live
 pane. A pseudo console has no foreground group to say who reads it and `cmd.exe` knows no paste
-markers, so ADR 0165 (rule 4) asks for a check of the screen before anything is typed, and
-`pane.view.say` makes none. `reportsQuestions` of the page is false there, so a client of `pane.view.say` offers no
-message.
+markers, and the screens the engine looks for were read on Linux and macOS only, so ADR 0165
+(rule 4) is not met there. `reportsQuestions` of the page is false there, so a client of
+`pane.view.say` offers no message.
 
 **The premise.** The prompt takes a bracketed paste: the pasted text presses no key, and the Enter
 that follows it submits the message. The harness table says for which harnesses that was seen
@@ -293,14 +330,16 @@ engine, for the process the pane runs:
 | What the engine is told or sees | `started` | `idle` |
 | --- | --- | --- |
 | nothing yet (a new process, or an engine that just started) | false | false |
+| the screen of a harness found running when the engine started shows the empty prompt and no turn (below) | true | true |
 | `pane.view.bind` with a `source` the harness table lists (`prompt.ready_starts`: Claude Code's `startup` and `clear`) | true | true |
 | such a `pane.view.bind` again, of the session already bound, once `started` is true (`/clear` makes a new session) | true | unchanged |
 | `pane.view.bind` with another `source` or none, or another session found in the harness's log | unchanged | false |
-| the hook of a turn's end (`settled` with `turnEnded`) | true | true |
-| the hook of a turn's end told while a question is held, or the first one after a question was asked while another was held. `pane.view.say` cannot bring the prompt back, since it types nothing: the end of the turn of a prompt typed at the computer does, as `/clear` and a new process of the harness do | true | false |
+| the hook of a turn's end (`settled` with `turnEnded`: `Stop`, and Claude Code's `StopFailure`, which an API error ends a turn with, where it is written) | true | true |
 | any other hook of the dialog (`asked`, `settled` for a tool that ran or a prompt sent) | true | false |
 | the hook of a tool or a subagent that starts (`working`: Claude Code's `PreToolUse` and `SubagentStart`; it ends no question) | true | false |
 | any input to the pane from a person, a device or an agent | unchanged | false |
+| a message's look finds a screen that says a turn runs | unchanged | false |
+| the screen after an interrupt, or after such a look (below), shows the empty prompt and no turn that runs | unchanged | true |
 
 A focus, cursor, device or colour report that the terminal sends by itself is not input, nor is a
 pointer that moves over the pane with no button held, or its wheel. A message the engine types is
@@ -308,24 +347,71 @@ input too. A change of `idle` is announced by `pane.view.changed`.
 
 | Refused with | When | What a client does |
 | --- | --- | --- |
-| `terminal_only` | the engine runs on Windows; `reportsQuestions` or `started` of the page is false; or the harness's prompt was not seen to take a paste | says "Type in the terminal" |
-| `harness_busy` | `idle` of the page is false | keeps the message and sends it, with a new key, when a page says `idle` |
+| `terminal_only` | the engine runs on Windows; `reportsQuestions` or `started` of the page is false; the harness's prompt was not seen to take a paste; or the screen does not show its input prompt (a dialog, a menu, an empty screen, a shape the engine does not know, a pane too large to look at) | says "Type in the terminal" |
+| `pane_busy` | the screen was not read in time, or changed each time it was read | sends it again; the same key may be used |
+| `harness_busy` | `idle` of the page is false, or the screen says a turn runs | keeps the message in its field and sends it, with a new key, when a page says `idle` (above) |
+| `input_left` | a message the engine pasted and did not submit may still be in the input line (below) | says that it is there, not sent, and what to do: open the terminal and press Enter to send it, or erase it |
 | `stale_reference` | the process of the pane ended; a question is held; `epoch` is not the view's, the view started again since `afterSeq` or is not `live`; or a question appeared or changed after `afterSeq` | reads the view and shows it; the message stays in its field |
 | `invalid_params` | nothing is left of the text, or what would be typed is longer than one input piece (`inputChunkBytes`) | says so |
 | `ptyd_unavailable`, `stale_engine_generation` or `internal_error` | the supervisor refused the first write or could not be reached, or a step ran past its deadline | reads the view, which says whether it arrived; keeps the message in its field |
 | `resync_required` | the outcome of this key is not known (it is being typed, a step of it ran past its deadline, or the engine ended while it was) | reads the view, which says whether it arrived; never sends it again by itself |
 
+- **The screen is looked at before anything is typed**, whatever the hooks said: a dialog can be
+  one no hook told (the folder's trust, a notice at start, a menu a person opened, a hook lost or
+  late). The look is the bounded one of section 7, off the lock, and it asks for the input prompt
+  of that harness, read from the program (`prompt.shown` of the harness table, Claude Code 2.1.354
+  and Codex 0.169.0, with their screens as fixtures): the row that starts with the prompt's mark at
+  the left edge, the last such row of the screen, which is not a numbered choice (`› 1. Yes`), with
+  no footer of a dialog or a menu under it ("esc to cancel", "esc back" and the like). Claude
+  Code's stands under a rule and over one, with nothing between them but the further rows of the
+  line. Codex draws no rules, so under its line there may be only blank and indented rows: the
+  further rows of the line right under it, and, parted by a blank row, no more than its footer of
+  two rows (a list, a reply or other history drawn under a message the person sent before is not
+  the prompt). Anything else is refused: the engine types into the prompt it knows, not into what it
+  does not recognise. A release that draws its prompt another way is refused too
+  (`terminal_only`), until the engine learns it. A screen that says a turn runs ("esc to
+  interrupt", a spinner) is `harness_busy`, whatever the hooks said.
+- **An empty line may show text.** Both programs write a placeholder where nothing was typed, and
+  Claude Code also a suggestion of what to say next, in faint text with its own cursor drawn over
+  the first character. A line that holds nothing else is read as empty: the mark alone, also when
+  such a text goes on to further rows. Text a person typed is not faint; a draft of one letter
+  under the cursor with faint text after it would read as empty too. The screens of the real
+  programs (empty at the start, after a turn and after a draft was cleared, with a draft, and with
+  a long paste, which each draws as a short mark in text that is not faint) are fixtures.
 - **Two writes, checked twice.** The engine checks under the hold of the Core lock that takes the
-  input's place in the order of the pane, writes the paste with no Enter, checks everything again
-  under the lock, and only then writes the Enter, in the same turn, so no other input goes between
-  them. The second check also asks that **nothing was told or typed since the first**. When it
-  fails, no Enter is written and the answer is `{acceptedBytes, complete: false, refused}`: the
-  text may be left in the harness's input line at the computer, so a client says so and does not
-  send it again by itself. `refused` says that the engine wrote no Enter, not that the text was
-  never submitted: input that waited behind the message's turn, an Enter typed at the computer
-  for one, submits it with what it finds in the input line. The engine writes its Enter **once**:
-  a terminal with no room for it at that moment gets none (`complete` false, no `refused`),
-  because a later try would come after the check.
+  input's place in the order of the pane, writes the paste with no Enter, and writes the Enter, in
+  the same turn so no other input goes between them, only when under one more hold of the lock:
+  everything still allows it; **nothing was told or typed since the first check**; and a look at
+  the screen **that the pane has not written since** shows the pasted message in the input line.
+  That means the pane wrote after the paste, the input line reads otherwise than it did before
+  it, and the screen is still the input prompt (a line that reads as a numbered choice only when
+  it is how the message itself starts). A screen that does not show it yet, or that the pane
+  wrote under, is looked at again after 50, 100, 200, 400 and 800 ms, for at most three seconds.
+  Input of the pane, typed at the computer too, waits behind the message for that long: about
+  four seconds at the most, with the two writes besides. When the check fails, no Enter is written
+  and the answer is `{acceptedBytes, complete: false, refused}`, `refused` being `pane_busy` for a
+  screen that changed under each look, `terminal_only` for one that does not show the message, and
+  otherwise what was told or typed (`harness_busy`, `stale_reference`). `refused` says that the
+  engine wrote no Enter, not that the text was never submitted: input that waited behind the
+  message's turn, an Enter typed at the computer for one, submits it with what it finds in the
+  input line. The engine writes its Enter **once**: a terminal with no room for it at that moment
+  gets none (`complete` false, no `refused`), because a later try would come after the check.
+- **A message left in the input line.** After a paste any byte of which may have reached the
+  terminal and whose Enter did not go whole (withheld, no room, a part of the paste, an outcome
+  nobody knows), the text may stand in the input line, where another message would be submitted
+  with it. The engine refuses the pane's next message with `input_left` until one of two things:
+  - it has **seen that line empty**: the look of a later message, or the looks after an interrupt;
+  - **a prompt was submitted after a person typed into the pane**, whatever the screen draws: a
+    `pane.input` of any client of theirs, the computer's keyboard or the phone's terminal, after
+    the message was left, and then `pane.view.ask` with `promptSent`, which the hook of the
+    program Soyeht started sends for `UserPromptSubmit` through that process's binding. A key
+    alone forgets nothing (after an arrow or a letter the message still stands there, and the next
+    one would be pasted onto it), and neither does a hook that arrives when nobody typed since.
+
+  So a person who holds only the phone opens the terminal and presses Enter, which sends what is
+  in the line, or erases the line there (`ctrl` then `u`, on either program) and sends from the
+  field again; with a harness that has no such hook only the empty line counts. The engine never
+  types a key to clear it. The record is in memory, with the rest of what the engine was told.
 - **`reportsQuestions`** (of the page): Soyeht started the harness in the pane, so with its hooks,
   and every release of it that the view shows tells its dialog (`renderedDialogHarnesses`,
   section 7). A harness a person started and wired by hand may tell its session and no dialog. It is never true on
@@ -334,12 +420,48 @@ input too. A change of `idle` is announced by `pane.view.changed`.
   or to sign in, which no hook reports. A harness whose start hook was not seen to run after them
   (Codex, whose hook also runs only with the first prompt) has its first message typed in the
   terminal.
-- **After an interrupt** at the computer no hook says the turn ended, so the phone is refused
-  (`harness_busy`) until the next turn ends. The same holds after a command of the harness that
-  runs no turn, after a draft or a menu at the computer, and after a
-  turn that an API error ended (it runs `StopFailure`, not `Stop`, which is not hooked: the screen
-  that follows an error was not looked at). After the engine restarts the refusal is
-  `terminal_only` instead, until a hook speaks, since `started` is false.
+- **After an interrupt** no hook says the turn ended. So after an interrupt reaches the pane (the
+  Stop of a client or the Esc of the computer, `renderedInput.interrupt`) the engine looks at the
+  screen, 750 ms later and then as far apart, at most 8 times: once it shows the input prompt
+  empty and nothing that says a turn runs ("esc to interrupt", a spinner), `idle` is true again.
+  It does the same after a message's look found a turn running that the hooks had not told.
+  A line that holds text keeps the pane busy: an interrupt before the first word of a reply puts
+  the message back in Claude Code's input line, and another message typed there would be sent with
+  it. The same is left (`harness_busy` until the next turn ends) after a command of the harness
+  that runs no turn, after a draft or a menu at the computer, and, for Codex, after a turn that an
+  API error ended (it runs no hook for that).
+- **A turn an API error ends** runs `StopFailure` in Claude Code, not `Stop`. The engine writes
+  that hook only for a release it knows to have it (2.1.78 or later, read from the program's npm
+  package), because an older one shows a settings dialog at every start of a pane for an event it
+  does not know. Of a release installed another way the version is not read: there such a turn
+  leaves the harness busy until the person presses Stop.
+- **After the engine restarts** nothing it was told is left, its processes go on, and a harness
+  that waits at its prompt runs no hook to say so. So for each harness it had started (from what it
+  stored of the pane: the harness, and the process it started it in), when that harness's dialogs
+  are all told to the engine, **the screen says where it is**: while the view is read, once a read
+  of that process was applied to the end of its output since the watch of the supervisor
+  connected, nothing was announced since and no read is under way (the recorded screen may be an
+  old one until then), and the pane has written nothing for 750 ms, a look asks what the look
+  after an interrupt asks (the empty prompt, nothing that says a turn runs), and then `started`
+  and `idle` are true. **With no watch** (an older supervisor, or the watch connection down)
+  nothing says the screen is current, so there is no such look at all. A screen that says anything
+  else (a dialog, a menu, a turn, a draft, a message left in the line) is looked at again after
+  the pane next writes or a key is typed; meanwhile every message is `terminal_only`. A look that
+  ended while output was not read yet or after something was told is taken again. The looks have
+  the bounds of those for a question: between two the pane rests three times as long as the last
+  took; one that ran out of time is taken again after a wait that doubles, and after three in a
+  row the same screen is not looked at again; a screen of more than 100,000 cells is not looked at
+  until the pane writes or changes size. The log says either once (`engine.view_start_unread`),
+  and such a harness is known again at its next hook. A key typed while a look is under way takes
+  the look back. The looks end at the first rest seen, at the first hook that says the harness is
+  past its start (a turn's hook, a question, a start with its prompt up; not a `pane.view.bind` of
+  another source), or when the process ends: nothing else ends them. The end of a turn may come
+  while a dialog is still up
+  (its question was asked before the restart and is forgotten), which the look of a message
+  refuses. A pane made after the engine started is told of by its hooks only. The screen is the
+  newest output the pane recorded, taken back into memory at the start: of a pane that records
+  nothing the engine holds no screen until the program draws again, and every message is
+  `terminal_only` until then.
 - **A subagent in the background** goes on after the turn's end, and the tools it starts refuse
   the phone (`harness_busy`). The busy period ends by itself: when the subagent finishes or fails,
   the harness takes its result in a turn of its own, which ends with `Stop` (seen in Claude Code
@@ -359,25 +481,24 @@ input too. A change of `idle` is announced by `pane.view.changed`.
   logs. When a failure typed nothing (the supervisor
   refused the first write, or the step ran past its deadline before it took the input), the pane
   stays as it was too.
-- **What it cannot see.** `pane.view.say` does not look at the screen, and these stay open:
-  - a dialog drawn before its hook reaches the engine (Claude Code draws the permission dialog
-    while its hook still runs) gets the Enter if it appears between the second check and the Enter.
-    The window is more than the hook's own delay: the Enter waits for the supervisor behind other
-    callers, and a step that runs past its deadline does not recall it;
-  - a hook that is lost: the hook before a tool call tries once and waits two seconds, so a lost
-    `working` or `asked` after the end of a turn leaves the harness told to be at its prompt;
-  - a dialog still up at the end of a turn that no hook ever told;
-  - a dialog that outlasts two ends of a turn: the first is not counted (the question was held, or
-    two were asked), the second is, with the same dialog still up;
-  - an engine restart with a dialog up: what was held and stacked is kept in memory, so the end of
-    a turn told afterwards says the harness is at its prompt;
-  - a turn that goes on after its end was told (a `Stop` hook of the person's own that makes the
-    harness continue, background work that wakes it with no prompt) is typed into until one of its
-    hooks reaches the engine: in Claude Code at the latest the start of its first tool or
+- **What it cannot see.** These stay open:
+  - **after the last check.** From that hold of the Core lock to the supervisor's write of the
+    Enter the screen is not looked at again. The write waits behind the supervisor's other
+    callers, a step that runs past its deadline does not recall it, and output the program wrote
+    that the engine had not taken in by then was not seen: a dialog drawn there gets the Enter.
+    Claude Code draws the permission dialog while its hook still runs;
+  - **a turn that goes on after its end** was told (a `Stop` hook of the person's own that makes
+    the harness continue, background work that wakes it with no prompt), while neither its screen
+    nor a hook has said so yet: in Claude Code at the latest the start of its first tool or
     subagent, in Codex, which does not tell a start, the end of its first tool;
-  - a screen no hook reports that opens by itself at the prompt;
-  - a draft typed at the computer while the harness worked stays in its input line, and the message
-    is submitted with it.
+  - **a draft** typed at the computer stays in the input line, and the message is submitted with
+    it;
+  - **recognition.** The screen is read as text. Codex's line has no rules around it, so a list
+    drawn under a message of the history that is all indented, right under it or in two rows after
+    a blank one, with no footer the engine knows, reads as the prompt. A screen with a dialog's
+    words or choices drawn another way than the fixtures show may be read as the prompt too. The
+    second check asks that the input line reads otherwise than before the paste, not that it reads
+    as the message: a program draws a long paste as a placeholder of its own.
 
 ## 6. The size of the terminal
 
@@ -476,7 +597,9 @@ a `permission_request` item, and the phone answers it.
   `pane.input` and is not found as one.
 - **A message after a question.** `pane.view.say` is refused while a question is held, and after
   it until the harness says its turn ended (section 5). The `settled` of a turn's end carries
-  `turnEnded`.
+  `turnEnded`. That end ends every question asked, the ones asked while another was held included,
+  so the engine keeps no other count of them for a message; a dialog that outlived it is refused by
+  the look at the screen.
 - **Held to the screen.** A hook can tell a question before its dialog is shown (two calls of one
   reply, the requests of two subagents, all the calls of a reply of Gemini CLI), and a hook can be
   late or lost, so the question held is not always the one the harness asks. Its answers are
@@ -642,8 +765,13 @@ never read the wire.
   held), unless the person chose the terminal for that pane (`PaneFaceStore`, kept on the device);
   otherwise the terminal. A pane that runs a harness waits for the first answer before it shows
   either.
-- **Typing.** `renderedInputBlock` names what stops a view from typing (section 5);
-  `sendRenderedMessage` and `interruptRenderedTurn` type nothing while it names something.
+- **Typing.** `renderedMessageBlock` names what stops a view from sending a message and
+  `renderedInputBlock` what stops it from typing the stop key (section 5); `sendRenderedMessage`
+  and `interruptRenderedTurn` do nothing while theirs names something. `sendRenderedMessage` asks
+  `pane.view.say`; what became of a message that is not in the pane is
+  `renderedViews.message(of:)`, which the view says beside the field. A `pane.view.changed` while
+  a message waits reads the view even when its `state` and `lastSeq` did not change, since a
+  harness back at its prompt changes neither.
 - **The size.** `PaneSizeClaims` (`EngineClient.paneSizes`) claims the screen's grid while a view
   shows the terminal and releases it when the last one stops, one request at a time per pane. It
   releases nothing another device holds and asks a release that failed again until it goes
@@ -673,10 +801,10 @@ the visit.
   over the composer with its options; a question with none says to answer in the terminal and
   offers the button. `truncated` messages and `earlier` history say the terminal or the computer
   has the rest, and `mayBeIncomplete` says so.
-- **The composer** types a message into the pane and takes dictation, under the rule of section 5:
-  when something blocks typing it says what, and offers "Type in the terminal" where the terminal
-  would take it (`RenderedComposerState`). It offers stop while the pane's turn runs and nothing is
-  typed.
+- **The composer** sends a message to the pane and takes dictation, under the rule of section 5:
+  when something blocks it, or a message was not typed, it says why, and offers "Type in the
+  terminal" where the terminal would take it (`RenderedComposerState`). A message that waits says
+  so and offers "Don't send". It offers stop while the pane's turn runs and nothing is typed.
 - **The terminal** face sizes the pane to the screen (section 6) as soon as it appears, because a
   scaled-down grid of the computer's size is not readable on a phone, unless the person chose the
   computer's size in the pane's menu; it says which device holds the size when another does. That

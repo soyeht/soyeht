@@ -2,6 +2,8 @@ use super::*;
 use serde_json::json;
 use std::{cell::RefCell, rc::Rc};
 
+mod stop;
+
 /// What a test sees of the loop the conversation made, and drives.
 #[derive(Default)]
 struct Probe {
@@ -243,6 +245,23 @@ fn a_turn_goes_out_as_a_prompt_and_says_how_much_of_the_reply_was_heard() {
             },
         ]
     );
+}
+
+/// The voice still plays when the turn is over: what is stopped is the voice, and the message that
+/// waits for the next turn is not taken. The loop asks for the cancel all the same, also when the
+/// turn ended just before.
+#[test]
+fn a_voice_stopped_after_its_turn_cancels_nothing_and_the_next_turn_is_spoken() {
+    let (mut conversation, probe) = talking();
+    started(&mut conversation, &[]);
+    let whole = [reply("m1", "The first words are these.", true)];
+    conversation.observe(look(&whole, Some("p1")));
+
+    probe.borrow_mut().outputs = vec![LoopOutput::CancelReply];
+    assert!(conversation.observe(look(&whole, None)).is_empty());
+    let next = [whole[0].clone(), reply("m2", "The next answer.", true)];
+    conversation.observe(look(&next, Some("p2")));
+    assert_eq!(probe.borrow().replies.last().unwrap().2, "m2");
 }
 
 #[test]
