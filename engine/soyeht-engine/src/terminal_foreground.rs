@@ -21,6 +21,7 @@
 
 mod harnesses;
 mod package;
+mod shared_server;
 
 use crate::{
     core::Core,
@@ -32,6 +33,7 @@ use crate::{
     tick_due::Next,
 };
 use package::{Packaged, Process, Versions};
+pub(crate) use shared_server::{SharedBy, shared_server, without_shared_server};
 use soyeht_protocol::{Pane, PaneMode, PaneState, TerminalHarness};
 use soyeht_ptyd::wire::{MAX_FOREGROUND, Program, Request, Response};
 use std::{cell::OnceCell, collections::BTreeSet, time::Duration};

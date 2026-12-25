@@ -17,6 +17,7 @@ use crate::{
     errors::{self, Result},
     npm_manifest,
     streak::{Streak, first_failure},
+    terminal_foreground::without_shared_server,
 };
 use serde_json::{Value, json};
 use soyeht_platform::{
@@ -165,7 +166,7 @@ pub(super) fn start(
     };
     match way {
         Way::Claude => claude(data_directory, hook_binding, tools),
-        Way::Codex => codex(data_directory, LINE_HOOKS, tools),
+        Way::Codex => codex(data_directory, program, LINE_HOOKS, tools),
         Way::Gemini => gemini(data_directory, program),
         Way::Cursor => cursor(data_directory),
         Way::Opencode => Ok(opencode()),
@@ -293,7 +294,10 @@ const CODEX_HOOK_EVENTS: [&str; 5] = [
 /// first prompt of a session asks, once, and Codex keeps the answer. Its `SessionStart` runs when
 /// the session's first prompt is sent. Where its hooks cannot be given (`hooks`), it still gets
 /// what needs none, the Soyeht server.
-fn codex(data_directory: &Path, hooks: bool, tools: &Tools) -> Result<Start> {
+///
+/// Without its shared server the commands it runs have the binding of this pane and not that of the
+/// first pane it was started in (ADR 0223).
+fn codex(data_directory: &Path, program: &Path, hooks: bool, tools: &Tools) -> Result<Start> {
     let mut args = match &tools.server {
         Some((server, server_args)) => {
             let overrides = codex_server(server, server_args, cfg!(windows));
@@ -313,6 +317,7 @@ fn codex(data_directory: &Path, hooks: bool, tools: &Tools) -> Result<Start> {
             ]
         }));
     }
+    args.extend(without_shared_server(CODEX, program).map(str::to_owned));
     Ok(Start {
         args,
         ..Start::default()

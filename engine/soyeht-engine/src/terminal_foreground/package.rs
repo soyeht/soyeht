@@ -106,7 +106,7 @@ impl Packaged {
     }
 
     /// The version, or none when the manifest cannot be read or does not say one, which is logged.
-    fn told(&self) -> Option<String> {
+    pub(super) fn told(&self) -> Option<String> {
         match self.version() {
             Ok(version) => {
                 npm_manifest::was_read();

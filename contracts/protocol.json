@@ -143,6 +143,7 @@
         "move_refused",
         "terminal_only",
         "harness_busy",
+        "sender_unidentified",
         "connection_limit_reached"
       ]
     },
@@ -18917,6 +18918,7 @@
     "move_refused": -32050,
     "terminal_only": -32051,
     "harness_busy": -32052,
+    "sender_unidentified": -32054,
     "connection_limit_reached": -32055
   },
   "x-clientPolicy": {

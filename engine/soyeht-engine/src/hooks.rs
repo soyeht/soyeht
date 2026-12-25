@@ -81,6 +81,12 @@ pub trait Hooks: Send + Sync {
         soyeht_platform::terminal::ANSWERS_STATUS_QUESTIONS
     }
 
+    /// The processes of the computer, in place of the system's: a test says which ones stand above
+    /// the sender of a message (ADR 0223).
+    fn processes(&self) -> Option<Arc<dyn crate::agents::sender_line::Processes>> {
+        None
+    }
+
     /// Runs on the thread that reads the manifest of a harness's package, just before it does
     /// (contract 05, "The version"). A test holds it there, as a disk that does not answer would.
     fn before_manifest_read(&self) {}

@@ -209,6 +209,8 @@ pub enum ErrorKind {
     TerminalOnly,
     #[serde(rename = "harness_busy")]
     HarnessBusy,
+    #[serde(rename = "sender_unidentified")]
+    SenderUnidentified,
     #[serde(rename = "connection_limit_reached")]
     ConnectionLimitReached,
     /// A value this build does not know (ADR 0161).
@@ -11569,6 +11571,7 @@ pub fn error_code(kind: &ErrorKind) -> i64 {
         ErrorKind::MoveRefused => -32050,
         ErrorKind::TerminalOnly => -32051,
         ErrorKind::HarnessBusy => -32052,
+        ErrorKind::SenderUnidentified => -32054,
         ErrorKind::ConnectionLimitReached => -32055,
         #[cfg(feature = "open-enums")]
         ErrorKind::Unknown => -32018,

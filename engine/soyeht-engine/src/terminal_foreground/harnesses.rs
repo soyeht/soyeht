@@ -21,8 +21,14 @@
 //! A binary named like a harness in a project folder is none of them. A wrong match only
 //! mislabels an `agent.list` entry; it grants nothing.
 
-use super::package::{Packaged, is_version, split_at_layout};
-use crate::{agents::naming, terminal_harness::GEMINI_HARNESS_ID};
+use super::{
+    package::{Packaged, is_version, split_at_layout},
+    shared_server::SharedServer,
+};
+use crate::{
+    agents::{naming, user_cli::Version},
+    terminal_harness::GEMINI_HARNESS_ID,
+};
 use soyeht_platform::process::inspect::MAX_ARGUMENT_BYTES;
 use soyeht_protocol::readiness::HARNESSES;
 use soyeht_ptyd::wire::Program;
@@ -33,7 +39,7 @@ pub(super) struct Known {
     /// The harness id of the registry, which the apps already know it by.
     pub(super) id: &'static str,
     /// The command names, lowercase and with no extension, that are this harness.
-    commands: &'static [&'static str],
+    pub(super) commands: &'static [&'static str],
     /// The install layouts: runs of folder names, lowercase and joined by `/`, that the path of
     /// this harness's file or script holds whole and in order. Of several npm packages
     /// (`node_modules/...`), the first is the one the install hint of the contract names; the
@@ -45,6 +51,8 @@ pub(super) struct Known {
     pub(super) reports_as: Option<&'static str>,
     /// Whether it reports only when the terminal answers its question first (ADR 0211).
     pub(super) asks_first: bool,
+    /// The server it shares between the panes it runs in, when it has one (ADR 0223).
+    pub(super) shared_server: Option<SharedServer>,
 }
 
 impl Known {
@@ -71,6 +79,7 @@ pub(super) const KNOWN: [Known; 6] = [
         ],
         reports_as: Some("claude-code"),
         asks_first: true,
+        shared_server: None,
     },
     Known {
         id: registry_id(1),
@@ -90,6 +99,16 @@ pub(super) const KNOWN: [Known; 6] = [
         ],
         reports_as: Some("codex"),
         asks_first: false,
+        // The options, the addresses and the first release were read in its public source; the
+        // server's command line was also seen (0.179.0, Linux).
+        shared_server: Some(SharedServer {
+            subcommand: "app-server",
+            listens: "--listen",
+            reached_at: &["unix://", "ws://"],
+            without: "--no-daemon",
+            without_since: Version::new(0, 156, 0),
+            releases: ".codex/packages/standalone/releases",
+        }),
     },
     Known {
         id: registry_id(2),
@@ -100,6 +119,7 @@ pub(super) const KNOWN: [Known; 6] = [
         ],
         reports_as: None,
         asks_first: false,
+        shared_server: None,
     },
     Known {
         id: registry_id(3),
@@ -114,6 +134,7 @@ pub(super) const KNOWN: [Known; 6] = [
         ],
         reports_as: Some("opencode"),
         asks_first: false,
+        shared_server: None,
     },
     Known {
         id: registry_id(4),
@@ -123,6 +144,7 @@ pub(super) const KNOWN: [Known; 6] = [
         layouts: &[],
         reports_as: None,
         asks_first: false,
+        shared_server: None,
     },
     // Not in the readiness table: no picker offers it (ADR 0192), a terminal can still run it.
     // Its shapes are those of the npm and Homebrew installs, not measured on a running one.
@@ -132,6 +154,7 @@ pub(super) const KNOWN: [Known; 6] = [
         layouts: &["cellar/gemini-cli", "node_modules/@google/gemini-cli"],
         reports_as: None,
         asks_first: false,
+        shared_server: None,
     },
 ];
 
@@ -190,7 +213,7 @@ impl Matched<'_> {
 
 /// `C:\a\Codex.EXE` and `/a/codex` both read `codex`: the file name, in lowercase, without the
 /// extension that names how the system runs it.
-fn command_name(path: &str) -> String {
+pub(super) fn command_name(path: &str) -> String {
     let name = path
         .rsplit(['/', '\\'])
         .next()
@@ -347,7 +370,7 @@ const PARTS_AFTER_LAYOUT: usize = 2;
 /// node manager's or another folder's version in the path is never taken for the harness's. A path
 /// that was cut short (it is as long as the longest the supervisor keeps) and ends in the part is
 /// not read: the part may be cut.
-fn version_after_layout(known: &Known, path: &str) -> Option<String> {
+pub(super) fn version_after_layout(known: &Known, path: &str) -> Option<String> {
     let cut = path.len() >= MAX_ARGUMENT_BYTES;
     known.layouts.iter().find_map(|layout| {
         let (_, after) = split_at_layout(path, layout)?;

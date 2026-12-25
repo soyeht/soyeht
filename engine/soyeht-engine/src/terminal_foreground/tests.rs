@@ -71,7 +71,7 @@ impl Programs {
     }
 
     /// A supervisor of this build, which lists the `foreground` feature.
-    fn supervisor(&self) -> Box<dyn crate::ports::SupervisorPort> {
+    pub(crate) fn supervisor(&self) -> Box<dyn crate::ports::SupervisorPort> {
         Box::new(Featured(self.answering(), vec![FEATURE_FOREGROUND.into()]))
     }
 
