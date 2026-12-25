@@ -353,7 +353,7 @@ struct EditorNavigationPalette: View {
     }
     Task { @MainActor in
       do {
-        _ = try await client.formatEditorFile(fileId: file.fileId, baseRevision: file.revision)
+        _ = try await client.formatEditorFile(file.fileId)
         mode = nil
       } catch { status = error.localizedDescription }
     }

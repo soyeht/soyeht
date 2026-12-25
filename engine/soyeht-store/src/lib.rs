@@ -3,6 +3,7 @@
 pub mod adapter_acknowledgement;
 pub mod agents;
 pub mod avatars;
+pub mod backups;
 pub mod checkpoint;
 pub mod database;
 pub mod device_notices;
@@ -22,6 +23,7 @@ mod resting;
 pub mod segments;
 mod statement_cost;
 pub mod tasks;
+pub mod terminal_messages;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod usage;

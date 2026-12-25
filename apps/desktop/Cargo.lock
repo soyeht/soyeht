@@ -5730,6 +5730,8 @@ name = "soyeht-voice-audio"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "soyeht-platform",
+ "soyeht-protocol",
  "soyeht-voice",
 ]
 

@@ -7,7 +7,7 @@ use crate::core_lock::Shared;
 use crate::{hooks::Hooks, outbox, test_panes};
 use serde_json::json;
 use soyeht_protocol::{PowerPauseReason, Role};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use uuid::Uuid;
 
 /// What the fake system has been asked and what it says.
@@ -17,21 +17,26 @@ struct System {
     source: Option<Source>,
     refuse: Option<power::Error>,
     asked: Vec<bool>,
-    /// How long letting go takes.
-    slow_release: Option<std::time::Duration>,
+    /// Letting go ends when the test drops the other end.
+    slow_release: Option<mpsc::Receiver<()>>,
 }
 
 struct Port(Arc<Mutex<System>>);
 
 impl AwakePort for Port {
-    fn apply(&mut self, hold: bool) -> std::result::Result<Applied, power::Error> {
+    fn apply(&mut self, hold: bool, _: Helper<'_>) -> std::result::Result<Applied, power::Error> {
         let slow = {
             let mut system = self.0.lock().unwrap();
             system.asked.push(hold);
-            system.slow_release.filter(|_| !hold)
+            if hold {
+                None
+            } else {
+                system.slow_release.take()
+            }
         };
-        if let Some(wait) = slow {
-            std::thread::sleep(wait);
+        if let Some(end) = slow {
+            // Without the limit, a caller that waits for the system would hang and not fail.
+            let _ = end.recv_timeout(std::time::Duration::from_secs(20));
         }
         let mut system = self.0.lock().unwrap();
         if hold && let Some(error) = system.refuse {
@@ -40,7 +45,7 @@ impl AwakePort for Port {
         system.held = hold;
         Ok(Applied {
             held: hold,
-            lid_covered: hold,
+            lid: if hold { Lid::Covered } else { Lid::Uncovered },
         })
     }
 
@@ -415,13 +420,40 @@ fn what_a_pass_leaves_is_told_in_the_words_of_the_protocol() {
     };
     let held = Applied {
         held: true,
-        lid_covered: false,
+        lid: Lid::Uncovered,
     };
     let status = status_after(&pass(Ok(held), Want::Hold, Source::MAINS));
     assert_eq!(
         (status.state, status.lid_covered),
         (PowerState::Held, false)
     );
+    let unapproved = Applied {
+        held: true,
+        lid: Lid::NeedsApproval,
+    };
+    let status = status_after(&pass(Ok(unapproved), Want::Hold, Source::MAINS));
+    assert_eq!(
+        (status.state, status.lid_covered),
+        (PowerState::NeedsApproval, false),
+        "the computer is held, and the lid waits for the approval"
+    );
+    let covered = Applied {
+        held: true,
+        lid: Lid::Covered,
+    };
+    let status = status_after(&pass(Ok(covered), Want::Hold, Source::MAINS));
+    assert_eq!((status.state, status.lid_covered), (PowerState::Held, true));
+    // Kept with no agent at work, covered or waiting for the approval: the time it is let go.
+    for lid in [Lid::Covered, Lid::NeedsApproval] {
+        let applied = Applied { held: true, lid };
+        let mut lingering = pass(Ok(applied), Want::Hold, Source::MAINS);
+        lingering.wish.only_while_working = true;
+        lingering.wish.agents = policy::Agents::Lingering { until_ms: 60_000 };
+        assert_eq!(
+            status_after(&lingering).release_at.as_deref(),
+            Some("1970-01-01T00:01:00.000Z")
+        );
+    }
     assert_eq!(
         status_after(&pass(Err(power::Error::Io), Want::Hold, Source::MAINS)).state,
         PowerState::Failed
@@ -433,7 +465,7 @@ fn what_a_pass_leaves_is_told_in_the_words_of_the_protocol() {
     let paused = status_after(&pass(
         Ok(Applied {
             held: false,
-            lid_covered: false,
+            lid: Lid::Uncovered,
         }),
         Want::Pause(PowerPauseReason::BatteryFloor),
         low,
@@ -672,16 +704,22 @@ fn the_lock_is_let_go_when_the_engine_ends_and_nothing_holds_it_again_after() {
 fn the_end_of_the_engine_does_not_wait_for_a_system_that_is_slow_to_let_go() {
     let mut rig = Rig::new();
     rig.set(setting::POWER_KEEP_AWAKE, json!(true)).unwrap();
-    rig.system.lock().unwrap().slow_release = Some(std::time::Duration::from_millis(600));
+    let (letting_go, end) = mpsc::channel();
+    rig.system.lock().unwrap().slow_release = Some(end);
     let shared: Shared = Arc::new(Mutex::new(rig.core));
     let runtime = runtime();
-    let started = std::time::Instant::now();
+    // The system lets go only after this returned. No time is measured: a loaded machine can stall
+    // any part of a test for longer than a limit that would still tell the two apart.
     runtime.block_on(release_within(
         &shared,
         std::time::Duration::from_millis(50),
     ));
-    // Measured before the runtime is dropped: dropping it waits for the blocked thread.
-    assert!(started.elapsed() < std::time::Duration::from_millis(400));
+    assert!(
+        rig.system.lock().unwrap().held,
+        "the end of the engine waited for the system to let go"
+    );
+    // Dropping the runtime waits for the blocked thread.
+    drop(letting_go);
 }
 
 #[test]

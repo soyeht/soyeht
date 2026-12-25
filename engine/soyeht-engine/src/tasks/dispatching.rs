@@ -142,7 +142,8 @@ impl Core {
             WORKTREE_TIMEOUT,
             move || request.prepare(),
             move |core, prepared| {
-                worktree_step::record(core, &claimed, reserved, prepared)?;
+                worktree_step::record(core, &claimed, reserved, prepared)?
+                    .map_err(errors::Error::RecordedRpc)?;
                 core.advance_dispatches_for(&claimed.workspace_id, &claimed.task_id)?;
                 Ok(Outcome::Reply(result))
             },
