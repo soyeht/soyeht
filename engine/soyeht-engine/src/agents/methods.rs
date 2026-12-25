@@ -1,9 +1,10 @@
-use super::{Changes, message_rate, peer, queued_cancel, reset};
+use super::{Changes, continuation, message_rate, peer, queued_cancel, reset};
 use crate::model;
 use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
+    pane_binding::require_current,
     ports::StorePort,
     terminal_inbox, text_reduction,
 };
@@ -57,10 +58,14 @@ pub(crate) fn queued(
     now_ms: i64,
     sender: Option<(AgentMessageSource, String)>,
 ) -> Result<(String, Value)> {
+    let waiting: Vec<String> = state
+        .waiting_messages()
+        .map(|prompt| prompt.prompt_id.clone())
+        .collect();
     crate::model::pane_queued_from(
         pane,
-        state.queue.len(),
-        state.queue.iter().map(|p| p.prompt_id.clone()).collect(),
+        waiting.len(),
+        waiting,
         state.draft_until_ms > now_ms,
         sender,
     )
@@ -123,7 +128,7 @@ pub(crate) fn cancel(
     // An interruption holds what already waits, so the person can look at it before it runs.
     // A cancel with no turn to interrupt changes nothing, and one with nothing waiting holds
     // nothing: the next message the person sends runs at once, as it does in the plain CLI.
-    if state.active.is_some() && !state.queue_paused && !state.queue.is_empty() {
+    if state.active.is_some() && !state.queue_paused && !state.only_packages_wait() {
         state.queue_paused = true;
         changes.events.push(super::carried::queue_held(pane));
     }
@@ -148,12 +153,15 @@ pub(crate) fn cancel(
 }
 
 impl Core {
-    /// The pane a connection is bound to: an agent pane, or a terminal pane whose process the
-    /// connection presented the binding of (checked at every request, `authenticated_scope`).
+    /// The pane a connection is bound to: an agent pane, or a terminal pane that still runs the
+    /// process the connection presented the binding of. `authenticated_scope` checks that when a
+    /// request comes in; a request that waited asks here again.
     pub(super) fn agent_sender(&self, connection: &str) -> Result<Pane> {
-        let sender_id = self
-            .clients
-            .get(connection)
+        let client = self.clients.get(connection);
+        if let Some(bound) = client.and_then(|client| client.terminal_instance.as_ref()) {
+            require_current(&self.panes, bound)?;
+        }
+        let sender_id = client
             .and_then(|client| client.actor.as_ref())
             .and_then(|actor| actor.pane_id.as_deref())
             .ok_or_else(|| errors::forbidden_role("Agent binding required"))?;
@@ -173,8 +181,8 @@ impl Core {
     /// The methods an agent binding may call: `agent.list`, `agent.message`,
     /// `agent.report_problem` and, for a chief, `agent.pane.open`. A list may wait for a scan of the
     /// terminals (`terminal_foreground`), and so may a message whose recipient may be one of them; a
-    /// pane with a process replies once the supervisor has started it. Each can be an offloaded
-    /// request.
+    /// message from a terminal waits first for a reading of its sender (`sender_line`); a pane with
+    /// a process replies once the supervisor has started it. Each can be an offloaded request.
     pub(crate) fn agent_peer(
         &mut self,
         connection: &str,
@@ -191,6 +199,17 @@ impl Core {
         if method == method::AGENT_PANE_OPEN {
             return super::pane_open::open(self, connection, params);
         }
+        super::sender_line::message(self, connection, params)
+    }
+
+    /// Sends the message of `connection`, whose pane `sender_line` has checked. The terminals are
+    /// scanned first when the recipient may be one of them.
+    pub(super) fn send_agent_message(
+        &mut self,
+        connection: &str,
+        params: &Value,
+    ) -> Result<Outcome> {
+        let method = method::AGENT_MESSAGE;
         let sender = self.agent_sender(connection)?;
         // Parameters that do not parse are for the method to refuse, in its own words.
         let for_terminal = model::typed_params(params)
@@ -200,13 +219,14 @@ impl Core {
                 .agent_peer_method(connection, method, params)
                 .map(Outcome::Reply);
         }
-        let (connection, method) = (connection.to_owned(), method.to_owned());
-        let params = params.clone();
+        let (connection, params) = (connection.to_owned(), params.clone());
         self.after_foreground(move |core| {
+            // The lock was released: the sender's pane may run another process now.
+            core.agent_sender(&connection)?;
             // The same request may have been answered on another connection during the scan.
-            let answer = match core.repeated_mutation(&connection, &method, &params)? {
+            let answer = match core.repeated_mutation(&connection, method, &params)? {
                 Some(answered) => answered,
-                None => core.agent_peer_method(&connection, &method, &params)?,
+                None => core.agent_peer_method(&connection, method, &params)?,
             };
             Ok(Outcome::Reply(answer))
         })
@@ -605,12 +625,14 @@ impl Core {
             method::PANE_SESSION_RESET => return reset::session_reset(self, connection, params),
             method::PANE_QUEUE_REMOVE => {
                 let prompt = errors::param_str(params, "promptId")?;
-                let removed = state.remove(prompt)?;
+                // The engine's own package is not the person's to remove, and no client lists it.
+                let removed = !continuation::is_package(prompt) && state.remove(prompt)?;
                 if removed {
                     changes.events.push(queued(pane, &state, now_ms, None)?);
-                    // An interruption holds what waits: with nothing left there is nothing to
-                    // hold, and a pause nobody can see must not swallow the next message.
-                    if state.queue.is_empty() {
+                    // An interruption holds what waits: with nothing left but the engine's own
+                    // package there is nothing to hold, and a pause nobody can see must not
+                    // swallow the next message.
+                    if state.only_packages_wait() {
                         resume_queue(pane, &mut state, &mut changes);
                     }
                 }

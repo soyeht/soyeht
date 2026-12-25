@@ -304,11 +304,10 @@
         font: .reading_serif, focusMode: false, fullWidth: false))
     let answer = try #require(client.requestStub)
     var formats = 0
-    var overtaken = false
     client.requestStub = { method, params in
       guard method == .writingFormat else { return try await answer(method, params) }
       formats += 1
-      guard overtaken else {
+      guard formats > 1 else {
         return try .encoded(WritingFormatResult(file: try #require(pane.engine.view?.file)))
       }
       // An Undo comes while the format is on its way, and the engine calls the format stale.
@@ -348,7 +347,6 @@
     _ = await format()
     #expect(formats == 1)
 
-    overtaken = true
     #expect(await format() == WritingDisplayText.historyOnItsWay)
     #expect(formats == 2, "no second try on lines the Undo may have moved")
   }

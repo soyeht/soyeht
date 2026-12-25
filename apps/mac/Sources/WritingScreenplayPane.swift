@@ -27,6 +27,7 @@ struct WritingScreenplayPane: View {
   @State private var activeLine: UInt32 = 0
   @State private var headerPopover: ScreenplayHeaderPopover?
   @State private var chrome = WritingChromeModel()
+  @Environment(\.askToClosePane) private var askToClosePane
   @State private var elementMenuAnchor: PaneLayoutPoint?
   @State private var showingElementMenu = false
   @State private var showingElementKindPicker = false
@@ -75,7 +76,7 @@ struct WritingScreenplayPane: View {
         )
       }
     }
-    .writingPaneLifecycle(context, chrome: chrome)
+    .writingPaneLifecycle(context)
     .onChange(of: headerPopover != nil) { _, value in
       chrome.send(.menuChanged(value))
     }
@@ -149,7 +150,7 @@ struct WritingScreenplayPane: View {
       ).menuGroups,
       connected: client.connected, layoutActionsDisabled: layoutActionsDisabled,
       dismiss: { headerPopover = nil }, onSplit: onSplit,
-      onClose: { chrome.requestClose(context) },
+      onClose: { askToClosePane(pane.paneId) },
       specific: { action in
         switch action {
         case .ideaBoard:

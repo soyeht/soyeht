@@ -533,6 +533,7 @@ pub(super) fn roundtrip(name: &str, value: &Value) -> Result<Value, Mismatch> {
         "FileChangedOnDiskEvent" => decode_encode::<FileChangedOnDiskEvent>(name, value),
         "FileSavedEvent" => decode_encode::<FileSavedEvent>(name, value),
         "FileSaveFailedEvent" => decode_encode::<FileSaveFailedEvent>(name, value),
+        "FileConflictChoice" => decode_encode::<FileConflictChoice>(name, value),
         "FileConflictEvent" => decode_encode::<FileConflictEvent>(name, value),
         "LspDiagnosticsEvent" => decode_encode::<LspDiagnosticsEvent>(name, value),
         "EditorAgentCursorEvent" => decode_encode::<EditorAgentCursorEvent>(name, value),

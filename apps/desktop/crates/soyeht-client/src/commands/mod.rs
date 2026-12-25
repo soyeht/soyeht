@@ -396,8 +396,15 @@ impl Command {
     pub fn failure(&self, error: &crate::Error) -> Option<Event> {
         match self {
             Self::Editor(editor) => crate::editor::commands::refused(editor, error)
-                .or_else(|| crate::editor::commands::failure(editor, &error.to_string())),
+                .or_else(|| crate::editor::commands::failure(editor, error)),
             Self::Writing(writing) => writing.failure(),
+            // The lists say so and offer to read again; the failure is reported too. A read the
+            // queue refused is no answer: `Engine::send_for` has said it.
+            // Every read counted must be answered, here or by the worker: one lost answer would
+            // drop every later list of that machine.
+            Self::LoadHarnesses { .. } => {
+                (!matches!(error, crate::Error::Busy)).then_some(Event::HarnessesFailed)
+            }
             Self::SetProjectTrust { .. } => Some(Event::ProjectTrustFailed {
                 refusal: match error {
                     crate::Error::Remote(refusal)
@@ -445,6 +452,10 @@ impl Command {
                 typed: typed.clone(),
                 attachments: attachments.clone(),
             })),
+            Self::RemoveQueued { pane_id, prompt_id } => Some(Event::RemovalFailed {
+                pane_id: pane_id.clone(),
+                prompt_id: prompt_id.clone(),
+            }),
             Self::LoadTranscript { pane_id, .. } => Some(Event::TranscriptFailed {
                 pane_id: pane_id.clone(),
             }),
@@ -471,9 +482,23 @@ impl Command {
                 | Self::SetProjectTrust { .. }
                 | Self::Pairing(_)
                 | Self::Avatar(_)
-        ) || matches!(self, Self::KeepAwake(power) if power.failure_is_shown_in_place())
+        ) || matches!(self, Self::Editor(crate::editor::EditorCommand::Find { .. }))
+            // The find bar says why a search has no count.
+            || matches!(self, Self::KeepAwake(power) if power.failure_is_shown_in_place())
             || matches!(self, Self::Writing(writing) if writing.failure_is_shown_in_place())
             || matches!(self, Self::Editor(editor) if crate::editor::commands::refused(editor, error).is_some())
+            // The pane's line says that nothing was discarded.
+            || matches!(self, Self::Editor(crate::editor::EditorCommand::Current { .. }))
+            || matches!(self, Self::Editor(write @ crate::editor::EditorCommand::Write { .. })
+                if write.failure_is_shown_by_the_pane(error))
+    }
+
+    /// The wait before the command is sent, when it has one.
+    pub(crate) fn delay(&self) -> Option<std::time::Duration> {
+        match self {
+            Self::Editor(editor) => editor.delay(),
+            _ => None,
+        }
     }
 
     /// Fetches that the interface does not wait on. They run apart from the commands that carry

@@ -473,6 +473,18 @@ fn long_command_turn(
     String::new()
 }
 
+/// What a session load tells of a `long-command` turn: both commands completed, as the harness's
+/// own record holds the command it interrupted.
+pub fn replay_long_command(runtime: &Runtime, session: &str) {
+    for id in ["ended", "running"] {
+        runtime.update(
+            session,
+            json!({"sessionUpdate":"tool_call","toolCallId":id,"kind":"execute",
+                "title":format!("{id} command"),"status":"completed"}),
+        );
+    }
+}
+
 fn execute_turn(
     runtime: &Arc<Runtime>,
     session: &str,
