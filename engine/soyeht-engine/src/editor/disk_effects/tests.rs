@@ -257,6 +257,32 @@ async fn a_disk_change_found_before_the_write_is_a_conflict_with_the_newer_draft
 }
 
 #[tokio::test]
+async fn a_closed_tab_in_conflict_keeps_its_draft_and_opens_in_conflict_again() {
+    let mut rig = Rig::new().await;
+    rig.type_at(5, " beta");
+    let (job, snapshot) = rig.prepared_save();
+    fs::write(rig.path(), "external\n").unwrap();
+    let result = job.run().unwrap();
+    rig.apply(&snapshot, result);
+    let read = rig.fixture.read(&rig.file_id.clone());
+    assert_eq!(read["file"]["conflicted"], true);
+    rig.fixture.call(
+        "pane.close",
+        json!({"paneId":read["file"]["paneId"],"idempotencyKey":"close-1"}),
+    );
+    rig.tick_at(60_000);
+
+    let reopened = rig.fixture.open("main.rs", false);
+    assert_eq!(reopened["file"]["fileId"], rig.file_id.as_str());
+    assert_eq!(reopened["file"]["conflicted"], true);
+    assert_eq!(reopened["file"]["dirty"], true);
+    let file = rig.file();
+    assert_eq!(file.draft_text.as_deref(), Some("alpha beta\n"));
+    assert_eq!(file.conflict_text.as_deref(), Some("external\n"));
+    assert_eq!(fs::read_to_string(rig.path()).unwrap(), "external\n");
+}
+
+#[tokio::test]
 async fn a_disk_change_that_equals_the_draft_finishes_the_save() {
     let mut rig = Rig::new().await;
     rig.type_at(5, " beta");

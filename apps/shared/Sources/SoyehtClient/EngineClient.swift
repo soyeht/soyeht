@@ -175,6 +175,8 @@ public final class EngineClient {
   @ObservationIgnored var harnessRefreshGeneration: UInt64 = 0
   @ObservationIgnored var modelRefreshGenerations: [String: UInt64] = [:]
   @ObservationIgnored var editorWriteQueues: [String: EditorWriteQueue] = [:]
+  /// Set while a quit is decided (`QuitRule`): no typed text is dropped meanwhile.
+  @ObservationIgnored var keepsRefusedEdits = false
   @ObservationIgnored var editorWriteTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var editorRefreshTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var editorRefreshGeneration: [String: UInt64] = [:]

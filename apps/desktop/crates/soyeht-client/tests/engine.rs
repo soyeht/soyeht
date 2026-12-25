@@ -663,6 +663,14 @@ fn open_main_rs(
     (open, pane, effects)
 }
 
+/// The preview's tab is made permanent before what was typed in it is sent.
+fn expect_pin(remote: &mut FakeEngine) {
+    let pin = remote.expect("file.open");
+    assert_eq!(pin["params"]["path"], "main.rs");
+    assert!(pin["params"]["preview"].is_null());
+    remote.reply(&pin, json!({}));
+}
+
 #[test]
 fn a_file_is_opened_edited_to_the_revision_the_engine_gave_and_saved() {
     let (engine, inbox, mut remote, path) = connected("editor");
@@ -677,6 +685,7 @@ fn a_file_is_opened_edited_to_the_revision_the_engine_gave_and_saved() {
     dispatch(&engine, state.editors.motion("e1", Motion::LineEnd, false));
     dispatch(&engine, state.editors.insert("e1", "!"));
     assert_eq!(page_text(&state), "hi!");
+    expect_pin(&mut remote);
     let write = remote.expect("file.write");
     assert_eq!(write["params"]["baseRevision"], "1");
     assert_eq!(write["params"]["author"]["actor"]["role"], "human_local");
@@ -712,6 +721,7 @@ fn a_write_the_engine_never_answered_reaches_the_engine_that_starts_next_as_it_w
     let mut state = State::default();
     let (_, pane, _) = open_main_rs(&engine, &inbox, &mut remote, &mut state);
     dispatch(&engine, state.editors.insert("e1", "!"));
+    expect_pin(&mut remote);
     let write = remote.expect("file.write");
 
     // The engine goes away without answering, and another one listens where it did.
@@ -732,9 +742,15 @@ fn a_write_the_engine_never_answered_reaches_the_engine_that_starts_next_as_it_w
             break;
         }
     }
-    let again = std::iter::repeat_with(|| second.request())
-        .find(|request| request["method"] == "file.write")
-        .unwrap();
+    let again = loop {
+        let request = second.request();
+        match request["method"].as_str() {
+            Some("file.write") => break request,
+            // The preview's tab is asked to be permanent again, on this connection.
+            Some("file.open") => second.reply(&request, json!({})),
+            _ => {}
+        }
+    };
     assert_eq!(again["params"], write["params"]);
     assert_eq!(page_text(&state), "!hi");
 

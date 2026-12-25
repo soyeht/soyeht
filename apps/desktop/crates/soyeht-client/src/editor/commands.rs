@@ -4,6 +4,7 @@
 use super::refusal::{self, Refusal};
 use crate::{Error, Result, commands::key, event::Event, rpc::Rpc};
 use serde_json::Value;
+use soyeht_platform::log;
 use soyeht_protocol::{
     EditorTabsListParams, EditorTabsListResult, ErrorKind, FileAuthor, FileFindDirection,
     FileFindParams, FileFindQuery, FileFindResult, FileOpenParams, FileOpenResult, FileReadParams,
@@ -35,6 +36,9 @@ pub enum EditorCommand {
         /// Where the file opens, when the person asked for a place in it.
         at: Option<TextPosition>,
     },
+    /// Makes the tab of a file permanent, as an open that is not a preview does. Its answer
+    /// is not taken: nothing is selected, no page changes and no jump is made.
+    Pin { workspace_id: String, path: String },
     /// Read the lines of a page.
     Read(PageRequest),
     /// Reads the engine's text for a discard the person answered for; `ask` names that answer,
@@ -49,7 +53,8 @@ pub enum EditorCommand {
         key: String,
         /// Numbers the send, for its failure to name it.
         send: u64,
-        /// The text is shown in a writing document's field, which has no line for a refusal.
+        /// The text is shown in a writing document's field, whose line says only that the file
+        /// changed under it.
         writing: bool,
         /// A try before this one already failed in a way that would come again, and was said.
         told: bool,
@@ -94,14 +99,14 @@ pub enum EditorCommand {
 
 impl EditorCommand {
     /// Whether the pane of the file says what `error` did to a write: the edits are kept and sent
-    /// again, or an editor pane's line says why the engine refused them.
+    /// again, or the pane's line says why the engine refused them.
     pub(crate) fn failure_is_shown_by_the_pane(&self, error: &Error) -> bool {
         let Self::Write { writing, told, .. } = self else {
             return false;
         };
         match Unsent::of(error) {
             Unsent::Disconnected | Unsent::Late => true,
-            Unsent::Refused(_) => !writing,
+            Unsent::Refused(because) => !writing || because == Because::FileChanged,
             Unsent::Recurring => {
                 *told || matches!(error, Error::Io(_) | Error::TerminalNotTakingInput)
             }
@@ -290,6 +295,14 @@ fn request(command: &EditorCommand, author: &FileAuthor) -> Option<Request> {
             preview: preview.then_some(true),
             idempotency_key: key(),
         }),
+        EditorCommand::Pin { workspace_id, path } => Request::FileOpen(FileOpenParams {
+            workspace_id: workspace_id.clone(),
+            path: path.clone(),
+            line: None,
+            column: None,
+            preview: None,
+            idempotency_key: key(),
+        }),
         EditorCommand::Read(page) | EditorCommand::Current { page, .. } => {
             Request::FileRead(read(page))
         }
@@ -372,7 +385,15 @@ pub(crate) fn run(rpc: &Rpc, command: &EditorCommand) -> Result<Option<Event>> {
         return save(rpc, page).map(Some);
     }
     match request(command, &rpc.author()?) {
-        Some(request) => outcome(command, rpc.call(&request)?),
+        Some(request) => match rpc.call(&request) {
+            // The person asked for nothing: a pin that fails is logged, and the write behind it
+            // says what becomes of the text.
+            Err(error) if matches!(command, EditorCommand::Pin { .. }) => {
+                log::failure("desktop.preview_not_pinned", &error);
+                Ok(None)
+            }
+            answer => outcome(command, answer?),
+        },
         None => Ok(None),
     }
 }
@@ -403,7 +424,7 @@ fn outcome(command: &EditorCommand, result: Value) -> Result<Option<Event>> {
         EditorCommand::List { .. } => {
             EditorEvent::Listed(Box::new(serde_json::from_value(result)?))
         }
-        EditorCommand::Watch { .. } => return Ok(None),
+        EditorCommand::Pin { .. } | EditorCommand::Watch { .. } => return Ok(None),
         EditorCommand::Find { seq, file_id, .. } => EditorEvent::Found {
             seq: *seq,
             file_id: file_id.clone(),
@@ -550,6 +571,21 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_is_pinned_by_an_open_that_is_no_preview_and_its_answer_is_not_taken() {
+        let command = EditorCommand::Pin {
+            workspace_id: "w".into(),
+            path: "a.rs".into(),
+        };
+        assert!(matches!(
+            request(&command, &author()),
+            Some(Request::FileOpen(open))
+                if open.path == "a.rs" && open.preview.is_none() && open.line.is_none()
+        ));
+        assert!(matches!(outcome(&command, Value::Null), Ok(None)));
+        assert!(failure(&command, &Error::Disconnected).is_none());
+    }
+
+    #[test]
     fn a_page_is_read_without_pinning_a_revision() {
         let command = EditorCommand::Read(PageRequest {
             file_id: "f".into(),
@@ -619,5 +655,14 @@ mod tests {
             *told = true;
         }
         assert!(command.failure_is_shown_by_the_pane(&unreadable));
+
+        // A writing pane has a line only for a file that changed under it.
+        if let EditorCommand::Write { writing, .. } = &mut command {
+            *writing = true;
+        }
+        let stale = crate::testing::refused(ErrorKind::StaleVersion);
+        assert!(command.failure_is_shown_by_the_pane(&stale));
+        let gone = crate::testing::refused(ErrorKind::NotFound);
+        assert!(!command.failure_is_shown_by_the_pane(&gone));
     }
 }

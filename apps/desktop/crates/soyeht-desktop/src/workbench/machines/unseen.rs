@@ -2,7 +2,7 @@
 //! another one.
 
 use crate::layout_edit::TerminalPlace;
-use soyeht_client::{Command, Effect, Engine, Error, State};
+use soyeht_client::{Command, Effect, Engine, Error, State, state::problem::kind};
 
 /// Does what the replica of a machine that is not in view asks of its engine. What only the window
 /// in front can do (taking the keyboard) waits until the machine is in view.
@@ -27,6 +27,9 @@ pub(super) fn carry_out(
                     layout,
                 }),
                 Effect::Send(command) => commands.push(command),
+                // Its line is there when the machine comes into view.
+                Effect::Lost(paths) => state.report_lost(paths),
+                Effect::Say(text) => state.report(kind::EDITOR_NOT_DONE, text),
                 _ => {}
             }
             for command in commands {

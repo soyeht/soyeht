@@ -15,7 +15,7 @@ use crate::{
     theme::{Palette, desktop, glyph, layout, radius, space, type_scale},
     workbench::{
         Workbench,
-        machines::{self, Row},
+        machines::{self, Row, unsent},
     },
 };
 use gpui::{
@@ -209,6 +209,12 @@ fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> 
         if let Some(words) = rule.note().filter(|_| pressed) {
             notes.push(menus::note(palette, words).into_any_element());
         }
+        if pressed
+            && rule != RemovalRule::Refuse
+            && let Some(words) = unsent::removal_note(wb, &row.id)
+        {
+            notes.push(menus::note(palette, words).into_any_element());
+        }
     }
     if row.presence.changed_to().is_some() {
         let machine = row.id.clone();
@@ -217,6 +223,8 @@ fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> 
         };
         let text = MACHINE_ENGINE_CHANGED_CONFIRM;
         notes.push(pick(palette, "confirm", row, text, None, cx, confirm));
+        let loses = change_loss(wb, &row.id);
+        notes.extend(loses.map(|words| menus::note(palette, words).into_any_element()));
     }
     notes
 }
@@ -268,7 +276,16 @@ pub(super) fn away_stage(
         .child(away_lines(window, palette).items_center().text_center())
         .child(caption(palette).child(MACHINE_AWAY))
         .child(buttons.child(back))
+        .children(change_loss(window, &machine).map(|words| caption(palette).child(words)))
         .into_any_element()
+}
+
+/// What going on with a changed engine loses, under its button once it was pressed.
+fn change_loss(window: &Workbench, machine: &MachineId) -> Option<String> {
+    let pressed = window.menus.is_armed(&unsent::change_key(machine));
+    pressed
+        .then(|| unsent::change_note(window, machine))
+        .flatten()
 }
 
 /// The state of the machine in view, which is not connected, with the command the person runs.

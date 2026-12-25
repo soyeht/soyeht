@@ -39,11 +39,17 @@ fn two_editors(more: Vec<Pane>) -> State {
     editors_beside(2, more)
 }
 
-#[test]
-fn closing_a_tab_waits_for_the_edits_and_hands_the_view_to_the_tab_before_it() {
-    let mut state = two_editors(Vec::new());
+/// Two tabs, `a.rs` and `b.rs`, whose pages have been read.
+pub(super) fn two_read(more: Vec<Pane>) -> State {
+    let mut state = two_editors(more);
     state.apply(read("a", "e1", 1, 0, &["a"], 1));
     state.apply(read("b", "e2", 1, 0, &["b"], 1));
+    state
+}
+
+#[test]
+fn closing_a_tab_waits_for_the_edits_and_hands_the_view_to_the_tab_before_it() {
+    let mut state = two_read(Vec::new());
     state.focus_pane("e1");
     state.focus_pane("e2");
     assert_eq!(
@@ -58,7 +64,8 @@ fn closing_a_tab_waits_for_the_edits_and_hands_the_view_to_the_tab_before_it() {
             .iter()
             .all(|effect| !matches!(effect, Effect::Send(Command::ClosePane { .. })))
     );
-    assert!(closing.contains(&Effect::FocusPane("e1".into())));
+    // And the view stays on it until then.
+    assert!(!closing.contains(&Effect::FocusPane("e1".into())));
     let acknowledged = answer(&mut state, written("b", "e2", 2, 1));
     assert!(acknowledged.contains(&Effect::Send(Command::ClosePane {
         pane_id: "e2".into()
@@ -131,9 +138,12 @@ fn closing_a_workspace_waits_for_the_edits_of_its_documents() {
         })
     };
     // A workspace with nothing unsent goes at once, whichever it is.
-    assert_eq!(state.close_workspace_effects("other"), [close("other")]);
+    assert_eq!(
+        state.close_workspace_effects("other", &[]),
+        [close("other")]
+    );
     state.editors.insert("e1", "x");
-    assert!(state.close_workspace_effects("w").is_empty());
+    assert!(state.close_workspace_effects("w", &[]).is_empty());
     let acknowledged = answer(&mut state, written("a", "e1", 2, 1));
     assert!(acknowledged.contains(&close("w")), "{acknowledged:?}");
     // It was sent once: the next answer has nothing left to release.
@@ -146,7 +156,7 @@ fn a_close_that_waited_for_edits_is_not_made_on_the_next_connection() {
     let mut state = two_editors(Vec::new());
     state.apply(read("a", "e1", 1, 0, &["a"], 1));
     state.editors.insert("e1", "x");
-    assert!(state.close_workspace_effects("w").is_empty());
+    assert!(state.close_workspace_effects("w", &[]).is_empty());
     state.apply(Event::Disconnected("lost".into()));
     let acknowledged = answer(&mut state, written("a", "e1", 2, 1));
     assert!(
