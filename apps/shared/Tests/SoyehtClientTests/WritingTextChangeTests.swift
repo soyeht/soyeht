@@ -332,6 +332,8 @@ import Testing
     }
     #expect(pane.engine.isSettled && pane.engine.sent.isEmpty)
     #expect(pane.client.problem != nil)
+    // The text view is told no before it changes anything, not only put right afterwards.
+    #expect(!pane.mayChange(NSRange(location: 0, length: shown.utf16.count), "a"))
   }
 
   /// The document does not take it: the text view gets the text of the document back.
