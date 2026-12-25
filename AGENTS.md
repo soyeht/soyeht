@@ -358,8 +358,9 @@ ADR when you change a boundary.
   it and the tests that only exercise it. An entry of `scripts/dead_pub_allowlist.json`
   needs a reason, and fails once it is no longer needed.
   `scripts/check_dead_public_swift.py` does the same for a `public` declaration of `apps/shared`
-  that no Swift code in `apps`, the tests or the generated `contracts/swift` refers to, with
-  `scripts/dead_public_swift_allowlist.json` for the names a framework calls.
+  that no production Swift code in `apps` or the generated `contracts/swift` refers to (a test keeps
+  no declaration alive), with `scripts/dead_public_swift_allowlist.json` for the names a framework
+  calls, or a seam a contract describes that waits for its caller.
 - A number that improves passes: the check prints it, and the change leaves the baseline alone
   (it may still lower it, with
   `uv run python scripts/check_quality.py --print-baseline > scripts/quality_baseline.json`).
