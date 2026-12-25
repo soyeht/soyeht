@@ -96,6 +96,31 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
 A new overlay is a case of `WindowOverlay` drawn with `windowOverlay(_:in:)`. A flag of its own would
 leave the keyboard with the panes.
 
-Two things take the keyboard later than the command that asks for them, and are outside this rule: the
-editor's find bar, which is part of its pane, when its field is drawn, and a sheet, when AppKit attaches it.
-A key typed before that still goes to the pane.
+Two things that are no overlay also have the keyboard later than the command that asks for them, and a
+closing pane has it longer. On screen, before this record, the first letter typed with no pause after
+Command-F was in the file in 1 try of 3, and replaced a selected word in 1 of 3. Digits after Control-G
+were in a file of 40 lines in 3 of 3 with no pause, in 1 of 3 after 0.1 s and in none after 0.3 s; in one of
+200,000 lines they still were once after 0.6 s. A file closed with Shift-Command-W took the next letters in
+1 of 3.
+
+- **The editor's find bar** is part of its pane. `openFind` takes the keyboard from the text in the same
+  call (`fieldComing`), and `OverlayKeyboardView` keeps the keys for the field, as for the palette's. If the
+  keyboard goes anywhere else they are dropped, and Escape gives the text the keyboard back. A field that
+  has not come after 2 seconds does the same.
+- **A sheet** has it when AppKit attaches it, and its window is not there before. The command that asks for
+  one says so at once (`asks(for:)`), and until the sheet is attached the window drops every key. They are
+  not kept: a Return typed for a terminal would answer a question nobody has read. The text stays the
+  first responder, so AppKit gives it the keyboard back. This covers closing a pane or a workspace and
+  pairing. The other sheets open from a button of a pane or from the engine; a key pressed in the moment
+  before one of those is attached still goes to the pane. A sheet may also never be attached, as when the
+  system drops it because another is up. After 2 seconds without one the window has its keys and commands
+  again, until the next request, and the log names what was asked for (`mac.sheet_never_came`). One that
+  comes later holds the window as any sheet does. During this wait Command-Q still goes to the
+  application.
+- **A pane that closes** is there until what was typed is saved and the engine has answered. The close takes
+  the keyboard from it in the same call (`closePane(_:on:)`), and keys are for nobody until the pane is
+  gone. It is without the keyboard only while the close is on its way: with the connection down it keeps it,
+  and it has it back, whatever its kind, at the first try that fails or is refused. The client goes on
+  trying, and keys typed meanwhile go where the person sees them go. Two refused closes do not give it
+  back: an editor tab whose neighbour is already shown, and a workspace, whose panes left the window with
+  the selection.

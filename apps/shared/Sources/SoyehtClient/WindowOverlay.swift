@@ -42,6 +42,14 @@ public enum WindowCommand: Equatable, Sendable {
   func overlayClosed(_ overlay: WindowOverlay, returning: Bool, choosing paneId: String?)
   /// The text of an editor pane came into the window, or shows another pane.
   func paneTextShown()
+  /// A pane asked for a field of its own that is not drawn yet: the keys wait for it a while.
+  func fieldComing()
+  /// The window asked for a sheet, or waits for one no more. No key reaches it while it waits.
+  func sheetAsked()
+  /// The pane with the keyboard is closing: a key is not for it any more, and for nobody else.
+  func paneCloses()
+  /// The engine refused to close it. It has the keyboard back while it is the one the person sees.
+  func paneStays(selected: Bool)
   /// What drew it is out of the window, a moment later.
   func overlayLeft(_ overlay: WindowOverlay)
   /// The menu of a pane is up and has the keys.

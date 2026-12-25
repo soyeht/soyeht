@@ -20,6 +20,25 @@
     static func giveBack() { held = false }
   }
 
+  /// Time that stands still: a wait ends when the test says so, or with its task.
+  @MainActor final class StoppedClock {
+    private var waits: [AsyncStream<Void>.Continuation] = []
+    private(set) var ended = 0
+    var begun: Int { waits.count }
+
+    func wait() async {
+      let (passing, wait) = AsyncStream.makeStream(of: Void.self)
+      waits.append(wait)
+      for await _ in passing {}
+      ended += 1
+    }
+
+    /// The time of the wait that began as number `index` has passed.
+    func pass(_ index: Int) { waits[index].finish() }
+
+    func menu() -> PaneMenuAvailability { PaneMenuAvailability(wait: { _ in await self.wait() }) }
+  }
+
   /// A window that is never shown; the test closes it.
   @MainActor func hiddenWindow(width: CGFloat, height: CGFloat) -> NSWindow {
     _ = NSApplication.shared
@@ -34,12 +53,28 @@
   /// pane with a key of its own, and an overlay with a text field.
   @MainActor final class Desk {
     let window: NSWindow
-    let menu = PaneMenuAvailability()
+    let clock: StoppedClock
+    let menu: PaneMenuAvailability
     let view = UUID()
     let model = Model()
+    let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
+    let findBar: EditorFindController
 
     /// The menu's command, which reaches the window as the application's does.
     static let showPalette = Notification.Name("desk-shows-the-palette")
+
+    /// The find bar of an editor pane, as the application draws it.
+    struct FindBar: View {
+      let find: EditorFindController
+      @FocusState private var focused: Bool
+
+      var body: some View {
+        TextField("Find", text: Binding(get: { find.query }, set: { find.setQuery($0) }))
+          .focused($focused)
+          .onAppear { focused = true }
+          .onChange(of: find.fieldFocusRequest) { focused = true }
+      }
+    }
 
     @Observable final class Model {
       var composer = "draft"
@@ -73,7 +108,8 @@
 
       override func keyDown(with event: NSEvent) {
         keys += 1
-        super.keyDown(with: event)
+        // The application's text completes no word on Escape either.
+        if event.keyCode != 53 { super.keyDown(with: event) }
       }
     }
 
@@ -96,6 +132,7 @@
       @Bindable var model: Model
       let menu: PaneMenuAvailability
       let client: EngineClient
+      let find: EditorFindController
 
       var body: some View {
         ScrollView {
@@ -104,6 +141,7 @@
               TextField("Prompt", text: $model.prompt).newPaneOverlay(in: menu)
             }
             MacTerminal(client: client, paneId: "pane-a", isShown: true).frame(height: 120)
+            if find.isPresented { FindBar(find: find) }
             ForEach(model.editors, id: \.self) { Editor(paneId: $0).frame(height: 40) }
             TextField("Composer", text: $model.composer)
             Button("Send") { model.paneButton += 1 }
@@ -162,9 +200,10 @@
       let model: Model
       let menu: PaneMenuAvailability
       let client: EngineClient
+      let find: EditorFindController
 
       var body: some View {
-        Panes(model: model, menu: menu, client: client)
+        Panes(model: model, menu: menu, client: client, find: find)
           .frame(width: 800, height: 400)
           .windowOverlay(.needsYou, in: menu) { Overlay(model: model, focuses: true) }
           .windowOverlay(.editorPalette, in: menu) { Overlay(model: model, focuses: true) }
@@ -180,6 +219,8 @@
     /// Nothing after the editor is held can throw, so the `close` of the test always gives it back.
     init() async throws {
       try await LentFieldEditor.take()
+      let clock = StoppedClock()
+      (self.clock, menu) = (clock, clock.menu())
       _ = NSApplication.shared
       PaneInteriorRendering.registerFonts()
       window = NSWindow(
@@ -187,13 +228,14 @@
         styleMask: [.titled, .resizable], backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
       menu.report(PaneWindowFacts(destination: .agents), by: view)
-      let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
+      findBar = EditorFindController(client: client, fileId: "a")
       window.contentView = NSHostingView(
-        rootView: Room(model: model, menu: menu, client: client).environment(menu))
+        rootView: Room(model: model, menu: menu, client: client, find: findBar).environment(menu))
       #expect(await until { keyboard?.window != nil && terminal != nil && composer != nil })
     }
 
     func close() {
+      client.requestStub = nil
       window.close()
       LentFieldEditor.giveBack()
     }
@@ -262,6 +304,16 @@
       window.makeFirstResponder(text)
       if let caret { text.setSelectedRange(NSRange(location: caret, length: 0)) }
       return text
+    }
+
+    /// The text of an editor pane, with the keyboard, and what watches the keys of the window. The
+    /// window knows the pane as the selected one if it is `chosen`.
+    func editWatched(
+      _ paneId: String, chosen: Bool = false
+    ) throws -> (EditorText, OverlayKeyboardView) {
+      let text = try edit(paneId)
+      if chosen { select(paneId) }
+      return (text, try #require(keyboard))
     }
 
     /// The editor palette over a pane whose text had the keyboard.

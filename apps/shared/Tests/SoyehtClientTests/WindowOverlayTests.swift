@@ -14,6 +14,10 @@ private let view = UUID()
   func paneMenuOpened() {}
   func paneMenuClosed() {}
   func paneTextShown() {}
+  func fieldComing() {}
+  func paneCloses() { said.append("closes") }
+  func paneStays(selected: Bool) { said.append("stays \(selected)") }
+  func sheetAsked() { said.append("sheet") }
   func overlayClosed(_ overlay: WindowOverlay, returning: Bool, choosing paneId: String?) {
     said.append("\(returning ? "return" : "release") \(overlay)")
   }
@@ -106,9 +110,15 @@ func anOverlayTakesTheKeyboardFromThePanesUntilItCloses(overlay: WindowOverlay) 
 
   // The window says it asked for the sheet before AppKit attaches it.
   var facts = PaneWindowFacts(destination: .agents)
+  menu.asks(for: \.closingPane)
+  #expect(!menu.panesTakeKeys && !commands.contains(where: menu.allows), "at once")
+  #expect(keyboard.said == ["sheet"])
   facts.closingPane = true
   menu.report(facts, by: view)
-  #expect(!menu.panesTakeKeys && !commands.contains(where: menu.allows))
+  #expect(keyboard.said == ["sheet"], "the window's own report says the same")
+  facts.closingPane = false
+  menu.report(facts, by: view)
+  #expect(menu.panesTakeKeys && keyboard.said == ["sheet", "sheet"])
 }
 
 /// A question of the engine's comes over an overlay, which is still there once it is answered.
@@ -138,6 +148,18 @@ func anOverlayTakesTheKeyboardFromThePanesUntilItCloses(overlay: WindowOverlay) 
     keyboard.said.filter { !$0.hasPrefix("take") } == [
       "release needsYou", "return needsYou", "release editorPalette", "return newPane",
     ])
+}
+
+@MainActor @Test func onlyTheCloseOfTheSelectedPaneTakesTheKeyboard() {
+  let (menu, keyboard) = window()
+  menu.paneCloses("b")
+  #expect(keyboard.said.isEmpty, "another tab, closed by its button")
+  menu.paneCloses("a")
+  #expect(keyboard.said == ["closes"])
+  menu.paneStays("a")
+  select("b", in: menu)
+  menu.paneStays("a")
+  #expect(keyboard.said == ["closes", "stays true", "stays false"], "the tab beside it is shown")
 }
 
 @MainActor @Test func theNewPaneFormHasTheKeyboardWithoutCoveringTheWindow() {

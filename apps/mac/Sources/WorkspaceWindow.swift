@@ -292,12 +292,13 @@ struct WorkspaceWindow: View {
   private func askToClosePane(_ paneId: String) {
     if let question = client.closeConfirmation(forPane: paneId) {
       paneToClose = AskedClose(id: paneId, question: question)
+      menu.asks(for: \.closingPane)
     } else {
       closePane(paneId, answered: nil)
     }
   }
   private func closePane(_ paneId: String, answered question: CloseConfirmation?) {
-    Task { @MainActor in await client.closePaneSavingEdits(paneId, answered: question) }
+    menu.closePane(paneId, on: client, answered: question)
   }
   /// The close of a workspace that waits for its answer.
   private var pendingWorkspaceClose: PendingClose? {
@@ -308,6 +309,7 @@ struct WorkspaceWindow: View {
   private func askToCloseWorkspace(_ workspaceId: String) {
     if let question = client.closeConfirmation(forWorkspace: workspaceId) {
       workspaceToClose = AskedClose(id: workspaceId, question: question)
+      menu.asks(for: \.closingWorkspace)
     } else {
       closeWorkspace(workspaceId, answered: nil)
     }
@@ -318,6 +320,7 @@ struct WorkspaceWindow: View {
     let replacement = WorkspaceTabStripPolicy.selectionAfterClosing(
       workspaceId: workspaceId, orderedWorkspaceIds: order)
     if wasSelected {
+      if let paneId = client.selectedPaneId { menu.paneCloses(paneId) }
       if let replacement {
         selectWorkspace(replacement)
       } else {
@@ -341,6 +344,7 @@ struct WorkspaceWindow: View {
   private func beginPairing() {
     client.beginPairing()
     showPairing = true
+    menu.asks(for: \.pairing)
   }
   /// What `PaneMenuAvailability` is told about this window.
   private var paneFacts: PaneWindowFacts {

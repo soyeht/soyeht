@@ -42,6 +42,19 @@
       #expect(text.string == "fileX a")
     }
 
+    @Test func escapeInThePaletteGivesAComposerItsKeyboardBack() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let composer = try desk.editComposer(caret: 2)
+      await desk.openPalette(over: "a")
+      for key in ["d", "e"] { try desk.press(key) }
+      try desk.press("\u{1B}", code: escape)
+      #expect(await desk.leaves(.editorPalette))
+      #expect(desk.has(composer))
+      try desk.press("X")
+      #expect(desk.model.composer == "drXaft", "the caret is where it was")
+    }
+
     /// The file is a tab that is drawn already, or comes after the palette is gone.
     @Test(arguments: ["b", "new"])
     func aFileOpenedFromThePaletteHasTheKeyboard(paneId: String) async throws {
