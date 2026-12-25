@@ -19,6 +19,7 @@ struct PhoneWritingLeaf: View {
   @State private var showingScenes = false
   @State private var presentingSlides = false
   @State private var selectedPresentationSlide: UInt32 = 0
+  @State private var footnoteHeight = WritingChromeMetrics.standard.headerHeight
 
   private var writing: WritingDocumentView? {
     guard let fileId = leaf.identity.fileId else { return nil }
@@ -278,7 +279,39 @@ struct PhoneWritingLeaf: View {
         }
       }
     } else {
-      documentContent
+      VStack(spacing: 0) {
+        documentContent
+        if let footnote {
+          Text(footnote)
+            .font(.caption)
+            .foregroundStyle(PhonePalette.secondary)
+            .writingFootnote(height: $footnoteHeight)
+        }
+      }
+    }
+  }
+
+  /// The line under the document (`WritingDisplayText.footnote`).
+  private var footnote: String? {
+    leaf.availability == .ready ? WritingDisplayText.footnote(file?.viewport, of: writing) : nil
+  }
+
+  /// The room for the document, above the line under it.
+  private var documentSize: PaneLayoutSize? {
+    leaf.contentRect.map {
+      PaneLayoutSize(
+        width: $0.size.width,
+        height: max(0, $0.size.height - (footnote == nil ? 0 : footnoteHeight)))
+    }
+  }
+
+  @ViewBuilder private func loading(_ title: String) -> some View {
+    if let writing, writing.isPastLimits {
+      writingState(
+        WritingDisplayText.pastLimits(writing.document.kind),
+        systemImage: "exclamationmark.triangle")
+    } else {
+      writingState(title, systemImage: "arrow.trianglehead.2.clockwise")
     }
   }
 
@@ -289,23 +322,23 @@ struct PhoneWritingLeaf: View {
     case .inconsistentDocument:
       writingState("This document needs to reload", systemImage: "exclamationmark.triangle")
     case .ready:
-      if leaf.kind == .text, let writing, let content = leaf.contentRect {
+      if leaf.kind == .text, let writing, let size = documentSize {
         PhoneWritingTextSurface(
           client: client, pane: pane, writing: writing, file: file,
-          size: content.size, font: leaf.font ?? PhoneWritingMetrics.fonts.prose,
+          size: size, font: leaf.font ?? PhoneWritingMetrics.fonts.prose,
           accessibilityName: leaf.name,
           onEditingActivity: { updateChrome(.edited) },
           onSelectionActivity: { updateChrome(.selectionChanged($0)) },
           onScrollActivity: { updateChrome(.pointerMoved) })
       } else if leaf.kind == .screenplay {
         if let writing, let file, let structure = writing.structure,
-          let content = leaf.contentRect, let pageSize = leaf.screenplayPageSize,
+          let size = documentSize, let pageSize = leaf.screenplayPageSize,
           let fitScale = leaf.screenplayFitScale
         {
           PhoneWritingScreenplaySurface(
             client: client, identity: leaf.identity, writing: writing, file: file,
-            structure: structure, viewportSize: content.size, pageSize: pageSize,
-            fitScale: fitScale, zoomMultiplier: leaf.screenplayZoom,
+            structure: structure, target: client.editorNavigationTarget, viewportSize: size,
+            pageSize: pageSize, fitScale: fitScale, zoomMultiplier: leaf.screenplayZoom,
             accessibilityName: leaf.name,
             onEditingActivity: { updateChrome(.edited) },
             onSelectionActivity: { updateChrome(.selectionChanged($0)) },
@@ -314,20 +347,20 @@ struct PhoneWritingLeaf: View {
               onAction(.setScreenplayZoom(leaf.identity, zoom))
             })
         } else {
-          writingState("Loading screenplay", systemImage: "arrow.trianglehead.2.clockwise")
+          loading("Loading screenplay")
         }
       } else if leaf.kind == .presentation {
         if let writing, let file, let structure = writing.structure,
-          let content = leaf.contentRect
+          let size = documentSize
         {
           PhoneWritingPresentationSurface(
             client: client, writing: writing, file: file, structure: structure,
-            size: content.size, font: leaf.font ?? PhoneWritingMetrics.fonts.prose,
+            size: size, font: leaf.font ?? PhoneWritingMetrics.fonts.prose,
             accessibilityName: leaf.name,
             selectedSlide: $selectedPresentationSlide,
             onActivity: { updateChrome(.pointerMoved) })
         } else {
-          writingState("Loading presentation", systemImage: "arrow.trianglehead.2.clockwise")
+          loading("Loading presentation")
         }
       } else {
         writingState("Open this document on the computer", systemImage: icon)

@@ -294,20 +294,25 @@ pub trait Hooks: Send + Sync {
         Box::new(|| {})
     }
 
-    /// Whether [`Hooks::lock_held`] wants to hear of every hold of the Core lock. Asked as the lock
-    /// is taken, so a hook that does not measure costs the hold nothing.
+    /// Whether [`Hooks::lock_taken`] and [`Hooks::lock_held`] want to hear of every hold of the Core
+    /// lock. Asked as the lock is taken, so a hook that does not measure costs the hold nothing.
     fn watches_holds(&self) -> bool {
         false
     }
 
+    /// A hold of the Core lock for `purpose` begins, on this thread. The test engine writes a line of
+    /// its log here, with the lock held; the time of the hold counts from after that.
+    fn lock_taken(&self, _purpose: &str) {}
+
     /// A hold of the Core lock for `purpose` (and, for a request, its `method`) has ended: how
-    /// long the lock was held and how long the caller waited for it. Runs after the lock is
-    /// released, on the thread that held it.
+    /// long the lock was held, what of that went to which kind of disk work, and how long the caller
+    /// waited for it. Runs after the lock is released, on the thread that held it.
     fn lock_held(
         &self,
         _purpose: &str,
         _method: &str,
         _held: std::time::Duration,
+        _costs: &soyeht_platform::hold_cost::Costs,
         _waited: std::time::Duration,
     ) {
     }

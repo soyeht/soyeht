@@ -88,10 +88,9 @@ watches the disk, keeps history); the app renders and edits.
     the file. A reload reads a full page, so it holds the lines an edit added; when the file got
     too short for the page, its last page is read, and a caret whose line is gone is at the end
     of the file. While the loaded page does not hold the caret's line, a key is never done at the
-    place the view draws the caret instead: in the code view it waits until the caret's page is
-    read and is done there. When that page does not come, or more than 1,000 keys wait for it,
-    the client says once that not everything typed was added. In a writing pane, which has one
-    page, nothing is typed until the person places the caret.
+    place the view draws the caret instead: in the code view and in a writing pane it waits until
+    the caret's page is read and is done there. When that page does not come, or more than 1,000 keys wait for it,
+    the client says once that not everything typed was added.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
@@ -111,15 +110,22 @@ watches the disk, keeps history); the app renders and edits.
     again with a growing wait, and a language request answers `harness_unavailable` while it
     waits. With no process supervisor a language request answers `ptyd_unavailable`.
     One long message never costs the file its other errors: a message over
-    `limits.diagnosticMessageChars` characters is cut to that many, the last one a `…`, and a
-    list too long to send loses items from its end, with the number lost in the engine's log.
+    `limits.diagnosticMessageChars` characters is cut to that many, the last one a `…`. Errors come
+    first in the list, then warnings, then the rest, so a list too long to send loses the least
+    important items; one that cannot be read is left out alone. The engine's log has the number lost.
     A file with more than 1 MiB of text is not given to its server, which goes on with the other
-    files; a language request about it answers `file_too_large`.
+    files; a language request about it answers `file_too_large`. A file that grows past that while
+    it is open is closed in the server, and opened there again when it is small enough.
+    A message of a server that is over 1 MiB, or no JSON, costs only itself: the request it answers,
+    if there is one, answers `harness_unavailable`, and the server goes on. A length over 64 MiB is
+    taken for a broken header: the server is stopped, and the next edit, status or language request
+    starts it again.
 13. The same LSP provides go to definition, references and the symbol list.
     The symbol list has the symbols inside others too, each after the one that holds it, whichever
     form the server answers in. A kind the clients have no name for is given as the nearest one, or
     as `variable`: it never costs the file its list. A name over `limits.fileSymbolNameChars`
-    characters is cut to that many. A list too long to send keeps its start.
+    characters is cut to that many. A list too long to send, of symbols or of references, keeps its
+    start.
 
 **File and disk**
 14. Autosave (500 ms debounce); unsaved text survives engine and app restarts
@@ -131,7 +137,7 @@ watches the disk, keeps history); the app renders and edits.
 14a. Text typed without a connection to the engine stays in the pane and in the client, and the
     next connection sends it, with the revision it was typed on and the same idempotency key, so
     an edit whose answer was lost is made once. The client holds it in memory only: until the
-    engine has it, it ends with the app (item 14b). The page, the scroll position, the caret and the
+    engine has it, it ends with the app (item 14c). The page, the scroll position, the caret and the
     keyboard stay where they were; the status bar says that there is no connection, with no
     dialog, and the header says "saved" only of text the engine has and wrote to the disk.
     - The caret can be off the page the pane has, which no connection can bring (item 9e). A key
@@ -199,8 +205,54 @@ watches the disk, keeps history); the app renders and edits.
       where a preview that another client opens in the same workspace still takes the place of
       the tab.
     - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
-      over a conflict, and an edit the engine refuses is told and dropped.
-14b. The Windows and Linux app does not quit with text of 14a that no engine has without
+      over a conflict, and an edit the engine refuses is told and dropped, with what was typed
+      after it. The pane then shows the text the engine has, also when the refusal left the file
+      at the same revision (`disk_full`), and takes no key until that text is on screen: a key
+      typed on the refused one would go to the wrong place. When that text cannot be
+      read, as after `not_found` or when no answer comes within `requestTimeoutMs`, the pane keeps
+      what it shows, to be selected and copied, and typing is paused: the person is told so, with
+      the reason, then and again at each key after the read failed. While the page is still being
+      read a key is not taken either, and nothing is said. A read that got no answer is made again
+      by itself, and a key, the choice of the pane or the next connection asks again too.
+      The pause and its message end when the text is read.
+14b. The pane of a writing document holds one page of at most `editorViewportLines` lines, and
+    says which lines those are when the document has more. "The end", "the start" and "all" mean
+    the document, not the page:
+    - Going to the end or the start (`Cmd+Down`, `Cmd+Up`) reads the page of that end when the
+      pane does not have it, and puts the caret there. Go to Line does the same for its line, and
+      moves the caret at once when the page has it. When the page cannot be read the caret stays and
+      the person is told.
+    - An edit or a format of all the text of the page, as after Select All, changes nothing while
+      the document has more, and a selection does not extend to an end the page does not have. The
+      person is told which lines are loaded. A copy of all of it is made, and says which lines it
+      has.
+    - On the Mac a text or a screenplay that is scrolled near the end of its page reads the next
+      one, as the code view does (9c). The line at the top of the view stays where it is on screen
+      when the page changes. The scroll bar is that of the document: lines that are not loaded
+      count with the average height of the page that is, so it moves a little when a page comes,
+      and never because of a key. The other writing panes (presentations, the iPhone and the iPad)
+      show the page of the caret.
+      A scene of the list, and a slide on the Mac, is a jump as in 9c: the caret goes to its first
+      line, so it is the page of the caret that is read.
+    - A writing pane has no status bar: without a connection, a key for a caret that is not on
+      the page is not typed, and the client says so at each key.
+    - A page does not replace text that is being composed. On the Mac an accent of a dead key and
+      the text of an input method stay in the pane until the composition ends, and are then one
+      edit, after the selection they replace is deleted. The edit goes to the caret's place (9e) in
+      the page that waited.
+    - A pane that is loaded again (chosen again, a new connection) stays on its page.
+    - A screenplay past `writingElements` or `writingScenes`, for which the engine gives no
+      structure, says so with those limits in place of the page, and so does a presentation past
+      `writingSlides`. One that passes them while it is open keeps its page, and the line under it
+      says that it will not open again, until a count succeeds. Neither is an alert.
+    - The count of words, scenes or slides follows the writing (`writing.structure`): it is asked
+      for when the text has been still for `x-clientPolicy.writing.countStillMs`, and once in
+      `countEveryMs` while it never is, never more often. It goes between two writes, which do not
+      wait for its answer, so a count that is late or fails stops no key. The engine counts beside
+      its writes and refuses (`stale_version`) the count of a text that changed meanwhile. So while
+      keys wait to be written a count may not succeed: the one that does comes when the last of
+      them is written, within `countEveryMs`. The cases are `counting` of `contracts/vectors/writing.json`.
+14c. The Windows and Linux app does not quit with text of 14a that no engine has without
     asking: from its shortcut or menu, its close button or the window system's own close. It sends
     the text first, for at most `x-clientPolicy.timeouts.machineProbeMs`, and quits when all of it
     arrived, or when there was none. An edit the engine refuses in that time has not arrived, and is

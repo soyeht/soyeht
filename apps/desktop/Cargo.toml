@@ -63,6 +63,8 @@ notify-rust = { version = "4.18", default-features = false, features = ["z"] }
 # The system web view is loaded at run time (ADR 0110), so a build needs no WebKit development files.
 # GPUI already brings the crate into the lockfile.
 libloading = "0.8"
+# The desktop portal's settings (the reduced motion preference); GPUI already brings the crate in.
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
 
 # GPUI depends on forks that Zed applies through its own workspace patches. Cargo ignores
 # the patches of a dependency's workspace, so the same revisions are repeated here.

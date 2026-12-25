@@ -98,6 +98,9 @@ pub enum Step {
     Send { text: String, spoken: String },
     /// Cancel the agent's turn.
     Cancel,
+    /// Take the waiting prompt of this id, and no other, out of the queue. One that no longer
+    /// waits changes nothing.
+    Remove(String),
 }
 
 /// What the window sees of the pane when it looks.
@@ -113,6 +116,16 @@ pub struct Look<'a> {
     pub active_prompt: Option<&'a str>,
     /// What a session started now is made from.
     pub config: &'a SessionConfig,
+}
+
+/// A turn the person said that was sent and is not yet known to have begun.
+struct Spoken {
+    /// The prompt as sent.
+    sent: String,
+    /// What the person said.
+    said: String,
+    /// The engine's id of it, once the engine took it.
+    prompt: Option<String>,
 }
 
 pub struct Conversation {
@@ -145,9 +158,11 @@ pub struct Conversation {
     /// The engine did not take a message: shown until the next turn begins, whatever the session
     /// does meanwhile.
     refusal: Option<String>,
-    /// The turns sent and not yet known to be taken, oldest first: the prompt as sent, and what the
-    /// person said.
-    spoken: Vec<(String, String)>,
+    /// The turns sent and not yet known to have begun, oldest first.
+    spoken: Vec<Spoken>,
+    /// The words the person stopped as they waited. Their turn may begin before the engine
+    /// is asked to take them out, which then takes nothing: it is cancelled when it is seen to run.
+    stopping: Option<Spoken>,
     face: Face,
 }
 
@@ -177,6 +192,7 @@ impl Conversation {
             notice_help: None,
             refusal: None,
             spoken: Vec::new(),
+            stopping: None,
             face: Face::Idle,
         }
     }
@@ -250,11 +266,28 @@ impl Conversation {
         self.reconcile()
     }
 
+    /// The engine took the turn the person said as `typed`, as its prompt `prompt`.
+    pub fn turn_taken(&mut self, typed: &str, prompt: &str) {
+        let sent = |turn: &&mut Spoken| turn.prompt.is_none() && turn.said == typed;
+        if let Some(turn) = self.spoken.iter_mut().find(sent) {
+            turn.prompt = Some(prompt.to_owned());
+        }
+    }
+
+    /// The request to take the prompt `prompt` out of the queue failed. The person saw it and sees
+    /// the words wait: their turn is not cancelled later, and the next stop asks again.
+    pub fn removal_failed(&mut self, prompt: &str) {
+        let asked = |turn: &mut Spoken| turn.prompt.as_deref() == Some(prompt);
+        if let Some(turn) = self.stopping.take_if(asked) {
+            self.spoken.insert(0, turn);
+        }
+    }
+
     /// The engine did not take the turn the person said as `typed` (it gave it back): the wait for
     /// its reply is over, and the reason shows until the next turn begins. A message the person
     /// typed is no business of the voice and is not this.
     pub fn turn_refused(&mut self, typed: &str) {
-        let Some(sent) = self.spoken.iter().position(|(_, said)| said == typed) else {
+        let Some(sent) = self.spoken.iter().position(|turn| turn.said == typed) else {
             return;
         };
         self.spoken.remove(sent);
@@ -335,6 +368,14 @@ impl Conversation {
         }
         self.start_loop(&look, &mut steps);
         self.take_from_loop(&look, &mut steps);
+        let runs = |turn: &mut Spoken| turn.prompt.as_deref() == look.active_prompt;
+        if self.stopping.take_if(runs).is_some() {
+            // A stop in this same look has asked for it already.
+            if !steps.contains(&Step::Cancel) {
+                self.gate.cancel(look.messages, look.active_prompt);
+                steps.push(Step::Cancel);
+            }
+        }
         self.watch_loop(&mut steps);
         if self.caught_up {
             for reply in self.diff.updates(look.messages) {
@@ -377,13 +418,14 @@ impl Conversation {
                 && message.kind == TranscriptKind::Message
                 && message.prompt_id.as_deref() == Some(prompt)
         });
-        let taken = match said {
-            Some(message) => self
-                .spoken
-                .iter()
-                .position(|(sent, _)| sent.trim() == message.text.trim()),
-            None => (!self.spoken.is_empty()).then_some(0),
-        };
+        let taken = self
+            .spoken
+            .iter()
+            .position(|turn| match (&turn.prompt, said) {
+                (Some(id), _) => id == prompt,
+                (None, Some(message)) => turn.sent.trim() == message.text.trim(),
+                (None, None) => true,
+            });
         if let Some(taken) = taken {
             self.spoken.remove(taken);
         }
@@ -430,14 +472,43 @@ impl Conversation {
                         text: sent.clone(),
                         spoken: text.clone(),
                     });
-                    self.spoken.push((sent, text));
+                    self.spoken.push(Spoken {
+                        sent,
+                        said: text,
+                        prompt: None,
+                    });
                 }
                 LoopOutput::CancelReply => {
                     self.gate.cancel(look.messages, look.active_prompt);
-                    steps.push(Step::Cancel);
+                    steps.extend(self.stop_turn(look));
                 }
             }
         }
+    }
+
+    /// What the person's stop asks of the engine. Their last words, while they wait, are taken out
+    /// alone, so that no message in front of them is. Otherwise the turn that runs is cancelled, or
+    /// the words whose prompt has no id yet. Often there is neither and only the voice plays: a
+    /// cancel would then take the next waiting message, which nobody asked for.
+    fn stop_turn(&mut self, look: &Look<'_>) -> Option<Step> {
+        let Some(last) = self.spoken.pop() else {
+            return look.active_prompt.map(|_| Step::Cancel);
+        };
+        // With no turn running, to take the words out is right whether theirs began or not.
+        let began = |id: &str| {
+            look.active_prompt.is_some_and(|active| {
+                active == id
+                    || look
+                        .messages
+                        .iter()
+                        .any(|message| message.prompt_id.as_deref() == Some(id))
+            })
+        };
+        let Some(prompt) = last.prompt.clone().filter(|id| !began(id)) else {
+            return Some(Step::Cancel);
+        };
+        self.stopping = Some(last);
+        Some(Step::Remove(prompt))
     }
 
     /// The loop's own failures show, and a loop that ended by itself (a device removed) ends the
