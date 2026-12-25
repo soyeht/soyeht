@@ -18,6 +18,10 @@ import Testing
     engine.keepsHistory = true
     try await engine.open()
     history.follow("file-1", in: engine.client)
+    // Nobody types in a page that is not on screen. The app's view never draws the page a key was
+    // typed over again: it remembers that one (`EditorCaretKeeper.edited`), and a page that comes
+    // later, by a reload or the next connection, has the key in it.
+    draw()
     for key in ["!", "?"] {
       type(key)
       await engine.client.settleEditorWrites("file-1")
