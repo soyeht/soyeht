@@ -607,6 +607,16 @@ pub(crate) mod testing {
         }
     }
 
+    /// The engines of this computer and of the machine in view are known as `e-this` and
+    /// `e-box`, so that a move between them holds that machine, whose id this gives.
+    pub(crate) fn name_engines(window: &Workbench) -> MachineId {
+        let id = window.machines.in_view().clone();
+        let set = &window.machines.set;
+        set.replay_engine(&MachineId::local(), ("e-this", "here"), Vec::new());
+        set.replay_engine(&id, ("e-box", "box"), Vec::new());
+        id
+    }
+
     pub(crate) fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
         serde_json::from_value(value).unwrap()
     }

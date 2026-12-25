@@ -289,10 +289,7 @@ mod tests {
     fn moving_from_box(cx: &mut TestAppContext) -> (Entity<Workbench>, MachineId) {
         let workbench = testing::window(cx, true);
         let id = workbench.update(cx, |this, cx| {
-            let id = this.machines.in_view().clone();
-            let set = &this.machines.set;
-            set.replay_engine(&MachineId::local(), ("e-this", "here"), Vec::new());
-            set.replay_engine(&id, ("e-box", "box"), Vec::new());
+            let id = testing::name_engines(this);
             testing::tell(this, vec![answers()], cx);
             this.toggle_menu(Menu::Machines, cx);
             id

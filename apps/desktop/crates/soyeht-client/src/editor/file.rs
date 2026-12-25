@@ -410,6 +410,8 @@ impl EditorFile {
         self.doc.dirty = true;
         self.reveal = true;
         self.closes.start_over();
+        // What was refused during a quit goes again with what is typed now.
+        self.kept = None;
         // A format waits for the edits before it, not for the ones that come after: its range was
         // chosen on the text as it stood.
         self.deferred

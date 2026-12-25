@@ -5,7 +5,7 @@
 //! is the client state's (`State::trust_prompt`).
 
 use super::{prelude::*, sheet};
-use crate::theme::{Palette, desktop, pane_interior, sheet as sheet_tokens, space, type_scale};
+use crate::theme::{Palette, desktop, pane_interior, sheet as sheet_tokens, type_scale};
 use soyeht_client::Command;
 use soyeht_protocol::{
     ProjectTrustChoice,

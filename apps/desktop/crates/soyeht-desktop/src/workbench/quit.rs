@@ -28,11 +28,14 @@ pub(crate) fn request_from_anywhere(cx: &mut App) {
             .windows()
             .into_iter()
             .find_map(|window| window.downcast::<Workbench>());
-        let asked =
-            window.map(|window| window.update(cx, |this, window, cx| request(this, window, cx)));
         // With no window to ask in, there is nothing typed to lose.
-        if !matches!(asked, Some(Ok(()))) {
+        let Some(window) = window else {
             cx.quit();
+            return;
+        };
+        // A window that cannot be asked keeps the app, with what was typed in it.
+        if window.update(cx, request).is_err() {
+            soyeht_platform::log::event("desktop.quit_not_asked", &[]);
         }
     });
 }
@@ -41,6 +44,8 @@ pub(crate) fn request_from_anywhere(cx: &mut App) {
 pub(crate) fn watch_close(window: &Window, cx: &App, workbench: &Entity<Workbench>) {
     let workbench = workbench.downgrade();
     window.on_window_should_close(cx, move |window, cx| {
+        // An entity's update fails only when the entity is gone, and then nothing typed is left
+        // to lose.
         workbench
             .update(cx, |this, cx| may_close(this, window, cx))
             .unwrap_or(true)
@@ -386,10 +391,7 @@ mod tests {
         workbench.update(cx, |this, _| {
             // The file is a writing document from here on, with more typed behind the write.
             this.state.writing_retype("t", "yxab", (1, 1)).unwrap();
-            let id = this.machines.in_view().clone();
-            let set = &this.machines.set;
-            set.replay_engine(&MachineId::local(), ("e-this", "here"), Vec::new());
-            set.replay_engine(&id, ("e-box", "box"), Vec::new());
+            testing::name_engines(this);
         });
         let window = testing::draw(cx, &workbench);
         assert!(remove_in_view(window, &workbench), "it waits for the send");
