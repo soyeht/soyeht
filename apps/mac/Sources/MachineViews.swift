@@ -187,7 +187,9 @@ struct MachineStrip: View {
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("machine-strip")
     .questionSheet(removal.map(question)) { answer in
-      if answer == .confirm { remove(leavingMoveOpen: removal == .asksAboutTheMove) }
+      if answer == .confirm, let removal {
+        remove(leavingMoveOpen: removal == .asksAboutTheMove)
+      }
       removal = nil
     }
   }

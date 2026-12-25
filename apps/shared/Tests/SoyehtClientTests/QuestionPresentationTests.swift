@@ -243,10 +243,19 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
   let notes = [ClientPolicy.machineRemoveMoveAway, ClientPolicy.machineRemoveWaitsADay]
   let question = QuestionPresentation.removingMachine("studio", notes: notes, about: "m1")
   #expect(question.title == "Remove studio?")
-  #expect(question.message.hasSuffix(notes.joined(separator: " ")))
+  let stays = "Its workspaces keep running on that machine. This window forgets it."
+  #expect(question.message == ([stays] + notes).joined(separator: " "))
+  #expect(QuestionPresentation.removingMachine("studio", notes: [], about: "m1").message == stays)
+  #expect(question.label(of: .confirm) == "Remove")
   #expect(question.label(of: question.primary) == ClientPolicy.cancel)
-  #expect(QuestionPresentation.revokingDevice.title == PairingCopy.revokeQuestion)
-  #expect(QuestionPresentation.revokingDevice.primary == .dismiss)
   let namesake = QuestionPresentation.removingMachine("studio", notes: notes, about: "m2")
   #expect(namesake.title == question.title && namesake.id != question.id, "two machines")
+}
+
+@Test func revokingADeviceSaysWhatItLosesAndReturnKeepsIt() {
+  let question = QuestionPresentation.revokingDevice
+  #expect(question.title == "Revoke this device's access?")
+  #expect(question.message == "Connections will close. Access will require pairing again.")
+  #expect(question.label(of: .confirm) == "Revoke")
+  #expect(question.label(of: question.primary) == ClientPolicy.cancel)
 }
