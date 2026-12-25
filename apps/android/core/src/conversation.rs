@@ -4,6 +4,7 @@ use soyeht_client::{State, switch::StatusKind};
 use soyeht_protocol::{
     PermissionOptionKind, ToolStatus, TranscriptKind, TranscriptMessage, TranscriptRole,
 };
+use std::collections::HashSet;
 
 #[derive(uniffi::Enum, Clone, Copy, PartialEq, Eq)]
 pub enum Speaker {
@@ -72,6 +73,8 @@ pub struct PermissionQuestion {
     pub title: String,
     pub detail: String,
     pub options: Vec<PermissionOption>,
+    /// The person's answer is on its way: the question takes no second one.
+    pub answered: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -153,7 +156,12 @@ fn failed_switch(state: &State, pane_id: &str) -> Option<String> {
     })
 }
 
-pub(crate) fn conversation(state: &State, pane_id: &str) -> Option<Conversation> {
+/// `answered` holds the questions whose answer is on its way.
+pub(crate) fn conversation(
+    state: &State,
+    answered: &HashSet<String>,
+    pane_id: &str,
+) -> Option<Conversation> {
     let view = state.agent(pane_id)?;
     Some(Conversation {
         items: view
@@ -174,6 +182,7 @@ pub(crate) fn conversation(state: &State, pane_id: &str) -> Option<Conversation>
                     kind: option_kind(&option.kind),
                 })
                 .collect(),
+            answered: answered.contains(&request.request_id),
         }),
         notice: view
             .notice

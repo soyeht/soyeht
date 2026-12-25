@@ -249,6 +249,39 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_that_starts_loads_the_persons_message_and_puts_it_above_the_output() {
+        let mut state = agent_state();
+        // The prompt left the queue: its message is in the transcript from this commit on.
+        let started = json!({"paneId": "a", "n": 0, "promptIds": [], "draft": false});
+        assert_eq!(
+            state.apply(event(EventName::PaneQueued, started)),
+            [Effect::LoadTranscript {
+                pane_id: "a".into(),
+                epoch: 0
+            }]
+        );
+        state.apply(event(
+            EventName::PaneUpdate,
+            json!({"paneId": "a", "kind": "agent_thought_chunk", "generation": 1, "seq": "6",
+                   "localId": "thought", "text": "Looking", "complete": true}),
+        ));
+        let said = json!({"localId": "said", "generation": 1, "seq": "5", "role": "user",
+                          "kind": "message", "text": "go", "complete": true, "promptId": "q"});
+        for _ in 0..2 {
+            state.apply(Event::Transcript {
+                pane_id: "a".into(),
+                items: vec![serde_json::from_value(said.clone()).unwrap()],
+                next_cursor: None,
+                newest: true,
+                epoch: 0,
+            });
+        }
+        let messages = state.agent("a").unwrap().messages();
+        let rows: Vec<_> = messages.iter().map(|row| row.local_id.as_str()).collect();
+        assert_eq!(rows, ["said", "thought"]);
+    }
+
+    #[test]
     fn a_sign_in_that_finishes_clears_the_choices_and_one_that_fails_says_why() {
         let mut state = agent_state();
         let failure = |state: &State| state.agent("a").unwrap().cards.sign_in_failure.clone();

@@ -11,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import com.soyeht.next.android.ink.Handwriting
@@ -25,6 +26,7 @@ import uniffi.soyeht_android.CoreException
 import uniffi.soyeht_android.HarnessChoices
 import uniffi.soyeht_android.KeyPress
 import uniffi.soyeht_android.Listener
+import uniffi.soyeht_android.PairingListener
 import uniffi.soyeht_android.Link
 import uniffi.soyeht_android.Overview
 import uniffi.soyeht_android.PaneKind
@@ -33,6 +35,7 @@ import uniffi.soyeht_android.TerminalKey
 import uniffi.soyeht_android.UsageGauge
 import uniffi.soyeht_android.deviceName
 import uniffi.soyeht_android.pairingOffer
+import uniffi.soyeht_android.returnedText
 
 /** What the core says went wrong, in words for the person. */
 private fun CoreException.reason(): String = when (this) {
@@ -61,6 +64,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private val credentials = CredentialStore(application)
     private val main = Handler(Looper.getMainLooper())
     private val pending = AtomicBoolean(false)
+    // Identifies the pairing attempt in flight so late callbacks from a cancelled one are ignored.
+    private val pairingAttempt = AtomicInteger(0)
 
     /** Handwriting on the message field, below Android 14 (ADR 0157). */
     val handwriting = Handwriting(StoredHandwritingChoice(application), MlKitInkEngine(application))
@@ -112,6 +117,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private var shown: Set<String> = emptySet()
     private var usageAsked = false
 
+    /** Unsent messages of agent panes, kept across pane switches, reconnects and saved state. */
+    val drafts = ComposerDrafts()
+    private var draftsLoaded = false
+
     /** The pane whose harness menu is open, kept current while it is open. */
     var harnessChoices: HarnessChoices? by mutableStateOf(null)
         private set
@@ -136,17 +145,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private val core = Core(
         object : Listener {
             override fun changed() = refreshSoon()
-
-            override fun fingerprint(fingerprint: String) {
-                main.post { pairing = Pairing.Working(fingerprint, waiting = false) }
-            }
-
-            override fun waitingForApproval() {
-                main.post {
-                    val current = pairing as? Pairing.Working
-                    pairing = Pairing.Working(current?.fingerprint, waiting = true)
-                }
-            }
         },
     )
 
@@ -181,6 +179,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun refresh() {
+        for (returned in core.takeReturnedPrompts()) {
+            val typed = drafts[returned.paneId]
+            drafts.set(returned.paneId, ComposerDrafts.withTextBefore(typed, returnedText(returned.text, typed.text)))
+        }
         val current = core.overview()
         overview = current
         if (!usageAsked && current.link == Link.Connected) {
@@ -308,32 +310,60 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun pair(link: String) {
+        val attempt = pairingAttempt.incrementAndGet()
         pairing = Pairing.Working(null, waiting = false)
         viewModelScope.launch(Dispatchers.IO) {
+            if (pairingAttempt.get() != attempt) return@launch
             val name = deviceName(Build.MANUFACTURER, Build.MODEL)
             try {
-                val credential = core.pair(link.trim(), name)
+                val credential = core.pair(link.trim(), name, PairingSteps(attempt))
+                if (pairingAttempt.get() != attempt) return@launch
                 try {
                     credentials.save(credential)
                 } catch (failure: IOException) {
                     // The computer allowed this phone but it cannot keep the access: say so.
-                    main.post { pairing = Pairing.Failed("This phone could not save the access. Pair again.") }
+                    main.post {
+                        if (pairingAttempt.get() == attempt) {
+                            pairing = Pairing.Failed("This phone could not save the access. Pair again.")
+                        }
+                    }
                     return@launch
                 }
                 main.post {
-                    paired = true
-                    pairing = Pairing.Idle
-                    connect(credential)
+                    if (pairingAttempt.get() == attempt) {
+                        paired = true
+                        pairing = Pairing.Idle
+                        // What was written for the computer before is not for this one.
+                        drafts.clearAll()
+                        connect(credential)
+                    }
                 }
             } catch (failure: CoreException.Cancelled) {
                 // The person stopped it: nothing to tell.
             } catch (failure: CoreException) {
-                main.post { pairing = Pairing.Failed(failure.reason()) }
+                main.post {
+                    if (pairingAttempt.get() == attempt) pairing = Pairing.Failed(failure.reason())
+                }
+            }
+        }
+    }
+
+    /** Shows how far a pairing is, while it is the one the person waits for. */
+    private inner class PairingSteps(private val attempt: Int) : PairingListener {
+        override fun fingerprint(fingerprint: String) = show { Pairing.Working(fingerprint, waiting = false) }
+
+        override fun waitingForApproval() = show { it.copy(waiting = true) }
+
+        private fun show(next: (Pairing.Working) -> Pairing.Working) {
+            main.post {
+                val current = pairing
+                if (pairingAttempt.get() == attempt && current is Pairing.Working) pairing = next(current)
             }
         }
     }
 
     fun cancelPairing() {
+        pairingAttempt.incrementAndGet()
         core.cancelPairing()
         pairing = Pairing.Idle
     }
@@ -365,6 +395,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         shown = emptySet()
         usageAsked = false
         data.clear()
+        drafts.clearAll()
         harnessChoices = null
         choosingHarness = null
     }
@@ -397,11 +428,28 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun press(paneId: String, key: TerminalKey, control: Boolean = false, alt: Boolean = false, shift: Boolean = false) =
         core.pressKey(paneId, KeyPress(key, control, alt, shift))
 
-    fun prompt(paneId: String, text: String) {
-        if (text.isNotBlank()) core.sendPrompt(paneId, text)
+    fun markDraftsLoaded() {
+        draftsLoaded = true
     }
 
-    fun answer(paneId: String, requestId: String, optionId: String) = core.answerPermission(paneId, requestId, optionId)
+    fun restoreDrafts(saved: List<String>) {
+        if (draftsLoaded) return
+        draftsLoaded = true
+        drafts.restore(saved)
+    }
+
+    fun prompt(paneId: String) {
+        val text = drafts[paneId].text
+        if (text.isNotBlank() && core.sendPrompt(paneId, text)) {
+            drafts.clear(paneId)
+        }
+    }
+
+    fun answer(paneId: String, requestId: String, optionId: String) {
+        core.answerPermission(paneId, requestId, optionId)
+        // The question is shown as answered at once, before the computer says anything.
+        refresh()
+    }
 
     /** The phone stops being a client of the computer when the app's state goes. */
     override fun onCleared() {
