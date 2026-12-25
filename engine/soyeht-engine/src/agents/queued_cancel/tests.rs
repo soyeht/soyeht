@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    agents::{continuation, responses},
+    agents::{continuation, early_rows, responses},
     core::Core,
     model::StoredPane,
     test_panes,
@@ -217,6 +217,30 @@ fn the_prompt_the_queue_sends_next_is_the_one_cancelled() {
     same_as_a_cancelled_turn(&["automatic"], 1, |seen| {
         assert_eq!(seen.transcript[0].1, "automatic");
     });
+}
+
+/// A switch gave the message to its new agent, and it came back with the row it has.
+#[test]
+fn a_prompt_the_transcript_holds_already_gets_no_second_row_when_it_is_cancelled() {
+    let mut office = Office::new(&["came back"]);
+    let saved = office.core.pane(PANE).unwrap().stored.clone();
+    let mut state = office.core.agent_state(PANE).unwrap();
+    let mut changes = Changes::default();
+    let prompt = state.queue[0].clone();
+    early_rows::write(&mut state, 1, &prompt, &mut changes).unwrap();
+    office
+        .core
+        .commit_agent(saved, state, changes, None, json!({}))
+        .unwrap();
+
+    assert_eq!(office.cancel()["cancelling"], true);
+
+    let said = [
+        (TranscriptRole::User, "came back".to_owned()),
+        (TranscriptRole::System, CANCELLED_NOTICE.to_owned()),
+    ];
+    assert_eq!(office.seen().transcript, said);
+    office.end();
 }
 
 #[test]
