@@ -548,6 +548,7 @@ mod tests {
         let mut controller = Controller::new(
             Box::new(Ordered(Arc::clone(&world))),
             Box::new(FakeMarker(Arc::clone(&world))),
+            Box::new(FakeFolders(Arc::clone(&world))),
         );
         assert_eq!(controller.hold(1, 20, mains()), Reply::Held);
     }
