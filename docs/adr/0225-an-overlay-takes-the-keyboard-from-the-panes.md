@@ -45,9 +45,11 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
   show, which reads its own plain keys and ends itself on Escape. Command-W does the
   same: it would otherwise close the tab or the window behind.
 - **Escape in a sheet** is the sheet's Cancel or Done (`closesOnEscape`), because a sheet's window has
-  keys of its own. SwiftUI hears Escape in two places, a view that has the keyboard and a cancel button
-  while none has it, and most sheets had neither or one. "Trust this folder?" has its own, which
-  puts the question off, and the deletion of captured data must be answered.
+  keys of its own. Escape is heard in two places: `onExitCommand` hears it from a view that has the
+  keyboard, and `EscapeKey` while none has it. Most sheets had neither or one. `EscapeKey` is a view and
+  not a hidden button, which Tab would stop on with the system's keyboard navigation on. A question
+  (`QuestionSheet`) takes Escape as the answer that changes nothing, so the captured data is kept, and
+  "Trust this folder?" is put off. A word an input method is composing keeps its Escape.
 - **A Command key in a sheet.** AppKit goes through the other windows too, but in a window that is not
   the key one it asks no view (measured on macOS 27 with a text view and a SwiftUI button). That is the
   system's behaviour and not a promise, so a pane's text view asks `mayAnswerCommandKeys` first: its
