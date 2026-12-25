@@ -4,6 +4,7 @@ use crate::{
     panes::process_directory, supervisor_link::tests::short_directory,
     test_panes::insert_agent_pane,
 };
+use soyeht_protocol::{PromptItem, PromptOrigin, PromptStatus};
 use std::{
     fs,
     sync::{Mutex, mpsc},
@@ -127,6 +128,14 @@ impl Asking {
         }
     }
 
+    /// An agent whose write of "second" is out: it began and did not end.
+    async fn with_a_write_out() -> Self {
+        let mut agent = Self::new().await;
+        agent.write("second\n");
+        agent.began(1);
+        agent
+    }
+
     fn note(&self) -> std::path::PathBuf {
         self.folder.join("note.txt")
     }
@@ -155,6 +164,20 @@ impl Asking {
         self.ask(file_work::WRITE, json!({"path":path,"content":content}));
     }
 
+    /// The person types in the note and takes it back.
+    fn type_and_undo(&mut self) {
+        let typed = self.editor.type_at(&self.file_id, 0, 0, "my ");
+        let undo = json!({"fileId":self.file_id,"baseRevision":typed["file"]["revision"],
+            "idempotencyKey":Uuid::new_v4().to_string()});
+        self.editor.call("file.undo", undo);
+    }
+
+    /// The text that the review of the agent's change starts from, if the change has a review.
+    fn reviewed_from(&self) -> Option<String> {
+        let review = self.editor.core.store.editor_agent_review(&self.file_id);
+        review.unwrap().map(|review| review.baseline_text)
+    }
+
     fn answer(&self, asked: usize) -> Option<Value> {
         let request = self.editor.core.store.agent_request(&self.asked[asked]);
         request
@@ -162,6 +185,15 @@ impl Asking {
             .unwrap()
             .result
             .map(|answer| answer["native"].clone())
+    }
+
+    /// The first request was refused, and the git folder has the text it had.
+    #[cfg(unix)]
+    fn first_is_refused(&self) {
+        let answer = self.answer(0).expect("it is answered");
+        assert_eq!(answer["error"]["code"], json!(write_refused("x").code));
+        let held = fs::read_to_string(self.editor.project().join(".git/config")).unwrap();
+        assert_eq!(held, "[core]\n");
     }
 
     /// Waits until the disk work of `count` requests began.
@@ -237,9 +269,7 @@ async fn the_file_requests_of_an_agent_take_effect_in_the_order_it_made_them() {
 /// left to answer.
 #[tokio::test]
 async fn a_write_that_is_out_when_its_pane_closes_is_recorded_as_the_agents() {
-    let mut agent = Asking::new().await;
-    agent.write("second\n");
-    agent.began(1);
+    let mut agent = Asking::with_a_write_out().await;
     agent.editor.call(
         "pane.close",
         json!({"paneId":"agent","idempotencyKey":"close"}),
@@ -256,18 +286,14 @@ async fn a_write_that_is_out_when_its_pane_closes_is_recorded_as_the_agents() {
         .editor
         .call("file.history", json!({"fileId":file,"limit":1}));
     assert_eq!(history["items"][0]["author"]["actor"]["paneId"], "agent");
-    let review = agent.editor.core.store.editor_agent_review(&file);
-    let review = review.unwrap().expect("the change has its review");
-    assert_eq!(review.baseline_text, "first\n");
+    assert_eq!(agent.reviewed_from().as_deref(), Some("first\n"));
 }
 
 /// What the person typed does not have the agent's text, so its save would erase it: both are kept
 /// and the person chooses.
 #[tokio::test]
 async fn a_person_who_types_while_a_write_is_out_keeps_both_texts() {
-    let mut agent = Asking::new().await;
-    agent.write("second\n");
-    agent.began(1);
+    let mut agent = Asking::with_a_write_out().await;
     let file = agent.file_id.clone();
     agent.editor.type_at(&file, 0, 0, "my ");
     agent.let_go();
@@ -278,26 +304,148 @@ async fn a_person_who_types_while_a_write_is_out_keeps_both_texts() {
     assert_eq!(stored.conflict_text.as_deref(), Some("second\n"));
 }
 
-/// An interruption answers what still waits, and leaves a write that began to its own answer.
+/// The file is then as the agent's write found it, so the change is the agent's and is reviewed.
+/// The second write goes on with the review that the first one left open.
 #[tokio::test]
-async fn an_interrupted_turn_does_not_say_a_write_that_began_was_cancelled() {
+async fn what_a_person_typed_and_undid_while_a_write_is_out_changes_nothing_about_it() {
+    let mut agent = Asking::new().await;
+    for (count, text) in [(1, "second\n"), (2, "third\n")] {
+        agent.write(text);
+        agent.began(count);
+        agent.type_and_undo();
+        agent.let_go();
+
+        let stored = agent.editor.core.editor.stored(&agent.file_id).unwrap();
+        assert_eq!(stored.disk_text, text);
+        assert_eq!((&stored.draft_text, &stored.conflict_text), (&None, &None));
+        assert_eq!(agent.reviewed_from().as_deref(), Some("first\n"));
+    }
+}
+
+/// The text is on the disk whatever the editor makes of it, and the agent is told what is there.
+#[tokio::test]
+async fn a_write_the_editor_cannot_record_is_not_told_as_a_failure() {
+    let mut agent = Asking::with_a_write_out().await;
+    let file = agent.file_id.clone();
+    let core = &mut agent.editor.core;
+    core.editor.stored_mut(&file).unwrap().revision = u64::MAX;
+    agent.let_go();
+
+    assert_eq!(fs::read_to_string(agent.note()).unwrap(), "second\n");
+    assert_eq!(agent.answer(0).unwrap()["result"], json!({}));
+}
+
+/// Without a thread nothing was written, so the next look has no write to search the disk for.
+#[tokio::test]
+async fn a_write_that_could_not_start_is_answered_as_one_that_never_ran() {
+    let mut agent = Asking::new().await;
+    agent.editor.core.background = Background::unstartable();
+    agent.write("second\n");
+
+    let answer = agent.answer(0).expect("the write is answered");
+    assert_eq!(answer["error"]["message"], "Background workers stopped");
+    agent.editor.core.background = Background::default();
+    agent.write("third\n");
+    agent.began(1);
+    agent.let_go();
+    assert_eq!(fs::read_to_string(agent.note()).unwrap(), "third\n");
+}
+
+/// The agent goes on without its answers, and the write that ends at last is still its own.
+#[tokio::test]
+async fn a_disk_that_does_not_answer_does_not_keep_the_agent_waiting_for_ever() {
     let mut agent = Asking::new().await;
     agent.write("second\n");
     agent.write("third\n");
     agent.began(1);
+    let look = |agent: &mut Asking| {
+        let mut state = agent.editor.core.agent_state("agent").unwrap();
+        let core = &mut agent.editor.core;
+        core.decide_open_questions("agent", &mut state).unwrap();
+    };
+    look(&mut agent);
+    assert!(agent.answer(0).is_none(), "answered while the disk works");
+
+    let late = agent.editor.core.now_ms() + FILE_WAIT_MS;
+    agent.editor.at(late);
+    look(&mut agent);
+    let told = [agent.answer(0).unwrap(), agent.answer(1).unwrap()];
+    let says = |asked: usize| told[asked]["error"]["message"].to_string();
+    assert!(says(0).contains("may still be written"), "{}", says(0));
+    assert!(says(1).contains("Nothing was read"), "{}", says(1));
+
+    agent.let_go();
+    let after = [agent.answer(0).unwrap(), agent.answer(1).unwrap()];
+    assert_eq!(after, told, "a request was answered twice");
+    assert_eq!(fs::read_to_string(agent.note()).unwrap(), "second\n");
+    assert!(agent.reviewed_from().is_some(), "the change has no review");
+}
+
+/// A link of the project leads the editor to the file; the write follows the same rule there.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_to_the_git_folder_does_not_let_an_agent_write_a_file_open_in_the_editor() {
+    let mut agent = Asking::new().await;
+    let project = agent.editor.project();
+    fs::create_dir(project.join(".git")).unwrap();
+    fs::write(project.join(".git/config"), "[core]\n").unwrap();
+    std::os::unix::fs::symlink(project.join(".git"), project.join("link")).unwrap();
+    agent.editor.open(".git/config", false);
+
+    let path = project.join("link/config");
+    agent.ask(file_work::WRITE, json!({"path":path,"content":"mine\n"}));
+
+    agent.first_is_refused();
+}
+
+/// The folder of the file becomes a link to the git folder after the write was decided.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_that_becomes_a_link_to_the_git_folder_is_not_written_through() {
+    let mut agent = Asking::new().await;
+    let project = agent.editor.project();
+    for folder in [".git", "notes"] {
+        fs::create_dir(project.join(folder)).unwrap();
+        fs::write(project.join(folder).join("config"), "[core]\n").unwrap();
+    }
+    agent.editor.open("notes/config", false);
+    let path = project.join("notes/config");
+    agent.ask(file_work::WRITE, json!({"path":path,"content":"mine\n"}));
+    agent.began(1);
+    fs::rename(project.join("notes"), project.join("moved")).unwrap();
+    std::os::unix::fs::symlink(project.join(".git"), project.join("notes")).unwrap();
+    agent.let_go();
+
+    agent.first_is_refused();
+}
+
+/// An interruption answers what still waits, and leaves a write that began to its own answer.
+#[tokio::test]
+async fn an_interrupted_turn_does_not_say_a_write_that_began_was_cancelled() {
+    let mut agent = Asking::new().await;
+    let mut state = agent.editor.core.agent_state("agent").unwrap();
+    state.active = Some(PromptItem {
+        prompt_id: Uuid::new_v4().to_string(),
+        text: "write the note".into(),
+        origin: PromptOrigin::Human,
+        status: PromptStatus::Active,
+        queued_at: "now".into(),
+        generation: Some(1),
+        attachments: None,
+        agent_message: None,
+    });
     let core = &mut agent.editor.core;
-    let mut state = core.agent_state("agent").unwrap();
-    let mut changes = Changes::default();
-    super::super::questions::decide_open_of_ended_turn(
-        &core.store,
-        "agent",
-        &mut state,
-        &mut changes,
-        "now",
-    )
-    .unwrap();
-    let answered: Vec<_> = changes.answers.iter().map(|(id, _)| id).collect();
-    assert_eq!(answered, [&agent.asked[1]]);
+    core.replace_agent_state("agent", state).unwrap();
+    agent.write("second\n");
+    agent.write("third\n");
+    agent.began(1);
+    let interrupt = json!({"paneId":"agent","idempotencyKey":"interrupt"});
+    let interrupted = agent.editor.call("pane.cancel", interrupt);
+    assert_eq!(interrupted["cancelling"], true);
+
+    assert!(agent.answer(0).is_none(), "the write that began");
+    let waiting = agent.answer(1).expect("the write that waits");
+    assert_eq!(waiting["error"]["message"], "Native request cancelled");
     agent.let_go();
     assert_eq!(agent.answer(0).unwrap()["result"], json!({}));
 }

@@ -149,7 +149,10 @@ Each layer depends only on the layers listed above it.
    pane) and the loop that drives them, which reaches the microphone, the
    speaker, the recognizer and the voice only through its own traits, with no audio, no model
    and no device of its own. `soyeht-voice-audio` implements the microphone and the speaker with
-   cpal (the one crate that talks to the system's audio); `soyeht-voice-models` implements the
+   cpal (the one crate that talks to the system's audio; besides `soyeht-voice` it may depend only on
+   `soyeht-protocol`, for the deadline of a device's start from the shared policy, and on
+   `soyeht-platform`, for the log line through `soyeht_platform::log` and its panic guard, ADR 0229);
+   `soyeht-voice-models` implements the
    voice-activity and end-of-turn models, Whisper and Kokoro on the ONNX Runtime, which is
    `soyeht-onnx-runtime`'s (loaded at run time from a file the person installs with the models; its
    folder is the one the avatar build reads), and the pinned, checked, opt-in download of those
@@ -216,7 +219,9 @@ ADR when you change a boundary.
   form of the codes; the supervisor's own kinds live in `soyeht_ptyd::wire_kind`).
   `scripts/check_doc_names.py` fails when a document in `docs/` or `contracts/` (dated
   `docs/reports/` and `docs/archive/` excepted) names a method, event, setting or field
-  that does not exist.
+  that does not exist. A limit the contract names has a reader: `contracts/test_limit_readers.py`
+  fails on a constant of `limits.rs` that no production Rust reads through `limits::`, unless it
+  lists the constant with the reason.
 - The engine builds an event from the generated type of its schema: the `...Draft` types
   (without the `eventId`, `at` and `actor` the store assigns) and `model::pending`, never a new
   `json!` literal with a `"paneId"` key. `scripts/check_event_literals.py` holds the count of

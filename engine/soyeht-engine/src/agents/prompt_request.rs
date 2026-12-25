@@ -55,6 +55,7 @@ pub(crate) fn prompt(
     let claim = core.agents.staging().claim(&files);
     let answer = Answer::default();
     let end = answer.clone();
+    let wait = core.hooks.prompt_files_wait().unwrap_or(FILES_WAIT);
     let (hooks, params) = (Arc::clone(&core.hooks), params.clone());
     core.background.run_alone(&job);
     core.spawn_prompt_background(
@@ -87,8 +88,8 @@ pub(crate) fn prompt(
     // The requests behind it on the connection wait: a second message comes after the first.
     Ok(Outcome::Offload(Offload::new(
         "The files of the message took too long",
-        FILES_WAIT + job_answer::WAIT_SLACK,
-        move || Ok(done.wait(FILES_WAIT)),
+        wait + job_answer::WAIT_SLACK,
+        move || Ok(done.wait(wait)),
         move |core, _| {
             core.apply_background();
             answered(&answer)

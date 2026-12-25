@@ -112,6 +112,7 @@ mod rendered_view_say;
 #[cfg(unix)]
 mod rendered_view_served;
 mod report_problem;
+mod rig_logs;
 mod task_attempts;
 mod task_dispatch;
 mod task_dispatch_away;

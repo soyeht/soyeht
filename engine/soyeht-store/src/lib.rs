@@ -3,6 +3,7 @@
 pub mod adapter_acknowledgement;
 pub mod agents;
 pub mod avatars;
+pub mod backups;
 pub mod checkpoint;
 pub mod database;
 pub mod device_notices;

@@ -12,7 +12,7 @@ use crate::{
         interfered_files::{InterferedFiles, Interference},
     },
     errors,
-    hooks::Hooks,
+    hooks::{Hooks, days_in_seconds},
     model::RunningPane,
     pairing_approval::Approval,
     pairing_peers::PairingPeers,
@@ -87,6 +87,8 @@ const RECORD_HOME: &str = "test-record-home";
 const CLAUDE_MANAGED_SERVERS: &str = "test-claude-managed-servers";
 /// Holds the request whose method this file names at its disk work, until the file is gone.
 const HOLD_DISK_WORK: &str = "test-hold-disk-work";
+/// Milliseconds the files of a message may take.
+const PROMPT_FILES_WAIT: &str = "test-prompt-files-wait-ms";
 /// Has a line for each request held there until one goes on, so a test knows they got there and
 /// are there still.
 const DISK_WORK_HELD: &str = "test-disk-work-held";
@@ -420,6 +422,11 @@ impl Hooks for FileHooks {
         std::fs::remove_file(&held).unwrap_or_default();
     }
 
+    fn prompt_files_wait(&self) -> Option<std::time::Duration> {
+        self.number(PROMPT_FILES_WAIT)
+            .map(std::time::Duration::from_millis)
+    }
+
     fn before_segment_write(&self, pane: &str) -> errors::Result<()> {
         self.before_disk_work(&format!("pane.write:{pane}"));
         Ok(())
@@ -486,7 +493,7 @@ impl Hooks for FileHooks {
 
     fn move_stage_sec(&self) -> u64 {
         self.number(MOVE_STAGE)
-            .unwrap_or(soyeht_protocol::limits::MOVE_STAGE_DAYS as u64 * 86400)
+            .unwrap_or(days_in_seconds(soyeht_protocol::limits::MOVE_STAGE_DAYS))
     }
 
     fn tick_ceiling(&self) -> Option<std::time::Duration> {
