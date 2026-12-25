@@ -164,8 +164,10 @@ struct PaneGrid: View {
         Button("New pane", action: onNewPane).buttonStyle(NeoPillButtonStyle(accent: true))
       }
       if showsSetup {
-        ReadinessChecklistView(client: client, engine: engine, offersDiagnostics: true)
-          .frame(maxWidth: DesignTokens.Layout.readinessWidth)
+        ReadinessChecklistView(
+          client: client, engine: engine, offersDiagnostics: true, onPane: true
+        )
+        .frame(maxWidth: DesignTokens.Layout.readinessWidth)
       }
     }
   }

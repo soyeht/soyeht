@@ -97,6 +97,7 @@ mod move_search_path;
 mod move_source;
 mod move_source_states;
 mod move_target;
+mod move_waiting_prompts;
 // Its terminals run `awk` and `touch`, which a Windows shell does not have.
 #[cfg(unix)]
 mod many_terminals_subscribed_at_once;

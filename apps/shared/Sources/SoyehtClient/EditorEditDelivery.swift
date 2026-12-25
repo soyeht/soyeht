@@ -1,13 +1,6 @@
 import Foundation
 import SoyehtProtocol
 
-/// What the header of an editor pane says of its file. "Saved" is said only of text the engine
-/// has and wrote to the disk.
-public enum EditorHeaderStatus: String, Sendable {
-  case loading, conflict, unsaved, saved
-  case notSaved = "not saved"
-}
-
 /// Why a file takes no keystrokes: the engine refused what was typed, or too much waits for it.
 /// The pane says it for as long as it lasts.
 public struct EditorEditRefusal: Equatable, Sendable {
@@ -22,6 +15,15 @@ public struct EditorEditRefusal: Equatable, Sendable {
   /// edits are sent as always, and the pane takes keystrokes again once they are.
   static let full = EditorEditRefusal(
     text: ClientPolicy.editorEditsFull, offersRetry: false, offersDiscard: false)
+
+  /// Why typing is paused, then what the person can do. `reason` can be the engine's words, which
+  /// need not end as a sentence.
+  static func paused(_ reason: String, _ advice: String = ClientPolicy.editorEditsPaused)
+    -> String
+  {
+    let ends = reason.last.map(".!?…".contains) ?? true
+    return "\(reason)\(ends ? "" : ".") \(advice)"
+  }
 
   private init(text: String, offersRetry: Bool, offersDiscard: Bool) {
     self.text = text
@@ -38,14 +40,25 @@ public struct EditorEditRefusal: Equatable, Sendable {
     offersDiscard = true
     let reason = kind == .stale_version ? ClientPolicy.editorEditsStale : words
     let advice = offersRetry ? ClientPolicy.editorEditsPausedRetry : ClientPolicy.editorEditsPaused
-    text = "\(reason) \(advice)"
+    text = Self.paused(reason, advice)
   }
 }
 
+/// The page a writing pane needs before it takes a key: the text on screen has an edit the engine
+/// refused, and a key would go to a place that is off by it.
+enum EditorAwaitedPage: Equatable, Sendable {
+  case asked
+  /// The read failed: what the person is told, at each key that is not taken.
+  case failed(String)
+}
+
 extension EditorFileView {
-  public var headerStatus: EditorHeaderStatus {
+  /// What a header says of the file. "Saved" is said only of text the engine has and wrote to
+  /// the disk.
+  public var headerStatus: FileState {
     if file.conflicted { return .conflict }
     if saveStatus.failure != nil || refusal != nil { return .notSaved }
+    if awaitedPage != nil { return .notSaved }
     return file.dirty ? .unsaved : .saved
   }
 
@@ -173,6 +186,7 @@ extension EngineClient {
           $0.changedLines = result.changedLines
           $0.textRevision = nil
         }
+        await writingCounts.goFirst(fileId)
       } catch {
         guard editorWriteQueues[fileId]?.next?.key == batch.key else { return }
         // Only an answer of the engine refuses an edit; anything else leaves it to be sent again.
@@ -254,17 +268,47 @@ extension EngineClient {
   }
 
   /// The engine will not take the edits. In an editor pane they stay, and so does the text, until
-  /// the person discards them. A writing pane has nowhere to say it: it tells the person and
-  /// reads the engine's text.
+  /// the person discards them. A writing pane has nowhere to say it: it tells the person, gives
+  /// the edits up and reads the engine's text. That can be of the revision the view shows, so the
+  /// discard is counted: the view draws it again, and takes no key until then
+  /// (`EngineClient.mayType`).
   private func refuse(_ fileId: String, _ refusal: EditorEditRefusal, _ error: any Error) {
     guard let file = editorFiles[fileId]?.file, !isWriting(file) else {
       editorWriteQueues[fileId] = nil
+      updateEditor(fileId) {
+        $0.textDiscards += 1
+        $0.awaitedPage = .asked
+      }
       tell(error)
       scheduleEditorReload(fileId)
       return
     }
     halt(fileId, .refused)
     updateEditor(fileId) { $0.refusal = refusal }
+  }
+
+  /// The text without the edits a writing pane gave up cannot be read, as when the engine has the
+  /// file no more. The refused text stays, so typing is paused, and the person is told once here
+  /// and at each key. False when the pane waits for no page.
+  func pauseWithoutPage(_ fileId: String, _ error: any Error) -> Bool {
+    guard let awaited = editorFiles[fileId]?.awaitedPage else { return false }
+    let text = EditorEditRefusal.paused(error.localizedDescription)
+    updateEditor(fileId) { $0.awaitedPage = .failed(text) }
+    if awaited == .asked { tell(ClientFailure.editorCommand(text)) }
+    return true
+  }
+
+  /// A key was pressed in a writing pane whose text still has an edit the engine refused. While
+  /// the page without it is on its way nothing is said; the read ends by itself, and says so when
+  /// it failed (`ClientPolicy.requestTimeoutMs`). After that every key is answered.
+  func answerRefusedKey(_ fileId: String) {
+    guard let awaited = editorFiles[fileId]?.awaitedPage else { return }
+    if editorRefreshTasks[fileId] == nil { scheduleEditorReload(fileId) }
+    if case .failed(let text) = awaited {
+      tell(ClientFailure.editorCommand(text))
+    } else if !connected {
+      _ = pauseWithoutPage(fileId, ClientFailure.disconnected)
+    }
   }
 
   /// The person asks for what the engine refused to be sent again, once: another refusal pauses
@@ -363,12 +407,12 @@ extension EngineClient {
   }
 
   /// The connection is up, after its snapshot: sends what waited for it, and reads again the
-  /// pages that are not of the revision the engine has.
+  /// pages that are not of the revision the engine has, or have an edit it refused.
   func resumeEditorWrites() {
     for (fileId, view) in editorFiles {
       releaseEditorWrites(fileId)
       if !hasUnacknowledgedEdits(fileId), let page = view.viewport,
-        page.file.revision != view.file.revision
+        view.awaitedPage != nil || page.file.revision != view.file.revision
       {
         scheduleEditorReload(fileId)
       }
