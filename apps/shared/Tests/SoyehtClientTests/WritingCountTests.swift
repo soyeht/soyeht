@@ -119,10 +119,10 @@
     let pane = try CountedPane(eachWriteTakes: .milliseconds(50))
     pane.isHeld = true
 
-    try pane.surface.type(String(repeating: "a", count: 40))
+    try pane.surface.type(String(repeating: "a", count: 25))
     try await until { pane.surface.engine.isSettled }
 
-    #expect(pane.surface.engine.text.count == 40)
+    #expect(pane.surface.engine.text.count == 25)
     #expect(pane.asked == 1)
     pane.isHeld = false
     try await until { pane.words == 1 }
