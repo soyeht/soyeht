@@ -300,7 +300,7 @@ class PartsTests(unittest.TestCase):
         areas = {step_id: area for area, _, step_id in gate_list.gate_steps()}
         rows = hosted_gate.divide({step_id: areas[step_id] for step_id in rest})
         for row in rows:
-            self.assertEqual(row["runner"].startswith("macos"), row["part"] == hosted_gate.MAC_PART)
+            self.assertEqual(row["runner"].startswith("macos"), row["part"] not in hosted_gate.LINUX_PARTS)
         return {row["part"]: row["steps"].split(",") for row in rows}, rest
 
     def test_the_parts_and_the_text_steps_are_the_whole_tier_for_every_kind_of_change(self):
@@ -317,7 +317,7 @@ class PartsTests(unittest.TestCase):
         for files, parts in (
             (gate_list.DOCS_ONLY, {"checks"}),
             (gate_list.DESKTOP_ONLY, {"checks", "desktop"}),
-            (["apps/mac/Sources/A.swift"], {"checks", "mac"}),
+            (["apps/mac/Sources/A.swift"], {"checks", "mac-apps"}),
             (gate_list.ENGINE_CORE, {"checks", "engine", "mac"}),
         ):
             with self.subTest(files=files):
@@ -325,14 +325,20 @@ class PartsTests(unittest.TestCase):
         self.assertEqual(
             {step_id.split(":")[0] for step_id in self.parts_for("fast", ["contracts/protocol.json"])[0]["mac"]}, {"swift"})
 
-    def planned(self, files: list[str]) -> dict[str, list[str]]:
-        """The steps of each part, as the `plan` command divides a change of `files`."""
+    def planned(self, files: list[str], mac_only: bool = False) -> dict[str, list[str]]:
+        """The steps of each part, as the `plan` command divides a change of `files`; `self.log` has what it says."""
         areas = {step_id: area for area, _, step_id in gate_list.gate_steps()}
-        listed = {step_id: areas[step_id] for step_id in gate_list.listed_steps("fast", files, "--pr-text", "skip")}
-        with mock.patch.object(hosted_gate, "gate_step_areas", return_value=listed), \
-                mock.patch.object(hosted_gate, "changed_files", return_value=files), \
-                mock.patch.object(hosted_gate, "engine_test_args", return_value=""):
-            rows, _ = hosted_gate.plan(None, everything=False)
+        packages = gate_plan.read_workspaces(hosted_gate.ROOT)
+
+        def listed(_root, _command, tier, _only, _base):
+            return {step_id: areas[step_id] for step_id in gate_list.listed_steps(tier, files, "--pr-text", "skip")}
+
+        log = io.StringIO()
+        with mock.patch.object(hosted_gate, "gate_step_areas", side_effect=listed), \
+                mock.patch.object(hosted_gate, "build_plan", return_value=gate_plan.make_plan(files, *packages)), \
+                mock.patch.object(hosted_gate, "engine_test_args", return_value=""), contextlib.redirect_stderr(log):
+            rows, _ = hosted_gate.plan(None, everything=False, mac_only=mac_only)
+        self.log = log.getvalue()
         return {row["part"]: row["steps"].split(",") for row in rows}
 
     def test_the_mac_repeats_the_engine_lint_and_unit_tests_when_the_change_differs_on_macos(self):
@@ -358,6 +364,53 @@ class PartsTests(unittest.TestCase):
             with self.subTest(files=files):
                 self.assertNotIn("mac", self.planned(files))
 
+    SWIFT_TESTS = {"swift:check-swift", "swift:engine-binaries", "swift:test-shared"}
+    FULL_ON_A_MAC = SWIFT_TESTS | {"swift:test-dictation", "mac-app:build", "ios-app:build"}
+    CLIENT = "apps/shared/Sources/SoyehtClient/A.swift"
+
+    def test_a_swift_change_runs_the_full_steps_it_can_break_in_the_place_of_their_stand_ins(self):
+        lint, watch, dictation = "swift:format-lint", "swift:watchos-build", "swift:test-dictation"
+        for files, tests, apps in (
+            ([self.CLIENT], self.SWIFT_TESTS, {lint, dictation, "mac-app:build", "ios-app:build"}),
+            (["apps/shared/Sources/SoyehtTheme/A.swift"], self.SWIFT_TESTS, {lint, watch, dictation, "mac-app:build", "ios-app:build"}),
+            (["apps/dictation/Sources/A.swift"], None, {lint, dictation, "mac-app:build", "ios-app:build"}),
+            (["apps/mac/Sources/A.swift"], None, {lint, "mac-app:build"}),
+            (["apps/ios/Sources/A.swift"], self.SWIFT_TESTS, {lint, "ios-app:build"}),
+            (gate_list.ENGINE_CORE, {"swift:test-shared-fast"}, None),
+        ):
+            with self.subTest(files=files):
+                parts = self.planned(files)
+                self.assertEqual({part: set(ids) for part, ids in parts.items() if part.startswith("mac")},
+                                 {part: ids for part, ids in (("mac", tests), ("mac-apps", apps)) if ids})
+                # Nothing else of the fast tier is lost, and nothing runs twice.
+                steps = [step_id for ids in parts.values() for step_id in ids]
+                lost = set(gate_list.listed_steps("fast", files, "--pr-text", "skip")) - set(steps)
+                self.assertEqual(lost, {"swift:test-shared-fast", "swift:test-shared-build", "swift:test-shared-changed"} & lost)
+                self.assertEqual(bool(lost), "swift:test-shared" in steps)
+                self.assertEqual(len(steps), len(set(steps)))
+
+    def test_the_local_fast_gate_has_none_of_the_full_steps(self):
+        self.assertFalse(self.FULL_ON_A_MAC & set(gate_list.listed_steps("fast", [self.CLIENT, "apps/mac/Sources/A.swift"])))
+
+    def test_a_pull_request_into_another_branch_has_the_mac_parts_of_its_swift_code_and_nothing_else(self):
+        for files in ([self.CLIENT], ["apps/mac/Sources/A.swift"], [self.CLIENT, *gate_list.ENGINE_CORE, *gate_list.DESKTOP_ONLY]):
+            with self.subTest(files=files):
+                whole = self.planned(files)
+                self.assertEqual(self.planned(files, mac_only=True), {part: whole[part] for part in whole if part.startswith("mac")})
+        for files in (gate_list.DOCS_ONLY, gate_list.ENGINE_CORE, gate_list.DESKTOP_ONLY):
+            with self.subTest(files=files):
+                self.assertEqual(self.planned(files, mac_only=True), {})
+
+    def test_the_log_names_every_step_that_is_left_to_the_full_tier_and_why(self):
+        for files in (gate_list.DOCS_ONLY, [self.CLIENT], gate_list.ENGINE_CORE, ["scripts/hosted_gate.py"]):
+            with self.subTest(files=files):
+                steps = {step_id for ids in self.planned(files).values() for step_id in ids}
+                named = {step_id for line in self.log.splitlines() for step_id in line.rsplit(": ", 1)[1].split(", ")}
+                self.assertEqual(named, set(gate_list.listed_steps("full", files, "--pr-text", "skip")) - steps)
+                self.assertRegex(self.log, r"because the editor is measured on a VM of the owner: editor-performance:check\n")
+        # The last is a change of the gate, which asks for the full tier: what a hosted runner can run, it runs.
+        self.assertEqual(named, {"editor-performance:check", "android-app:build", "android-app:test"})
+
     def test_a_step_and_what_it_needs_are_in_one_part(self):
         parts, _ = self.parts_for("full", gate_list.ENGINE_CORE)
         part_of = {step_id: part for part, steps in parts.items() for step_id in steps}
@@ -380,11 +433,74 @@ class PartsTests(unittest.TestCase):
 
     def test_a_plan_of_everything_has_every_part_and_the_whole_workspace(self):
         parts, engine_tests = hosted_gate.plan(None, everything=True)
-        self.assertEqual({row["part"] for row in parts}, {*hosted_gate.LINUX_PARTS, hosted_gate.MAC_PART})
+        self.assertEqual({row["part"] for row in parts}, {*hosted_gate.LINUX_PARTS, *hosted_gate.MAC_PARTS, hosted_gate.MAC_PART})
+        # It fills the caches of main, and an app build has none.
+        self.assertFalse(self.FULL_ON_A_MAC & {step_id for row in parts for step_id in row["steps"].split(",")})
         self.assertEqual(engine_tests, "")
         mac = next(row for row in parts if row["part"] == hosted_gate.MAC_PART)["steps"].split(",")
         self.assertLessEqual(set(hosted_gate.MAC_ENGINE_STEPS), set(mac))
         self.assertIsNone(os.environ.get("SOYEHT_GATE_FILES_FROM"))
+
+
+class PartOutcomeTests(unittest.TestCase):
+    """A red gate says whether a test failed or nothing was tested, as the jobs of GitHub's API tell it."""
+
+    def job(self, conclusion: str, runner: int | None = 7, **steps: str) -> dict:
+        return {"id": 5, "run_id": 3, "name": "gate mac", "conclusion": conclusion, "runner_id": runner,
+                "steps": [{"name": name, "conclusion": result} for name, result in steps.items()]}
+
+    def test_each_end_of_a_part_is_told_from_the_others(self):
+        for job, expected in (
+            (self.job("success", checkout="success", Gate="success"), "passed"),
+            (self.job("failure", checkout="success", Gate="failure"), "FAILED in a step of the gate"),
+            (self.job("failure", checkout="failure", Gate="skipped"), "FAILED outside the gate's steps, at checkout"),
+            (self.job("cancelled", checkout="success", Gate="cancelled"), "was stopped (cancelled)"),
+            # Whatever GitHub concludes for it, a job that no runner took has none and no step.
+            (self.job("cancelled", runner=0), "never ran: no runner took it (cancelled)"),
+            (self.job("failure", runner=None), "never ran: no runner took it (failure)"),
+        ):
+            with self.subTest(expected=expected):
+                self.assertTrue(hosted_gate.part_outcome(job).startswith(expected), hosted_gate.part_outcome(job))
+
+    def test_a_part_that_waited_for_a_runner_when_another_failed_is_not_to_be_run_again(self):
+        waiting, failed = {**self.job("cancelled", runner=0), "name": "gate mac-apps"}, self.job("failure", Gate="failure")
+        self.assertIn("gh run rerun 3 --failed", hosted_gate.report_parts([waiting])[0][0])
+        self.assertIn("when another part failed", hosted_gate.report_parts([failed, waiting])[0][1])
+
+    def test_a_run_says_nothing_only_when_a_part_never_ran_and_none_failed(self):
+        passed, dropped = self.job("success", Gate="success"), self.job("cancelled", runner=0)
+        failed, late, stopped = (self.job(end, Gate=end) for end in ("failure", "timed_out", "cancelled"))
+        for jobs, untested in (
+            ([passed, dropped], True), ([dropped, dropped], True), ([passed, stopped, dropped], True),
+            ([failed, dropped], False), ([late, dropped], False), ([passed, stopped], False), ([passed, failed], False),
+            ([passed], False), ([], False), ([passed, {**dropped, "name": "plan"}], False),
+        ):
+            with self.subTest(jobs=[(job["name"], job["conclusion"], job["runner_id"]) for job in jobs]):
+                self.assertEqual(hosted_gate.report_parts(jobs)[1], untested)
+
+    def test_the_command_reports_the_parts_of_the_run_and_no_other_job(self):
+        jobs = [self.job("success", Gate="success"), {**self.job("cancelled", runner=0), "name": "gate mac-apps"},
+                {**self.job("failure"), "name": "merge-gate (base x)"}, {**self.job("success"), "name": "plan"}]
+        output = io.StringIO()
+        environment = {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "3"}
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        out = Path(folder.name) / "out"
+        with mock.patch.dict(os.environ, environment), contextlib.redirect_stdout(output), \
+                mock.patch.object(hosted_gate, "api", return_value=[{"jobs": jobs}]) as api:
+            self.assertEqual(hosted_gate.main(["parts", "--out", str(out)]), 0)
+        self.assertEqual(out.read_text(), "untested=true\n")
+        api.assert_called_once_with("repos/o/r/actions/runs/3/jobs?per_page=100")
+        lines = output.getvalue().splitlines()
+        self.assertEqual([line.split(":")[0] for line in lines], ["gate mac", "gate mac-apps", "No verdict"])
+        self.assertTrue(lines[-1].endswith("gh run rerun 3 --failed"))
+
+    def test_the_names_are_those_of_the_workflow(self):
+        self.assertEqual(WORKFLOW.count("\n    name: gate ${{ matrix.part }}\n"), 2)
+        for part in (*hosted_gate.LINUX_PARTS, *hosted_gate.MAC_PARTS, hosted_gate.MAC_PART):
+            self.assertTrue(hosted_gate.PART_JOB.fullmatch(f"gate {part}"))
+        self.assertIn(f"\n      - name: {hosted_gate.GATE_STEP}\n", WORKFLOW)
+        self.assertIn("DEVELOPER_DIR: ${{ startsWith(matrix.runner, 'macos') && ", WORKFLOW)
 
 
 class CacheTests(unittest.TestCase):
@@ -414,7 +530,7 @@ class CacheTests(unittest.TestCase):
             everything, lines = self.plan_command("--merge", cached=[])
         self.assertEqual((self.planned_base, everything, lines["base"]), (NEW, False, NEW))
         self.assertIn("BASE_OID: ${{ needs.plan.outputs.base }}\n", WORKFLOW)
-        self.assertIn("    needs: [plan, merge-gate, pr-text]\n", WORKFLOW)
+        self.assertIn("    needs: [plan, parts-outcome, merge-gate, pr-text]\n", WORKFLOW)
         self.assertIn("          gate-base: ${{ needs.plan.outputs.base }}\n", WORKFLOW)
         self.assertIn('gate --result "$GATE" --base "$GATE_BASE"', ACTION)
         self.assertIn("GATE_BASE: ${{ inputs.gate-base }}\n", ACTION)
@@ -488,12 +604,28 @@ class WorkflowTests(unittest.TestCase):
 
     def test_the_gate_is_green_only_when_the_plan_and_every_part_are(self):
         script = re.search(r"- name: Every part passed\n.*?run: \|\n(.*?)\n  #", WORKFLOW, re.DOTALL)[1]
-        self.assertIn("needs: [plan, part]", WORKFLOW)
+        self.assertIn("needs: [plan, part, parts-outcome]", WORKFLOW)
         for plan in ("success", "failure", "cancelled", "skipped", ""):
             for parts in ("success", "failure", "cancelled", "skipped", ""):
                 with self.subTest(plan=plan, parts=parts):
                     code = self.shell(script, PLAN=plan, PARTS=parts)
                     self.assertEqual(code == 0, plan == parts == "success")
+
+    def test_a_part_that_never_ran_gives_no_verdict_and_anything_else_does(self):
+        conditions = {job: re.search(rf"\n  {job}:\n.*?\n    if: (.*?)\n", WORKFLOW, re.DOTALL)[1]
+                      for job in ("parts-outcome", "merge-gate", "check-all")}
+        base = {"always()": True, "github.event_name": "pull_request", "github.event.pull_request.base.ref": "main",
+                "github.event.pull_request.state": "open", "needs.plan.result": "success"}
+        for part, untested, asks, judges in (
+            ("success", "", False, True), ("failure", "false", True, True), ("cancelled", "false", True, True),
+            ("cancelled", "true", True, False),
+            ("cancelled", "", True, True),  # what became of it could not be read: red
+        ):
+            with self.subTest(part=part, untested=untested):
+                contexts = {**base, "needs.part.result": part, "needs.parts-outcome.outputs.untested": untested}
+                self.assertEqual({job: bool(evaluate(text, contexts)) for job, text in conditions.items()},
+                                 {"parts-outcome": asks, "merge-gate": judges, "check-all": judges})
+        self.assertIn('hosted_gate.py parts --out "$GITHUB_OUTPUT"', WORKFLOW)
 
     def test_the_name_of_the_gate_job_carries_its_base(self):
         name = re.search(r"name: merge-gate\$\{\{ github\.event\.pull_request && format\('(.*?)', (\S+) \|\| '(\S+)'\)", WORKFLOW)
@@ -502,7 +634,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertTrue(hosted_gate.GATE_CHECK.fullmatch("merge-gate" + name[1].format(base)))
 
     def test_the_plan_and_the_parts_check_out_the_one_merge_commit_of_the_run(self):
-        jobs = WORKFLOW.split("\n  plan:\n")[1].split("\n  merge-gate:\n")[0]
+        jobs = WORKFLOW.split("\n  plan:\n")[1].split("\n  parts-outcome:\n")[0]
         self.assertEqual(len(re.findall(r"uses: actions/checkout@", jobs)), 2)
         self.assertIsNone(re.search(r"^\s+ref:", jobs, re.MULTILINE), "a ref can move between two jobs")
 

@@ -5,9 +5,10 @@
 //! held loudspeaker, and not for a microphone that another pane is opening.
 //!
 //! - A start is answered within `x-clientPolicy.voice.startDeadlineMs`. Past it the caller is told
-//!   there is no device and the start is given up: what the system brings back later is closed
-//!   before it plays or records, and a start that still waits for its turn never reaches the
-//!   system.
+//!   there is no device and the start is given up: a stream that is made too late is closed and
+//!   never started, one that the system held while it started is closed as soon as that call
+//!   returns, with nothing taken from it and nothing played, and a start that still waits for its
+//!   turn never reaches the system.
 //! - A device's next stream is made after its closing ones are closed.
 //! - While the system holds a call past a deadline, every new start, of either device, is refused
 //!   at once: nothing is queued and no thread is added. A held thread is never given up: the next

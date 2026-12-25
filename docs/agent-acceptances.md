@@ -125,8 +125,10 @@ log: on macOS always, because nothing there limits the programs to the loopback 
 skipped with that reason. `--install` fetches the missing pinned releases and checks their digests
 (`scripts/e2e_terminal_harnesses.py`). The run itself has no network beyond the loopback address
 (`loopbackOnly` in the report; `--require-loopback` fails where that is not so) and keeps only the
-environment a pane may see. `--require stand-in` fails when a harness that needs no
-login did not run, `--require all` when any did not. The acceptances are the functions of
+environment a pane may see. `/proc/<pid>/environ` of the rig's own process and of its parents still
+shows the environment they started with, so do not start it with a secret there.
+`--require stand-in` fails when a harness that needs no login did not run, `--require all` when any
+did not. The acceptances are the functions of
 `ACCEPTANCES`, run in order on one set of panes: a new one is a function of the `Rig` added there.
 The last one sends messages from another pane while each harness is at work: they are stored in
 order and over an engine restart, and, until the engine types them (contract 29), none reaches the
