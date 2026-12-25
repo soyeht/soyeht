@@ -169,10 +169,13 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
 
 @Test func aSecondPressWhileAnAnswerIsAppliedGivesNothing() {
   var answering = QuestionAnswering()
-  #expect(answering.begin())
-  #expect(!answering.begin() && answering.isGiving)
+  // `#expect` takes its value unchanged, so each press is made before it is judged.
+  let first = answering.begin()
+  let second = answering.begin()
+  #expect(first && !second && answering.isGiving)
   answering.end()
-  #expect(answering.begin(), "and the next question, or a retry, answers")
+  let next = answering.begin()
+  #expect(next, "and the next question, or a retry, answers")
 }
 
 @MainActor @Test func aFailureRaisedAsAQuestionGoesIsShownAfterIt() {
