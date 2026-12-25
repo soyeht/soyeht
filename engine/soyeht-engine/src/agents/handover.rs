@@ -302,7 +302,7 @@ fn queue_identified(state: &mut State, id: String, package: String, timestamp: &
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::{Changes, early_rows, state::tests::state};
+    use crate::agents::{early_rows, state::tests::state};
     use soyeht_protocol::limits;
 
     fn queued_ids(state: &State) -> Vec<String> {
@@ -353,24 +353,11 @@ mod tests {
     /// ended, so it may come back to the queue, and one has left the queue.
     #[test]
     fn a_package_leaves_out_what_is_queued_or_carried_and_was_written_already() {
-        let (mut core, root) = crate::test_panes::core_with_workspace("w");
-        crate::test_panes::insert_agent_pane(&mut core, &root, "agent", "w");
-        let saved = core.pane("agent").unwrap().stored.clone();
-        let mut state = core.agent_state("agent").unwrap();
-        let mut changes = Changes::default();
-        for text in ["queued", "carried", "delivered-one"] {
-            state
-                .enqueue(text.into(), PromptOrigin::Human, "now".into())
-                .unwrap();
-        }
+        let (core, root, mut state) =
+            early_rows::pane_with_rows(&["queued", "carried", "delivered-one"]);
         let ids = queued_ids(&state);
-        for prompt in state.queue.clone() {
-            early_rows::write(&mut state, 1, &prompt, &mut changes).unwrap();
-        }
         state.remove(&ids[2]).unwrap();
         state.carry(&ids[1..2]).unwrap();
-        core.commit_agent(saved, state.clone(), changes, None, serde_json::json!({}))
-            .unwrap();
         let (text, _) = package(&core.store, "agent", "/w", &state, "Next", false)
             .unwrap()
             .unwrap();
