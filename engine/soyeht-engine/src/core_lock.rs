@@ -89,11 +89,14 @@ fn lock_requested<'a>(
     let core = shared
         .lock()
         .map_err(|poisoned| poisoned_core(&poisoned.get_ref().hooks))?;
+    let watcher = core.hooks.watches_holds().then(|| Arc::clone(&core.hooks));
+    if let Some(watcher) = &watcher {
+        watcher.lock_taken(purpose);
+    }
     let acquired = Instant::now();
     hold_cost::start();
     METHOD.with(|name| name.set(""));
     let kick = (!crate::tick::OWN_HOLDS.contains(&purpose)).then(|| core.background.kicker());
-    let watcher = core.hooks.watches_holds().then(|| Arc::clone(&core.hooks));
     Ok(CoreGuard {
         core,
         _forbidden: soyeht_process::forbid(HOLDER),
@@ -190,6 +193,7 @@ impl Drop for Hold {
                 observation.purpose,
                 observation.method,
                 observation.held,
+                &observation.costs,
                 observation.waited,
             );
         }

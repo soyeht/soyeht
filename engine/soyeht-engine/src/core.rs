@@ -491,7 +491,7 @@ impl Core {
             if pending {
                 self.watch_orphan_input(operation_key);
             } else if !crate::agents::delivery::receipt_pending(&self.store, &operation_key)?
-                && !self.languages.has_pending_write(&operation_key)
+                && !self.languages.keeps_receipt(&operation_key)
             {
                 // Nobody waits for it: an unconfirmed receipt is reconciled at the next link.
                 self.send_later(Request::ConfirmInput { operation_key });

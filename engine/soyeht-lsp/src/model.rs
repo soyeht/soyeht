@@ -1,9 +1,6 @@
 use crate::{Error, Result};
 use serde_json::Value;
-use soyeht_protocol::{DiagnosticSeverity, FileSymbolKind, limits};
-
-/// The longest `source` of a diagnostic, in characters: its `maxLength` in the contract.
-const DIAGNOSTIC_SOURCE_CHARS: usize = 128;
+use soyeht_protocol::FileSymbolKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Position {
@@ -21,14 +18,6 @@ pub struct Range {
 pub struct Location {
     pub uri: String,
     pub range: Range,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Diagnostic {
-    pub range: Range,
-    pub severity: DiagnosticSeverity,
-    pub message: String,
-    pub source: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -71,32 +60,6 @@ pub(crate) fn location(value: &Value) -> Result<Location> {
                 .get("range")
                 .ok_or(Error::InvalidPayload("location range"))?,
         )?,
-    })
-}
-
-pub(crate) fn diagnostic(value: &Value) -> Result<Diagnostic> {
-    let severity = match value.get("severity").and_then(Value::as_u64).unwrap_or(3) {
-        1 => DiagnosticSeverity::Error,
-        2 => DiagnosticSeverity::Warning,
-        3 => DiagnosticSeverity::Information,
-        4 => DiagnosticSeverity::Hint,
-        _ => return Err(Error::InvalidPayload("diagnostic severity")),
-    };
-    Ok(Diagnostic {
-        range: range(
-            value
-                .get("range")
-                .ok_or(Error::InvalidPayload("diagnostic range"))?,
-        )?,
-        severity,
-        message: cut(
-            string(value, "message")?.ok_or(Error::InvalidPayload("message"))?,
-            limits::DIAGNOSTIC_MESSAGE_CHARS,
-        ),
-        source: cut(
-            string(value, "source")?.unwrap_or_default(),
-            DIAGNOSTIC_SOURCE_CHARS,
-        ),
     })
 }
 

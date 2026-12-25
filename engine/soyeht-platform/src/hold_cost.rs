@@ -17,9 +17,9 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cost {
     /// A SQLite statement other than a `COMMIT`: its lifetime from the first step to the reset,
-    /// so it includes the Rust code that runs between its steps (a row callback, a nested query)
-    /// as well as the engine's own work. Statements that nest are summed, so their parts are
-    /// counted twice. A write outside an explicit transaction commits inside its own `INSERT`, and
+    /// so it includes the Rust code that runs between its steps (a row callback) as well as the
+    /// engine's own work. What runs between them and is charged itself (a nested query, a read of a
+    /// segment file) is not in it, so no moment is charged twice. A write outside an explicit transaction commits inside its own `INSERT`, and
     /// that wait is charged here and not to [`Cost::Commit`]; so is a `BEGIN IMMEDIATE` that waits
     /// for another writer.
     Sql,
@@ -67,14 +67,35 @@ impl Costs {
 /// finishes (a connection that is closed under it) cannot grow the stack past this.
 const OPEN_STATEMENTS: usize = 64;
 
+struct Statement {
+    started: Instant,
+    cost: Cost,
+    /// The time of what ran between its steps and was charged itself.
+    inside: Duration,
+}
+
 #[derive(Default)]
 struct Account {
     costs: Costs,
     /// Statements started and not yet finished, newest last: they nest, as an iteration that runs
     /// another query inside its loop.
-    statements: Vec<(Instant, Cost)>,
+    statements: Vec<Statement>,
     /// Depth of [`timed`] calls in progress, so a call inside another is charged once.
     timing: u32,
+}
+
+impl Account {
+    /// Charges `own` of the `took` that something lasted. Inside a [`timed`] call nothing is charged:
+    /// the call has all of its time.
+    fn charge(&mut self, cost: Cost, took: Duration, own: Duration) {
+        if self.timing > 0 {
+            return;
+        }
+        self.costs.add(cost, own);
+        if let Some(outer) = self.statements.last_mut() {
+            outer.inside = outer.inside.saturating_add(took);
+        }
+    }
 }
 
 thread_local! {
@@ -117,19 +138,13 @@ pub fn timed<T>(cost: Cost, work: impl FnOnce() -> T) -> T {
     if !is_holding() {
         return work();
     }
-    let mut outermost = false;
-    with_account(|account| {
-        outermost = account.timing == 0;
-        account.timing += 1;
-    });
+    with_account(|account| account.timing += 1);
     let started = Instant::now();
     let value = work();
     let took = started.elapsed();
     with_account(|account| {
         account.timing = account.timing.saturating_sub(1);
-        if outermost {
-            account.costs.add(cost, took);
-        }
+        account.charge(cost, took, took);
     });
     value
 }
@@ -161,7 +176,11 @@ pub fn statement_started(commit: bool) {
     let cost = if commit { Cost::Commit } else { Cost::Sql };
     with_account(|account| {
         if account.statements.len() < OPEN_STATEMENTS {
-            account.statements.push((Instant::now(), cost));
+            account.statements.push(Statement {
+                started: Instant::now(),
+                cost,
+                inside: Duration::ZERO,
+            });
         }
     });
 }
@@ -169,8 +188,9 @@ pub fn statement_started(commit: bool) {
 /// The statement that began last has finished.
 pub fn statement_ended() {
     with_account(|account| {
-        if let Some((started, cost)) = account.statements.pop() {
-            account.costs.add(cost, started.elapsed());
+        if let Some(ended) = account.statements.pop() {
+            let took = ended.started.elapsed();
+            account.charge(ended.cost, took, took.saturating_sub(ended.inside));
         }
     });
 }
@@ -191,6 +211,29 @@ mod tests {
     use std::thread;
 
     const PAUSE: Duration = Duration::from_millis(20);
+
+    #[test]
+    fn what_runs_inside_a_statement_is_charged_once() {
+        let whole = Instant::now();
+        start();
+        statement_started(false);
+        thread::sleep(PAUSE);
+        statement_started(true);
+        thread::sleep(PAUSE);
+        statement_ended();
+        timed(Cost::Segment, || {
+            statement_started(false);
+            thread::sleep(PAUSE);
+            statement_ended();
+        });
+        statement_ended();
+        let costs = finish();
+        for part in [costs.sql, costs.commit, costs.segment] {
+            assert!(part >= PAUSE, "{costs:?}");
+        }
+        let charged = costs.sql + costs.commit + costs.segment;
+        assert!(charged <= whole.elapsed(), "{costs:?}");
+    }
 
     #[test]
     fn time_is_charged_to_its_cost_while_a_hold_is_measured() {
