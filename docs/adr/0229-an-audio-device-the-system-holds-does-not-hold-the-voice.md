@@ -28,8 +28,9 @@ with one audio thread and a deadline (contract 20, section 4).
   the process ends with whatever the system still holds, and the system takes the device back.
 - **"Held"** is a start that met its deadline while its opening thread was still in a call of the system, or
   still waiting for a close that the system holds. It lasts until that call returns.
-- **The deadline is `x-clientPolicy.voice.startDeadlineMs`.** Past it the start is given up and what comes late
-  is closed before it plays or records. A start that is given up or refused shows "There is no loudspeaker." or
+- **The deadline is `x-clientPolicy.voice.startDeadlineMs`.** Past it the start is given up. A stream that is
+  made too late is closed and never started; one that the system held while it started is closed as soon as that
+  call returns, with nothing taken from it and nothing played. A start that is given up or refused shows "There is no loudspeaker." or
   "There is no microphone to listen with.", and while a call is held every new start, of either device, is refused
   at once. A held thread is never abandoned or replaced, so a retry adds no thread.
 - **A stop closes the microphone from the thread that asks**, through the `Cutoff` of its `MicSink`, and the
