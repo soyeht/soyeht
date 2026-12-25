@@ -2,9 +2,10 @@ use super::{
     disk_effects::job_key,
     persistence::{next_revision, stored_version},
     save_failure::ReadOnly,
-    service::{FileSystemPort, read_disk_from, resolve_in},
+    service::{FileSystemPort, ResolvedPath, read_disk_from, resolve_in},
 };
 use crate::{
+    agents::filesystem,
     core::Core,
     errors::{self, Result},
     model,
@@ -13,8 +14,8 @@ use crate::{
 use serde_json::{Value, json};
 use soyeht_protocol::{
     Actor, DiffHunk, EditorReviewCommentParams, EditorReviewCommentResult, EditorReviewParams,
-    EditorReviewResult, FileAuthor, PaneState, Role, TextPosition, TextRange, event, method,
-    shared_text::SharedText,
+    EditorReviewResult, ErrorKind, FileAuthor, PaneState, Role, TextPosition, TextRange, event,
+    method, shared_text::SharedText,
 };
 use soyeht_store::{
     database::Change,
@@ -53,10 +54,10 @@ pub(crate) struct AgentWrite {
     workspace_root: PathBuf,
     file_id: String,
     relative_path: String,
-    /// The revisions of the file and of its disk text when the write was decided.
-    revisions: (u64, u64),
     /// The text the editor knows the disk to hold.
     known: SharedText,
+    /// The revision of the editor's file when the write was decided.
+    revision: u64,
     content: SharedText,
     pane_id: String,
     author: FileAuthor,
@@ -71,7 +72,10 @@ impl AgentWrite {
     /// Puts the text on the disk if the disk still holds what the editor knew. A write that began
     /// before the engine stopped (`recovering`) is only looked for.
     pub(crate) fn run(&self, recovering: bool) -> Result<()> {
-        let path = resolve_in(&*self.files, &self.workspace_root, &self.relative_path)?.canonical;
+        let path = resolve_in(&*self.files, &self.workspace_root, &self.relative_path)?;
+        // Again: a folder may have become a link since the write was decided.
+        refuse_control(&path)?;
+        let path = path.canonical;
         let written = if recovering {
             read_disk_from(&*self.files, &path)? == self.content
         } else {
@@ -111,6 +115,7 @@ impl Core {
         let Some(resolved) = self.editor.resolve_absolute_if_contained(root, path)? else {
             return Ok(None);
         };
+        refuse_control(&resolved)?;
         let Some(file) = self
             .store
             .editor_file_for_path(&workspace.workspace_id, &resolved.relative)
@@ -126,27 +131,28 @@ impl Core {
                 "Agent write requires a clean editor file",
             ));
         }
-        self.review_baseline(&file, pane_id)?;
+        self.review_baseline(&file, file.revision, pane_id)?;
         Ok(Some(AgentWrite {
             files: Arc::clone(&self.editor.files),
             workspace_root: root.to_owned(),
-            revisions: (file.revision, file.disk_revision),
             file_id: file.file_id,
             relative_path: file.relative_path,
             known: file.disk_text,
+            revision: file.revision,
             content: content.into(),
             pane_id: pane_id.into(),
             author: self.agent_file_author(pane_id)?,
         }))
     }
 
-    /// The text the agent's review of `file` starts from.
-    fn review_baseline(&self, file: &EditorFile, pane_id: &str) -> Result<String> {
+    /// The text the agent's review of `file` starts from. An earlier review of the same agent goes
+    /// on if it is that of `revision`.
+    fn review_baseline(&self, file: &EditorFile, revision: u64, pane_id: &str) -> Result<String> {
         let previous = self
             .store
             .editor_agent_review(&file.file_id)
             .map_err(errors::storage)?;
-        review_baseline(previous.as_ref(), file, pane_id)
+        review_baseline(previous.as_ref(), file, revision, pane_id)
     }
 
     /// What the editor records of `write`, whose text is on the disk. `None` when there is nothing
@@ -165,13 +171,14 @@ impl Core {
         let Some(mut file) = current.filter(|file| file.disk_text != write.content) else {
             return Ok(None);
         };
-        if (file.revision, file.disk_revision) != write.revisions {
+        let Some(baseline) = self.baseline_after_write(&file, write)? else {
             // Somebody typed in it meanwhile. That text does not have the agent's, so it is judged
             // as a draft whose file changed on the disk: both are kept, and the person chooses.
             self.apply_disk_change(file, write.content.clone(), self.now_ms())?;
             return Ok(None);
-        }
-        let baseline = self.review_baseline(&file, &write.pane_id)?;
+        };
+        file.draft_text = None;
+        file.draft_author = None;
         file.revision = next_revision(file.revision)?;
         file.disk_revision = next_revision(file.disk_revision)?;
         file.disk_text = write.content.clone();
@@ -197,6 +204,26 @@ impl Core {
             },
             events,
         }))
+    }
+
+    /// The text the review of `write` starts from, or `None` when the editor's file is no longer
+    /// the one the write replaced. What was typed and undone meanwhile left it as it was.
+    fn baseline_after_write(
+        &self,
+        file: &EditorFile,
+        write: &AgentWrite,
+    ) -> Result<Option<String>> {
+        let undone = |draft: &SharedText| *draft == write.known;
+        if file.conflict_text.is_some()
+            || file.disk_text != write.known
+            || !file.draft_text.as_ref().is_none_or(undone)
+        {
+            return Ok(None);
+        }
+        match self.review_baseline(file, write.revision, &write.pane_id) {
+            Err(error) if errors::kind(&error) == ErrorKind::StaleVersion => Ok(None),
+            baseline => baseline.map(Some),
+        }
     }
 
     pub(crate) fn install_agent_write(&mut self, write: AgentWriteChange) {
@@ -318,12 +345,10 @@ impl Core {
         connection: &str,
         request: &EditorReviewCommentParams,
     ) -> Result<(String, String)> {
-        let author = self.file_author(connection)?;
-        if !matches!(author.actor.role, Role::HumanLocal | Role::HumanDevice) {
-            return Err(errors::forbidden_role(
-                "Only a person may request an editor review change",
-            ));
-        }
+        self.require_person(
+            connection,
+            "Only a person may request an editor review change",
+        )?;
         let body = request.body.trim();
         if body.is_empty() {
             return Err(errors::invalid("Review comment must not be empty"));
@@ -446,15 +471,25 @@ impl ResolvedReview {
     }
 }
 
+/// Refuses a path that really leads into a repository's control folder: a link of the project may
+/// name the folder without its name.
+fn refuse_control(resolved: &ResolvedPath) -> Result<()> {
+    if filesystem::is_repository_control(Path::new(""), Path::new(&resolved.relative)) {
+        return Err(filesystem::control_refusal());
+    }
+    Ok(())
+}
+
 fn review_baseline(
     review: Option<&EditorAgentReview>,
     file: &EditorFile,
+    revision: u64,
     pane_id: &str,
 ) -> Result<String> {
     let Some(review) = review else {
         return Ok(file.disk_text.to_string());
     };
-    if review.pane_id != pane_id || review.revision != file.revision {
+    if review.pane_id != pane_id || review.revision != revision {
         return Err(errors::stale_version(
             "Another editor review must be resolved first",
         ));

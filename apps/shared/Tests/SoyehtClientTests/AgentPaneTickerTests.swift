@@ -31,7 +31,7 @@ private func tool(_ id: String, _ title: String, _ status: ToolStatus) -> Transc
     let snapshot = AgentACPTickerSource().snapshot(
       for: AgentTickerContext(
         pane: pane(state: .idle, title: item["title"].string, activePromptId: nil), view: view,
-        turnStartedAt: nil, now: start))
+        turnStartedAt: nil, now: start, root: item["root"].string))
     #expect(
       snapshot.items.map(\.text) == (item["items"].array ?? []).compactMap(\.string),
       "\(item["name"].string ?? "")")

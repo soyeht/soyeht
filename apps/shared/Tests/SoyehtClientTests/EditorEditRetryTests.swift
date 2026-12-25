@@ -67,10 +67,11 @@ private func queue(typed: String...) -> EditorWriteQueue {
 }
 
 /// Every request that changes the text of a file the client holds, other than a keystroke:
-/// `.fileWrite` is the substitution of the Vim mode.
+/// `.fileWrite` is the substitution of the Vim mode, and `.fileSave` puts the disk's text in the
+/// place of the draft when it says so (`keep`).
 let commandsThatChangeTheText: [RequestMethod] = [
-  .fileWrite, .fileFormat, .fileRevert, .fileUndo, .fileRedo, .fileReplace, .fileSearch,
-  .editorReviewAccept, .editorReviewReject, .writingFormat, .writingVariantSelect,
+  .fileWrite, .fileSave, .fileFormat, .fileRevert, .fileUndo, .fileRedo, .fileReplace,
+  .fileSearch, .editorReviewAccept, .editorReviewReject, .writingFormat, .writingVariantSelect,
   .writingVariantRemove,
 ]
 
@@ -108,9 +109,10 @@ func aCommandThatChangesTheTextSendsWhatIsHeldFirst(method: RequestMethod) async
   #expect(command.method == method)
   #expect(command.lines == ["one!"])
   // One made on a version or a hunk the person saw keeps the revision they saw it on, and a
-  // replacement in the project names none.
+  // replacement in the project and a plain save name none.
   let named: [RequestMethod: String] = [
     .fileRevert: shown, .editorReviewAccept: shown, .editorReviewReject: shown, .fileSearch: "",
+    .fileSave: "",
   ]
   #expect(command.base == named[method] ?? engine.document.revision)
 }
@@ -147,6 +149,34 @@ func aCommandThatChangesTheTextSendsWhatIsHeldFirst(method: RequestMethod) async
   #expect(client.problem == nil)
 }
 
+/// A key typed over a conflict got no answer, and the person keeps their draft: the key is part of
+/// it, so it goes first. While it cannot be sent nothing is kept, and the conflict stays.
+@MainActor @Test func keepingTheDraftSendsFirstWhatGotNoAnswer() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  let client = engine.client
+  try await engine.openWithADraft()
+  engine.changeOnDisk(["theirs"])
+  client.upsertEditor(engine.document)
+  let shown = engine.document.revision
+  engine.unreadableAnswer = ClientFailure.invalidFrame
+  engine.type("?", line: 0, column: 4)
+  await client.settleEditorWrites("file-1")
+  await #expect {
+    try await client.keepEditorDraft(fileId: "file-1", baseRevision: shown)
+  } throws: {
+    $0.localizedDescription == ClientPolicy.editorEditsHeld
+  }
+  #expect(engine.conflicted)
+  #expect(engine.lines == ["one!"])
+
+  engine.unreadableAnswer = nil
+  try await client.keepEditorDraft(fileId: "file-1", baseRevision: shown)
+  #expect(engine.lines == ["one!?"])
+  #expect(!engine.conflicted)
+  #expect(!client.hasUnacknowledgedEdits("file-1"))
+  #expect(engine.view?.refusal == nil)
+}
+
 /// The key is on its way when the command comes: the substitution reads the text with it.
 @MainActor @Test func aSubstitutionWaitsForTheKeyThatIsOnItsWay() async throws {
   let engine = FakeFileEngine(lines: ["one"])
@@ -169,6 +199,7 @@ func aCommandThatChangesTheTextSendsWhatIsHeldFirst(method: RequestMethod) async
     case .fileWrite:
       _ = try await client.substituteEditorFile(
         fileId: "file-1", pattern: "one!", replacement: "two", everyMatch: true)
+    case .fileSave: try await client.saveEditorFile("file-1")
     case .fileFormat: _ = try await client.formatEditorFile("file-1")
     case .fileRevert:
       _ = try await client.revertEditorFile("file-1", versionId: "v", baseRevision: shown)
