@@ -178,6 +178,28 @@
     #expect(dark.isEmpty, "dark rows at \(dark)")
   }
 
+  /// What a snapshot of a view of `size` points gives on a screen of `scale` pixels per point.
+  private func snapshot(of size: CGSize, scale: Int) throws -> NSImage {
+    let context = try #require(
+      CGContext(
+        data: nil, width: Int(size.width) * scale, height: Int(size.height) * scale,
+        bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue))
+    return NSImage(cgImage: try #require(context.makeImage()), size: size)
+  }
+
+  @Test @MainActor func aScreenshotKeepsTheBudgetInThePixelsOfItsScreen() throws {
+    let pane = CGSize(width: 1_440, height: 900)
+    for (scale, wide, high) in [(1, 1_440, 900), (2, 2_529, 1_581)] {
+      let sent = try WebPageReader.withinBudget(try snapshot(of: pane, scale: scale))
+
+      // Read as the PNG encoder reads it.
+      let bitmap = try #require(sent.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) })
+      #expect(bitmap.pixelsWide == wide && bitmap.pixelsHigh == high, "at \(scale)")
+      #expect(sent.size == pane)
+    }
+  }
+
   @Test @MainActor func aReadScrollsTheInnerScrollerWhenTheDocumentDoesNotScroll() async throws {
     let fixture = await WebPageFixture.loaded(WebTestPages.innerScroller())
 
