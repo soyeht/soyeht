@@ -27,7 +27,7 @@ use std::{
 /// How long the answers wait after a question is told, the time for the dialog to be drawn and for
 /// the hook of another question of the same reply to arrive (ADR 0194 has the measured times), and
 /// the least time between two looks for it.
-const LOOK_AFTER_MS: i64 = 750;
+pub(super) const LOOK_AFTER_MS: i64 = 750;
 /// After a look that took this long, a pane is not looked at again for this many times as long, so
 /// the looks of one pane take at most a quarter of one background worker however it writes.
 const REST_FACTOR: u32 = 3;
@@ -39,9 +39,9 @@ const SLOW_LOOKS: u8 = 3;
 /// How long a look replays the screen.
 const LOOK_TIME: Duration = Duration::from_secs(1);
 /// The whole of the look an answer waits for, with its turn on a thread.
-const ANSWER_DEADLINE: Duration = Duration::from_secs(5);
+pub(super) const ANSWER_DEADLINE: Duration = Duration::from_secs(5);
 /// How many looks an answer takes while output keeps arriving as it looks.
-const ANSWER_LOOKS: u8 = 3;
+pub(super) const ANSWER_LOOKS: u8 = 3;
 
 /// The failures to tell the clients of offered answers, so one that repeats is logged once.
 static UNTOLD: Mutex<Streak> = Mutex::new(Streak::once());
@@ -54,6 +54,13 @@ pub(super) struct At {
     through: u64,
     rows: u16,
     cols: u16,
+}
+
+impl At {
+    /// Whether the pane wrote between `earlier` and this moment.
+    pub(super) fn wrote_since(self, earlier: Self) -> bool {
+        self.through > earlier.through
+    }
 }
 
 /// What a look saw.
@@ -113,7 +120,7 @@ struct Question {
 
 impl Question {
     fn seen(&self) -> Seen {
-        match self.look.rows(self.within) {
+        match self.look.rows(self.within, None) {
             Ok(rows) if self.dialog.shows(&rows, &self.line) => Seen::Shown,
             Ok(_) => Seen::NotShown,
             Err(gave_up) => Seen::GaveUp(gave_up),
@@ -121,16 +128,28 @@ impl Question {
     }
 }
 
-/// The pane's output and size now, and the dialog and line of the question held on it.
-pub(super) fn question(core: &Core, pane_id: &str) -> Option<(At, &'static ShownDialog, String)> {
-    let prompt = core.rendered_views().prompts.get(pane_id)?;
+/// The pane's output and size now.
+pub(super) fn now_at(core: &Core, pane_id: &str) -> Option<At> {
     let running = core.panes.get(pane_id)?;
     let pane = &running.stored.pane;
-    let at = At {
+    Some(At {
         through: running.screen.next_offset(),
         rows: u16::try_from(pane.rows).ok()?,
         cols: u16::try_from(pane.cols).ok()?,
-    };
+    })
+}
+
+/// What a look at the screen the pane had `at` then reads, copied under the lock, and the time it
+/// is given.
+pub(super) fn copy_of(core: &Core, pane_id: &str, at: At) -> Option<(Look, Duration)> {
+    let look = core.panes.get(pane_id)?.screen.look(at.rows, at.cols);
+    Some((look, core.hooks.screen_look_limit().unwrap_or(LOOK_TIME)))
+}
+
+/// The pane's output and size now, and the dialog and line of the question held on it.
+pub(super) fn question(core: &Core, pane_id: &str) -> Option<(At, &'static ShownDialog, String)> {
+    let prompt = core.rendered_views().prompts.get(pane_id)?;
+    let at = now_at(core, pane_id)?;
     Some((at, prompt.shown?, prompt.summary.clone()))
 }
 
@@ -141,12 +160,12 @@ fn copied(
     dialog: &'static ShownDialog,
     line: String,
 ) -> Option<Question> {
-    let look = core.panes.get(pane_id)?.screen.look(at.rows, at.cols);
+    let (look, within) = copy_of(core, pane_id, at)?;
     Some(Question {
         look,
         dialog,
         line,
-        within: core.hooks.screen_look_limit().unwrap_or(LOOK_TIME),
+        within,
     })
 }
 

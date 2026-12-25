@@ -62,6 +62,7 @@ public enum ClientPolicy {
     public static let renderedInputPasteEnd = "\u{001b}[201~"
     public static let renderedInputSubmit = "\r"
     public static let renderedInputInterrupt = "\u{001b}"
+    public static let renderedInputInterruptReported = "\u{001b}[27u"
     public static let capsWaitingMessages = 1000
     public static let capsFileLinks = 128
     public static let capsWebLinks = 128
