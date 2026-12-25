@@ -1179,6 +1179,8 @@ pub enum PowerState {
     Unsupported,
     #[serde(rename = "failed")]
     Failed,
+    #[serde(rename = "needs_approval")]
+    NeedsApproval,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -1886,6 +1888,8 @@ pub enum ToolStatus {
     Completed,
     #[serde(rename = "failed")]
     Failed,
+    #[serde(rename = "cancelled")]
+    Cancelled,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -3624,6 +3628,8 @@ pub struct ConfigOptionUpdate {
     pub local_id: Id,
     #[serde(rename = "options")]
     pub options: Vec<ConfigOption>,
+    #[serde(rename = "text", skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
@@ -5157,6 +5163,12 @@ pub struct FileWriteResult {
 pub struct FileSaveParams {
     #[serde(rename = "fileId")]
     pub file_id: Id,
+    #[serde(rename = "keep", skip_serializing_if = "Option::is_none")]
+    pub keep: Option<FileConflictChoice>,
+    #[serde(rename = "baseRevision", skip_serializing_if = "Option::is_none")]
+    pub base_revision: Option<Decimal>,
+    #[serde(rename = "diskRevision", skip_serializing_if = "Option::is_none")]
+    pub disk_revision: Option<Decimal>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FileSaveResult {
@@ -5812,6 +5824,13 @@ pub struct FileSaveFailedEvent {
     pub reason: EditorSaveFailure,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum FileConflictChoice {
+    #[serde(rename = "draft")]
+    Draft,
+    #[serde(rename = "disk")]
+    Disk,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FileConflictEvent {
     #[serde(rename = "eventId")]
     pub event_id: Decimal,
@@ -5912,6 +5931,8 @@ pub enum EngineCapability {
     SessionMove,
     #[serde(rename = "view-say")]
     ViewSay,
+    #[serde(rename = "conflict-choice")]
+    ConflictChoice,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WebInteractionMode {

@@ -718,6 +718,7 @@ impl Core {
             EngineCapability::Avatars,
             EngineCapability::SessionMove,
             EngineCapability::ViewSay,
+            EngineCapability::ConflictChoice,
         ];
         if self.push.enabled() {
             offered.push(EngineCapability::Push);

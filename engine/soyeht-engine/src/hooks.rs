@@ -21,6 +21,11 @@ use soyeht_ink::Recognizer;
 use soyeht_usage::host::Host;
 use std::sync::Arc;
 
+/// The seconds of a limit that the contract counts in days.
+pub(crate) const fn days_in_seconds(days: usize) -> u64 {
+    days as u64 * 86400
+}
+
 pub trait Hooks: Send + Sync {
     /// Ends the process with `code`. The engine calls it when it cannot go on, for example on a
     /// poisoned Core lock (ADR 0159), so that the service manager starts a new one. A test
@@ -49,6 +54,19 @@ pub trait Hooks: Send + Sync {
     /// thread that does not hold the Core lock (ADR 0079). `method` is the request's. A test holds
     /// one request there and sees that the others, and terminal output, go on.
     fn before_disk_work(&self, _method: &str) {}
+
+    /// How long the files of a message may take, in place of the engine's own. A test that holds
+    /// them back shortens it, so that it does not wait for as long as a person does.
+    fn prompt_files_wait(&self) -> Option<std::time::Duration> {
+        None
+    }
+
+    /// Runs in the job that writes the output of the terminal pane `pane` to its segment file, just
+    /// before the write and off the Core lock (ADR 0095); an error fails that write. A test holds
+    /// the write of one pane there, or has the disk refuse it.
+    fn before_segment_write(&self, _pane: &str) -> Result<()> {
+        Ok(())
+    }
 
     /// The file that says an administrator manages the servers of Claude Code (ADR 0165), in place
     /// of the system's. A test points it into its own folder, so the machine it runs on does not
@@ -204,7 +222,7 @@ pub trait Hooks: Send + Sync {
 
     /// The seconds a target's `arrived` move waits to be started before it is cancelled.
     fn move_stage_sec(&self) -> u64 {
-        soyeht_protocol::limits::MOVE_STAGE_DAYS as u64 * 86400
+        days_in_seconds(soyeht_protocol::limits::MOVE_STAGE_DAYS)
     }
 
     /// How long a language server that nothing needs stays running before it is stopped, in

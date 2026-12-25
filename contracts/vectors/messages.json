@@ -2787,6 +2787,7 @@
   },
   {"name": "PowerStatusParams", "type": "PowerStatusParams", "value": {}},
   {"name": "PowerState", "type": "PowerState", "value": "held"},
+  {"name": "PowerState:needs_approval", "type": "PowerState", "value": "needs_approval"},
   {"name": "PowerPauseReason", "type": "PowerPauseReason", "value": "battery_floor"},
   {
     "name": "PowerStatus:paused",
@@ -2797,6 +2798,25 @@
       "pausedReason": "battery_floor",
       "lidCovered": false,
       "batteryPercent": 20
+    }
+  },
+  {
+    "name": "PowerStatus:needs_approval with no agent working",
+    "type": "PowerStatus",
+    "value": {
+      "keepAwake": true,
+      "state": "needs_approval",
+      "releaseAt": "2026-01-01T00:02:00.000Z",
+      "lidCovered": false
+    }
+  },
+  {
+    "name": "PowerStatus:needs_approval",
+    "type": "PowerStatus",
+    "value": {
+      "keepAwake": true,
+      "state": "needs_approval",
+      "lidCovered": false
     }
   },
   {
@@ -9126,6 +9146,11 @@
     }
   },
   {
+    "name": "FileConflictChoice",
+    "type": "FileConflictChoice",
+    "value": "draft"
+  },
+  {
     "name": "FileDiagnosticsParams",
     "type": "FileDiagnosticsParams",
     "value": {
@@ -9579,6 +9604,16 @@
     "type": "FileSaveParams",
     "value": {
       "fileId": "x"
+    }
+  },
+  {
+    "name": "FileSaveParams:keep",
+    "type": "FileSaveParams",
+    "value": {
+      "fileId": "x",
+      "keep": "disk",
+      "baseRevision": "3",
+      "diskRevision": "2"
     }
   },
   {
