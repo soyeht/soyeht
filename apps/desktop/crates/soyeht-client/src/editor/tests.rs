@@ -3,7 +3,8 @@
 use super::{commands::PageRequest, selection::Motion};
 use crate::{
     Command, Effect, Event, Snapshot, State,
-    testing::{event, pane, workspace},
+    editor::Unsent,
+    testing::{answer, event, fail_write, pane, workspace},
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{EventName, FileReadResult, Pane, TextEdit, TextPosition};
@@ -41,6 +42,7 @@ pub(super) fn read(
 pub(super) fn written(file: &str, pane_id: &str, revision: u64, lines: u32) -> Event {
     Event::Editor(super::EditorEvent::Written {
         file_id: file.into(),
+        key: String::new(),
         result: Box::new(
             serde_json::from_value(json!({
                 "file": doc(file, pane_id, revision, lines, true), "changedLines": [0]
@@ -102,6 +104,18 @@ pub(super) fn writes(effects: &[Effect]) -> Vec<(String, Vec<TextEdit>)> {
 }
 
 /// A state with one editor pane `e1` showing `src/main.rs`, whose page has been read.
+pub(super) fn type_text(state: &mut State, text: &str) -> Vec<Effect> {
+    text.chars()
+        .flat_map(|ch| state.editors.insert("e1", &ch.to_string()))
+        .collect()
+}
+
+pub(super) fn closes(effects: &[Effect]) -> bool {
+    effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Send(Command::ClosePane { .. })))
+}
+
 pub(super) fn open(texts: &[&str], total: u32) -> State {
     let mut state = State::default();
     state.apply(Event::Connected(snapshot(
@@ -181,12 +195,12 @@ fn typing_changes_the_page_at_once_and_goes_to_the_engine_one_write_after_anothe
     assert!(writes(&state.editors.insert("e1", "c")).is_empty());
     assert_eq!(page_text(&state)[0], "fn main() {abc");
     // Each goes to the revision the one before made.
-    let second = state.apply(written("main", "e1", 2, 2));
+    let second = answer(&mut state, written("main", "e1", 2, 2));
     assert_eq!(writes(&second)[0].0, "2");
     assert_eq!(writes(&second)[0].1[0].text, "b");
-    let third = state.apply(written("main", "e1", 3, 2));
+    let third = answer(&mut state, written("main", "e1", 3, 2));
     assert_eq!(writes(&third)[0].0, "3");
-    let done = state.apply(written("main", "e1", 4, 2));
+    let done = answer(&mut state, written("main", "e1", 4, 2));
     assert!(writes(&done).is_empty() && sent(&done).is_empty());
     assert!(state.editors.file_of_pane("e1").unwrap().doc.dirty);
     assert_eq!(
@@ -208,7 +222,7 @@ fn a_page_read_before_the_last_edit_is_not_taken() {
     assert_eq!(page_text(&state)[0], "xone");
     assert!(sent(&stale).is_empty(), "{stale:?}");
     // It is read again once the edit is in the engine.
-    let acknowledged = state.apply(written("main", "e1", 2, 2));
+    let acknowledged = answer(&mut state, written("main", "e1", 2, 2));
     assert!(
         sent(&acknowledged)
             .iter()
@@ -226,9 +240,7 @@ fn a_refused_write_reads_the_page_again() {
     let mut state = open(&["one"], 1);
     state.editors.insert("e1", "x");
     state.editors.insert("e1", "y");
-    let failed = state.apply(Event::Editor(super::EditorEvent::Failed(
-        super::Failure::Edit("main".into()),
-    )));
+    let failed = fail_write(&mut state, "main", Unsent::Refused);
     assert!(writes(&failed).is_empty());
     assert!(
         sent(&failed)
@@ -290,7 +302,7 @@ fn saving_waits_for_the_edits_and_then_for_the_engine_to_save() {
     let mut state = open(&["x"], 1);
     state.editors.insert("e1", "y");
     assert!(sent(&state.editors.save("e1")).is_empty());
-    let after = state.apply(written("main", "e1", 2, 1));
+    let after = answer(&mut state, written("main", "e1", 2, 1));
     assert!(
         sent(&after)
             .iter()
@@ -341,7 +353,7 @@ fn the_engine_saving_the_file_reads_the_page_again_for_its_highlights() {
 fn a_saved_event_of_an_older_revision_does_not_move_the_file_back() {
     let mut state = open(&["let"], 1);
     state.editors.insert("e1", "x");
-    state.apply(written("main", "e1", 3, 1));
+    answer(&mut state, written("main", "e1", 3, 1));
     state.apply(saved("main", "e1", 2, 1));
     assert_eq!(state.editors.file_of_pane("e1").unwrap().doc.revision, "3");
 }
@@ -408,11 +420,11 @@ fn a_file_of_crlf_lines_is_edited_before_its_line_breaks_and_breaks_new_lines_th
     assert_eq!(caret(&state), TextPosition { line: 0, column: 3 });
     let typed = state.editors.insert("e1", "X");
     assert_eq!(writes(&typed)[0].1[0].range.start.column, 3);
-    state.apply(written("main", "e1", 2, 3));
+    answer(&mut state, written("main", "e1", 2, 3));
     let broken = state.editors.insert("e1", "\n");
     assert_eq!(writes(&broken)[0].1[0].text, "\r\n");
     assert_eq!(page_text(&state), ["abcX", "", "def", "ghi"]);
-    state.apply(written("main", "e1", 3, 4));
+    answer(&mut state, written("main", "e1", 3, 4));
     // Backspace at the start of a line takes the whole line break.
     let joined = state.editors.delete("e1", true);
     let edit = &writes(&joined)[0].1[0];
@@ -424,11 +436,11 @@ fn a_file_of_crlf_lines_is_edited_before_its_line_breaks_and_breaks_new_lines_th
         "\r\n"
     );
     // A paste of lines takes the file's line break.
-    state.apply(written("main", "e1", 4, 3));
+    answer(&mut state, written("main", "e1", 4, 3));
     let pasted = state.editor_paste("e1", "p\nq");
     assert_eq!(writes(&pasted)[0].1[0].text, "p\r\nq");
     // The size the engine checks is the one after the line breaks are made CRLF.
-    state.apply(written("main", "e1", 5, 3));
+    answer(&mut state, written("main", "e1", 5, 3));
     let nearly = "\n".repeat(soyeht_protocol::limits::EDITOR_EDIT_BYTES / 2 + 1);
     assert!(state.problem.is_none());
     assert!(state.editor_paste("e1", &nearly).is_empty());
@@ -487,29 +499,21 @@ fn a_file_that_got_shorter_than_the_page_is_read_from_its_end_and_a_second_failu
 }
 
 #[test]
-fn a_reconnect_forgets_what_waited_for_the_edits_that_were_lost() {
+fn a_reconnect_forgets_the_close_that_waited_for_edits() {
     let mut state = open(&["a"], 1);
     state.editors.insert("e1", "x");
     let closing = state.editor_close_tab("e1");
     assert!(sent(&closing).is_empty());
-    state.apply(Event::Connected(snapshot(
+    let connected = state.apply(Event::Connected(snapshot(
         vec![pane("e1", "w", "editor")],
         vec![doc("main", "e1", 1, 1, false)],
     )));
-    let effects = state.apply(read("main", "e1", 1, 0, &["a"], 1));
-    assert!(
-        effects
-            .iter()
-            .all(|effect| !matches!(effect, Effect::Send(Command::ClosePane { .. })))
-    );
+    assert_eq!(writes(&connected).len(), 1, "the key is sent again");
     let typed = state.editors.insert("e1", "y");
-    let acknowledged = state.apply(written("main", "e1", 2, 1));
-    assert_eq!(writes(&typed).len(), 1);
-    assert!(
-        acknowledged
-            .iter()
-            .all(|effect| !matches!(effect, Effect::Send(Command::ClosePane { .. })))
-    );
+    assert!(writes(&typed).is_empty(), "behind it");
+    let first = answer(&mut state, written("main", "e1", 2, 1));
+    let second = answer(&mut state, written("main", "e1", 3, 1));
+    assert!(!closes(&first) && !closes(&second));
 }
 
 #[test]
@@ -568,7 +572,7 @@ fn a_search_selects_the_match_and_ignores_the_answer_to_an_older_one() {
             .editors
             .file_of_pane_mut("e1")
             .unwrap()
-            .find(query.clone(), from.clone(), true, true);
+            .find(query.clone(), from.clone(), true);
     let super::EditorCommand::Find { seq, .. } = sent(&first)[0].clone() else {
         panic!("no search");
     };
@@ -591,7 +595,7 @@ fn a_search_selects_the_match_and_ignores_the_answer_to_an_older_one() {
         .editors
         .file_of_pane_mut("e1")
         .unwrap()
-        .find(query, from, true, true);
+        .find(query, from, true);
     state.apply(answer(seq, 1, 6));
     assert_eq!(caret(&state), TextPosition { line: 0, column: 0 });
     state.apply(answer(seq + 1, 0, 4));

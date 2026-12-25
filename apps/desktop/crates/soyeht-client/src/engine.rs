@@ -320,6 +320,17 @@ impl Engine {
         } else {
             &self.commands
         };
+        if let Some(wait) = command.delay() {
+            let queue = queue.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(wait);
+                // The worker is gone only when the application quits.
+                if queue.send(command).is_err() {
+                    soyeht_platform::log::event("desktop.delayed_command_dropped", &[]);
+                }
+            });
+            return Ok(());
+        }
         Ok(queue.try_send(command)?)
     }
 
