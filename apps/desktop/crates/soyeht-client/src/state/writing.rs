@@ -16,6 +16,7 @@ use soyeht_protocol::{
     FileDocument, FileOpenResult, PaneMode, ScreenplayElementKind, WritingChangedEvent,
     WritingDocument, WritingFormatKind, WritingKind, WritingSection, WritingSlide,
 };
+use std::time::Instant;
 
 /// What the button that opens an agent beside a document does now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,9 +180,9 @@ impl State {
         }))]
     }
 
-    /// What is due as time passes: the words of the documents whose text settled.
-    pub fn writing_tick(&mut self) -> Vec<Effect> {
-        self.writings.counts_due(&self.editors)
+    /// What is due as time passes: the count of the documents whose text changed.
+    pub fn writing_tick(&mut self, now: Instant) -> Vec<Effect> {
+        self.writings.counts_due(&self.editors, now)
     }
 
     /// The person typed in the text field of a writing pane: `text` is what it holds and
@@ -195,10 +196,20 @@ impl State {
         let Some(file) = self.editors.file_of_pane_mut(pane_id) else {
             return Ok(Vec::new());
         };
-        let effects = file.retype(text, selection)?;
+        let typed = file.retype(text, selection);
+        self.editors.heed_typing(pane_id);
+        let effects = typed?;
         // The lines of a screenplay keep the element they had while the engine is not asked.
         self.writings.follow(pane_id, text);
         Ok(effects)
+    }
+
+    /// A key was pressed in a writing pane that takes none (`EditorFile::takes_keys`).
+    pub fn writing_key_refused(&mut self, pane_id: &str) -> Vec<Effect> {
+        self.editors
+            .file_of_pane_mut(pane_id)
+            .map(|file| file.key_refused())
+            .unwrap_or_default()
     }
 
     /// What Return (or Tab) does in the text of a screenplay pane, which the field holds as

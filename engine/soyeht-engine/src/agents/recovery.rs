@@ -10,6 +10,7 @@ use crate::{
     errors::{self, Result},
     ports::StorePort,
     supervisor_handle::Supervisor,
+    terminal_writes,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::json;
@@ -22,7 +23,7 @@ use soyeht_protocol::{
 };
 use soyeht_ptyd::wire::{Output, PendingRequest, Request, Response};
 use soyeht_store::segments::Record as SegmentRecord;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 fn invalid(message: &str) -> crate::errors::Error {
     errors::harness_unavailable(message)
@@ -211,8 +212,23 @@ impl Core {
         Ok(true)
     }
 
+    /// The process of `pane` starts where the output taken in ended. An engine that ended before all
+    /// of that was written left a log that ends sooner: it goes on from the start, after a gap.
+    pub(super) fn reach_process_start(&mut self, pane: &str) -> Result<()> {
+        let running = errors::invariant(self.panes.get_mut(pane), "Agent pane disappeared")?;
+        let (from, to) = (running.screen.next_offset(), running.stored.sequence_base);
+        if from < to {
+            running
+                .screen
+                .append_deferred(SegmentRecord::Gap { from, to })?;
+            terminal_writes::owe(self, pane);
+        }
+        Ok(())
+    }
+
     /// Puts what a read of the agent's process found, from offset `seq`, into its screen: the
-    /// gap the supervisor declared before it, if any, then the bytes.
+    /// gap the supervisor declared before it, if any, then the bytes. They are written to its log off
+    /// the lock (ADR 0095).
     pub(crate) fn append_agent_output(
         &mut self,
         pane: &str,
@@ -233,7 +249,7 @@ impl Core {
                 .get_mut(pane)
                 .ok_or_else(|| errors::internal("Agent pane disappeared during output gap"))?
                 .screen
-                .append_flushed(SegmentRecord::Gap {
+                .append_deferred(SegmentRecord::Gap {
                     from: sequence_base + seq,
                     to: sequence_base + output.from_seq,
                 })?;
@@ -251,10 +267,13 @@ impl Core {
                 .get_mut(pane)
                 .ok_or_else(|| errors::internal("Agent pane disappeared during output append"))?
                 .screen
-                .append_flushed(SegmentRecord::Data {
+                .append_deferred(SegmentRecord::Data {
                     offset: sequence_base + output.from_seq,
-                    bytes,
+                    bytes: Arc::new(bytes),
                 })?;
+        }
+        if output.next_seq != seq {
+            terminal_writes::owe(self, pane);
         }
         Ok(())
     }
@@ -404,10 +423,9 @@ impl Core {
         }
     }
 
-    /// First consume any raw records synced before an engine crash. The public
-    /// checkpoint can lag the raw log, but it never advances beyond durable data. What one
-    /// call decodes is committed once (ADR 0020): a crash before the commit leaves the
-    /// checkpoint where it was, and the next start decodes the same raw bytes again.
+    /// First consume any raw records an engine that crashed had written. The public checkpoint can
+    /// lag the raw log. What one call decodes is committed once (ADR 0020): a crash before the
+    /// commit leaves the checkpoint where it was, and the next start decodes the same raw bytes again.
     pub(super) fn decode_agent_log(&mut self, pane: &str) -> Result<()> {
         let base = self.pane(pane)?.stored.sequence_base;
         let offset = self.agents.require(pane)?.decoder.next_offset();
@@ -423,7 +441,10 @@ impl Core {
             }
             from = first;
         }
-        if from == end {
+        // The checkpoint can be ahead of a log that lost its end with the engine that wrote it: the
+        // supervisor was not told and sends that output again, which goes into the log and is not
+        // decoded twice.
+        if from >= end {
             return Ok(());
         }
         let records = self.pane(pane)?.screen.read(from, end, 64 * 1024)?;
@@ -516,19 +537,26 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_panes::{Answering, apply_until_done, core_with_agent};
+    use crate::test_panes::{Answering, Gate, apply_until_done, core_with_agent};
     use soyeht_protocol::ToolStatus;
-    use std::time::{Duration, Instant};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use std::time::Duration;
 
     #[test]
     fn the_requests_a_gap_hides_are_read_off_the_lock() {
         let (mut core, _directory) = core_with_agent(&[]);
         core.background = crate::offload::Background::default();
-        core.link_supervisor(Box::new(Answering(|request| {
+        let gate = Gate::new("the supervisor's list of requests");
+        let (held, asked) = (gate.clone(), Arc::new(AtomicUsize::new(0)));
+        let count = Arc::clone(&asked);
+        core.link_supervisor(Box::new(Answering(move |request| {
             Ok(match request {
                 Request::PendingRequests { .. } => {
-                    // A supervisor that takes its time to list what it holds.
-                    std::thread::sleep(Duration::from_millis(400));
+                    count.fetch_add(1, Ordering::SeqCst);
+                    held.wait();
                     Response::PendingRequests {
                         items: Vec::new(),
                         recovery_gap: false,
@@ -538,20 +566,17 @@ mod tests {
             })
         })));
 
-        let began = Instant::now();
         assert!(!core.agent_output_gap("agent", 5).unwrap());
-        // Asked again while the job runs, it waits for it and asks for nothing more.
+        gate.wait_for_arrivals(1);
+        // Asked again while the job runs, it says the read is not done and asks for nothing more.
         assert!(!core.agent_output_gap("agent", 5).unwrap());
-        assert!(
-            began.elapsed() < Duration::from_millis(250),
-            "the recovery waited for the supervisor: {:?}",
-            began.elapsed()
-        );
         assert_eq!(core.agents.agent("agent").decoder.next_offset(), 0);
+        gate.open();
 
         apply_until_done(&mut core, "recover:agent");
         assert!(core.agent_output_gap("agent", 5).unwrap());
         assert_eq!(core.agents.agent("agent").decoder.next_offset(), 5);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
     }
 
     #[test]

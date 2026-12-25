@@ -400,6 +400,7 @@ only from the engine of its own computer (contract 22, section 7).
 | `settings.set`, `harness.custom.*`, `skills.*` | yes | yes | no | no |
 | `project.trust.set` (trust a folder, contract 18) | yes, in the signed app where the system can attest it (macOS) | yes | no | no |
 | `avatar.*` (the avatar library and a workspace's avatar, contract 19), `project.folder.create` | yes | yes | no | no |
+| `folder.list` (the folders of the engine's machine, to choose a workspace's folder from another computer, contract 22, section 6) | yes | yes | no | no |
 | `task.worktree.clean`, closing web panes | yes | yes | no (web close: own workspace) | no (web close: own workspace) |
 
 **2.5 The local endpoint on Windows (ADR 0086).** Windows has no Unix socket in the
@@ -504,8 +505,15 @@ for queries). Paginated lists: `{items, nextCursor?}` with `limit`.
 (focus is **per client**, not global: tapping on iPhone does not move the Mac keyboard).
 
 **Panes**: `pane.create {workspaceId, mode: "terminal"|"agent"|"editor", harness?,
-model?, effort?, permission?, cwd|worktree?, taskId?, name?}` →
-`{paneId, binding?}`; `pane.close`, `pane.rename`, `pane.arrange
+model?, effort?, permission?, cwd|worktree?, taskId?, name?, cols?, rows?}` →
+`{paneId, binding?}` (a client that knows where the pane will be drawn sends the size its view will
+have, for a shell and for a harness that runs in the terminal: a program writes its first lines for
+the size it starts at, and the history keeps them; without `cols` and `rows` the size is
+`terminal.defaultCols` by `terminal.defaultRows`, and the view resizes the pane when it draws it. These start so: a pane opened from a phone or a tablet, which sizes a pane only while it
+holds it (contract 28); one the Windows and Linux app opens before its first frame; and every terminal
+the engine opens itself, for a task, for an agent, from the command line or for a session that moved
+here. A pane that is opened again starts at the size it had. A terminal that shows a notice over its
+screen has fewer rows than were asked for); `pane.close`, `pane.rename`, `pane.arrange
 {workspaceId, layout}` (layout is shared and changes only through this request),
 `pane.focus` (per client), `pane.resize {cols, rows}` (policy: the engine uses
 size from the last human client to resize; a phone that shows the raw terminal holds the size
@@ -688,9 +696,10 @@ sends against them (ADR 0090).
   coalesced per commit: a client must not rely on seeing the intermediate states of a message,
   only on each update holding it up to that point and the last one holding all of it.
 - `pane.turn_ended {promptId, stopReason}`, `pane.queued {n, promptIds, draft, agentMessage?, paneName?}` (`agentMessage` and `paneName` name the sender and the recipient when the prompt is a message from another pane, ADR 0188).
-  `promptIds` is the whole queue of the pane, in order (`n` of them), and `draft` is true while a
-  person's unsent text holds that queue, so that no automatic prompt starts (`pane.draft`,
-  contract 03 R21).
+  `promptIds` is the whole queue of the pane, in order (`n` of them), without the engine's own
+  continuation package, which the snapshot's `agent.queue` does name (contract 04), and `draft` is
+  true while a person's unsent text holds that queue, so that no automatic prompt starts
+  (`pane.draft`, contract 03 R21).
 - `pane.queue.paused {paneId, paused, reason}`,
   `pane.queue.resumed {paneId, paused}`. A steering event is introduced
   only with the proven steering method described by contract 04.
@@ -742,6 +751,19 @@ sends against them (ADR 0090).
   at H. Barrier: no live byte before `replay_done`; no skip between replay
   end and live output. The client resets the terminal before applying
   replay with `reset: true`.
+  `stream.replay_start` also carries `sizes: [{fromOffset, cols, rows}]` when the engine knows them
+  (ADR 0224): the sizes the terminal had while the bytes of `[fromOffset, toOffset)` were written,
+  oldest first, at most `limits.terminalSizes` of them. Each holds up to the next one, and the first
+  is the one in force at the start of the replay. A program writes for the size its terminal has, so a
+  client lays each stretch out at its own size and then fits the result to its view. The bytes before
+  the first size, and all of them when `sizes` is absent, are of a size nobody noted (history from
+  before the list, or a list that could not be read): the client lays them out at the size of its
+  view. A size at or past `toOffset` is of output still to come. When a pane changed size more
+  often than the limit, the oldest bytes carry the oldest size kept. After that,
+  `stream.resized {streamId, generation, size: {fromOffset, cols, rows}}` tells a subscriber that the
+  output from `fromOffset` on is written at a new size; it can arrive before or after the bytes at
+  that offset. A client that does not know either is not wrong, and draws as before. Neither asks for
+  anything: nobody sizes a pane to read it (contract 28).
   A pane that does not record its screen (`pane.record.set {on: false}`, or `record.default`
   off) holds the tail in memory only, and holds the same window: the engine joins the short
   reads a terminal hands over into records of a few KiB, so that its bound on the records
@@ -790,10 +812,13 @@ and a later request succeeds once Git is installed),
 `file_not_text` (a file the editor was asked to open is not UTF-8 text) and `file_too_large`
 (it exceeds the editor's size limit); a client shows both in the editor pane, not as a dialog
 (ADR 0094). `file_too_large` is also the answer to a language request about a file with more text
-than its language server is given (contract 09, item 12); the file stays open and editable,
+than its language server is given (contract 09, item 12); the file stays open and editable. Also
 `too_many_open_files` (the supervisor had no descriptor left to start a pane's process with: the
 person's panes need more open files than the limit of the supervisor allows; the pane that could
 not start says so, and a start may pass when another pane closes, ADR 0169),
+`folder_unanswered` (`folder.list` did not read the folder within `folderListTimeoutSec`, or a read
+of it, or too many reads, are still running; on a Mac the engine may be waiting on a permission
+question on that Mac's screen, contract 22, section 6),
 `sender_unidentified` (`agent.message` from a terminal pane: the engine cannot tell that the binding is the one of the
 pane the command runs in; the message says how to start the harness so that it can send, and nothing is stored,
 contract 29 H6, ADR 0223),

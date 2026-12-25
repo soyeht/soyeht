@@ -198,7 +198,9 @@ step 1b).
 - The walks of the engine (`ProjectRoot::list`, `fingerprint`, `remove` and `trash`,
   `enumerate_project_files`), the digest of a harness's program and the preparation of a harness
   that runs in a terminal (`terminal_harness::launch::start`, with the manifest it reads for the
-  release) refuse a thread that holds the lock too (`disk_walk::refuse_under_lock`). The other
+  release) refuse a thread that holds the lock too (`disk_walk::refuse_under_lock`), and so does the
+  lookup of a file an agent reads or writes (`agents/filesystem.rs`, ADR 0097) and the parse of an
+  editor's text (`editor::syntax_trees::parse_off_the_lock`). The other
   folder reads of the engine call the file system directly and are not refused.
   `disk_walk::Accepted` names the walks accepted under the lock: the listing of a watched project
   folder and the plan of a replacement (see "What still runs under the lock").
@@ -237,12 +239,30 @@ step 1b).
   the lock again, the gap was 5.26 s and `engine.status` took 4.7 s, so the
   test failed as it should.
 
+  Those tests now count answers instead of measuring a gap, so a single wait of about a second
+  under the lock would fit in them. The ones that stop the supervisor, a usage source or a file
+  therefore also read every hold of the lock made meanwhile (`tests/support/holds.rs`, from
+  `Hooks::lock_taken` and `Hooks::lock_held`), and not only the slow ones the log names. None may
+  last 500 ms beside its own disk time, half of the shortest time the engine gives anything outside
+  it. The disk time is what the hold accounts for (`hold_cost`): SQLite statements, commits and
+  checkpoints, the segment files of the terminals and the calls of the editor's file port. So this
+  check does not guard those, which have their own tests, and it does not see a wait between the
+  rows of a statement, which counts as the statement's. A test names the holds it is there for and
+  fails when one never comes.
+
+  The limit is a time, and a host that stands still makes any time long, so the test watches for
+  that: a thread that sleeps 20 ms at a time and writes a line beside the engine's log notes when
+  this took much longer. A hold over the limit fails the test at once unless it would be under it
+  without the time the host stood still. Then the test runs again, three times at most, and fails
+  if none was quiet. The limit does not grow with the load: the wait of a second it is there for
+  would pass.
+
 ## What still runs under the lock
 
 The rule covers external commands, network IO and tree walks. These remain
 under the lock, and each is bounded:
 
-- The terminal path itself: appending a pane's output to its screen (and its segment file) and
+- The terminal path itself: appending a pane's output to its screen, in memory (ADR 0095), and
   pumping it to the clients. The requests to the supervisor were moved off the lock by ADRs 0117,
   0119 and 0126. ADR 0147 plans the rest, with the measurement of where the lock time goes.
 - SQLite reads and writes. Among them are the deletes of the minute prune and their commit. The
@@ -257,13 +277,18 @@ under the lock, and each is bounded:
     lines above show that time as `checkpointMs`.
   - *While a checkpoint runs*, the one inside a commit does nothing, so the log grows for as long as the
     disk takes. The first checkpoint after it lets the log start again.
-- Single-file reads and writes of bounded size: editor open, the save of a pending
+- Single-file reads and writes of bounded size: editor open (the parse of its text runs off the
+  lock, as every parse does), the save of a pending
   draft before a delete (the autosave, the disk watch and the save of a closed tab run off the
   lock, ADR 0097), the listing of a watched project folder and of one skill folder after a file
   event (ADR 0075), writing documents, settings and registry files. `project.tree.list`, and what a
   harness needs from the disk before it starts (its program is read whole for its digest), run off
   the lock, and so do `project.entry.delete`, permanent or to the trash (ADR 0097), and
   `skills.delete`.
+- The copies of an editor's text: a key makes one of the whole text and moves the starts of the lines
+  after it, and the draft it stores is the whole text too. The first page asked for finds the starts of
+  the lines, after a start of the engine and after something else than an edit changed the text. Each is
+  a few milliseconds for a text of 1 MB and grows with it, up to the 50 MB limit.
 - `file.search` with a replacement still plans and writes under the lock, so
   the editor buffers, the disk and the replacement journal stay consistent.
   A plain search runs off the lock.

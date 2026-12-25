@@ -1,0 +1,28 @@
+
+  >_ OpenAI Codex (v0.169.0)
+     /…/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› scenario-one
+
+  gpt-5.2-codex default · /work
+           ⚠ 1 warning · f2 to view

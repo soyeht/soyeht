@@ -9,6 +9,7 @@ use crate::composer_field::{ComposerEvent, ComposerField, new_field};
 use crate::{destination::Destination, workbench::Workbench};
 use gpui::{Context, Entity};
 use soyeht_client::{Command, new_agent::NewAgent};
+use soyeht_protocol::client_policy;
 
 /// The form while it is open.
 pub(crate) struct StartUi {
@@ -97,7 +98,7 @@ impl Workbench {
     /// Shows the platform's folder picker and takes the folder it returns.
     pub(crate) fn choose_start_folder(&mut self, cx: &mut Context<Self>) {
         self.pick_folder(
-            "Choose",
+            client_policy::FOLDER_PICKER_CHOOSE,
             |this, folder, cx| match folder.to_str() {
                 Some(path) => this.set_start_folder(path, cx),
                 None => {

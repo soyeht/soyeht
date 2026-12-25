@@ -36,9 +36,32 @@ pub enum ProseEvent {
     /// Return (or Tab, when `tab`) was pressed in the page of a screenplay: it moves on to the
     /// next element.
     Advance { tab: bool },
+    /// A key that edits was pressed while the text takes no edit.
+    Refused,
+    /// Return or Escape was pressed while the text takes no edit: the answer that keeps it.
+    Keep,
+    /// The keys that give up what the engine refused were pressed while the text takes no edit.
+    Discard,
 }
 
 impl EventEmitter<ProseEvent> for ComposerField {}
+
+/// What a key does while the text takes no edit, for those that do something else then. Return,
+/// Tab and Shift+Tab leave the keyboard in the text.
+fn locked_key(keystroke: &Keystroke) -> Option<ProseEvent> {
+    if action(&chord_of(keystroke)) == Some(Action::DiscardRefused) {
+        return Some(ProseEvent::Discard);
+    }
+    let modifiers = &keystroke.modifiers;
+    if modifiers.alt || modifiers.control || modifiers.platform {
+        return None;
+    }
+    match keystroke.key.as_str() {
+        "enter" | "escape" => Some(ProseEvent::Keep),
+        "tab" => Some(ProseEvent::Refused),
+        _ => None,
+    }
+}
 
 /// Return or Tab on its own in the page of a screenplay.
 fn advance_key(keystroke: &Keystroke) -> Option<ProseEvent> {
@@ -143,6 +166,11 @@ impl ComposerField {
         self.prose.as_ref()?.page.as_deref()
     }
 
+    /// Locked, the text of a field of prose is read, selected and copied, and not edited.
+    pub fn set_locked(&mut self, locked: bool) {
+        self.draft.set_locked(locked);
+    }
+
     /// Puts `text` in place of the bytes `range`, the caret after it.
     pub fn replace_range(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
         self.draft.place(range.start, false);
@@ -194,13 +222,24 @@ impl ComposerField {
     pub(super) fn edited(&mut self, reveal: bool, cx: &mut Context<Self>) {
         if let Some(prose) = &mut self.prose {
             prose.reveal |= reveal;
-            cx.emit(ProseEvent::Edited);
+            cx.emit(if self.draft.take_refused() {
+                ProseEvent::Refused
+            } else {
+                ProseEvent::Edited
+            });
         }
     }
 
     /// The keys of prose that are not edits: the formats of the selected text, and saving.
     /// True when the key was one of them.
     pub(super) fn prose_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if self.draft.is_locked()
+            && let Some(asked) = locked_key(keystroke)
+        {
+            cx.emit(asked);
+            cx.stop_propagation();
+            return true;
+        }
         let modifiers = &keystroke.modifiers;
         let command = shortcuts::command_held(modifiers);
         let plain = !modifiers.alt && !modifiers.shift;

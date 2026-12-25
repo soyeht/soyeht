@@ -19,6 +19,7 @@ pub const BRIDGE_GREETING_MS: u64 = 45000;
 pub const MACHINE_PROBE_MS: u64 = 3000;
 pub const WAKE_DIAL_FLOOR_MS: u64 = 5000;
 pub const RENDERED_VIEW_KEEP_ALIVE_MS: u64 = 10000;
+pub const RENDERED_SAY_RETRY_MS: u64 = 300;
 pub const WEB_READ_SETTLE_POLL_MS: u64 = 80;
 pub const WEB_READ_DEADLINE_SHARE: f64 = 0.8;
 pub const TERMINAL_INPUT_CHUNK_BYTES: usize = 16384;
@@ -37,6 +38,7 @@ pub const RENDERED_INPUT_PASTE_START: &str = "\u{001b}[200~";
 pub const RENDERED_INPUT_PASTE_END: &str = "\u{001b}[201~";
 pub const RENDERED_INPUT_SUBMIT: &str = "\r";
 pub const RENDERED_INPUT_INTERRUPT: &str = "\u{001b}";
+pub const RENDERED_INPUT_INTERRUPT_REPORTED: &str = "\u{001b}[27u";
 pub const CAPS_WAITING_MESSAGES: usize = 1000;
 pub const CAPS_FILE_LINKS: usize = 128;
 pub const CAPS_WEB_LINKS: usize = 128;
@@ -48,6 +50,7 @@ pub const CAPS_HELD_MESSAGES: usize = 300;
 pub const CAPS_HELD_MOVE_NOTES: usize = 32;
 pub const CAPS_OFFSCREEN_MESSAGES: usize = 50;
 pub const CAPS_FOLLOWED_READ_TRIES: usize = 3;
+pub const CAPS_RENDERED_SAY_TRIES: usize = 3;
 pub const CAPS_DIAGNOSTICS_REPORT_BYTES: usize = 4194304;
 pub const CAPS_INCOMING_QUEUE_BYTES: usize = 33554432;
 pub const CAPS_REQUEST_WINDOWS: usize = 2;
@@ -57,6 +60,7 @@ pub const CAPS_SERVICE_REPORT_BYTES: usize = 65536;
 pub const CAPS_BRIDGE_PREAMBLE_BYTES: usize = 65536;
 pub const CAPS_BRIDGE_STDERR_BYTES: usize = 16384;
 pub const CAPS_EDITOR_UNSENT_BYTES: usize = 4194304;
+pub const CAPS_QUIT_FILES_NAMED: usize = 3;
 pub const PAGE_SIZE_QUEUE: u32 = 64;
 pub const PAGE_SIZE_HARNESSES: u32 = 64;
 pub const PAGE_SIZE_MODELS: u32 = 64;
@@ -67,6 +71,35 @@ pub const WEB_AGENT_DRIVING: &str = "Agent driving · {host}";
 pub const WEB_AGENT_DRIVING_NO_HOST: &str = "web pane";
 pub const TERMINAL_NOT_TAKING_INPUT: &str =
     "The terminal is not taking input. What was typed or pasted after that point was not sent.";
+pub const RENDERED_BLOCK_DISCONNECTED: &str = "Not connected to the computer.";
+pub const RENDERED_BLOCK_ENDED: &str = "The program has ended.";
+pub const RENDERED_BLOCK_QUESTION: &str = "Answer the question first.";
+pub const RENDERED_BLOCK_NOT_LIVE: &str =
+    "This conversation is not live: a dialog could be waiting on the terminal.";
+pub const RENDERED_BLOCK_READING: &str = "Still reading the conversation. Send again.";
+pub const RENDERED_BLOCK_UNREPORTED_HARNESS: &str = "A dialog of this program would not show here.";
+pub const RENDERED_BLOCK_TOO_LONG: &str = "Too long to type from here in one piece.";
+pub const RENDERED_BLOCK_OLDER_ENGINE: &str =
+    "This computer's Soyeht is older and takes no message from here.";
+pub const RENDERED_BLOCK_NOT_STARTED: &str = "The program was not seen at its prompt yet.";
+pub const RENDERED_BLOCK_NOT_TYPABLE: &str =
+    "This computer cannot type a message into this program from here.";
+pub const RENDERED_SENDING: &str = "Sending…";
+pub const RENDERED_WAITING: &str = "The program is busy. This is sent when it is ready.";
+pub const RENDERED_TERMINAL_ONLY: &str =
+    "The computer cannot type into what the program shows now.";
+pub const RENDERED_NOT_READ: &str = "The computer could not take the message just now. Send again.";
+pub const RENDERED_VIEW_CHANGED: &str = "The conversation changed. Read it, then send again.";
+pub const RENDERED_INVALID: &str = "This message cannot be typed from here.";
+pub const RENDERED_NOT_TYPED: &str = "Nothing was typed. Send again.";
+pub const RENDERED_NO_ENTER: &str =
+    "Not sent. The text may be in the program's input line: open the terminal to send or clear it.";
+pub const RENDERED_INPUT_LEFT: &str = "An earlier message may still be in the input line. Open the terminal and press Enter to send it, or erase it.";
+pub const RENDERED_UNKNOWN: &str =
+    "It may not have arrived. Look at the conversation before sending again.";
+pub const RENDERED_GIVEN_UP: &str = "Your message was not sent.";
+pub const RENDERED_DO_NOT_SEND: &str = "Don't send";
+pub const RENDERED_TYPE_IN_TERMINAL: &str = "Type in the terminal";
 pub const HARNESS_SWITCH_TITLE: &str = "Switch agent";
 pub const HARNESS_SWITCH_HANDOVER: &str = "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.";
 pub const HARNESS_SWITCH_STARTING: &str = "Starting {agent}…";
@@ -150,6 +183,15 @@ pub const EDITOR_DISCARD_NOTE: &str =
     "They are not in the file and cannot be brought back. Copy what you need first.";
 pub const EDITOR_DISCARD_KEEP: &str = "Keep my changes";
 pub const EDITOR_DISCARD_FAILED: &str = "Nothing was discarded, because the current text could not be loaded. Check the connection and discard again.";
+pub const UNSENT_EDITS_NAMED: &str = "The last changes to {files} are not in the file yet.";
+pub const UNSENT_EDITS_MORE: &str = "{files} and {count} more";
+pub const QUIT_UNSENT_QUESTION: &str = "Quit without your last changes?";
+pub const QUIT_UNSENT_LOSS: &str =
+    "Only Soyeht has them: quitting loses them, and they cannot be brought back.";
+pub const QUIT_UNSENT_KEEP: &str = "Keep Soyeht open";
+pub const QUIT_UNSENT_CONFIRM: &str = "Quit and lose the last changes";
+pub const MACHINE_REMOVE_UNSENT_LOSS: &str = "Removing the machine loses them.";
+pub const MACHINE_CHANGE_UNSENT_LOSS: &str = "Going on with the new engine loses them.";
 pub const DIAGNOSTICS_TITLE: &str = "Diagnostics";
 pub const DIAGNOSTICS_SUMMARY: &str = "Copies a report of this Soyeht and its recent logs, with paths, names, addresses and tokens removed, to paste into a support message.";
 pub const DIAGNOSTICS_ACTION: &str = "Copy diagnostics";
@@ -223,6 +265,58 @@ pub const APP_MOVE_RUNNING: &str =
     "Soyeht is running from Applications. Quit it there, then move this copy.";
 pub const APP_MOVE_COPY_LOCKED: &str = "A copy of Soyeht is already in Applications and cannot be replaced from this account. Remove it, or open that copy.";
 pub const APP_MOVE_OLD_IN_TRASH: &str = "The old copy of Soyeht is in the Trash and could not be put back. Drag it from the Trash to Applications to restore it.";
+pub const UNINSTALL_MENU: &str = "Uninstall Soyeht…";
+pub const UNINSTALL_SECTION_SUMMARY: &str =
+    "Removes Soyeht from this computer. You choose whether your data stays.";
+pub const UNINSTALL_TITLE: &str = "Uninstall Soyeht?";
+pub const UNINSTALL_SUMMARY: &str = "Soyeht stops, which ends the terminals and agents running now, and it no longer starts when you log in.";
+pub const UNINSTALL_KEEP_SUMMARY: &str = "Keep my data leaves your workspaces, conversations, settings and project folders on this computer.";
+pub const UNINSTALL_DELETE_SUMMARY: &str = "Delete my data removes the workspaces, transcripts, settings, logs and everything else Soyeht saved there. It cannot be undone.";
+pub const UNINSTALL_PROJECTS_KEPT: &str =
+    "Delete my data keeps the project folders Soyeht made. They are in:";
+pub const UNINSTALL_PROJECTS_COUNT: &str = "Folders there:";
+pub const UNINSTALL_SESSIONS_COUNT: &str = "Terminals and agents open now:";
+pub const UNINSTALL_DELETE_PROJECTS: &str = "Delete my data also removes my project folders";
+pub const UNINSTALL_DELETE_PROJECTS_NOTE: &str =
+    "Those folders and every file in them are removed. It cannot be undone.";
+pub const UNINSTALL_DELETE_MAC_NOTE: &str = "On this Mac it also removes the app's settings, the logins of its web panes, the saved voice provider keys, the access to your paired machines and the downloaded dictation models.";
+pub const UNINSTALL_MAC_OLD_MODELS_NOTE: &str =
+    "Dictation models an earlier build saved in ~/Library/Caches/qwen3-speech stay there.";
+pub const UNINSTALL_MAC_APP_NOTE: &str = "The app then moves to the Trash.";
+pub const UNINSTALL_APP_IMAGE_NOTE: &str = "Afterwards, delete the AppImage file you downloaded.";
+pub const UNINSTALL_PACKAGE_NOTE: &str =
+    "Afterwards, remove the soyeht package in your software app, or with: sudo apt remove soyeht";
+pub const UNINSTALL_PROGRAMS_NOTE: &str =
+    "The program files stay where they are. Delete their folder yourself afterwards.";
+pub const UNINSTALL_HEADING: &str = "Uninstall";
+pub const UNINSTALL_OTHER_WINDOW: &str = "Another Soyeht window is open, so nothing was changed. Close it and try again. Its process id:";
+pub const UNINSTALL_UNREGISTER_HELPER_FLAG: &str = "--unregister-power-helper";
+pub const UNINSTALL_KEEP: &str = "Keep my data";
+pub const UNINSTALL_DELETE: &str = "Delete my data";
+pub const UNINSTALL_WORKING: &str = "Uninstalling…";
+pub const UNINSTALL_NOT_STARTED: &str =
+    "Soyeht could not start the uninstall. Nothing was changed.";
+pub const UNINSTALL_FAILED_TITLE: &str = "Soyeht was not fully uninstalled";
+pub const UNINSTALL_STILL_OPEN: &str =
+    "Soyeht was still open, so nothing was changed. Quit it and try again.";
+pub const UNINSTALL_FAILED: &str =
+    "Soyeht could not finish uninstalling. Open Soyeht and try again.";
+pub const UNINSTALL_PARTLY: &str = "The uninstall stopped part way: Soyeht may no longer start when you log in. Open Soyeht and try again.";
+pub const UNINSTALL_PARTLY_DATA: &str = "Some of your data may already be removed.";
+pub const UNINSTALL_LEFT_BEHIND: &str =
+    "Soyeht was uninstalled, but some of what it kept could not be removed:";
+pub const UNINSTALL_APP_LEFT: &str =
+    "Soyeht was uninstalled, but its app could not be removed. Remove it yourself.";
+pub const UNINSTALL_SKIPPED: &str =
+    "Soyeht was uninstalled, but some of what the Mac app kept was not removed.";
+pub const UNINSTALL_STILL_LISTED: &str = "Soyeht was uninstalled. These computers did not answer and still list this one, until you revoke it there:";
+pub const UNINSTALL_MACHINES_LEFT: &str = "But these computers had already removed this one from their list, so pair them again to use them:";
+pub const UNINSTALL_LOG: &str = "Details are in this file:";
+pub const UNINSTALL_DONE_TITLE: &str = "Soyeht was uninstalled";
+pub const UNINSTALL_DONE_KEPT: &str = "Your data stays on this computer.";
+pub const UNINSTALL_DONE_DELETED: &str = "Your data was removed.";
+pub const UNINSTALL_MACHINES_MORE: &str = "and {n} more";
+pub const UNINSTALL_MACHINES_MAYBE_LEFT: &str = "Computers paired with this one may already have removed it from their list. Pair them again if they do not connect.";
 pub const PUSH_NEEDS_YOU_TITLE: &str = "An agent needs you";
 pub const PUSH_NEEDS_YOU_BODY: &str = "Open Soyeht to see what it asks.";
 pub const PROJECT_TRUST_TITLE: &str = "Trust this folder?";
@@ -307,6 +401,21 @@ pub const MACHINE_NO_WEB_PANE: &str =
     "A web pane opens on the machine itself. This window cannot show one from another machine yet.";
 pub const MACHINE_FOLDER_NOT_CHOOSABLE: &str =
     "A folder of another machine cannot be chosen here yet.";
+pub const FOLDER_PICKER_TITLE: &str = "Choose a folder";
+pub const FOLDER_PICKER_MACHINE: &str = "On {machine}";
+pub const FOLDER_PICKER_UP: &str = "Up";
+pub const FOLDER_PICKER_CHOOSE: &str = "Choose";
+pub const FOLDER_PICKER_HINT: &str = "Enter opens a folder. {shortcut} chooses the one shown.";
+pub const FOLDER_PICKER_HINT_EMPTY: &str = "{shortcut} chooses this folder.";
+pub const FOLDER_PICKER_LOADING: &str = "Reading folders…";
+pub const FOLDER_PICKER_EMPTY: &str = "No folders here.";
+pub const FOLDER_PICKER_CUT: &str = "Not every folder here is listed.";
+pub const FOLDER_PICKER_GONE: &str = "This folder is no longer there.";
+pub const FOLDER_PICKER_UNREADABLE: &str = "This folder cannot be read.";
+pub const FOLDER_PICKER_FAILED: &str = "The folders of this machine could not be read.";
+pub const FOLDER_PICKER_NO_ANSWER: &str = "This folder took too long to read.";
+pub const FOLDER_PICKER_NO_ANSWER_MACOS: &str =
+    "The machine did not answer. It may be asking for permission on its own screen.";
 pub const MACHINE_LOCAL_ADDRESS: &str = "This address is on that machine, not on this computer.";
 pub const MACHINE_LINK_NOT_OPENED: &str = "This link was not opened. From another machine, only a web or mail address that can be checked opens here.";
 pub const MACHINE_REMOVE_STILL_LISTED: &str =
@@ -481,6 +590,10 @@ pub const CONTEXT_BAND_DANGER_ABOVE: f64 = 0.9;
 pub const USAGE_RING_LAST_KNOWN_ARC_OPACITY: f64 = 0.45;
 pub const USAGE_RING_UNAVAILABLE_OPACITY: f64 = 0.46;
 pub const USAGE_WINDOW_WEEKLY_KEYWORD: &str = "week";
+pub const WINDOW_MARKS_FOLDER: &str = "windows";
+pub const WINDOW_MARKS_PROGRAM: &str = "soyeht-desktop";
+pub const SAVED_MACHINES_FILE: &str = "machines.json";
+pub const SAVED_MACHINES_LEAVE_MS: u64 = 5000;
 pub const CRASH_REPORTS_FOLDER: &str = "crashes";
 pub const CRASH_REPORTS_INCOMING_PREFIX: &str = "incoming-";
 pub const RESPONSE_ATTACHMENTS_TRANSFERS: u64 = 4;
@@ -496,6 +609,8 @@ pub const EDITOR_SAVE_ATTEMPTS: u32 = 30;
 pub const EDITOR_SAVE_RETRY_MS: u32 = 100;
 pub const EDITOR_INDENT_UNIT: &str = "    ";
 pub const EDITOR_INDENT_OPENERS: &str = "{[(";
+pub const WRITING_COUNT_STILL_MS: u64 = 240;
+pub const WRITING_COUNT_EVERY_MS: u64 = 1000;
 pub const VOICE_FRAME_MS: u64 = 32;
 pub const VOICE_SAMPLE_RATE: u64 = 16000;
 pub const VOICE_TURN_WINDOW_SECONDS: u64 = 8;

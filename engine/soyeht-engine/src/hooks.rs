@@ -52,7 +52,8 @@ pub trait Hooks: Send + Sync {
 
     /// Runs where a request does its disk work, or counts a whole document, just before it: on a
     /// thread that does not hold the Core lock (ADR 0079). `method` is the request's. A test holds
-    /// one request there and sees that the others, and terminal output, go on.
+    /// one request there and sees that the others, and terminal output, go on. Work the engine
+    /// starts itself gives its own name: `editor.syntax` is the parse of an open file.
     fn before_disk_work(&self, _method: &str) {}
 
     /// How long the files of a message may take, in place of the engine's own. A test that holds
@@ -66,6 +67,12 @@ pub trait Hooks: Send + Sync {
     /// the write of one pane there, or has the disk refuse it.
     fn before_segment_write(&self, _pane: &str) -> Result<()> {
         Ok(())
+    }
+
+    /// How long the parse of an open file may take, in place of `engine`, the engine's own. A test
+    /// gives none, so that a parse is given up.
+    fn syntax_budget(&self, engine: std::time::Duration) -> std::time::Duration {
+        engine
     }
 
     /// The file that says an administrator manages the servers of Claude Code (ADR 0165), in place
@@ -294,20 +301,25 @@ pub trait Hooks: Send + Sync {
         Box::new(|| {})
     }
 
-    /// Whether [`Hooks::lock_held`] wants to hear of every hold of the Core lock. Asked as the lock
-    /// is taken, so a hook that does not measure costs the hold nothing.
+    /// Whether [`Hooks::lock_taken`] and [`Hooks::lock_held`] want to hear of every hold of the Core
+    /// lock. Asked as the lock is taken, so a hook that does not measure costs the hold nothing.
     fn watches_holds(&self) -> bool {
         false
     }
 
+    /// A hold of the Core lock for `purpose` begins, on this thread. The test engine writes a line of
+    /// its log here, with the lock held; the time of the hold counts from after that.
+    fn lock_taken(&self, _purpose: &str) {}
+
     /// A hold of the Core lock for `purpose` (and, for a request, its `method`) has ended: how
-    /// long the lock was held and how long the caller waited for it. Runs after the lock is
-    /// released, on the thread that held it.
+    /// long the lock was held, what of that went to which kind of disk work, and how long the caller
+    /// waited for it. Runs after the lock is released, on the thread that held it.
     fn lock_held(
         &self,
         _purpose: &str,
         _method: &str,
         _held: std::time::Duration,
+        _costs: &soyeht_platform::hold_cost::Costs,
         _waited: std::time::Duration,
     ) {
     }

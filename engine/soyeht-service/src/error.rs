@@ -56,7 +56,8 @@ impl Error {
             ),
             Self::StillRunning => "the engine or the supervisor still answers; quit the app or \
                  program that runs it, then run the command again (the services are unregistered \
-                 and the data is untouched)"
+                 and the data is untouched). A service manager that this shell cannot reach may \
+                 have started it again: run the command from a terminal of the desktop session"
                 .to_owned(),
             Self::DataRefused(reason) => {
                 format!("refusing to delete the data: {reason}; nothing was deleted")

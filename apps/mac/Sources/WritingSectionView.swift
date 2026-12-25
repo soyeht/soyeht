@@ -235,7 +235,7 @@ private struct WritingDocumentCreateSheet: View {
     }
     .padding(MacTheme.Space.x18)
     .macSheetSurface(.writingCreate)
-    .onDisappear { failure.close() }
+    .closesOnEscape { failure.close { dismiss() } }.onDisappear { failure.close() }
   }
 
   private func create() {

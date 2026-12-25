@@ -76,6 +76,8 @@ pub struct Core {
     pub(crate) orphan_inputs: BTreeMap<String, i64>,
     /// The folder of each workspace whose files the editor watches, until it is closed.
     pub(crate) workspace_roots: BTreeMap<String, PathBuf>,
+    /// The commits that were made and are durable (ADR 0227).
+    marks: crate::commit_marks::Marks,
     /// What the supervisor says about its processes' output (ADR 0147, step 1a).
     pub(crate) watch: crate::supervisor_watch::Watch,
     pub clock: Arc<dyn Clock>,
@@ -165,6 +167,11 @@ fn engine_signing_key(store: &Store) -> Result<ed25519_dalek::SigningKey> {
 }
 
 impl Core {
+    /// Which commits are durable, for what waits for one (ADR 0227).
+    pub(crate) fn marks(&self) -> &crate::commit_marks::Marks {
+        &self.marks
+    }
+
     /// What the tick remembers between its runs (see `tick_due`).
     pub(crate) fn tick_state(&self) -> &crate::tick_due::State {
         &self.tick
@@ -220,6 +227,7 @@ impl Core {
             input_receipts: Vec::new(),
             orphan_inputs: BTreeMap::new(),
             workspace_roots: BTreeMap::new(),
+            marks: crate::commit_marks::Marks::of_a_new_engine(),
             watch: Default::default(),
             clock: Arc::new(SystemClock),
             hooks: Arc::clone(&hooks),
@@ -483,7 +491,7 @@ impl Core {
             if pending {
                 self.watch_orphan_input(operation_key);
             } else if !crate::agents::delivery::receipt_pending(&self.store, &operation_key)?
-                && !self.languages.has_pending_write(&operation_key)
+                && !self.languages.keeps_receipt(&operation_key)
             {
                 // Nobody waits for it: an unconfirmed receipt is reconciled at the next link.
                 self.send_later(Request::ConfirmInput { operation_key });
@@ -640,12 +648,10 @@ impl Core {
             crate::terminal_status::SHELL_ACTIVE
         }
         .into();
+        self.terminal_sizes()
+            .note_start(id, &saved, &instance.spawn);
         // The size is durable: nobody waits for the supervisor to take it.
-        self.send_later(Request::Resize {
-            instance_id: instance.instance_id.clone(),
-            cols: saved.pane.cols as u16,
-            rows: saved.pane.rows as u16,
-        });
+        self.send_size(id, &saved);
         self.save_runtime(id, saved)
     }
 

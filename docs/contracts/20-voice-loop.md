@@ -384,7 +384,8 @@ phone draw a stage (`MacAvatarStage`, `PhoneAvatarStage`) and `AvatarPaneControl
   button is lit, replies are spoken: reading aloud begins again by itself, with no press of it. When the
   microphone never opened (a refusal, no device), a reply that began while the person was being asked is read
   too, whole; when a conversation ran and its audio stopped, reading aloud begins as any voice does, with what
-  the pane holds as history.
+  the pane holds as history. When the conversation does start, a reply that began while the person was being
+  asked is read whole as well.
 - **Speak replies** (the speaker button), voice off: the replies are read aloud and nothing is heard
   (`VoiceLoopController.startSpeaking`: the speaker alone, no microphone, no permission, no voice processing; on the Apple clients the speech plays through an `AVAudioPlayer` and never starts the audio engine, which is the microphone's too; section 4 says what happens when the system holds it). It
   is a preference of the workspace on this device, not a wire value. A stage that is not shown (the pane's tab is
@@ -410,9 +411,18 @@ phone draw a stage (`MacAvatarStage`, `PhoneAvatarStage`) and `AvatarPaneControl
   mouth); words and phoneme timings are a later input of the same shape.
 - **History is not spoken.** The pane is followed and its conversation read when the voice starts, and what it holds
   then is skipped (`AvatarSpeechGate.begin`). The loop starts after that read.
-- **Talking over the avatar.** The loop's `onCancelReply` cancels the agent's turn (`pane.cancel`) and the pane
-  drops everything else of that turn, new message ids included, until the agent has left it (`AvatarSpeechGate.cancel`,
-  the section 3 rule). The words that follow go as the next prompt, preceded by one line that says how much of the
+- **Talking over the avatar.** The loop's `onCancelReply` stops what the person means, in this order. Words of
+  theirs that this conversation sent last and that still wait in the queue are taken out alone
+  (`pane.queue.remove` with their prompt id), so that nobody else's message in front of them is, nor the turn that
+  runs meanwhile. Their turn may begin before the engine gets that request, which then takes nothing out: the
+  conversation keeps the wish to stop with that prompt id, and sends `pane.cancel` when it sees that prompt become
+  the active one, and no other. A removal that fails (offline, a pane that is busy) is shown to the person and ends
+  that wish: the words go on waiting, and the next stop asks again. Otherwise `pane.cancel` is sent while the pane has an active prompt, or while the engine has not
+  answered for the words yet and their id is not known (the plain cancel then takes the message whose turn is about
+  to begin, which is theirs unless another waits in front). Otherwise only the voice plays, and stopping it is all
+  the person asked for: a `pane.cancel` with no turn takes the next waiting message (contract 04), so none is sent.
+  The pane drops everything else of the turn it cancelled, new message ids included, until the agent
+  has left it (`AvatarSpeechGate.cancel`, the section 3 rule). The words that follow go as the next prompt, preceded by one line that says how much of the
   reply was heard (`AvatarPaneRule.prompt`); the persona is the agent's, not this line's.
 - **A prompt the engine does not take** (a refusal, a timeout) ends the wait (`replyEnded`) and shows the reason.
 - **The reply feed.** `AvatarReplyDiff` turns a pane's transcript into `AvatarReplyUpdate {id, markdown, final}`: the
@@ -492,7 +502,7 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
   made for starts. A cancelled turn is kept across a new voice: what the agent says of it
   is dropped until the agent has left it, as in a read of the pane (`reread` vector).
 - A turn the person said is known to the conversation until the agent begins a turn (the active prompt
-  changes): the one whose message in the pane says what was sent, else the oldest. A turn the person typed
+  changes): the one the engine took as that prompt, else, of those it has not answered for, the one whose message in the pane says what was sent, else the oldest. A turn the person typed
   that begins first is not one of them. When the person's message is not in the pane yet at the look that
   sees the turn begin, the oldest turn the person said is the one taken.
 - `contracts/vectors/avatar-pane.json` also holds `reread` (a pane read again), `mode` (voice, reading aloud and the stage shown against the

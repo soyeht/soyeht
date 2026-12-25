@@ -19,6 +19,8 @@ use std::{
 thread_local! {
     static STATEMENTS: Cell<u64> = const { Cell::new(0) };
     static THREAD_COMMITS: Cell<u64> = const { Cell::new(0) };
+    static REFUSES_COMMITS: Cell<bool> = const { Cell::new(false) };
+    static REFUSED_COMMITS: Cell<u64> = const { Cell::new(0) };
     static FLUSHED: RefCell<Option<Vec<PathBuf>>> = const { RefCell::new(None) };
 }
 
@@ -57,6 +59,39 @@ static COMMITS: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn commit_made() {
     COMMITS.fetch_add(1, Ordering::Relaxed);
     THREAD_COMMITS.with(|count| count.set(count.get() + 1));
+}
+
+/// Refuses every commit this thread makes, in a transaction or outside one, until it is dropped.
+/// The transaction is rolled back and its caller gets SQLite's error, as when the disk is full.
+#[must_use]
+pub struct RefusedCommits(());
+
+pub fn refuse_commits() -> RefusedCommits {
+    REFUSES_COMMITS.set(true);
+    REFUSED_COMMITS.set(0);
+    RefusedCommits(())
+}
+
+impl RefusedCommits {
+    /// How many commits were refused so far, for a test that has to know its commit was reached.
+    pub fn count(&self) -> u64 {
+        REFUSED_COMMITS.get()
+    }
+}
+
+impl Drop for RefusedCommits {
+    fn drop(&mut self) {
+        REFUSES_COMMITS.set(false);
+    }
+}
+
+/// Whether the commit being made is refused, which counts it.
+pub(crate) fn refuses_commit() -> bool {
+    let refused = REFUSES_COMMITS.get();
+    if refused {
+        REFUSED_COMMITS.set(REFUSED_COMMITS.get() + 1);
+    }
+    refused
 }
 
 /// Commits made by every store of this process since it began, for a test that counts the

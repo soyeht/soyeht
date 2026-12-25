@@ -64,6 +64,24 @@ impl<P: ?Sized> SharedPort<P> {
     }
 }
 
+/// What a request is answered with when its work is late: an internal error saying
+/// the message, or the typed error a client has words for.
+pub(crate) trait Late {
+    fn error(self) -> errors::Error;
+}
+
+impl Late for &'static str {
+    fn error(self) -> errors::Error {
+        errors::internal(self)
+    }
+}
+
+impl Late for errors::Error {
+    fn error(self) -> errors::Error {
+        self
+    }
+}
+
 /// The off-lock part of one request and the step that answers it.
 pub struct Offload {
     /// The reply may come after the replies to the requests behind this one.
@@ -75,14 +93,9 @@ pub struct Offload {
 
 impl Offload {
     /// `apply` always runs once under the lock: with the work's result, or
-    /// with an internal error saying `timeout_message` when the work outlives
-    /// `timeout` or fails. It can release what the request reserved.
-    pub(crate) fn new<T, W, A>(
-        timeout_message: &'static str,
-        timeout: Duration,
-        work: W,
-        apply: A,
-    ) -> Self
+    /// with the error of `late` when the work outlives `timeout` or fails. It
+    /// can release what the request reserved.
+    pub(crate) fn new<T, W, A>(late: impl Late, timeout: Duration, work: W, apply: A) -> Self
     where
         T: Send + 'static,
         W: FnOnce() -> Result<T> + Send + 'static,
@@ -97,7 +110,7 @@ impl Offload {
                 let result = work();
                 answer(&worker_slot, result)
             }),
-            expire: answer(&slot, Err(errors::internal(timeout_message))),
+            expire: answer(&slot, Err(late.error())),
         }
     }
 
@@ -210,6 +223,8 @@ pub struct Background {
     /// Keys a request holds while its work runs as an `Offload`, each until the time it gives: a
     /// request whose connection ends is dropped without its last step, which would never let go.
     held: BTreeMap<String, Instant>,
+    /// The folder reads that are still running, their requests answered or not.
+    folder_reads: crate::folder_list::Reads,
     /// Keys whose next job runs on a thread of its own (see `run_alone`).
     alone: BTreeSet<String>,
     /// The signal of each job running alone, so a request can wait for it off the lock.
@@ -320,6 +335,11 @@ impl Background {
     fn turn(&mut self, key: &str) {
         let turned = self.turned.get_mut(key);
         turned.into_iter().for_each(|turns| *turns += 1);
+    }
+
+    /// The count of folder reads, for one more to take its place in.
+    pub(crate) fn folder_reads(&self) -> crate::folder_list::Reads {
+        self.folder_reads.clone()
     }
 
     /// Holds `key` for a request whose work runs as an `Offload` and must not run twice at once,
