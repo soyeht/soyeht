@@ -262,11 +262,12 @@ fn engine_answers(state: &mut State, effects: Vec<Effect>, engine: &Value) -> Ve
             continue;
         };
         let refused = |what: &str| engine[what] == "fails";
+        let silent = crate::Error::NotOffered("The engine did not answer.");
         let answer = match &command {
             EditorCommand::Tabs { .. } => {
                 requests.push(method::EDITOR_TABS_LIST.to_owned());
                 if refused("tabs") {
-                    super::commands::failure(&command, "The engine did not answer.")
+                    super::commands::failure(&command, &silent)
                 } else if engine["tabs"] == "omits" {
                     Some(tabs_of(None))
                 } else {
@@ -276,7 +277,7 @@ fn engine_answers(state: &mut State, effects: Vec<Effect>, engine: &Value) -> Ve
             EditorCommand::Read(page) => {
                 requests.push(format!("{}:{}", method::FILE_READ, page.file_id));
                 if refused("read") {
-                    super::commands::failure(&command, "The engine did not answer.")
+                    super::commands::failure(&command, &silent)
                 } else {
                     Some(read(&page.file_id, "e1", 1, 0, &["fn main() {}"], 1))
                 }

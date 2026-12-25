@@ -114,6 +114,14 @@ pub fn same_user(_: &Stream) -> bool {
     true
 }
 
+/// The process at the other end: a loopback connection names none.
+///
+/// # Errors
+/// Always `Unsupported`.
+pub fn peer_process(_: &Stream) -> io::Result<u32> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 /// Two connected streams, for tests and in-process wiring. Call it inside a tokio runtime.
 pub fn pair() -> io::Result<(Stream, Stream)> {
     let (client, server) = crate::local::tcp::pair()?;

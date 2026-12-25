@@ -7,39 +7,35 @@ import Testing
 /// The model of the sheet over the scripted engines of the move vector: what the person's choices
 /// make the carriers ask, and what the carriers' answers leave on the sheet.
 
-/// A model over the one computer of a rig.
+/// A model over the computer of a rig, and the ones `before` it in the list.
 @MainActor
 private func model(
-  over rig: MoveRig, open: (index: Int, moveId: String)? = nil,
-  findsAgain: @escaping @MainActor (String) -> Bool = { _ in false }
+  over rig: MoveRig, open: (index: Int, moveId: String)? = nil, before: [MoveComputer] = []
 ) -> MoveSheetModel {
   MoveSheetModel(
-    paneId: "pane-1", harness: "Claude Code",
+    paneId: "pane-1", here: "laptop", harness: "Claude Code",
     source: MoveParty(
       machine: rig.source, peer: MovePeer(engineId: "engine-laptop", name: "laptop")),
-    computers: [
+    computers: before + [
       MoveComputer(
         engineId: "engine-server", name: "server",
         party: MoveParty(
           machine: rig.target, peer: MovePeer(engineId: "engine-server", name: "server")),
         offersMove: true)
     ],
-    open: open, findsAgain: findsAgain, time: MoveClock(world: rig.world))
+    open: open, time: MoveClock(world: rig.world))
 }
 
 /// A model whose move committed on the source and waits at the target that does not answer: the
-/// pause of "The session left this computer".
+/// pause of "The session left laptop".
 @MainActor
-private func committedAndPaused(
-  moreFaults: String = "",
-  findsAgain: @escaping @MainActor (String) -> Bool = { _ in false }
-) async throws -> (rig: MoveRig, model: MoveSheetModel) {
+private func committedAndPaused() async throws -> (rig: MoveRig, model: MoveSheetModel) {
   let rig = try scriptedRig(
     """
     {"target": {"withProject": true}, "source": {"statusCommitSeq": "9"},
-     "faults": [{"on": "target move.status", "do": "disconnect", "times": 99}\(moreFaults)]}
+     "faults": [{"on": "target move.status", "do": "disconnect", "times": 99}]}
     """)
-  let model = model(over: rig, findsAgain: findsAgain)
+  let model = model(over: rig)
   model.check()
   try await waitUntil { model.sheet.chosen == 0 }
   model.move()
@@ -101,6 +97,35 @@ struct MoveSheetModelTests {
     #expect(asked(rig) == 1)
   }
 
+  @Test("a computer that never answers holds the choice until its request times out")
+  func aSilentComputerIsWaitedForAsLongAsItsRequest() async throws {
+    let rig = try scriptedRig("{\"target\": {\"withProject\": true}}")
+    let (client, gate) = (EngineClient(socket: ""), MoveGate())
+    client.requestStub = { method, _ in
+      await gate.hold()
+      throw ClientFailure.requestTimeout(method.rawValue)
+    }
+    let silent = MoveComputer(
+      engineId: "engine-silent", name: "silent",
+      party: MoveParty(
+        machine: EngineMoveMachine(client: client),
+        peer: MovePeer(engineId: "engine-silent", name: "silent")), offersMove: nil)
+    let model = model(over: rig, before: [silent])
+    model.check()
+    await gate.untilHeld()
+    try await waitUntil {
+      if case .ready = model.sheet.candidates[1].readiness { true } else { false }
+    }
+    #expect(model.sheet.chosen == nil && !model.sheet.canMove, "the first may still answer")
+    await gate.release()
+    try await waitUntil { model.sheet.chosen == 1 }
+    #expect(model.sheet.canMove)
+    guard case .failed = model.sheet.candidates[0].readiness else {
+      Issue.record("\(model.sheet.candidates[0].readiness)")
+      return
+    }
+  }
+
   @Test("a computer that did not answer is asked again on its own button")
   func checksAgain() async throws {
     let rig = try scriptedRig(
@@ -122,7 +147,7 @@ struct MoveSheetModelTests {
   func cancelledFinishStaysPaused() async throws {
     let (rig, model) = try await committedAndPaused()
     let moveId = model.sheet.moveId
-    #expect(moveId != nil && !model.sheet.canDismiss)
+    #expect(moveId != nil && model.sheet.canDismiss)
 
     model.decide(.finish)
     // Finish reads the target, which does not answer; the person gives up waiting.
@@ -131,12 +156,13 @@ struct MoveSheetModelTests {
     try await waitUntil {
       if case .ended = model.sheet.stage { true } else { false }
     }
-    guard case .ended(.paused(let kept, _, let actions)) = model.sheet.stage else {
+    guard case .ended(.paused(let kept, let pause)) = model.sheet.stage else {
       Issue.record("\(model.sheet.stage)")
       return
     }
     #expect(kept == moveId, "the move the answers name is the one that was held")
-    #expect(actions.contains(.cancelMove) && actions.contains(.force) && !model.sheet.canDismiss)
+    #expect(pause == .nowhere && model.paused?.actions == [.finish, .cancelMove, .force])
+    #expect(model.paused?.lines.first?.hasPrefix("The session left laptop") == true)
   }
 
   @Test("a sheet over an open move asks the computers nothing and does what the banner asked")
@@ -169,50 +195,10 @@ struct MoveSheetModelTests {
     try await waitUntil {
       if case .ended = model.sheet.stage { true } else { false }
     }
-    guard case .ended(.paused(let moveId, _, let actions)) = model.sheet.stage else {
+    guard case .ended(.paused(let moveId, .nowhere)) = model.sheet.stage else {
       Issue.record("\(model.sheet.stage)")
       return
     }
-    #expect(moveId == "move-1" && actions.contains(.force) && !model.sheet.canDismiss)
-  }
-
-  @Test("a pause is let go of only when the banner finds the move again")
-  func dismissingAPause() async throws {
-    var found = false
-    let (_, model) = try await committedAndPaused(findsAgain: { _ in found })
-    #expect(!model.canDismiss, "the banner does not find the move")
-    found = true
-    #expect(model.canDismiss)
-  }
-
-  @Test("a committed move whose Finish was cancelled while reading the source stays on the sheet")
-  func committedMoveCancelledWhileReading() async throws {
-    var open = MoveOpenMoves()
-    try open.load([
-      "moves": [
-        try JsonValue.encoded(
-          MoveInfo(
-            moveId: "move-1", side: .source, state: .committed, paneId: "pane-1",
-            peer: MovePeer(engineId: "engine-server", name: "server")))
-      ]
-    ])
-    // The source answers the move's own reads (one) and then not: the read Finish starts with never
-    // ends by itself, so the person's cancel is what ends it.
-    let (_, model) = try await committedAndPaused(
-      moreFaults:
-        #", {"on": "source move.status", "do": "disconnect", "after": 1, "times": 100000}"#,
-      findsAgain: { open.finishable($0, reaching: ["engine-server"]) })
-    // The person gives up before the source has answered the read that Finish starts with.
-    model.decide(.finish)
-    model.cancel()
-    try await waitUntil {
-      if case .ended(.paused) = model.sheet.stage { true } else { false }
-    }
-    guard case .ended(.paused(_, _, let actions)) = model.sheet.stage else {
-      Issue.record("\(model.sheet.stage)")
-      return
-    }
-    #expect(!actions.contains(.force), "the cancelled read says the pause of a copy")
-    #expect(!model.canDismiss, "a committed source is the record: no banner finds it")
+    #expect(moveId == "move-1" && model.sheet.canDismiss)
   }
 }

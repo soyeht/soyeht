@@ -417,23 +417,8 @@ fn killing_ptyd_kills_a_pipe_harness_that_ignores_stdin_eof() {
     assert_ne!(guardian, instance.pid);
     daemon.child.kill().unwrap();
     daemon.child.wait().unwrap();
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
     for pid in [instance.pid, guardian] {
-        loop {
-            let status = Command::new("ps")
-                .args(["-o", "stat=", "-p", &pid.to_string()])
-                .output()
-                .unwrap();
-            let state = String::from_utf8(status.stdout).unwrap();
-            if state.trim().is_empty() || state.trim().starts_with('Z') {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "pipe process {pid} survived ptyd: {state}"
-            );
-            thread::sleep(Duration::from_millis(10));
-        }
+        wait_until_ended(pid);
     }
 }
 

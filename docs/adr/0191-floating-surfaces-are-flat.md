@@ -56,5 +56,7 @@ in-window overlays that draw their own surface and a `floatingScrim()`. A system
 and shadowed by the system, so inside it the surface draws only the `face` (`casts: false`, or
 `macSheetSurface`). The composer's model, effort and permission-mode choices are a floating popover of
 rows on the Mac (`FloatingMenuPopover`), because the system menu cannot draw a second line, a check and no
-fill; the phone keeps its system menus. The files of these surfaces are in `MAC_FILES` of
-`check_floating_surfaces.py`.
+fill; the phone keeps its system menus. A menu is as wide as its longest row needs, between
+`menu.minWidth` and `menu.maxWidth` (`FloatingMenuWidth`); past that a row's title and description
+wrap and the row grows, so nothing a person reads to choose is cut. The files of these surfaces are
+in `MAC_FILES` of `check_floating_surfaces.py`.

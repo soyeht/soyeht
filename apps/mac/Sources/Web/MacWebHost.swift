@@ -156,6 +156,12 @@ struct WebPaneKey: Hashable {
   private let pageObservation: WebPageObservation
   @ObservationIgnored
   private var inputMonitor: Any?
+  @ObservationIgnored
+  private var menuObserver: (any NSObjectProtocol)?
+  /// Whether the page is drawn where the person sees it. A pane behind another in a tab group
+  /// stays mounted at the same place, and takes no input.
+  @ObservationIgnored
+  var onScreen = false
   let elementPicker: WebElementPicker
   @ObservationIgnored
   private let reader: WebPageReader
@@ -186,11 +192,16 @@ struct WebPaneKey: Hashable {
     elementPicker = WebElementPicker(webView: view)
     reader = WebPageReader(webView: view)
     super.init()
-    inputMonitor = NSEvent.addLocalMonitorForEvents(
-      matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel]
-    ) { [weak self, weak view] event in
+    inputMonitor = NSEvent.addLocalMonitorForEvents(matching: WebPagePersonInput.watched) {
+      [weak self, weak view] event in
       self?.observeHumanInput(event, in: view)
       return event
+    }
+    menuObserver = NotificationCenter.default.addObserver(
+      forName: NSMenu.didSendActionNotification, object: nil, queue: .main
+    ) { [weak self] notification in
+      let action = (notification.userInfo?["MenuItem"] as? NSMenuItem)?.action
+      MainActor.assumeIsolated { self?.observeMenu(action) }
     }
     pageObservation.bind(view)
     webView.navigationDelegate = self
@@ -399,6 +410,8 @@ struct WebPaneKey: Hashable {
   func stop() {
     if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
     inputMonitor = nil
+    if let menuObserver { NotificationCenter.default.removeObserver(menuObserver) }
+    menuObserver = nil
     elementPicker.navigationStarted()
     webView.stopLoading()
     webView.navigationDelegate = nil
@@ -589,16 +602,15 @@ struct WebPaneKey: Hashable {
   }
 
   private func observeHumanInput(_ event: NSEvent, in view: WKWebView?) {
-    guard let view, event.window === view.window else { return }
-    if event.type == .keyDown {
-      guard let responder = view.window?.firstResponder as? NSView,
-        responder === view || responder.isDescendant(of: view)
-      else { return }
-      noteHumanInput()
-      return
-    }
-    let point = view.convert(event.locationInWindow, from: nil)
-    if view.bounds.contains(point) { noteHumanInput() }
+    guard let view, WebPagePersonInput.takes(event, page: view, onScreen: onScreen) else { return }
+    noteHumanInput()
+  }
+
+  private func observeMenu(_ action: Selector?) {
+    guard
+      WebPagePersonInput.takes(menuAction: action, page: webView, keyWindow: NSApp.keyWindow)
+    else { return }
+    noteHumanInput()
   }
 }
 

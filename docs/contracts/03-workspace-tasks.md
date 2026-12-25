@@ -104,6 +104,14 @@ starting and can be closed. If the task is taken back before the first prompt (t
 or the task is moved), the dispatch ends there: the task is not claimed again and the pane gets no
 prompt.
 
+**A task moved off its pane.** When a person moves a task to `todo`, `completed` or `cancelled` while
+prompts of the engine for that task still wait in the queue of its pane, those prompts leave the queue:
+the first prompt of the dispatch and the CI and review feedback of the task. None is sent to the agent.
+Each is recorded and ends as a cancelled turn does (`pane.turn_ended` with the reason `cancelled`,
+contract 04). One that a harness switch already gave the new agent inside its package does not come
+back to the queue. The other messages of the queue stay in their order and, when no turn runs, are
+not held.
+
 **`task_next`** (idle pane, usually through the loop): the pane asks “give
 me the next one”. The engine selects the first `todo` task that has no
 open dependency and does not request a harness different from the pane's
@@ -240,6 +248,14 @@ different workspace even when the caller supplies its identifier directly.
 `task.blocked {type}`, `task.phrase_changed {phrase}`, `task.attention
 {n}`, `loop.tick`, `loop.stopped {reason}`. The client board is a view of
 these events; it does not calculate state.
+
+**The board's controls (Mac).** Filter (one state), Priority (one priority) and, in the list,
+Group (by state, priority or owner) are a view over the tasks the client already holds: they send
+nothing to the engine and are not remembered. While a filter is on, the surface says how many
+tasks it shows and offers to clear it.
+
+**One "New task" (Mac, Linux/Windows).** The surface draws it once: in the toolbar while the
+workspace has tasks, in the empty state while it has none.
 
 ## 13. Outside v1
 Cross-workspace board; automatic priority; event-driven recurring tasks;
