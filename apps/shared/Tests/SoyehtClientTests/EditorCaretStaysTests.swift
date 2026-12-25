@@ -243,8 +243,8 @@
     try await surface.settle()
     #expect(surface.caret.away?.line == 5_000)
     let read = HeldRead()
+    engine.beforeRead = { if $0.fromLine > 2_000 { try await read.hold() } }
     if reading {
-      engine.beforeRead = { if $0.fromLine > 2_000 { try await read.hold() } }
       surface.type("A")
       try await until { read.isAsked }
     }
@@ -254,13 +254,13 @@
     let drop = TextPosition(line: 50, column: 0)
     engine.client.enqueueEditorEdits(
       fileId: "file-1", edits: [TextEdit(range: TextRange(start: drop, end: drop), text: "drop ")])
-    if reading {
-      try await until { engine.revision == 3 && engine.client.editorWriteTasks["file-1"] == nil }
-      engine.beforeRead = nil
-      read.resume()
-    } else {
-      surface.type("A")
+    if !reading { surface.type("A") }
+    // The view draws nothing meanwhile.
+    try await until {
+      read.isAsked && engine.revision == 3 && engine.client.editorWriteTasks["file-1"] == nil
     }
+    engine.beforeRead = nil
+    read.resume()
     try await surface.settle(revision: 4)
     lines[52] = "drop line 51"
     lines[5_002] = "Aline 5001"
