@@ -18,15 +18,25 @@ fn signed_out_pane() -> (Rig, Client, String) {
 }
 
 fn pane_of_a_login_harness(signed_in: bool) -> (Rig, Client, String) {
+    pane_of_a_login_harness_with(signed_in, &[])
+}
+
+fn pane_of_a_login_harness_with(signed_in: bool, arguments: &[&str]) -> (Rig, Client, String) {
     let rig = Rig::new();
     let native = rig.path.join("native");
     fs::create_dir_all(&native).unwrap();
     if signed_in {
         sign_in_outside_soyeht(&rig);
     }
+    let mut args = vec![
+        json!("--state-dir"),
+        json!(native),
+        json!("--require-login"),
+    ];
+    args.extend(arguments.iter().map(|argument| json!(argument)));
     rig.write_harnesses(&json!([{
         "id":"auth-test","name":"Auth test","command":sibling_binary("soyeht-fake-acp"),
-        "args":["--state-dir",native,"--require-login"],"version":"test"
+        "args":args,"version":"test"
     }]));
     let mut client = rig.client();
     let (workspace, _) = client.create(&rig);
@@ -147,26 +157,61 @@ fn a_turn_rejected_for_authentication_recovers_on_the_next_prompt() {
     assert_ne!(client.pane(&pane)["phrase"], SIGNED_OUT);
 }
 
-#[test]
-fn a_prompt_recorded_while_signed_out_survives_the_session_reload() {
-    let (rig, mut client, pane) = pane_of_a_login_harness(true);
-    send(&mut client, &pane, "first turn");
+/// The account stops working during the second turn of a pane, and "waiting prompt" is written while
+/// it waits for sign-in.
+fn a_prompt_that_waits_for_sign_in(rig: &Rig, client: &mut Client, pane: &str) {
+    send(client, pane, "first turn");
     wait_until("the first turn is answered", || {
-        !texts(&transcript_items(&mut client, &pane), "assistant").is_empty()
+        !texts(&transcript_items(client, pane), "assistant").is_empty()
     });
-    // The account stops working during a turn; the agent keeps its session.
-    send(&mut client, &pane, "auth-expired");
+    send(client, pane, "auth-expired");
     wait_until("the pane asks for sign-in", || {
-        client.pane(&pane)["phrase"] == SIGNED_OUT
+        client.pane(pane)["phrase"] == SIGNED_OUT
     });
     fs::remove_file(rig.path.join("native/login.ok")).unwrap();
-    send(&mut client, &pane, "waiting prompt");
+    send(client, pane, "waiting prompt");
     wait_until("the waiting prompt is recorded", || {
-        texts(&transcript_items(&mut client, &pane), "system")
+        texts(&transcript_items(client, pane), "system")
             .iter()
             .any(|text| text.contains("Sign-in is required"))
     });
+}
 
+#[test]
+fn a_prompt_recorded_while_signed_out_is_not_delivered_to_a_new_session_and_runs_once() {
+    // The agent no longer has the session when the sign-in is repaired, so a new one starts from
+    // the package of the conversation, ahead of the prompts that wait.
+    let (rig, mut client, pane) = pane_of_a_login_harness_with(true, &["--load", "missing"]);
+    a_prompt_that_waits_for_sign_in(&rig, &mut client, &pane);
+    sign_in_outside_soyeht(&rig);
+    send(&mut client, &pane, "repaired prompt");
+    wait_until("the queue is empty", || {
+        let view = client.pane(&pane);
+        view["state"] == "idle" && view["agent"]["queue"] == json!([])
+    });
+    let session = client.pane(&pane)["agent"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let saved = rig.native_session(&session);
+    let asked: Vec<&str> = saved["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|turn| turn[0].as_str().unwrap())
+        .collect();
+    assert!(asked[0].contains("[last messages]") && asked[0].contains("first turn"));
+    assert!(!asked[0].contains("waiting prompt"), "{}", asked[0]);
+    assert_eq!(asked[1..], ["waiting prompt", "repaired prompt"]);
+    let users = texts(&transcript_items(&mut client, &pane), "user");
+    let rows = users.iter().filter(|text| *text == "waiting prompt");
+    assert_eq!(rows.count(), 1, "{users:?}");
+}
+
+#[test]
+fn a_prompt_recorded_while_signed_out_survives_the_session_reload() {
+    let (rig, mut client, pane) = pane_of_a_login_harness(true);
+    a_prompt_that_waits_for_sign_in(&rig, &mut client, &pane);
     sign_in_outside_soyeht(&rig);
     send(&mut client, &pane, "repaired prompt");
     wait_for_answers(&mut client, &pane, "prompt", 2);
