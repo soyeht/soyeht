@@ -75,6 +75,11 @@ impl Editors {
             stays.extend(words.map(|words| (file.name(), words)));
         }
         if !stays.is_empty() {
+            self.closing.remove(workspace_id);
+            self.files
+                .values_mut()
+                .filter(|file| file.doc.workspace_id == workspace_id)
+                .for_each(EditorFile::not_started);
             effects.extend(lines(stays));
         } else if self.is_settling(workspace_id) {
             self.closing.insert(workspace_id.to_owned());

@@ -182,8 +182,9 @@ watches the disk, keeps history); the app renders and edits.
       An editor tab whose file is in conflict with the disk asks before it closes, also with
       nothing missing; its draft stays. A tab whose close waits for its edits stays on screen,
       and the next one takes over when it closes. The Windows and Linux app calls a waiting close
-      off, saying nothing, when a key types or takes back text; moving the caret does not. A
-      question on screen follows the state on the Mac, and goes when nothing is left to ask; the
+      off, saying nothing, when a key types or deletes text, or undoes or redoes an edit; moving
+      the caret does not. The Mac follows; until then it waits for the edits on their way, the
+      new keys included, and then closes. A question on screen follows the state on the Mac, and goes when nothing is left to ask; the
       Windows and Linux app waits for the answer. When a workspace's close stops, the Mac names
       the first file that holds it and the Windows and Linux app names all of them. The cases are
       in `contracts/vectors/editor-close.json`.

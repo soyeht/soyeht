@@ -266,13 +266,23 @@ fn a_file_the_question_did_not_name_holds_the_workspace_and_the_others_are_sent(
     assert!(!closes_workspace(&effects), "{effects:?}");
     assert_eq!(said(&effects), [format!("a.rs: {EDITOR_EDITS_CLOSE_HELD}")]);
     assert_eq!(sent(&effects).len(), 1, "{effects:?}");
-    // The one that was sent says when it does not come through either.
+    // No close waits for the one that was sent, so nothing is said of one when it does not
+    // come through; the next question names it all the same.
     let failed = fail_write(&mut state, "b", Unsent::Late);
-    assert_eq!(
-        said(&failed).last(),
-        Some(&format!("b.rs: {EDITOR_EDITS_CLOSE_AGAIN}").as_str())
-    );
+    assert_eq!(said(&failed), Vec::<&str>::new());
     assert_eq!(state.panes_asked_about("w").len(), 2);
+}
+
+#[test]
+fn a_workspace_close_that_does_not_start_keeps_no_answer() {
+    let mut state = two_typed();
+    fail_write(&mut state, "a", Unsent::Refused(Because::Other));
+    fail_write(&mut state, "b", Unsent::Refused(Because::Other));
+    let effects = state.close_workspace_effects("w", &["e1".to_owned()]);
+    assert!(!closes_workspace(&effects), "{effects:?}");
+    // The yes about `a.rs` was to a close that was not made: what takes its pane now is said.
+    let gone = pane_closed(&mut state);
+    assert!(matches!(gone.as_slice(), [Effect::Lost(_)]), "{gone:?}");
 }
 
 #[test]
