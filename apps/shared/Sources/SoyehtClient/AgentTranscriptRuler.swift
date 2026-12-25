@@ -26,6 +26,8 @@ struct AgentTranscriptRuler {
   var room: CGFloat = 900
   /// Where each row that is laid out is in the content, which a scroll does not change.
   private(set) var frames: [String: CGRect] = [:]
+  /// Where the rows are that were let go of and are still drawn.
+  private var leaving: [String: CGRect] = [:]
   /// The heights of the rows measured so far, and of the others as estimated.
   private(set) var heights: [String: CGFloat] = [:]
   private(set) var estimates: [String: CGFloat] = [:]
@@ -36,11 +38,17 @@ struct AgentTranscriptRuler {
     return frames.updateValue(frame, forKey: id)
   }
 
-  /// Forgets where the rows are that are no longer laid out.
+  /// Lets go of the rows that are no longer to be laid out. One that is asked for again before the
+  /// others are drawn never left the screen: it does not say again where it is.
   mutating func keepFrames(of ids: some Sequence<String>) {
     let laid = Set(ids)
-    frames = frames.filter { laid.contains($0.key) }
+    let known = frames.merging(leaving) { now, _ in now }
+    frames = known.filter { laid.contains($0.key) }
+    leaving = known.filter { !laid.contains($0.key) }
   }
+
+  /// The rows laid out are drawn: the others have left, and will say where they are if they return.
+  mutating func forgetLeaving() { leaving = [:] }
 
   /// Another width or face: only the rows laid out are measured again, so the others go back to an
   /// estimate, and so does one that is let go of before it was.

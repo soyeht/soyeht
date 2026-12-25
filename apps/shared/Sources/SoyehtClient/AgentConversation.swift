@@ -486,6 +486,9 @@ extension AgentConversationView where HarnessControl == EmptyView {
         proxy.scrollTo(id, anchor: .bottom)
       }
     }
+    // The view can go away as the last pause ends, which then does not throw. The next view is to
+    // find it restoring.
+    guard !Task.isCancelled else { return }
     layout.arrive(layoutRows, isPinned: pin.isPinned)
     view.scroll.isRestoring = false
   }

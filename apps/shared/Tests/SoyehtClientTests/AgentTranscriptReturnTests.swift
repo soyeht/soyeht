@@ -56,9 +56,8 @@
     ) async throws {
       for pane in panes { pane.stage.shows = false }
       // A view that is not gone yet still records where it is, over what is recorded meanwhile.
-      try await waitUntil {
-        panes.allSatisfy { $0.transcript == nil && $0.scroll?.isRestoring == true }
-      }
+      try await waitUntil { panes.allSatisfy { $0.transcript == nil } }
+      try await waitUntil { panes.allSatisfy { $0.scroll?.isRestoring == true } }
       whileAway()
       for pane in panes { pane.stage.shows = true }
     }
@@ -247,6 +246,32 @@
       try await Task.sleep(for: ReturningPane.rest)
       let settled = try #require(pane.transcript?.contentView.bounds.origin.y)
       #expect(abs(first - settled) <= 1, "opened at \(first), and moved to \(settled)")
+    }
+
+    /// The pane leaves in the turn its restoration would end in: what it reports from then on, and
+    /// the next view before its own restoration, is still not the person's.
+    @MainActor @Test func aPaneThatLeavesAsItsRestorationEndsStaysRestoring() async throws {
+      let pause = AgentTranscriptScroll.restorePassMs
+      var met = false
+      // On a busy machine the last pause can end before the main actor is held: another pane then.
+      for _ in 1...5 where !met {
+        let pane = ReturningPane(tallThenShort(lines: 40, steps: 4))
+        defer { pane.close() }
+        pane.layOutItsFirstFrame()
+        let scroll = try #require(pane.scroll)
+        // Each pause ends while the main actor is held, and the next starts once it is let go.
+        for _ in 1...AgentTranscriptScroll.restorePasses {
+          try await Task.sleep(for: .milliseconds(pause / 4))
+          usleep(UInt32(pause * 1500))
+        }
+        met = scroll.isRestoring
+        pane.stage.shows = false
+        pane.layOutItsFirstFrame()
+        try await waitUntil { pane.transcript == nil }
+        try await Task.sleep(for: .milliseconds(pause))
+        #expect(scroll.isRestoring)
+      }
+      #expect(met)
     }
 
     /// The row the person was at was let go of while the pane was away: the view opens at the end,

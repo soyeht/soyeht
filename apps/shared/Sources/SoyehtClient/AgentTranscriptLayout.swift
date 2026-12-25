@@ -26,11 +26,15 @@ import SwiftUI
   /// The most changes one report makes: beyond each edge rows are added, or let go of. What is
   /// added is measured after it, and the report that brings asks again.
   private static let changesPerReport = 4
+  /// How often the layout looks again by itself after a report of the scroll view.
+  private static let looksPerReport = 4
 
   private var span: Span?
   /// How often the heights were forgotten: the space of the rows not laid out is another then,
   /// though the same rows are.
   private var forgotten = 0
+  /// How often the rows were asked again where they are (`TranscriptRowPlace`).
+  private(set) var asked = 0
   @ObservationIgnored private var ruler = AgentTranscriptRuler()
   /// The first row in view, which must not move when what is above it changes.
   @ObservationIgnored private var kept: String?
@@ -40,6 +44,14 @@ import SwiftUI
   /// is: the way ends once both are known.
   @ObservationIgnored private var arrives = false
   @ObservationIgnored private var reported: AgentTranscriptGeometry?
+  /// Whether the transcript followed its end at the last report.
+  @ObservationIgnored private var wasPinned = false
+  /// The rows as last drawn, and whether others were asked for since.
+  @ObservationIgnored private var drawn: AgentTranscriptRows?
+  @ObservationIgnored private var awaitsDraw = false
+  /// The rows were asked where they are: the first answer has the layout look again.
+  @ObservationIgnored private var awaitsPlaces = false
+  @ObservationIgnored private var looks = 0
   @ObservationIgnored let scroller = TranscriptScroller()
 
   /// Where the rows are that are laid out, and what is known of their heights.
@@ -48,9 +60,15 @@ import SwiftUI
 
   /// The rows to lay out. A view that has laid none out yet opens at `place`, and so does one that
   /// has none of them left. Before macOS 15, which the app does not run on, the scroll view
-  /// does not say where it is, and every row is laid out.
+  /// does not say where it is, and every row is laid out. It is asked by the view as it draws them.
   func rows(_ rows: AgentTranscriptRows, from place: AgentTranscriptScroll.Place) -> Range<Int> {
     guard #available(macOS 15, iOS 18, *) else { return 0..<rows.ids.count }
+    drawn = rows
+    ruler.forgetLeaving()
+    if awaitsDraw {
+      awaitsDraw = false
+      Task { look() }
+    }
     return laid(rows) ?? opening(rows, at: place)
   }
 
@@ -83,7 +101,26 @@ import SwiftUI
       first: rows.ids[range.lowerBound],
       last: range.upperBound == rows.ids.count ? nil : rows.ids[range.upperBound - 1])
     ruler.keepFrames(of: rows.ids[range])
-    if next != span { span = next }
+    guard next != span else { return }
+    span = next
+    awaitsDraw = true
+  }
+
+  /// Looks once more, in the turn after the rows asked for were drawn. Their heights can leave the
+  /// viewport without a row and the content as high as it was, and then the scroll view reports
+  /// nothing; and a row that has not said where it is would not be found in view.
+  private func look() {
+    guard !awaitsDraw, goal == nil, looks > 0, let drawn, var now = reported,
+      let laid = self.laid(drawn)
+    else { return }
+    looks -= 1
+    if drawn.ids[laid].contains(where: { ruler.frames[$0] == nil }) {
+      awaitsPlaces = true
+      asked += 1
+      return
+    }
+    now.offsetY = scroller.offset ?? now.offsetY
+    take(now, of: drawn, isPinned: wasPinned)
   }
 
   /// Lays out the rows a view opens with.
@@ -98,6 +135,7 @@ import SwiftUI
     goal = nil
     arrives = false
     kept = nil
+    wasPinned = true
     lay(out: opening(rows, at: .bottom), of: rows)
     scroller.moveToEnd()
   }
@@ -144,6 +182,14 @@ import SwiftUI
   /// The scroll view moved, or its content or room changed.
   func report(_ geometry: AgentTranscriptGeometry, of rows: AgentTranscriptRows, isPinned: Bool) {
     guard Self.isUsed, geometry.containerHeight > 0 else { return }
+    looks = Self.looksPerReport
+    take(geometry, of: rows, isPinned: isPinned)
+  }
+
+  private func take(
+    _ geometry: AgentTranscriptGeometry, of rows: AgentTranscriptRows, isPinned: Bool
+  ) {
+    wasPinned = isPinned
     if let reported, reported.containerWidth != geometry.containerWidth { forgetMeasures() }
     let roomChanged = reported == nil || ruler.room != geometry.containerHeight
     reported = geometry
@@ -178,6 +224,10 @@ import SwiftUI
   /// A row was laid out at `frame` of the content.
   func placed(_ id: String, at frame: CGRect) {
     let before = ruler.place(id, at: frame)
+    if awaitsPlaces {
+      awaitsPlaces = false
+      Task { look() }
+    }
     if id == goal {
       scroller.move(lowerEdgeTo: frame.maxY)
       guard arrives, reported != nil, scroller.offset != nil else { return }

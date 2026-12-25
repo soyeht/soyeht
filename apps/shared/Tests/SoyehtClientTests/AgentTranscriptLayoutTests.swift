@@ -420,6 +420,59 @@ func aMoveOfTheAppIsNotAScrollOfThePerson(inTwoReports: Bool, scrolled: CGFloat)
       #expect(seen.allSatisfy(now.contains))
     }
 
+    /// A drag asks for other rows and is back before they are drawn: the rows on screen never left
+    /// it, and do not say again where they are.
+    @MainActor @Test func aTranscriptKnowsItsRowsWhenTheViewIsBackBeforeOthersAreDrawn() {
+      let rows = rows(300)
+      let layout = AgentTranscriptLayout()
+      func report(_ y: CGFloat) {
+        layout.report(
+          AgentTranscriptGeometry(contentHeight: 35_100, containerHeight: 400, offsetY: y),
+          of: rows, isPinned: false)
+      }
+      layout.open(rows, at: .bottom)
+      report(34_700)
+      for index in layout.rows(rows, from: .bottom) {
+        layout.placed("\(index)", at: CGRect(x: 0, y: index * 117, width: 1, height: 105))
+      }
+      report(2000)
+      #expect(layout.frames.isEmpty)
+      report(34_700)
+      for id in ["297", "298", "299"] { #expect(layout.frames[id] != nil, "row \(id)") }
+      // Once the others are drawn, the rows let go of say themselves where they are.
+      report(2000)
+      _ = layout.rows(rows, from: .bottom)
+      report(34_700)
+      #expect(layout.frames.isEmpty)
+    }
+
+    /// The rows laid out turn out so low that they end 100 points above the viewport, and the
+    /// scroll view has nothing new to report.
+    @MainActor @Test func aTranscriptWhoseRowsLeaveTheViewportEmptyLooksAgain() async throws {
+      let rows = rows(300)
+      let layout = AgentTranscriptLayout()
+      let geometry = AgentTranscriptGeometry(
+        contentHeight: 35_100, containerHeight: 400, offsetY: 17_550)
+      layout.open(rows, at: .bottom)
+      layout.report(geometry, of: rows, isPinned: false)
+      let laid = layout.rows(rows, from: .bottom)
+      // Drawn, and no row said where it is: they are asked.
+      try await waitUntil { layout.asked == 1 }
+      let height = (17_450 - CGFloat(laid.lowerBound) * 117) / CGFloat(laid.count) - 12
+      try #require(height > 0)
+      for (place, index) in laid.enumerated() {
+        let y = CGFloat(laid.lowerBound) * 117 + CGFloat(place) * (height + 12)
+        layout.placed("\(index)", at: CGRect(x: 0, y: y, width: 1, height: height))
+      }
+      try await waitUntil { layout.rows(rows, from: .bottom).upperBound > laid.upperBound }
+      // Rows that never answer are not asked for ever.
+      for _ in 0..<50 {
+        _ = layout.rows(rows, from: .bottom)
+        await Task.yield()
+      }
+      #expect(layout.asked <= 4)
+    }
+
     /// A few points above the end, where a scroll down would follow the answer again, a row above is
     /// drawn taller while the person scrolls: the view is moved with it, and that is not a scroll.
     @MainActor @Test func aSmallScrollUpIsNotTakenBackByARowThatGrowsAboveTheView() async throws {
@@ -512,10 +565,12 @@ func aMoveOfTheAppIsNotAScrollOfThePerson(inTwoReports: Bool, scrolled: CGFloat)
 
     /// The knob stays where the pointer has it as far as the estimates are right, and the start of
     /// the conversation is reached however wrong they are.
-    @MainActor @Test(arguments: [0.8, 0.3])
-    func aDragOfTheScrollBarShowsRowsAllTheWayToTheFirst(estimated: Double) async throws {
+    @MainActor @Test(arguments: [(300, 0.8), (200, 0.3), (300, 0.3), (450, 0.3), (700, 0.3)])
+    func aDragOfTheScrollBarShowsRowsAllTheWayToTheFirst(count: Int, estimated: Double)
+      async throws
+    {
       let transcript = try await RuledTranscript(
-        RuledTranscript.Content(300, estimated: estimated))
+        RuledTranscript.Content(count, estimated: estimated))
       defer { transcript.close() }
       var (off, empty, late, back): (CGFloat, Int, Int, Int) = (0, 0, 0, 0)
       var row = Int.max

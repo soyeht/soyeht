@@ -59,15 +59,31 @@ private enum TranscriptContentSpace {
   static let name = "transcript-content"
 }
 
+/// Says where a row is when that changes, and once more each time the layout asks.
+private struct TranscriptRowPlace: ViewModifier {
+  private struct Answer: Equatable, Sendable {
+    let frame: CGRect
+    let asked: Int
+  }
+
+  let id: String
+  let layout: AgentTranscriptLayout
+
+  func body(content: Content) -> some View {
+    let asked = layout.asked
+    content.onGeometryChange(for: Answer.self) {
+      Answer(frame: $0.frame(in: .named(TranscriptContentSpace.name)), asked: asked)
+    } action: {
+      layout.placed(id, at: $0.frame)
+    }
+  }
+}
+
 extension View {
   /// Tells the layout where a row of an `AgentTranscriptStack` is in its content.
   @ViewBuilder func reportsPlace(_ id: String, to layout: AgentTranscriptLayout) -> some View {
     if AgentTranscriptLayout.isUsed {
-      onGeometryChange(for: CGRect.self) {
-        $0.frame(in: .named(TranscriptContentSpace.name))
-      } action: {
-        layout.placed(id, at: $0)
-      }
+      modifier(TranscriptRowPlace(id: id, layout: layout))
     } else {
       self
     }
