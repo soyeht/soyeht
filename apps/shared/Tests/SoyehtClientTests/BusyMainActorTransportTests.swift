@@ -27,11 +27,11 @@
       reader = Task.detached { await EngineReader.run(wire: wire, pending: pending, queue: queue) }
     }
 
-    func stop() {
+    func stop(sourceLocation: SourceLocation = #_sourceLocation) {
       reader.cancel()
       queue.finish()
       wire.close()
-      server.stop()
+      server.stop(sourceLocation: sourceLocation)
     }
 
     /// What the main actor does with the answers the reader queues: resumes their callers.

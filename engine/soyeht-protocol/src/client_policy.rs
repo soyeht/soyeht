@@ -42,6 +42,7 @@ pub const CAPS_FILE_LINKS: usize = 128;
 pub const CAPS_WEB_LINKS: usize = 128;
 pub const CAPS_MODEL_PAGES: usize = 32;
 pub const CAPS_TICKER_HISTORY: usize = 3;
+pub const CAPS_TICKER_SUBJECT_CHARS: usize = 60;
 pub const CAPS_INBOX_SUMMARY_CHARS: usize = 120;
 pub const CAPS_HELD_MESSAGES: usize = 300;
 pub const CAPS_HELD_MOVE_NOTES: usize = 32;
@@ -80,8 +81,36 @@ pub const SIGN_OUT_DETAIL: &str =
 pub const HARNESSES_LOADING: &str = "Loading agents…";
 pub const HARNESSES_NONE: &str = "No other agents";
 pub const HARNESSES_RESCAN: &str = "Check agents again";
+pub const HARNESSES_LOAD_FAILED: &str = "Could not load the agent list. The engine may be busy.";
+pub const HARNESSES_NONE_AVAILABLE: &str = "No agents available";
+pub const HARNESSES_NONE_AVAILABLE_HINT: &str = "Rescan after installing or configuring an agent.";
+pub const HARNESS_ENVIRONMENT_MISSING_SHELL: &str =
+    "No login shell is configured; using the app environment.";
+pub const HARNESS_ENVIRONMENT_UNSUPPORTED_SHELL: &str =
+    "The configured login shell is not supported.";
+pub const HARNESS_ENVIRONMENT_UNAVAILABLE_SHELL: &str =
+    "The configured login shell could not be started.";
+pub const HARNESS_ENVIRONMENT_PROBE_FAILED: &str = "The login-shell environment could not be read.";
+pub const HARNESS_ENVIRONMENT_PROBE_TIMED_OUT: &str =
+    "Reading the login-shell environment timed out.";
+pub const HARNESS_ENVIRONMENT_OUTPUT_TOO_LARGE: &str =
+    "The login shell produced too much startup output.";
+pub const HARNESS_ENVIRONMENT_INVALID_OUTPUT: &str =
+    "The login shell returned an invalid environment.";
+pub const HARNESS_ENVIRONMENT_UNKNOWN: &str =
+    "The login-shell environment has a problem this version does not know.";
 pub const CANCEL: &str = "Cancel";
+pub const RETRY: &str = "Retry";
 pub const TASK_MOVE_REASON: &str = "Moved on the workspace board";
+pub const EDITOR_CONFLICT: &str = "The file changed on disk while this draft was open.";
+pub const EDITOR_CONFLICT_COMPARE: &str = "Compare versions";
+pub const EDITOR_CONFLICT_KEEP_DRAFT: &str = "Keep my draft";
+pub const EDITOR_CONFLICT_USE_DISK: &str = "Use the disk version";
+pub const EDITOR_CONFLICT_WAITING: &str =
+    "Your draft is kept here and is not saved until you choose.";
+pub const EDITOR_CONFLICT_CHANGED: &str = "The draft or the file on disk changed. Choose again.";
+pub const EDITOR_CONFLICT_NOT_TAKEN: &str =
+    "Your choice was not taken. Update Soyeht on the computer that holds this file.";
 pub const EDITOR_NO_FILE: &str = "The engine has no file for this editor tab.";
 pub const EDITOR_FILE_NOT_TEXT: &str = "Binary file, can't be shown.";
 pub const EDITOR_FILE_TOO_LARGE: &str = "This file is too large to open in the editor.";
@@ -133,6 +162,7 @@ pub const KEEP_AWAKE_MODE_ALWAYS: &str = "Always";
 pub const KEEP_AWAKE_MODE_WHILE_WORKING: &str = "While an agent works";
 pub const KEEP_AWAKE_AGENT_WORKING: &str = "Awake: an agent is working.";
 pub const KEEP_AWAKE_AGENT_IDLE: &str = "Idle: no agent is working.";
+pub const KEEP_AWAKE_STAYS_UNTIL: &str = "Stays awake until {time}.";
 pub const KEEP_AWAKE_TITLE: &str = "Keep awake";
 pub const KEEP_AWAKE_HELP: &str =
     "Keep the computer awake for agents. The screen can still turn off.";
@@ -146,6 +176,8 @@ pub const KEEP_AWAKE_BATTERY_FLOOR_TITLE: &str = "On battery, keep awake down to
 pub const KEEP_AWAKE_BATTERY_FLOOR_ONLY: &str = "Never on battery";
 pub const KEEP_AWAKE_UNSUPPORTED: &str = "This computer cannot be kept awake from Soyeht.";
 pub const KEEP_AWAKE_FAILED: &str = "Soyeht could not keep the computer awake. Try again.";
+pub const KEEP_AWAKE_NEEDS_APPROVAL: &str = "To keep running with the lid closed, approve Soyeht once in System Settings > General > Login Items.";
+pub const KEEP_AWAKE_APPROVE: &str = "Open System Settings";
 pub const COPY_CODE: &str = "Copy code";
 pub const COPIED_CODE: &str = "Copied";
 pub const CRASH_NOTICE_TITLE: &str = "Soyeht closed unexpectedly";
@@ -200,6 +232,10 @@ pub const PROJECT_TRUST_RESTRICT: &str = "Keep restricted";
 pub const PROJECT_TRUST_RESTRICTED_NOTE: &str =
     "This folder is restricted: language servers run with code execution off, or do not start.";
 pub const PROJECT_TRUST_FAILED: &str = "Soyeht could not save this choice.";
+pub const PROJECT_TRUST_REFUSED_RESTRICTED: &str =
+    "Soyeht cannot record your answer here, so this folder stays restricted.";
+pub const PROJECT_TRUST_REFUSED_TRUSTED: &str =
+    "Soyeht cannot record your answer here, so this folder stays trusted.";
 pub const PROJECT_TRUST_STATE_TRUSTED: &str = "Trusted";
 pub const PROJECT_TRUST_STATE_RESTRICTED: &str = "Restricted";
 pub const PROJECT_TRUST_TRUSTED_NOTE: &str =
@@ -511,6 +547,10 @@ pub const VOICE_PICTOGRAPHS: &str =
 pub const VOICE_ADDRESS_PREFIXES: &str = "http://|https://|www.";
 pub const VOICE_ADDRESS_OPENERS: &str = "([{<\"'";
 pub const VOICE_REPLIES_REMEMBERED: u64 = 64;
+pub const AVATAR_STEPS_PER_SECOND: u64 = 30;
+pub const AVATAR_SPEAKING_STEPS_PER_SECOND: u64 = 60;
+pub const AVATAR_IDLE_STEPS_PER_SECOND: u64 = 10;
+pub const AVATAR_SETTLE_MS: u64 = 1500;
 pub const WATCH_VERSION: u64 = 1;
 pub const WATCH_MIN_VERSION: u64 = 1;
 pub const WATCH_ID_CHARS: u64 = 128;

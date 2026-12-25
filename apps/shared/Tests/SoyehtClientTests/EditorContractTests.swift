@@ -292,3 +292,28 @@ private func position(_ value: JsonValue) -> TextPosition {
     }
   }
 }
+
+@Test func keystrokesThatWaitAreJoinedAsTheOtherClientsJoinThem() throws {
+  let vector = try ContractVector.load("editor")
+  for item in ContractVector.cases(vector, "unsentJoining") {
+    try ContractVector.expectKeys(
+      item, ["name", "waiting", "waitingTimes", "typed", "joined"], name(item))
+    var waiting = try item["waiting"].decoded(TextEdit.self)
+    // A case that repeats the waiting text writes only what follows it.
+    let times = item["waitingTimes"].double
+    if let times { waiting.text = String(repeating: waiting.text, count: Int(times)) }
+    let typed = try item["typed"].decoded(TextEdit.self)
+    // Keys join only while nothing is being sent.
+    var queue = EditorWriteQueue(base: "1", seenDiskRevision: "1")
+    queue.halt = .unanswered
+    queue.append([waiting], base: "1", seenDiskRevision: "1")
+    queue.append([typed], base: "1", seenDiskRevision: "1")
+    let sent = queue.batches.map { $0.edits.map(\.text).joined() }
+    let joined = item["joined"].string.map { [times == nil ? $0 : waiting.text + $0] }
+    #expect(sent == joined ?? [waiting.text, typed.text], "\(name(item))")
+    // What is joined starts where the first keystroke was typed.
+    let start = queue.batches.first?.edits.first?.range.start
+    #expect(start?.line == waiting.range.start.line, "\(name(item))")
+    #expect(start?.column == waiting.range.start.column, "\(name(item))")
+  }
+}
