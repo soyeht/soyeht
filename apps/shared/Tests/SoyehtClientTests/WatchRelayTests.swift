@@ -285,9 +285,8 @@ private let twoSentences = "The first sentence is long enough. The second senten
   _ = try await bench.hello()
   let prompt = WatchPrompt(workspaceId: "w", key: "k1", text: "Read chapter two")
   #expect(try await bench.ask(.prompt(prompt)) == .ack(.accepted))
-  bench.host.queued = ["other", "sent-1"]
   #expect(try await bench.ask(.stop(WatchSelect(workspaceId: "w"))) == .ack(.accepted))
-  #expect(bench.host.removed == ["sent-1"])
+  try await bench.eventually { bench.host.removed == ["sent-1"] }
   #expect(bench.host.cancels == 0)
 }
 

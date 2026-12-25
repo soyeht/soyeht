@@ -106,7 +106,6 @@ fn observe_avatar(
         current: view.is_some_and(soyeht_client::agent::AgentView::is_current),
         epoch: view.map_or(0, soyeht_client::agent::AgentView::read_epoch),
         active_prompt: active,
-        queue: view.map_or(&[], |view| view.cards.queue.as_slice()),
         config: &avatar.config,
     })
 }
@@ -142,7 +141,11 @@ fn carry_out(wb: &mut Workbench, pane_id: &str, steps: Vec<Step>, cx: &mut Conte
                 }
             }
             Step::Cancel => wb.cancel_turn(pane_id),
-            Step::Remove(prompt_id) => wb.remove_queued(pane_id, &prompt_id),
+            Step::Remove(prompt_id) => {
+                if !wb.remove_queued(pane_id, &prompt_id) {
+                    removal_failed(wb, pane_id, &prompt_id);
+                }
+            }
         }
     }
 }
@@ -160,6 +163,13 @@ pub(crate) fn prompt_returned(wb: &Workbench, pane_id: &str, typed: &str) {
 pub(crate) fn prompt_taken(wb: &Workbench, pane_id: &str, typed: &str, prompt_id: &str) {
     if let Some(conversation) = conversation_of(wb, pane_id) {
         conversation.borrow_mut().turn_taken(typed, prompt_id);
+    }
+}
+
+/// The request to take `prompt_id` out of the queue failed, which the person is shown.
+pub(crate) fn removal_failed(wb: &Workbench, pane_id: &str, prompt_id: &str) {
+    if let Some(conversation) = conversation_of(wb, pane_id) {
+        conversation.borrow_mut().removal_failed(prompt_id);
     }
 }
 

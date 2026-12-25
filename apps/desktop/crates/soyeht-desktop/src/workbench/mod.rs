@@ -277,6 +277,9 @@ impl Workbench {
             {
                 crate::avatar_actions::prompt_taken(self, pane_id, typed, prompt_id);
             }
+            if let Event::RemovalFailed { pane_id, prompt_id } = &event {
+                crate::avatar_actions::removal_failed(self, pane_id, prompt_id);
+            }
             if let Event::AvatarPackage(report) = &event
                 && report.outcome == PackageOutcome::Kept
             {

@@ -15,49 +15,73 @@ import Testing
       paneId: "p", workspaceId: "w", avatarId: "a1", host: host, stage: nil,
       preferences: scratchDefaults("avatar-stop"), makeLoop: { fatalError("no voice here") })
   }
+
+  /// The person said "Read it", the engine took it as `sent-1`, and they stopped while `active` ran.
+  static func whileTheWordsWait(active: String? = nil) async throws -> Stop {
+    let stop = Stop()
+    stop.host.active = active
+    try await stop.session.submit("Read it").value
+    stop.session.stopTurn()
+    try await waitUntil { stop.host.removed == ["sent-1"] }
+    #expect(stop.host.cancels == 0, "nobody else's message or turn is taken")
+    return stop
+  }
+
+  /// The session has looked at the pane with `prompt` as its active one.
+  func runs(_ prompt: String?) async throws {
+    host.active = prompt
+    try await waitUntil { session.state == (prompt == nil ? .idle : .thinking) }
+  }
 }
 
 @MainActor @Test(arguments: [nil, "another turn"])
 func wordsThatWaitAreTakenOutAloneWhenThePersonStops(active: String?) async throws {
-  let stop = Stop()
-  stop.host.active = active
-  try await stop.session.submit("Read it").value
-  stop.host.queued = ["other", "sent-1"]
+  let stop = try await Stop.whileTheWordsWait(active: active)
+  // They are answered for: the next stop is for the turn that runs, if one does.
   stop.session.stopTurn()
-  #expect(stop.host.removed == ["sent-1"])
-  #expect(stop.host.cancels == 0, "nobody else's message or turn is taken")
-
-  // They are gone: the next stop is for the turn that runs, if one does.
-  stop.host.queued = ["other"]
-  stop.session.stopTurn()
-  #expect(stop.host.removed == ["sent-1"])
   #expect(stop.host.cancels == (active == nil ? 0 : 1))
 }
 
 @MainActor @Test func aTurnThatBeginsAsItsWordsAreTakenOutIsCancelledOnce() async throws {
-  let stop = Stop()
-  try await stop.session.submit("Read it").value
-  stop.host.queued = ["other", "sent-1"]
-  stop.session.stopTurn()
+  let stop = try await Stop.whileTheWordsWait()
   // The removal found nothing: the turn had begun, and the pane says so only now.
-  stop.host.active = "sent-1"
-  try await waitUntil { stop.host.cancels == 1 }
-  // Another turn, and the end of all, are none of it.
-  for prompt in ["other", "sent-1", nil] {
-    stop.host.active = prompt
-    try await Task.sleep(for: .milliseconds(30))
-  }
+  try await stop.runs("sent-1")
+  #expect(stop.host.cancels == 1)
+  try await stop.runs(nil)
+  try await stop.runs("other")
   #expect(stop.host.cancels == 1)
 }
 
 @MainActor @Test func aTurnOfOthersThatBeginsAfterTheStopIsNotCancelled() async throws {
+  let stop = try await Stop.whileTheWordsWait()
+  try await stop.runs("other")
+  #expect(stop.host.cancels == 0)
+}
+
+@MainActor @Test func aRemovalThatFailedCancelsNothingLaterAndTheNextStopAsksAgain() async throws {
+  let stop = Stop()
+  stop.host.removalFails = true
+  try await stop.session.submit("Read it").value
+  for asked in 1...2 {
+    // The second ask comes only when the first is known to have failed.
+    try await waitUntil {
+      if stop.host.removed.count < asked { stop.session.stopTurn() }
+      return stop.host.removed.count == asked
+    }
+  }
+  try await stop.runs("sent-1")
+  #expect(stop.host.cancels == 0, "the person was told, and their words go on")
+}
+
+@MainActor @Test func aTurnThatRanUnseenIsNotTakenForWordsThatWait() async throws {
   let stop = Stop()
   try await stop.session.submit("Read it").value
-  stop.host.queued = ["other", "sent-1"]
+  var words = transcriptMessage("m1", "Read it", role: .user)
+  words.promptId = "sent-1"
+  stop.host.messages = [words]
+  try await stop.runs("other")
   stop.session.stopTurn()
-  stop.host.active = "other"
-  try await waitUntil { stop.session.state == .thinking }
-  #expect(stop.host.cancels == 0)
+  #expect(stop.host.cancels == 1)
 }
 
 @MainActor @Test func wordsOnTheirWayToTheEngineAreCancelledWhenThePersonStops() async throws {
@@ -66,17 +90,6 @@ func wordsThatWaitAreTakenOutAloneWhenThePersonStops(active: String?) async thro
   stop.session.stopTurn()
   #expect(stop.host.cancels == 1)
   try await sending.value
-  stop.session.stopTurn()
-  #expect(stop.host.cancels == 1, "the engine has them, and nothing of theirs waits or runs")
-}
-
-@MainActor @Test func aTurnThatHasBegunIsCancelledAlsoWhileTheQueueStillNamesIt() async throws {
-  let stop = Stop()
-  try await stop.session.submit("Read it").value
-  (stop.host.active, stop.host.queued) = ("sent-1", ["sent-1"])
-  stop.session.stopTurn()
-  #expect(stop.host.cancels == 1)
-  #expect(stop.host.removed.isEmpty)
 }
 
 @MainActor @Test func wordsTheEngineRefusedLeaveNothingToCancel() async throws {
@@ -89,42 +102,26 @@ func wordsThatWaitAreTakenOutAloneWhenThePersonStops(active: String?) async thro
   #expect(stop.host.cancels == 0)
 }
 
-/// Through the client itself: the id is the one the engine answered, and the queue the one it listed.
-@MainActor @Test func theClientTakesTheStoppedWordsOutOfTheEnginesQueueByTheirId() async throws {
+/// Through the client itself, whose read of the pane after the words fails: the id is known all the
+/// same, and a removal that fails is told.
+@MainActor @Test func theClientTakesTheStoppedWordsOutByTheIdTheEngineAnswered() async throws {
   let client = EngineClient(socket: "/tmp/avatar-stop.sock")
   client.connected = true
-  var asked: [RequestMethod] = []
   var removed: [String] = []
   client.requestStub = { method, params in
-    asked.append(method)
-    switch method {
-    case .panePrompt: return .object(["promptId": .string("p7"), "queued": .bool(true)])
-    case .paneTranscript: return .object(["items": .array([])])
-    case .paneQueueList:
-      let items = ["other", "p7"].map { id in
-        JsonValue.object([
-          "promptId": .string(id), "text": .string(id), "origin": .string("human"),
-          "status": .string("queued"), "queuedAt": .string("2026-12-24T10:00:00Z"),
-        ])
-      }
-      return .object(["items": .array(items), "draft": .bool(false)])
-    case .paneQueueRemove:
-      let id = try params.decoded(PaneQueueRemoveParams.self).promptId
-      removed.append(id)
-      return .object(["promptId": .string(id), "removed": .bool(true)])
-    default: throw ClientFailure.remote(ErrorKind.not_found.rawValue, "not asked here")
+    if method == .panePrompt {
+      return .object(["promptId": .string("p7"), "queued": .bool(true)])
     }
+    if method == .paneQueueRemove {
+      removed.append(try params.decoded(PaneQueueRemoveParams.self).promptId)
+    }
+    throw ClientFailure.remote(ErrorKind.pane_busy.rawValue, "The pane is busy.")
   }
-  try client.applyPaneCreated(
-    PaneCreatedEvent(
-      eventId: "1", at: "2026-12-24T10:00:00Z",
-      pane: PaneLayoutFixture.pane("p", workspace: "w", mode: .agent)))
   let session = AvatarPaneSession(
     paneId: "p", workspaceId: "w", avatarId: "a1", host: AvatarClientHost(client), stage: nil,
     preferences: scratchDefaults("avatar-stop"), makeLoop: { fatalError("no voice here") })
   try await session.submit("Read it").value
   session.stopTurn()
-  try await waitUntil { !removed.isEmpty }
+  try await waitUntil { client.problem == "The pane is busy." }
   #expect(removed == ["p7"])
-  #expect(!asked.contains(.paneCancel))
 }

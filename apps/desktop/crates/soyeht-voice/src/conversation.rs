@@ -9,7 +9,7 @@ use crate::{
     Face, Help, Remedy, ReplyDiff, SpeechGate, System, VoiceTurnPhase,
     pane::{Mode, face, mode, prompt_for},
 };
-use soyeht_protocol::{PromptItem, TranscriptKind, TranscriptMessage, TranscriptRole};
+use soyeht_protocol::{TranscriptKind, TranscriptMessage, TranscriptRole};
 
 /// The avatar's own voice as the stage hears it: where the audio that plays now is in its clip,
 /// and how loud it is (0 to 1, a root-mean-square level of samples in -1 to 1).
@@ -114,8 +114,6 @@ pub struct Look<'a> {
     pub epoch: u64,
     /// The prompt the agent is working on, or none.
     pub active_prompt: Option<&'a str>,
-    /// The prompts that wait for the agent, oldest first.
-    pub queue: &'a [PromptItem],
     /// What a session started now is made from.
     pub config: &'a SessionConfig,
 }
@@ -128,23 +126,6 @@ struct Spoken {
     said: String,
     /// The engine's id of it, once the engine took it.
     prompt: Option<String>,
-}
-
-/// What the person's stop asks of the engine. `last` is their last turn not known to have begun:
-/// when it still waits it is taken out alone, so that no message in front of it is. Otherwise the
-/// turn that runs is cancelled, or the words whose prompt has no id yet. Often there is neither
-/// and only the voice plays: a cancel would then take the next waiting message, which nobody
-/// asked for.
-fn stop_turn(last: Option<Spoken>, look: &Look<'_>) -> Option<Step> {
-    let waits = |id: &String| {
-        look.active_prompt.is_none_or(|active| {
-            active != id.as_str() && look.queue.iter().any(|item| item.prompt_id == *id)
-        })
-    };
-    match last {
-        Some(turn) => Some(turn.prompt.filter(waits).map_or(Step::Cancel, Step::Remove)),
-        None => look.active_prompt.map(|_| Step::Cancel),
-    }
 }
 
 pub struct Conversation {
@@ -179,9 +160,9 @@ pub struct Conversation {
     refusal: Option<String>,
     /// The turns sent and not yet known to have begun, oldest first.
     spoken: Vec<Spoken>,
-    /// The prompt of words the person stopped as they waited. The turn may begin before the engine
+    /// The words the person stopped as they waited. Their turn may begin before the engine
     /// is asked to take them out, which then takes nothing: it is cancelled when it is seen to run.
-    stopping: Option<String>,
+    stopping: Option<Spoken>,
     face: Face,
 }
 
@@ -293,6 +274,15 @@ impl Conversation {
         }
     }
 
+    /// The request to take the prompt `prompt` out of the queue failed. The person saw it and sees
+    /// the words wait: their turn is not cancelled later, and the next stop asks again.
+    pub fn removal_failed(&mut self, prompt: &str) {
+        let asked = |turn: &mut Spoken| turn.prompt.as_deref() == Some(prompt);
+        if let Some(turn) = self.stopping.take_if(asked) {
+            self.spoken.insert(0, turn);
+        }
+    }
+
     /// The engine did not take the turn the person said as `typed` (it gave it back): the wait for
     /// its reply is over, and the reason shows until the next turn begins. A message the person
     /// typed is no business of the voice and is not this.
@@ -378,8 +368,8 @@ impl Conversation {
         }
         self.start_loop(&look, &mut steps);
         self.take_from_loop(&look, &mut steps);
-        if look.active_prompt.is_some() && self.stopping.as_deref() == look.active_prompt {
-            self.stopping = None;
+        let runs = |turn: &mut Spoken| turn.prompt.as_deref() == look.active_prompt;
+        if self.stopping.take_if(runs).is_some() {
             // A stop in this same look has asked for it already.
             if !steps.contains(&Step::Cancel) {
                 self.gate.cancel(look.messages, look.active_prompt);
@@ -490,14 +480,35 @@ impl Conversation {
                 }
                 LoopOutput::CancelReply => {
                     self.gate.cancel(look.messages, look.active_prompt);
-                    let step = stop_turn(self.spoken.pop(), look);
-                    if let Some(Step::Remove(prompt)) = &step {
-                        self.stopping = Some(prompt.clone());
-                    }
-                    steps.extend(step);
+                    steps.extend(self.stop_turn(look));
                 }
             }
         }
+    }
+
+    /// What the person's stop asks of the engine. Their last words, while they wait, are taken out
+    /// alone, so that no message in front of them is. Otherwise the turn that runs is cancelled, or
+    /// the words whose prompt has no id yet. Often there is neither and only the voice plays: a
+    /// cancel would then take the next waiting message, which nobody asked for.
+    fn stop_turn(&mut self, look: &Look<'_>) -> Option<Step> {
+        let Some(last) = self.spoken.pop() else {
+            return look.active_prompt.map(|_| Step::Cancel);
+        };
+        // With no turn running, to take the words out is right whether theirs began or not.
+        let began = |id: &str| {
+            look.active_prompt.is_some_and(|active| {
+                active == id
+                    || look
+                        .messages
+                        .iter()
+                        .any(|message| message.prompt_id.as_deref() == Some(id))
+            })
+        };
+        let Some(prompt) = last.prompt.clone().filter(|id| !began(id)) else {
+            return Some(Step::Cancel);
+        };
+        self.stopping = Some(last);
+        Some(Step::Remove(prompt))
     }
 
     /// The loop's own failures show, and a loop that ended by itself (a device removed) ends the

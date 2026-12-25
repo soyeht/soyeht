@@ -388,6 +388,14 @@ fn a_prompt_the_engine_took_is_told_by_its_id_to_whoever_typed_it() {
     assert_eq!([pane_id, typed, prompt_id], ["p", "typed", "p7"]);
     // The engine has the message: an answer that says less does not send it back.
     assert!(outcome(&sent, serde_json::json!({})).unwrap().is_none());
+    let removal = Command::RemoveQueued {
+        pane_id: "p".into(),
+        prompt_id: "p7".into(),
+    };
+    assert!(matches!(
+        removal.failure(&crate::Error::Busy),
+        Some(Event::RemovalFailed { pane_id, prompt_id }) if pane_id == "p" && prompt_id == "p7"
+    ));
 }
 
 #[test]

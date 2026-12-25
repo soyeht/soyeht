@@ -17,14 +17,11 @@ extension EngineClient {
     drafts.sendFirst(text, to: paneId, client: self)
   }
 
-  /// Returns the engine's id of the prompt, once the pane was read again.
-  @discardableResult
   func sendPromptNow(
     _ paneId: String, text: String, attachments drafts: [AgentAttachmentDraft] = []
-  ) async throws -> String? {
-    let promptId = try await deliverPrompt(paneId, text: text, attachments: drafts)
+  ) async throws {
+    try await deliverPrompt(paneId, text: text, attachments: drafts)
     try await loadAgentPane(paneId, replacing: false)
-    return promptId
   }
 
   /// Sends the prompt and returns once the engine has accepted it. Throws when it did not: a
@@ -51,6 +48,12 @@ extension EngineClient {
         idempotencyKey: UUID().uuidString),
       attachments: frames)
     agentWebDrafts.removeValue(forKey: paneId)
-    return result["promptId"].string
+    do {
+      return try result.decoded(PanePromptResult.self).promptId
+    } catch {
+      // The engine has the prompt: an answer that cannot be read must not send it back.
+      ClientDiagnostics.reportOnce("prompt_answer_unreadable", key: paneId, error: error)
+      return nil
+    }
   }
 }
