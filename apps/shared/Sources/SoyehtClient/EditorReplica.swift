@@ -531,8 +531,11 @@ extension EngineClient {
   {
     try await requireEngineAnswer()
     let origin = TextPosition(line: 0, column: 0)
-    let editsWaited = editorWriteQueues[fileId]?.halt == .conflict
+    let editsWaited = hasUnacknowledgedEdits(fileId)
     if let kept = try await releaseEditsHeldByConflict(fileId) { return kept }
+    // What was typed over the conflict and got no answer yet is part of the draft: it goes first,
+    // and the keep names the text it made.
+    try await settleEditorWritesFully(fileId)
     let current = editsWaited ? editorFiles[fileId]?.file.revision : nil
     return try await writeEditorFile(
       fileId: fileId, baseRevision: current ?? baseRevision,

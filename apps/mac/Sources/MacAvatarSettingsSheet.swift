@@ -12,7 +12,7 @@ private struct MacAvatarSettingsHost: ViewModifier {
         guard client.engineOffers(.avatars) else { return }
         workspaceId = note.object as? String ?? selectedWorkspaceId
       }
-      .sheet(
+      .appSheet(
         isPresented: Binding(get: { workspaceId != nil }, set: { if !$0 { workspaceId = nil } })
       ) {
         if let workspaceId {

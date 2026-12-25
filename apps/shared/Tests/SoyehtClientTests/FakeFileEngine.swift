@@ -107,6 +107,7 @@ import SoyehtProtocol
       }
       return .object([:])
     case .fileSave:
+      commands.append((method, params["baseRevision"].string ?? "", lines))
       dirty = false
       return .object([:])
     case .paneClose:

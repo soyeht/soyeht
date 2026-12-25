@@ -31,7 +31,7 @@ private func checked(
 
 private func newSheet() -> MoveSheet {
   MoveSheet(
-    paneId: "p", harness: "Claude Code",
+    paneId: "p", source: "Laptop", harness: "Claude Code",
     computers: [(engineId: "e1", name: "Linux box"), (engineId: "e2", name: "Mac Studio")])
 }
 
@@ -136,13 +136,19 @@ struct MoveSheetTests {
 
   @Test("a push that did not work ends on its words and may be tried again")
   func pushFailed() {
-    var sheet = newSheet()
-    sheet.apply(.checked(index: 0, .stopped(refused(.too_large))))
-    _ = sheet.beginPush()
-    sheet.apply(.pushed(.failure(MovePushFailure(refused(.push_failed)))))
-    guard let page = stoppedPage(sheet) else { return }
-    #expect(page.tryAgain && page.lines == [ClientPolicy.moveRefusalPushFailed])
-    #expect(!sheet.pushed)
+    let failed = MoveOutcome.stopped(
+      cause: .failed(ErrorKind.internal_error.rawValue), tryAgain: true)
+    // The source refused, or failed with an error of its own: the words are the same.
+    for outcome in [refused(.push_failed), failed] {
+      var sheet = newSheet()
+      sheet.apply(.checked(index: 0, .stopped(refused(.too_large))))
+      _ = sheet.beginPush()
+      sheet.apply(.pushed(.failure(MovePushFailure(outcome))))
+      guard let page = stoppedPage(sheet) else { return }
+      #expect(page.tryAgain && page.lines.count == 1)
+      #expect(page.lines[0].contains("Check that Laptop can reach the origin"), "\(page.lines[0])")
+      #expect(!sheet.pushed)
+    }
   }
 
   @Test("a push that still runs is not a failure")
@@ -171,13 +177,13 @@ struct MoveSheetTests {
     #expect(began)
   }
 
-  @Test("a commit the carrier waits for is told, and a pause says this computer still commits")
+  @Test("a commit the carrier waits for is told, and a pause says the source still commits")
   func waitingForTheCommit() throws {
     var sheet = newSheet()
     ready(&sheet, 0, checked())
     sheet.begin()
     sheet.apply(.report(index: 0, .waiting(.source)))
-    #expect(sheet.waiting == "Waiting for this computer to finish the move." && sheet.silent == nil)
+    #expect(sheet.waiting == "Waiting for Laptop to finish the move." && sheet.silent == nil)
     sheet.apply(.report(index: 0, .waiting(.target)))
     #expect(sheet.waiting == "Waiting for Linux box to finish.")
     sheet.apply(.report(index: 0, .reached(.target)))
@@ -185,11 +191,11 @@ struct MoveSheetTests {
     sheet.apply(.ended(index: 0, .paused(.committing)))
     let page = try #require(sheet.paused(MoveEnds(), now: Date()))
     #expect(
-      page.lines.first?.hasPrefix("This computer is still finishing the move to Linux box") == true)
+      page.lines.first?.hasPrefix("Laptop is still finishing the move to Linux box") == true)
     #expect(page.actions == [.cancelMove])
     sheet.apply(.ended(index: 0, .paused(.cancellingHere)))
     let here = try #require(sheet.paused(MoveEnds(), now: Date()))
-    #expect(here.lines.first?.hasPrefix("This computer did not answer the cancel") == true)
+    #expect(here.lines.first?.hasPrefix("Laptop did not answer the cancel") == true)
     #expect(here.actions == [.cancelMove])
   }
 
@@ -280,8 +286,8 @@ struct MoveSheetTests {
   @Test("a sheet over an open move is already on the computer that holds the other end")
   func overOpenMove() {
     let sheet = MoveSheet(
-      paneId: "p", harness: "Claude Code", computers: [(engineId: "e1", name: "Linux box")],
-      chosen: 0, moveId: "m1")
+      paneId: "p", source: "Laptop", harness: "Claude Code",
+      computers: [(engineId: "e1", name: "Linux box")], chosen: 0, moveId: "m1")
     guard case .moving = sheet.stage else {
       Issue.record("\(sheet.stage)")
       return
@@ -299,7 +305,8 @@ struct MoveSheetTests {
       try ContractVector.expectKeys(found, ["name", "computers", "steps"], name)
       let count = try need(found["computers"].int, name)
       var sheet = MoveSheet(
-        paneId: "p", harness: "", computers: (0..<count).map { ("e\($0)", "Computer \($0)") })
+        paneId: "p", source: "Laptop", harness: "",
+        computers: (0..<count).map { ("e\($0)", "Computer \($0)") })
       for step in try need(found["steps"].array, name) {
         try ContractVector.expectKeys(step, ["computer", "does", "chosen"], name)
         let does = try need(step["does"].string, name)

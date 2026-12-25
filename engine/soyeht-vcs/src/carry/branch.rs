@@ -143,7 +143,7 @@ impl BranchPlan {
 
 fn open(repository: &Path, rules: &Rules) -> Result<Git> {
     let repository = soyeht_platform::fs::canonicalize(repository)?;
-    Git::open(&repository, rules.limits.command)
+    Git::open(&repository, rules)
 }
 
 fn current(git: &Git, reference: &str) -> Result<Option<String>> {
