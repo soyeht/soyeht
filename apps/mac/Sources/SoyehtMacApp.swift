@@ -81,7 +81,7 @@ struct SoyehtMacApp: App {
           }
         }
         if appUninstall.isAvailable {
-          UninstallMenuItem(uninstall: appUninstall, window: Self.mainWindow)
+          UninstallMenuItem(uninstall: appUninstall, menu: paneMenu, window: Self.mainWindow)
         }
       }
       CommandGroup(after: .toolbar) {
