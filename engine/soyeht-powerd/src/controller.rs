@@ -223,15 +223,19 @@ impl Controller {
         Ok(())
     }
 
-    /// Turns the flag off when the helper set it, and only then. The marker stays until the flag
-    /// is off, so a failure is tried again at the next start. `false` when the flag it set is
-    /// still on.
+    /// Turns the flag off when the helper set it, and only then. The marker is the only record
+    /// that the flag is the helper's: it stays until the flag reads off, so a failure is tried
+    /// again at the next start. `false` when the flag it set is not known to be off.
     fn clear(&mut self) -> bool {
         if !self.marker.exists() {
             return true;
         }
         if self.flag.set(false).is_err() {
             log::event("powerd.clear_failed", &[("kind", "set_flag")]);
+            return false;
+        }
+        if !matches!(self.flag.is_on(), Ok(false)) {
+            log::event("powerd.clear_failed", &[("kind", "read_flag")]);
             return false;
         }
         if self.marker.remove().is_err() {
@@ -505,21 +509,25 @@ mod tests {
 
     #[test]
     fn a_remove_with_a_flag_that_cannot_be_cleared_deletes_nothing() {
-        // A flag of the helper's that the system will not clear.
-        let world = Arc::new(Mutex::new(World {
-            flag: true,
-            marker: true,
-            fail_set: true,
-            ..World::default()
-        }));
-        let mut controller = controller(&world);
-        assert_eq!(controller.remove(), Reply::Error);
-        assert_eq!(
-            state(&world),
-            (true, true),
-            "the marker stays with the flag"
-        );
-        assert!(!controller.removed() && world.lock().unwrap().folders.is_empty());
+        // A flag of the helper's that the system will not clear: it refuses, or it says it did
+        // and the flag still reads on.
+        for (fail_set, stuck) in [(true, false), (false, true)] {
+            let world = Arc::new(Mutex::new(World {
+                flag: true,
+                marker: true,
+                fail_set,
+                stuck,
+                ..World::default()
+            }));
+            let mut controller = controller(&world);
+            assert_eq!(controller.remove(), Reply::Error);
+            assert_eq!(
+                state(&world),
+                (true, true),
+                "the marker stays with the flag"
+            );
+            assert!(!controller.removed() && world.lock().unwrap().folders.is_empty());
+        }
     }
 
     #[test]

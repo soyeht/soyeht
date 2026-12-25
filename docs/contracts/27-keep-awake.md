@@ -147,12 +147,15 @@ does that one thing within a deadline and prints nothing of the environment:
 
 1. `soyeht-engine --profile <profile> --remove-power-helper` says `remove` to the helper. The command
    line cannot say it: a signed helper answers only the engine. The helper lets go of the flag first
-   (one it set and no other; when that fails it answers `error` and deletes nothing), deletes its
+   (one it set and no other; unless it then reads off, the helper answers `error` and deletes
+   nothing), deletes its
    marker folder `/var/db/<label>` and its log folder `/var/log/<label>`, and answers `removed`. Its
    socket folder `/var/run/<label>` goes when it ends. It deletes those three folders and nothing
    else: each only when it is root's and nobody else can write in it, with the files directly inside,
-   no link followed. A `hold` after a `remove` works as before (the marker folder and the log are made
-   again, and the socket folder stays), so an uninstall that fails later leaves a working helper.
+   no link followed. A `hold` after a `remove` restores the folders only while the helper is still
+   registered; after the uninstall's helper step it is unregistered, like the services, and
+   keep-awake returns when the person turns it on again and the app registers it. An uninstall
+   refused or cancelled before the services stop never reaches this step.
 2. `<the app's program> --unregister-power-helper` (`uninstallUnregisterHelperFlag`) unregisters the
    daemon with `SMAppService`, which only the app can, and launchd stops the helper. A helper that
    was never registered is nothing to do. One that waits for the person's approval is unregistered;

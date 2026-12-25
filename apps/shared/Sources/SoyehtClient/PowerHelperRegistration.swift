@@ -104,11 +104,11 @@ public struct PowerHelperRegistration: Sendable {
   public func unregister(within seconds: Double) -> Bool {
     if service.status == .notRegistered { return true }
     let answered = DispatchSemaphore(value: 0)
-    let service = service
+    let asked = service
     DispatchQueue.global().async {
       defer { answered.signal() }
       // The status read after it says what came of the call, so the error is not read.
-      do { try service.unregister() } catch { return }
+      do { try asked.unregister() } catch { return }
     }
     guard answered.wait(timeout: .now() + seconds) == .success else { return false }
     return [.notRegistered, .notFound].contains(service.status)

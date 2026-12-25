@@ -236,14 +236,18 @@ enum Failure {
     OtherWindow(u32),
     /// The uninstall had begun: a service may be unregistered and some of the data gone.
     Partly(soyeht_cli::Error),
-    /// The services and the data are as asked, and the app's own files are still there.
-    App(soyeht_cli::Error),
+    /// The services and the data are as asked, and the app's own files are still there. With
+    /// it, what else stayed, as the report would have said it.
+    App(soyeht_cli::Error, Vec<String>),
 }
 
 impl Failure {
     fn into_error(self) -> soyeht_cli::Error {
         match self {
-            Self::Unchanged(error) | Self::Partly(error) | Self::App(error) => error,
+            Self::App(error, stayed) if !stayed.is_empty() => {
+                invalid(format!("{error}. {}", stayed.join(" ")))
+            }
+            Self::Unchanged(error) | Self::Partly(error) | Self::App(error, _) => error,
             Self::OtherWindow(process) => invalid(format!("{UNINSTALL_OTHER_WINDOW} {process}")),
         }
     }
@@ -284,7 +288,9 @@ fn complete(
         );
     }
     let removed = match &app {
-        Some(app) => app.remove(commands).map_err(Failure::App)?,
+        Some(app) => app
+            .remove(commands)
+            .map_err(|error| Failure::App(error, detached::stayed_of(&result)))?,
         None => false,
     };
     result["appRemoved"] = json!(removed);

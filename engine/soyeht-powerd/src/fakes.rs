@@ -12,6 +12,8 @@ pub struct World {
     pub marker: bool,
     pub sets: Vec<bool>,
     pub fail_set: bool,
+    /// A `set` that succeeds and leaves the flag as it was.
+    pub stuck: bool,
     /// What happened to the folders, in order: `"removed"` or `"restored"`.
     pub folders: Vec<&'static str>,
     pub fail_remove: bool,
@@ -44,7 +46,9 @@ impl Flag for FakeFlag {
         if world.fail_set {
             return Err(io::Error::other("no"));
         }
-        world.flag = on;
+        if !world.stuck {
+            world.flag = on;
+        }
         world.sets.push(on);
         Ok(())
     }

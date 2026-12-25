@@ -2,7 +2,20 @@
 //! uninstalled (ADR 0193). Only a folder of the owner's that nobody else can write in, and only
 //! the files directly in it; a link is never followed. The helper makes no folder inside them.
 
-use std::{fs, io, os::unix::fs::MetadataExt, path::Path};
+use std::{
+    ffi::{CString, OsStr},
+    fs::{self, File, OpenOptions},
+    io,
+    mem::MaybeUninit,
+    os::{
+        fd::AsRawFd,
+        unix::{
+            ffi::OsStrExt,
+            fs::{MetadataExt, OpenOptionsExt},
+        },
+    },
+    path::Path,
+};
 
 /// Whether this is a folder of `owner`'s that no one else can put a file in.
 pub fn is_private_to(metadata: &fs::Metadata, owner: u32) -> bool {
@@ -12,21 +25,62 @@ pub fn is_private_to(metadata: &fs::Metadata, owner: u32) -> bool {
 /// Deletes `folder` and the files in it. A folder that is not there is done. One that is not a
 /// folder private to `owner` is refused untouched, a link in its place included.
 pub fn remove(folder: &Path, owner: u32) -> io::Result<()> {
-    let metadata = match fs::symlink_metadata(folder) {
+    // One descriptor for the check and for every deletion: who can write in the folder above (on
+    // macOS the group `daemon`, in `/var/run`) cannot put another folder in its place between them.
+    let opened = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(folder);
+    let held = match opened {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        metadata => metadata?,
+        opened => opened?,
     };
-    if !is_private_to(&metadata, owner) {
+    if !is_private_to(&held.metadata()?, owner) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "the folder is not private to its owner",
         ));
     }
+    // The names are read by path; each is looked at and deleted only in the folder held.
     for entry in fs::read_dir(folder)? {
-        // A link is removed as itself. A folder in here is not the helper's: it fails and stays.
-        fs::remove_file(entry?.path())?;
+        remove_file_in(&held, &entry?.file_name())?;
     }
+    // By name: `rmdir` takes only an empty folder, and never a link.
     fs::remove_dir(folder)
+}
+
+/// Deletes the file or link `name` of the folder held open. A folder in there is not the
+/// helper's and stays. It is refused before the call that deletes, because the super-user's
+/// `unlink` takes a folder on some file systems of macOS.
+fn remove_file_in(folder: &File, name: &OsStr) -> io::Result<()> {
+    let name = CString::new(name.as_bytes())?;
+    let mut status = MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: the descriptor is open while `folder` lives, the name is NUL-terminated and
+    // `status` is a place for one `stat`.
+    let looked = unsafe {
+        libc::fstatat(
+            folder.as_raw_fd(),
+            name.as_ptr(),
+            status.as_mut_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if looked != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the call succeeded, so it filled the structure.
+    let status = unsafe { status.assume_init() };
+    if status.st_mode & libc::S_IFMT == libc::S_IFDIR {
+        return Err(io::Error::new(
+            io::ErrorKind::IsADirectory,
+            "a folder inside is not the helper's",
+        ));
+    }
+    // SAFETY: as above. Without `AT_REMOVEDIR` a link is removed as itself.
+    if unsafe { libc::unlinkat(folder.as_raw_fd(), name.as_ptr(), 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -103,7 +157,12 @@ mod tests {
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
         fs::remove_file(folder.join("keep")).unwrap();
         fs::create_dir(folder.join("inner")).unwrap();
-        assert!(remove(&folder, me()).is_err(), "a folder inside");
+        let refused = remove(&folder, me()).unwrap_err();
+        assert_eq!(
+            refused.kind(),
+            io::ErrorKind::IsADirectory,
+            "refused unread"
+        );
         assert!(folder.join("inner").is_dir());
         fs::remove_dir_all(&root).unwrap();
     }
