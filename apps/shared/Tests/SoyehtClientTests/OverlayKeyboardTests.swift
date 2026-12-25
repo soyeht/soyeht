@@ -55,8 +55,7 @@
     @Test func aFieldOfTheOverlayTakesTheKeysAndThePaneGetsItsOwnBack() async throws {
       let desk = try await Desk()
       defer { desk.close() }
-      let composer = try desk.editComposer()
-      composer.currentEditor()?.selectedRange = NSRange(location: 2, length: 0)
+      let composer = try desk.editComposer(caret: 2)
       desk.menu.open(.needsYou)
       #expect(await desk.until { desk.field("Search").map(desk.has) == true })
       try desk.press("z")

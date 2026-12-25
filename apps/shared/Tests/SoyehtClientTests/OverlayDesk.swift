@@ -271,10 +271,13 @@
       return text
     }
 
-    /// The composer, with the keyboard.
-    func editComposer() throws -> NSTextField {
+    /// The composer, with the keyboard and its caret at `caret`.
+    func editComposer(caret: Int? = nil) throws -> NSTextField {
       let composer = try #require(composer)
       window.makeFirstResponder(composer)
+      if let caret {
+        composer.currentEditor()?.selectedRange = NSRange(location: caret, length: 0)
+      }
       return composer
     }
 
