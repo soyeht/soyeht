@@ -18,7 +18,8 @@ struct MoveWordsTests {
       let subject = ["name", "folder", "operation"].compactMap { fills[$0].string }.first
       let finding = MoveFinding(reason: try #require(reason), subject: subject)
       let names = MoveWords.Names(
-        machine: fills["machine"].string ?? "", harness: fills["harness"].string ?? "")
+        machine: fills["machine"].string ?? "", source: fills["source"].string ?? "",
+        harness: fills["harness"].string ?? "")
       var text = MoveWords.refusal(finding, names)
       if found["reason"].string == "too_large" {
         // The vector writes the sizes as the person reads them; the engine sends bytes.
@@ -40,7 +41,8 @@ struct MoveWordsTests {
     #expect(cases.count >= 5)
     for found in cases {
       let warning = MoveWarning(
-        kind: try #require(MoveWarningKind(rawValue: found["kind"].string ?? "")))
+        kind: try #require(MoveWarningKind(rawValue: found["kind"].string ?? "")),
+        subject: found["subject"].string)
       let names = MoveWords.Names(machine: found["here"].string ?? ClientPolicy.moveThisComputer)
       #expect(MoveWords.warning(warning, names) == found["text"].string)
     }
@@ -105,5 +107,44 @@ struct MoveWordsTests {
     #expect(stays.count == 3)
     #expect(stays[0] == "2 ignored files stay here")
     #expect(stays[1].contains("big.bin") && stays[2].contains(".env"))
+  }
+
+  /// The `sourceNamed` section of `contracts/vectors/move.json`, which the Windows and Linux app
+  /// passes too.
+  @Test("the sheet names the source and the end it waits for as the vector says")
+  func sourceNamed() throws {
+    let vector = try ContractVector.load("move")["sourceNamed"]
+    let machine = try #require(vector["machine"].string)
+    func moving(_ found: JsonValue) -> MoveSheet {
+      var sheet = MoveSheet(
+        paneId: "p", source: found["source"].string ?? ClientPolicy.moveThisComputer, harness: "",
+        computers: [(engineId: "e1", name: machine)], chosen: 0, moveId: "m1")
+      if let phase = found["phase"].string.flatMap(MovePhase.init(rawValue:)) {
+        sheet.apply(.report(index: 0, .phase(phase)))
+      }
+      return sheet
+    }
+    for found in ContractVector.cases(vector, "silent") {
+      var sheet = moving(found)
+      let end = found["end"].string == "source" ? MoveEnd.source : .target
+      sheet.apply(.report(index: 0, .unreachable(end)))
+      #expect(sheet.silent == found["text"].string && sheet.waiting == nil)
+    }
+    for found in ContractVector.cases(vector, "waiting") {
+      var sheet = moving(found)
+      sheet.apply(.report(index: 0, .waiting(.source)))
+      #expect(sheet.waiting == found["text"].string && sheet.silent == nil)
+    }
+    let pauses: [String: MovePause] = [
+      "nowhere": .nowhere, "cancelling_here": .cancellingHere, "committing": .committing,
+    ]
+    for found in ContractVector.cases(vector, "pauses") {
+      var sheet = moving(found)
+      let pause = try #require(pauses[found["at"].string ?? ""])
+      sheet.apply(.ended(index: 0, .paused(pause)))
+      let page = try #require(sheet.paused(MoveEnds(), now: Date()))
+      let text = try #require(found["text"].string)
+      #expect(page.lines == [text])
+    }
   }
 }
