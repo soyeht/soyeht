@@ -210,7 +210,12 @@ mod tests {
     fn a_failure_of_the_client_logs_its_class_not_its_message() {
         assert_eq!(Error::Busy.failure_kind(), "busy");
         assert_eq!(Error::Disconnected.failure_kind(), "disconnected");
-        assert_eq!(Error::Timeout("pane.list".into()).failure_kind(), "timeout");
+        let late = Error::Timeout("pane.list".into());
+        assert_eq!(late.failure_kind(), "timeout");
+        assert!(
+            !late.to_string().contains("pane.list"),
+            "a person does not know it"
+        );
         let missing = Error::Io(std::io::Error::from(std::io::ErrorKind::NotFound));
         assert_eq!(missing.failure_kind(), "io:NotFound");
     }

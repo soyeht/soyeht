@@ -262,6 +262,7 @@ export const clientPolicy = {
   "texts": {
     "webAgentDriving": "Agent driving \u00b7 {host}",
     "webAgentDrivingNoHost": "web pane",
+    "requestNotAnswered": "The engine did not respond in time.",
     "terminalNotTakingInput": "The terminal is not taking input. What was typed or pasted after that point was not sent.",
     "renderedBlockDisconnected": "Not connected to the computer.",
     "renderedBlockEnded": "The program has ended.",

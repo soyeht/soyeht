@@ -69,6 +69,7 @@ pub const PAGE_SIZE_TASKS: u32 = 100;
 pub const PAGE_SIZE_WRITING_SECTION: u32 = 100;
 pub const WEB_AGENT_DRIVING: &str = "Agent driving · {host}";
 pub const WEB_AGENT_DRIVING_NO_HOST: &str = "web pane";
+pub const REQUEST_NOT_ANSWERED: &str = "The engine did not respond in time.";
 pub const TERMINAL_NOT_TAKING_INPUT: &str =
     "The terminal is not taking input. What was typed or pasted after that point was not sent.";
 pub const RENDERED_BLOCK_DISCONNECTED: &str = "Not connected to the computer.";

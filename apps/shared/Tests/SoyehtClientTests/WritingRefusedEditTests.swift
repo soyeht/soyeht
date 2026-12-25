@@ -103,7 +103,7 @@
   @MainActor @Test func aPaneWhosePageDoesNotComeSaysThatTypingIsPaused() async throws {
     let pane = try await paneRefusing(.disk_full)
     let client = pane.engine.client
-    let paused = "The engine did not respond in time. \(ClientPolicy.editorEditsPaused)"
+    let paused = "\(ClientPolicy.requestNotAnswered) \(ClientPolicy.editorEditsPaused)"
     let read = HeldRead()
     pane.engine.beforeRead = { _ in
       try await read.hold()

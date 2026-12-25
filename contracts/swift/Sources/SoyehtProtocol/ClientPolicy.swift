@@ -95,6 +95,7 @@ public enum ClientPolicy {
     public static let pageSizeWritingSection: UInt32 = 100
     public static let webAgentDriving = "Agent driving · {host}"
     public static let webAgentDrivingNoHost = "web pane"
+    public static let requestNotAnswered = "The engine did not respond in time."
     public static let terminalNotTakingInput = "The terminal is not taking input. What was typed or pasted after that point was not sent."
     public static let renderedBlockDisconnected = "Not connected to the computer."
     public static let renderedBlockEnded = "The program has ended."

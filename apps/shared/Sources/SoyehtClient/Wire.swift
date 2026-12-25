@@ -54,12 +54,11 @@ public enum ClientFailure: Error, LocalizedError, Sendable {
     case .invalidFrame: "The engine sent an invalid message."
     case .invalidSnapshot: "Received state is incomplete."
     case .invalidStream: "The screen needs to synchronize again."
-    case .timeout: "The engine did not respond in time."
+    case .timeout, .requestTimeout: ClientPolicy.requestNotAnswered
     case .terminalNotTakingInput: ClientPolicy.terminalNotTakingInput
     case .unsupportedProtocolVersion: ClientPolicy.updateSoyeht
-    case .requestTimeout(let method): "The engine did not respond to \(method) in time."
-    case .requestLineFull(let method):
-      "Too many requests are waiting for the engine to send \(method). Try again in a moment."
+    case .requestLineFull:
+      "Too many requests are waiting for the engine. Try again in a moment."
     case .editorCommand(let message): message
     case .webHost(_, let message): message
     case .remote(_, let message, _): message
