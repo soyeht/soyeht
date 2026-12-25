@@ -13,7 +13,7 @@ private func model(
   over rig: MoveRig, open: (index: Int, moveId: String)? = nil, before: [MoveComputer] = []
 ) -> MoveSheetModel {
   MoveSheetModel(
-    paneId: "pane-1", harness: "Claude Code",
+    paneId: "pane-1", here: "laptop", harness: "Claude Code",
     source: MoveParty(
       machine: rig.source, peer: MovePeer(engineId: "engine-laptop", name: "laptop")),
     computers: before + [
@@ -27,7 +27,7 @@ private func model(
 }
 
 /// A model whose move committed on the source and waits at the target that does not answer: the
-/// pause of "The session left this computer".
+/// pause of "The session left laptop".
 @MainActor
 private func committedAndPaused() async throws -> (rig: MoveRig, model: MoveSheetModel) {
   let rig = try scriptedRig(
@@ -162,6 +162,7 @@ struct MoveSheetModelTests {
     }
     #expect(kept == moveId, "the move the answers name is the one that was held")
     #expect(pause == .nowhere && model.paused?.actions == [.finish, .cancelMove, .force])
+    #expect(model.paused?.lines.first?.hasPrefix("The session left laptop") == true)
   }
 
   @Test("a sheet over an open move asks the computers nothing and does what the banner asked")

@@ -19,7 +19,7 @@ use std::{
 /// the objects and writes nothing, so the caller may look before it makes a worktree.
 pub fn check_paths(repository: &Path, rules: &Rules, received: &Received) -> Result<()> {
     let repository = soyeht_platform::fs::canonicalize(repository)?;
-    let git = Git::open(&repository, rules.limits.command)?;
+    let git = Git::open(&repository, rules)?;
     check_trees(&git, rules, received)
 }
 
