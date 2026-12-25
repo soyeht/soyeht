@@ -203,8 +203,9 @@
   }
 
   /// The person confirms twice while the file is read slowly, and types after the first one is
-  /// done: the second gives up nothing of that.
-  @MainActor @Test func aSecondDiscardTakesNothingTypedAfterTheFirst() async throws {
+  /// done: the second gives up nothing of that, also when it is refused as well.
+  @MainActor @Test(arguments: [false, true])
+  func aSecondDiscardTakesNothingTypedAfterTheFirst(isRefusedAgain: Bool) async throws {
     let (pane, client) = try await paneWithTextTypedOnAnotherFile(.text)
     let read = HeldRead()
     pane.engine.beforeRead = { _ in try await read.hold() }
@@ -215,6 +216,17 @@
     try pane.draw()
     #expect(pane.source == "theirs")
 
+    if isRefusedAgain {
+      pane.engine.change(to: "changed")
+      try pane.type("!")
+      try await until { pane.engine.view?.refusal != nil }
+      read.resume()
+      try await second.value
+      try pane.draw()
+      #expect(pane.engine.view?.takesEdits == false)
+      #expect(pane.source == "theirs!")
+      return
+    }
     // The letter waits for the engine when the slow read ends.
     pane.engine.refusal = .timeout
     try pane.type("!")

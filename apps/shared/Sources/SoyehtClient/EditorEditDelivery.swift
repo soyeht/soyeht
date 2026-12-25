@@ -421,11 +421,12 @@ extension EngineClient {
   /// discards typed text. The page is read first, so a read that fails discards nothing.
   func discardRefusedEditorEdits(_ fileId: String) async throws {
     guard editorWriteQueues[fileId]?.halt == .refused else { return }
+    let discards = editorFiles[fileId]?.textDiscards
     guard let page = try await readHeldEditorPage(fileId) else {
       throw ClientFailure.editorCommand(ClientPolicy.editorDiscardFailed)
     }
-    // Another discard was done during the read: what waits now was typed after it.
-    guard editorWriteQueues[fileId]?.halt == .refused else { return }
+    // Another discard was done during the read: what waits now, refused or not, was typed after it.
+    guard editorFiles[fileId]?.textDiscards == discards else { return }
     forgetEditorEditsGivenUp(fileId)
     acceptEditorRead(page, requested: EditorViewportPaging.pageLines)
     writingCounts.textChanged(fileId, isReplaced: true)
