@@ -168,6 +168,11 @@ fn git_in(root: &Path, arguments: &[&str]) {
     assert!(status.success(), "{arguments:?}");
 }
 
+/// [`ReadOnlyGit::prepare_with`] the `git` of this process's own search path.
+fn prepare(repository: &Path, limits: Limits) -> Result<ReadOnlyGit> {
+    ReadOnlyGit::prepare_with(&Probe::system(), repository, limits)
+}
+
 /// Adds the worktree `name` to the repository at `root`, with the settings of
 /// [`ReadOnlyGit::harden_environment`] when `hardened`.
 fn add_worktree(root: &Path, name: &str, hardened: bool) {
@@ -179,7 +184,7 @@ fn add_worktree(root: &Path, name: &str, hardened: bool) {
         .arg(root.join(name));
     if hardened {
         let limits = Limits::new(Duration::from_secs(30), 1 << 20);
-        ReadOnlyGit::prepare(root, limits)
+        prepare(root, limits)
             .unwrap()
             .harden_environment(&mut command)
             .unwrap();
@@ -273,9 +278,9 @@ fn a_read_only_command_starts_none_of_the_programs_a_repository_names() {
     }
 
     for arguments in commands {
-        let mut command = ReadOnlyGit::prepare(&root, limits).unwrap().command();
+        let mut command = prepare(&root, limits).unwrap().command();
         command.args(arguments);
-        let output = run_git(command, limits).unwrap();
+        let output = run_git_with(&Probe::system(), command, limits).unwrap();
         assert!(output.success(), "{arguments:?}: {}", output.stderr_text());
     }
     let ran = programs_that_ran(&root);
@@ -305,7 +310,7 @@ fn the_environment_carries_the_settings_to_a_git_another_program_starts() {
     add_worktree(&root, "hardened", true);
     let mut status = Command::new("git");
     status.arg("-C").arg(&root).args(["status", "--porcelain"]);
-    ReadOnlyGit::prepare(&root, limits)
+    prepare(&root, limits)
         .unwrap()
         .harden_environment(&mut status)
         .unwrap();
@@ -393,7 +398,7 @@ fn a_repository_without_drivers_of_its_own_clears_none() {
             .args(["init", "-q"]),
     );
     assert!(status.success());
-    let git = ReadOnlyGit::prepare(&root, limits).unwrap();
+    let git = prepare(&root, limits).unwrap();
     fs::remove_dir_all(&root).unwrap();
     assert_eq!(
         git.settings
@@ -524,10 +529,10 @@ fn more_includes_than_the_cap_fail_instead_of_being_dropped() {
     )
     .unwrap();
     append(&config, &includes(INCLUDE_FILES));
-    let at_the_cap = ReadOnlyGit::prepare(&root, lists()).unwrap();
+    let at_the_cap = prepare(&root, lists()).unwrap();
     assert!(cleared(&at_the_cap, "late"));
     append(&config, "[include]\n\tpath = one-too-many.cfg\n");
-    let over = ReadOnlyGit::prepare(&root, lists());
+    let over = prepare(&root, lists());
     fs::remove_dir_all(&root).unwrap();
     assert!(over.is_err(), "65 includes were prepared");
 }
@@ -571,8 +576,8 @@ fn the_worktree_config_of_every_worktree_is_read() {
     )
     .unwrap();
     let second = root.with_file_name("second-worktree");
-    let from_main = ReadOnlyGit::prepare(&root, lists()).unwrap();
-    let from_other = ReadOnlyGit::prepare(&second, lists()).unwrap();
+    let from_main = prepare(&root, lists()).unwrap();
+    let from_other = prepare(&second, lists()).unwrap();
     fs::remove_dir_all(&root).unwrap();
     fs::remove_dir_all(&second).unwrap();
     let _ = fs::remove_dir_all(root.with_file_name("first-worktree"));
@@ -587,7 +592,7 @@ fn the_worktree_config_of_every_worktree_is_read() {
 fn prepare_with_file(label: &str, file: &str, text: &str) -> Result<ReadOnlyGit> {
     let root = plain_repository(label);
     fs::write(root.join(".git").join(file), text).unwrap();
-    let prepared = ReadOnlyGit::prepare(&root, lists());
+    let prepared = prepare(&root, lists());
     fs::remove_dir_all(&root).unwrap();
     prepared
 }
@@ -599,7 +604,7 @@ fn a_folder_outside_any_repository_prepares_with_no_drivers() {
     let root = env::temp_dir().join(format!("soyeht-read-only-none-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
-    let prepared = ReadOnlyGit::prepare(&root, lists());
+    let prepared = prepare(&root, lists());
     fs::remove_dir_all(&root).unwrap();
     assert_eq!(
         prepared

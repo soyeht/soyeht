@@ -41,7 +41,7 @@ fn show_screen(rig: &mut Rig, screen: &str) {
     let screen = screen.replace('\n', "\r\n");
     let bytes = format!("\u{1b}[2J\u{1b}[H{screen}").into_bytes();
     let held = &mut rig.core.panes.get_mut(&rig.pane).unwrap().screen;
-    held.append_data(held.next_offset(), bytes).unwrap();
+    held.append_data_flushed(held.next_offset(), bytes).unwrap();
 }
 
 /// Longer than every wait the engine gives a question, a tick at a time.

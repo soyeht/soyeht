@@ -82,6 +82,21 @@ public struct QuestionPresentation: Equatable, Sendable {
       isDestructive: confirmation.isDestructive)
   }
 
+  /// Before a saved machine is forgotten: `notes` say what stays behind there.
+  public static func removingMachine(_ name: String, notes: [String]) -> Self {
+    Self(
+      title: "Remove \(name)?",
+      message: (["Its workspaces keep running on that machine. This window forgets it."] + notes)
+        .joined(separator: " "),
+      confirmTitle: "Remove", dismissTitle: ClientPolicy.cancel, isDestructive: true)
+  }
+
+  /// Before a paired device loses its access to this computer.
+  public static let revokingDevice = Self(
+    title: PairingCopy.revokeQuestion,
+    message: "Connections will close. Access will require pairing again.",
+    confirmTitle: "Revoke", dismissTitle: ClientPolicy.cancel, isDestructive: true)
+
   /// The one question before the engine is set up to start at login.
   public static let loginStart = Self(
     title: ClientPolicy.loginStartQuestion,

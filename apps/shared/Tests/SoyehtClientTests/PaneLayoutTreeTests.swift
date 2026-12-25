@@ -185,17 +185,18 @@ private let sizing = PaneLayoutSizingPolicy(
     rule: .initialByType,
     sizing: sizing)
 
-  let gaps = PaneLayoutGaps(horizontal: 20, vertical: 12)
-  var floors: [PaneLayoutKind: PaneLayoutSize] = [
-    .editor: PaneLayoutSize(width: 600, height: 500),
-    .terminal: PaneLayoutSize(width: 320, height: 200),
-    .agent: PaneLayoutSize(width: 300, height: 240),
-  ]
-  let initial = try PaneLayoutMinimumSize.require(for: tree, floors: floors, gaps: gaps)
+  var policy = PaneLayoutSizingPolicy(
+    floors: [
+      .editor: PaneLayoutSize(width: 600, height: 500),
+      .terminal: PaneLayoutSize(width: 320, height: 200),
+      .agent: PaneLayoutSize(width: 300, height: 240),
+    ],
+    gaps: PaneLayoutGaps(horizontal: 20, vertical: 12))
+  let initial = try policy.minimumSize(for: tree)
   #expect(initial == PaneLayoutSize(width: 940, height: 500))
 
-  floors[.editor] = PaneLayoutSize(width: 700, height: 500)
-  let changed = try PaneLayoutMinimumSize.require(for: tree, floors: floors, gaps: gaps)
+  policy.floors[.editor] = PaneLayoutSize(width: 700, height: 500)
+  let changed = try policy.minimumSize(for: tree)
   #expect(changed == PaneLayoutSize(width: 1_040, height: 500))
   #expect(changed.width - initial.width == 100)
 }
@@ -220,13 +221,12 @@ private let sizing = PaneLayoutSizingPolicy(
     axis: .horizontal,
     .leaf(PaneLayoutLeaf(paneId: "editor", kind: .editor)),
     .leaf(PaneLayoutLeaf(paneId: "agent", kind: .agent)))
-  let floors: [PaneLayoutKind: PaneLayoutSize] = [
-    .editor: PaneLayoutSize(width: 600, height: 500)
-  ]
+  let policy = PaneLayoutSizingPolicy(
+    floors: [.editor: PaneLayoutSize(width: 600, height: 500)],
+    gaps: PaneLayoutGaps(horizontal: 20, vertical: 12))
 
-  #expect(throws: PaneLayoutSizingError.self) {
-    try PaneLayoutMinimumSize.require(
-      for: tree, floors: floors, gaps: PaneLayoutGaps(horizontal: 20, vertical: 12))
+  #expect(throws: PaneLayoutSizingError.missingFloor(.agent)) {
+    try policy.minimumSize(for: tree)
   }
 }
 
