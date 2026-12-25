@@ -156,8 +156,9 @@ watches the disk, keeps history); the app renders and edits.
       holds every edit the engine does not have, so what was refused is always on the page the
       pane shows; a command that needs another page (9c, 9d) sends the edits once more when they had
       no answer, and says that they are held when that page cannot be shown. One line in the pane
-      says why and offers to load the current text (`Cmd+Shift+Delete` in the text), which is the
-      only thing that discards what was typed. It asks once first, and Return and Escape keep the
+      says why and offers to load the current text (`Cmd+Shift+Delete` in the text,
+      `Ctrl+Shift+Backspace` on Linux and Windows), which is the only thing that discards what was
+      typed. It asks once first, and Return and Escape keep the
       text; the discard shows the same lines of the current text. When that text cannot be loaded,
       as without a connection, nothing is discarded and the client says so.
       After `stale_version` (the file changed and there was no draft) and `not_found` the text
@@ -184,6 +185,10 @@ watches the disk, keeps history); the app renders and edits.
       file closes it without them.
     - A pane that the engine or another client closes takes its unsent edits with it, and the
       client says so, with the file.
+    - While the engine lacks text typed in the preview tab of a workspace, a file opened there as
+      a preview opens as a permanent tab, so that no preview takes the place of that text. A tab
+      the client does not know to be permanent counts as the preview. A preview that another
+      client opens in the same workspace still takes the place of such a tab.
     - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
       over a conflict, and an edit the engine refuses is told and dropped.
 15. Reload when the file changes on disk (engine watcher): the view follows
