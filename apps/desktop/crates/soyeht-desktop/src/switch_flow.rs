@@ -100,6 +100,12 @@ impl Workbench {
         self.change_switch(Draft::toggle_models, cx);
     }
 
+    /// Asks for the harnesses again after they could not be read.
+    pub(crate) fn retry_harnesses(&mut self, cx: &mut Context<Self>) {
+        self.send(Command::LoadHarnesses { rescan: false });
+        cx.notify();
+    }
+
     /// Scans the machine for installed agents again.
     pub(crate) fn rescan_harnesses(&mut self, cx: &mut Context<Self>) {
         self.send(Command::LoadHarnesses { rescan: true });
@@ -193,10 +199,13 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{pane_ui::Asked, workbench::machines::testing};
-    use gpui::{MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
+    use crate::{pane_ui::Asked, prefs::Section, workbench::machines::testing};
+    use gpui::{AppContext, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
     use serde_json::json;
-    use soyeht_client::Event;
+    use soyeht_client::{
+        Engine, Error, Event, HarnessList,
+        machines::{MachineId, Set},
+    };
     use soyeht_protocol::EventName;
 
     /// A window with the agent pane `t` running `claude`, its harness popover open.
@@ -215,8 +224,14 @@ mod tests {
             }))
         };
         workbench.update(cx, |this, cx| {
-            let listed = Event::Harnesses(vec![harness("claude"), harness("codex")]);
-            testing::tell(this, vec![Event::Connected(snapshot), listed], cx);
+            let listed = || Event::Harnesses(vec![harness("claude"), harness("codex")], None);
+            // The window's connection asked for the list, and so does this one: the engine
+            // answers each read, and the newest answer is the one taken.
+            testing::tell(
+                this,
+                vec![Event::Connected(snapshot), listed(), listed()],
+                cx,
+            );
             this.toggle_menu(Menu::Harness("t".into()), cx);
         });
         workbench
@@ -341,6 +356,66 @@ mod tests {
                 .get("t")
                 .and_then(|pane| pane.question());
             assert_eq!(asked, None);
+        });
+    }
+
+    #[gpui::test]
+    fn the_retry_of_the_harness_list_sends_the_read(cx: &mut TestAppContext) {
+        let workbench = testing::window(cx, false);
+        workbench.update(cx, |this, cx| {
+            this.toggle_menu(Menu::Settings, cx);
+            this.select_section(Section::Harnesses, cx);
+            // The connection asked for the list, and so did Preferences.
+            this.apply(vec![Event::HarnessesFailed, Event::HarnessesFailed], cx);
+            assert_eq!(this.state.harness_list(None), HarnessList::Failed);
+        });
+        let window = testing::draw(cx, &workbench);
+        let retry = window.debug_bounds("harness-load-retry").unwrap().center();
+        window.simulate_click(retry, Modifiers::default());
+        workbench.update(window, |this, _| {
+            assert_eq!(this.state.harness_list(None), HarnessList::Loading);
+        });
+    }
+
+    #[gpui::test]
+    fn a_new_connection_of_a_machine_out_of_view_reads_its_list(cx: &mut TestAppContext) {
+        let workbench = testing::window(cx, true);
+        workbench.update(cx, |this, cx| {
+            let connected = || Event::Connected(testing::snapshot("terminal"));
+            let listed = |this: &Workbench| {
+                let state = this.machines.parked_state(&MachineId::local());
+                state.map(|state| state.harness_list(None))
+            };
+            testing::tell_local(this, vec![connected(), Event::HarnessesFailed], cx);
+            assert_eq!(listed(this), Some(HarnessList::Failed));
+            testing::tell_local(this, vec![connected()], cx);
+            assert_eq!(listed(this), Some(HarnessList::Loading));
+        });
+    }
+
+    #[gpui::test]
+    fn a_harness_read_the_queue_refuses_says_that_it_failed(cx: &mut TestAppContext) {
+        let (engine, inbox) = Engine::start("no-engine.sock".into());
+        // With nobody to tell, the worker ends at its first failure and its queue refuses.
+        drop(inbox);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !matches!(engine.send(Command::LoadUsage), Err(Error::Disconnected)) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the queue never refused"
+            );
+            std::thread::yield_now();
+        }
+        let (_, events) = async_channel::unbounded();
+        let workbench = cx.new(|cx| Workbench::new(Set::replay(engine, events), cx));
+        workbench.update(cx, |this, cx| {
+            // The connection asks for the list, and the queue refuses the read.
+            testing::tell(
+                this,
+                vec![Event::Connected(testing::snapshot("terminal"))],
+                cx,
+            );
+            assert_eq!(this.state.harness_list(None), HarnessList::Failed);
         });
     }
 }

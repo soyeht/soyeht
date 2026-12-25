@@ -48,6 +48,8 @@ private struct Refused: LocalizedError {
   var errorDescription: String? { "The engine did not take it." }
 }
 
+private let noSpeaker = "There is no speaker to play the voice on."
+
 @MainActor private final class LoopBox {
   var loop: VoiceLoopController?
 }
@@ -182,6 +184,163 @@ private struct Refused: LocalizedError {
   #expect(bench.session.notice == "There is no microphone to listen with.")
 }
 
+@MainActor @Test func aRefusedConversationCostsTheConversationAndRepliesAreStillReadAloud()
+  async throws
+{
+  let bench = try await Bench.reading()
+  bench.say("Said before the press.", id: "m1")
+  try await bench.eventually { bench.audio.played.count == 1 }
+  bench.audio.finishPlayback()
+
+  bench.recognizer.authorization = .denied(.microphone)
+  bench.session.toggleVoice()
+  try await bench.eventually { bench.session.notice != nil }
+  #expect(!bench.session.voiceOn && bench.session.speakReplies)
+  #expect(bench.session.notice == refusedMicrophone)
+
+  bench.say("Said after the refusal.", id: "m2")
+  try await bench.eventually { bench.audio.played.count == 2 }
+  #expect(await bench.voice.spoken == ["Said before the press.", "Said after the refusal."])
+  #expect(bench.audio.startCount == 0, "the microphone never opened")
+  #expect(bench.session.notice == refusedMicrophone, "the microphone is still refused")
+
+  // Allowed now: the next press starts, and the notice is no longer true.
+  bench.recognizer.authorization = .authorized
+  bench.session.toggleVoice()
+  try await bench.eventually { bench.audio.startCount == 1 }
+  #expect(bench.session.voiceOn && bench.session.notice == nil)
+}
+
+@MainActor @Test func aReplyThatCameWhileTheMicrophoneWasAskedForIsReadWhole() async throws {
+  for access in [DictationAuthorization.denied(.microphone), .authorized] {
+    let bench = try await Bench.reading()
+    bench.recognizer.held = true
+    bench.session.toggleVoice()
+    try await bench.eventually { !bench.recognizer.gates.isEmpty }
+    bench.say("Said while you were asked. And", complete: false)
+    try await bench.eventually { !bench.replies.isEmpty }
+    bench.say("Said while you were asked. And its end.")
+    try await bench.eventually { bench.replies.last?.final == true }
+
+    bench.recognizer.authorization = access
+    bench.recognizer.release()
+    try await bench.eventually { bench.audio.played.count == 1 }
+    bench.audio.finishPlayback()
+    try await bench.eventually { bench.audio.played.count == 2 }
+    #expect(await bench.voice.spoken == ["Said while you were asked.", "And its end."])
+  }
+}
+
+@MainActor @Test func aConversationWhoseAudioStoppedGivesWayToReadingAloud() async throws {
+  let bench = try await Bench.talkingInATurn(reading: true)
+  let before = bench.audio.playbackOnlyCount
+  bench.audio.onFailure?("The audio device was removed.")
+  try await bench.eventually { bench.audio.playbackOnlyCount == before + 1 }
+  #expect(!bench.session.voiceOn && bench.session.speakReplies)
+  #expect(bench.session.notice == "The audio device was removed.")
+
+  // The reply that was being said is history, and is not said again from its beginning.
+  bench.say("The first words are these. And a late sentence.")
+  bench.host.active = nil
+  bench.say("The next reply.", id: "m2")
+  try await bench.eventually { bench.audio.played.count == 2 }
+  #expect(await bench.voice.spoken.last == "The next reply.")
+  #expect(await !bench.voice.spoken.contains("And a late sentence."))
+}
+
+@MainActor @Test func readingAloudThatCannotStartGoesOutAndSaysWhy() async throws {
+  let bench = Bench(speakReplies: true)
+  bench.audio.startError = VoiceAudioError.noOutput
+  bench.session.setStageShown(true)
+  try await bench.eventually { !bench.session.speakReplies }
+  #expect(bench.session.notice == noSpeaker)
+  #expect(!bench.defaults.bool(forKey: "soyeht.avatar.speak.w"))
+}
+
+/// What the system does to a reply that is read aloud when the phone rings.
+private let aCall = "The conversation was interrupted by another app or a call."
+
+@MainActor @Test func aCallEndsTheReplyBeingReadAndTheNextOneIsReadWithNoPress() async throws {
+  let bench = try await Bench.reading()
+  try await bench.beginAReply()
+  bench.audio.onFailure?(aCall)
+  try await bench.eventually { bench.audio.playbackOnlyCount == 2 }
+  #expect(bench.session.speakReplies && bench.defaults.bool(forKey: "soyeht.avatar.speak.w"))
+  #expect(bench.session.notice == nil, "there was no conversation to speak of")
+
+  bench.say("The first words are these. And a late sentence.")
+  bench.say("The next reply.", id: "m2")
+  try await bench.eventually { bench.audio.played.count == 2 }
+  #expect(await bench.voice.spoken.last == "The next reply.")
+  #expect(await !bench.voice.spoken.contains("And a late sentence."))
+  #expect(bench.session.notice == nil)
+}
+
+@MainActor @Test(arguments: [false, true])
+func aCallAfterWhichNothingCanBeReadPutsTheSpeakerButtonOutAndSaysWhyOnce(atASentence: Bool)
+  async throws
+{
+  let bench = try await Bench.reading()
+  if atASentence {
+    bench.audio.playError = VoiceAudioError.noOutput
+  } else {
+    bench.audio.startError = VoiceAudioError.noOutput
+  }
+  bench.audio.onFailure?(aCall)
+  if atASentence {
+    try await bench.eventually { bench.audio.playbackOnlyCount == 2 }
+    #expect(bench.session.speakReplies && bench.session.notice == nil)
+    bench.say("The next reply.", id: "m2")
+  }
+  try await bench.eventually { !bench.session.speakReplies }
+  #expect(bench.session.notice == noSpeaker)
+  #expect(!bench.defaults.bool(forKey: "soyeht.avatar.speak.w"))
+
+  bench.session.dismissNotice()
+  bench.say("Another reply.", id: "m3")
+  try await bench.eventually { bench.replies.last?.id == "m3" }
+  #expect(bench.session.notice == nil && !bench.audio.started)
+}
+
+@MainActor @Test func aSentenceWithNoSpeakerPutsTheSpeakerButtonOutAndIsToldOnce() async throws {
+  let bench = try await Bench.reading()
+  bench.audio.playError = VoiceAudioError.noOutput
+  bench.say("One. Two of them. Three of them.")
+  try await bench.eventually { !bench.session.speakReplies }
+  #expect(bench.session.notice == noSpeaker)
+  #expect(!bench.audio.started)
+
+  // Closed, it does not come back with the next reply.
+  bench.session.dismissNotice()
+  bench.say("Another reply.", id: "m2")
+  try await bench.eventually { bench.replies.last?.id == "m2" }
+  #expect(bench.session.notice == nil)
+
+  // A speaker again, and the button pressed: what comes after is read.
+  bench.audio.playError = nil
+  bench.session.speakReplies = true
+  try await bench.eventually { bench.audio.playbackOnlyCount == 2 }
+  bench.say("Heard again.", id: "m3")
+  try await bench.eventually { bench.audio.played.count == 1 }
+  #expect(bench.session.notice == nil)
+}
+
+@MainActor @Test func aConversationWithNoSpeakerGoesOnAndItsNoticeStaysClosed() async throws {
+  let bench = Bench(speakReplies: true)
+  bench.session.setStageShown(true)
+  bench.session.toggleVoice()
+  try await bench.eventually { bench.audio.startCount == 1 }
+  bench.audio.playError = VoiceAudioError.noOutput
+  bench.say("Nobody hears this.")
+  try await bench.eventually { bench.session.notice == noSpeaker }
+  #expect(bench.session.voiceOn && bench.session.speakReplies && bench.audio.started)
+
+  bench.session.dismissNotice()
+  bench.host.active = "p1"
+  try await bench.eventually { bench.session.state == .thinking }
+  #expect(bench.session.notice == nil, "a look at the same failure does not say it again")
+}
+
 @MainActor @Test func aTypedTurnThatEndsWithNothingToSayEndsTheFaceThinking() async throws {
   let bench = try await Bench.reading()
   #expect(bench.session.state == .idle)
@@ -305,9 +464,14 @@ extension Bench {
     bench.session.toggleVoice()
     try await bench.eventually { bench.audio.startCount == 1 }
     bench.host.active = "p1"
-    bench.say("The first words are these. And a", complete: false)
-    try await bench.eventually { bench.audio.played.count == 1 }
+    try await bench.beginAReply()
     return bench
+  }
+
+  /// A reply that is not whole yet, with its first sentence being spoken.
+  fileprivate func beginAReply() async throws {
+    say("The first words are these. And a", complete: false)
+    try await eventually { audio.played.count == 1 }
   }
 
   /// Lets every sentence that plays end, until nothing more starts for a while.
@@ -323,8 +487,7 @@ extension Bench {
   async throws
 {
   let bench = try await Bench.reading()
-  bench.say("The first words are these. And a", complete: false)
-  try await bench.eventually { bench.audio.played.count == 1 }
+  try await bench.beginAReply()
   // The connection drops and begins again while the voice is in the reply: the read brings the
   // rest of it, and another reply that began and ended while nobody was connected.
   bench.say("The first words are these. And a late sentence. Then the end.", complete: true)

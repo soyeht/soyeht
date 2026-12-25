@@ -92,7 +92,8 @@ private final class SilentServer: @unchecked Sendable {
 
 @MainActor
 @Test func aWireClosedWithAReasonReportsThatReasonToTheReader() async throws {
-  try await withSilentWire(greetingTimeout: .seconds(30)) { wire in
+  // Not this test's deadline: the main actor of the whole suite can be busy for more than a minute.
+  try await withSilentWire(greetingTimeout: .seconds(600)) { wire in
     let reader = Task { try await wire.next() }
     try await Task.sleep(for: .milliseconds(200))
     wire.close(ClientFailure.requestTimeout("pair.begin"))

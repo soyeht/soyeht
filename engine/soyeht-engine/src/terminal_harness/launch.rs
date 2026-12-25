@@ -15,7 +15,9 @@ use crate::{
         user_cli::Version,
     },
     errors::{self, Result},
+    npm_manifest,
     streak::{Streak, first_failure},
+    terminal_foreground::without_shared_server,
 };
 use serde_json::{Value, json};
 use soyeht_platform::{
@@ -26,7 +28,7 @@ use soyeht_protocol::handshake::{HOOK_TIMEOUT_SECONDS, PANE_BINDING_ENV};
 use soyeht_ptyd::wire::GEMINI_SYSTEM_DEFAULTS_ENV;
 use std::{
     collections::BTreeMap,
-    io::Read,
+    io,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -55,8 +57,6 @@ const TURN_FAILURE_FROM: Version = Version::new(2, 1, 78);
 /// The first Gemini CLI release that reads a system-defaults file only when the file and every
 /// folder above it are root's, and warns about any other (ADR 0194, "Gemini CLI from 0.60.0").
 const GEMINI_ROOT_OWNED_DEFAULTS: Version = Version::new(0, 60, 0);
-/// The most of a package manifest that is read.
-const MANIFEST_BYTES: u64 = 64 * 1024;
 
 /// What a harness is started with, after its program.
 #[derive(Default)]
@@ -169,7 +169,7 @@ pub(super) fn start(
     };
     match way {
         Way::Claude => claude(data_directory, program, hook_binding, tools),
-        Way::Codex => codex(data_directory, LINE_HOOKS, tools),
+        Way::Codex => codex(data_directory, program, LINE_HOOKS, tools),
         Way::Gemini => gemini(data_directory, program),
         Way::Cursor => cursor(data_directory),
         Way::Opencode => Ok(opencode()),
@@ -305,7 +305,10 @@ const CODEX_HOOK_EVENTS: [&str; 5] = [
 /// first prompt of a session asks, once, and Codex keeps the answer. Its `SessionStart` runs when
 /// the session's first prompt is sent. Where its hooks cannot be given (`hooks`), it still gets
 /// what needs none, the Soyeht server.
-fn codex(data_directory: &Path, hooks: bool, tools: &Tools) -> Result<Start> {
+///
+/// Without its shared server the commands it runs have the binding of this pane and not that of the
+/// first pane it was started in (ADR 0223).
+fn codex(data_directory: &Path, program: &Path, hooks: bool, tools: &Tools) -> Result<Start> {
     let mut args = match &tools.server {
         Some((server, server_args)) => {
             let overrides = codex_server(server, server_args, cfg!(windows));
@@ -325,6 +328,7 @@ fn codex(data_directory: &Path, hooks: bool, tools: &Tools) -> Result<Start> {
             ]
         }));
     }
+    args.extend(without_shared_server(CODEX, program).map(str::to_owned));
     Ok(Start {
         args,
         ..Start::default()
@@ -393,30 +397,18 @@ fn gemini(data_directory: &Path, program: &Path) -> Result<Start> {
 /// script that starts it) or a manifest that does not say. It reads a few small files and runs
 /// nothing.
 fn installed_release(program: &Path, package: &str) -> Option<Version> {
-    program
-        .ancestors()
-        .skip(1)
-        .filter_map(|folder| manifest(&folder.join("package.json")))
-        .find(|manifest| manifest["name"] == package)?["version"]
-        .as_str()
-        .and_then(Version::parse)
-}
-
-/// The JSON of the plain file at `path`, if there is one. Anything else there (a pipe would hold
-/// this thread for ever) is not read.
-fn manifest(path: &Path) -> Option<Value> {
-    if !path.metadata().is_ok_and(|metadata| metadata.is_file()) {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    let read = std::fs::File::open(path)
-        .and_then(|file| file.take(MANIFEST_BYTES).read_to_end(&mut bytes));
-    if let Err(error) = read {
-        log::failure("engine.harness_manifest_unread", &error);
-        return None;
-    }
-    // ignored: a manifest that is not JSON names no package, and the walk goes on
-    serde_json::from_slice(&bytes).ok()
+    let named = |folder: &Path| match npm_manifest::read(folder) {
+        Ok(manifest) => (manifest.name.as_deref() == Some(package)).then_some(manifest),
+        // Most folders above a program have none.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            npm_manifest::unread(&error);
+            None
+        }
+    };
+    let manifest = program.ancestors().skip(1).find_map(named)?;
+    npm_manifest::was_read();
+    manifest.version.as_deref().and_then(Version::parse)
 }
 
 /// Whether the machine already has a Gemini system-defaults file at the place the program looks for

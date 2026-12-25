@@ -133,7 +133,8 @@ public struct DictationSession {
       guard current == self.session, self.state == .authorizing else { return }
       switch access {
       case .authorized: await self.listen(recognizer, dictation.options, session: current)
-      case .denied(let reason), .unavailable(let reason): self.state = .failed(reason)
+      case .denied(let permission): self.state = .failed(permission.refusal(.dictation))
+      case .unavailable(let reason): self.state = .failed(reason)
       }
     }
   }

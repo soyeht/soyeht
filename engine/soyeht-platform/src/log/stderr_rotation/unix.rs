@@ -49,13 +49,19 @@ pub(super) fn descriptor_path(file: &File) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes())))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(super) fn descriptor_path(file: &File) -> Option<PathBuf> {
     match std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())) {
         Ok(path) => Some(path),
         Err(error) => {
-            soyeht_platform::log::failure("engine.log_rotation_unnamed", &error);
+            crate::log::failure("log.rotation_unnamed", &error);
             None
         }
     }
+}
+
+/// No way to name the file is known here, so the log is used as it is.
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
+pub(super) fn descriptor_path(_file: &File) -> Option<PathBuf> {
+    None
 }

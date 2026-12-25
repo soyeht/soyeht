@@ -83,9 +83,12 @@ up off the lock too, since its disk can be a slow one.
   The requests behind it on the connection wait, so two messages keep their order.
   A message without files from another connection, or one sent after a reconnect,
   can be queued before it.
-- *A write the disk does not answer* cannot be stopped. Until it returns, that
-  connection is refused another message with files (`pane_busy`), and those of
-  other connections are refused after 10 s, since the writes take turns.
+- *A write or a lookup the disk does not answer* cannot be stopped. The thread of
+  its job stays until it returns, and until then every later message with files on
+  that connection is refused (`pane_busy`), whether it sends bytes or names a file.
+  On another connection a message with sent bytes is refused after 10 s while a
+  write is stuck, since the writes take turns; one that only names files takes no
+  turn and waits for nobody.
 - *A refused message leaves nothing.* One file that cannot be written, a pane
   that closed meanwhile, or 10 s without an end refuse the whole message, and the
   files it put there are removed. Files are named by content, so

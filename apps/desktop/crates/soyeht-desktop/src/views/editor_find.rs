@@ -12,8 +12,8 @@ use crate::{
 };
 use soyeht_protocol::{FileFindResult, Pane};
 
-/// "3 of 41", "No results", or nothing before there is a search.
-fn status(find: &FindBar, result: Option<&FileFindResult>) -> String {
+/// "3 of 41", "No results", or nothing while there is no count.
+fn count(find: &FindBar, result: Option<&FileFindResult>) -> String {
     if find.query.is_empty() {
         return String::new();
     }
@@ -82,12 +82,16 @@ impl Workbench {
         if !find.open {
             return None;
         }
-        let result = self
+        let search = self
             .state
             .editors
             .file_of_pane(&pane.pane_id)
-            .and_then(|file| file.search.result.as_ref());
-        let words = status(&find, result);
+            .map(|file| &file.search);
+        let result = search.and_then(|search| search.result.as_ref());
+        let problem = search
+            .and_then(|search| search.problem.as_deref())
+            .filter(|_| !find.query.is_empty());
+        let status = find_status(&pane.pane_id, count(&find, result), problem, palette);
         let matches = result.is_some_and(|result| result.total > 0);
         let toggles = [Toggle::Case, Toggle::Word, Toggle::Regex]
             .map(|toggle| self.find_toggle(&pane.pane_id, toggle, &find, palette, cx));
@@ -117,17 +121,7 @@ impl Workbench {
                 .child(icon(Icon::Search, desktop::INLINE_GLYPH, palette.secondary))
                 .child(find_field(&pane.pane_id, &find, palette, cx))
                 .children(toggles)
-                .child(
-                    div()
-                        .flex_none()
-                        .min_w(px(desktop::EDITOR_FIND_STATUS_WIDTH))
-                        .flex()
-                        .justify_end()
-                        .mono()
-                        .text_size(px(type_scale::SMALL))
-                        .text_color(rgb(palette.secondary))
-                        .child(words),
-                )
+                .child(status)
                 .children(steps)
                 .into_any_element(),
         )
@@ -175,6 +169,38 @@ impl Workbench {
             .child(toggle.label())
             .into_any_element()
     }
+}
+
+/// The end of the bar before its buttons: the count, or why there is none, cut to one line with
+/// the whole of it in the tooltip.
+pub(super) fn find_status(
+    pane_id: &str,
+    count: String,
+    problem: Option<&str>,
+    palette: &'static Palette,
+) -> AnyElement {
+    let status = div()
+        .id(id("editor-find-status", pane_id))
+        .min_w(px(desktop::EDITOR_FIND_STATUS_WIDTH))
+        .flex()
+        .justify_end()
+        .mono()
+        .text_size(px(type_scale::SMALL));
+    let Some(problem) = problem else {
+        return status
+            .flex_none()
+            .text_color(rgb(palette.secondary))
+            .child(count)
+            .into_any_element();
+    };
+    // The engine's words for a pattern it cannot read take several lines.
+    let line = problem.split_whitespace().collect::<Vec<_>>().join(" ");
+    status
+        .flex_1()
+        .text_color(rgb(palette.danger()))
+        .tooltip(hint(problem.to_owned(), palette))
+        .child(div().min_w_0().truncate().child(line))
+        .into_any_element()
 }
 
 /// The field with the words, which takes the keys when it is clicked.
