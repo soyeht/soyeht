@@ -55,6 +55,7 @@ pub(crate) fn has_keys(window: &Workbench) -> bool {
     window.moving.as_ref().is_some_and(|held| held.shown)
         && !window.state.pairing.shown()
         && window.machines.adding().is_none()
+        && !window.uninstall.shown()
         && !crate::avatar_settings_ui::shown(window)
 }
 

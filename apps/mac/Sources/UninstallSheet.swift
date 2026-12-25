@@ -9,7 +9,7 @@ private struct UninstallSheetHost: ViewModifier {
   let client: EngineClient
 
   func body(content: Content) -> some View {
-    content.sheet(
+    content.appSheet(
       isPresented: Binding(
         get: { uninstall.isPresented }, set: { if !$0 { uninstall.cancel() } })
     ) {
