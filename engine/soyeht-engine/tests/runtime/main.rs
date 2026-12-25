@@ -116,6 +116,9 @@ mod rig_logs;
 mod task_attempts;
 mod task_dispatch;
 mod task_dispatch_away;
+// It cleans the worktree up, which Windows cannot, and its stand-in makes a link.
+#[cfg(unix)]
+mod task_worktree_path;
 mod terminal_hooks_and_phone;
 // Its stand-in harnesses are `#!/bin/sh` scripts, which Windows does not run.
 #[cfg(unix)]
