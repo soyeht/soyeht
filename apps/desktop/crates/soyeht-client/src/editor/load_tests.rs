@@ -136,7 +136,7 @@ fn a_tab_list_that_cannot_be_read_fails_the_pane_and_retry_succeeds() {
     state.apply(Event::Editor(EditorEvent::Failed(Failure::Tabs {
         workspace_id: "w".into(),
         attempt: 1,
-        reason: "The engine did not answer editor.tabs.list in time.".into(),
+        reason: soyeht_protocol::client_policy::REQUEST_NOT_ANSWERED.into(),
     })));
     assert!(matches!(load(&state), PaneLoad::Failed(_)));
     assert_eq!(sent(&state.editor_retry("e1")), [tabs_request(2)]);

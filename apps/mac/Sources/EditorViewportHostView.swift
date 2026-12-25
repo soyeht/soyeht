@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// The scroll view of the text and, beside it, the gutter of its lines.
 @MainActor final class EditorViewportHostView: NSView {
@@ -29,5 +30,22 @@ import AppKit
 
   required init?(coder: NSCoder) {
     nil
+  }
+}
+
+extension NSScrollView {
+  /// The scroll view of the code, which says when it is scrolled or gets another size.
+  @MainActor static func editorScrollView(holding textView: NSTextView) -> NSScrollView {
+    let scroll = NSScrollView()
+    scroll.drawsBackground = true
+    scroll.backgroundColor = NSColor(MacTheme.face)
+    scroll.hasVerticalScroller = true
+    scroll.hasHorizontalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.borderType = .noBorder
+    scroll.documentView = textView
+    scroll.contentView.postsBoundsChangedNotifications = true
+    scroll.contentView.postsFrameChangedNotifications = true
+    return scroll
   }
 }

@@ -118,6 +118,18 @@
     #expect(panes.transcript.contentView.bounds.minY == from && !panes.isPerson)
   }
 
+  /// The person went from the composer to the text of another pane, which has the keyboard in the
+  /// same step; the composer is not told yet.
+  @MainActor @Test func aPageKeyInTheTextOfAnotherPaneIsNotTheTranscriptsOfTheOneLeft() throws {
+    let panes = Panes()
+    let text = HostFileTextView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+    panes.window.contentView?.addSubview(text)
+    panes.watcher.composerHasKeyboard = true
+    let from = panes.inTheMiddle()
+    #expect(try !panes.key(121, in: text))
+    #expect(panes.transcript.contentView.bounds.minY == from && !panes.isPerson)
+  }
+
   /// The rule of every key of a pane: under a sheet or with an overlay up it is not the pane's,
   /// though the composer may still be the window's first responder.
   @MainActor @Test(arguments: [nil] + WindowOverlay.allCases.map(Optional.some))

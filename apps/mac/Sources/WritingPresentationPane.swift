@@ -279,6 +279,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     context.coordinator.parent = self
     viewportRegistry?.attach(scrollView, paneId: paneId)
     context.coordinator.redraw()
+    context.coordinator.takeKeyboard(context.environment.paneKeyboard)
   }
 
   static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {

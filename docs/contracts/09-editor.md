@@ -78,6 +78,24 @@ watches the disk, keeps history); the app renders and edits.
     A file that is not UTF-8 text, or is over the size limit, opens no tab: the
     pane says "Binary file, can't be shown." or that the file is too large, in
     place of the text, with no dialog (ADR 0094).
+6b. On the Mac the text of the selected pane, a writing pane too, has the keyboard with no
+    click: from when its pane is selected (the pane keys, a tab, a workspace the person returns
+    to) and from when it is drawn, by the same rule as a terminal. It gives the keyboard up with
+    the selection. The keyboard is always of what a pane shows: a change of tab, by key or by
+    click, moves it in the same step, so the next key goes to the tab that is shown. What had it
+    in the pane left, a field too, gives it up. A text behind another tab refuses every key press
+    with a beep, and the Edit menu does not change it. While an overlay of the window has the
+    keyboard it takes none, and has it back once the overlay closes if it had it, or if its pane
+    was chosen there or selected meanwhile (ADR 0225). A text drawn late takes it from no field
+    the person went to since. A click in a field of the pane (find, the name of a file) leaves
+    it there.
+    The composer of an agent gives the keyboard up with the selection too, whatever the other pane
+    is, so no key and no Return goes to the agent left. One that had the keyboard when another
+    pane was selected has it back when its pane is selected and shown again, with nothing over the
+    panes: the cursor is where it was, or after the draft when the composer was not drawn
+    meanwhile, however fast the person comes back or passes over it. One that did not have it
+    waits for a click. A click in the pane that selects it gives the composer nothing, unless the
+    click is in the composer.
 
 **Editing**
 7. Syntax highlighting (tree-sitter) for Rust, Swift, TypeScript, Python,
@@ -89,7 +107,12 @@ watches the disk, keeps history); the app renders and edits.
 9. Auto-close brackets and quotes, auto-indent, toggle line comment (`Cmd+/`).
 9a. Undo and redo (`Cmd+Z`, `Cmd+Shift+Z`, Vim `u`) over an engine-owned,
     per-file history shared by every paired client; paste, cut, drag and drop
-    and input-method composition reach the engine like typing (ADR 0071).
+    and input-method composition reach the engine like typing (ADR 0071). Presses are done in
+    their order, one at a time, and what is typed behind one waits and goes where it leaves the
+    caret; a key held down does not add presses to one that is not done. Without an answer of the
+    engine neither is taken (item 14a). Redo with nothing to redo changes no text: it zooms the
+    pane or ends its zoom (ADR 0184), and the text keeps its caret, its scroll position and the
+    keyboard.
 9b. In-file find and replace (`Cmd+F`, `Cmd+Option+F`, `Cmd+G`,
     `Cmd+Shift+G`, Escape) over the whole file with case, whole-word and
     regex toggles, a match count, and Replace All as one undo step (ADR 0073).
@@ -117,11 +140,12 @@ watches the disk, keeps history); the app renders and edits.
     farther than that, the status line says how many lines were selected.
 9e. The caret stays where the person's last edit, click or jump put it, as a line and column of
     the file. A reload reads a full page, so it holds the lines an edit added; when the file got
-    too short for the page, its last page is read, and a caret whose line is gone is at the end
-    of the file. While the loaded page does not hold the caret's line, a key is never done at the
+    too short for the page, its last page is read, and a caret whose line is gone is at the end of
+    the file. While the loaded page does not hold the caret's line, a key is never done at the
     place the view draws the caret instead: in the code view and in a writing pane it waits until
-    the caret's page is read and is done there. When that page does not come, or more than 1,000 keys wait for it,
-    the client says once that not everything typed was added.
+    the caret's page is read and is done there. When that page does not come, when the connection
+    ends or the caret is put elsewhere first, or when more than 1,000 keys wait for it, the client
+    says once that not everything typed was added.
 9f. Undo and Redo of a writing pane (text, screenplay, presentation) are the history of item 9a,
     asked with `file.undo` and `file.redo` as by the code view: on the Mac `Cmd+Z`, `Cmd+Shift+Z`
     and the Edit menu, on iPhone and iPad a keyboard's keys and the system's own Undo and Redo. A
@@ -137,6 +161,13 @@ watches the disk, keeps history); the app renders and edits.
     that page cannot be read, each key says so and asks for it again, as after a refused edit.
     While text is composed no Undo or Redo is asked. The menu never dims them, and `Cmd+Shift+Z`
     with nothing to redo zooms the pane, both as in the code view.
+9g. A pane that is drawn again, after another tab, another workspace or a zoom, has its text where
+    the person left it: the selection or the caret, and the line at the top of the view. One place
+    is kept for each open pane, by the client and not by the engine: like the focus (contract 08)
+    it is of one device. It is kept until the pane closes or the app quits. When the file changed
+    meanwhile the place stays inside it: a line that is gone is the end of the file, and a column
+    past the end of its line is that end. A jump asked for since then goes first, and a jump that
+    landed is not done again. The panes of a writing document do not keep their place yet.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
@@ -214,11 +245,35 @@ watches the disk, keeps history); the app renders and edits.
       the edits were typed on is gone, so that is the only offer. After any other reason, such
       as `disk_full`, the line has the engine's words and offers to try again too, which sends
       the edits once for each press.
+    - A key names a place in the text it was typed on, and is sent with that text's revision, also
+      when the client has heard of a newer one and has not read it. Typed while connected on a
+      file that another writer changed meanwhile, it goes on the same line of the new text: the
+      client reads that text, finds which lines are as they were, and sends the edits again on it.
+      A line before the change keeps its number; one after it moves by the lines added or removed,
+      and the caret moves with it. The client places an edit only when it is sure of the line:
+      every line it holds from that one to the start or to the end of the text is as it was, and
+      only one of the two is so when the number of lines changed. Typing is paused as above when
+      the line itself changed, when the edits are on both sides of the change, when two places are
+      as good (a blank line beside lines that were added), over a conflict, for text that waited
+      for a connection, and at the third refusal in a row.
     - Only an answer of the engine is a refusal: after a connection that ends, or an answer that
       does not come in time, the edits are sent again. An answer the client cannot read is told
       once, and the next keystroke, a save, a command that changes the text (format, revert,
       undo, a review, a replacement in the file or the project), or the close of the pane sends
-      the edits again. Such a command runs only once the engine has every edit.
+      the edits again. On a connection that is up such a command runs only once the engine has
+      every edit; it is never held for a connection that is not there.
+    - Only typing waits for a connection. A command on the text that is neither typing nor a move
+      of the caret is not taken while the engine does not answer: the client says so, and nothing
+      is done later. These are the commands that change text through the engine: undo, redo,
+      format, revert, a review, a replacement in the file or the project, a Vim substitution, the
+      choice in a conflict, the format and the variants of a writing document, and making, renaming
+      or deleting an entry of the project. (A save changes no text: the engine saves by itself
+      once it has the edits.) The client asks for one only after the engine answered a cheap
+      request (`engine.status`, within `machineProbeMs`), and sends it once. Without that answer
+      none of the undo and redo presses that waited behind it is done either, and the status bar
+      says it until the next key or the next connection, or the place that asked does. What was
+      typed behind an undo is typed then. When the engine answered and then gives no answer to
+      the command, the client says that it may have been done.
     - The client keeps up to `x-clientPolicy.caps.editorUnsentBytes` (4 MiB) of typed text and
       edits for each file. The keystroke that reaches it is kept, and typing is paused: the
       text can be selected and copied, and typing comes back by itself once the edits are sent.
@@ -275,8 +330,9 @@ watches the disk, keeps history); the app renders and edits.
     - The pane of a writing document offers the choice of a conflict in its banner (item 15): its
       draft goes on over the conflict. When an edit finds that its file changed under it
       (`stale_version`), the Windows and Linux app pauses it as an editor pane: the text stays,
-      and one line under the page offers to load the current text; the Mac drops that edit as any
-      other. Any other edit the engine refuses is told and dropped, with what was typed after it.
+      and one line under the page offers to load the current text; the Mac puts it on its line of
+      the new text as in the code view, and drops it as any other when that place is not sure. Any
+      other edit the engine refuses is told and dropped, with what was typed after it.
       The pane then shows the text the engine has, also when the refusal left the file at the same
       revision (`disk_full`), and takes no key until that text is on screen: a key typed on the
       refused one would go to the wrong place. A close of the pane or of its workspace that waited

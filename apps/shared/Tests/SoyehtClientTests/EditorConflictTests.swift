@@ -26,6 +26,8 @@ import Testing
   var methods: [RequestMethod] { requests.map(\.method) }
 
   func answer(_ method: RequestMethod, _ params: JsonValue) throws -> JsonValue {
+    // Asked before each command, and answered also by an engine that goes `away` just after.
+    if method == .engineStatus { return .object([:]) }
     requests.append((method, params))
     if away { throw ClientFailure.disconnected }
     switch method {
@@ -619,4 +621,23 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
   #expect(engine.client.hasUnacknowledgedEdits("file-1"))
   try await engine.client.resolveEditorConflict(keeping: .draft, of: engine.document)
   #expect(engine.lines == ["one!?"])
+}
+
+/// A frozen engine keeps what it is sent and does it once it goes on: a choice is not asked of it.
+@MainActor @Test(arguments: FileConflictChoice.allCases)
+func aChoiceMadeWhileTheEngineIsFrozenIsNotTakenLater(keep: FileConflictChoice) async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.openWithADraft()
+  engine.changeOnDisk(["theirs"])
+  engine.client.upsertEditor(engine.document)
+  engine.freeze()
+
+  await expectRefused(
+    keep, of: engine.document, by: engine.client,
+    saying: ClientFailure.disconnected.localizedDescription)
+  engine.thaw()
+
+  #expect(engine.commands.isEmpty)
+  #expect(engine.conflicted)
+  #expect(engine.lines == ["one!"])
 }

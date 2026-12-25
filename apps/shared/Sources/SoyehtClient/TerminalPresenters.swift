@@ -147,7 +147,9 @@ extension EngineClient: TerminalStreamControl {
     resumeEditorWrites()
     resumeRenderedViews()
     paneSizes.resume()
-    if selectedPaneId == nil { selectedPaneId = panes.first?.paneId }
+    if selectedPaneId == nil, let paneId = selection(in: shownWorkspaceId, keeping: nil) {
+      selectedPaneId = paneId
+    }
     // Set with the revision, before any suspension, so that the pane's own load finds it.
     let promised = selectedPane?.mode == .writing ? selectedPaneId : nil
     writingPaneReadByConnection = promised

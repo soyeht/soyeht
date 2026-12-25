@@ -202,7 +202,11 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
       workspaceNames: sections.map(\.workspace.name),
       step: { offset in selection = order.step(from: selection, by: offset) },
       showWorkspace: { index in
-        if let pane = order.pane(inWorkspaceAt: index, selection: selection) { selection = pane }
+        guard sections.indices.contains(index) else { return }
+        let left = client.paneToReturnTo(in: sections[index].workspace.workspaceId)?.paneId
+        if let pane = order.pane(inWorkspaceAt: index, selection: selection, left: left) {
+          selection = pane
+        }
       },
       focusSidebar: {
         if fillsDetail { columns = .all } else { selection = nil }

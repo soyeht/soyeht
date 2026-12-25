@@ -199,16 +199,16 @@ extension EngineClient {
     connected && editorFiles[fileId]?.takesEdits == true
   }
 
-  /// Reads the page that holds the caret's line. False when it could not be read, or when a later
-  /// request for another page won.
-  func bringEditorCaret(_ fileId: String, to caret: TextPosition) async -> Bool {
+  /// Reads the page that holds the caret's line. It is not there after when it could not be read,
+  /// or when a later request for another page won.
+  func bringEditorCaret(_ fileId: String, to caret: TextPosition) async {
+    guard let file = editorFiles[fileId]?.file else { return }
     do {
-      try await goToEditorLine(fileId, line: caret.line, column: caret.column)
+      try await showEditorTarget(
+        EditorNavigationTarget(caret: caret, in: file, followsLine: true))
     } catch {
       ClientDiagnostics.reportOnce("editor_caret_page_failed", key: fileId, error: error)
-      return false
     }
-    return editorPage(fileId, holds: caret)
   }
 
   /// Whether typed text waits here with nothing sending it.
@@ -223,20 +223,65 @@ extension EngineClient {
     return page.holds(min(caret.line, max(page.file.lineCount, 1) - 1))
   }
 
-  /// Drops the jump to `place`, which the person moved the caret away from before it landed.
-  func forgetEditorTarget(_ fileId: String, at place: TextPosition) {
-    guard let target = editorNavigationTarget, target.fileId == fileId,
-      (target.position.line, target.position.column) == (place.line, place.column)
-    else { return }
+  /// Drops the jump to a caret that the person put elsewhere before it landed.
+  func forgetCaretTarget(_ fileId: String) {
+    guard let target = editorNavigationTarget, target.fileId == fileId, target.followsLine else {
+      return
+    }
     editorNavigationTarget = nil
   }
 
-  /// What an editor pane says of the connection while there is none: also that a key has no place,
-  /// when the caret is not on the page the pane has. A pane that takes no edits says why itself.
+  /// What an editor pane says of the connection while there is none, also that a key has no place,
+  /// when the caret is not on the page the pane has; and what became of a command the engine did
+  /// not answer. A pane that takes no edits says why itself.
   public func editorConnectionNotice(_ view: EditorFileView, caret: TextPosition?) -> String? {
+    if let notice = view.commandNotice { return notice }
     guard !connected, view.takesEdits, let caret, view.viewport?.holds(caret.line) == false
     else { return editorConnectionNotice }
     return ClientPolicy.editorNotConnectedCaretAway
+  }
+
+  // A command that names a line counts it in the whole file: the loaded page is only what is
+  // drawn.
+
+  /// Puts the caret on `line` of the file and shows it. A line past the end is the last one.
+  public func goToEditorLine(_ fileId: String, line: UInt32, column: UInt32 = 0) async throws {
+    await settleEditorWrites(fileId)
+    guard let file = editorFiles[fileId]?.file else { throw ClientFailure.invalidSnapshot }
+    try await showEditorTarget(
+      EditorNavigationTarget(caret: TextPosition(line: line, column: column), in: file))
+  }
+
+  /// Names the target before its page is read, so the view gets both together: a page without
+  /// its target is scrolled where the last one was, and the view asks for the page of that
+  /// place instead. `start` is the page to read for it when the caller knows a better one.
+  /// `other` is a second line the page has to hold, for a move with two ends.
+  func showEditorTarget(
+    _ target: EditorNavigationTarget, reading start: UInt32? = nil, and other: UInt32? = nil
+  ) async throws {
+    editorNavigationTarget = target
+    var line = target.position.line
+    func moved() -> UInt32? {
+      editorNavigationTarget.flatMap { $0.id == target.id ? $0.position.line : nil }
+    }
+    do {
+      try await loadEditorPage(target.fileId, holding: line, and: other, from: start)
+      // The target went with its line while the page was read, maybe off that page.
+      while let now = moved(), now != line {
+        line = now
+        try await loadEditorPage(target.fileId, holding: line, and: other, from: nil)
+      }
+    } catch {
+      // Left pending, it would move the caret when its line came into view later.
+      if editorNavigationTarget?.id == target.id { editorNavigationTarget = nil }
+      throw error
+    }
+    // A later page request won: a target left behind would move the caret whenever its line
+    // came into view.
+    if moved() != nil, let view = editorFiles[target.fileId], let page = view.viewport {
+      line = min(line, max(view.file.lineCount, 1) - 1)
+      if line < page.fromLine || line >= page.toLine { editorNavigationTarget = nil }
+    }
   }
 }
 
@@ -273,6 +318,7 @@ extension EngineClient {
     guard offersConflictChoice else {
       throw ClientFailure.editorCommand(ClientPolicy.editorConflictNotTaken)
     }
+    try await requireEngineAnswer()
     let fileId = shown.fileId
     let waited = hasUnacknowledgedEdits(fileId)
     var baseRevision = shown.revision
@@ -291,16 +337,16 @@ extension EngineClient {
       ).file.revision
     }
     do {
-      let result = try await request(
+      let result = try await sendEditorCommand(
         .fileSave,
-        .encoded(
-          FileSaveParams(
-            fileId: fileId, keep: keep, baseRevision: baseRevision,
-            diskRevision: shown.diskRevision))
+        FileSaveParams(
+          fileId: fileId, keep: keep, baseRevision: baseRevision,
+          diskRevision: shown.diskRevision),
+        of: fileId
       ).decoded(FileSaveResult.self)
       var answered = result.file
       // The page on screen is still the draft. Its revision moves with the page that is read next,
-      // so that a key typed on this one is refused and never lands in the disk text.
+      // so that a key typed on this one goes in the disk text only where its line is there too.
       if keep == .disk, let onScreen = editorFiles[fileId]?.file.revision {
         answered.revision = onScreen
       }

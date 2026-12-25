@@ -214,6 +214,52 @@ private func path(of file: JsonValue) throws -> String {
   #expect(engine.client.problem == nil)
 }
 
+/// A key that waits here while another writer makes `text` of the file it was typed on.
+@MainActor private func keyWaitingOverAChange(
+  to text: [String], in mode: PaneMode
+) async throws -> FakeFileEngine {
+  let engine = FakeFileEngine(lines: ["one", "two"])
+  try await engine.open()
+  var pane = engine.pane
+  pane.mode = mode
+  engine.client.panes = [pane]
+  await engine.typeWithAnUnreadableAnswer()
+  (engine.unreadableAnswer, engine.client.problem) = (nil, nil)
+  engine.changeOnDisk(text)
+  return engine
+}
+
+/// The send a quit makes puts a key on the text of another writer as any send does (item 14a): one
+/// whose line only moved is in the file, so nothing is asked.
+@MainActor @Test(arguments: [PaneMode.editor, .writing])
+func aQuitSendsAKeyToItsLineThatAnotherWriterMoved(mode: PaneMode) async throws {
+  let engine = try await keyWaitingOverAChange(to: ["zero", "one", "two"], in: mode)
+  let quit = Quit([engine.client])
+
+  #expect(quit.request() == .later)
+  try await waitUntil { quit.replies == [true] }
+
+  #expect(quit.asked.isEmpty)
+  #expect(engine.lines == ["zero", "one!", "two"])
+}
+
+/// One whose line changed has no sure place: the question says why, and with the app kept open the
+/// text stays on screen, in a writing pane too.
+@MainActor @Test(arguments: [PaneMode.editor, .writing])
+func aQuitAsksAboutAKeyWhoseLineAnotherWriterChanged(mode: PaneMode) async throws {
+  let engine = try await keyWaitingOverAChange(to: ["not one", "two"], in: mode)
+  let quit = Quit([engine.client])
+
+  try await quit.requestAndStay()
+
+  #expect(
+    quit.asked == [.quitLosingEdits(in: ["a.txt"], refusals: [ClientPolicy.editorEditsStale])])
+  #expect(engine.lines == ["not one", "two"])
+  #expect(engine.shown == ["one!", "two"])
+  #expect(engine.client.hasUnacknowledgedEdits("file-1"))
+  #expect(engine.client.problem == nil)
+}
+
 @MainActor @Test func theCopyThatTakesOverStartsOnlyWhenTheQuitIsCertain() async throws {
   let engine = try await FakeFileEngine.typedOffline()
   let quit = Quit([engine.client])

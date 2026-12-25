@@ -119,13 +119,16 @@
       func makeNSView(context: Context) -> NSScrollView {
         let text = EditorText(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
         text.string = "file \(paneId)"
-        text.paneId = paneId
+        text.identifier = NSUserInterfaceItemIdentifier(paneId)
         let scroll = NSScrollView()
         scroll.documentView = text
         return scroll
       }
 
-      func updateNSView(_ view: NSScrollView, context: Context) {}
+      func updateNSView(_ view: NSScrollView, context: Context) {
+        guard let text = view.documentView as? EditorText else { return }
+        text.keyboard.update(text, context.environment.paneKeyboard)
+      }
     }
 
     struct Panes: View {
@@ -140,9 +143,13 @@
             if menu.newPaneForm, !model.formLeft {
               TextField("Prompt", text: $model.prompt).newPaneOverlay(in: menu)
             }
+            // As the application draws it: it takes keys once a test selects its pane in the client.
             MacTerminal(client: client, paneId: "pane-a", isShown: true).frame(height: 120)
+              .paneKeyboard(of: "pane-a", in: client)
             if find.isPresented { FindBar(find: find) }
-            ForEach(model.editors, id: \.self) { Editor(paneId: $0).frame(height: 40) }
+            ForEach(model.editors, id: \.self) { paneId in
+              Editor(paneId: paneId).frame(height: 40).paneKeyboard(of: paneId, in: client)
+            }
             TextField("Composer", text: $model.composer)
             Button("Send") { model.paneButton += 1 }
               .keyboardShortcut(.return, modifiers: .command)
@@ -205,6 +212,7 @@
       var body: some View {
         Panes(model: model, menu: menu, client: client, find: find)
           .frame(width: 800, height: 400)
+          .environment(\.terminalKeyboardInputEnabled, menu.keyboardOverlay == nil)
           .windowOverlay(.needsYou, in: menu) { Overlay(model: model, focuses: true) }
           .windowOverlay(.editorPalette, in: menu) { Overlay(model: model, focuses: true) }
           .windowOverlay(.preferences, in: menu) { Overlay(model: model, focuses: false) }
@@ -282,13 +290,19 @@
     var composer: NSTextField? { field("Composer") }
 
     func editor(_ paneId: String) -> EditorText? {
-      find(EditorText.self) { $0.paneId == paneId }
+      find(EditorText.self) { $0.identifier?.rawValue == paneId }
     }
 
     func select(_ paneId: String) {
       var facts = PaneWindowFacts(destination: .agents)
       facts.selectedPaneId = paneId
       menu.report(facts, by: view)
+    }
+
+    /// The person chooses a pane, or a place in it, in the editor palette, as the application does it.
+    func choose(_ paneId: String) {
+      client.select(paneId)
+      menu.close(.editorPalette, choosing: paneId)
     }
 
     /// The editor palette over the pane `selected`, with the keyboard in its field.

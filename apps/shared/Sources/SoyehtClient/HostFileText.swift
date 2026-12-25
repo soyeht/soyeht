@@ -38,7 +38,7 @@ enum HostPathText {
   ///
   /// Text that is composed (a dead key, an input method) stays in the text view, which the document
   /// does not hear of, until the composition ends. It is then one insertion, like a typed letter.
-  @MainActor open class HostFileTextView: NSTextView {
+  @MainActor open class HostFileTextView: NSTextView, PaneKeyboardView {
     /// The client of the engine whose document this is.
     public weak var documentEngine: EngineClient?
     /// Runs after every click, also one that leaves the selection as it was, of which the text
@@ -56,6 +56,31 @@ enum HostPathText {
     public var onCopy: (() -> Void)?
     /// AppKit is changing the text that is composed.
     public private(set) var isComposing = false
+    /// When the text takes the window's keyboard.
+    public let keyboard = PaneKeyboard()
+    /// False behind another tab: a text nobody sees takes no key, even one that still has the
+    /// keyboard, for it would go into a file.
+    public var takesKeys: Bool { keyboard.state.shown }
+    /// Tells the person that a key was not taken. A test counts instead.
+    var beep: () -> Void = { NSSound.beep() }
+
+    /// Whether a key press is refused, which is heard.
+    public func refusesKey() -> Bool {
+      if !takesKeys { beep() }
+      return !takesKeys
+    }
+
+    /// The items of the Edit menu that change the text reach it without a key press.
+    open override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+      takesKeys && super.validateUserInterfaceItem(item)
+    }
+
+    open override var acceptsFirstResponder: Bool { takesKeys && super.acceptsFirstResponder }
+
+    open override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      keyboard.moved(self)
+    }
 
     open override func mouseDown(with event: NSEvent) {
       super.mouseDown(with: event)
@@ -165,6 +190,7 @@ enum HostPathText {
     /// AppKit's text view gives the keyboard away at Return and Tab while it is read-only: a copy
     /// would then reach nothing. Here they do nothing.
     open override func keyDown(with event: NSEvent) {
+      if refusesKey() { return }
       if !isEditable, !event.modifierFlags.contains(.control),
         let key = event.charactersIgnoringModifiers, Self.keysThatLeave.contains(key)
       {

@@ -185,7 +185,6 @@
     #expect(surface.engine.lines[4] == "A")
   }
 
-  /// The keys that waited were typed for the old place, not for the one just clicked.
   /// A view of 9,000 lines whose caret is on line 3, scrolled to line 6,000.
   @MainActor private func scrolledAway() async throws -> CaretSurface {
     let surface = try await CaretSurface(numberedLines(9_000))
@@ -204,6 +203,18 @@
       if let error { answer?.resume(throwing: error) } else { answer?.resume() }
       answer = nil
     }
+  }
+
+  /// That view after the key "A", while the page of its caret is read, which waits for the test.
+  /// The reads after it are answered at once.
+  @MainActor private func aKeyWaiting() async throws -> (view: CaretSurface, read: HeldRead) {
+    let surface = try await scrolledAway()
+    let read = HeldRead()
+    surface.engine.beforeRead = { _ in try await read.hold() }
+    surface.type("A")
+    try await until { read.isAsked }
+    surface.engine.beforeRead = nil
+    return (surface, read)
   }
 
   /// An edit on the page on screen, far from the caret, that waits for the choice of a conflict.
@@ -230,13 +241,66 @@
 
   @MainActor private func letRun() async { for _ in 0..<200 { await Task.yield() } }
 
-  @MainActor @Test func aCaretPutElsewhereDropsTheKeysThatWaited() async throws {
-    let surface = try await scrolledAway()
+  /// Another writer adds lines above the caret while an edit is on its way, such as a drop: before
+  /// the caret's page is asked for, or while it is read, also so many that the line is past that
+  /// page, which starts 500 lines above it.
+  @MainActor @Test(arguments: [(false, 2), (true, 2), (true, 1_600)])
+  func keysThatWaitGoWithTheirLine(reading: Bool, added: Int) async throws {
+    let surface = try await CaretSurface(numberedLines(9_000))
+    let engine = surface.engine
+    surface.scroll(to: 4_990)
+    try await surface.settle()
+    try surface.click(line: 5_000, column: 0)
+    surface.scroll(to: 3)
+    try await surface.settle()
+    #expect(surface.caret.away?.line == 5_000)
     let read = HeldRead()
-    surface.engine.beforeRead = { _ in try await read.hold() }
-    surface.type("A")
-    try await until { read.isAsked }
-    surface.engine.beforeRead = nil
+    engine.beforeRead = { if $0.fromLine > 2_000 { try await read.hold() } }
+    if reading {
+      surface.type("A")
+      try await until { read.isAsked }
+    }
+    var lines = engine.lines
+    lines.insert(contentsOf: (0..<added).map { "added \($0)" }, at: 10)
+    engine.change(to: lines.joined(separator: "\n"))
+    let drop = TextPosition(line: 50, column: 0)
+    engine.client.enqueueEditorEdits(
+      fileId: "file-1", edits: [TextEdit(range: TextRange(start: drop, end: drop), text: "drop ")])
+    if !reading { surface.type("A") }
+    // The view draws nothing meanwhile.
+    try await until {
+      read.isAsked && engine.revision == 3 && engine.client.editorWriteTasks["file-1"] == nil
+    }
+    engine.beforeRead = nil
+    read.resume()
+    try await surface.settle(revision: 4)
+    lines[50 + added] = "drop line 51"
+    lines[5_000 + added] = "Aline 5001"
+    #expect(engine.lines == lines)
+    #expect(surface.position == [UInt32(5_000 + added), 1])
+    #expect(engine.client.problem == nil)
+  }
+
+  /// Go to Line while a key waits: the key has no place any more, and the person is told. The page
+  /// of line 200 holds the caret's line too, so that one is back for a moment.
+  @MainActor @Test(arguments: [6_005, 200] as [UInt32])
+  func aJumpWhileKeysWaitSaysThatTheyWereNotTyped(line: UInt32) async throws {
+    let (surface, read) = try await aKeyWaiting()
+    let client = surface.engine.client
+    try await client.goToEditorLine("file-1", line: line)
+    surface.draw()
+    #expect(surface.position == [line, 0])
+    try await until { client.problem != nil }
+    #expect(client.problem == ClientPolicy.editorKeysNotTyped)
+    read.resume()
+    try await surface.settle()
+    #expect(surface.position == [line, 0])
+    #expect(surface.engine.revision == 1)
+  }
+
+  /// The keys that waited were typed for the old place, not for the one just clicked.
+  @MainActor @Test func aCaretPutElsewhereDropsTheKeysThatWaited() async throws {
+    let (surface, read) = try await aKeyWaiting()
     try surface.click(line: 6_001, column: 0)
     surface.type("X")
     read.resume()
@@ -245,6 +309,7 @@
     #expect(surface.engine.lines[6_001] == "Xline 6002")
     // The jump to the first place does not take the caret from the second.
     #expect(surface.position == [6_001, 1])
+    #expect(surface.engine.client.problem == ClientPolicy.editorKeysNotTyped)
   }
 
   /// Another command's page came instead of the caret's: the keys have no place, and are not left
@@ -329,23 +394,24 @@
     #expect(surface.engine.lines[3] == "Dline 4")
   }
 
-  @MainActor @Test func aConnectionThatEndsWhileThePageIsReadRaisesNoAlert() async throws {
+  @MainActor @Test func aConnectionThatEndsWhileThePageIsReadIsTold() async throws {
     let surface = try await scrolledAway()
     let client = surface.engine.client
     try await loseTheConnectionInTheRead(of: surface)
-    #expect(client.problem == nil)
+    #expect(client.problem == ClientPolicy.editorKeysNotTyped)
     #expect(client.editorWriteQueues.isEmpty)
     #expect(surface.engine.revision == 1)
   }
 
-  /// The first keys are lost with the connection, when nothing can be said. The next connection
-  /// finds the conflict still there, so the edit stays held and the caret's page has no room.
+  /// The first keys are lost with the connection. The next one finds the conflict still there, so
+  /// the edit stays held, the caret's page has no room, and the keys typed then are told too.
   @MainActor @Test func keysLostAfterTheConnectionIsBackAreTold() async throws {
     let surface = try await scrolledAway()
     let client = surface.engine.client
     holdAnEdit(on: surface)
     try await loseTheConnectionInTheRead(of: surface)
-    #expect(client.problem == nil)
+    #expect(client.problem == ClientPolicy.editorKeysNotTyped)
+    client.problem = nil
 
     surface.engine.beforeRead = nil
     try await surface.engine.connect()
@@ -369,10 +435,12 @@
     page.file.fileId = "file-2"
     engine.client.acceptEditorRead(page)
     keeper.follow("file-2", in: engine.client)
+    // The key of the file that left the pane was not typed.
+    try await until { engine.client.problem != nil }
+    engine.client.problem = nil
     let caretIsAway = { page in
       _ = keeper.selections(
-        in: page, previous: [NSRange(location: 0, length: 0)], text: "line 3", from: 3,
-        published: nil)
+        in: page, previous: [NSRange(location: 0, length: 0)], text: "line 3", from: 3)
     }
     caretIsAway(page)
     var done = 0
