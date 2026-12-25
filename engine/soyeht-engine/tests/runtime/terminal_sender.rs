@@ -668,3 +668,76 @@ fn soyeht_message_in_a_terminal_pane_sends_by_name_and_refuses_outside_one() {
         String::from_utf8_lossy(&outside.stderr)
     );
 }
+
+/// The file a copy of this program writes the answer to its message to.
+const ANSWER_FILE: &str = "SENDER_ANSWER_FILE";
+const TARGET: &str = "SENDER_TARGET";
+
+/// Not a check of its own: the next test runs this program again inside a pane, where it sends one
+/// message as a command of the pane does.
+#[test]
+fn a_copy_of_this_program_sends_a_message_when_it_is_asked_to() {
+    let Ok(answer_file) = std::env::var(ANSWER_FILE) else {
+        return;
+    };
+    let folder = Path::new(&answer_file).parent().unwrap();
+    let binding = std::env::var("SOYEHT_PANE_BINDING").unwrap();
+    let (socket, _) = binding_hello(&folder.join("engine.sock"), &binding);
+    let mut sender = Client {
+        socket,
+        next: 1,
+        messages: vec![],
+    };
+    let answer = sender.request(
+        "agent.message",
+        json!({"targetPaneId":std::env::var(TARGET).unwrap(),"text":"hello",
+            "idempotencyKey":answer_file}),
+    );
+    let part = format!("{answer_file}.part");
+    fs::write(&part, answer.to_string()).unwrap();
+    fs::rename(&part, &answer_file).unwrap();
+}
+
+#[test]
+fn a_command_below_the_shared_server_of_a_harness_cannot_send_and_one_of_the_pane_can() {
+    let rig = Rig::new();
+    let mut scene = scene(&rig);
+    // A shell under the harness's name, whose script `app-server` stands in for its server.
+    std::os::unix::fs::symlink("/bin/sh", rig.path.join("codex")).unwrap();
+    let send = |name: &str| {
+        format!(
+            "{ANSWER_FILE}='{}' {TARGET}={} '{}' --exact \
+             terminal_sender::a_copy_of_this_program_sends_a_message_when_it_is_asked_to",
+            rig.path.join(name).display(),
+            scene.first,
+            std::env::current_exe().unwrap().display(),
+        )
+    };
+    fs::write(
+        rig.path.join("app-server"),
+        format!("{}\n:\n", send("below")),
+    )
+    .unwrap();
+    fs::write(rig.path.join("direct"), format!("{}\n:\n", send("own"))).unwrap();
+    let mut answer = |command: &str, name: &str| {
+        let line = format!("(cd '{}' && {command})\n", rig.path.display());
+        scene.human.call(
+            "pane.input",
+            json!({"paneId":scene.terminal,"bytes":STANDARD.encode(line),
+                "idempotencyKey":format!("run-{name}")}),
+        );
+        eventually("the command wrote the answer it got", || {
+            fs::read_to_string(rig.path.join(name))
+                .map(|text| serde_json::from_str::<Value>(&text).unwrap())
+                .map_err(|error| error.to_string())
+        })
+    };
+
+    let refused = answer("./codex app-server --listen unix://", "below");
+    assert_eq!(kind(&refused), "sender_unidentified", "{refused}");
+    let words = refused["error"]["message"].as_str().unwrap();
+    assert!(words.contains("codex --no-daemon"), "{words}");
+    let sent = answer("sh ./direct", "own");
+    assert_eq!(sent["result"]["queued"], true, "{sent}");
+    assert_eq!(queue(&mut scene.human, &scene.first).len(), 1);
+}

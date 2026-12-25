@@ -18,7 +18,8 @@ pub struct MoveRow {
     pub peer: MovePeer,
     pub reason: Option<String>,
     pub branch: Option<String>,
-    /// The folder of the workspace the arrival's worktree belongs to, once the target chose it.
+    /// On the target, the folder of the workspace the arrival's worktree belongs to, once it chose
+    /// one. On the source, the folder the move captured.
     pub repository: Option<String>,
     /// The worktree the target made for the arrival, once it exists.
     pub worktree: Option<String>,
@@ -126,6 +127,72 @@ pub fn open(store: &Store) -> Result<Vec<MoveRow>> {
         "WHERE state NOT IN ('released','cancelled','started') ORDER BY created_unix,move_id",
         &[],
     )
+}
+
+/// What the end of a move's references needs of its row, without the manifest.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Written {
+    pub move_id: String,
+    pub side: MoveSide,
+    pub state: MoveState,
+    pub repository: Option<String>,
+    pub workspace_id: Option<String>,
+    pub updated_unix: i64,
+}
+
+/// The key, before the move's id, under which `metadata` says that the references of a move are
+/// gone: its value is when the move's row had last been written then.
+const REFERENCES_REMOVED: &str = "move-references-removed:";
+
+/// The moves whose row was last written before `unix`, without those whose references were
+/// removed since that write.
+pub fn references_due(store: &Store, unix: i64) -> Result<Vec<Written>> {
+    let mut statement = store.connection().prepare(
+        "SELECT move_id,side,state,repository,workspace_id,updated_unix FROM moves \
+         WHERE updated_unix<?1 AND NOT EXISTS(SELECT 1 FROM metadata \
+         WHERE key=?2||moves.move_id AND value=CAST(moves.updated_unix AS TEXT))",
+    )?;
+    let found = statement
+        .query_map(params![unix, REFERENCES_REMOVED], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    found
+        .into_iter()
+        .map(
+            |(move_id, side, state, repository, workspace_id, updated_unix)| {
+                Ok(Written {
+                    move_id,
+                    side: parse(side)?,
+                    state: parse(state)?,
+                    repository,
+                    workspace_id,
+                    updated_unix,
+                })
+            },
+        )
+        .collect()
+}
+
+/// Records that the references of each of `moves` are gone, as of the write of its row given with
+/// it.
+pub fn references_removed(store: &Store, moves: &[(String, i64)]) -> Result<()> {
+    let change = store.connection().unchecked_transaction()?;
+    for (move_id, written) in moves {
+        change.execute(
+            "INSERT OR REPLACE INTO metadata(key,value) VALUES (?1||?2,CAST(?3 AS TEXT))",
+            params![REFERENCES_REMOVED, move_id, written],
+        )?;
+    }
+    change.commit()?;
+    Ok(())
 }
 
 /// The moves of `branch` this engine sent to `engine_id` and that committed, which is how it

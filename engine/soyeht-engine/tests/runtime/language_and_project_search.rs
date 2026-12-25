@@ -206,6 +206,41 @@ fn assert_language_queries(client: &mut Client, workspace: &str, file_id: &str) 
     assert_eq!(diagnostics["items"][0]["message"], "deterministic warning");
 }
 
+/// The stand-in server answers as a tree and as a flat list, with every kind of symbol.
+#[test]
+fn the_symbols_of_a_file_are_listed_in_every_form_a_server_gives_them() {
+    let rig = Rig::new();
+    let repository = rig.path.join("symbols-repository");
+    fs::create_dir_all(&repository).unwrap();
+    for name in ["kinds.rs", "flat.rs"] {
+        fs::write(repository.join(name), "fn main() {}\n").unwrap();
+    }
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Symbols", &repository, "symbols-workspace");
+    trust_folder(&rig, &workspace);
+    for (name, first, count) in [("kinds.rs", "all", 28), ("flat.rs", "kind-1", 27)] {
+        let opened = client.call(
+            "file.open",
+            json!({"workspaceId":workspace,"path":name,"idempotencyKey":name}),
+        );
+        wait_lsp_ready(&mut client, &workspace, 1);
+        let query = json!({"fileId":opened["file"]["fileId"],"revision":"1"});
+        let listed = client.call("file.symbols", query);
+        let items = listed["items"].as_array().unwrap();
+        assert_eq!(items.len(), count, "{listed}");
+        assert_eq!(items[0]["name"], first);
+        let last = &items[count - 1];
+        assert_eq!(
+            (&last["name"], &last["kind"]),
+            (&json!("kind-99"), &json!("variable"))
+        );
+        assert_eq!(
+            last["selectionRange"]["start"],
+            json!({"line":99,"column":3})
+        );
+    }
+}
+
 #[test]
 fn language_format_is_revision_checked_durable_and_idempotent() {
     let mut rig = Rig::new();

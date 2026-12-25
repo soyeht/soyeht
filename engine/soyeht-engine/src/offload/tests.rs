@@ -176,3 +176,20 @@ fn work_posted_by_a_running_job_is_applied_in_order_and_does_not_end_the_jobs_ke
     drop(core);
     std::fs::remove_dir_all(directory).ok();
 }
+
+/// Many keys name one message or one connection, so a count for each would never stop growing.
+#[test]
+fn the_turns_of_a_key_are_counted_only_once_somebody_asked_for_them() {
+    let mut background = Background::default();
+    background.activate("test.unasked");
+    background.deactivate("test.unasked");
+    assert!(background.turned.is_empty());
+
+    let before = background.turns("test.asked");
+    background.activate("test.asked");
+    let running = background.turns("test.asked");
+    assert_ne!(running, before);
+    background.deactivate("test.asked");
+    assert_ne!(background.turns("test.asked"), running);
+    assert_eq!(background.turned.len(), 1);
+}

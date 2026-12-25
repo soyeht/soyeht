@@ -3,26 +3,38 @@ import Observation
 import SoyehtProtocol
 
 /// What the engine last said about the trust of each open workspace's folder, and the prompt
-/// rules the clients share: an undecided folder is asked about once per app session, and
-/// "Not now" or a dismissed sheet is not asked again until the app starts over. It owns no
-/// connection: `EngineClient` hands it the engine's answers and the request to answer with.
+/// rules the clients share: an undecided folder is asked about once per app session; "Not now",
+/// a dismissed sheet or an answer the engine did not record is not asked again until the app
+/// starts over. It owns no connection: `EngineClient` hands it the engine's answers and the
+/// request to answer with.
 @MainActor @Observable
 public final class ProjectTrustReplica: ClientReplica {
   /// The trust of each workspace the engine listed; a workspace it did not list is absent.
   public private(set) var entries: [String: ProjectTrust] = [:]
   /// The workspace whose sheet the person asked to see again (the editor's restricted marker).
   public private(set) var requested: String?
+  /// The answer the engine did not record, which the sheet says until the person closes it or the
+  /// engine reports a trust change for that workspace. A disconnect keeps it: it is often what
+  /// the sheet has to say.
+  public private(set) var notice: ProjectTrustNotice?
   /// Workspaces whose prompt was dismissed in this app session. A disconnect keeps them: the
-  /// answer is owed to the person, not to the connection.
-  @ObservationIgnored private var deferred: Set<String> = []
+  /// answer is owed to the person, not to the connection. Observed, because putting a question
+  /// off is what closes the sheet.
+  private var deferred: Set<String> = []
+  /// Folders whose answer was not recorded in this app session: no workspace over one of them
+  /// asks by itself.
+  private var unrecordedFolders: Set<String> = []
 
   /// Replaces every entry with the engine's list.
   func load(_ items: [ProjectTrustEntry]) {
     entries = Dictionary(items.map { ($0.workspaceId, $0.trust) }) { _, last in last }
   }
 
+  /// A change for the workspace a notice is about ends the notice: after a timeout the engine may
+  /// have taken the answer after all.
   func apply(_ event: ProjectTrustChangedEvent) {
     apply(workspaceIds: event.workspaceIds, trust: event.trust)
+    if let notice, event.workspaceIds.contains(notice.workspaceId) { self.notice = nil }
   }
 
   func apply(_ result: ProjectTrustSetResult) {
@@ -38,6 +50,7 @@ public final class ProjectTrustReplica: ClientReplica {
     entries[workspaceId] = nil
     deferred.remove(workspaceId)
     if requested == workspaceId { requested = nil }
+    if notice?.workspaceId == workspaceId { notice = nil }
   }
 
   func reset() {
@@ -69,17 +82,38 @@ public final class ProjectTrustReplica: ClientReplica {
   }
 
   /// The workspace to ask about while `selected` is the one on screen: the one the person asked
-  /// to review, else `selected` when it needs a decision.
-  public func promptedWorkspace(selected: String?) -> String? {
+  /// to review, else `selected` when it needs a decision and no answer about its `folder` failed.
+  public func promptedWorkspace(selected: String?, folder: String?) -> String? {
     if let requested { return requested }
     guard let selected, needsDecision(selected) else { return nil }
+    if let folder, unrecordedFolders.contains(folder) { return nil }
     return selected
   }
 
   /// Shows the sheet of `workspaceId` again, whatever was answered before.
   public func requestReview(_ workspaceId: String) {
     deferred.remove(workspaceId)
+    notice = nil
     requested = workspaceId
+  }
+
+  /// The engine did not record an answer about `folder`: the sheet says `notice` in place of the
+  /// question, and the question is put off.
+  func notRecorded(_ notice: ProjectTrustNotice, folder: String?) {
+    putOff(notice.workspaceId)
+    if let folder { unrecordedFolders.insert(folder) }
+    self.notice = notice
+  }
+
+  /// The engine recorded an answer about `folder`.
+  func recorded(folder: String?) {
+    notice = nil
+    if let folder { unrecordedFolders.remove(folder) }
+  }
+
+  /// The person closed the sheet that said an answer was not recorded.
+  public func closeNotice() {
+    notice = nil
   }
 
   /// "Not now": the sheet closes and the folder is not asked about again until relaunch.
