@@ -448,7 +448,8 @@ mod tests {
             };
             // A switch that failed is the notice of the conversation.
             if case["switch"] == "failed" && case["agent"] != "none" {
-                let shown = crate::conversation::conversation(&state, "a").unwrap();
+                let shown =
+                    crate::conversation::conversation(&state, &Default::default(), "a").unwrap();
                 assert_eq!(
                     shown.notice.as_deref(),
                     Some(format!("{} no", client_policy::HARNESS_SWITCH_FAILED_RESTORED).as_str()),

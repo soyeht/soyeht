@@ -88,6 +88,29 @@ public struct EditorShortcut: Equatable, Sendable {
       return editorKeyEquivalent(with: event)
     }
 
+    /// The part of the top inset that stands for the lines of the file above the text held
+    /// (`EditorTextLayout.place`); the rest is the margin.
+    var linesAbove: CGFloat = 0
+
+    /// Where the text laid out so far ends in the view, with the margin below it.
+    var heldTextEnd: CGFloat {
+      guard textLayoutManager == nil, let layoutManager, let textContainer else { return 0 }
+      let margin = textContainerInset.height - linesAbove
+      return textContainerInset.height + layoutManager.usedRect(for: textContainer).maxY + margin
+    }
+
+    /// AppKit sizes the view to its text and leaves the top inset free below the text too. The
+    /// inset has the lines above the page in it (`linesAbove`), so without this the view
+    /// ends far past the last line of the file and a drag of the scroll bar lands on nothing.
+    ///
+    /// A new `minSize` comes here as well, with the height the view has, which has no such space
+    /// to take off. The view never gets shorter than its text: that would scroll it, and a line
+    /// just typed at the end of the file would leave the visible part.
+    public final override func setConstrainedFrameSize(_ desiredSize: NSSize) {
+      let height = max(desiredSize.height - linesAbove, heldTextEnd)
+      super.setConstrainedFrameSize(NSSize(width: desiredSize.width, height: height))
+    }
+
     open func editorKeyEquivalent(with event: NSEvent) -> Bool {
       super.performKeyEquivalent(with: event)
     }

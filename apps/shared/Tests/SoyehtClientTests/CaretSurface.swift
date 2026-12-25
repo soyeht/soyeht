@@ -11,11 +11,13 @@
   /// The engine's side of one file: it applies writes, and answers reads from the text it then
   /// has, as `file.read` does.
   @MainActor final class TextEngine {
-    let client = EngineClient(socket: "/tmp/sn-editor-caret/engine.sock")
+    let client: EngineClient
     private(set) var lines: [String]
     private(set) var revision = 1
     /// What every write, Undo and Redo is answered with, when the engine does not take it.
     var refusal: ClientFailure?
+    /// The pane of the file, from the next connection on.
+    var mode = PaneMode.editor
     /// Runs before a read is answered, which waits for it and fails when it throws.
     var beforeRead: ((FileReadParams) async throws -> Void)?
     private(set) var reads = 0
@@ -28,7 +30,12 @@
     var conflicted = false
     private var changedByOthers = false
 
-    init(_ text: String, opened: UInt32 = 200) throws {
+    /// `onPhone`: the client is the iPhone's, whose Mac this engine is on.
+    init(_ text: String, opened: UInt32 = 200, onPhone: Bool = false) throws {
+      client =
+        onPhone
+        ? EngineClient(credential: try savedAccess())
+        : EngineClient(socket: "/tmp/sn-editor-caret/engine.sock")
       lines = text.components(separatedBy: "\n")
       client.connected = true
       client.connectionActor = Actor(role: .human_local, client: "test")
@@ -55,14 +62,21 @@
 
     /// The next connection after `client.disconnect()`: its snapshot, then what waited is sent.
     func connect() async throws {
-      client.panes = [
+      var pane =
         Pane(
           paneId: "pane-1", workspaceId: "workspace-1", name: "wide.md", cwd: "/repo",
-          mode: .editor, state: .idle, source: .protocol, confidence: 1, phrase: "", generation: 1,
+          mode: mode, state: .idle, source: .protocol, confidence: 1, phrase: "", generation: 1,
           cols: 80, rows: 24, record: false)
-      ]
+      if mode == .writing {
+        pane.writingKind = .text
+        pane.writingSection = .texts
+      }
+      client.panes = [pane]
       client.connectionActor = Actor(role: .human_local, client: "test")
       try client.applyEditorSnapshot(["files": [.encoded(file)]], panes: client.panes)
+      if mode == .writing {
+        try client.applyWritingSnapshot(["writing": [.encoded(document)]], panes: client.panes)
+      }
       try await client.settleConnection(followsEveryTerminal: false)
     }
 
@@ -93,6 +107,12 @@
         language: .markdown, revision: "\(revision)", diskRevision: conflicted ? "2" : "1",
         lineCount: UInt32(lines.count), byteCount: "\(text.utf8.count)", dirty: revision > 1,
         conflicted: conflicted, watching: true)
+    }
+
+    private var document: WritingDocument {
+      WritingDocument(
+        file: file, kind: .text, section: .texts, sidecarRevision: "1", font: .reading_serif,
+        focusMode: false, fullWidth: false)
     }
 
     func page(from: UInt32, count: UInt32 = 2_000) throws -> FileReadResult {
@@ -163,6 +183,13 @@
           FileFindResult(
             revision: "\(revision)", total: found == nil ? 0 : 1,
             current: range.map { FileFindMatch(index: 0, range: $0) }, visible: []))
+      case .writingStructure:
+        return try .encoded(
+          WritingStructureResult(
+            document: document, slides: [], scenes: [], elements: [], variants: [], beats: [],
+            wordCount: 0, truncated: false))
+      case .writingPreferencesSet:
+        return try .encoded(WritingPreferencesResult(document: document))
       default: throw ClientFailure.disconnected
       }
     }
