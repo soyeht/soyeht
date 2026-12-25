@@ -539,7 +539,6 @@ impl Core {
         file.revision = current_revision;
         file.disk_revision = next_revision(file.disk_revision)?;
         file.disk_text = written.clone();
-        file.conflict_text = None;
         file.updated_ms = now;
         if file.draft_text.as_deref() == Some(&*written) {
             file.draft_text = None;

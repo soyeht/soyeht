@@ -11,6 +11,8 @@ struct PhoneWritingScenes: View {
   let accessibilityName: String
 
   @Environment(\.dismiss) private var dismiss
+  /// What the sheet says when a scene could not be opened.
+  @State private var failure = SheetFailure()
   private var sheetPlan: PhoneWritingSheetPlan {
     PhoneWritingMetrics.sheetPolicy.plan(for: .scenes)
   }
@@ -39,20 +41,18 @@ struct PhoneWritingScenes: View {
       }
       .phoneWritingSheetScroll()
       .phoneWritingSheetNavigation("Scenes")
-      .phoneWritingDoneToolbar(minimumTarget: sheetPlan.minimumActionTarget, dismiss: dismiss)
+      .phoneWritingDoneToolbar(
+        minimumTarget: sheetPlan.minimumActionTarget, dismiss: dismiss, closing: failure)
     }
     .phoneWritingSheet(.scenes)
+    .saysFailure(failure)
     .accessibilityLabel("\(accessibilityName), scenes")
   }
 
   private func open(_ scene: ScreenplayScene) {
-    Task { @MainActor in
-      do {
-        try await client.goToEditorLine(writing.document.file.fileId, line: scene.line)
-        dismiss()
-      } catch {
-        client.problem = "Could not open that scene."
-      }
+    failure.run(in: client, saying: "Could not open that scene.") {
+      try await client.goToEditorLine(writing.document.file.fileId, line: scene.line)
+      dismiss()
     }
   }
 }

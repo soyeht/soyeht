@@ -86,7 +86,7 @@ fn a_harness_whose_server_can_know_its_pane_is_given_the_soyeht_server_and_no_ot
 fn a_codex_that_cannot_be_told_its_session_still_gets_the_server_and_no_hook() {
     let directory = folder();
     let tools = tools(directory.join("no-managed-servers"));
-    let start = codex(&directory, false, &tools).unwrap();
+    let start = codex(&directory, Path::new("/bin/codex"), false, &tools).unwrap();
     assert_eq!(start.args.len(), CODEX_SERVER_WORDS);
     assert!(start.args.join(" ").contains(SERVER_NAME));
 }
@@ -106,7 +106,7 @@ fn a_claude_that_cannot_have_the_server_starts_without_it_and_is_not_told_of_it(
         let settings: Value = serde_json::from_str(&start.args[1]).unwrap();
         assert!(settings.get("autoMode").is_none() && settings["hooks"].is_object());
     }
-    let codex = codex(&directory, true, &missing).unwrap();
+    let codex = codex(&directory, Path::new("/bin/codex"), true, &missing).unwrap();
     assert!(!codex.args.join(" ").contains(SERVER_NAME));
     assert!(claude_managed_servers().ends_with("managed-mcp.json"));
 }
@@ -221,6 +221,19 @@ fn codex_gets_an_override_of_its_configuration_for_each_event_and_no_file() {
     }
     assert!(start.session_id.is_empty());
     assert!(!directory.join(HOOK_FILES).exists());
+}
+
+#[test]
+fn codex_is_started_without_its_shared_server_when_its_release_can_be() {
+    let directory = folder();
+    let last = |release: &str| {
+        let program = format!("/opt/homebrew/Caskroom/codex/{release}/codex");
+        started_as(CODEX, &directory, Path::new(&program))
+            .args
+            .pop()
+    };
+    assert_eq!(last("0.179.0").as_deref(), Some("--no-daemon"));
+    assert_ne!(last("0.155.0").as_deref(), Some("--no-daemon"));
 }
 
 #[test]

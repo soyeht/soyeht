@@ -194,6 +194,10 @@ impl EditorFile {
 
     /// Makes the plan `plan` draws up for the selection.
     fn change(&mut self, plan: impl FnOnce(&Page, &[TextRange]) -> Option<Plan>) -> Vec<Effect> {
+        // The pane says why for as long as this lasts (`notice`).
+        if self.is_full() {
+            return Vec::new();
+        }
         let Some(range) = self.range_to_edit() else {
             return Vec::new();
         };
