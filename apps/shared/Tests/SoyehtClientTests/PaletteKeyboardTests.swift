@@ -20,9 +20,7 @@
     func aPlaceChosenInThePaletteHasTheKeyboardAtItsCaret(what: String, place: Int) async throws {
       let desk = try await Desk()
       defer { desk.close() }
-      let text = try #require(desk.editor("a"))
-      desk.window.makeFirstResponder(text)
-      await desk.openPalette(over: "a")
+      let text = try await desk.openPaletteOverText("a")
       text.setSelectedRange(NSRange(location: place, length: 0))
       desk.menu.close(.editorPalette, choosing: "a")
       #expect(await desk.leaves(.editorPalette))
@@ -35,9 +33,7 @@
     @Test func escapeInThePaletteGivesTheEditorItsKeyboardBack() async throws {
       let desk = try await Desk()
       defer { desk.close() }
-      let text = try #require(desk.editor("a"))
-      desk.window.makeFirstResponder(text)
-      text.setSelectedRange(NSRange(location: 4, length: 0))
+      let text = try desk.edit("a", caret: 4)
       await desk.openPalette(over: "a")
       try desk.press("\u{1B}", code: escape)
       #expect(desk.menu.overlay == nil)
@@ -83,8 +79,7 @@
       defer { desk.close() }
       let rail = RailButton()
       desk.window.contentView?.addSubview(rail)
-      desk.window.makeFirstResponder(try #require(desk.editor("a")))
-      await desk.openPalette(over: "a")
+      try await desk.openPaletteOverText("a")
       desk.menu.close(.editorPalette, choosing: "a")
       desk.window.makeFirstResponder(rail)
       #expect(await desk.leaves(.editorPalette))
@@ -111,9 +106,7 @@
     @Test func aPaletteOpenedAgainBeforeTheWindowDrawsHasTheKeysInItsField() async throws {
       let desk = try await Desk()
       defer { desk.close() }
-      let text = try #require(desk.editor("a"))
-      desk.window.makeFirstResponder(text)
-      await desk.openPalette(over: "a")
+      let text = try await desk.openPaletteOverText("a")
       desk.menu.close(.editorPalette, choosing: "a")
       #expect(desk.has(text))
       desk.menu.open(.editorPalette)
@@ -130,9 +123,7 @@
     @Test func whatIsTypedRightAfterTheCommandNeverReachesTheDocument() async throws {
       let desk = try await Desk()
       defer { desk.close() }
-      let text = try #require(desk.editor("a"))
-      desk.window.makeFirstResponder(text)
-      text.setSelectedRange(NSRange(location: 6, length: 0))
+      let text = try desk.edit("a", caret: 6)
       try desk.press("X")
       let (document, keys) = (text.string, text.keys)
       #expect(document == "file aX" && keys == 1, "the caret is in it")
@@ -187,8 +178,7 @@
     @Test func aFileDrawnUnderThePaletteLeavesTheKeyboardInItsField() async throws {
       let desk = try await Desk()
       defer { desk.close() }
-      desk.window.makeFirstResponder(try #require(desk.editor("a")))
-      await desk.openPalette(over: "a")
+      try await desk.openPaletteOverText("a")
       try desk.press("4")
       desk.model.editors.append("new")
       desk.select("new")

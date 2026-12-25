@@ -39,6 +39,16 @@
     func menu() -> PaneMenuAvailability { PaneMenuAvailability(wait: { _ in await self.wait() }) }
   }
 
+  /// A window that is never shown; the test closes it.
+  @MainActor func hiddenWindow(width: CGFloat, height: CGFloat) -> NSWindow {
+    _ = NSApplication.shared
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    return window
+  }
+
   /// Two panes that take keys in different ways, as SwiftUI and AppKit draw them, a button of a
   /// pane with a key of its own, and an overlay with a text field.
   @MainActor final class Desk {
@@ -286,6 +296,21 @@
       select(selected)
       menu.open(.editorPalette)
       #expect(await until { field("Search").map(has) == true })
+    }
+
+    /// The text of an editor pane, with the keyboard and its caret at `caret`.
+    @discardableResult func edit(_ paneId: String, caret: Int? = nil) throws -> EditorText {
+      let text = try #require(editor(paneId))
+      window.makeFirstResponder(text)
+      if let caret { text.setSelectedRange(NSRange(location: caret, length: 0)) }
+      return text
+    }
+
+    /// The editor palette over a pane whose text had the keyboard.
+    @discardableResult func openPaletteOverText(_ paneId: String) async throws -> EditorText {
+      let text = try edit(paneId)
+      await openPalette(over: paneId)
+      return text
     }
 
     /// The composer, with the keyboard.

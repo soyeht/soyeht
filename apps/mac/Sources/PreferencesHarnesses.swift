@@ -382,11 +382,7 @@ private struct CustomHarnessEditor: View {
       )
       .font(MacTheme.ui(MacTheme.TypeScale.small))
       .foregroundStyle(MacTheme.muted)
-      if let failure {
-        Text(failure)
-          .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
-          .foregroundStyle(MacTheme.danger)
-      }
+      PreferenceSheetFailure(text: failure)
       HStack {
         Spacer()
         Button(original == nil ? "Add agent" : "Save changes") { save() }

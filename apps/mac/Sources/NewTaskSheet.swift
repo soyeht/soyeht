@@ -78,12 +78,7 @@ struct NewTaskSheet: View {
           .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
       }
       Spacer()
-      Button {
-        isPresented = false
-      } label: {
-        Image(systemName: "xmark").font(.system(size: MacTheme.TypeScale.label, weight: .medium))
-          .foregroundStyle(MacTheme.muted)
-      }.buttonStyle(.plain)
+      TaskSheetCloseButton { isPresented = false }
     }
   }
 
