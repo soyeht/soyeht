@@ -337,7 +337,7 @@ fn what_changed_while_the_parents_were_read_counts() {
         };
         offload
     };
-    // The same request was answered on another connection meanwhile.
+    // The same request, sent a second time, was answered meanwhile.
     let late = pending(&mut rig, "one");
     let sent = rig.send(&connection, "one").unwrap();
     let Outcome::Reply(again) = late.run_inline(&mut rig.core).unwrap() else {
@@ -394,7 +394,7 @@ fn a_pane_that_runs_another_process_after_the_terminals_were_read_sends_nothing(
         };
         scan
     });
-    // The first request was answered on another connection meanwhile, the second was not.
+    // The first request, sent a second time, was answered meanwhile. The other was not.
     rig.core
         .dispatch_inline(&connection, Rig::for_builder("one"))
         .unwrap();

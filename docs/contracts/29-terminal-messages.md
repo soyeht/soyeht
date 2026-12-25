@@ -363,8 +363,10 @@ the process that connected or whose parents changed while they were read, with a
 whose parents the system does not show, with a text that says so. A sender whose parent has already ended is accepted,
 as every program that detached from its pane is: the system does not say who started it (section 14). On Windows the
 engine's endpoint names no process, so nothing is checked there and such a message is accepted under the name its
-binding gives. On every system the binding itself is checked again after each wait: a pane that runs another process
-by the time its message would be stored or queued is answered `unauthorized` (contract 08).
+binding gives. On every system the binding itself is checked again after each wait of a message: a pane that runs
+another process by the time its message would be stored or queued is answered `unauthorized` (contract 08).
+`agent.list` is not checked again: it answers one listing with the pane as it was before the terminals were read, and
+nothing is attributed to that pane.
 
 The reply line is written only for a harness and system where a run has shown it to work. For the others the
 message carries no reply line, and `agent.list` still says that they receive.
