@@ -73,6 +73,9 @@ struct WorkspaceTab: View {
     .frame(height: MacPaneLayoutMetrics.workspaceTabHeight)
     .frame(maxWidth: maximumWidth)
     .modifier(WorkspaceTabSurface(selected: selected))
+    .paletteFocusRing(
+      Capsule(),
+      focused: keyboardFocusable && focusedWorkspaceId?.wrappedValue == workspaceId)
   }
 }
 

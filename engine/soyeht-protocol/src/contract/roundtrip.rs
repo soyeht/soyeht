@@ -149,6 +149,8 @@ pub(super) fn roundtrip(name: &str, value: &Value) -> Result<Value, Mismatch> {
         "PaneRenamedEvent" => decode_encode::<PaneRenamedEvent>(name, value),
         "PaneClosedEvent" => decode_encode::<PaneClosedEvent>(name, value),
         "PaneStateChangedEvent" => decode_encode::<PaneStateChangedEvent>(name, value),
+        "StreamSize" => decode_encode::<StreamSize>(name, value),
+        "StreamResizedEvent" => decode_encode::<StreamResizedEvent>(name, value),
         "StreamReplayStartEvent" => decode_encode::<StreamReplayStartEvent>(name, value),
         "StreamReplayDoneEvent" => decode_encode::<StreamReplayDoneEvent>(name, value),
         "StreamGapEvent" => decode_encode::<StreamGapEvent>(name, value),

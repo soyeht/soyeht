@@ -183,12 +183,14 @@ impl Workbench {
         }
     }
 
-    /// The "Trust this folder?" sheet, the folder picker and the sheet of "Move to..." own the
-    /// keyboard while they are shown: the window takes it from a composer or a page, so nothing
-    /// under them receives a key. When they go, the start form's message line or the pane in front
-    /// gets the keyboard back. Called at the start of each frame, before `apply_focus_request`.
+    /// The "Trust this folder?" sheet, the uninstall one, the folder picker and the sheet of
+    /// "Move to..." own the keyboard while they are shown: the window takes it from a composer or a
+    /// page, so nothing under them receives a key. When they go, the start form's message line or
+    /// the pane in front gets the keyboard back. Called at the start of each frame, before
+    /// `apply_focus_request`.
     pub(crate) fn hold_sheet_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.trust_prompt().is_some()
+            || self.uninstall.shown()
             || self.folder_choice.is_some()
             || crate::move_ui::has_keys(self)
         {
@@ -217,12 +219,15 @@ impl Workbench {
         self.field_request = Some(field.focus_handle(cx));
     }
 
-    /// A sheet that is modal for the window's actions is shown: the trust question, the pairing
-    /// sheet, the avatar screen, the folder picker, the Add a machine sheet or the one of
-    /// "Move to...". No action that changes a pane or a workspace runs under it, whichever way it
-    /// arrives (its key, or the menu item, which no key handler sees); a copy may.
+    /// A sheet that is modal for the window's actions is shown: the trust question, the uninstall
+    /// question, the pairing sheet, the avatar screen, the folder picker, the Add a machine sheet
+    /// or the one of "Move to...". No action that changes a pane or a workspace runs under it,
+    /// whichever way it arrives (its key, or the menu item, which no key handler sees); a copy may.
     pub(crate) fn sheet_is_modal(&self) -> bool {
-        modal_sheet_shown(&self.state) || self.window_sheet_open() || crate::move_ui::has_keys(self)
+        modal_sheet_shown(&self.state)
+            || self.uninstall.shown()
+            || self.window_sheet_open()
+            || crate::move_ui::has_keys(self)
     }
 
     /// A sheet the window keeps itself is open: the folder picker or Add a machine.

@@ -1531,6 +1531,24 @@ pub struct PaneStateChangedEvent {
     pub source: StateSource,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StreamSize {
+    #[serde(rename = "fromOffset")]
+    pub from_offset: Decimal,
+    #[serde(rename = "cols")]
+    pub cols: u32,
+    #[serde(rename = "rows")]
+    pub rows: u32,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StreamResizedEvent {
+    #[serde(rename = "streamId")]
+    pub stream_id: Id,
+    #[serde(rename = "generation")]
+    pub generation: u32,
+    #[serde(rename = "size")]
+    pub size: StreamSize,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StreamReplayStartEvent {
     #[serde(rename = "streamId")]
     pub stream_id: Id,
@@ -1542,6 +1560,8 @@ pub struct StreamReplayStartEvent {
     pub to_offset: Decimal,
     #[serde(rename = "reset")]
     pub reset: bool,
+    #[serde(rename = "sizes", skip_serializing_if = "Option::is_none")]
+    pub sizes: Option<Vec<StreamSize>>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StreamReplayDoneEvent {
@@ -9582,6 +9602,8 @@ pub enum EventName {
     StreamReplayStart,
     #[serde(rename = "stream.replay_done")]
     StreamReplayDone,
+    #[serde(rename = "stream.resized")]
+    StreamResized,
     #[serde(rename = "stream.gap")]
     StreamGap,
     #[serde(rename = "device.pair_requested")]
@@ -9746,6 +9768,7 @@ impl EventName {
             Self::PaneStateChanged => "pane.state_changed",
             Self::StreamReplayStart => "stream.replay_start",
             Self::StreamReplayDone => "stream.replay_done",
+            Self::StreamResized => "stream.resized",
             Self::StreamGap => "stream.gap",
             Self::DevicePairRequested => "device.pair_requested",
             Self::DevicePaired => "device.paired",
@@ -9888,6 +9911,11 @@ pub const EVENTS: &[EventDescriptor] = &[
     EventDescriptor {
         name: EventName::StreamReplayDone,
         params_type: "StreamReplayDoneEvent",
+        durable: false,
+    },
+    EventDescriptor {
+        name: EventName::StreamResized,
+        params_type: "StreamResizedEvent",
         durable: false,
     },
     EventDescriptor {
@@ -10361,6 +10389,9 @@ impl EventParams for StreamReplayStartEvent {
 }
 impl EventParams for StreamReplayDoneEvent {
     const NAME: EventName = EventName::StreamReplayDone;
+}
+impl EventParams for StreamResizedEvent {
+    const NAME: EventName = EventName::StreamResized;
 }
 impl EventParams for StreamGapEvent {
     const NAME: EventName = EventName::StreamGap;
@@ -11400,6 +11431,7 @@ pub mod event {
     pub const PANE_STATE_CHANGED: &str = "pane.state_changed";
     pub const STREAM_REPLAY_START: &str = "stream.replay_start";
     pub const STREAM_REPLAY_DONE: &str = "stream.replay_done";
+    pub const STREAM_RESIZED: &str = "stream.resized";
     pub const STREAM_GAP: &str = "stream.gap";
     pub const DEVICE_PAIR_REQUESTED: &str = "device.pair_requested";
     pub const DEVICE_PAIRED: &str = "device.paired";

@@ -32,6 +32,7 @@ INTERIOR_FILES = (
     "apps/shared/Sources/SoyehtClient/AgentPaneColumn.swift",
     "apps/shared/Sources/SoyehtClient/AgentPaneTickerView.swift",
     "apps/shared/Sources/SoyehtClient/AgentSubagents.swift",
+    "apps/shared/Sources/SoyehtClient/FileNoticeBanners.swift",
     "apps/shared/Sources/SoyehtClient/AvatarPaneControls.swift",
     "apps/shared/Sources/SoyehtClient/FilePathLinks.swift",
     "apps/shared/Sources/SoyehtClient/HostFileText.swift",

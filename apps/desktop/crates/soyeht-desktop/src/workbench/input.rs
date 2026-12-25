@@ -4,6 +4,7 @@ use super::{Paste, Workbench};
 use crate::{
     composer_field::{chord_with_text, edit_of},
     destination::Destination,
+    uninstall_ui,
 };
 use gpui::{App, Context, KeyDownEvent, Keystroke, ScrollWheelEvent, Window};
 use soyeht_client::{
@@ -78,6 +79,9 @@ impl Workbench {
         {
             cx.notify();
             cx.stop_propagation();
+            return;
+        }
+        if self.uninstall_takes_key(&keystroke.key, cx) {
             return;
         }
         // While "Trust this folder?" is shown the keys are the sheet's: Escape closes it like its
@@ -172,6 +176,19 @@ impl Workbench {
             self.send_input(&pane_id, bytes, cx);
             cx.stop_propagation();
         }
+    }
+
+    /// Whether the uninstall question is shown, and so takes the key: Escape is its Cancel, and no
+    /// key reaches a pane under it.
+    fn uninstall_takes_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if !self.uninstall.shown() {
+            return false;
+        }
+        if trust_sheet_key(key) == SheetKey::Defer {
+            uninstall_ui::act(self, crate::views::UninstallAct::Cancel, cx);
+        }
+        cx.stop_propagation();
+        true
     }
 
     pub(crate) fn scroll_terminal(

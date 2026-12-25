@@ -2,7 +2,7 @@ use crate::{
     agents::{self, prompt},
     auth,
     core::Core,
-    editor::project_tree,
+    editor::{self, project_tree},
     errors::{self, Result},
     folder_list,
     model::{self, Connected},
@@ -13,7 +13,6 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use soyeht_platform::log::{Failure as _, Line};
 use soyeht_protocol::{
     Actor, AttachmentRef, ClientCapability, EngineCapability, HelloParams, Role, Welcome,
     attachment::AttachmentAssembler, client_policy, event, frame::Frame, handshake, limits, method,
@@ -21,6 +20,9 @@ use soyeht_protocol::{
 };
 use std::collections::BTreeMap;
 use uuid::Uuid;
+
+mod refused_handshake;
+pub(crate) use refused_handshake::log_refused_handshake;
 
 pub enum Outcome {
     Reply(Value),
@@ -55,27 +57,6 @@ fn requires_signed_ui(method: &str, signed_ui: bool) -> Result<()> {
         ));
     }
     Ok(())
-}
-
-/// A client that reconnects with stale credentials leaves no other trace than
-/// its refused handshakes. The record names the client it declared (only when
-/// that is a plain label) and the engine's own fixed reason, never a credential.
-fn refused_handshake_record(connection: &str, params: &Value, error: &errors::Error) -> Line {
-    let client = params["client"].as_str().filter(|name| {
-        (1..=32).contains(&name.len())
-            && name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-    });
-    Line::new("engine.handshake_refused")
-        .field("connectionId", connection)
-        .field_opt("client", client)
-        .field("kind", error.failure_kind())
-        .field("reason", error)
-}
-
-pub(crate) fn log_refused_handshake(connection: &str, params: &Value, error: &errors::Error) {
-    refused_handshake_record(connection, params, error).emit();
 }
 
 pub(crate) fn uses_native_rpc_result(method: &str) -> bool {
@@ -489,6 +470,7 @@ impl Core {
             method::WRITING_SECTION_LIST => return self.writing_section_list(params),
             method::WRITING_STRUCTURE => return self.writing_structure(connection, params),
             method::FILE_SEARCH => return self.file_search(connection, params),
+            m if editor::shows_a_page(m) => return editor::file_page(self, connection, m, params),
             m if project_tree::handles(m) => return self.project_tree(connection, m, params),
             method::PROJECT_FOLDER_CREATE => project_folder::create(self, connection, params)?,
             method::FOLDER_LIST => return folder_list::request(params),
@@ -753,45 +735,5 @@ mod experiment_consent_tests {
             soyeht_protocol::ErrorKind::ForbiddenRole
         );
         assert!(requires_signed_ui("pane.focus", false).is_ok());
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn object(line: &Line) -> Value {
-        serde_json::from_str(&line.json()).unwrap()
-    }
-
-    #[test]
-    fn a_refused_handshake_names_a_plain_client_and_never_a_credential() {
-        let params = json!({
-            "client": "soyeht-mcp",
-            "binding": "secret-binding",
-            "deviceToken": "secret-token",
-            "proof": "secret-proof",
-        });
-        let record = object(&refused_handshake_record(
-            "connection",
-            &params,
-            &errors::unauthorized("Unknown agent binding"),
-        ));
-        assert_eq!(record["client"], "soyeht-mcp");
-        assert_eq!(record["kind"], "unauthorized");
-        assert_eq!(record["reason"], "Unknown agent binding");
-        assert!(!record.to_string().contains("secret"));
-    }
-
-    #[test]
-    fn a_client_label_that_is_not_plain_is_not_logged() {
-        for label in ["", "has space", "path/like", "x".repeat(33).as_str()] {
-            let record = object(&refused_handshake_record(
-                "connection",
-                &json!({"client": label}),
-                &errors::unauthorized("Unknown or revoked device"),
-            ));
-            assert!(record["client"].is_null(), "{label}");
-        }
     }
 }

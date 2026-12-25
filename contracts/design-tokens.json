@@ -709,6 +709,8 @@
     "referenceScreenplayPointSize": 16,
     "webAddressMinimumWidth": 160,
     "pairingQrSide": 260,
+    "checkboxSide": 18,
+    "checkboxRadius": 4,
     "folderListHeight": 336
   }
 }

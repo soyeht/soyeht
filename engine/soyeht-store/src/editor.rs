@@ -1,6 +1,9 @@
 //! Named persistence operations for editor ownership, drafts, and file history.
 
+mod documents;
 mod retention;
+
+pub use documents::{document, document_of_lines};
 
 use crate::database::{Change, Error, Result, Store};
 use rusqlite::{OptionalExtension, params};
@@ -263,24 +266,6 @@ pub(crate) fn snapshot_files(transaction: &rusqlite::Transaction<'_>) -> Result<
     let rows = statement.query_map([], decode_file)?;
     rows.map(|row| validate_file(row?).and_then(|file| document(&file)))
         .collect()
-}
-
-pub fn document(file: &EditorFile) -> Result<FileDocument> {
-    let text = file.draft_text.as_deref().unwrap_or(&file.disk_text);
-    Ok(FileDocument {
-        file_id: file.file_id.clone(),
-        pane_id: file.pane_id.clone().ok_or(Error::InvalidEditorFile)?,
-        workspace_id: file.workspace_id.clone(),
-        path: file.relative_path.clone(),
-        language: file.language.clone(),
-        revision: file.revision.to_string(),
-        disk_revision: file.disk_revision.to_string(),
-        line_count: text.bytes().filter(|byte| *byte == b'\n').count() as u32 + 1,
-        byte_count: text.len().to_string(),
-        dirty: file.draft_text.is_some(),
-        conflicted: file.conflict_text.is_some(),
-        watching: file.watching,
-    })
 }
 
 impl Change<'_> {

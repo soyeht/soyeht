@@ -65,6 +65,7 @@ mod terminal_view;
 #[cfg(test)]
 mod test_sources;
 pub mod theme;
+mod uninstall_ui;
 mod update_checks;
 mod views;
 mod voice_choices;

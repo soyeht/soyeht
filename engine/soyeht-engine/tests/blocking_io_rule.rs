@@ -12,6 +12,8 @@ use std::{
 mod clock_proofs;
 #[path = "blocking_io_rule/git_probe.rs"]
 mod git_probe;
+#[path = "blocking_io_rule/parses.rs"]
+mod parses;
 #[path = "blocking_io_rule/segments.rs"]
 mod segments;
 

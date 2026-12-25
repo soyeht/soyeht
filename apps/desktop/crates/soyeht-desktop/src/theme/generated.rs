@@ -784,6 +784,8 @@ pub mod desktop {
     pub const REFERENCE_SCREENPLAY_POINT_SIZE: f32 = 16.0;
     pub const WEB_ADDRESS_MINIMUM_WIDTH: f32 = 160.0;
     pub const PAIRING_QR_SIDE: f32 = 260.0;
+    pub const CHECKBOX_SIDE: f32 = 18.0;
+    pub const CHECKBOX_RADIUS: f32 = 4.0;
     pub const FOLDER_LIST_HEIGHT: f32 = 336.0;
 }
 pub mod elevation {

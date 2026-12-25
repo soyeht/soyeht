@@ -146,6 +146,8 @@ func roundtrip(_ name: String, _ data: Data) throws -> Data {
         case "PaneRenamedEvent": return try codec(SoyehtProtocol.PaneRenamedEvent.self, data)
         case "PaneClosedEvent": return try codec(SoyehtProtocol.PaneClosedEvent.self, data)
         case "PaneStateChangedEvent": return try codec(SoyehtProtocol.PaneStateChangedEvent.self, data)
+        case "StreamSize": return try codec(SoyehtProtocol.StreamSize.self, data)
+        case "StreamResizedEvent": return try codec(SoyehtProtocol.StreamResizedEvent.self, data)
         case "StreamReplayStartEvent": return try codec(SoyehtProtocol.StreamReplayStartEvent.self, data)
         case "StreamReplayDoneEvent": return try codec(SoyehtProtocol.StreamReplayDoneEvent.self, data)
         case "StreamGapEvent": return try codec(SoyehtProtocol.StreamGapEvent.self, data)
