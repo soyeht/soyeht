@@ -6,10 +6,12 @@ it and is not counted). A Rust `Err(_) =>` arm drops the error it matches the sa
 for example `Err(_) => None` or `Err(_) => break`; give the error a name and log it, or
 keep the arm with a one-line comment saying why the error carries nothing worth keeping.
 The totals are the `swallowed_errors` entries of scripts/quality_baseline.json, which
-scripts/check_quality.py does not let grow. Test code is not counted: Swift `Tests`
-directories, Rust `tests/` directories, the file names of `IGNORED_FILES`, `#[cfg(test)]`
-items, and modules in a file of their own that `#[cfg(test)] mod x;` declares, with their
-submodules (`hardening_gate.test_module_files`, as in the other gate checks).
+scripts/check_quality.py does not let grow. Test code is not counted: any
+directory named `Tests`, `tests` or `benches`, test-support files by name, `#[cfg(test)]` items,
+and modules in a file of their own that `#[cfg(test)] mod x;` declares, with their submodules
+(`hardening_gate.test_module_files`, as in the other gate checks). A module that is also compiled
+without `test` (`#[cfg(any(test, feature = "x"))]`) is counted. Generated files, the other names
+of `IGNORED_FILES`, are not counted either.
 
 Two forms are not counted, because neither loses a failure the logs should know about:
 
@@ -40,7 +42,7 @@ SWIFT_AREAS = {
     "ios": "apps/ios/Sources",
 }
 RUST_ROOTS = ("engine", "apps/desktop", "apps/android")
-IGNORED_PARTS = {"target", ".build", ".cache", "node_modules", "tests", "Tests"}
+IGNORED_PARTS = {"target", ".build", ".cache", "node_modules", "benches", "tests", "Tests"}
 # The generated names, and test-only helper modules compiled under `#[cfg(test)]` or a test-support feature.
 IGNORED_FILES = {
     *GENERATED_NAMES,

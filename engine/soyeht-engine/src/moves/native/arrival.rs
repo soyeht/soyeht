@@ -9,7 +9,7 @@ use super::{Layout, layout_of, place, reason};
 use crate::{
     agents::registry,
     core::Core,
-    errors::{self, Result},
+    errors::{self, Error, Result},
     moves::stage,
 };
 use soyeht_protocol::{ErrorKind, HarnessLaunch, MoveArtifact, MoveArtifactKind, MoveManifest};
@@ -84,9 +84,8 @@ impl VersionCheck {
         let prepared = match registry::prepare(&self.directory, &self.harness) {
             Ok(prepared) => prepared,
             Err(error) => {
-                // Whatever it was, the move goes on from the package. A machine without the
-                // harness is an ordinary one.
-                if errors::kind(&error) != ErrorKind::HarnessUnavailable {
+                // Whatever it was, the move goes on from the package.
+                if is_a_failure(&error) {
                     soyeht_platform::log::failure("engine.move_harness_unread", &error);
                 }
                 return false;
@@ -99,6 +98,13 @@ impl VersionCheck {
             .max_by_key(|known| known.at)
             .is_some_and(|known| (layout.accepts)(source, &known.version))
     }
+}
+
+/// Whether a harness that could not be prepared here is worth a line in the log. A machine without
+/// the harness is an ordinary one. So reads one whose program is there and may not be run any more:
+/// as a shell does, the search passes over a file that is not executable.
+pub(super) fn is_a_failure(error: &Error) -> bool {
+    errors::kind(error) != ErrorKind::HarnessUnavailable
 }
 
 /// Decides, under the lock and without reading a file, whether the native artifact of `manifest`

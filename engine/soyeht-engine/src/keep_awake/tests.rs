@@ -24,7 +24,7 @@ struct System {
 struct Port(Arc<Mutex<System>>);
 
 impl AwakePort for Port {
-    fn apply(&mut self, hold: bool) -> std::result::Result<Applied, power::Error> {
+    fn apply(&mut self, hold: bool, _: Helper<'_>) -> std::result::Result<Applied, power::Error> {
         let slow = {
             let mut system = self.0.lock().unwrap();
             system.asked.push(hold);
@@ -45,7 +45,7 @@ impl AwakePort for Port {
         system.held = hold;
         Ok(Applied {
             held: hold,
-            lid_covered: hold,
+            lid: if hold { Lid::Covered } else { Lid::Uncovered },
         })
     }
 
@@ -420,13 +420,40 @@ fn what_a_pass_leaves_is_told_in_the_words_of_the_protocol() {
     };
     let held = Applied {
         held: true,
-        lid_covered: false,
+        lid: Lid::Uncovered,
     };
     let status = status_after(&pass(Ok(held), Want::Hold, Source::MAINS));
     assert_eq!(
         (status.state, status.lid_covered),
         (PowerState::Held, false)
     );
+    let unapproved = Applied {
+        held: true,
+        lid: Lid::NeedsApproval,
+    };
+    let status = status_after(&pass(Ok(unapproved), Want::Hold, Source::MAINS));
+    assert_eq!(
+        (status.state, status.lid_covered),
+        (PowerState::NeedsApproval, false),
+        "the computer is held, and the lid waits for the approval"
+    );
+    let covered = Applied {
+        held: true,
+        lid: Lid::Covered,
+    };
+    let status = status_after(&pass(Ok(covered), Want::Hold, Source::MAINS));
+    assert_eq!((status.state, status.lid_covered), (PowerState::Held, true));
+    // Kept with no agent at work, covered or waiting for the approval: the time it is let go.
+    for lid in [Lid::Covered, Lid::NeedsApproval] {
+        let applied = Applied { held: true, lid };
+        let mut lingering = pass(Ok(applied), Want::Hold, Source::MAINS);
+        lingering.wish.only_while_working = true;
+        lingering.wish.agents = policy::Agents::Lingering { until_ms: 60_000 };
+        assert_eq!(
+            status_after(&lingering).release_at.as_deref(),
+            Some("1970-01-01T00:01:00.000Z")
+        );
+    }
     assert_eq!(
         status_after(&pass(Err(power::Error::Io), Want::Hold, Source::MAINS)).state,
         PowerState::Failed
@@ -438,7 +465,7 @@ fn what_a_pass_leaves_is_told_in_the_words_of_the_protocol() {
     let paused = status_after(&pass(
         Ok(Applied {
             held: false,
-            lid_covered: false,
+            lid: Lid::Uncovered,
         }),
         Want::Pause(PowerPauseReason::BatteryFloor),
         low,

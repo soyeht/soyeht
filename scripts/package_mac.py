@@ -93,6 +93,9 @@ SYMBOLS_BUNDLE = "app.dSYM"  # the scratch name of the symbols before they are z
 IDENTITY_VARIABLE = "SOYEHT_MAC_SIGNING_IDENTITY"
 NOTARY_VARIABLE = "SOYEHT_NOTARY_PROFILE"
 
+POWERD_PROGRAM = "soyeht-powerd"
+# Where the app bundle keeps the plist `SMAppService.daemon(plistName:)` registers.
+DAEMONS_FOLDER = "Contents/Library/LaunchDaemons"
 # The programs inside the bundle: the cargo binary, the key of `binary_identifiers`.
 PROGRAMS = (
     ("soyeht-engine", "engine"),
@@ -100,6 +103,8 @@ PROGRAMS = (
     ("soyeht", "cli"),
     ("soyeht-mcp", "mcp"),
     ("soyeht-avatar-build", "avatar-build"),
+    # The power helper a launchd daemon runs as root (ADR 0193); the app registers it.
+    (POWERD_PROGRAM, "powerd"),
 )
 # What the app asks of hardened runtime, and why (ADR 0120). Nothing else is allowed.
 EXPECTED_APP_ENTITLEMENTS = {"com.apple.security.device.audio-input"}
@@ -231,7 +236,12 @@ def build_engine(environment):
 
 def xcode_settings(made):
     """The Mac's build settings: the shared ones (`app_build_settings`) and the one architecture."""
-    return {**app_build_settings(made, APP_ID, PRODUCT_NAME), "ARCHS": ARCHITECTURE}
+    return {
+        **app_build_settings(made, APP_ID, PRODUCT_NAME),
+        "ARCHS": ARCHITECTURE,
+        # The label of the launchd plist the project writes into the bundle (`apps/mac/powerd-plist.sh`).
+        "SOYEHT_POWERD_LABEL": PROFILE["powerdLabel"],
+    }
 
 
 def build_app(made, environment):
@@ -454,6 +464,29 @@ def check_signature(details, *, identifier=None, team=None, runtime=True):
     return problems
 
 
+def daemon_plist_problems(app):
+    """What is wrong with the launchd plist of the power helper in `app`: it must be the only one,
+    carry the profile's label, run the helper that is in the bundle, and admit the engine of the
+    profile. The app's signature covers the file, so nothing here changes it afterwards."""
+    folder = app / DAEMONS_FOLDER
+    wanted = PROFILE["powerdLabel"]
+    found = sorted(path.name for path in folder.glob("*")) if folder.is_dir() else []
+    if found != [f"{wanted}.plist"]:
+        return [f"{DAEMONS_FOLDER} holds {found}, not {wanted}.plist"]
+    plist = plistlib.loads((folder / found[0]).read_bytes())
+    engine = PROFILE["launchdLabels"]["engine"]
+    expected = {
+        "Label": wanted,
+        "BundleProgram": f"{HELPERS_FOLDER}/{POWERD_PROGRAM}",
+        "ProgramArguments": [POWERD_PROGRAM, "--label", wanted, "--engine-identifier", engine],
+        "AssociatedBundleIdentifiers": [APP_ID],
+    }
+    problems = [f"the power helper plist has {key} {plist.get(key)!r}, not {value!r}" for key, value in expected.items() if plist.get(key) != value]
+    if not (app / plist.get("BundleProgram", "")).is_file():
+        problems.append("the power helper plist names a program that is not in the bundle")
+    return problems
+
+
 def check_architecture(path):
     archs = run(["lipo", "-archs", path]).stdout.split()
     return [] if archs == [ARCHITECTURE] else [f"{path.name} is {' '.join(archs)}, not {ARCHITECTURE}"]
@@ -476,7 +509,7 @@ def verify_bundle(app, signing, made):
     knows by name: each must carry the hardened runtime and the team, and none an entitlement except the one program
     that loads the ONNX Runtime, which has exactly one.
     """
-    problems = check_info(app, made)
+    problems = check_info(app, made) + daemon_plist_problems(app)
     team = signing.team
     run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", app])
     problems += check_signature(signature_details(app), identifier=APP_ID, team=team)
