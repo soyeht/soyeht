@@ -45,8 +45,7 @@
     @Test func escapeInThePaletteGivesAComposerItsKeyboardBack() async throws {
       let desk = try await Desk()
       defer { desk.close() }
-      let composer = try desk.editComposer()
-      composer.currentEditor()?.selectedRange = NSRange(location: 2, length: 0)
+      let composer = try desk.editComposer(caret: 2)
       await desk.openPalette(over: "a")
       for key in ["d", "e"] { try desk.press(key) }
       try desk.press("\u{1B}", code: escape)
