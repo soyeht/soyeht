@@ -19,6 +19,7 @@ pub const BRIDGE_GREETING_MS: u64 = 45000;
 pub const MACHINE_PROBE_MS: u64 = 3000;
 pub const WAKE_DIAL_FLOOR_MS: u64 = 5000;
 pub const RENDERED_VIEW_KEEP_ALIVE_MS: u64 = 10000;
+pub const RENDERED_SAY_RETRY_MS: u64 = 300;
 pub const WEB_READ_SETTLE_POLL_MS: u64 = 80;
 pub const WEB_READ_DEADLINE_SHARE: f64 = 0.8;
 pub const TERMINAL_INPUT_CHUNK_BYTES: usize = 16384;
@@ -37,6 +38,7 @@ pub const RENDERED_INPUT_PASTE_START: &str = "\u{001b}[200~";
 pub const RENDERED_INPUT_PASTE_END: &str = "\u{001b}[201~";
 pub const RENDERED_INPUT_SUBMIT: &str = "\r";
 pub const RENDERED_INPUT_INTERRUPT: &str = "\u{001b}";
+pub const RENDERED_INPUT_INTERRUPT_REPORTED: &str = "\u{001b}[27u";
 pub const CAPS_WAITING_MESSAGES: usize = 1000;
 pub const CAPS_FILE_LINKS: usize = 128;
 pub const CAPS_WEB_LINKS: usize = 128;
@@ -48,6 +50,7 @@ pub const CAPS_HELD_MESSAGES: usize = 300;
 pub const CAPS_HELD_MOVE_NOTES: usize = 32;
 pub const CAPS_OFFSCREEN_MESSAGES: usize = 50;
 pub const CAPS_FOLLOWED_READ_TRIES: usize = 3;
+pub const CAPS_RENDERED_SAY_TRIES: usize = 3;
 pub const CAPS_DIAGNOSTICS_REPORT_BYTES: usize = 4194304;
 pub const CAPS_INCOMING_QUEUE_BYTES: usize = 33554432;
 pub const CAPS_REQUEST_WINDOWS: usize = 2;
@@ -67,6 +70,35 @@ pub const WEB_AGENT_DRIVING: &str = "Agent driving · {host}";
 pub const WEB_AGENT_DRIVING_NO_HOST: &str = "web pane";
 pub const TERMINAL_NOT_TAKING_INPUT: &str =
     "The terminal is not taking input. What was typed or pasted after that point was not sent.";
+pub const RENDERED_BLOCK_DISCONNECTED: &str = "Not connected to the computer.";
+pub const RENDERED_BLOCK_ENDED: &str = "The program has ended.";
+pub const RENDERED_BLOCK_QUESTION: &str = "Answer the question first.";
+pub const RENDERED_BLOCK_NOT_LIVE: &str =
+    "This conversation is not live: a dialog could be waiting on the terminal.";
+pub const RENDERED_BLOCK_READING: &str = "Still reading the conversation. Send again.";
+pub const RENDERED_BLOCK_UNREPORTED_HARNESS: &str = "A dialog of this program would not show here.";
+pub const RENDERED_BLOCK_TOO_LONG: &str = "Too long to type from here in one piece.";
+pub const RENDERED_BLOCK_OLDER_ENGINE: &str =
+    "This computer's Soyeht is older and takes no message from here.";
+pub const RENDERED_BLOCK_NOT_STARTED: &str = "The program was not seen at its prompt yet.";
+pub const RENDERED_BLOCK_NOT_TYPABLE: &str =
+    "This computer cannot type a message into this program from here.";
+pub const RENDERED_SENDING: &str = "Sending…";
+pub const RENDERED_WAITING: &str = "The program is busy. This is sent when it is ready.";
+pub const RENDERED_TERMINAL_ONLY: &str =
+    "The computer cannot type into what the program shows now.";
+pub const RENDERED_NOT_READ: &str = "The computer could not take the message just now. Send again.";
+pub const RENDERED_VIEW_CHANGED: &str = "The conversation changed. Read it, then send again.";
+pub const RENDERED_INVALID: &str = "This message cannot be typed from here.";
+pub const RENDERED_NOT_TYPED: &str = "Nothing was typed. Send again.";
+pub const RENDERED_NO_ENTER: &str =
+    "Not sent. The text may be in the program's input line: open the terminal to send or clear it.";
+pub const RENDERED_INPUT_LEFT: &str = "An earlier message may still be in the input line. Open the terminal and press Enter to send it, or erase it.";
+pub const RENDERED_UNKNOWN: &str =
+    "It may not have arrived. Look at the conversation before sending again.";
+pub const RENDERED_GIVEN_UP: &str = "Your message was not sent.";
+pub const RENDERED_DO_NOT_SEND: &str = "Don't send";
+pub const RENDERED_TYPE_IN_TERMINAL: &str = "Type in the terminal";
 pub const HARNESS_SWITCH_TITLE: &str = "Switch agent";
 pub const HARNESS_SWITCH_HANDOVER: &str = "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.";
 pub const HARNESS_SWITCH_STARTING: &str = "Starting {agent}…";
@@ -510,6 +542,8 @@ pub const EDITOR_SAVE_ATTEMPTS: u32 = 30;
 pub const EDITOR_SAVE_RETRY_MS: u32 = 100;
 pub const EDITOR_INDENT_UNIT: &str = "    ";
 pub const EDITOR_INDENT_OPENERS: &str = "{[(";
+pub const WRITING_COUNT_STILL_MS: u64 = 240;
+pub const WRITING_COUNT_EVERY_MS: u64 = 1000;
 pub const VOICE_FRAME_MS: u64 = 32;
 pub const VOICE_SAMPLE_RATE: u64 = 16000;
 pub const VOICE_TURN_WINDOW_SECONDS: u64 = 8;

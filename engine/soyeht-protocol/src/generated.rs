@@ -215,6 +215,8 @@ pub enum ErrorKind {
     SenderUnidentified,
     #[serde(rename = "connection_limit_reached")]
     ConnectionLimitReached,
+    #[serde(rename = "input_left")]
+    InputLeft,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -1292,6 +1294,8 @@ pub struct PaneViewBindParams {
     pub transcript_path: Option<String>,
     #[serde(rename = "source", skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    #[serde(rename = "attemptId", skip_serializing_if = "Option::is_none")]
+    pub attempt_id: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewBindResult {
@@ -1323,6 +1327,8 @@ pub struct PaneViewAskParams {
     pub truncated: Option<bool>,
     #[serde(rename = "turnEnded", skip_serializing_if = "Option::is_none")]
     pub turn_ended: Option<bool>,
+    #[serde(rename = "promptSent", skip_serializing_if = "Option::is_none")]
+    pub prompt_sent: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewAskResult {
@@ -11600,6 +11606,7 @@ pub fn error_code(kind: &ErrorKind) -> i64 {
         ErrorKind::FolderUnanswered => -32053,
         ErrorKind::SenderUnidentified => -32054,
         ErrorKind::ConnectionLimitReached => -32055,
+        ErrorKind::InputLeft => -32056,
         #[cfg(feature = "open-enums")]
         ErrorKind::Unknown => -32018,
     }

@@ -32,6 +32,8 @@ public struct EditorFileView: Sendable {
   /// How many times the person gave up typed text: the page that follows is another text, also
   /// when its revision is the one that was on screen.
   var textDiscards = 0
+  /// Edits of a writing pane were given up, and the page without them was not read yet.
+  var awaitedPage: EditorAwaitedPage?
 
   public init(file: FileDocument, viewport: FileReadResult? = nil) {
     self.file = file
@@ -56,6 +58,7 @@ public struct EditorFileView: Sendable {
     refusal = held.refusal
     asksToDiscard = held.asksToDiscard
     textDiscards = held.textDiscards
+    awaitedPage = held.awaitedPage
     selectionNotice = held.selectionNotice
     let shown = held.textRevision ?? held.file.revision
     if shown == file.revision {
@@ -673,6 +676,12 @@ extension EngineClient {
     editorRefreshTasks[fileId] = Task { [weak self] in
       do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
       guard let self else { return }
+      // However this ends, an entry left here would say that a page is still on its way.
+      defer {
+        if self.editorRefreshGeneration[fileId] == generation {
+          self.editorRefreshTasks[fileId] = nil
+        }
+      }
       await self.settleEditorWrites(fileId)
       guard self.editorReadIsCurrent(fileId, generation), !self.hasUnacknowledgedEdits(fileId)
       else { return }
@@ -684,10 +693,14 @@ extension EngineClient {
           self.editorFiles[fileId].map {
             self.noteMissingWorkspaceFolder(error, workspaceId: $0.file.workspaceId)
           } ?? false
-        if !folderGone { self.settleUnrequested(error, kind: "editor_reload", key: fileId) }
-      }
-      if self.editorRefreshGeneration[fileId] == generation {
-        self.editorRefreshTasks[fileId] = nil
+        let paused = self.pauseWithoutPage(fileId, error)
+        if !folderGone, !paused {
+          self.settleUnrequested(error, kind: "editor_reload", key: fileId)
+        }
+        // Typing waits for this page, so an answer that did not come is asked for again.
+        if paused, (error as? ClientFailure)?.isTransient == true {
+          self.scheduleEditorReload(fileId)
+        }
       }
     }
   }
@@ -711,6 +724,7 @@ extension EngineClient {
   func acceptEditorRead(_ result: FileReadResult, requested: UInt32? = nil) -> Bool {
     let holdsNone = editorFiles[result.file.fileId]?.viewport == nil
     let page = pageKeepingEdits(result) ?? (holdsNone ? result : nil)
+    let awaited = editorFiles[result.file.fileId]?.awaitedPage
     upsertEditor(result.file) {
       $0.saveStatus.read(result)
       guard let page else { return }
@@ -722,7 +736,9 @@ extension EngineClient {
       $0.viewport = page
       $0.pageRead = EditorPageOrder.next()
       $0.textRevision = nil
+      $0.awaitedPage = nil
     }
+    if page != nil, case .failed(let told) = awaited, problem == told { problem = nil }
     return page != nil
   }
 

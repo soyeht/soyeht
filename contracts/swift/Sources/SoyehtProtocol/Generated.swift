@@ -170,9 +170,10 @@ public enum ErrorKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterab
     case `folder_unanswered`
     case `sender_unidentified`
     case `connection_limit_reached`
+    case `input_left`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [ErrorKind] = [.`not_found`, .`invalid_params`, .`unauthorized`, .`forbidden_role`, .`pane_busy`, .`task_has_owner`, .`transition_refused`, .`stale_version`, .`idempotency_conflict`, .`harness_unavailable`, .`needs_login`, .`cursor_too_old`, .`resync_required`, .`slow_consumer`, .`protocol_version_unsupported`, .`disk_full`, .`ptyd_unavailable`, .`stale_engine_generation`, .`internal_error`, .`snapshot_too_large`, .`engine_identity_changed`, .`stale_attempt`, .`dependency_cycle`, .`dependency_open`, .`rate_limited`, .`stale_reference`, .`human_took_over`, .`web_host_unavailable`, .`navigation_refused`, .`writing_kind_refused`, .`writing_limit_exceeded`, .`writing_sidecar_conflict`, .`writing_line_not_found`, .`writing_scene_not_found`, .`writing_section_refused`, .`harness_switch_failed`, .`attachment_limit_exceeded`, .`platform_unsupported`, .`git_unavailable`, .`file_not_text`, .`file_too_large`, .`adapter_not_acknowledged`, .`workspace_folder_missing`, .`push_unavailable`, .`ink_unsupported`, .`ink_language_unavailable`, .`ink_limit_exceeded`, .`ink_recognition_failed`, .`pairing_code_invalid`, .`too_many_open_files`, .`move_refused`, .`terminal_only`, .`harness_busy`, .`folder_unanswered`, .`sender_unidentified`, .`connection_limit_reached`]
+    public static let allCases: [ErrorKind] = [.`not_found`, .`invalid_params`, .`unauthorized`, .`forbidden_role`, .`pane_busy`, .`task_has_owner`, .`transition_refused`, .`stale_version`, .`idempotency_conflict`, .`harness_unavailable`, .`needs_login`, .`cursor_too_old`, .`resync_required`, .`slow_consumer`, .`protocol_version_unsupported`, .`disk_full`, .`ptyd_unavailable`, .`stale_engine_generation`, .`internal_error`, .`snapshot_too_large`, .`engine_identity_changed`, .`stale_attempt`, .`dependency_cycle`, .`dependency_open`, .`rate_limited`, .`stale_reference`, .`human_took_over`, .`web_host_unavailable`, .`navigation_refused`, .`writing_kind_refused`, .`writing_limit_exceeded`, .`writing_sidecar_conflict`, .`writing_line_not_found`, .`writing_scene_not_found`, .`writing_section_refused`, .`harness_switch_failed`, .`attachment_limit_exceeded`, .`platform_unsupported`, .`git_unavailable`, .`file_not_text`, .`file_too_large`, .`adapter_not_acknowledged`, .`workspace_folder_missing`, .`push_unavailable`, .`ink_unsupported`, .`ink_language_unavailable`, .`ink_limit_exceeded`, .`ink_recognition_failed`, .`pairing_code_invalid`, .`too_many_open_files`, .`move_refused`, .`terminal_only`, .`harness_busy`, .`folder_unanswered`, .`sender_unidentified`, .`connection_limit_reached`, .`input_left`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
@@ -232,6 +233,7 @@ public enum ErrorKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterab
         case "folder_unanswered": self = .`folder_unanswered`
         case "sender_unidentified": self = .`sender_unidentified`
         case "connection_limit_reached": self = .`connection_limit_reached`
+        case "input_left": self = .`input_left`
         default: self = .unknown(rawValue)
         }
     }
@@ -293,6 +295,7 @@ public enum ErrorKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterab
         case .`folder_unanswered`: "folder_unanswered"
         case .`sender_unidentified`: "sender_unidentified"
         case .`connection_limit_reached`: "connection_limit_reached"
+        case .`input_left`: "input_left"
         case .unknown(let value): value
         }
     }
@@ -1757,11 +1760,13 @@ public struct PaneViewBindParams: Codable, Sendable {
     public var `sessionId`: String
     public var `transcriptPath`: String?
     public var `source`: String?
-    public init(`harness`: String, `sessionId`: String, `transcriptPath`: String? = nil, `source`: String? = nil) {
+    public var `attemptId`: String?
+    public init(`harness`: String, `sessionId`: String, `transcriptPath`: String? = nil, `source`: String? = nil, `attemptId`: String? = nil) {
         self.`harness` = `harness`
         self.`sessionId` = `sessionId`
         self.`transcriptPath` = `transcriptPath`
         self.`source` = `source`
+        self.`attemptId` = `attemptId`
     }
 }
 
@@ -1787,13 +1792,15 @@ public struct PaneViewAskParams: Codable, Sendable {
     public var `summary`: String?
     public var `truncated`: Bool?
     public var `turnEnded`: Bool?
-    public init(`harness`: String, `event`: PaneViewAskEvent, `tool`: String? = nil, `summary`: String? = nil, `truncated`: Bool? = nil, `turnEnded`: Bool? = nil) {
+    public var `promptSent`: Bool?
+    public init(`harness`: String, `event`: PaneViewAskEvent, `tool`: String? = nil, `summary`: String? = nil, `truncated`: Bool? = nil, `turnEnded`: Bool? = nil, `promptSent`: Bool? = nil) {
         self.`harness` = `harness`
         self.`event` = `event`
         self.`tool` = `tool`
         self.`summary` = `summary`
         self.`truncated` = `truncated`
         self.`turnEnded` = `turnEnded`
+        self.`promptSent` = `promptSent`
     }
 }
 

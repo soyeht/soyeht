@@ -331,6 +331,7 @@ impl State {
                 name: EventName::PaneUpdate,
                 params,
             } => self.skipped_text(params).is_none(),
+            Event::PromptTaken { .. } | Event::RemovalFailed { .. } => false,
             _ => true,
         }
     }
@@ -403,6 +404,8 @@ impl State {
                 self.workspace_opened(ticket, workspace)
             }
             Event::PromptReturned(returned) => self.return_prompt(returned),
+            // For the avatar's conversation, which the window tells.
+            Event::PromptTaken { .. } | Event::RemovalFailed { .. } => Vec::new(),
             Event::OpenFailed { ticket } => {
                 self.fail_request(ticket);
                 Vec::new()
@@ -431,10 +434,7 @@ impl State {
                 self.harnesses_read(items, environment_issue);
                 Vec::new()
             }
-            Event::HarnessesFailed => {
-                self.harness_read_failed();
-                Vec::new()
-            }
+            Event::HarnessesFailed => self.harness_read_failed(),
             Event::Catalogue { harness, catalogue } => {
                 self.catalogue_failures.remove(&harness);
                 self.catalogues.insert(harness, catalogue);

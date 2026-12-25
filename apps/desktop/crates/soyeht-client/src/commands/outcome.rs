@@ -5,7 +5,7 @@ use crate::{Error, Result, event::Event, tasks::TaskUpdate};
 use serde_json::Value;
 use soyeht_protocol::{
     AvatarListResult, EngineReadinessResult, EngineStatusResult, FolderListResult, HarnessInfo,
-    HarnessListResult, LoopSetResult, PaneCommandsListResult, PaneCreateResult,
+    HarnessListResult, LoopSetResult, PaneCommandsListResult, PaneCreateResult, PanePromptResult,
     PaneTranscriptResult, ProjectTrustSetResult, SkillsListResult, TaskCreateResult,
     TaskDispatchResult, TaskMoveResult, TaskShowResult, UsageListResult, WorkspaceCreateResult,
 };
@@ -29,6 +29,22 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
                 newest,
                 epoch,
             })
+        }
+        // An answer that cannot be read is no failure: the engine has the message.
+        Command::Prompt {
+            pane_id,
+            typed: Some(typed),
+            ..
+        } => {
+            if let Ok(taken) = serde_json::from_value::<PanePromptResult>(result) {
+                Some(Event::PromptTaken {
+                    pane_id: pane_id.clone(),
+                    typed: typed.clone(),
+                    prompt_id: taken.prompt_id,
+                })
+            } else {
+                None
+            }
         }
         Command::ResetConversation { pane_id } => Some(Event::ConversationStartedOver {
             pane_id: pane_id.clone(),
