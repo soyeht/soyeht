@@ -192,8 +192,9 @@ supervisor of the profile and unregisters them, and keeps the person's data. `so
 --delete-data` also deletes the profile's data directory, after the person types the profile's name
 (`--yes` skips the question for a script). The project folders Soyeht made in it stay unless
 `--delete-projects` asks for them too; on a Mac it
-also deletes the app's settings, web pane logins and voice provider keys, which the Mac keeps
-outside that folder. It touches only the profile's own names and directory, all of which carry
+also deletes the app's settings, web pane logins, voice provider keys and the access to paired
+machines, which the Mac keeps outside that folder. The window also asks each paired machine to forget
+this computer. It touches only the profile's own names and directory, all of which carry
 "next", and never the older app's. Deleting the programs themselves is the package's job
 (docs/contracts/13-service-seam.md, section 7, which lists what stays).
 

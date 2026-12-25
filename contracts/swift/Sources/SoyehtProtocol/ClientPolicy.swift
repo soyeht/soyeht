@@ -251,7 +251,7 @@ public enum ClientPolicy {
     public static let uninstallSessionsCount = "Terminals and agents open now:"
     public static let uninstallDeleteProjects = "Delete my data also removes my project folders"
     public static let uninstallDeleteProjectsNote = "Those folders and every file in them are removed. It cannot be undone."
-    public static let uninstallDeleteMacNote = "On this Mac it also removes the app's settings, the logins of its web panes, the saved voice provider keys and the downloaded dictation models."
+    public static let uninstallDeleteMacNote = "On this Mac it also removes the app's settings, the logins of its web panes, the saved voice provider keys, the access to your paired machines and the downloaded dictation models."
     public static let uninstallMacOldModelsNote = "Dictation models an earlier build saved in ~/Library/Caches/qwen3-speech stay there."
     public static let uninstallMacAppNote = "The app then moves to the Trash."
     public static let uninstallAppImageNote = "Afterwards, delete the AppImage file you downloaded."
@@ -271,6 +271,8 @@ public enum ClientPolicy {
     public static let uninstallLeftBehind = "Soyeht was uninstalled, but some of what it kept could not be removed:"
     public static let uninstallAppLeft = "Soyeht was uninstalled, but its app could not be removed. Remove it yourself."
     public static let uninstallSkipped = "Soyeht was uninstalled, but some of what the Mac app kept was not removed."
+    public static let uninstallStillListed = "Soyeht was uninstalled. These computers did not answer and still list this one, until you revoke it there:"
+    public static let uninstallMachinesLeft = "But these computers had already removed this one from their list, so pair them again to use them:"
     public static let uninstallLog = "Details are in this file:"
     public static let pushNeedsYouTitle = "An agent needs you"
     public static let pushNeedsYouBody = "Open Soyeht to see what it asks."
@@ -477,6 +479,9 @@ public enum ClientPolicy {
     public static let usageWindowWeeklyKeyword = "week"
     public static let windowMarksFolder = "windows"
     public static let windowMarksProgram = "soyeht-desktop"
+    public static let savedMachinesFile = "machines.json"
+    public static let savedMachinesLeaveMs = 5000
+    public static let savedMachinesLeaveSeconds: Double = 5.0
     public static let crashReportsFolder = "crashes"
     public static let crashReportsIncomingPrefix = "incoming-"
     public static let responseAttachmentsTransfers = 4

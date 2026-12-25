@@ -50,7 +50,8 @@ struct SoyehtMacApp: App {
   private static func makeMachines(local: EngineClient) -> MachineRegistry {
     MachineRegistry(
       local: local,
-      store: FileMachineStore(url: ActiveProfile.dataDirectory.appending(path: "machines.json")),
+      store: FileMachineStore(
+        url: ActiveProfile.dataDirectory.appending(path: ClientPolicy.savedMachinesFile)),
       launcher: SSHProcessLauncher(), vault: KeychainMachineVault(), wake: SystemWakeSignals())
   }
 
@@ -180,7 +181,7 @@ struct SoyehtMacApp: App {
       .modifier(
         AppQuestions(relocation: appRelocation, engineService: engineService, client: client)
       )
-      .uninstallSheet(appUninstall, client: client)
+      .uninstallSheet(appUninstall, client: client, machines: machines)
       .questionsNeverHoldQuit()
   }
 

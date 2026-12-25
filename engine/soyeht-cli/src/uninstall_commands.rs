@@ -11,6 +11,7 @@
 mod app;
 mod detached;
 mod handover;
+mod machines;
 mod notice;
 
 use crate::{args::invalid, service_commands::report_uninstalled};
@@ -39,6 +40,9 @@ const STOP_WAIT: Duration = Duration::from_secs(15);
 /// command with a failure.
 pub const LEFT_BEHIND: &str = "leftBehind";
 
+/// The field with the names of the paired machines that still list this computer.
+const STILL_LISTED: &str = "stillListedOn";
+
 /// The field that says why what a Mac keeps outside the data folder was left alone.
 const SKIPPED: &str = "skipped";
 
@@ -60,6 +64,9 @@ struct Options {
     after: Option<u32>,
     /// The log of a run handed over from a terminal, which stays for the person to read.
     log: Option<PathBuf>,
+    /// The names of the paired machines saved when a window asked, before it takes this computer
+    /// off any: what the run after it says of them, if it has to refuse.
+    saved_machines: Vec<String>,
 }
 
 fn parse(args: &[&str]) -> Result<Options> {
@@ -77,6 +84,12 @@ fn parse(args: &[&str]) -> Result<Options> {
             "--after" => {
                 let pid = args.next().and_then(|pid| pid.parse().ok());
                 options.after = Some(pid.ok_or_else(|| invalid("--after needs a process id"))?);
+            }
+            "--saved-machine" => {
+                let name = args
+                    .next()
+                    .ok_or_else(|| invalid("--saved-machine needs a name"))?;
+                options.saved_machines.push((*name).to_owned());
             }
             "--log" => {
                 let log = args.next().ok_or_else(|| invalid("--log needs a file"))?;
@@ -109,6 +122,9 @@ fn parse(args: &[&str]) -> Result<Options> {
     }
     if options.log.is_some() && options.after.is_none() {
         return Err(invalid("--log goes with --after PID"));
+    }
+    if !options.saved_machines.is_empty() && options.after.is_none() {
+        return Err(invalid("--saved-machine goes with --after PID"));
     }
     if options.detach && options.after.is_none() {
         return Err(invalid("--detach needs --after PID"));
@@ -273,6 +289,8 @@ fn uninstall(
     let unseen = manager
         .uninstall(&Component::START_ORDER)
         .map_err(Failure::partly)?;
+    // Read before the data goes: the file is in it.
+    let paired = options.delete_data.then(|| machines::paired(&layout.data));
     let (mut deleted, mut projects_kept) = (false, None);
     if let Some(removal) = removal {
         let kept = removal.execute(wait).map_err(Failure::partly)?;
@@ -281,16 +299,38 @@ fn uninstall(
     }
     // The Mac app keeps its settings and its web panes' storage outside the data directory. What
     // stays of it goes in the report: the data is gone by now.
-    let app = if options.delete_data {
-        remove_mac_app_data(layout, base, commands)
-    } else {
-        MacAppData::default()
-    };
+    let mut app = MacAppData::default();
+    let mut listed = Vec::new();
+    if let Some(found) = paired {
+        let found = found
+            .map_err(|error| {
+                app.left.push(format!(
+                    "the saved machines could not be read ({}), so a paired machine may still list \
+                     this computer",
+                    error.kind()
+                ));
+            })
+            .ok(); // ignored: reported just above.
+        let ids: Option<Vec<String>> = found
+            .as_ref()
+            .map(|found| found.iter().map(|machine| machine.id.clone()).collect());
+        listed = found
+            .into_iter()
+            .flatten()
+            .map(|machine| machine.name)
+            .collect();
+        let mac = remove_mac_app_data(layout, base, commands, ids.as_deref());
+        app.left.extend(mac.left);
+        app.skipped = mac.skipped;
+    }
     let mut result =
         report_uninstalled(&manager, &Component::START_ORDER, unseen).map_err(Failure::partly)?;
     result["dataDeleted"] = json!(deleted);
     if let Some(kept) = projects_kept {
         result["projectsKept"] = json!(kept);
+    }
+    if !listed.is_empty() {
+        result[STILL_LISTED] = json!(listed);
     }
     if let Some(skipped) = app.skipped {
         result[SKIPPED] = json!(skipped);
@@ -394,8 +434,8 @@ fn projects_sentence(projects: Option<&ProjectFolders>, delete: bool) -> String 
 fn warning(layout: &Layout, profile: &str, projects: &str) -> String {
     let outside = if layout.system == System::Macos {
         " On this Mac it also deletes the app's settings and the logins of its web panes, and \
-         the saved voice provider keys, which stay while the other profile has data (quit the \
-         app first)."
+         the saved voice provider keys, which stay while the other profile has data, and the access \
+         to its paired machines (quit the app first)."
     } else {
         ""
     };

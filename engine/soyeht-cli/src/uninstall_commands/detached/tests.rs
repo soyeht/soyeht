@@ -1,8 +1,9 @@
 use super::super::{
-    tests::{Rig, Yes, linux_with_no_manager},
+    tests::{Rig, Yes, linux_with_no_manager, save_machines},
     window_marks,
 };
 use super::*;
+use soyeht_protocol::client_policy::SAVED_MACHINES_FILE;
 use soyeht_service::System;
 use std::cell::RefCell;
 
@@ -16,6 +17,7 @@ const DELETE_AFTER: Options = Options {
     detach: false,
     after: Some(42),
     log: None,
+    saved_machines: Vec::new(),
 };
 
 /// A rig of a Mac whose app around the program is this profile's.
@@ -95,6 +97,57 @@ fn a_run_that_warns_keeps_its_log() {
     assert!(log_of(&rig).exists());
 }
 
+/// A machine that did not answer the window keeps this computer listed, which only an alert tells
+/// a person who is not at a terminal.
+#[test]
+fn a_run_of_a_window_says_which_computers_still_list_this_one() {
+    let (rig, commands, executable) = mac("listed");
+    save_machines(&rig, "mac");
+    ran(&rig, &commands, &executable, Ok(true)).unwrap();
+    assert!(told(&commands, UNINSTALL_STILL_LISTED));
+    assert!(told(&commands, "studio, nas"));
+    assert!(log_of(&rig).exists());
+}
+
+/// The window revokes once the uninstall is under way, and the run after it can still refuse:
+/// the message and the kept log name the computers that no longer list this one.
+#[test]
+fn a_run_that_refuses_late_names_the_computers_already_left() {
+    let (rig, commands, executable) = mac("late");
+    // The window was asked with studio and nas saved, and has taken studio off.
+    save_machines(&rig, "mac");
+    let file = rig.layout.data.join(SAVED_MACHINES_FILE);
+    let text = fs::read_to_string(&file).unwrap().replace("studio", "nas");
+    fs::write(&file, text).unwrap();
+    let options = Options {
+        saved_machines: vec!["studio".into(), "nas".into()],
+        ..DELETE_AFTER
+    };
+    let note = format!("{UNINSTALL_MACHINES_LEFT} studio");
+    let refused = [
+        (Ok(false), UNINSTALL_STILL_OPEN),
+        (Err(io::Error::other("no such wait")), UNINSTALL_FAILED),
+    ];
+    for (ended, message) in refused {
+        commands.asked.borrow_mut().clear();
+        let error = ran_with(&rig, &commands, &executable, &options, ended, true).unwrap_err();
+        assert!(
+            told(&commands, message) && told(&commands, &note),
+            "{message}"
+        );
+        assert!(error.to_string().ends_with(&note), "{error}");
+        assert!(log_of(&rig).exists());
+    }
+    // Nothing was left when every machine saved then is saved still.
+    let options = Options {
+        saved_machines: vec!["nas".into()],
+        ..DELETE_AFTER
+    };
+    commands.asked.borrow_mut().clear();
+    ran_with(&rig, &commands, &executable, &options, Ok(false), true).unwrap_err();
+    assert!(!told(&commands, UNINSTALL_MACHINES_LEFT));
+}
+
 /// Whether one of the commands run was an alert that said `text`.
 fn told(commands: &Yes, text: &str) -> bool {
     commands
@@ -107,6 +160,7 @@ fn told(commands: &Yes, text: &str) -> bool {
 #[test]
 fn the_program_it_starts_waits_for_the_window_and_logs_in_a_private_folder() {
     let (rig, commands, executable) = mac("start");
+    save_machines(&rig, "mac");
     let started = RefCell::new(None);
     let options = Options {
         detach: true,
@@ -147,6 +201,10 @@ fn the_program_it_starts_waits_for_the_window_and_logs_in_a_private_folder() {
             "--delete-projects",
             "--yes",
             "--remove-app",
+            "--saved-machine",
+            "studio",
+            "--saved-machine",
+            "nas",
         ]
     );
     assert_eq!(log, log_of(&rig));
