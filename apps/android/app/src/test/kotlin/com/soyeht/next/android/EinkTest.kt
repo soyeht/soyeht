@@ -16,6 +16,15 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** An e-ink panel that notes what it is asked. */
+internal class Recorder : ScreenRefresh {
+    val calls = mutableListOf<String>()
+    override val available = true
+    override fun textMode() { calls += "text" }
+    override fun fastMode() { calls += "fast" }
+    override fun fullRefresh() { calls += "full" }
+}
+
 class EinkTest {
     private val palette = Palettes.eink
     private fun color(value: Long) = Color(value)
@@ -103,14 +112,6 @@ class EinkTest {
         assertEquals(ink, legible(ink, page, ink, page))
         // On a dark ground the move is towards the page.
         assertTrue(contrast(legible(ink, ink, ink, page), ink) >= MINIMUM_CONTRAST)
-    }
-
-    private class Recorder : ScreenRefresh {
-        val calls = mutableListOf<String>()
-        override val available = true
-        override fun textMode() { calls += "text" }
-        override fun fastMode() { calls += "fast" }
-        override fun fullRefresh() { calls += "full" }
     }
 
     @Test

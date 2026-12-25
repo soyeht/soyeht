@@ -213,10 +213,13 @@ public struct AgentTurnClock: Equatable, Sendable {
 
   public init() {}
 
-  public mutating func observe(activePromptId: String?, now: Date) {
-    guard activePromptId != promptId else { return }
+  /// Returns whether a turn started since the last look.
+  @discardableResult
+  public mutating func observe(activePromptId: String?, now: Date) -> Bool {
+    guard activePromptId != promptId else { return false }
     promptId = activePromptId
     startedAt = activePromptId == nil ? nil : now
+    return activePromptId != nil
   }
 }
 

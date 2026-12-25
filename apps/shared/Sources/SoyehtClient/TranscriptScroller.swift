@@ -55,6 +55,14 @@ struct TranscriptOwnMoves {
     var isOnItsWay: Bool { owed > 0 }
     /// Where the scroll view is, which SwiftUI may not have reported yet.
     var offset: CGFloat? { scroll?.contentView.bounds.origin.y }
+    /// What the scroll view says of itself, as SwiftUI would report it.
+    var geometry: AgentTranscriptGeometry? {
+      guard let scroll, let content = scroll.documentView else { return nil }
+      let clip = scroll.contentView.bounds
+      return AgentTranscriptGeometry(
+        contentHeight: content.frame.height, containerHeight: clip.height, offsetY: clip.origin.y,
+        containerWidth: clip.width)
+    }
     weak var marker: NSView?
     private var scroll: NSScrollView? { marker?.enclosingScrollView }
 
@@ -110,6 +118,9 @@ struct TranscriptOwnMoves {
       }
     }
 
+    /// The layout knows of the moves made so far: no report of SwiftUI is to be corrected for them.
+    func movesAreReported() { moves = TranscriptOwnMoves() }
+
     /// `TranscriptOwnMoves.before`.
     func before(
       _ new: AgentTranscriptGeometry, from old: AgentTranscriptGeometry
@@ -133,6 +144,8 @@ struct TranscriptOwnMoves {
   #else
     var isOnItsWay: Bool { false }
     var offset: CGFloat? { nil }
+    var geometry: AgentTranscriptGeometry? { nil }
+    func movesAreReported() {}
     @discardableResult func moveToEnd() -> Bool { false }
     func page(up: Bool) {}
     func move(lowerEdgeTo y: CGFloat) {}
@@ -145,10 +158,28 @@ struct TranscriptOwnMoves {
 
 #if os(macOS)
   /// An empty view in a transcript's content, by which the scroller finds the scroll view it is in.
+  /// It is as large as the content, and is laid out after the scroll view that holds it.
   struct TranscriptScrollMarker: NSViewRepresentable {
-    let scroller: TranscriptScroller
+    let layout: AgentTranscriptLayout
 
-    func makeNSView(context: Context) -> NSView { NSView() }
-    func updateNSView(_ view: NSView, context: Context) { scroller.marker = view }
+    final class MarkerView: NSView {
+      weak var transcript: AgentTranscriptLayout?
+
+      override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsLayout = true
+      }
+
+      override func layout() {
+        super.layout()
+        transcript?.openAtGoal()
+      }
+    }
+
+    func makeNSView(context: Context) -> MarkerView { MarkerView() }
+    func updateNSView(_ view: MarkerView, context: Context) {
+      view.transcript = layout
+      layout.scroller.marker = view
+    }
   }
 #endif

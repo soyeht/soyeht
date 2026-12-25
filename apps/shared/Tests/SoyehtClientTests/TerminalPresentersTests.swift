@@ -261,7 +261,7 @@ extension Requests {
   #expect(
     requests.log
       == [
-        "pane.transcript g", "pane.queue.list g", "pane.stream.subscribe a",
+        "pane.queue.list g", "pane.transcript g", "pane.stream.subscribe a",
         "pane.stream.subscribe c", "pane.stream.subscribe d",
       ])
 }
@@ -373,7 +373,7 @@ func aConnectionToAnEngineWithNoPaneSettlesAndAsksForNothing(everyTerminal: Bool
 
   try await client.settleConnection(followsEveryTerminal: true)
 
-  #expect(requests.log == ["pane.transcript g", "pane.queue.list g"])
+  #expect(requests.log == ["pane.queue.list g", "pane.transcript g"])
 }
 
 @MainActor @Test func aMacWhoseSelectedTerminalHasNoSurfaceYetSubscribesTheOthersOnly() async throws

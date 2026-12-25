@@ -69,6 +69,17 @@
     /// Lays the view out before anything it does later has had a turn: what a person sees first.
     func layOutItsFirstFrame() { host.layoutSubtreeIfNeeded() }
 
+    /// The first frame of a transcript that comes back. SwiftUI does not always put the list in with
+    /// the layout asked for here: it can wait for a turn of its own.
+    func isBackInItsFirstFrame() async throws {
+      layOutItsFirstFrame()
+      guard transcript == nil else { return }
+      try await waitUntil {
+        layOutItsFirstFrame()
+        return transcript != nil
+      }
+    }
+
     /// Whether the viewport is at the end of the content.
     var isAtItsEnd: Bool {
       guard let transcript, let document = transcript.documentView else { return false }
@@ -203,7 +214,7 @@
       try #require(await pane.showsItsLastLine())
       for visit in 1...2 {
         try await ReturningPane.comeBack([pane])
-        pane.layOutItsFirstFrame()
+        try await pane.isBackInItsFirstFrame()
         #expect(pane.isAtItsEnd, "not at the end on visit \(visit)")
       }
     }
@@ -220,7 +231,7 @@
       try #require(await exact.showsItsLastLine())
       let distance = try #require(exact.emptyLinesAtTheEnd)
       try await ReturningPane.comeBack([pane])
-      pane.layOutItsFirstFrame()
+      try await pane.isBackInItsFirstFrame()
       #expect(pane.isAtItsEnd)
       try await Task.sleep(for: ReturningPane.rest)
       try #require(await pane.showsItsLastLine())
@@ -240,7 +251,7 @@
       try await ReturningPane.comeBack([pane]) {
         pane.scroll?.record(bottomVisibleId: left)
       }
-      pane.layOutItsFirstFrame()
+      try await pane.isBackInItsFirstFrame()
       let first = try #require(pane.transcript?.contentView.bounds.origin.y)
       #expect(first > 0 && !pane.isAtItsEnd)
       try await Task.sleep(for: ReturningPane.rest)
@@ -283,7 +294,7 @@
       try await ReturningPane.comeBack([pane]) {
         pane.scroll?.record(bottomVisibleId: "gone")
       }
-      pane.layOutItsFirstFrame()
+      try await pane.isBackInItsFirstFrame()
       #expect(pane.isAtItsEnd)
     }
 

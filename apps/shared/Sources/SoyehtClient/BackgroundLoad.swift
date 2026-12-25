@@ -10,6 +10,7 @@ public enum BackgroundLoad: Hashable, Sendable {
   case defaultPermissionModes
   case catalogue(harness: String)
   case editorPane(paneId: String)
+  case writingPane(paneId: String)
 
   /// What a screen says when this load failed, ahead of a retry. The engine's own
   /// reason stays available through `EngineClient.loadFailure`.
@@ -21,6 +22,7 @@ public enum BackgroundLoad: Hashable, Sendable {
     case .defaultPermissionModes: "Could not load the default permission modes."
     case .catalogue: "Could not load the models. The engine may be busy."
     case .editorPane: "Could not load this file. The engine may be busy."
+    case .writingPane: "Could not load this document. The engine may be busy."
     }
   }
 }

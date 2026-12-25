@@ -20,6 +20,7 @@ pub const MACHINE_PROBE_MS: u64 = 3000;
 pub const WAKE_DIAL_FLOOR_MS: u64 = 5000;
 pub const RENDERED_VIEW_KEEP_ALIVE_MS: u64 = 10000;
 pub const RENDERED_SAY_RETRY_MS: u64 = 300;
+pub const EDITOR_FIND_WAIT_MS: u32 = 1000;
 pub const WEB_READ_SETTLE_POLL_MS: u64 = 80;
 pub const WEB_READ_DEADLINE_SHARE: f64 = 0.8;
 pub const TERMINAL_INPUT_CHUNK_BYTES: usize = 16384;
@@ -166,6 +167,7 @@ pub const EDITOR_COMMAND_NOT_DONE: &str =
 pub const EDITOR_COMMAND_UNANSWERED: &str =
     "The engine did not answer. It may have done that command: check the text.";
 pub const EDITOR_KEYS_NOT_TYPED: &str = "Not everything you typed was added, because the text around the caret could not be loaded. Click in the text and type again.";
+pub const EDITOR_FIND_WAITING: &str = "The engine has not answered yet.";
 pub const EDITOR_EDITS_STALE: &str = "The file changed before your last changes were saved.";
 pub const EDITOR_EDITS_PAUSED: &str = "Typing is paused. Copy what you need first.";
 pub const EDITOR_EDITS_PAUSED_RETRY: &str =

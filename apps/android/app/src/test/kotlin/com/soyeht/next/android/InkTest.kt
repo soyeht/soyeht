@@ -2,14 +2,26 @@ package com.soyeht.next.android
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import com.soyeht.next.android.eink.ScreenRefresh
+import com.soyeht.next.android.ink.Handwriting
+import com.soyeht.next.android.ink.HandwritingChoice
 import com.soyeht.next.android.ink.HandwritingLanguage
+import com.soyeht.next.android.ink.InkEngine
+import com.soyeht.next.android.ink.InkModel
 import com.soyeht.next.android.ink.InkOutcome
 import com.soyeht.next.android.ink.InkPoint
+import com.soyeht.next.android.ink.InkReader
 import com.soyeht.next.android.ink.InkSession
 import com.soyeht.next.android.ink.InkStroke
 import com.soyeht.next.android.ink.StrokeShapes
 import com.soyeht.next.android.ink.TextEdits
+import com.soyeht.next.android.ui.Writing
 import java.util.Locale
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -99,5 +111,138 @@ class InkTest {
         assertEquals(listOf("pt-PT", "pt", "en"), HandwritingLanguage.tags(Locale.forLanguageTag("pt-PT")))
         assertEquals(listOf("en-US", "en"), HandwritingLanguage.tags(Locale.forLanguageTag("en-US")))
         assertEquals(listOf("pt", "en"), HandwritingLanguage.tags(Locale.forLanguageTag("pt")))
+    }
+
+    private class GatedReader : InkReader {
+        private val started = ArrayDeque<CompletableDeferred<Unit>>()
+        private val gates = ArrayDeque<CompletableDeferred<String?>>()
+        val befores = mutableListOf<String>()
+        var calls = 0
+
+        fun next(): Pair<CompletableDeferred<Unit>, CompletableDeferred<String?>> {
+            val entered = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<String?>()
+            started.addLast(entered)
+            gates.addLast(gate)
+            return entered to gate
+        }
+
+        override suspend fun read(strokes: List<InkStroke>, before: String, width: Float, height: Float): String? {
+            calls += 1
+            befores += before
+            started.removeFirstOrNull()?.complete(Unit)
+            return gates.removeFirst().await()
+        }
+
+        override fun close() = Unit
+    }
+
+    private class ReadyEngine(private val reader: InkReader) : InkEngine {
+        override fun start() = Unit
+        override fun modelFor(tag: String) = InkModel(tag)
+        override suspend fun isDownloaded(model: InkModel) = true
+        override suspend fun download(model: InkModel) = Unit
+        override suspend fun delete(model: InkModel) = Unit
+        override fun reader(model: InkModel) = reader
+    }
+
+    private fun writing(
+        scope: CoroutineScope,
+        reader: InkReader,
+        refresh: ScreenRefresh,
+        read: () -> TextFieldValue,
+        write: (TextFieldValue) -> Unit,
+        focus: () -> Unit,
+    ): Writing {
+        val choice = object : HandwritingChoice {
+            var on = false
+            override fun saved() = on
+            override fun save(on: Boolean) { this.on = on }
+        }
+        val handwriting = Handwriting(choice, ReadyEngine(reader), { Locale.US }, sdk = 32, CoroutineScope(Dispatchers.Unconfined))
+        handwriting.enable(true)
+        return Writing(handwriting, refresh, scope, unit = 1f, read = read, write = write, focus = focus)
+    }
+
+    @Test
+    fun aTapWhileTimedRecognitionRunsDoesNotRecognizeTheSameStrokesTwice() = runBlocking {
+        val reader = GatedReader()
+        val refresh = Recorder()
+        var field = TextFieldValue()
+        val focused = CompletableDeferred<Unit>()
+        val w = writing(this, reader, refresh, read = { field }, write = { field = it }, focus = { focused.complete(Unit) })
+        val (entered, gate) = reader.next()
+        w.down(InkPoint(0f, 0f, 0L))
+        w.up(InkPoint(60f, 20f, 100L))
+        entered.await()
+        // Tap far from the writing while the timed recognition is still running.
+        w.down(InkPoint(500f, 500f, 1500L))
+        w.up(InkPoint(501f, 500f, 1510L))
+        yield()
+        assertEquals(1, reader.calls)
+        gate.complete("hello")
+        focused.await()
+        assertEquals("hello", field.text)
+        assertEquals(1, reader.calls)
+        assertFalse(w.active)
+        assertEquals(listOf("fast", "text", "full"), refresh.calls)
+    }
+
+    @Test
+    fun strokesWrittenWhileRecognizingAreKeptAndRecognizedInOrder() = runBlocking {
+        val scope = this
+        suspend fun runTwo(firstResult: String?, secondResult: String?, afterFirst: (String, GatedReader) -> Unit): Pair<String, GatedReader> {
+            val reader = GatedReader()
+            var field = TextFieldValue()
+            val focused = CompletableDeferred<Unit>()
+            val w = writing(scope, reader, Recorder(), read = { field }, write = { field = it }, focus = { focused.complete(Unit) })
+            val (firstEntered, firstGate) = reader.next()
+            val (secondEntered, secondGate) = reader.next()
+            w.down(InkPoint(0f, 0f, 0L))
+            w.up(InkPoint(60f, 20f, 100L))
+            firstEntered.await()
+            // Write a second stroke and tap while the first recognition is still running.
+            w.down(InkPoint(100f, 0f, 1500L))
+            w.up(InkPoint(160f, 20f, 1600L))
+            w.down(InkPoint(500f, 500f, 1700L))
+            w.up(InkPoint(501f, 500f, 1710L))
+            yield()
+            assertEquals(1, reader.calls)
+            firstGate.complete(firstResult)
+            secondEntered.await()
+            afterFirst(field.text, reader)
+            secondGate.complete(secondResult)
+            focused.await()
+            return field.text to reader
+        }
+
+        val (both, firstReader) = runTwo("first", "second") { text, reader ->
+            assertEquals("first", text)
+            assertEquals(listOf("", "first"), reader.befores)
+        }
+        assertEquals("first second", both)
+        assertEquals(2, firstReader.calls)
+
+        // When the first recognition gives nothing, newer strokes are still kept and recognized.
+        val (kept, _) = runTwo(null, "kept") { text, _ -> assertEquals("", text) }
+        assertEquals("kept", kept)
+    }
+
+    @Test
+    fun leavingTheComposerRestoresTextModeAndStillReadsWhatWasWritten() = runBlocking {
+        val refresh = Recorder()
+        val reader = GatedReader()
+        val (_, gate) = reader.next()
+        gate.complete("hello")
+        val written = CompletableDeferred<TextFieldValue>()
+        val w = writing(this, reader, refresh, read = { TextFieldValue() }, write = { written.complete(it) }, focus = {})
+        w.down(InkPoint(0f, 0f, 0L))
+        w.up(InkPoint(60f, 20f, 100L))
+        assertTrue(w.active)
+        w.close()
+        assertFalse(w.active)
+        assertEquals(listOf("fast", "text"), refresh.calls)
+        assertEquals("hello", written.await().text)
+        assertEquals(1, reader.calls)
     }
 }
