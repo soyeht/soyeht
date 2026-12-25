@@ -138,6 +138,11 @@ public enum WorkspaceNaming {
 }
 
 extension EngineClient {
+  /// The folder of the workspace of the pane `paneId`: the root its paths are shown against.
+  func workspaceFolder(ofPane paneId: String) -> String? {
+    pane(paneId).flatMap { pane in workspaces.first { $0.workspaceId == pane.workspaceId }?.path }
+  }
+
   /// The workspace for a folder on the Mac. A folder that already has one gets that one back;
   /// otherwise the engine makes it, named `name` or after the folder.
   @discardableResult
