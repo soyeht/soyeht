@@ -89,10 +89,11 @@ impl State {
         }
     }
 
-    pub(crate) fn harness_read_failed(&mut self) {
+    pub(crate) fn harness_read_failed(&mut self) -> Vec<Effect> {
         if self.harness_reads.answer_is_newest() {
             self.harness_reads.failed = true;
         }
+        Vec::new()
     }
 
     pub(crate) fn harnesses_read(
