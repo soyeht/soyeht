@@ -28,19 +28,22 @@ import SoyehtProtocol
   private(set) var commands: [(method: RequestMethod, base: String, lines: [String])] = []
   private var receipts: [String: JsonValue] = [:]
   let client = EngineClient(socket: "/tmp/editor-reconnect.sock")
+  /// The file's path in its folder.
+  let path: String
   let pane = Pane(
     paneId: "pane-1", workspaceId: "workspace-1", name: "a.txt", cwd: "/repo", mode: .editor,
     state: .idle, source: .protocol, confidence: 1, phrase: "editing a.txt", generation: 1,
     cols: 80, rows: 24, record: false)
 
-  init(lines: [String]) {
+  init(lines: [String], path: String = "src/a.txt") {
     self.lines = lines
+    self.path = path
     client.requestStub = { [unowned self] in try self.answer($0, $1) }
   }
 
   var document: FileDocument {
     FileDocument(
-      fileId: "file-1", paneId: "pane-1", workspaceId: "workspace-1", path: "src/a.txt",
+      fileId: "file-1", paneId: "pane-1", workspaceId: "workspace-1", path: path,
       language: .plain_text, revision: "\(revision)", diskRevision: "\(diskRevision)",
       lineCount: UInt32(lines.count), byteCount: "9", dirty: dirty, conflicted: conflicted,
       watching: true)
@@ -150,6 +153,23 @@ import SoyehtProtocol
   /// The same, with one edit the engine has.
   func openWithADraft() async throws {
     try await open()
+    type("!", line: 0, column: 3)
+    await client.settleEditorWrites("file-1")
+  }
+
+  /// A file holding text typed without a connection, which only this app has.
+  static func typedOffline() async throws -> FakeFileEngine {
+    let engine = FakeFileEngine(lines: ["one"])
+    try await engine.open()
+    engine.client.disconnect()
+    engine.type("!", line: 0, column: 3)
+    return engine
+  }
+
+  /// Text typed while the answer to its write cannot be read: the edit stays here with no try of
+  /// its own, on a connection that stays up.
+  func typeWithAnUnreadableAnswer() async {
+    unreadableAnswer = ClientFailure.invalidFrame
     type("!", line: 0, column: 3)
     await client.settleEditorWrites("file-1")
   }

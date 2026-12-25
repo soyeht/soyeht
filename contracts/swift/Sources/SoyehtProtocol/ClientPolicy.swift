@@ -86,6 +86,7 @@ public enum ClientPolicy {
     public static let capsBridgePreambleBytes = 65536
     public static let capsBridgeStderrBytes = 16384
     public static let capsEditorUnsentBytes = 4194304
+    public static let capsQuitFilesNamed = 3
     public static let pageSizeQueue: UInt32 = 64
     public static let pageSizeHarnesses: UInt32 = 64
     public static let pageSizeModels: UInt32 = 64
@@ -180,6 +181,14 @@ public enum ClientPolicy {
     public static let editorDiscardNote = "They are not in the file and cannot be brought back. Copy what you need first."
     public static let editorDiscardKeep = "Keep my changes"
     public static let editorDiscardFailed = "Nothing was discarded, because the current text could not be loaded. Check the connection and discard again."
+    public static let unsentEditsNamed = "The last changes to {files} are not in the file yet."
+    public static let unsentEditsMore = "{files} and {count} more"
+    public static let quitUnsentQuestion = "Quit without your last changes?"
+    public static let quitUnsentLoss = "Only Soyeht has them: quitting loses them, and they cannot be brought back."
+    public static let quitUnsentKeep = "Keep Soyeht open"
+    public static let quitUnsentConfirm = "Quit and lose the last changes"
+    public static let machineRemoveUnsentLoss = "Removing the machine loses them."
+    public static let machineChangeUnsentLoss = "Going on with the new engine loses them."
     public static let diagnosticsTitle = "Diagnostics"
     public static let diagnosticsSummary = "Copies a report of this Soyeht and its recent logs, with paths, names, addresses and tokens removed, to paste into a support message."
     public static let diagnosticsAction = "Copy diagnostics"

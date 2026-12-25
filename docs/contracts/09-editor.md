@@ -186,7 +186,8 @@ watches the disk, keeps history); the app renders and edits.
 14a. Text typed without a connection to the engine stays in the pane and in the client, and the
     next connection sends it, with the revision it was typed on and the same idempotency key, so
     an edit whose answer was lost is made once. The client holds it in memory only: until the
-    engine has it, quitting the app loses it. The page, the scroll position, the caret and the
+    engine has it, it ends with the app (what the Mac does when asked to quit is item 14c). The
+    page, the scroll position, the caret and the
     keyboard stay where they were; the status bar says that there is no connection, with no
     dialog, and the header says "saved" only of text the engine has and wrote to the disk.
     - The caret can be off the page the pane has, which no connection can bring (item 9e). A key
@@ -291,6 +292,24 @@ watches the disk, keeps history); the app renders and edits.
       its writes and refuses (`stale_version`) the count of a text that changed meanwhile. So while
       keys wait to be written a count may not succeed: the one that does comes when the last of
       them is written, within `countEveryMs`. The cases are `counting` of `contracts/vectors/writing.json`.
+14c. The Mac app does not quit with text of 14a that no engine has without asking: from the
+    menu or `Cmd+Q`, the Dock, a logout or a restart of the Mac, or by closing its window. It
+    sends the text first, for at most `x-clientPolicy.timeouts.machineProbeMs`, and quits when
+    all of it arrived, or when there was none. An edit the engine refuses in that time has not
+    arrived, and is not dropped, in a writing document either. Text an input method is still
+    composing is committed first. Otherwise one question, over whatever sheet is up, gives the
+    engine's words for what it refused and names the files (`x-clientPolicy.caps.quitFilesNamed` of them, then how many more; files
+    that share a name each behind its folder).
+    Keeping the app open is the primary answer, given by Return and Escape; only the button that
+    says so quits and loses the text. A logout or restart waits for that answer. Removing a
+    saved machine, and going on with a changed engine of one, say in their questions which files
+    of that machine lose their changes; a removal sends them first, in the same time. A copy
+    that takes over from this one (the move to Applications, ADR 0120) starts only once this one
+    is quitting. The question's words and what each send leads to are the cases of
+    `contracts/vectors/quit-unsent-edits.json`, for every client that asks.
+    "Uninstall Soyeht…" (ADR 0118) sends and asks in the same way before it starts its command,
+    which cannot be called off: kept, nothing is started; after a yes, the quit that follows asks
+    nothing more.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently. Whatever ends the conflict

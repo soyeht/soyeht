@@ -6,6 +6,8 @@ import SoyehtProtocol
 public struct EditorEditRefusal: Equatable, Sendable {
   /// The pane says `EngineClient.editorPauseText`, which knows what a full pane waits for.
   let text: String
+  /// Why the engine refused, without what the person can do about it in the pane.
+  let reason: String
   /// False when the text the edits were typed on is gone: sent again, they are refused again.
   public let offersRetry: Bool
   /// False while the edits can still reach the file by themselves.
@@ -27,6 +29,7 @@ public struct EditorEditRefusal: Equatable, Sendable {
 
   private init(text: String, offersRetry: Bool, offersDiscard: Bool) {
     self.text = text
+    reason = text
     self.offersRetry = offersRetry
     self.offersDiscard = offersDiscard
   }
@@ -38,7 +41,7 @@ public struct EditorEditRefusal: Equatable, Sendable {
     let kind = ErrorKind(rawValue: name)
     offersRetry = kind != .stale_version && kind != .not_found
     offersDiscard = true
-    let reason = kind == .stale_version ? ClientPolicy.editorEditsStale : words
+    reason = kind == .stale_version ? ClientPolicy.editorEditsStale : words
     let advice = offersRetry ? ClientPolicy.editorEditsPausedRetry : ClientPolicy.editorEditsPaused
     text = Self.paused(reason, advice)
   }
@@ -271,9 +274,13 @@ extension EngineClient {
   /// the person discards them. A writing pane has nowhere to say it: it tells the person, gives
   /// the edits up and reads the engine's text. That can be of the revision the view shows, so the
   /// discard is counted: the view draws it again, and takes no key until then
-  /// (`EngineClient.mayType`).
+  /// (`EngineClient.mayType`). While a quit is decided it keeps them too: the quit's question says
+  /// why, and no alert that goes with the app would.
   private func refuse(_ fileId: String, _ refusal: EditorEditRefusal, _ error: any Error) {
+    editorWriteQueues[fileId]?.refusalReason = refusal.reason
     guard let file = editorFiles[fileId]?.file, !isWriting(file) else {
+      // The next keystroke or connection sends them again, and the pane then does as always.
+      if keepsRefusedEdits, editorFiles[fileId] != nil { return halt(fileId, .unanswered) }
       editorWriteQueues[fileId] = nil
       updateEditor(fileId) {
         $0.textDiscards += 1
@@ -318,6 +325,7 @@ extension EngineClient {
       editorFiles[fileId]?.refusal?.offersRetry == true
     else { return }
     editorWriteQueues[fileId]?.halt = connected ? nil : .unanswered
+    editorWriteQueues[fileId]?.refusalReason = nil
     updateEditor(fileId) { $0.refusal = nil }
     if connected { startEditorWriteTask(fileId) }
   }
@@ -478,5 +486,81 @@ extension EngineClient {
   /// here: the pane shows it for as long as it lasts.
   public func reportEditorFailure(_ error: any Error, fileId: String) {
     settleUnrequested(error, kind: "editor", key: fileId)
+  }
+
+  /// The files whose last changes only this app has, by their paths.
+  var unsentEditPaths: [String] { filesWithUnsentEdits.map(\.path) }
+
+  /// What each file of `paths` is called among them, sorted: its name, behind its folder when
+  /// another of them has that name.
+  nonisolated static func unsentEditNames(_ paths: [String]) -> [String] {
+    let names = paths.map(WorkspaceFolderPolicy.name(of:))
+    let counts = Dictionary(names.map { ($0, 1) }, uniquingKeysWith: +)
+    return zip(paths, names).map { path, name in
+      counts[name] == 1 ? name : WorkspaceFolderPolicy.nameInFolder(of: path)
+    }.sorted()
+  }
+
+  var unsentEditRefusals: [String] {
+    filesWithUnsentEdits.compactMap { editorWriteQueues[$0.fileId]?.refusalReason }
+  }
+
+  /// What a person about to let this client go is told when files hold changes that only this app
+  /// has; nil when none does. `loss` says what loses them.
+  public func unsentEditsNote(_ loss: String) -> String? {
+    let names = Self.unsentEditNames(unsentEditPaths)
+    return names.isEmpty ? nil : "\(Self.unsentEditsSentence(names)) \(loss)"
+  }
+
+  /// Names the first few files and counts the others.
+  nonisolated static func unsentEditsSentence(_ names: [String]) -> String {
+    var files = names.prefix(ClientPolicy.capsQuitFilesNamed).joined(separator: ", ")
+    let others = names.count - ClientPolicy.capsQuitFilesNamed
+    if others > 0 {
+      files = ClientPolicy.unsentEditsMore
+        .replacingOccurrences(of: "{files}", with: files)
+        .replacingOccurrences(of: "{count}", with: String(others))
+    }
+    return ClientPolicy.unsentEditsNamed.replacingOccurrences(of: "{files}", with: files)
+  }
+
+  /// Sends what was typed and has not reached the engines of `clients`, and waits for it for at
+  /// most `bound`: a send that takes longer goes on by itself.
+  static func sendUnsentEdits(
+    of clients: [EngineClient],
+    within bound: Duration = .milliseconds(ClientPolicy.machineProbeMs)
+  ) async {
+    guard clients.contains(where: { !$0.filesWithUnsentEdits.isEmpty }) else { return }
+    let sends = clients.map { client in Task { await client.sendUnsentEdits() } }
+    await withCheckedContinuation { continuation in
+      let waiting = FirstToFinish(continuation)
+      Task {
+        for send in sends { await send.value }
+        waiting.finish()
+      }
+      Task {
+        do { try await Task.sleep(for: bound) } catch {}  // Nothing cancels this wait.
+        waiting.finish()
+      }
+    }
+  }
+
+  /// Edits the engine refuses, or a conflict holds, stay: only the person ends that.
+  private func sendUnsentEdits() async {
+    let files = filesWithUnsentEdits.map(\.fileId)
+    for fileId in files { sendAgainWhatWasUnanswered(fileId) }
+    for fileId in files { await settleEditorWrites(fileId) }
+  }
+}
+
+/// Resumes a wait once, for whichever of the things waited for comes first.
+@MainActor private final class FirstToFinish {
+  private var continuation: CheckedContinuation<Void, Never>?
+
+  init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
+
+  func finish() {
+    continuation?.resume()
+    continuation = nil
   }
 }
