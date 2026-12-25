@@ -43,10 +43,13 @@ fn assert_only_waiting(pair: &mut Pair, pane: &str, texts: &[&str]) {
     }
 }
 
-/// The new session of the arrival was given the conversation without `texts`, and ran each once.
+/// The new session of the arrival was given the earlier conversation without `texts`, and ran each
+/// of them once.
 fn assert_ran_after_the_package(pair: &mut Pair, pane: &str, folder: &str, texts: &[&str]) {
     let session = arrival_session(pair, pane);
-    assert_each_ran_once_after_the_package(&pair.target, (folder, &session), texts);
+    let target = &pair.target;
+    let package = assert_each_ran_once_after_the_package(target, (folder, &session), texts);
+    assert!(package.contains("hello"), "{package}");
 }
 
 #[test]

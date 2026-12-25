@@ -508,12 +508,12 @@ fn the_prompts_in_the_package_come_back_when_the_agent_is_lost_in_the_first_turn
 }
 
 /// The agent that keeps its sessions in `folder` was given the conversation without `texts`, which
-/// waited in the queue then, and ran each of them once in `session`.
+/// waited in the queue then, and ran each of them once in `session`. Returns what it was given.
 pub(super) fn assert_each_ran_once_after_the_package(
     rig: &Rig,
     (folder, session): (&str, &str),
     texts: &[&str],
-) {
+) -> String {
     let file = rig.path.join(folder).join(format!("{session}.json"));
     eventually("the prompts did not run once each", || {
         let saved: Value = fs::read(&file)
@@ -532,11 +532,11 @@ pub(super) fn assert_each_ran_once_after_the_package(
             assert!(!package.contains(text), "{text} is delivered: {package}");
         }
         if prompts == texts {
-            Ok(())
+            Ok((*package).to_owned())
         } else {
             Err(format!("{prompts:?}"))
         }
-    });
+    })
 }
 
 #[test]
