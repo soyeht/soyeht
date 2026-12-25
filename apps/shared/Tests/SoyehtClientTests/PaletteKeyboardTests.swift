@@ -155,6 +155,21 @@
       #expect(desk.model.query.isEmpty)
     }
 
+    /// A text may refuse to give up the keyboard, as one does with an edit it cannot end.
+    @Test func whatWaitsForThePaletteIsNotForAPaneThatKeepsTheKeyboard() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let text = try #require(desk.editor("a"))
+      desk.menu.open(.editorPalette)
+      try desk.press("4")
+      text.keepsKeyboard = true
+      desk.window.makeFirstResponder(text)
+      await desk.turn()
+      try desk.press("2")
+      #expect(desk.has(text) && text.keys == 0 && text.string == "file a")
+      text.keepsKeyboard = false
+    }
+
     @Test func aFileDrawnUnderThePaletteLeavesTheKeyboardInItsField() async throws {
       let desk = try await Desk()
       defer { desk.close() }

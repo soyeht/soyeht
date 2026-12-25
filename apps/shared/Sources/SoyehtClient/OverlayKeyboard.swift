@@ -191,6 +191,7 @@
 
     required init?(coder: NSCoder) { nil }
 
+    /// Only for the key loop (Tab). `makeFirstResponder`, which holds the keyboard, does not ask.
     override var acceptsFirstResponder: Bool { rule.keyboardOverlay != nil }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -348,7 +349,10 @@
     private func keepFromPanes() {
       guard let overlay = rule.keyboardOverlay, let window else { return }
       if !isHeld(window, by: overlay) { window.makeFirstResponder(self) }
-      guard !typedAhead.isEmpty, window.firstResponder is any NSTextInputClient else { return }
+      // The text of a pane may refuse to give the keyboard up, and these keys are not for it.
+      guard !typedAhead.isEmpty, isHeld(window, by: overlay),
+        window.firstResponder is any NSTextInputClient
+      else { return }
       let keys = typedAhead
       typedAhead = []
       // One of them may close the overlay; the rest are not the pane's.

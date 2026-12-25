@@ -55,6 +55,11 @@
     /// The text of an editor pane, and the keys it got.
     final class EditorText: EditorKeyCommandTextView {
       var keys = 0
+      var keepsKeyboard = false
+
+      override func resignFirstResponder() -> Bool {
+        keepsKeyboard ? false : super.resignFirstResponder()
+      }
 
       override func keyDown(with event: NSEvent) {
         keys += 1
