@@ -48,6 +48,7 @@ export const limits = {
   "editorEditBytes": 262144,
   "editorPathBytes": 4096,
   "diagnosticMessageChars": 4096,
+  "fileSymbolNameChars": 512,
   "editorSearchResults": 500,
   "editorHistoryVersions": 200,
   "editorHistoryBytes": 52428800,

@@ -1,6 +1,7 @@
 //! Named persistence operations for editor ownership, drafts, and file history.
 
 mod documents;
+mod retention;
 
 pub use documents::{document, document_of_lines};
 
@@ -313,23 +314,6 @@ impl Change<'_> {
             ],
         )?;
         Ok(())
-    }
-
-    pub fn record_file_version(&self, version: &StoredFileVersion) -> Result<()> {
-        validate_version(version.clone())?;
-        self.transaction.execute(
-            "INSERT INTO editor_file_versions(version_id,file_id,revision,created_at,author,content,byte_count) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-            params![
-                version.version.version_id,
-                version.version.file_id,
-                decimal_to_i64(&version.version.revision)?,
-                version.version.created_at,
-                serde_json::to_string(&version.version.author)?,
-                version.content.as_str(),
-                to_i64(version.content.len() as u64)?,
-            ],
-        )?;
-        prune_history(self, &version.version.file_id)
     }
 
     pub fn mark_file_replacement_applied(
@@ -698,35 +682,6 @@ fn validate_version(version: StoredFileVersion) -> Result<StoredFileVersion> {
         return Err(Error::InvalidEditorFile);
     }
     Ok(version)
-}
-
-fn prune_history(change: &Change<'_>, file_id: &str) -> Result<()> {
-    let mut statement = change.transaction.prepare(
-        "SELECT ordinal,byte_count FROM editor_file_versions WHERE file_id=?1 ORDER BY ordinal DESC",
-    )?;
-    let rows = statement.query_map([file_id], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-    })?;
-    let mut retained_bytes = 0_u64;
-    let mut delete = Vec::new();
-    for (index, row) in rows.enumerate() {
-        let (ordinal, bytes) = row?;
-        let bytes = u64::try_from(bytes).map_err(|_| Error::InvalidEditorFile)?;
-        retained_bytes = retained_bytes.saturating_add(bytes);
-        if index >= soyeht_protocol::limits::EDITOR_HISTORY_VERSIONS
-            || retained_bytes > soyeht_protocol::limits::EDITOR_HISTORY_BYTES as u64
-        {
-            delete.push(ordinal);
-        }
-    }
-    drop(statement);
-    for ordinal in delete {
-        change.transaction.execute(
-            "DELETE FROM editor_file_versions WHERE ordinal=?1",
-            [ordinal],
-        )?;
-    }
-    Ok(())
 }
 
 fn history_ordinal(connection: &rusqlite::Connection, file_id: &str, cursor: &str) -> Result<i64> {

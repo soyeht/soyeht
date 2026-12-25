@@ -38,7 +38,7 @@ pub(crate) struct EditorPaneOpening<'a> {
     pub syntax: soyeht_editor::SyntaxDocument,
     pub reply: Value,
     pub created_event: (String, Value),
-    pub version: Option<StoredFileVersion>,
+    pub versions: Vec<StoredFileVersion>,
     pub preview: bool,
 }
 
@@ -107,7 +107,7 @@ impl Core {
             |change| {
                 persist_new_pane(change, &opening.saved, None)?;
                 change.save_editor_file(&opening.file)?;
-                if let Some(version) = &opening.version {
+                for version in &opening.versions {
                     change.record_file_version(version)?;
                 }
                 let mut events = vec![opening.created_event.clone()];

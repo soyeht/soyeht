@@ -21,7 +21,7 @@ use soyeht_store::editor::{EditorFile, document_of_lines};
 use std::time::{Duration, Instant};
 
 /// How much longer than its work such a request may take before it is answered as failed. More than
-/// the `OFFLOAD_SLACK` of the disk work: it holds no lock, and on a busy machine a late page is worth
+/// the `WAIT_SLACK` of the other waits: it holds no lock, and on a busy machine a late page is worth
 /// more than a refusal.
 const SLACK: Duration = Duration::from_secs(10);
 const LATE: &str = "The page of the file took too long";

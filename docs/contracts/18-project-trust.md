@@ -60,10 +60,37 @@ transaction, then every language server of that folder follows the new answer (s
 - The first time a workspace whose trust is `undecided` is active, each client asks "Trust this folder?"
   (`projectTrustTitle`, `projectTrustSummary`) with two buttons, `projectTrustTrust` and
   `projectTrustRestrict`, and a dismissal that defers the question until the app starts again (it is not
-  an answer). A refused answer (the paragraph after the table of section 2) is shown with the engine's sentence and
-  the question stays off until the app starts again, so a refusal cannot loop. Restrict is the default button. The Mac, the iPhone and iPad, and the Windows and Linux
-  app all do this from the same replica and policy; a restricted workspace keeps a visible way to open the
-  question again (`projectTrustRestrictedNote`).
+  an answer). Restrict is the button drawn as primary. No button of the question takes Return and Escape
+  does not answer it, so a key typed as the sheet appears answers nothing. The Mac, the iPhone and iPad,
+  and the Windows and Linux app all do this from the same policy; a restricted workspace keeps a visible
+  way to open the question again (`projectTrustRestrictedNote`).
+- **An answer that was not recorded never keeps the person on the question** (Mac, iPhone and iPad). The
+  same sheet says what happened and has one button, `ok`:
+  - refused for the role (`forbidden_role`, the paragraph after the table of section 2): one sentence,
+    `projectTrustRefusedRestricted` (the folder has no recorded answer, or is kept restricted, so it runs
+    restricted), or `projectTrustRefusedTrusted` when a review of a trusted folder was refused; under it
+    the engine's sentence (`machineSignedAppOnly` for a Mac reached by `ssh`, contract 22);
+  - any other failure (the connection lost in the middle of the request, say): `projectTrustFailed`, which
+    says nothing of the folder's state, because the engine may have taken the answer; under it, what the
+    failure says. A `project.trust_changed` for that workspace closes the sheet.
+
+  A cancelled request is not a failed answer: the question is put off and the sheet says nothing.
+
+  Closing that sheet (the button, Escape, a swipe) is not an answer. Neither that workspace nor another
+  one with the same path is asked about by itself again in that run of the app. The question is offered
+  again when the app starts again, and at once when the person opens it from the restricted marker or the
+  trust marker of the workspace. The Windows and Linux app keeps the question up, with its close button,
+  and reports the failure (the engine's sentence for a refusal).
+- On the Mac no question holds Quit, this one or any other, because AppKit refuses Quit without a
+  word while a sheet or an alert holds it. There is one presenting path (`SheetQuit.swift`):
+  `appSheet` presents every sheet, `questionsNeverHoldQuit` at the root of the window covers every
+  `.alert` and `.confirmationDialog`, and a file panel run app-modally uses `runModalLettingQuit`.
+  `scripts/check_mac_questions.py` fails on any other way. Both tell SwiftUI through its own
+  modifiers (macOS 15.4). On 15.0 to 15.3 the window holds the rule (`SheetsNeverPreventQuit`).
+  A question left unanswered at Quit is not answered. Those asked at launch (this one, moving to
+  Applications, starting at login) are asked again at the next launch. The keep-or-delete question of
+  captured experiment data (`PaneExperimentCapture`) is not: Quit leaves the data on disk, records no
+  choice, and the app does not ask again by itself.
 - `lsp.status` says what a server is doing: `state: "restricted"` with a `detail` naming the reason when it
   did not start, and `safeMode: true` when it runs with the code-running features off. The editor shows both.
 

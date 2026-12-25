@@ -12,16 +12,19 @@ use disk_gate::{Gate, reply_after_the_others};
 use serde_json::{Value, json};
 use soyeht_platform::testing::Held;
 use soyeht_protocol::event;
-use std::{fs, process::Command, thread, time::Duration};
+use std::{fs, path::Path, process::Command, thread, time::Duration};
 use support::{Client, Rig, Ticker, wait_until, waits_while_held, write_script};
 
 /// The agent asks for a file as `prompt` says, its `method` is held at the disk, and the others are
 /// served meanwhile. What the agent was told.
 fn answer_after_the_others(note: &str, method: &str, prompt: &str) -> String {
     let rig = Rig::new();
-    let path = rig.path.join("agent-note.txt");
-    fs::write(&path, note).unwrap();
     let (mut client, pane) = rig.agent();
+    // The agent names the file by the folder it was given, which holds no link: the rig's own does
+    // on macOS.
+    let folder = client.pane(&pane)["cwd"].as_str().unwrap().to_owned();
+    let path = Path::new(&folder).join("agent-note.txt");
+    fs::write(&path, note).unwrap();
     let text = format!("{prompt}:{}", path.display());
     disk_gate::others_served_during(&rig, method, || {
         let prompt = json!({"paneId":pane,"text":text,"idempotencyKey":"file"});
@@ -184,6 +187,19 @@ fn writing_the_files_of_a_message_holds_back_nobody_else() {
     let rig = Rig::new();
     let (mut client, pane) = rig.agent();
     let params = prompt_with_a_file(&pane);
+    let reply = disk_gate::reply_after_the_others(&rig, &mut client, "pane.prompt", params);
+    assert_eq!(reply["result"]["queued"], true, "{reply}");
+}
+
+/// A file already on this computer is only looked up, but its disk can be as slow as any other.
+#[test]
+fn finding_a_file_a_message_names_holds_back_nobody_else() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let file = rig.path.join("report.pdf");
+    fs::write(&file, b"report").unwrap();
+    let params = json!({"paneId":pane,"text":"look at this","idempotencyKey":"named","attachments":[
+        {"kind":"file","name":"report.pdf","mimeType":"application/pdf","bytes":"6","path":file}]});
     let reply = disk_gate::reply_after_the_others(&rig, &mut client, "pane.prompt", params);
     assert_eq!(reply["result"]["queued"], true, "{reply}");
 }

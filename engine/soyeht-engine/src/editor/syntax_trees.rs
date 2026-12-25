@@ -252,6 +252,8 @@ impl Service {
             Ok(None) => "out_of_time".to_owned(),
             Err(error) => error.failure_kind(),
         };
+        // Meant to count for a text that is gone too: the text that took its place is most likely
+        // as slow to parse, so its own try waits as well.
         let report = syntax.given_up.fail(&kind);
         if !text_of(&item.file).is_same(text) {
             // It says nothing about the text there is now, whose colors were moved with the keys.

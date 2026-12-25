@@ -12,7 +12,9 @@ use std::ops::ControlFlow;
 use tree_sitter::{InputEdit, ParseOptions, ParseState, Parser, Point, Tree};
 
 /// The longest text that is parsed; a longer one is shown without colors. A tree of dense code takes
-/// some 60 times the memory of its text, so this is about 120 MB for one tree.
+/// some 60 times the memory of its text, so this is about 120 MB for one tree. For a moment the
+/// engine holds more than the trees it keeps: up to four parses run at once, each of at most this
+/// much text, and the trees it let go of wait for the job that frees them.
 pub const PARSED_TEXT_BYTES: usize = 2_000_000;
 
 pub struct SyntaxDocument {

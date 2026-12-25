@@ -1,7 +1,11 @@
+use crate::editor::SystemFiles;
 use soyeht_protocol::EditorLanguage;
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+use std::{
+    fs,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
 };
 use uuid::Uuid;
 use {super::*, soyeht_platform::testing::rooted};

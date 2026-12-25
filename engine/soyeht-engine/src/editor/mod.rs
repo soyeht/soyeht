@@ -3,6 +3,10 @@
 pub(crate) mod agent_review;
 pub(crate) mod api;
 #[cfg(test)]
+mod conflict_choice_tests;
+#[cfg(test)]
+mod conflict_history_tests;
+#[cfg(test)]
 mod containment_fuzz;
 mod creation;
 mod disk_effects;
@@ -35,6 +39,7 @@ mod schedule;
 mod search;
 mod service;
 mod syntax_trees;
+mod system_files;
 mod tabs;
 #[cfg(test)]
 pub(crate) mod test_fixture;
@@ -48,13 +53,15 @@ mod undo;
 mod write_lock;
 
 pub(crate) use pages::{file_page, shows_a_page};
+pub(crate) use persistence::require_person;
 pub(crate) use project_delete::ProjectDeletes;
 pub(crate) use project_files::{ProjectFile, checked_wire_path, enumerate_project_files, language};
 pub use project_watch::Watches as ProjectWatches;
 pub use save_failure::ReadOnly;
 pub(crate) use schedule::{Effect, Failure};
 pub(crate) use service::resolve_in;
-pub use service::{FileSystemPort, Service, SystemFiles};
+pub use service::{FileSystemPort, Service};
+pub use system_files::SystemFiles;
 pub(crate) use tabs::refresh_tabs;
 
 use crate::{core::Core, errors, errors::Result};
@@ -97,7 +104,7 @@ impl Core {
     ) -> Result<Value> {
         match method {
             FILE_WRITE => self.file_write(connection, params),
-            FILE_SAVE => self.file_save(params),
+            FILE_SAVE => self.file_save(connection, params),
             FILE_WATCH => self.file_watch(connection, params),
             FILE_HISTORY => self.file_history(params),
             FILE_REVERT => self.file_revert(connection, params),

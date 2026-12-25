@@ -222,6 +222,12 @@ impl State {
         })
     }
 
+    /// When the source committed the move of a pane that is its record, by the source's clock.
+    pub fn move_committed_at(&self, pane_id: &str) -> Option<f64> {
+        let held = self.move_of(pane_id)?;
+        timestamp::seconds_since_epoch(held.at.as_deref()?)
+    }
+
     /// What the arrival of a pane says, when the pane is one: the engine keeps it on the pane
     /// when the agent starts (`Pane.arrival`), so a window that was not there draws the same card.
     /// `this_machine` is the name the warnings of the target call this computer.
@@ -236,7 +242,7 @@ impl State {
         }];
         let names = Names {
             machine: this_machine,
-            harness: "",
+            ..Names::default()
         };
         lines.extend(
             held.warnings

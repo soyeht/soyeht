@@ -35,9 +35,37 @@ availability of `git` (`readiness.rs`, and the `git` that `wt` starts), the read
 and `wt`, and `lsof` (`web/system.rs`). With the fixed list gone, an engine started at login would
 have lost `wt` in `~/.local/bin` or `~/.cargo/bin`, which the manager's `PATH` does not name. They
 now search `agents::environment::launch_search_path()`, the same answer, and `wt` is started with
-it as its `PATH`. `soyeht-vcs` and `soyeht-process` run `git` from the process `PATH`; `git` sits
-in a system folder on every system the engine supports, and those crates cannot see the engine's
-probe (ADR 0079 keeps them below it).
+it as its `PATH`.
+
+**The same for every git the engine runs.** The editor, the task review and a session move first
+stayed on the process `PATH`, because `git` itself sits in a system folder. The programs git starts
+need not: a filter driver such as Git LFS, or a credential helper, is wherever the person installed
+it, and a move failed for want of one. So every git of the engine takes one probe,
+`agents::environment::git_probe()`, whose search path is the launch `PATH`. `soyeht-vcs` stays
+below the engine (ADR 0079): it is handed that function (`GitEnvironment`) and asks it off the
+Core lock, once for each inspection of the editor, so its commands see one answer when a rescan
+lands between them. `tests/blocking_io_rule.rs` keeps `Probe::system` out of every other shipped
+source of the engine.
+
+What follows from it:
+
+- The git that runs is the first on the login `PATH`: it can be a package manager's, or a
+  version manager's shim, with its own system configuration and its own version.
+- The editor runs it several times for one `file.diff`, so a slow shim is paid at each file it
+  opens.
+- Only `carry` (the parts of a move that write) and `wt` ask for git 2.31 or newer, the first that
+  reads settings from the environment. The editor and the task review do not ask: they pass their
+  settings as arguments.
+
+**Only absolute entries, for what the engine starts by itself.** A shell's startup files can leave
+an empty entry in `PATH` (`"$UNSET:$PATH"`, a trailing `:`) or a `.`, and both name the folder a
+program runs in. For the engine's git that is a repository someone else may have written: with the
+person's own `filter.lfs.*`, a `git-lfs` at its root would run when a task review or a move reads a
+changed file (the editor's reads start no filter), and an `ssh` there when a move pushes. So `launch_search_path()` drops
+every empty and relative entry, on every system, and when none is left takes the system's program
+folder, because an empty `PATH` is again the current folder. What the person starts, a harness or
+a terminal (`launch_environment()`), keeps their `PATH` as it is, as their own terminal does: it
+is theirs, and the engine does not change what a command typed there finds.
 
 **The Mac keeps its list.** launchd starts a program with almost no environment and no session to
 import one from, so the agent still names the system and user tool folders under the shell's
@@ -47,8 +75,10 @@ answer (ADR 0120). Only the Linux `LINUX_SYSTEM_PATH` is gone.
 engine there has no login shell to ask: its launch `PATH` is its own process `PATH` (the machine
 and user `PATH` of the registry as they were at logon). A window opened later inherits the
 Explorer's, which is the same registry value. A folder added to the user `PATH` after logon (a new
-`nvm-windows` install) is in neither until the next logon. This was read in the code and not run
-on Windows.
+`nvm-windows` install) is in neither until the next logon. The engine's git there is the first on
+that `PATH` as well, and `launch_search_path()` drops the empty and relative entries the same way,
+a drive-relative one (`C:bin`, `\bin`) among them; a UNC path is absolute and stays. This was read
+in the code and not run on Windows.
 
 ## Consequences
 
