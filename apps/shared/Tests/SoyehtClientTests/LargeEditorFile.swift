@@ -84,11 +84,11 @@
 
     final class Seen: @unchecked Sendable { var line: UInt32? }
 
-    func stop() {
+    func stop(sourceLocation: SourceLocation = #_sourceLocation) {
       reader.cancel()
       applier.cancel()
       wire.close()
-      server.stop()
+      server.stop(sourceLocation: sourceLocation)
     }
   }
 #endif

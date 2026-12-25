@@ -3,7 +3,9 @@
 //! engine's agents read them through the host of `soyeht_client::web_host`, which finds them
 //! here by pane (ADR 0110).
 
-use soyeht_client::web_host::{Handoff, HostError, Page, PageInfo, Pages, Picture, Target};
+use soyeht_client::web_host::{
+    Handoff, HostError, Page, PageInfo, Pages, PersonInput, Picture, Target,
+};
 use soyeht_protocol::{Pane, web::same_origin};
 use soyeht_webview::{
     Backend, Error, Frame, Modifiers, Navigation, PageLimit, PageState, Placement, ScrollInput,
@@ -364,7 +366,7 @@ impl WebRegistry {
             }
             ViewUpdate::Person => {
                 // The person works in the page's own window: the pane is theirs until handed back.
-                person.note_person();
+                person.note(PersonInput::PageWindow);
                 sink(update);
             }
             other => sink(other),

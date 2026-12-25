@@ -1,5 +1,6 @@
-//! The engine that stops gives the supervisor the confirmations that recording the waiting
-//! outcomes queued (ADR 0147, step R), which no tick is left to send.
+//! What an engine that stops still has to finish, which no tick is left to do: it gives the
+//! supervisor the confirmations that recording the waiting outcomes queued (ADR 0147, step R), and
+//! writes the terminal output that waits for the disk (ADR 0095).
 
 use crate::{
     core_lock::{self, Shared},
@@ -16,9 +17,14 @@ const ROUNDS: usize = 3;
 /// (`reconcile_registry`). A round that runs out of it ends the rounds.
 const WAIT: Duration = Duration::from_secs(2);
 
+/// Finishes both. Each has a deadline of its own, and they wait for different things.
+pub(crate) async fn finish(core: &Shared) {
+    tokio::join!(send(core), crate::terminal_writes::finish_before_exit(core));
+}
+
 /// Gives the supervisor the confirmations of the outcomes recorded at shutdown, which no tick is
 /// left to send.
-pub(crate) async fn send(core: &Shared) {
+async fn send(core: &Shared) {
     let ends = Instant::now() + WAIT;
     for _ in 0..ROUNDS {
         let running = core_lock::with(core, "shutdown_follow_ups", |state| {

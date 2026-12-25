@@ -42,7 +42,7 @@ impl FakePage {
     /// A person touches the page after an agent used it.
     fn take_from_an_agent(&self) {
         self.handoff.agent_may_drive().unwrap();
-        self.handoff.note_person();
+        self.handoff.note(PersonInput::Press);
     }
 }
 
