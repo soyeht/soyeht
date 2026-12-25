@@ -36,28 +36,12 @@ private func wait(for input: TerminalInputQueue, until done: @escaping @Sendable
   }
 }
 
-/// Holds who waits until it is opened, and nobody after that.
-private actor Gate {
-  private var isOpen = false
-  private var waiters: [CheckedContinuation<Void, Never>] = []
-  func wait() async {
-    if isOpen { return }
-    await withCheckedContinuation { waiters.append($0) }
-  }
-  func open() {
-    isOpen = true
-    let waiting = waiters
-    waiters = []
-    for waiter in waiting { waiter.resume() }
-  }
-}
-
 @Test func aTerminalThatTakesNothingIsRetriedOnTheSharedWaitsThenReportedAndTheRestIsNotSent()
   async throws
 {
   let vector = try vector()
   let log = Sends()
-  let gate = Gate()
+  let gate = HeldGate()
   let input = TerminalInputQueue(
     limitBytes: 1 << 20, chunkBytes: 8,
     pause: { await log.waited($0) },
@@ -137,7 +121,7 @@ private actor Events {
 @Test func aStalledPaneDropsItsQueuedInputOnceWhileAnotherPaneIsNotHeldBack() async throws {
   let events = Events()
   let sent = Sends()
-  let gate = Gate()
+  let gate = HeldGate()
   let input = TerminalInputQueue(
     limitBytes: 1 << 20, chunkBytes: 8,
     pause: { _ in
