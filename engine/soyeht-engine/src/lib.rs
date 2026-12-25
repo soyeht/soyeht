@@ -10,6 +10,7 @@ mod avatars;
 mod caller;
 #[cfg(test)]
 mod close_together_tests;
+mod commit_marks;
 pub mod core;
 pub mod core_lock;
 mod device_notices;
