@@ -46,24 +46,29 @@ offers exactly `Setting.powerBatteryFloorPercentChoices` (Swift) or
 - `keepAwake`: the setting `power.keepAwake`;
 - `state`: `off` (not asked), `held`, `paused` (asked, and let go for the reason in
   `pausedReason`; the engine holds again by itself), `unsupported` (this system cannot be kept
-  awake; nothing is held) or `failed` (the system said no; the engine tries again within a minute);
+  awake; nothing is held), `failed` (the system said no; the engine tries again within a minute) or
+  `needs_approval` (a Mac laptop, kept awake as in `held`, whose lid is not covered until the person
+  approves the helper once, section 4; the engine looks again every minute, and the state becomes
+  `held` with `lidCovered` once it is approved);
 - `pausedReason`, only while `paused`: `battery_floor` (the charge reached the floor),
   `battery_only` (the floor is "never on battery" and the computer runs on its battery) or
   `no_agent_working` (the lock was asked for only while an agent works and none does, section 7);
-- `releaseAt`, only while `held` with no agent at work (section 7): when the lock is let go if no
-  agent starts meanwhile (RFC 3339);
+- `releaseAt`, only while `held` or `needs_approval` with no agent at work (section 7): when the
+  lock is let go if no agent starts meanwhile (RFC 3339);
 - `lidCovered`: `true` only while `held`, and when closing the lid is covered too;
 - `batteryPercent`: the charge, when the computer runs on a battery.
 
 What a client says comes from `x-clientPolicy.texts` (`keepAwakeTitle`, `keepAwakeHelp`,
 `keepAwakeLidNote`, `keepAwakeBatteryNote`, `keepAwakePausedFloor` with `{percent}`,
 `keepAwakePausedBatteryOnly`, `keepAwakeBatteryFloorTitle`, `keepAwakeBatteryFloorOnly`,
-`keepAwakeUnsupported`, `keepAwakeFailed`). The switch reads on while the wish is on: in the accent
-colour while the state is `held`, and in the warning colour, with the reason, while the wish is on
-and the lock is not held (`paused`, `failed`, `unsupported`, or a state a build does not know). A
-`paused` switch shows the reason ("Paused: battery at 20%."), a `failed` or `unsupported` one the
-matching text, and `keepAwakeLidNote` is shown while `held` and `lidCovered` is false. The popover
-of the switch and Preferences show the same two settings.
+`keepAwakeUnsupported`, `keepAwakeFailed`, `keepAwakeNeedsApproval`). The switch reads on while the
+wish is on: in the accent colour while the state is `held`, and in the warning colour, with the
+reason, while the wish is on and the lock is not held (`paused`, `failed`, `unsupported`, or a state
+a build does not know). A `paused` switch shows the reason ("Paused: battery at 20%."), a `failed`
+or `unsupported` one the matching text, and `keepAwakeLidNote` is shown while `held` and
+`lidCovered` is false. In `needs_approval`, which only a Mac reports, the switch reads on and
+`keepAwakeNeedsApproval` is shown with a button that opens System Settings at Login Items (only when
+the person clicks it). The popover of the switch and Preferences show the same two settings.
 
 ## 3. The battery
 
@@ -94,7 +99,18 @@ the same of closing the lid. What each system gives, without administrator right
 | --- | --- | --- |
 | Linux | logind inhibitor `sleep:idle` | logind inhibitor `handle-lid-switch`, asked for in the same connection; an ordinary user may ask for it with the default policy. When the system says no, `lidCovered` is `false`. Released by the system when the engine ends. |
 | Windows | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED)` on a thread of its own, never `ES_DISPLAY_REQUIRED` | the lid action of the power plan, set to "do nothing" while the switch is on; what was there is saved and put back (ADR 0193). |
-| macOS | IOKit assertion `PreventUserIdleSystemSleep` | a helper the person approves once in System Settings sets the system's sleep-disabled flag while the switch is on and puts it back (ADR 0193). Without the approval, `lidCovered` is `false`. |
+| macOS | IOKit assertion `PreventUserIdleSystemSleep` | a helper (`soyeht-powerd`, a launchd daemon in the app) that the person approves once in System Settings sets the system's sleep-disabled flag while the switch is on and puts it back (ADR 0193). Without the approval the lid is not covered: a laptop says `needs_approval`, a Mac with no battery stays `held` with `lidCovered` `false`. |
+
+The helper checks who connects once, when the connection is made: the peer's user must be the
+console user and, in a signed app, its code the engine's. A connection that was admitted keeps its
+hold when another person takes the console with Fast User Switching, until the engine ends it or
+stops its heartbeat (the helper lets go after 20 seconds of silence); the new person at the console
+cannot connect unless it is that person's own engine, and while the first connection holds the
+helper tells it `busy`. A helper that is not found on one beat is not reported at once: the state is
+`needs_approval` only when it is missing on two beats in a row (the engine looks every minute, and
+the heartbeat is 5 seconds), so a helper that is restarting is not mistaken for one that was never
+approved. A hold that follows one that waited for the approval says `needs_approval` at its first
+miss.
 
 Closed-lid running on a battery drains it, and a laptop in a bag can heat up: `keepAwakeBatteryNote`
 says so, and the helper and the floor are what limit it. The engine never changes a system setting it
@@ -196,15 +212,16 @@ computer does not go to sleep between two turns. There is no timer of its own: t
 when a pane changes, and the end of the grace and of a hold are deadlines of its tick.
 
 **What the clients are told.** While an agent is at work the state is `held`; with
-`power.keepAwakeOnlyWhileAgentsWork` on, a client says `keepAwakeAgentWorking`. When none is and
-the lock is still kept (the grace, or a question), the state is `held` with `releaseAt`, the time
-it is let go if nothing starts, and a client says `keepAwakeAgentIdle` and reads it as quiet, not
-as a warning. When it is let go, the state is `paused` with `pausedReason` `no_agent_working`, and
-a client says the same. The grace of a terminal harness reads as work, because nothing tells its
-end from a pause in its drawing, and so does the grace after a part of a move is carried, so that a
-move is told once however many parts it has. The battery rule of section 3 applies first: at the floor the
-reason is the battery's, whether an agent works or not. At the floor, and on a system that cannot
-be held, the engine also stops reading which programs the terminals run for this mode.
+`power.keepAwakeOnlyWhileAgentsWork` on, a client says `keepAwakeAgentWorking`. When none is and the
+lock is still kept (the grace, or a question), the state is `held` with `releaseAt`, the time it is
+let go if nothing starts (`needs_approval` carries it too), and a client says `keepAwakeAgentIdle`
+and reads it as quiet, not as a warning. When it is let go, the state is `paused` with
+`pausedReason` `no_agent_working`, and a client says the same. The grace of a terminal harness reads
+as work, because nothing tells its end from a pause in its drawing, and so does the grace after a
+part of a move is carried, so that a move is told once however many parts it has. The battery rule
+of section 3 applies first: at the floor the reason is the battery's, whether an agent works or not.
+At the floor, and on a system that cannot be held, the engine also stops reading which programs the
+terminals run for this mode.
 
 **What this does not see:**
 
@@ -226,5 +243,9 @@ always the device the person holds.
 - The D-Bus call to logind is built and its reply read from bytes in the platform's tests, and on a
   machine with systemd-logind the test holds the lock and finds it in `systemd-inhibit --list`.
 - On macOS the test holds the assertion and finds it, then not, in `pmset -g assertions`.
+- The helper's words (`soyeht_platform::power::helper`), its marker and release rules, its socket,
+  heartbeat and refusal of a peer are tested without root against a fake flag; the engine's client
+  of it is tested against a fake helper on a socket. The flag itself, the console-user and code
+  checks and the engine's end-to-end run are measured on a Mac (ADR 0193).
 - The engine tests run the switch, the battery rule, the floor choices, the refusal and the restart
   against a fake port.

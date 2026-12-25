@@ -102,6 +102,7 @@ pub async fn run(config: Config) -> crate::errors::Result<Stop> {
     let _lock = singleton(&config.directory)?;
     let mut core = Core::open_with(&config.directory, config.hooks)?;
     core.use_port_of(config.profile);
+    core.host.power.use_helper_of(config.profile);
     if let Some(program) = config.supervisor_program {
         core.restart_supervisor_with(program);
     }
