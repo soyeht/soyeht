@@ -73,6 +73,14 @@ watches the disk, keeps history); the app renders and edits.
     disk changes. Closable, reorderable tabs with one preview tab (ADR 0072): a
     single click on a file previews it in an italic tab that the next preview
     replaces; a double click, Return, `Cmd+P`, a link or the first edit keeps it.
+    With more tabs than fit, the tab of the file that shows is brought into view when
+    it opens, when it is selected and when a tab before it closes, not when only the
+    strip's width changes.
+    `Cmd+Shift+]` and `Cmd+Shift+[` show the next and the previous file while more than one
+    is open. At the last file (or the first, going back) the editor lets the key go when
+    "Focus Next Pane" or "Focus Previous Pane" would move to another pane right now: the Pane
+    menu is on and there is another pane (ADR 0183). Otherwise it goes around to the file at
+    the other end. With one file the editor never takes the key.
     The italic face is bundled (`JetBrainsMono-Italic.ttf`), since a Mac
     without the family installed has none.
     A file that is not UTF-8 text, or is over the size limit, opens no tab: the
