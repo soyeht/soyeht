@@ -455,6 +455,19 @@ fn job_running(core: &crate::core::Core, file_id: &str) -> bool {
     core.background.is_active(&job_key(file_id)) || core.background.is_active(&close_key(file_id))
 }
 
+/// Waits for every job on a thread of its own to end; their results are not applied. It fails
+/// when one of `disks` gave up: a job ended there although nobody let it go on.
+fn end_jobs(core: &crate::core::Core, disks: &[Arc<Gate>]) {
+    for (key, done) in core.background.alone_jobs() {
+        let ended = done.wait(load_scaled(Duration::from_secs(60)));
+        assert!(ended, "{key} never ended");
+    }
+    assert!(
+        !disks.iter().any(|disk| disk.gave_up.load(Ordering::SeqCst)),
+        "hung: a job waited at a held disk until it gave up"
+    );
+}
+
 impl Rig {
     /// The draft "alpha beta" of `main.rs` typed, with the writes of the disk held at their gate and
     /// the jobs running on the workers.
@@ -512,9 +525,20 @@ impl Rig {
         self.fixture.core.dispatch(&connection, request).unwrap()
     }
 
-    /// Lets the request wait, as the server does, and checks that the delete was carried out.
+    /// Lets the request wait as the server does, but each time only once the jobs it waits for
+    /// have ended, so its deadlines decide nothing however slow the disk is.
+    fn answer(&mut self, offload: crate::offload::Offload) -> crate::errors::Result<Outcome> {
+        let disks = self.disks();
+        offload.run_inline_after(&mut self.fixture.core, |core| end_jobs(core, &disks))
+    }
+
+    fn disks(&self) -> [Arc<Gate>; 2] {
+        [Arc::clone(&self.reads), Arc::clone(&self.writes)]
+    }
+
+    /// Answers the request and checks that the delete was carried out.
     fn finish_deleting(&mut self, offload: crate::offload::Offload) {
-        let Outcome::Reply(reply) = offload.run_inline(&mut self.fixture.core).unwrap() else {
+        let Outcome::Reply(reply) = self.answer(offload).unwrap() else {
             panic!("expected the reply to the delete");
         };
         assert_eq!(reply["outcome"], "deleted");
@@ -576,7 +600,7 @@ async fn text_typed_while_a_delete_waits_for_the_save_refuses_the_delete_and_kee
     rig.type_at(10, " gamma");
 
     rig.writes.release();
-    let refused = offload.run_inline(&mut rig.fixture.core).err().unwrap();
+    let refused = rig.answer(offload).err().unwrap();
     assert!(refused.to_string().contains("unsaved changes"), "{refused}");
     // What was saved is on the disk, what was typed after it is still a draft, nothing was removed.
     assert_eq!(fs::read_to_string(rig.path()).unwrap(), "alpha beta\n");
@@ -591,7 +615,7 @@ async fn a_save_that_fails_refuses_the_delete_and_says_why() {
     rig.type_at(5, " beta");
 
     let offload = Rig::waiting(rig.delete("main.rs"));
-    let refused = offload.run_inline(&mut rig.fixture.core).err().unwrap();
+    let refused = rig.answer(offload).err().unwrap();
     let message = refused.to_string();
     assert!(message.contains("unsaved changes"), "{message}");
     assert!(message.contains("permission was denied"), "{message}");

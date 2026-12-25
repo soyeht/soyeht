@@ -133,7 +133,10 @@ watches the disk, keeps history); the app renders and edits.
     clients with its reason (`file.save_failed`, `saveFailure` of the file: the file is
     gone, permission denied, the disk is full, or another cause); the pane shows it with a
     button that saves again (`file.save`, which also creates a file that is gone). The engine
-    keeps the draft and retries with a growing wait (ADR 0107).
+    keeps the draft and retries with a growing wait (ADR 0107). A writing pane is backed by the
+    same file and says the same, with the same button, and its header stops looking saved. A
+    watched file that is removed or becomes unreadable while nothing is unsaved is not announced:
+    the pane says so only after a save fails.
 14a. Text typed without a connection to the engine stays in the pane and in the client, and the
     next connection sends it, with the revision it was typed on and the same idempotency key, so
     an edit whose answer was lost is made once. The client holds it in memory only: until the
@@ -188,9 +191,10 @@ watches the disk, keeps history); the app renders and edits.
       a preview opens as a permanent tab, so that no preview takes the place of that text. A tab
       the client does not know to be permanent counts as the preview. A preview that another
       client opens in the same workspace still takes the place of such a tab.
-    - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
-      over a conflict, and an edit the engine refuses is told and dropped, with what was typed
-      after it. The pane then shows the text the engine has, also when the refusal left the file
+    - The pane of a writing document offers no choice in a conflict and shows no refusal: it
+      says that the file changed (item 15), its draft goes on over the conflict, and an edit the
+      engine refuses is told and dropped, with what was typed after it. The pane then shows the
+      text the engine has, also when the refusal left the file
       at the same revision (`disk_full`), and takes no key until that text is on screen: a key
       typed on the refused one would go to the wrong place. When that text cannot be
       read, as after `not_found` or when no answer comes within `requestTimeoutMs`, the pane keeps
@@ -199,6 +203,8 @@ watches the disk, keeps history); the app renders and edits.
       read a key is not taken either, and nothing is said. A read that got no answer is made again
       by itself, and a key, the choice of the pane or the next connection asks again too.
       The pause and its message end when the text is read.
+      The pane's header says that the text is not saved while as much waits as the client keeps,
+      and from the refusal of an edit until the text is read.
 14b. The pane of a writing document holds one page of at most `editorViewportLines` lines, and
     says which lines those are when the document has more. "The end", "the start" and "all" mean
     the document, not the page:
@@ -253,6 +259,7 @@ watches the disk, keeps history); the app renders and edits.
     engine that takes `keep` lists `conflict-choice` in its `capabilities`. For
     one that does not, by its latest greeting, a client sends no `keep` and
     shows `editorConflictNotTaken` in place of the choices (ADR 0047).
+    A writing pane says that the file changed; comparing the two versions is the editor's.
 16. Local history for every file, even without git: every write becomes a
     version in the engine, with who wrote it (you or which agent); "restore
     this version".
