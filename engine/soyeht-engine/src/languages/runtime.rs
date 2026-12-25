@@ -1,4 +1,6 @@
-use super::{DiagnosticUpdate, Server, Service, parking, retry, state::PENDING_WRITE_BYTES};
+use super::{
+    Server, Service, incoming::diagnostic_events, parking, retry, state::PENDING_WRITE_BYTES,
+};
 use crate::{
     core::Core,
     errors::{self, Result},
@@ -10,11 +12,8 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use soyeht_lsp::{Position, Range};
 use soyeht_platform::log;
-use soyeht_protocol::{
-    FileDiagnostic, LspStatusParams, LspStatusResult, TextPosition, TextRange, event,
-};
+use soyeht_protocol::{LspStatusParams, LspStatusResult};
 use soyeht_ptyd::wire::{Instance, Request};
 use soyeht_store::editor::EditorFile;
 use std::{collections::BTreeSet, path::Path};
@@ -228,9 +227,11 @@ impl Core {
                     continue;
                 }
             };
-            if language(&self.languages, &key)?.lost_writes() {
+            let server = language(&self.languages, &key)?;
+            if server.lost_writes() || server.cut {
                 // Only a write the engine had not finished is lost, and the process may hold a part
-                // of it: a new one is told the text the files have now.
+                // of it, or a part of what the process said (`checkpoint.rs`): a new one is told the
+                // text the files have now.
                 if let Err(error) =
                     self.restart_language_server(&key, "Language server input was interrupted")
                 {
@@ -422,6 +423,7 @@ impl Core {
         let ready = language(&self.languages, key)?.state == soyeht_protocol::LspState::Ready;
         let text = file.draft_text.as_ref().unwrap_or(&file.disk_text);
         if text.len() > soyeht_lsp::DOCUMENT_BYTES {
+            self.close_language_document(key, &uri)?;
             return Err(errors::file_too_large(
                 "This file is too large for its language server",
             ));
@@ -462,6 +464,22 @@ impl Core {
             },
             &value,
         )
+    }
+
+    /// A document that outgrew what a server is told is closed there: the text the server has is not
+    /// the file's any more. It is opened again when it is small enough.
+    fn close_language_document(&mut self, key: &str, uri: &str) -> Result<()> {
+        let server = language_mut(&mut self.languages, key)?;
+        let Some(document) = server.documents.remove(uri) else {
+            return Ok(());
+        };
+        server.forget_diagnostics(&document.file_id);
+        if document.generation == server.generation
+            && server.state == soyeht_protocol::LspState::Ready
+        {
+            self.send_language_value(key, &soyeht_lsp::did_close(uri))?;
+        }
+        Ok(())
     }
 
     fn send_language_document(
@@ -538,15 +556,21 @@ impl Core {
 
     /// Sends the next part of the oldest pending write to the process, off the lock (ADR 0126),
     /// unless it is on its way: the end of each part sends the one after it, and the tick asks
-    /// again for one whose job ended without a receipt (its link was replaced meanwhile) or that
-    /// the process did not take.
+    /// again for one whose job ended without a receipt (its link was replaced meanwhile), and for
+    /// what the process did not take, when its wait is over.
     fn resume_language_writes(&mut self, key: &str) -> Result<()> {
         let Some(part) = language(&self.languages, key)?.next_part() else {
             return Ok(());
         };
         let job = format!("lsp-write:{key}:{part}");
-        // With no link the write waits, pending: the tick sends it on the next one.
-        if !self.background.accepts(&job) || self.ptyd.is_none() || self.hooks.hold_language_write()
+        // With no link the write waits, pending: the tick sends it on the next one. A process that
+        // took nothing is left alone for a while.
+        if !self.background.accepts(&job)
+            || self.ptyd.is_none()
+            || self.hooks.hold_language_write()
+            || language(&self.languages, key)?
+                .write_due_ms(self.now_ms())
+                .is_some()
         {
             return Ok(());
         }
@@ -607,7 +631,7 @@ impl Core {
         }
         self.confirm_language_writes(receipts);
         if accepted == 0 && !over {
-            // The tick asks again, so a process that reads nothing is not asked in a loop.
+            // The tick asks again when its wait is over.
             return Ok(());
         }
         self.resume_language_writes(key)
@@ -681,71 +705,6 @@ fn status_file_matches(
             .language
             .as_ref()
             .is_none_or(|value| *value == file.language)
-}
-
-pub(super) fn wire_diagnostic(value: soyeht_lsp::Diagnostic) -> FileDiagnostic {
-    FileDiagnostic {
-        diagnostic_id: Uuid::new_v4().to_string(),
-        range: wire_range(value.range),
-        severity: value.severity,
-        message: value.message,
-        source: value.source,
-    }
-}
-
-pub(crate) fn wire_range(value: Range) -> TextRange {
-    TextRange {
-        start: wire_position(value.start),
-        end: wire_position(value.end),
-    }
-}
-
-fn wire_position(value: Position) -> TextPosition {
-    TextPosition {
-        line: value.line,
-        column: value.character,
-    }
-}
-
-fn diagnostic_events(updates: Vec<DiagnosticUpdate>) -> Vec<(String, Value)> {
-    updates
-        .into_iter()
-        .map(|update| {
-            (
-                event::LSP_DIAGNOSTICS.into(),
-                json!({"fileId":update.file_id,"revision":update.revision.to_string(),"items":update.items}),
-            )
-        })
-        .collect()
-}
-
-pub(super) fn bounded_diagnostics(
-    file_id: &str,
-    revision: u64,
-    items: Vec<FileDiagnostic>,
-) -> Result<(Vec<FileDiagnostic>, usize)> {
-    let total = items.len();
-    let mut bounded = Vec::new();
-    let mut bytes = serde_json::to_vec(&json!({
-        "fileId":file_id,
-        "revision":revision.to_string(),
-        "items":[]
-    }))
-    .map_err(|_| errors::internal("Language diagnostics serialization failed"))?
-    .len();
-    for item in items {
-        let size = serde_json::to_vec(&item)
-            .map_err(|_| errors::internal("Language diagnostics serialization failed"))?
-            .len()
-            .saturating_add(1);
-        if bytes.saturating_add(size) > soyeht_protocol::limits::JSON_BYTES.saturating_sub(1024) {
-            break;
-        }
-        bytes = bytes.saturating_add(size);
-        bounded.push(item);
-    }
-    let omitted = total.saturating_sub(bounded.len());
-    Ok((bounded, omitted))
 }
 
 pub(super) fn language<'a>(service: &'a Service, key: &str) -> Result<&'a Server> {

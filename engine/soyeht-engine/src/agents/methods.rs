@@ -4,6 +4,7 @@ use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
+    pane_binding::require_current,
     ports::StorePort,
     terminal_inbox, text_reduction,
 };
@@ -152,12 +153,15 @@ pub(crate) fn cancel(
 }
 
 impl Core {
-    /// The pane a connection is bound to: an agent pane, or a terminal pane whose process the
-    /// connection presented the binding of (checked at every request, `authenticated_scope`).
+    /// The pane a connection is bound to: an agent pane, or a terminal pane that still runs the
+    /// process the connection presented the binding of. `authenticated_scope` checks that when a
+    /// request comes in; a request that waited asks here again.
     pub(super) fn agent_sender(&self, connection: &str) -> Result<Pane> {
-        let sender_id = self
-            .clients
-            .get(connection)
+        let client = self.clients.get(connection);
+        if let Some(bound) = client.and_then(|client| client.terminal_instance.as_ref()) {
+            require_current(&self.panes, bound)?;
+        }
+        let sender_id = client
             .and_then(|client| client.actor.as_ref())
             .and_then(|actor| actor.pane_id.as_deref())
             .ok_or_else(|| errors::forbidden_role("Agent binding required"))?;
@@ -217,6 +221,8 @@ impl Core {
         }
         let (connection, params) = (connection.to_owned(), params.clone());
         self.after_foreground(move |core| {
+            // The lock was released: the sender's pane may run another process now.
+            core.agent_sender(&connection)?;
             // The same request may have been answered on another connection during the scan.
             let answer = match core.repeated_mutation(&connection, method, &params)? {
                 Some(answered) => answered,
