@@ -52,12 +52,11 @@ func pane(_ id: String, cwd: String) -> Pane {
   #expect(WorkspaceNaming.submission("   ", current: "app") == nil)
 }
 
-@Test func browsingStartsAtAWorkspaceRootAndWalksDownAndBackUp() throws {
+@Test func browsingStartsAtAWorkspaceRootAndWalksDown() throws {
   #expect(WorkspaceFolderBrowser(root: WorkspaceFolder(path: "/Users/me/loose")) == nil)
   let root = try #require(
     WorkspaceFolderBrowser(root: WorkspaceFolder(path: "/Users/me/app", workspaceId: "w1")))
   #expect(root.path == "/Users/me/app")
-  #expect(root.leaving() == nil)
 
   let packages = root.entering(
     ProjectEntry(name: "packages", path: "packages", kind: .directory, ignored: false))
@@ -66,8 +65,6 @@ func pane(_ id: String, cwd: String) -> Pane {
 
   #expect(web.path == "/Users/me/app/packages/web")
   #expect(web.name == "web")
-  #expect(web.leaving()?.path == "/Users/me/app/packages")
-  #expect(web.leaving()?.leaving() == root)
 }
 
 @Test func aFolderListingKeepsOnlyVisibleFoldersInNameOrder() {

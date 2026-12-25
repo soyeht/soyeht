@@ -411,6 +411,9 @@ impl LoopCore {
                 }
             },
         );
+        // A Stop takes the microphone back itself, from the thread that asks: this one may be
+        // waiting on the loudspeaker.
+        self.mailbox.arm(sink.cutoff().clone(), stops);
         self.microphone.start(sink).map_err(VoiceLoopError::Audio)?;
         self.listening = true;
         self.mic_ms = 0;

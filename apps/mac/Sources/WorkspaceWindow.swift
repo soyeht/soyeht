@@ -37,8 +37,8 @@ struct WorkspaceWindow: View {
       \.terminalKeyboardInputEnabled, editorPaletteMode == nil && !slideShow.isPresenting
     )
     .environment(\.askToClosePane, askToClosePane)
-    .sheet(isPresented: $showPairing, onDismiss: { client.clearPairCode() }) { pairing }
-    .sheet(isPresented: $addingMachine) {
+    .appSheet(isPresented: $showPairing, onDismiss: { client.clearPairCode() }) { pairing }
+    .appSheet(isPresented: $addingMachine) {
       AddMachineSheet(machines: machines, close: { addingMachine = false })
     }
     .projectTrustSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
@@ -385,7 +385,8 @@ struct WorkspaceWindow: View {
   private func presentSplit(_ paneId: String, _ axis: PaneSplitAxis) {
     zoom.leave()
     guard let anchor = client.panes.first(where: { $0.paneId == paneId }) else { return }
-    guard PaneSplitPolicy.kind(splitting: anchor) != .chooser else {
+    let place = navigation.destination
+    guard PaneSplitPolicy.kind(splitting: anchor, in: place) != .chooser else {
       presentSplitChooser(anchor, axis)
       return
     }
@@ -394,9 +395,10 @@ struct WorkspaceWindow: View {
       do {
         try await client.split(
           paneId, axis: axis == .columns ? .horizontal : .vertical,
-          sizing: MacPaneLayoutMetrics.sizing)
+          sizing: MacPaneLayoutMetrics.sizing, in: place)
       } catch {
-        client.problem = "Couldn't split the pane. The layout was not changed."
+        let reason = error.localizedDescription
+        client.problem = "Couldn't split the pane. The layout was not changed: \(reason)"
       }
     }
   }
@@ -609,18 +611,9 @@ struct WorkspaceWindow: View {
     }.padding(32).frame(maxWidth: .infinity).foregroundStyle(
       MacTheme.ink
     )
-    .confirmationDialog(
-      PairingCopy.revokeQuestion,
-      isPresented: Binding(
-        get: { deviceToRevoke != nil }, set: { if !$0 { deviceToRevoke = nil } })
-    ) {
-      Button("Revoke", role: .destructive) {
-        if let id = deviceToRevoke { client.revokeDevice(id) }
-        deviceToRevoke = nil
-      }
-      Button("Cancel", role: .cancel) { deviceToRevoke = nil }
-    } message: {
-      Text("Connections will close. Access will require pairing again.")
+    .questionSheet(deviceToRevoke == nil ? nil : .revokingDevice) { answer in
+      if answer == .confirm, let id = deviceToRevoke { client.revokeDevice(id) }
+      deviceToRevoke = nil
     }
   }
 
