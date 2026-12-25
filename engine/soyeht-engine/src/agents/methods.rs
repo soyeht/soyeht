@@ -123,7 +123,7 @@ pub(crate) fn cancel(
     // An interruption holds what already waits, so the person can look at it before it runs.
     // A cancel with no turn to interrupt changes nothing, and one with nothing waiting holds
     // nothing: the next message the person sends runs at once, as it does in the plain CLI.
-    if state.active.is_some() && !state.queue_paused && !state.queue.is_empty() {
+    if state.active.is_some() && !state.queue_paused && !state.only_packages_wait() {
         state.queue_paused = true;
         changes.events.push(super::carried::queue_held(pane));
     }
@@ -608,9 +608,10 @@ impl Core {
                 let removed = state.remove(prompt)?;
                 if removed {
                     changes.events.push(queued(pane, &state, now_ms, None)?);
-                    // An interruption holds what waits: with nothing left there is nothing to
-                    // hold, and a pause nobody can see must not swallow the next message.
-                    if state.queue.is_empty() {
+                    // An interruption holds what waits: with nothing left but the engine's own
+                    // package there is nothing to hold, and a pause nobody can see must not
+                    // swallow the next message.
+                    if state.only_packages_wait() {
                         resume_queue(pane, &mut state, &mut changes);
                     }
                 }

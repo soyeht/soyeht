@@ -517,6 +517,19 @@ fn a_switch_never_leaves_an_empty_queue_paused() {
 
     state.queue_paused = true;
     state
+        .enqueue_identified(
+            "continuation:one".into(),
+            "package".into(),
+            soyeht_protocol::PromptOrigin::Automatic,
+            "now".into(),
+        )
+        .unwrap();
+    let events = queue_released("agent", &held_before, &mut state);
+    assert!(!state.queue_paused, "the engine's package is no message");
+    assert_eq!(events.len(), 1);
+
+    state.queue_paused = true;
+    state
         .enqueue(
             "held".into(),
             soyeht_protocol::PromptOrigin::Human,

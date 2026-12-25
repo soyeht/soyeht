@@ -409,7 +409,14 @@ that prompt: it is not sent to the agent, it is recorded and ends as a cancelled
 behind it are held. So a `pane.cancel` meant for a turn that has just ended by itself takes the next
 queued message, which stays in the transcript as cancelled. A prompt that waits for the person (a
 paused queue, one a draft holds, a pane that needs sign-in or whose agent stopped) is not about to
-begin, and the engine's own continuation package is not cancelled this way.
+begin, and the engine's own continuation package is not cancelled this way. When the package is next
+and anything else waits behind it, the cancel holds the queue instead: nothing leaves it, the answer
+says `cancelling: false`, and one `pane.queue.paused` tells the clients. Resume sends the package
+first and then the rest, so the new session has its context. The package is not a message that waits,
+so an interruption never leaves a queue paused with only the package in it: a cancel then holds
+nothing, and when the person removes the last other message of a paused queue, the engine gives the
+queue back and the package runs. The prompt a move starts its arrival with runs although the queue is
+paused (contract 26, section 6.4).
 
 **Context meter.** The agent pane header shows a small ring with the
 fraction of the model's context window in use, only when the harness

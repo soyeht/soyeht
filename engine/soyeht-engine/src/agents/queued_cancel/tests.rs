@@ -33,8 +33,8 @@ struct Seen {
 }
 
 impl Office {
-    fn new(messages: &[&str]) -> Self {
-        let (mut core, folder) = test_panes::core_with_agent(&[]);
+    /// Links a supervisor that keeps what the process is sent, and connects a person.
+    fn open(mut core: Core, folder: std::path::PathBuf) -> Self {
         let sent = Arc::<Mutex<String>>::default();
         let written = Arc::clone(&sent);
         core.link_supervisor(Box::new(test_panes::Answering(move |request| {
@@ -50,12 +50,17 @@ impl Office {
         })));
         let (connection, receiver) = test_panes::handshaken_connection(&mut core);
         std::mem::forget(receiver);
-        let mut office = Self {
+        Self {
             core,
             folder,
             connection,
             sent,
-        };
+        }
+    }
+
+    fn new(messages: &[&str]) -> Self {
+        let (core, folder) = test_panes::core_with_agent(&[]);
+        let mut office = Self::open(core, folder);
         office.change(|state, _| state.session_id = Some("native".into()));
         for text in messages {
             let params = json!({"paneId":PANE,"text":text,"idempotencyKey":text});
@@ -63,6 +68,27 @@ impl Office {
                 .unwrap();
         }
         office
+    }
+
+    /// The same, with the engine's own prompt `id` ahead of the messages.
+    fn behind(id: &str, messages: &[&str]) -> Self {
+        let mut office = Self::new(messages);
+        office.change(|state, _| {
+            let (text, at) = ("package".to_owned(), "now".to_owned());
+            state
+                .enqueue_identified(id.into(), text, PromptOrigin::Automatic, at)
+                .unwrap();
+        });
+        office
+    }
+
+    /// The engine ends and starts again on what it stored.
+    fn restart(self) -> Self {
+        let Self { core, folder, .. } = self;
+        drop(core);
+        let mut core = Core::open(&folder).unwrap();
+        core.background = crate::offload::Background::inline();
+        Self::open(core, folder)
     }
 
     fn change(&mut self, change: impl FnOnce(&mut State, &mut StoredPane)) {
@@ -74,16 +100,44 @@ impl Office {
             .unwrap();
     }
 
-    fn cancel(&mut self) -> Value {
-        let key = uuid::Uuid::new_v4().to_string();
-        let params = json!({"paneId":PANE,"idempotencyKey":key});
+    fn ask(&mut self, method: &str, mut params: Value) -> Value {
+        params["paneId"] = json!(PANE);
+        params["idempotencyKey"] = json!(uuid::Uuid::new_v4().to_string());
         self.core
-            .agent_method(&self.connection, method::PANE_CANCEL, &params)
+            .agent_method(&self.connection, method, &params)
             .unwrap()
+    }
+
+    fn cancel(&mut self) -> Value {
+        self.ask(method::PANE_CANCEL, json!({}))
+    }
+
+    /// Removes the queued message whose text is `text`.
+    fn remove(&mut self, text: &str) {
+        let state = self.core.agent_state(PANE).unwrap();
+        let mut queue = state.queue.iter();
+        let id = queue
+            .find(|prompt| prompt.text == text)
+            .unwrap()
+            .prompt_id
+            .clone();
+        let answer = self.ask(method::PANE_QUEUE_REMOVE, json!({"promptId":id}));
+        assert_eq!(answer["removed"], true);
+    }
+
+    /// One step of the agent, and the text of the turn that runs after it.
+    fn runs(&mut self) -> Option<String> {
+        self.core.advance_pass(PANE).unwrap();
+        let state = self.core.agent_state(PANE).unwrap();
+        state.active.map(|prompt| prompt.text)
     }
 
     /// The agent answers the turn it was told to cancel.
     fn agent_confirms(&mut self) {
+        self.turn_ends("cancelled");
+    }
+
+    fn turn_ends(&mut self, reason: &str) {
         let mut saved = self.core.pane(PANE).unwrap().stored.clone();
         let mut state = self.core.agent_state(PANE).unwrap();
         let mut changes = Changes::default();
@@ -94,7 +148,7 @@ impl Office {
             &mut saved,
             &turn,
             &mut changes,
-            Ok(json!({"stopReason":"cancelled"})),
+            Ok(json!({"stopReason":reason})),
             (self.core.now_ms(), &self.core.timestamp()),
         )
         .unwrap();
@@ -128,6 +182,7 @@ impl Office {
         let told = [
             event::PANE_QUEUED,
             event::PANE_QUEUE_PAUSED,
+            event::PANE_QUEUE_RESUMED,
             event::PANE_TURN_ENDED,
         ];
         events
@@ -273,6 +328,120 @@ fn a_cancel_with_no_turn_and_nothing_about_to_start_changes_nothing() {
         assert_eq!(office.told(since), [], "{case}");
         office.end();
     }
+}
+
+const PACKAGE: &str = "continuation:one";
+const MOVE: &str = "continuation:move:one";
+
+#[test]
+fn a_cancel_behind_the_package_holds_the_queue_and_takes_nothing_out() {
+    type Case = (&'static str, fn(&mut State));
+    let cases: [Case; 3] = [
+        ("a person's message", |_| ()),
+        ("automatic work", |state| {
+            for prompt in &mut state.queue {
+                prompt.origin = PromptOrigin::Automatic;
+            }
+        }),
+        ("a message, while the person writes", |state| {
+            state.draft_until_ms = i64::MAX;
+        }),
+    ];
+    for (case, prepare) in cases {
+        let mut office = Office::behind(PACKAGE, &["first"]);
+        office.change(|state, _| prepare(state));
+        let since = office.now();
+        let before = office.seen();
+
+        let answer = office.cancel();
+
+        assert_eq!(answer, json!({"paneId":PANE,"cancelling":false}), "{case}");
+        let held = Seen {
+            paused: true,
+            ..before
+        };
+        assert_eq!(held.waiting, ["package", "first"], "{case}");
+        assert_eq!(office.seen(), held, "{case}");
+        let paused = json!([null, "interrupted", null]);
+        let told = [(event::PANE_QUEUE_PAUSED.to_owned(), paused)];
+        assert_eq!(office.told(since), told, "{case}");
+        // A second one has nothing more to say, and nothing runs meanwhile.
+        office.cancel();
+        assert_eq!(office.told(since), told, "{case}");
+        assert_eq!(office.runs(), None, "{case}");
+        assert_eq!(*office.sent.lock().unwrap(), "", "{case}");
+        office.end();
+    }
+}
+
+#[test]
+fn a_queue_held_behind_the_package_survives_a_restart_and_resumes_with_the_package() {
+    let mut office = Office::behind(PACKAGE, &["first"]);
+    office.cancel();
+    let held = office.seen();
+
+    let mut office = office.restart();
+
+    assert_eq!(office.seen(), held);
+    assert!(held.paused);
+    assert_eq!(office.runs(), None);
+    office.ask(method::PANE_QUEUE_RESUME, json!({}));
+    assert_eq!(office.runs().as_deref(), Some("package"));
+    office.turn_ends("end_turn");
+    assert_eq!(office.runs().as_deref(), Some("first"));
+    office.end();
+}
+
+#[test]
+fn a_held_queue_with_only_the_package_left_is_given_back_and_the_package_runs() {
+    let mut office = Office::behind(PACKAGE, &["first", "second"]);
+    office.cancel();
+
+    office.remove("first");
+    assert!(office.seen().paused, "a message still waits");
+    let since = office.now();
+    office.remove("second");
+
+    assert!(!office.seen().paused);
+    let told = office.told(since);
+    let resumed = told
+        .iter()
+        .filter(|(name, _)| name == event::PANE_QUEUE_RESUMED);
+    assert_eq!(resumed.count(), 1);
+    assert_eq!(office.runs().as_deref(), Some("package"));
+    office.end();
+}
+
+#[test]
+fn the_prompt_of_a_move_runs_while_the_message_behind_it_is_held() {
+    let mut office = Office::behind(MOVE, &["first"]);
+
+    assert_eq!(office.cancel()["cancelling"], false);
+
+    assert!(office.seen().paused);
+    assert_eq!(office.runs().as_deref(), Some("package"));
+    office.turn_ends("end_turn");
+    assert_eq!(office.runs(), None);
+    assert_eq!(office.seen().waiting, ["first"]);
+    office.end();
+}
+
+#[test]
+fn a_running_turn_cancelled_ahead_of_only_a_package_holds_nothing() {
+    let mut office = Office::new(&["runs"]);
+    assert_eq!(office.runs().as_deref(), Some("runs"));
+    office.change(|state, _| {
+        let (text, at) = ("package".to_owned(), "now".to_owned());
+        state
+            .enqueue_identified(MOVE.into(), text, PromptOrigin::Automatic, at)
+            .unwrap();
+    });
+
+    assert_eq!(office.cancel()["cancelling"], true);
+
+    office.agent_confirms();
+    assert!(!office.seen().paused);
+    office.end();
 }
 
 #[test]
