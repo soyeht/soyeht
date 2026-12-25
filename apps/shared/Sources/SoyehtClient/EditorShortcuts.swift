@@ -58,8 +58,23 @@ public struct EditorShortcut: Equatable, Sendable {
     public var onToggleSoftWrap: (() -> Void)?
     /// Runs for `EditorShortcut.discardRefusedEdits`, only while the text cannot be edited.
     public var onDiscardRefusedEdits: (() -> Void)?
+    /// The pane whose text this is, for the keyboard to find it by.
+    public var paneId: String? {
+      didSet { if paneId != oldValue { tellKeyboard() } }
+    }
+
+    open override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      tellKeyboard()
+    }
+
+    private func tellKeyboard() {
+      guard let window, paneId != nil else { return }
+      OverlayKeyboardView.rules.object(forKey: window)?.keyboard?.paneTextShown()
+    }
 
     public final override func performKeyEquivalent(with event: NSEvent) -> Bool {
+      guard mayAnswerCommandKeys else { return false }
       if window?.firstResponder === self, EditorShortcut.softWrap.matches(event),
         let onToggleSoftWrap
       {

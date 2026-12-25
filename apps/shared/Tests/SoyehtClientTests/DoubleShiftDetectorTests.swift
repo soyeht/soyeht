@@ -65,6 +65,8 @@ func aShortcutWithShiftNeverOpensIt(step: TimeInterval) {
       #expect(opens((before + after) * 3).isEmpty, "with no letter")
     }
   }
+  #expect(
+    opens(commandFirst + shiftLast + Input.tap(step)).isEmpty, "Shift held on after Command")
 }
 
 @Test func aHeldShiftIsNoTap() {
@@ -139,10 +141,7 @@ private func * (inputs: [Input], times: Int) -> [Input] {
   /// As the window's monitor does: the detector reads each event, and the event goes on to what has the
   /// keyboard. Search Everywhere would take the keyboard as it opens.
   @MainActor @Test func everyLetterOfASentenceWithCapitalsReachesTheText() throws {
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
-      backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
+    let window = hiddenWindow(width: 200, height: 100)
     defer { window.close() }
     let (text, palette) = (NSTextView(), NSTextView())
     for view in [text, palette] { window.contentView?.addSubview(view) }

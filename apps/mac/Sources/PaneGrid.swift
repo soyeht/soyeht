@@ -387,6 +387,7 @@ struct PaneLayoutNodeSurface: View {
   let onTasks: () -> Void
   let onSplit: (String, PaneSplitAxis) -> Void
   let onPaneDrop: (String, String, PaneLayoutDropZone) -> Void
+  @Environment(PaneMenuAvailability.self) private var menu
 
   @ViewBuilder var body: some View {
     if let geometry = plan.nodes[path] {
@@ -443,6 +444,7 @@ struct PaneLayoutNodeSurface: View {
         set: { presentation.onKindChange(PaneLayoutKind(mode: $0)) }),
       onCancel: presentation.onCancel, onCreated: presentation.onCreated
     )
+    .newPaneOverlay(in: menu)
     .paneSlot(CGSize(width: max(0, width - 2 * halo), height: max(0, height - 2 * halo)))
     .frame(width: max(0, width - 2 * halo), height: max(0, height - 2 * halo))
     .padding(halo)

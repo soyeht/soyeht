@@ -1,0 +1,460 @@
+#if os(macOS)
+  import AppKit
+  import SwiftUI
+
+  extension View {
+    /// Draws `content` over this view while `overlay` is the one that is up, on a scrim that closes
+    /// it.
+    public func windowOverlay<Content: View>(
+      _ overlay: WindowOverlay, in menu: PaneMenuAvailability,
+      @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+      self.overlay {
+        if menu.overlay == overlay {
+          ZStack {
+            Color.clear.floatingScrim().contentShape(Rectangle())
+              .onTapGesture { menu.close(overlay) }
+            content()
+          }
+          .marked(as: overlay, in: menu)
+        }
+      }
+    }
+
+    /// Draws this view, the form of a new pane, as the overlay it is among the panes.
+    public func newPaneOverlay(in menu: PaneMenuAvailability) -> some View {
+      marked(as: .newPane, in: menu)
+    }
+
+    /// Puts an empty view under and over an overlay's content, so that what is in the overlay and
+    /// what is behind it can be told apart whatever drew them (`OverlayKeyboardView`).
+    private func marked(as overlay: WindowOverlay, in menu: PaneMenuAvailability) -> some View {
+      background {
+        OverlayEdge(menu: menu, overlay: overlay, isTop: false).frame(width: 0, height: 0)
+      }
+      .overlay { OverlayEdge(menu: menu, overlay: overlay, isTop: true).frame(width: 0, height: 0) }
+    }
+
+    /// Gives the window the one place that moves its keyboard to an overlay and back.
+    public func overlaysTakeTheKeyboard(_ menu: PaneMenuAvailability) -> some View {
+      background { OverlayKeyboardReader(menu: menu).frame(width: 0, height: 0) }
+    }
+
+    /// A Command key of an overlay's content. SwiftUI's own `keyboardShortcut` cannot serve there:
+    /// one place answers for the whole window, and of two buttons with one key it presses the one
+    /// behind. `disabled` holds the key only when it is applied after this; before, it holds the
+    /// view alone, and the action says why it does nothing.
+    public func overlayShortcut(
+      _ shortcut: EditorShortcut, action: @escaping () -> Void
+    ) -> some View {
+      background {
+        OverlayKeyReader(matches: { event, _ in shortcut.matches(event) }, action: action)
+          .frame(width: 0, height: 0)
+      }
+    }
+
+    /// Return, while nothing in the overlay has the keyboard: a field answers its own.
+    public func overlayReturn(action: @escaping () -> Void) -> some View {
+      background {
+        OverlayKeyReader(
+          matches: { event, window in
+            let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            return OverlayKeyboardView.isReturn(event) && flags.isEmpty
+              && window?.firstResponder is OverlayKeyboardView
+          }, action: action
+        )
+        .frame(width: 0, height: 0)
+      }
+    }
+  }
+
+  extension NSWindow {
+    /// Whether a key of this window may reach a pane of it. A window without overlays has no rule.
+    var panesTakeKeys: Bool {
+      OverlayKeyboardView.rules.object(forKey: self)?.panesTakeKeys ?? true
+    }
+  }
+
+  extension NSView {
+    /// Whether this view of a pane may answer a Command key it is offered: its window is the one that
+    /// is typed in, and nothing is over the panes. Being the window's first responder does not say
+    /// so: it stays one under a sheet.
+    public var mayAnswerCommandKeys: Bool {
+      window?.isKeyWindow == true && window?.panesTakeKeys == true
+    }
+  }
+
+  private struct OverlayKeyboardReader: NSViewRepresentable {
+    let menu: PaneMenuAvailability
+
+    func makeNSView(context: Context) -> OverlayKeyboardView { OverlayKeyboardView(rule: menu) }
+
+    func updateNSView(_ view: OverlayKeyboardView, context: Context) {}
+  }
+
+  private struct OverlayKeyReader: NSViewRepresentable {
+    let matches: @MainActor (NSEvent, NSWindow?) -> Bool
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> OverlayKeyView { OverlayKeyView() }
+
+    func updateNSView(_ view: OverlayKeyView, context: Context) {
+      view.answer = { [weak view, enabled = context.environment.isEnabled] event in
+        guard enabled, matches(event, view?.window) else { return false }
+        action()
+        return true
+      }
+    }
+  }
+
+  /// Where AppKit, and `OverlayKeyboardView` for the content of an overlay, offers the key.
+  @MainActor private final class OverlayKeyView: NSView {
+    var answer: ((NSEvent) -> Bool)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool { answer?(event) == true }
+  }
+
+  /// AppKit keeps the views SwiftUI makes in the order they are drawn, so what is between the two
+  /// edges is the overlay's. A hosting view around the content would tell it apart too, but a field
+  /// in one can lose SwiftUI's `onKeyPress`.
+  struct OverlayEdge: NSViewRepresentable {
+    let menu: PaneMenuAvailability
+    let overlay: WindowOverlay
+    let isTop: Bool
+
+    func makeNSView(context: Context) -> NSView {
+      let view = OverlayEdgeView()
+      if isTop { view.left = { [weak menu] in menu?.keyboard?.overlayLeft(overlay) } }
+      menu.overlayEdges.setObject(view, forKey: Self.key(overlay, isTop: isTop))
+      return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    static func key(_ overlay: WindowOverlay, isTop: Bool) -> NSString {
+      "\(overlay.rawValue) \(isTop)" as NSString
+    }
+  }
+
+  private final class OverlayEdgeView: NSView {
+    var left: (() -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if window == nil { left?() }
+    }
+  }
+
+  /// Holds the window's keyboard while an overlay is up (ADR 0225). Whatever a pane is made of (a
+  /// terminal, a text view, a web view, a SwiftUI field), its keys, its paste and the system's
+  /// dictation go to the window's first responder, so that is what is kept out of the panes: it is
+  /// in the overlay, or it is this view, which takes keys and does nothing with them. An overlay
+  /// needs no field of its own for that. A key with Command or Control is also offered to every
+  /// view of the window, the panes' buttons among them, so those go to the overlay and the menu bar
+  /// only.
+  ///
+  /// With no overlay up it watches nothing: typing costs nothing more.
+  @MainActor final class OverlayKeyboardView: NSView, OverlayKeyboard {
+    /// What had the keyboard. The editor AppKit lends to a text field serves every field in turn,
+    /// so it is the field that is kept, with the selection that taking the keyboard back resets.
+    private struct Holder {
+      weak var responder: NSResponder?
+      let selection: NSRange?
+
+      /// Not a button, a list or the window: those have it when nobody types.
+      @MainActor var takesText: Bool {
+        responder is NSTextField || responder is any NSTextInputClient
+      }
+    }
+
+    /// The rule of each window that has overlays, for a view or a monitor that only knows its window.
+    static let rules = NSMapTable<NSWindow, PaneMenuAvailability>.weakToWeakObjects()
+
+    private let rule: PaneMenuAvailability
+    private var holders: [WindowOverlay: Holder] = [:]
+    /// What got the keyboard back from an overlay whose content is still in the window.
+    private var givenBack: (from: WindowOverlay, to: Holder)?
+    /// The pane chosen in an overlay, until its text has the keyboard: a file just opened is drawn a
+    /// moment after the overlay closed.
+    private var chosen: (from: WindowOverlay, pane: String)?
+    /// The keys pressed before the field of an overlay that starts in one had the keyboard.
+    private var typedAhead: [NSEvent] = []
+    /// How often the first responder has changed while this view watched it.
+    private(set) var moves = 0
+    /// The menus of panes that are open, and `moves` when the last of them opened.
+    private var paneMenus = 0
+    private var movesBeforeMenu = 0
+    private var watch: NSKeyValueObservation?
+    private var monitor: Any?
+
+    init(rule: PaneMenuAvailability) {
+      self.rule = rule
+      super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// Only for the key loop (Tab). `makeFirstResponder`, which holds the keyboard, does not ask.
+    override var acceptsFirstResponder: Bool { rule.keyboardOverlay != nil }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+      super.viewWillMove(toWindow: newWindow)
+      if let window, Self.rules.object(forKey: window) === rule {
+        Self.rules.removeObject(forKey: window)
+      }
+    }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if let window {
+        Self.rules.setObject(rule, forKey: window)
+        rule.keyboard = self
+        if let overlay = rule.keyboardOverlay { overlayOpened(overlay) }
+      } else {
+        stopWatching()
+        if rule.keyboard === self { rule.keyboard = nil }
+      }
+    }
+
+    func overlayOpened(_ overlay: WindowOverlay) {
+      // The form of a new pane can come up under an overlay, which keeps the keyboard.
+      guard let window, rule.keyboardOverlay == overlay else { return }
+      holders[overlay] = Self.holder(of: window)
+      (givenBack, chosen) = (nil, nil)
+      // A popover of a pane has a window of its own, and the keyboard with it.
+      if let key = NSApp.keyWindow, key.parent === window { window.makeKey() }
+      keepFromPanes()
+      // Closed and opened again before the window drew, the overlay never left, and its field does
+      // not ask for the keyboard a second time.
+      if overlay.startsInField, let field = views(of: overlay).first(where: \.canBecomeKeyView) {
+        window.makeFirstResponder(field)
+      }
+      startWatching(window)
+    }
+
+    func overlayClosed(_ overlay: WindowOverlay, returning: Bool, choosing paneId: String?) {
+      let last = holders.removeValue(forKey: overlay)
+      typedAhead = []
+      if rule.overlay == nil, !rule.newPaneForm { stopWatching() }
+      // The form went from under an overlay, which has the keyboard.
+      if !overlay.coversWindow, rule.overlay != nil { return }
+      // A text that is not the overlay's is where the person took the keyboard to.
+      guard let window,
+        rule.keyboardOverlay != nil || Self.isFree(window) || isHeld(window, by: overlay)
+      else { return }
+      (givenBack, chosen) = (nil, nil)
+      let back = returning ? last : nil
+      if back?.takesText != true || !give(back, in: window, from: overlay) {
+        window.makeFirstResponder(nil)
+        chosen = paneId.map { (from: overlay, pane: $0) }
+        paneTextShown()
+        if givenBack == nil, give(back, in: window, from: overlay) { chosen = nil }
+      }
+      keyboardMoved(byClick: false)
+    }
+
+    /// Whether nobody types in `window`. It has the keyboard itself, or a button got it: with the
+    /// system's keyboard navigation on, one does when the field that had it goes.
+    private static func isFree(_ window: NSWindow) -> Bool {
+      !(window.firstResponder is any NSTextInputClient)
+    }
+
+    /// Only while nobody types: the person may have clicked in a text since.
+    func paneTextShown() {
+      guard let chosen, let window, rule.keyboardOverlay == nil, Self.isFree(window),
+        let text = Self.views(in: window).first(where: {
+          ($0 as? EditorKeyCommandTextView)?.paneId == chosen.pane
+        })
+      else { return }
+      if give(Holder(responder: text, selection: nil), in: window, from: chosen.from) {
+        self.chosen = nil
+      }
+    }
+
+    func paneMenuOpened() {
+      paneMenus += 1
+      movesBeforeMenu = moves
+    }
+
+    func paneMenuClosed() {
+      paneMenus = max(0, paneMenus - 1)
+      keyboardMoved(byClick: false)
+    }
+
+    /// The content of a closed overlay is out of the window. A field of it that was asking for the
+    /// keyboard as it closed got it after the pane did, and left it with nobody or a button.
+    func overlayLeft(_ overlay: WindowOverlay) {
+      guard let holder = givenBack?.to, givenBack?.from == overlay else { return }
+      givenBack = nil
+      // After the removal SwiftUI and AppKit are in the middle of.
+      DispatchQueue.main.async { [self] in
+        guard let window, rule.keyboardOverlay == nil, Self.isFree(window) else { return }
+        _ = give(holder, in: window)
+      }
+    }
+
+    private func give(_ holder: Holder?, in window: NSWindow, from overlay: WindowOverlay) -> Bool {
+      guard let holder, give(holder, in: window) else { return false }
+      givenBack = (overlay, holder)
+      return true
+    }
+
+    private func give(_ holder: Holder, in window: NSWindow) -> Bool {
+      guard let responder = holder.responder, Self.isShown(responder, in: window),
+        window.makeFirstResponder(responder)
+      else { return false }
+      if let selection = holder.selection {
+        (responder as? NSTextField)?.currentEditor()?.selectedRange = selection
+      }
+      return true
+    }
+
+    private func startWatching(_ window: NSWindow) {
+      guard watch == nil else { return }
+      watch = window.observe(\.firstResponder) { [weak self] _, _ in
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          let click = NSApp.currentEvent?.type == .leftMouseDown
+          self.moves += 1
+          let move = self.moves
+          // After the change AppKit is in the middle of.
+          DispatchQueue.main.async { [weak self] in
+            self?.keyboardMoved(byClick: click, move: move)
+          }
+        }
+      }
+      monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        guard let self else { return event }
+        return filter(event)
+      }
+    }
+
+    private func stopWatching() {
+      watch?.invalidate()
+      watch = nil
+      if let monitor { NSEvent.removeMonitor(monitor) }
+      monitor = nil
+    }
+
+    private static func holder(of window: NSWindow) -> Holder? {
+      guard let responder = window.firstResponder, responder !== window else { return nil }
+      guard let editor = responder as? NSTextView, editor.isFieldEditor,
+        let field = editor.delegate as? NSResponder
+      else { return Holder(responder: responder, selection: nil) }
+      return Holder(responder: field, selection: editor.selectedRange())
+    }
+
+    private static func isShown(_ responder: NSResponder, in window: NSWindow) -> Bool {
+      guard let view = responder as? NSView else { return false }
+      return view.window === window && !view.isHiddenOrHasHiddenAncestor
+    }
+
+    /// The first responder changed. A click in a pane beside the form of a new one takes the
+    /// keyboard there; nothing else takes it from an overlay. What takes no text (a workspace tab)
+    /// has no use for it, and Escape would no longer close the form.
+    ///
+    /// `move` is the change this tells of, and 0 when there was none. The system can tell of one much
+    /// later. The menu of a pane, which leaves the first responder where it is, gives its keys back to
+    /// the form only for a change since it opened.
+    func keyboardMoved(byClick click: Bool, move: Int = 0) {
+      guard let window, rule.overlay == nil, rule.newPaneForm else { return keepFromPanes() }
+      if isHeld(window, by: .newPane) {
+        if paneMenus == 0 || move > movesBeforeMenu { rule.formGivesKeyboard(false) }
+      } else if click, window.firstResponder is any NSTextInputClient {
+        rule.formGivesKeyboard(true)
+      }
+      keepFromPanes()
+    }
+
+    private func keepFromPanes() {
+      guard let overlay = rule.keyboardOverlay, let window else { return }
+      if !isHeld(window, by: overlay) { window.makeFirstResponder(self) }
+      // The text of a pane may refuse to give the keyboard up, and these keys are not for it.
+      guard !typedAhead.isEmpty, isHeld(window, by: overlay),
+        window.firstResponder is any NSTextInputClient
+      else { return }
+      let keys = typedAhead
+      typedAhead = []
+      // One of them may close the overlay; the rest are not the pane's.
+      for key in keys where rule.keyboardOverlay == overlay { window.sendEvent(key) }
+    }
+
+    /// The views of `overlay`, in the order they are drawn; none until it is.
+    private func views(of overlay: WindowOverlay) -> [NSView] {
+      func edge(isTop: Bool) -> NSView? {
+        rule.overlayEdges.object(forKey: OverlayEdge.key(overlay, isTop: isTop))
+      }
+      guard let window, let bottom = edge(isTop: false), let top = edge(isTop: true),
+        top.window === window
+      else { return [] }
+      return Self.views(in: window).drop { $0 !== bottom }.dropFirst().prefix { $0 !== top }
+    }
+
+    /// Every view of `window`, in the order they are drawn.
+    private static func views(in window: NSWindow) -> some Sequence<NSView> {
+      sequence(state: [window.contentView].compactMap(\.self)) { left in
+        let view = left.popLast()
+        left += view?.subviews.reversed() ?? []
+        return view
+      }
+    }
+
+    /// Whether the first responder is this view or in `overlay`.
+    private func isHeld(_ window: NSWindow, by overlay: WindowOverlay) -> Bool {
+      let responder = window.firstResponder
+      return responder === self || views(of: overlay).contains { $0 === responder }
+    }
+
+    private func answers(_ overlay: WindowOverlay, _ event: NSEvent) -> Bool {
+      views(of: overlay).contains {
+        ($0 as? OverlayKeyView)?.performKeyEquivalent(with: event) == true
+      }
+    }
+
+    /// A key that reached the window with an overlay up: nil once it is dealt with here. A sheet
+    /// over the overlay has a window, and keys, of its own.
+    func filter(_ event: NSEvent) -> NSEvent? {
+      guard let overlay = rule.keyboardOverlay, let window, event.window === window,
+        window.attachedSheet == nil
+      else { return event }
+      keepFromPanes()
+      guard isHeld(window, by: overlay) else { return nil }
+      let responder = window.firstResponder
+      if window.composesText { return event }
+      let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+      if !overlay.readsPlainKeys, Self.closes(event, flags) {
+        rule.close(overlay)
+        return nil
+      }
+      guard !flags.isDisjoint(with: [.command, .control]) else { return event }
+      if answers(overlay, event) { return nil }
+      if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return nil }
+      responder?.keyDown(with: event)
+      return nil
+    }
+
+    /// Escape, and the key that closes what is in front (it closed a tab, or the window, behind).
+    private static func closes(_ event: NSEvent, _ flags: NSEvent.ModifierFlags) -> Bool {
+      event.keyCode == 53 && flags.isEmpty
+        || event.charactersIgnoringModifiers == "w" && flags == .command
+    }
+
+    /// Return, and the Enter of the number pad.
+    static func isReturn(_ event: NSEvent) -> Bool { [36, 76].contains(event.keyCode) }
+
+    /// Nothing in the overlay has the keyboard. Tab gives it to the overlay's first field, and
+    /// Return is the overlay's (`overlayReturn`). A field that is about to have it gets the rest.
+    override func keyDown(with event: NSEvent) {
+      guard let overlay = rule.keyboardOverlay else { return }
+      if event.keyCode == 48 {
+        window?.makeFirstResponder(views(of: overlay).first(where: \.canBecomeKeyView) ?? self)
+      } else if overlay.startsInField {
+        typedAhead.append(event)
+      } else if Self.isReturn(event) {
+        _ = answers(overlay, event)
+      }
+    }
+  }
+#endif
