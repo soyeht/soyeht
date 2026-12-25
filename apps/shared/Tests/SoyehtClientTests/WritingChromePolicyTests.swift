@@ -15,7 +15,7 @@ private let chromePolicy = WritingChromePolicy()
     reading.selectionActions == [.bold, .italic, .heading, .list, .quote, .link, .image])
 
   let full = chromePolicy.plan(kind: .text, fullWidth: true, hasSelection: false)
-  #expect(full.menuActions[1] == .useReadingWidth)
+  #expect(full.menuGroups.first?[1] == .useReadingWidth)
   #expect(full.selectionActions.isEmpty)
 }
 

@@ -88,7 +88,7 @@ No choice of calls makes a file system promise not to wait, so no file work stay
   from memory, up to the bound above.
   A segment file is there only while the one before it is whole: a write that is made again removes, newest
   first, the files past its first one before it changes a byte. So whatever moment the engine ends at, a
-  torn record is in the newest file, which `Log::open` cuts, and never in one before it, which it refuses.
+  torn record is in the newest file, which `Log::open` cuts, and never in one before it, where it would be damage (contract 07).
 - **Close and stop.** The output of a pane that closed is written for up to 30 s more. An engine that
   stops waits up to 2 s for all the writes. What is left is logged
   (`engine.terminal_output_not_written`).

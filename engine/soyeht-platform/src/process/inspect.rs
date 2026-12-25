@@ -10,6 +10,9 @@
 //! Before the supervisor writes a guarded input (ADR 0205) it asks the narrower question whether one
 //! process it named is still there: [`foreground_is_led_by`] on macOS and Linux,
 //! `windows::Spawned::holds_running` on Windows.
+//!
+//! The engine follows the parents of a process that connected to it (ADR 0223) with [`link`] and
+//! [`program`], one process at a time.
 
 #[cfg(any(windows, test))]
 use std::collections::{HashMap, HashSet};
@@ -18,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 mod unix;
 
 #[cfg(unix)]
-pub use unix::{foreground_is_led_by, foreground_of_terminal};
+pub use unix::{foreground_is_led_by, foreground_of_terminal, link, program};
 
 /// The most arguments of a program that are kept. The matcher needs `argv[0]` and the first
 /// argument that is not an option (the script a host program runs), which stands within the
@@ -42,6 +45,36 @@ pub struct Program {
     pub executable: Option<String>,
     /// The program's own `argv`, `argv[0]` first, at most [`MAX_ARGUMENTS`].
     pub arguments: Vec<String>,
+}
+
+/// Where a process stands among the others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Link {
+    /// The process that started it, or the one that took it over when that one ended. `None` for
+    /// a process with no parent.
+    pub parent: Option<u32>,
+    /// When it started, in the system's own unit: with the pid, what tells it from an earlier or
+    /// later process of the same number.
+    pub started: u64,
+}
+
+/// Where the process `pid` stands. No engine code needs it on Windows, whose local endpoint does
+/// not say which process connected.
+///
+/// # Errors
+/// Always `Unsupported`.
+#[cfg(windows)]
+pub fn link(_: u32) -> std::io::Result<Link> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// What the process `pid` runs; as for [`link`].
+///
+/// # Errors
+/// Always `Unsupported`.
+#[cfg(windows)]
+pub fn program(_: u32) -> std::io::Result<Program> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 /// Cuts `text` to at most `most` bytes, at a character boundary.

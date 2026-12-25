@@ -326,6 +326,33 @@ fn history_retention_enforces_both_the_count_and_byte_caps_in_the_transaction() 
 }
 
 #[test]
+fn a_version_whose_revision_is_taken_gets_the_next_free_one() {
+    let profile = Profile::new();
+    let mut store = profile.store();
+    seed(&mut store);
+    for (id, revision) in [("first", 4), ("same", 4), ("older", 2), ("later", 9)] {
+        let mut item = version(revision, format!("{id}\n"));
+        item.version.version_id = id.into();
+        save_version(&mut store, &item);
+    }
+    let page = store.file_history("file-1", None, 10).unwrap();
+    let revisions: Vec<_> = page
+        .items
+        .iter()
+        .map(|item| (item.version_id.as_str(), item.revision.as_str()))
+        .collect();
+    assert_eq!(
+        revisions,
+        [
+            ("later", "9"),
+            ("older", "6"),
+            ("same", "5"),
+            ("first", "4")
+        ]
+    );
+}
+
+#[test]
 fn replacement_journal_keeps_detached_history_and_closes_only_after_every_item() {
     let profile = Profile::new();
     let mut store = profile.store();

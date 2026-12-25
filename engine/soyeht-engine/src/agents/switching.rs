@@ -47,7 +47,7 @@ mod candidate;
 mod commit;
 mod stages;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// The `reason` of the queue events a switch publishes: the person's own choice holds the queue
 /// while the new session starts, and the end of the switch gives it back.
