@@ -173,18 +173,16 @@ extension EngineClient {
     connected && editorFiles[fileId]?.takesEdits == true
   }
 
-  /// Reads the page that holds the caret's line. False when it could not be read, or when a later
-  /// request for another page won.
-  func bringEditorCaret(_ fileId: String, to caret: TextPosition) async -> Bool {
-    guard let file = editorFiles[fileId]?.file else { return false }
+  /// Reads the page that holds the caret's line. It is not there after when it could not be read,
+  /// or when a later request for another page won.
+  func bringEditorCaret(_ fileId: String, to caret: TextPosition) async {
+    guard let file = editorFiles[fileId]?.file else { return }
     do {
       try await showEditorTarget(
         EditorNavigationTarget(caret: caret, in: file, followsLine: true))
     } catch {
       ClientDiagnostics.reportOnce("editor_caret_page_failed", key: fileId, error: error)
-      return false
     }
-    return editorPage(fileId, holds: caret)
   }
 
   /// Whether typed text waits here with nothing sending it.

@@ -99,9 +99,10 @@ watches the disk, keeps history); the app renders and edits.
     too short for the page, its last page is read, and a caret whose line is gone is at the end
     of the file. While the loaded page does not hold the caret's line, a key is never done at the
     place the view draws the caret instead: in the code view it waits until the caret's page is
-    read and is done there. When that page does not come, or more than 1,000 keys wait for it,
-    the client says once that not everything typed was added. In a writing pane, which has one
-    page, nothing is typed until the person places the caret.
+    read and is done there. When that page does not come, when the connection ends or the caret is
+    put elsewhere first, or when more than 1,000 keys wait for it, the client says once that not
+    everything typed was added. In a writing pane, which has one page, nothing is typed until the
+    person places the caret.
 9f. A pane that is drawn again, after another tab, another workspace or a zoom, has its text where
     the person left it: the selection or the caret, and the line at the top of the view. One place
     is kept for each open pane, by the client and not by the engine: like the focus (contract 08)

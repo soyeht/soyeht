@@ -505,46 +505,9 @@ extension EngineClient {
     }
   }
 
-  // A command that names a line counts it in the whole file: the loaded page is only what is
-  // drawn.
-
-  /// Puts the caret on `line` of the file and shows it. A line past the end is the last one.
-  public func goToEditorLine(_ fileId: String, line: UInt32, column: UInt32 = 0) async throws {
-    await settleEditorWrites(fileId)
-    guard let file = editorFiles[fileId]?.file else { throw ClientFailure.invalidSnapshot }
-    try await showEditorTarget(
-      EditorNavigationTarget(caret: TextPosition(line: line, column: column), in: file))
-  }
-
-  /// Names the target before its page is read, so the view gets both together: a page without
-  /// its target is scrolled where the last one was, and the view asks for the page of that
-  /// place instead. `start` is the page to read for it when the caller knows a better one.
-  /// `other` is a second line the page has to hold, for a move with two ends.
-  func showEditorTarget(
-    _ target: EditorNavigationTarget, reading start: UInt32? = nil, and other: UInt32? = nil
-  ) async throws {
-    editorNavigationTarget = target
-    do {
-      try await loadEditorPage(
-        target.fileId, holding: target.position.line, and: other, from: start)
-    } catch {
-      // Left pending, it would move the caret when its line came into view later.
-      if editorNavigationTarget?.id == target.id { editorNavigationTarget = nil }
-      throw error
-    }
-    // A later page request won: a target left behind would move the caret whenever its line
-    // came into view.
-    if editorNavigationTarget?.id == target.id, let view = editorFiles[target.fileId],
-      let page = view.viewport
-    {
-      let line = min(target.position.line, max(view.file.lineCount, 1) - 1)
-      if line < page.fromLine || line >= page.toLine { editorNavigationTarget = nil }
-    }
-  }
-
   /// Reads the page that holds `line` when the loaded one does not. `start` is the page to read
   /// when the caller knows a better one.
-  private func loadEditorPage(
+  func loadEditorPage(
     _ fileId: String, holding line: UInt32, and other: UInt32?, from start: UInt32?
   ) async throws {
     guard let loaded = editorFiles[fileId]?.viewport else { return }

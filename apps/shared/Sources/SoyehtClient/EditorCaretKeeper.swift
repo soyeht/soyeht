@@ -59,6 +59,7 @@ import SoyehtProtocol
   public func follow(_ fileId: String, in client: EngineClient) {
     self.client = client
     guard self.fileId != fileId else { return }
+    if !waiting.isEmpty { dropWaiting() }
     self.fileId = fileId
     (away, waiting, asking, told, editedOver) = (nil, [], nil, false, nil)
     // The text on screen is another file's: nothing in it moved.
@@ -144,12 +145,13 @@ import SoyehtProtocol
   /// the place they were typed for. Returns whether the page of where it was is on its way.
   private func leave(for line: @autoclosure () -> UInt32?) -> Bool {
     guard let caret = away else { return false }
+    let isThere = caret.line == line()
+    if !isThere, !waiting.isEmpty { dropWaiting() }
     (away, told) = (nil, false)
-    if caret.line == line() {
+    if isThere {
       releaseSoon()
       return false
     }
-    waiting = []
     defer { asking = nil }
     return asking != nil
   }
@@ -204,10 +206,11 @@ import SoyehtProtocol
         asking = nil
         return
       }
-      let came = await client?.bringEditorCaret(fileId, to: caret) == true
+      await client?.bringEditorCaret(fileId, to: caret)
       guard asking == request else { return }
       asking = nil
-      if !came { dropWaiting() }
+      // Asked of where the caret now is: its line can have moved while the page was read.
+      if let place, client?.editorPage(fileId, holds: place) != true { dropWaiting() }
     }
   }
 
@@ -217,11 +220,11 @@ import SoyehtProtocol
   }
 
   /// Decided here and said after the render that may have found the keys without a page: the
-  /// caret can be back by then. Without a connection nothing is said, and nothing counts as told:
-  /// no alert is shown then, and the status bar says that the caret has no place.
+  /// caret can be back by then. The keys were typed while connected, so it is said also when the
+  /// connection ended since; it then does not count for the keys of the next connection.
   private func tell() {
-    guard !told, let client, client.connected else { return }
-    told = true
+    guard !told, let client else { return }
+    told = client.connected
     Task { client.tell(ClientFailure.editorCommand(ClientPolicy.editorKeysNotTyped)) }
   }
 
