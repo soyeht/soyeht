@@ -22,7 +22,6 @@ struct WorkspaceWindow: View {
   @State private var newPaneDraft: NewPaneDraft?
   @State private var showPairing = false
   @State private var deviceToRevoke: String?
-  @State private var taskWorkspaceId: String?
   @State private var selectedUsageProvider: UsageProvider?
   @State private var editorPaletteMode: EditorPaletteMode?
   @State private var slideShow = MacWritingSlideShowCoordinator()
@@ -262,8 +261,8 @@ struct WorkspaceWindow: View {
         WritingSectionView(
           client: client, workspaceId: workspaceId, section: section,
           onOpen: { paneId in
-            client.select(paneId)
-            navigation.select(.agents)
+            // The answer selected it, unless the person went elsewhere while it was on its way.
+            if client.selectedPaneId == paneId { navigation.select(.agents) }
           })
       } else {
         EmptyWorkspaceView(icon: "text.book.closed", title: "No workspace selected")
@@ -278,11 +277,8 @@ struct WorkspaceWindow: View {
     newPaneDraft = nil
   }
   private func selectWorkspace(_ workspaceId: String) {
-    dropNewPane(choosing: client.panes(in: workspaceId).first?.paneId)
-    taskWorkspaceId = workspaceId
-    if let pane = client.panes(in: workspaceId).first {
-      client.select(pane.paneId)
-    }
+    dropNewPane(choosing: client.paneToReturnTo(in: workspaceId)?.paneId)
+    client.selectWorkspace(workspaceId)
   }
   /// The close of a pane that waits for its answer. What asks is `PaneClosePolicy`, shared with
   /// the iPhone: a process asks, a document only while it holds unsaved changes.
@@ -315,18 +311,11 @@ struct WorkspaceWindow: View {
     }
   }
   private func closeWorkspace(_ workspaceId: String, answered question: CloseConfirmation?) {
-    let order = client.workspaces.map(\.workspaceId)
     let wasSelected = selectedTaskWorkspaceId == workspaceId
-    let replacement = WorkspaceTabStripPolicy.selectionAfterClosing(
-      workspaceId: workspaceId, orderedWorkspaceIds: order)
     if wasSelected {
       if let paneId = client.selectedPaneId { menu.paneCloses(paneId) }
-      if let replacement {
-        selectWorkspace(replacement)
-      } else {
-        taskWorkspaceId = nil
-        client.select(nil)
-      }
+      dropNewPane()
+      client.leaveWorkspace(workspaceId)
     }
     Task { @MainActor in
       let closed = await client.closeWorkspaceReportingFailure(
@@ -338,7 +327,6 @@ struct WorkspaceWindow: View {
     }
   }
   private func showTasks() {
-    taskWorkspaceId = selectedTaskWorkspaceId
     selectDestination(.tasks)
   }
   private func beginPairing() {
@@ -518,9 +506,7 @@ struct WorkspaceWindow: View {
       destination: navigation.destination)
   }
 
-  private var selectedTaskWorkspaceId: String? {
-    taskWorkspaceId ?? selectedOutline?.workspaceId ?? client.workspaces.first?.workspaceId
-  }
+  private var selectedTaskWorkspaceId: String? { client.shownWorkspaceId }
   /// Where the selected pane is; the window does not run again for its state or its phrase.
   private var selectedOutline: PaneOutline? { client.paneOutline(of: client.selectedPaneId) }
   private var railDestination: WorkspaceDestination {
@@ -535,7 +521,6 @@ struct WorkspaceWindow: View {
   }
 
   private func openNeedsYouRow(_ row: NeedsYouRow) {
-    taskWorkspaceId = row.workspaceId
     navigation.select(.agents)
     client.select(row.paneId)
   }
@@ -552,7 +537,6 @@ struct WorkspaceWindow: View {
       attentionNotifications.clearPendingRoute()
       return
     }
-    taskWorkspaceId = route.workspaceId
     navigation.select(.agents)
     client.select(route.paneId)
     NSApp.activate(ignoringOtherApps: true)
@@ -565,12 +549,13 @@ struct WorkspaceWindow: View {
         _ = try await client.openEditorFile(
           workspaceId: workspaceId, path: reference.path, line: reference.line,
           column: reference.column)
-        taskWorkspaceId = workspaceId
-        navigation.select(.editor)
+        // Not when the person went elsewhere while the engine opened it.
+        if client.shownWorkspaceId == workspaceId { navigation.select(.editor) }
       } catch {
         client.reportEditorOpenFailure(error, workspaceId: workspaceId, path: reference.path)
-        if client.editorOpenRefusal(in: workspaceId) != nil {
-          taskWorkspaceId = workspaceId
+        if client.editorOpenRefusal(in: workspaceId) != nil,
+          client.shownWorkspaceId == workspaceId
+        {
           navigation.select(.editor)
         }
       }
@@ -582,8 +567,7 @@ struct WorkspaceWindow: View {
       Task { @MainActor in
         do {
           _ = try await client.openWeb(workspaceId: workspaceId, url: target.absoluteString)
-          taskWorkspaceId = workspaceId
-          navigation.select(.web)
+          if client.shownWorkspaceId == workspaceId { navigation.select(.web) }
         } catch { client.problem = error.localizedDescription }
       }
     case .system(let target):

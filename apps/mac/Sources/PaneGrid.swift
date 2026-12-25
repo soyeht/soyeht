@@ -531,7 +531,7 @@ struct PaneLayoutNodeSurface: View {
     _ group: PaneLayoutTabGroup, geometry: PaneLayoutNodeGeometry
   ) -> some View {
     let panes = group.paneIds.compactMap { panesById[$0] }
-    let shown = panes.first { $0.paneId == client.selectedPaneId }?.paneId ?? group.paneIds.first
+    let shown = group.shownPaneId(selected: client.selectedPaneId)
     let content = group.paneRect.size
     let slot = geometry.frame.size
     let area = group.paneArea(inSlot: slot)
