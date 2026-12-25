@@ -595,6 +595,16 @@ fn execute_turn(
     }
 }
 
+/// An adapter that repeats the person's message in the turn itself does it where the file
+/// `user-echo` says: `early` (before any output) or `late` (after all of it).
+fn echo_prompt(runtime: &Runtime, session: &str, text: &str, place: &str) {
+    let echoes = std::fs::read_to_string(runtime.settings.directory.join("user-echo"));
+    if echoes.is_ok_and(|echoes| echoes == place) {
+        let saved = runtime.sessions.lock().unwrap()[session].clone();
+        runtime.replay_prompt(&saved, saved.history.len(), text);
+    }
+}
+
 /// Runs the turn `text` asks for. The session records `asked`, which differs when a test scripted
 /// the answer to a package.
 pub fn run(
@@ -628,11 +638,18 @@ pub fn run(
             json!({"sessionUpdate":"usage_update","used":1,"size":1000}),
         );
     }
+    echo_prompt(&runtime, &session, &asked, "early");
+    // An agent that is slow to say anything: its first output waits while this file is there.
+    let held = runtime.settings.directory.join("first-output.hold");
+    while held.exists() && !cancelled.load(Ordering::SeqCst) {
+        thread::sleep(Duration::from_millis(10));
+    }
     if text != "silent-no-output" {
         runtime.update(&session,json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Checking the test request."}}));
     }
     let stops_at_limit = text == STOP_AT_LIMIT;
     let output = execute_turn(&runtime, &session, &text, &cancelled);
+    echo_prompt(&runtime, &session, &asked, "late");
     let mut sessions = runtime.sessions.lock().unwrap();
     if let Some(saved) = sessions.get_mut(&session) {
         saved.history.push((asked, output));

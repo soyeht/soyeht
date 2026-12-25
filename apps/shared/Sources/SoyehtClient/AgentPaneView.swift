@@ -120,6 +120,13 @@ public struct AgentPaneView: Sendable {
     for localId in changed { stamp(localId) }
   }
 
+  /// The prompts that wait. One whose turn has started is in the transcript, and not here too.
+  mutating func setQueue(_ waiting: EngineClient.WaitingPrompts) {
+    let started = waiting.items.isEmpty ? [] : Set(messages.compactMap(\.promptId))
+    queue = waiting.items.filter { !started.contains($0.promptId) }
+    queuePaused = waiting.paused
+  }
+
   mutating func mergeTranscriptPage(_ page: PaneTranscriptResult, replacing: Bool) {
     if replacing {
       messages = []

@@ -94,10 +94,12 @@ func paneInteriorTextIsReadableInEveryPalette(theme: TerminalColorTheme) {
 
     /// The Mac app bundles these faces; the test registers them from the repository. They are the
     /// whole process's from then on, so a view measured before and again after can have two sizes:
-    /// whatever measures a view registers them first.
+    /// whatever measures a view registers them first. The app's scroller comes with them, for the
+    /// same reason: the legacy one makes the content narrower.
     static func registerFonts() {
       guard !fontsRegistered else { return }
       fontsRegistered = true
+      OverlayScrollers.preferInThisProcess()
       let fonts = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("mac/Resources/Fonts")

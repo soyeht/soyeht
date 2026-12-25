@@ -556,7 +556,7 @@ public final class EngineClient {
       }
     #endif
     if pane.mode == .agent {
-      agentPanes.noteSession(of: pane)
+      if agentPanes.noteSession(of: pane) { readShownAgent(pane.paneId) }
       avatarPanes.settle(in: self)
     }
     upsertWebPane(pane)
