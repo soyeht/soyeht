@@ -49,6 +49,15 @@
       for key in keys { try #require(try takes(key)) }
     }
 
+    /// The person selects `range` of the text.
+    func select(_ range: NSRange) { selection = range }
+
+    /// Backspace over the selection.
+    func erase() throws {
+      let change = engine.client.type("", over: selection, in: &text, caret: keeper, of: "file-1")
+      selection = NSRange(location: try #require(change).cursor, length: 0)
+    }
+
     /// Keys, which wait while the caret is not on screen.
     func press(_ keys: String) {
       for key in keys { press { _ = try $0.takes(key) } }

@@ -20,6 +20,18 @@
     case unreadable
     /// The program printed more than the caller allows.
     case tooLarge
+
+    /// What the log keeps of a failed command: its kind only, since what the program printed can
+    /// carry a path.
+    static func logKind(_ error: any Error) -> String {
+      switch error {
+      case ServiceCommandError.failed(let status, _): "status:\(status)"
+      case ServiceCommandError.timedOut: "timed_out"
+      case ServiceCommandError.unreadable: "not_text"
+      case ServiceCommandError.tooLarge: "too_large"
+      default: "run"
+      }
+    }
   }
 
   /// Runs the bundled command line. A seam so tests run no program.
@@ -104,6 +116,28 @@
         throw ServiceCommandError.unreadable
       }
       return text
+    }
+
+    /// Asks the command line to uninstall once the process `window` has ended (ADR 0118): it
+    /// starts a program of its own that waits for that, removes the services, the data when
+    /// asked, and moves this app to the Trash. It returns when that program has started.
+    public func uninstall(
+      after window: Int32, deletingData: Bool, deletingProjects: Bool = false
+    ) async throws {
+      var data = deletingData ? ["--delete-data", "--yes"] : []
+      if deletingData && deletingProjects { data.append("--delete-projects") }
+      _ = try await runner.run(
+        command,
+        arguments: profileArguments + ["uninstall"] + data
+          + ["--remove-app", "--detach", "--after", String(window)])
+    }
+
+    /// The project folders Soyeht made, when something is in them: what an uninstall keeps unless
+    /// the person asks for them too. It changes nothing.
+    public func projectFolders() async throws -> ProjectFolders? {
+      let report = try await runner.run(
+        command, arguments: profileArguments + ["uninstall", "--list-projects"])
+      return try JSONDecoder().decode(ProjectFoldersReport.self, from: report).projects
     }
 
     /// What `soyeht crash-reports ACTION` printed (ADR 0127, contract 16).

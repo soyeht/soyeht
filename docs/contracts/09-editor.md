@@ -17,6 +17,36 @@ watches the disk, keeps history); the app renders and edits.
   in a 100k-line file; project search over 1 GB in < 1 s.
 - Large files are handled in pieces (rope or piece table); highlighting is
   incremental (tree-sitter); never reparse the whole file per keystroke.
+- No key and no read waits for a parse with the engine held: `file.write` stores
+  the edit and answers, and the engine parses the text apart, one parse per file
+  at a time, the newest text last. What a client gets as `highlights`:
+  - The page of `file.open` and of `file.read` has the colors of its text when they
+    are ready, or are ready within 250 ms, which is what the request waits. Else
+    `file.read` answers with the colors of the last text parsed, moved by the edits
+    since and never past the end of a line; a line that was edited may miss some.
+    With no text parsed yet the lines have none.
+  - No event says that the colors changed. A client has them from the next page it
+    reads. The Mac and the iPhone read again after a write is acknowledged and after
+    `file.saved` and `file.changed_on_disk`; the Windows and Linux app reads again
+    after the two events. All draw the colors they hold, moved by the typing,
+    meanwhile.
+  - A parse that takes longer than 500 ms after a key, or 5 s when nobody is typing
+    or the file has no colors yet, is given up, with one line in the log
+    (`engine.editor_syntax_given_up`). The file has no colors then, or the older ones
+    if somebody typed meanwhile, until it has been left alone for 2 s (longer each
+    time it fails again) and is parsed in time.
+  - A text longer than 2 MB (`PARSED_TEXT_BYTES`) is never parsed: it is shown
+    without colors.
+  - A page of a version or of a text in a conflict is parsed for its request alone,
+    and has no colors when that takes more than 500 ms.
+  - A `file.read` that names a `revision` and waited for colors answers
+    `stale_version` when a key landed meanwhile, as it does for any older revision.
+  - A text is parsed when a page of it is asked for, and from then on when somebody
+    types in it, never because its tab is open. The engine keeps the colors of the
+    files last used, at most eight with 2 MB of text together. The next page of another
+    file has its text parsed again. For a moment there is more in memory: up to four
+    parses run at once, each of a text of at most 2 MB, and the trees that were let go
+    of wait for the job that frees them.
 - While no language server runs for a file, a key makes one durable write, once
   the file is noted: the draft. The engine stores once that the file is open for
   the server, not each revision of it, and tells the server the text it has when
@@ -52,8 +82,9 @@ watches the disk, keeps history); the app renders and edits.
 **Editing**
 7. Syntax highlighting (tree-sitter) for Rust, Swift, TypeScript, Python,
    JSON and shell; plain text for everything else. Markdown is plain text here,
-   in the code pane and in a writing document: the engine never parses it, so a
-   key costs the same however long the prose is.
+   in the code pane and in a writing document: the engine never parses it. A key
+   still copies the text once and stores the draft, so it costs more in a longer
+   one.
 8. Multi-cursor: `Cmd+D` selects the next occurrence, `Opt+click` adds a cursor.
 9. Auto-close brackets and quotes, auto-indent, toggle line comment (`Cmd+/`).
 9a. Undo and redo (`Cmd+Z`, `Cmd+Shift+Z`, Vim `u`) over an engine-owned,
@@ -91,6 +122,21 @@ watches the disk, keeps history); the app renders and edits.
     place the view draws the caret instead: in the code view and in a writing pane it waits until
     the caret's page is read and is done there. When that page does not come, or more than 1,000 keys wait for it,
     the client says once that not everything typed was added.
+9f. Undo and Redo of a writing pane (text, screenplay, presentation) are the history of item 9a,
+    asked with `file.undo` and `file.redo` as by the code view: on the Mac `Cmd+Z`, `Cmd+Shift+Z`
+    and the Edit menu, on iPhone and iPad a keyboard's keys and the system's own Undo and Redo. A
+    writing view has no undo of its own, which would show text the engine does not have. One step
+    is what the engine's history makes it: the writes at most 300 ms apart, so a burst of typing,
+    with a Return or a format that came within it; a screenplay or a presentation has no step of
+    its own for a key or an element. The engine keeps at most 200 steps and 16 MiB a file. What was
+    typed and is still on its way is written first; when the engine refuses it, nothing is undone.
+    Without a connection, or when the engine refuses, the text does not change and the person is
+    told. The caret goes where the change was made, and the pane keeps the lines above it. No key
+    is taken from the moment Undo or Redo is asked until the pane shows what it left: a key pressed
+    then is dropped, no composed text is begun, and a format or a change of take is refused. When
+    that page cannot be read, each key says so and asks for it again, as after a refused edit.
+    While text is composed no Undo or Redo is asked. The menu never dims them, and `Cmd+Shift+Z`
+    with nothing to redo zooms the pane, both as in the code view.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
@@ -223,7 +269,8 @@ watches the disk, keeps history); the app renders and edits.
       and never because of a key. The other writing panes (presentations, the iPhone and the iPad)
       show the page of the caret.
       A scene of the list, and a slide on the Mac, is a jump as in 9c: the caret goes to its first
-      line, so it is the page of the caret that is read.
+      line, so it is the page of the caret that is read. The jump is made once, also when the page
+      holds the line: no later drawing of the pane moves the caret again.
     - A writing pane has no status bar: without a connection, a key for a caret that is not on
       the page is not typed, and the client says so at each key.
     - A page does not replace text that is being composed. On the Mac an accent of a dead key and

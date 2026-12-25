@@ -141,6 +141,7 @@ fn a_terminal_with_a_harness_is_asked_for_in_its_workspaces_folder() {
             workspace_id: "w".into(),
             harness: Some("registry.zeta".into()),
             cwd: Some("/work".into()),
+            size: None,
             ticket: 7,
         })
     );

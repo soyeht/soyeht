@@ -14,6 +14,7 @@ public enum MacSheetKind: String, CaseIterable, Equatable, Sendable {
   case editorDiscard
   case question
   case projectTrust
+  case uninstall
   case moveSession
   case needsYou
   case newTask
@@ -102,6 +103,7 @@ public struct MacSheetLayoutPolicy: Equatable, Sendable {
     case .editorPalette: (Double(DesignTokens.Layout.editorPaletteWidth), nil)
     case .reviewComment: (480, nil)
     case .editorDiscard, .projectTrust, .question: (420, nil)
+    case .uninstall: (Double(DesignTokens.Sheet.width), nil)
     case .moveSession: (DesignTokens.Layout.taskSheetWidth, nil)
     case .needsYou: (Double(DesignTokens.Layout.needsYouPickerWidth), nil)
     case .newTask: (Double(DesignTokens.Layout.newTaskSheetWidth), nil)

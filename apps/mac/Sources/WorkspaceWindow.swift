@@ -9,6 +9,7 @@ struct WorkspaceWindow: View {
   @Environment(AgentAttentionNotifications.self) private var attentionNotifications
   @Environment(WebLinkPreferences.self) private var webLinkPreferences
   @Environment(CrashNotice.self) private var crashNotice
+  @Environment(EditorInputPreferences.self) private var editorPreferences
   @Bindable var client: EngineClient
   let machines: MachineRegistry
   let webHost: MacWebHost
@@ -205,7 +206,8 @@ struct WorkspaceWindow: View {
     .modifier(
       PaneKeysHost(
         zoom: $zoom, client: client, workspaceId: selectedTaskWorkspaceId, viewport: contentSize,
-        facts: paneFacts, onNew: presentNewPane, onSplit: presentSplit, onClose: askToClosePane)
+        facts: paneFacts, onNew: presentNewPane, onSplit: { presentSplit($0, $1, on: contentSize) },
+        onClose: askToClosePane)
     )
   }
 
@@ -226,6 +228,9 @@ struct WorkspaceWindow: View {
   }
 
   @ViewBuilder private func workspaceContent(viewportSize: CGSize) -> some View {
+    let split = { (paneId: String, axis: PaneSplitAxis) in
+      presentSplit(paneId, axis, on: viewportSize)
+    }
     switch navigation.destination {
     case .tasks:
       if let workspaceId = selectedTaskWorkspaceId {
@@ -240,26 +245,26 @@ struct WorkspaceWindow: View {
         layoutPersistenceEnabled: !slideShow.isPresenting,
         newPane: newPanePresentation, zoomedPaneId: zoom.shown(focused: client.selectedPaneId),
         onClose: askToClosePane, onNewPane: presentNewPane,
-        onSplit: presentSplit, onTasks: showTasks)
+        onSplit: split, onTasks: showTasks)
     case .terminal:
       PaneGrid(
         client: client, machines: machines, webHost: webHost,
         workspaceId: selectedTaskWorkspaceId, mode: .terminal, viewportSize: viewportSize,
         layoutPersistenceEnabled: !slideShow.isPresenting,
         onClose: askToClosePane, onNewPane: presentNewPane,
-        onSplit: presentSplit, onTasks: showTasks)
+        onSplit: split, onTasks: showTasks)
     case .editor:
       PaneGrid(
         client: client, machines: machines, webHost: webHost,
         workspaceId: selectedTaskWorkspaceId, mode: .editor, viewportSize: viewportSize,
         layoutPersistenceEnabled: !slideShow.isPresenting,
         onClose: askToClosePane, onNewPane: presentNewPane,
-        onSplit: presentSplit, onTasks: showTasks)
+        onSplit: split, onTasks: showTasks)
     case .web:
       WebWorkspace(
         client: client, machines: machines, webHost: webHost,
         workspaceId: selectedTaskWorkspaceId, viewportSize: viewportSize,
-        onClose: askToClosePane, onNewPane: presentNewPane, onSplit: presentSplit,
+        onClose: askToClosePane, onNewPane: presentNewPane, onSplit: split,
         onTasks: showTasks)
     case .phone:
       phoneWorkspace
@@ -378,8 +383,9 @@ struct WorkspaceWindow: View {
     }
   }
   /// A split opens a pane beside the pane at once, as tmux does (`PaneSplitPolicy`); only a
-  /// writing pane asks what its companion is.
-  private func presentSplit(_ paneId: String, _ axis: PaneSplitAxis) {
+  /// writing pane asks what its companion is. A new shell starts at the size its half of the
+  /// stage, `viewport`, gives it.
+  private func presentSplit(_ paneId: String, _ axis: PaneSplitAxis, on viewport: CGSize) {
     zoom.leave()
     guard let anchor = client.panes.first(where: { $0.paneId == paneId }) else { return }
     let place = navigation.destination
@@ -388,11 +394,14 @@ struct WorkspaceWindow: View {
       return
     }
     newPaneDraft = nil
+    let room = MacPaneLayoutMetrics.newTerminalRoom(
+      viewport: viewport, projectPanel: editorPreferences.projectPanel(for: anchor.workspaceId),
+      terminalsOnly: place == .terminal)
     Task { @MainActor in
       do {
         try await client.split(
           paneId, axis: axis == .columns ? .horizontal : .vertical,
-          sizing: MacPaneLayoutMetrics.sizing, in: place)
+          sizing: MacPaneLayoutMetrics.sizing, in: place, room: room)
       } catch {
         let reason = error.localizedDescription
         client.problem = "Couldn't split the pane. The layout was not changed: \(reason)"

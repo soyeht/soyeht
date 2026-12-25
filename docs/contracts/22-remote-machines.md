@@ -448,6 +448,9 @@ answer) counts as the machine staying listed. When the machine cannot be reached
 all the same and says that this computer stays in that machine's list of devices until it is revoked
 there (`machineRemoveStillListed`).
 
+An uninstall from the window that deletes the data asks every paired machine the same way, all at
+once and under one deadline; contract 13, section 7, says what is kept of one that does not answer.
+
 **On an engine that asks for the person's code** (Linux, ADR 0164), two rules of that decision reach
 a computer, and the client says them where they bite:
 
