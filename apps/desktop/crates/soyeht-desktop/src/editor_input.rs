@@ -393,7 +393,7 @@ impl Workbench {
             .file_of_pane_mut(pane_id)
             .map(|file| {
                 let from = file.selection.range().start;
-                file.find(query, from, true, true)
+                file.find(query, from, true)
             })
             .unwrap_or_default();
         self.run_effects(effects);
@@ -437,7 +437,7 @@ impl Workbench {
             .map(|file| {
                 let range = file.selection.range();
                 let from = if forward { range.end } else { range.start };
-                file.find(query, from, forward, true)
+                file.find(query, from, forward)
             })
             .unwrap_or_default()
     }

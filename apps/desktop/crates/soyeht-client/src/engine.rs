@@ -29,6 +29,7 @@ use crate::{
     paging, pairing, preferences,
     rpc::Rpc,
     session::EventSink,
+    state::State,
     web_host::Host,
     writing,
 };
@@ -331,6 +332,23 @@ impl Engine {
             return Ok(());
         }
         Ok(queue.try_send(command)?)
+    }
+
+    /// [`send`](Self::send) for a command whose answer `state` waits for: a read of the harness
+    /// list is marked there as running, or as failed when the queue refuses it. A caller that
+    /// applies the answers on another thread holds `state` locked across this, so no answer is
+    /// applied before its read is marked.
+    pub fn send_for(&self, state: &mut State, command: Command) -> Result<()> {
+        let reads_harnesses = matches!(command, Command::LoadHarnesses { .. });
+        let sent = self.send(command);
+        if reads_harnesses {
+            if sent.is_ok() {
+                state.harness_read_started();
+            } else {
+                state.harness_read_refused();
+            }
+        }
+        sent
     }
 
     /// Drops the current connection so the supervisor reconnects and starts again from a fresh

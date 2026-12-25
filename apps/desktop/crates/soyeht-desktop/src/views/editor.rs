@@ -23,7 +23,7 @@ use soyeht_protocol::{
     EditorLanguage, Pane,
     client_policy::{
         EDITOR_DISCARD_FAILED, EDITOR_DISCARD_KEEP, EDITOR_DISCARD_NOTE, EDITOR_DISCARD_QUESTION,
-        EDITOR_EDITS_DISCARD, EDITOR_SAVE_AGAIN, TRY_AGAIN,
+        EDITOR_EDITS_DISCARD, EDITOR_SAVE_AGAIN, RETRY, TRY_AGAIN,
     },
 };
 
@@ -243,14 +243,9 @@ impl Workbench {
             Some(SharedString::from(reason)),
         )
         .child(
-            button(
-                id("editor-retry", pane_id),
-                Role::Secondary,
-                "Retry",
-                palette,
-            )
-            .own_press()
-            .on_click(acting(cx, pane_id, Workbench::retry_editor_load)),
+            button(id("editor-retry", pane_id), Role::Secondary, RETRY, palette)
+                .own_press()
+                .on_click(acting(cx, pane_id, Workbench::retry_editor_load)),
         )
         .into_any_element()
     }

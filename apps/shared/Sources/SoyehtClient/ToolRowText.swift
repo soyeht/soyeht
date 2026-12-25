@@ -142,3 +142,19 @@ struct ToolRowText: Equatable, Sendable {
     return out
   }
 }
+
+extension ToolStatus {
+  /// The word at the end of a tool call's row (`contracts/vectors/tool-rows.json`, `statuses`). A
+  /// call that was running when its turn was cancelled reads cancelled, never done; a status this
+  /// build does not know shows no word.
+  var rowWord: String {
+    switch self {
+    case .pending: "pending"
+    case .in_progress: "● running"
+    case .completed: "✓ done"
+    case .failed: "✕ failed"
+    case .cancelled: "■ cancelled"
+    case .unknown: ""
+    }
+  }
+}

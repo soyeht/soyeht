@@ -86,6 +86,10 @@ pub fn is_repository_control(root: &Path, path: &Path) -> bool {
 /// the agent with the same code whichever of the two checks refused.
 const CONTROL_REFUSAL: &str = "A repository's .git folder is not written by an agent";
 
+pub(crate) fn control_refusal() -> Error {
+    invalid(CONTROL_REFUSAL)
+}
+
 /// Whether `error` is the refusal of a write into a repository's control folder.
 pub fn is_control_refusal(error: &Error) -> bool {
     matches!(error, Error::InvalidParams(message) if message == CONTROL_REFUSAL)
@@ -128,7 +132,7 @@ pub fn write(root: &Path, path: &Path, content: &str) -> Result<()> {
 pub fn write_with_key(root: &Path, path: &Path, content: &str, operation: &str) -> Result<()> {
     // The effect refuses these first; this is the check that holds for any other caller.
     if is_repository_control(root, path) {
-        return Err(invalid(CONTROL_REFUSAL));
+        return Err(control_refusal());
     }
     let operation =
         Uuid::parse_str(operation).map_err(|_| invalid("invalid write operation identity"))?;
