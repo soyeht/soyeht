@@ -145,7 +145,8 @@
           try await advance(reader, from: state)
         }
         return WebReadCapture(
-          image: try reader.stitched(images, tiles, width: pointsWidth), text: accumulator.text,
+          image: try WebPageReader.stitched(images, tiles, width: pointsWidth),
+          text: accumulator.text,
           links: accumulator.links, screens: images.count, endOfPage: endOfPage,
           truncated: accumulator.truncated)
       }
@@ -225,6 +226,20 @@
       }
     }
 
+    /// A snapshot of a view made no larger than the pixel budget, by the rule of a read's joined
+    /// picture. A snapshot holds the screen's pixels, two or more to a point, so the budget is
+    /// counted in those. It keeps its size in points.
+    public static func withinBudget(_ snapshot: NSImage) throws -> NSImage {
+      guard let pixels = snapshot.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+        throw ClientFailure.webHost(.internal_error, "The page snapshot could not be read.")
+      }
+      guard Double(pixels.width) * Double(pixels.height) > pixelBudget else { return snapshot }
+      let whole = WebReadTile(offset: 0, height: snapshot.size.height)
+      let bounded = try stitched([pixels], [whole], width: snapshot.size.width)
+      bounded.size = snapshot.size
+      return bounded
+    }
+
     /// The picture of the scroller's visible box (the whole view for a document that scrolls).
     private func tile(_ box: PageState.Box, zoom: Double) async throws -> (
       image: CGImage, points: CGSize
@@ -244,7 +259,7 @@
       return (cgImage, image.size)
     }
 
-    private func stitched(_ images: [CGImage], _ tiles: [WebReadTile], width: Double) throws
+    private static func stitched(_ images: [CGImage], _ tiles: [WebReadTile], width: Double) throws
       -> NSImage
     {
       let layout = WebReadStitch.strips(tiles)
@@ -253,9 +268,9 @@
       }
       let scale = WebReadStitch.outputScale(
         width: width, height: layout.height, nativeScale: Double(first.width) / width,
-        pixelBudget: Self.pixelBudget)
-      let pixelsWide = max(1, Int((width * scale).rounded()))
-      let pixelsHigh = max(1, Int((layout.height * scale).rounded()))
+        pixelBudget: pixelBudget)
+      let pixelsWide = WebReadStitch.outputSide(points: width, scale: scale)
+      let pixelsHigh = WebReadStitch.outputSide(points: layout.height, scale: scale)
       guard
         let context = CGContext(
           data: nil, width: pixelsWide, height: pixelsHigh, bitsPerComponent: 8, bytesPerRow: 0,

@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     Command, Effect, Event, Snapshot, State,
-    editor::{EditorCommand, EditorEvent, Unsent},
+    editor::{Because, EditorCommand, EditorEvent, Unsent},
     testing::{answer, event, fail_write, pane_json, stored_layout, workspace},
 };
 use serde_json::{Value, json};
@@ -480,7 +480,7 @@ fn a_format_waits_for_edits_that_then_fail_and_is_dropped() {
     state.writing_retype("p1", "alpha beta?", (11, 11)).unwrap();
     assert!(sent_writing(&bold_first_word(&mut state, "alpha beta?")).is_empty());
     // The write fails: the text the range was chosen on is gone, so the format is not sent.
-    let failed = fail_write(&mut state, "f1", Unsent::Refused);
+    let failed = fail_write(&mut state, "f1", Unsent::Refused(Because::Other));
     assert!(sent_writing(&failed).is_empty(), "{failed:?}");
     assert!(reads(&failed));
 }
