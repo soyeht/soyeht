@@ -27,7 +27,10 @@ watches the disk, keeps history); the app renders and edits.
 **Navigation**
 1. Command palette (`Cmd+Shift+P`) and open file by name (`Cmd+P`), fuzzy.
 2. "Search everywhere" (double Shift): files, symbols, commands and settings
-   in one box.
+   in one box. Double Shift is two taps of Shift alone, the second pressed within
+   0.35 s of the first. A tap lasts no longer than that. Any other key, modifier,
+   mouse button or scroll during a tap or between the two ends it, so capitals
+   and shortcuts never open the box. Caps Lock may be on.
 3. Project-wide search with replace, results grouped by file, click goes to
    the line.
 4. Go to definition (`Cmd+click`) and find references.
