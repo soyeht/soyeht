@@ -269,7 +269,13 @@ mod tests {
     ) {
         let workbench = typed_offline(cx);
         let window = testing::draw(cx, &workbench);
+        // Something else has the keyboard: the question takes it.
+        let elsewhere = workbench.update(window, |_, cx| cx.focus_handle());
+        window.update(|window, cx| window.focus(&elsewhere, cx));
         ask(window, &workbench);
+        workbench.update_in(window, |this, window, cx| {
+            assert_eq!(window.focused(cx), Some(this.focus.clone()));
+        });
         let Quit::Asking(message) = rule(window, &workbench) else {
             panic!("not asked");
         };
