@@ -1,0 +1,224 @@
+//! A test that shows a call did not wait by comparing a wall clock with a fake that sleeps fails
+//! whenever a loaded host stalls for that long, with no fault in the engine. Such a test holds
+//! its double at `test_panes::Gate` instead, and the call returns while the gate is closed.
+//!
+//! So every upper bound on an elapsed time in a test of the engine is listed here: `elapsed() <`
+//! and `elapsed() <=` whatever stands to the right, and the same two on a name that the function
+//! bound with `let name = since.elapsed();`. It does not see a comparison written the other way
+//! round (`bound > elapsed`), one on a number taken from the time (`.as_millis() <`), a deadline
+//! made with `Instant`, a time that comes through a return, a field or a helper, a test outside
+//! `soyeht-engine/src`, or an indented test module inside production code.
+
+use super::{engine_root, is_test_module, rust_files, shipped, test_modules};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+};
+
+/// A file under `src`, a function of it, how many bounds it has, and why they are listed.
+type Listed = (&'static str, &'static str, usize, &'static str);
+
+/// The bounds that stay: they only end a wait that would not end, or the time is what the test
+/// is about, with room for a stalled host.
+const KEPT: &[Listed] = &[
+    (
+        "agents/environment/probe.rs",
+        "a_background_stdout_holder_cannot_extend_the_probe_deadline",
+        1,
+        "the time is the property: a program holds the shell's output for 30 s and the probe ends \
+         at its own deadline of 3 s",
+    ),
+    (
+        "avatars/build/frames.rs",
+        "a_program_runs_no_longer_than_the_time_the_job_has_left",
+        1,
+        "the time is the property: the program would run 30 s and the job has 1 s left",
+    ),
+    (
+        "last_follow_ups.rs",
+        "a_supervisor_that_does_not_answer_holds_the_exit_for_one_bound_not_one_a_round",
+        1,
+        "the time is the property: one wait of 2 s in all, and the bound of twice that is under \
+         the 6 s of a wait in each round",
+    ),
+    (
+        "pairing/peer_tests/revoked_tests.rs",
+        "a_device_that_never_reads_its_answer_loses_the_connection_at_the_deadline",
+        1,
+        "the clock is tokio's and paused: it measures the 5 s deadline of the last frame, not the \
+         host",
+    ),
+    (
+        "terminal_foreground/tests/stuck_disk.rs",
+        "apply_until",
+        1,
+        "it only ends a wait for work that never comes",
+    ),
+    (
+        "terminal_writes/tests.rs",
+        "an_engine_that_stops_gives_up_on_time_while_other_jobs_keep_ending",
+        1,
+        "the clock is tokio's and paused: the bound on a stop is the property, and a stalled host \
+         does not move it",
+    ),
+    (
+        "usage/terminal.rs",
+        "a_lock_left_by_a_session_that_ended_blocks_nobody",
+        1,
+        "the time is the property: a lock that no process holds does not delay the session",
+    ),
+    (
+        "usage/terminal.rs",
+        "a_session_is_driven_and_leaves_nothing_behind",
+        1,
+        "the time is the property: the program stays 30 s after its panel, and the session stops \
+         it instead of waiting for it",
+    ),
+    (
+        "usage/terminal.rs",
+        "assert_a_panic_still_stops_the_child",
+        1,
+        "the time is the property: a panic ends the session before its limit of 10 s and the \
+         program's 30 s",
+    ),
+];
+
+/// The name of the function `line` begins, if it begins one.
+fn function_name(line: &str) -> Option<&str> {
+    let (before, after) = line.split_once("fn ")?;
+    before
+        .split_whitespace()
+        .all(|word| word == "async" || word.starts_with("pub"))
+        .then(|| after.split(['(', '<']).next())?
+}
+
+fn in_a_name(character: char) -> bool {
+    character.is_alphanumeric() || character == '_'
+}
+
+/// How many times `code` asks whether `value` is less than something, or at most something.
+fn upper_bounds(code: &str, value: &str) -> usize {
+    [" < ", " <= "]
+        .iter()
+        .map(|less| {
+            code.match_indices(&format!("{value}{less}"))
+                .filter(|(at, _)| !code[..*at].ends_with(in_a_name))
+                .count()
+        })
+        .sum()
+}
+
+/// The names `code` gives to an elapsed time, as `let name = since.elapsed();` does.
+fn elapsed_names(code: &str) -> BTreeSet<&str> {
+    code.split(';')
+        .filter_map(|statement| statement.strip_suffix(".elapsed()")?.rsplit_once("let "))
+        .filter_map(|(_, binding)| {
+            let binding = binding.strip_prefix("mut ").unwrap_or(binding);
+            binding.split(|c| !in_a_name(c)).next()
+        })
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// The functions of `test_code` that bound an elapsed time, each with how many times. Line breaks
+/// do not hide a bound, and a comment line does not make one.
+fn clock_bounds(test_code: &str) -> Vec<(&str, usize)> {
+    let mut functions = vec![("", String::new())];
+    let lines = test_code.lines().map(str::trim_start);
+    for line in lines.filter(|line| !line.starts_with("//")) {
+        if let Some(name) = function_name(line) {
+            functions.push((name, String::new()));
+        }
+        if let Some((_, code)) = functions.last_mut() {
+            for word in line.split_whitespace() {
+                code.push_str(word);
+                code.push(' ');
+            }
+        }
+    }
+    functions
+        .iter()
+        .map(|(name, code)| {
+            // The words are one space apart, so a binding over two lines ends in ` .elapsed()`.
+            let named = elapsed_names(code)
+                .iter()
+                .map(|bound_to| upper_bounds(code, bound_to))
+                .sum::<usize>();
+            (*name, upper_bounds(code, "elapsed()") + named)
+        })
+        .filter(|(_, bounds)| *bounds > 0)
+        .collect()
+}
+
+#[test]
+fn every_upper_bound_on_an_elapsed_time_in_an_engine_test_is_listed() {
+    let sources = engine_root().join("soyeht-engine").join("src");
+    let mut files = Vec::new();
+    rust_files(&sources, &mut files);
+    let test_modules = test_modules(&files);
+    let mut found = BTreeMap::new();
+    for file in &files {
+        let source = fs::read_to_string(file).unwrap();
+        let test_code = if is_test_module(file, &test_modules) {
+            &source
+        } else {
+            &source[shipped(&source).len()..]
+        };
+        let relative = file.strip_prefix(&sources).unwrap().to_string_lossy();
+        let relative = relative.replace('\\', "/");
+        for (function, bounds) in clock_bounds(test_code) {
+            *found
+                .entry((relative.clone(), function.to_owned()))
+                .or_insert(0) += bounds;
+        }
+    }
+    let listed: BTreeMap<_, _> = KEPT
+        .iter()
+        .map(|(file, function, bounds, _)| (((*file).to_owned(), (*function).to_owned()), *bounds))
+        .collect();
+    assert_eq!(listed.len(), KEPT.len(), "listed twice");
+    assert_eq!(
+        found, listed,
+        "a test of soyeht-engine bounds an elapsed time and is not listed, or a listed bound is no \
+         longer there. To show that a call did not wait, hold the double at test_panes::Gate and \
+         let the call return while the gate is closed. Remove the entry of a bound that is gone"
+    );
+}
+
+#[test]
+fn the_clock_rule_counts_what_it_says_it_counts() {
+    let code = "fn one_line() { assert!(t.elapsed() < Duration::from_millis(1)); }\n\
+        async fn split_over_lines<T>() {\n\
+        assert!(t.elapsed()\n\
+        <= std::time::Duration::from_millis(1));\n\
+        }\n\
+        // t.elapsed() < Duration::from_millis(1)\n\
+        fn bounds_that_are_not_milliseconds() {\n\
+        assert!(t.elapsed() < delay);\n\
+        assert!(t.elapsed() < Duration::from_secs(30), \"never\");\n\
+        }\n\
+        fn through_a_name() {\n\
+        let waited = started\n\
+        .elapsed();\n\
+        let mut tick: Duration = t.elapsed();\n\
+        assert!(waited < SLOW / 3);\n\
+        assert!(tick <= bound);\n\
+        assert!(unwaited < bound);\n\
+        }\n\
+        fn what_it_does_not_see() {\n\
+        assert!(t.elapsed() >= delay);\n\
+        assert!(bound > t.elapsed());\n\
+        assert!(t.elapsed().as_millis() < 5);\n\
+        let (reply, took) = timed(t);\n\
+        assert!(took < bound);\n\
+        }\n";
+    assert_eq!(
+        clock_bounds(code),
+        [
+            ("one_line", 1),
+            ("split_over_lines", 1),
+            ("bounds_that_are_not_milliseconds", 2),
+            ("through_a_name", 2),
+        ]
+    );
+}

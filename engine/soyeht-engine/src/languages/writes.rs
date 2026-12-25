@@ -2,12 +2,14 @@
 //!
 //! They go out one at a time, in the order they were made and in parts the supervisor takes: a
 //! change carries the whole text of its document, and a process that is busy takes less than it is
-//! given. A part has the key of its write and where it starts, and is confirmed only once the write is
-//! over, so an engine that starts again sends the same parts and gets the receipts of the ones that
-//! arrived.
+//! given. A part has the key of its write, where it starts and how many times the process took
+//! nothing there. It is confirmed only once the write is over, so an engine that starts again sends
+//! the same parts and gets the receipts of the ones that arrived. A key is never used again after it
+//! was confirmed: the supervisor would take the same part twice.
 //!
-//! A new change of a document takes the place of a pending one when nothing was asked after that
-//! one. With no link none can go out and no query is taken, so it takes the place of all of them.
+//! A new change of a document takes the place of a pending one when only changes of documents
+//! follow that one, so a request is answered about the text it was made for. With no link none can
+//! go out and no query is taken, so it takes the place of all of them.
 //! The oldest pending write always stays: a part of it may have gone out, from this engine or from
 //! the one before, and the process waits for the rest. The new change gets a new operation key,
 //! because the supervisor may hold a receipt for the old one with other bytes, and so it goes out
@@ -20,24 +22,45 @@ use crate::errors::{self, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
+use soyeht_platform::log::streak::Streak;
 use soyeht_protocol::limits;
 use soyeht_store::editor::EditorFile;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-/// How long a process may take nothing of what it is written before it counts as failed.
-const STALLED_MS: i64 = 30_000;
+/// The wait after a process took nothing: 20 ms, twice as long each time up to this long.
+const PACE_BASE_MS: i64 = 10;
+const PACE_CAP_MS: i64 = 500;
+/// How many times in a row a process may take nothing before it counts as failed: the waits between
+/// them are together about 30 s. Tries are counted and not time, because no time passes for the
+/// process while the link is gone, and an engine that starts again gets the same answers again first.
+const STALLED_TRIES: u32 = 64;
 
 /// How far the oldest pending write has gone.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(super) struct Sending {
     /// The key of the write, empty when none has begun.
     write: String,
     bytes: Vec<u8>,
     sent: usize,
-    /// The keys of the parts the process took, to be confirmed when the write is over.
+    /// The keys of the parts sent, to be confirmed when the write is over.
     taken: Vec<String>,
-    stalled_since_ms: Option<i64>,
+    /// The times in a row the process took nothing, and when it is tried again.
+    nothing: Streak,
+    next_try_ms: Option<i64>,
+}
+
+impl Default for Sending {
+    fn default() -> Self {
+        Self {
+            write: String::new(),
+            bytes: Vec::new(),
+            sent: 0,
+            taken: Vec::new(),
+            nothing: Streak::retrying(PACE_BASE_MS, PACE_CAP_MS),
+            next_try_ms: None,
+        }
+    }
 }
 
 /// Stores the pending writes, or, when they are together more than a checkpoint takes, only their
@@ -56,12 +79,13 @@ fn bytes_of(writes: &BTreeMap<String, String>) -> usize {
     writes.values().map(String::len).sum()
 }
 
-/// The key of the part of `write` that starts at `start`.
-fn part_key(write: &str, start: usize) -> String {
-    if start == 0 {
-        write.to_owned()
-    } else {
-        format!("{write}:{start}")
+/// The key of the part of `write` that starts at `start`, of which the process took nothing `nothing`
+/// times.
+fn part_key(write: &str, start: usize, nothing: u32) -> String {
+    match (start, nothing) {
+        (0, 0) => write.to_owned(),
+        (_, 0) => format!("{write}:{start}"),
+        _ => format!("{write}:{start}:{nothing}"),
     }
 }
 
@@ -79,11 +103,13 @@ impl Server {
     pub(super) fn add_pending_write(&mut self, encoded: String, value: &Value, linked: bool) {
         let operation_key = self.next_write_key();
         if let Some(uri) = soyeht_lsp::changed_document(value) {
-            let last = self.pending_writes.keys().next_back().cloned();
             let oldest = self.pending_writes.keys().next().cloned();
+            let changes = &self.pending_changes;
+            let mut writes = self.pending_writes.keys().rev();
+            let last_other = writes.find(|key| !changes.contains_key(*key)).cloned();
             let writes = &mut self.pending_writes;
             self.pending_changes.retain(|key, changed| {
-                let useless = !linked || last.as_ref() == Some(key);
+                let useless = !linked || last_other.as_ref().is_none_or(|other| key > other);
                 let replaced = useless && changed == uri && oldest.as_ref() != Some(key);
                 if replaced {
                     writes.remove(key);
@@ -135,23 +161,29 @@ impl Server {
         self.pending_writes.values().any(String::is_empty)
     }
 
-    /// Whether the supervisor must keep the receipt `operation_key`: a part of a write that is
-    /// to be sent again under the same keys.
-    pub(super) fn holds_receipt(&self, operation_key: &str) -> bool {
+    /// Notes the receipt `operation_key`, which the supervisor holds, when it is of a part of a
+    /// write that is to be sent again under the same keys, and says whether it is.
+    pub(super) fn keeps_receipt(&mut self, operation_key: &str) -> bool {
         let write = operation_key.split(':').next().unwrap_or(operation_key);
-        self.pending_writes
-            .get(write)
-            .is_some_and(|bytes| !bytes.is_empty())
+        let pending = self.pending_writes.get(write);
+        let kept = pending.is_some_and(|bytes| !bytes.is_empty());
+        if kept {
+            self.held_receipts.insert(operation_key.to_owned());
+        }
+        kept
     }
 
-    /// The receipts the supervisor may hold for the pending writes, for when they are dropped.
+    /// The receipts the supervisor may hold for the pending writes, for when they are dropped: of
+    /// this engine, and of the one before, which sent parts this one has not come to.
     pub(super) fn receipts(&self) -> Vec<String> {
-        let mut receipts = self.sending.taken.clone();
+        let mut receipts = self.held_receipts.clone();
+        receipts.extend(self.sending.taken.iter().cloned());
         receipts.extend(self.next_part());
-        receipts
+        receipts.into_iter().collect()
     }
 
     pub(super) fn forget_writes(&mut self) {
+        self.held_receipts.clear();
         self.pending_writes.clear();
         self.pending_changes.clear();
         self.sending = Sending::default();
@@ -160,8 +192,18 @@ impl Server {
     /// The key of the part that goes out next, or is on its way.
     pub(super) fn next_part(&self) -> Option<String> {
         let write = self.pending_writes.keys().next()?;
-        let begun = self.sending.write == *write;
-        Some(part_key(write, if begun { self.sending.sent } else { 0 }))
+        if self.sending.write != *write {
+            return Some(part_key(write, 0, 0));
+        }
+        let nothing = self.sending.nothing.attempts();
+        Some(part_key(write, self.sending.sent, nothing))
+    }
+
+    /// When a process that took nothing is tried again; `None` when nothing has to be waited for.
+    pub(super) fn write_due_ms(&self, now: i64) -> Option<i64> {
+        let due = self.sending.next_try_ms?;
+        // A wait longer than the longest is of a clock that went back.
+        (now < due && due - now <= PACE_CAP_MS).then_some(due)
     }
 
     /// The bytes of the part that goes out next.
@@ -197,24 +239,25 @@ impl Server {
             ));
         }
         let sending = &mut self.sending;
-        if accepted == 0 && attempted > 0 {
-            // The process reads nothing now. The same part is sent again, so its receipt goes.
-            let since = *sending.stalled_since_ms.get_or_insert(now);
-            if now.saturating_sub(since) >= STALLED_MS {
-                return Err(errors::ptyd_unavailable(
-                    "Language server stopped reading its input",
-                ));
-            }
-            return Ok((false, vec![part.to_owned()]));
-        }
-        sending.stalled_since_ms = None;
-        sending.sent += accepted;
         sending.taken.push(part.to_owned());
+        if accepted == 0 && attempted > 0 {
+            // The process reads nothing now. What it did not take goes again, under another key.
+            sending.nothing.fail("nothing");
+            if sending.nothing.attempts() >= STALLED_TRIES {
+                return Err(errors::lsp(soyeht_lsp::Error::Stalled));
+            }
+            sending.next_try_ms = Some(now.saturating_add(sending.nothing.next_delay_ms()));
+            return Ok((false, Vec::new()));
+        }
+        sending.nothing.succeed();
+        sending.next_try_ms = None;
+        sending.sent += accepted;
         if sending.sent < sending.bytes.len() {
             return Ok((false, Vec::new()));
         }
         let over = std::mem::take(sending);
         self.pending_writes.remove(&over.write);
+        self.held_receipts.retain(|held| !over.taken.contains(held));
         Ok((true, over.taken))
     }
 }
