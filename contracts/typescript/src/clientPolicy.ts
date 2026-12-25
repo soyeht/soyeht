@@ -170,6 +170,12 @@ export const clientPolicy = {
     "addressOpeners": "([{<\"'",
     "repliesRemembered": 64
   },
+  "avatar": {
+    "stepsPerSecond": 30,
+    "speakingStepsPerSecond": 60,
+    "idleStepsPerSecond": 10,
+    "settleMs": 1500
+  },
   "watch": {
     "version": 1,
     "minVersion": 1,
