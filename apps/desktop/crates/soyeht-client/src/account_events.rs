@@ -110,6 +110,24 @@ impl State {
         self.harness_environment_issue = environment_issue;
     }
 
+    /// Keeps the models read for `harness`, or why they could not be read.
+    pub(crate) fn catalogue_read(
+        &mut self,
+        harness: String,
+        read: Result<Catalogue, String>,
+    ) -> Vec<Effect> {
+        match read {
+            Ok(catalogue) => {
+                self.catalogue_failures.remove(&harness);
+                self.catalogues.insert(harness, catalogue);
+            }
+            Err(reason) => {
+                self.catalogue_failures.insert(harness, reason);
+            }
+        }
+        Vec::new()
+    }
+
     /// The models and options of a harness, once the engine has listed them.
     pub fn catalogue(&self, harness: &str) -> Option<&Catalogue> {
         self.catalogues.get(harness)
