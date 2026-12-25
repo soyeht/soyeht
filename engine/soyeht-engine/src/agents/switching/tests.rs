@@ -503,6 +503,25 @@ fn a_switch_the_assignment_recorded_already_is_not_recorded_again() {
     assert_eq!(changes, 0);
 }
 
+/// The restore gives back a queue with nothing to hold, but not the one a switch holds.
+#[test]
+fn a_restart_leaves_the_queue_of_a_switch_that_was_running_to_the_switch() {
+    let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+    let mut state = core.agents.agent("agent").state.clone();
+    state.queue_paused = true;
+    state.harness_switch = Some(checkpoint(false));
+    let saved = core.panes["agent"].stored.clone();
+    let changes = crate::agents::Changes::default();
+    core.commit_agent(saved, state, changes, None, serde_json::json!({}))
+        .unwrap();
+    drop(core);
+
+    let core = Core::open(&directory).unwrap();
+
+    assert!(core.agents.agent("agent").state.queue_paused);
+    crate::test_paths::remove_after(core, directory);
+}
+
 #[test]
 fn a_switch_never_leaves_an_empty_queue_paused() {
     let (core, _directory) = crate::test_panes::core_with_agent(&[]);
@@ -514,6 +533,19 @@ fn a_switch_never_leaves_an_empty_queue_paused() {
     assert!(!state.queue_paused);
     assert_eq!(events.len(), 1, "nothing waits, so nothing is held");
     assert_eq!(events[0].0, event::PANE_QUEUE_RESUMED);
+
+    state.queue_paused = true;
+    state
+        .enqueue_identified(
+            "continuation:one".into(),
+            "package".into(),
+            soyeht_protocol::PromptOrigin::Automatic,
+            "now".into(),
+        )
+        .unwrap();
+    let events = queue_released("agent", &held_before, &mut state);
+    assert!(!state.queue_paused, "the engine's package is no message");
+    assert_eq!(events.len(), 1);
 
     state.queue_paused = true;
     state

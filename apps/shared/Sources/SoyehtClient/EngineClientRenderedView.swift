@@ -13,6 +13,9 @@ extension EngineClient {
   /// the reading; `owner` is the view (or its model), which `hideRenderedView` names again.
   public func showRenderedView(_ paneId: String, owner: AnyObject) {
     guard renderedViews.attach(owner, paneId: paneId) else { return }
+    // What is said of a message goes with the next change of the field, made with no view up too.
+    let draft = AgentPromptDrafts.shared.text(for: paneId)
+    renderedDraftChanged(draft, in: paneId)
     startRenderedViewReading(paneId)
   }
 
@@ -22,29 +25,115 @@ extension EngineClient {
     _ = renderedViews.detach(owner, paneId: paneId)
   }
 
-  /// Why the conversation of `paneId` does not type `message` into it now; `nil` when it does.
-  public func renderedInputBlock(_ paneId: String, message: String = "") -> RenderedInputBlock? {
-    if let block = RenderedInputPolicy.block(
+  /// Why the conversation of `paneId` does not type the harness's keys into it now; `nil` when it
+  /// does.
+  public func renderedInputBlock(_ paneId: String) -> RenderedInputBlock? {
+    RenderedInputPolicy.block(
       connected: connected, pane: pane(paneId), view: renderedViews.view(of: paneId),
       current: renderedViews.isCurrent(paneId))
-    {
-      return block
-    }
+  }
+
+  /// Why the conversation of `paneId` does not send `message` now; `nil` when it does.
+  public func renderedMessageBlock(_ paneId: String, message: String = "") -> RenderedInputBlock? {
+    let keys = renderedInputBlock(paneId)
+    if keys == .disconnected || keys == .ended { return keys }
+    if !engineOffers(.view_say) { return .olderEngine }
+    if let keys { return keys }
+    let view = renderedViews.view(of: paneId)
+    if !view.reportsQuestions { return .notTypable }
+    if !view.started { return .notStarted }
     return RenderedInput.isTooLong(message) ? .tooLong : nil
   }
 
-  /// Types a message into the pane as a harness reads it (contract 28, section 5): a bracketed
-  /// paste and Enter, on the terminal's own input path. False, with nothing typed, for an empty
-  /// message and for whatever `renderedInputBlock` names.
+  /// Sends `text`, the message in the field of the conversation of `paneId`, with `pane.view.say`
+  /// (contract 28, section 5): the engine types it, checked against the pane's screen. False, with
+  /// nothing sent, for an empty message, while one is on its way and for whatever
+  /// `renderedMessageBlock` names. What became of it is `renderedViews.message(of:)`; the field is
+  /// emptied when it was typed.
   @discardableResult
   public func sendRenderedMessage(_ text: String, to paneId: String) -> Bool {
-    guard renderedInputBlock(paneId, message: text) == nil,
-      let bytes = RenderedInput.message(text)
+    guard renderedMessageBlock(paneId, message: text) == nil, RenderedInput.message(text) != nil,
+      renderedViews.beginMessage(paneId, text: text)
     else { return false }
-    return type(bytes, into: paneId)
+    Task { @MainActor in await sayRenderedMessage(text, to: paneId) }
+    return true
   }
 
-  /// The harness's own interrupt, under the same rule as a message.
+  /// The person changed the field of `paneId` to `draft`: a message that waits is not the one
+  /// they see any more.
+  public func renderedDraftChanged(_ draft: String, in paneId: String) {
+    if renderedViews.message(of: paneId)?.text != draft { renderedViews.dropMessage(paneId) }
+  }
+
+  /// The person gave up the message that waits.
+  public func dropRenderedMessage(_ paneId: String) {
+    renderedViews.dropMessage(paneId)
+  }
+
+  private func sayRenderedMessage(_ text: String, to paneId: String) async {
+    guard let cursor = renderedViews.readCursor(of: paneId) else {
+      renderedViews.finishMessage(paneId, .refused(.stale))
+      return
+    }
+    // One key for the message: a try after `pane_busy` or a lost connection types it once.
+    let params = PaneViewSayParams(
+      paneId: paneId, epoch: cursor.epoch, afterSeq: cursor.afterSeq, text: text,
+      idempotencyKey: UUID().uuidString)
+    var left: RenderedDelivery?
+    for attempt in 1...ClientPolicy.capsRenderedSayTries {
+      do {
+        let answer = try await mutation(.paneViewSay, params).decoded(PaneViewSayResult.self)
+        left = RenderedDelivery(answer)
+      } catch ClientFailure.remote(let kind, _, _)
+        where kind == ErrorKind.pane_busy.rawValue && attempt < ClientPolicy.capsRenderedSayTries
+      {
+        do {
+          try await Task.sleep(for: .milliseconds(ClientPolicy.renderedSayRetryMs))
+          continue
+        } catch {
+          left = .refused(.unread)
+        }
+      } catch {
+        left = RenderedDelivery(failure: error)
+        if left == .refused(.unknown) {
+          ClientDiagnostics.reportOnce("rendered_say_failed", key: paneId, error: error)
+        }
+      }
+      break
+    }
+    let unchanged = AgentPromptDrafts.shared.text(for: paneId) == text
+    // A message the person wrote over does not wait: it was not typed, and the field says so.
+    if left == .waiting, !unchanged { left = .refused(.notTyped) }
+    let changedUnderWay = renderedViews.finishMessage(paneId, left)
+    if left == nil, unchanged { AgentPromptDrafts.shared.set("", for: paneId) }
+    // A refusal says the view is behind. A busy harness tells its change itself, and a read with
+    // none told would send the message again at once.
+    if left != .waiting || changedUnderWay { readRenderedView(paneId) }
+  }
+
+  /// A message the person submitted after all, in the terminal for one, does not stay in the
+  /// field, where a tap would type it a second time.
+  private func emptyArrivedMessage(_ paneId: String) {
+    guard let text = renderedViews.takeArrivedMessage(paneId),
+      AgentPromptDrafts.shared.text(for: paneId) == text
+    else { return }
+    AgentPromptDrafts.shared.set("", for: paneId)
+  }
+
+  /// Sends the message that waited, now that the view just read says the harness takes it.
+  private func sendWaitingMessage(_ paneId: String) {
+    guard let text = renderedViews.takeWaitingMessage(paneId) else { return }
+    // Only what the person still sees in the field.
+    let unchanged = AgentPromptDrafts.shared.text(for: paneId) == text
+    guard unchanged, renderedMessageBlock(paneId, message: text) == nil else {
+      // The person's own change of the field needs no word; anything else does.
+      renderedViews.finishMessage(paneId, unchanged ? .refused(.givenUp) : nil)
+      return
+    }
+    Task { @MainActor in await sayRenderedMessage(text, to: paneId) }
+  }
+
+  /// The harness's own interrupt.
   @discardableResult
   public func interruptRenderedTurn(_ paneId: String) -> Bool {
     guard renderedInputBlock(paneId) == nil else { return false }
@@ -139,7 +228,11 @@ extension EngineClient {
       case .restart, .stale:
         restarts += 1
         if restarts > Self.renderedViewRestarts { return }
-      case .done, .dropped: return
+      case .done:
+        emptyArrivedMessage(paneId)
+        sendWaitingMessage(paneId)
+        return
+      case .dropped: return
       }
     }
   }
