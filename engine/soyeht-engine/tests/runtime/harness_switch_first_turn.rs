@@ -9,7 +9,7 @@ const HELD_REPLY: &str = "Resumed after the quiet interval";
 /// The agent works on the package without a sign of it: usage and a command list, no output.
 const NO_SIGN: &str = "silent-no-output";
 /// The prompts that wait when the person switches.
-const WAITING: [&str; 2] = ["first-waiting", "second-waiting"];
+pub(super) const WAITING: [&str; 2] = ["first-waiting", "second-waiting"];
 const DONE: &str = "pane.harness_switch_done";
 const FAILED: &str = "pane.harness_switch_failed";
 const TIME_IS_OVER: &str = "test-harness-switch-time-is-over";
@@ -76,7 +76,7 @@ fn wait_until_begun(rig: &Rig, script: &str) {
     });
 }
 
-fn queue_texts(client: &mut Client, pane: &str) -> Vec<String> {
+pub(super) fn queue_texts(client: &mut Client, pane: &str) -> Vec<String> {
     client.call("pane.queue.list", json!({"paneId":pane,"limit":64}))["items"]
         .as_array()
         .unwrap()
@@ -329,13 +329,13 @@ fn queue_two_behind_a_turn(client: &mut Client, pane: &str, attachments: &Value)
 }
 
 /// The same, and switches.
-fn switch_with_two_waiting(client: &mut Client, pane: &str) -> String {
+pub(super) fn switch_with_two_waiting(client: &mut Client, pane: &str) -> String {
     queue_two_behind_a_turn(client, pane, &Value::Null);
     switch(client, pane)
 }
 
 /// The places of the user rows that say `text`.
-fn asked_at(items: &[Value], text: &str) -> Vec<usize> {
+pub(super) fn asked_at(items: &[Value], text: &str) -> Vec<usize> {
     (0..items.len())
         .filter(|at| items[*at]["role"] == "user" && items[*at]["text"] == text)
         .collect()
@@ -405,7 +405,7 @@ fn the_prompts_in_the_package_are_on_screen_at_every_moment_of_the_switch() {
 }
 
 /// Waits until the queue holds the two prompts again, in their order, and waits for the person.
-fn wait_for_the_prompts_back(client: &mut Client, pane: &str) {
+pub(super) fn wait_for_the_prompts_back(client: &mut Client, pane: &str) {
     eventually("the prompts did not come back", || {
         let queue = client.call("pane.queue.list", json!({"paneId":pane,"limit":64}));
         let texts: Vec<&str> = queue["items"]
@@ -424,7 +424,7 @@ fn wait_for_the_prompts_back(client: &mut Client, pane: &str) {
 
 /// The two prompts are in the waiting list again and keep the one row the switch wrote. The row
 /// does not name its prompt: a client hides a waiting prompt that a row names.
-fn assert_back_with_their_rows(client: &mut Client, pane: &str) -> Vec<Value> {
+pub(super) fn assert_back_with_their_rows(client: &mut Client, pane: &str) -> Vec<Value> {
     let (queue, items) = assert_both_on_screen(client, pane);
     assert_eq!(queue, WAITING);
     for text in WAITING {
@@ -436,7 +436,7 @@ fn assert_back_with_their_rows(client: &mut Client, pane: &str) -> Vec<Value> {
 }
 
 /// Gives the queue back and waits until the new agent has answered both prompts, once each.
-fn resume_and_wait_for_both(client: &mut Client, pane: &str) {
+pub(super) fn resume_and_wait_for_both(client: &mut Client, pane: &str) {
     client.call(
         "pane.queue.resume",
         json!({"paneId":pane,"idempotencyKey":"resume"}),

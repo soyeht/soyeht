@@ -825,7 +825,9 @@ the engine's own message sequence, which the target keeps (the source's clock is
 order or to compare), and are imported before the arrival's own first message. An attachment of a
 message travels as its description only (name, type, size and a thumbnail within
 `promptAttachmentThumbnailBytes`); its bytes stay on the source, and the imported message says
-"attachment not carried".
+"attachment not carried". A prompt that goes in the queue goes only there: a row it has already
+(contract 04, R17) stays on the source, because rows and prompts get new ids on the target, which
+could not tell that the two are one message. It gets its row there when it runs.
 
 The transcript artifact is one JSON document, `{"version": 1, "messages": [...], "queue": [...]}`,
 and the git artifact is the bundle file `soyeht-vcs` writes (section 5.1); the commit ids of the

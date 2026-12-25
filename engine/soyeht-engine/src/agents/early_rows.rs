@@ -70,7 +70,7 @@ impl EarlyRows {
     }
 
     /// The rows of the prompts of `queue`.
-    pub(super) fn of<'a>(
+    pub(crate) fn of<'a>(
         &'a self,
         queue: impl IntoIterator<Item = &'a PromptItem>,
     ) -> BTreeSet<&'a str> {
@@ -88,7 +88,7 @@ impl EarlyRows {
 }
 
 /// Writes `prompt` to the transcript before its turn, unless it is there.
-pub(super) fn write(
+pub(crate) fn write(
     state: &mut State,
     generation: u32,
     prompt: &PromptItem,
