@@ -21,6 +21,8 @@ struct Harness {
     pane: String,
     binding: String,
     typed: PathBuf,
+    /// Where the stand-in wrote its process id.
+    pid: PathBuf,
 }
 
 impl Harness {
@@ -30,6 +32,7 @@ impl Harness {
         let typed = rig.path.join("typed");
         let kept = rig.path.join("launch-binding");
         let done = rig.path.join("launch-done");
+        let pid = rig.path.join("launch-pid");
         let screen = rig.path.join("screen");
         let drawn = AT_PROMPT.trim_end_matches('\n').replace('\n', "\r\n");
         fs::write(&screen, drawn).unwrap();
@@ -40,6 +43,7 @@ impl Harness {
 printf '\033[2J\033[H'
 cat '{screen}'
 printf '%s' "$SOYEHT_PANE_BINDING" > '{kept}'
+printf '%s' "$$" > '{pid}'
 : > '{typed}'
 : > '{done}'
 while :; do
@@ -57,6 +61,7 @@ done
                 kept = kept.display(),
                 typed = typed.display(),
                 done = done.display(),
+                pid = pid.display(),
             ),
         );
         let workspace = create_workspace(&mut client, "Say", &rig.path, "say-workspace");
@@ -76,6 +81,7 @@ done
             pane,
             binding,
             typed,
+            pid,
         }
     }
 
@@ -282,4 +288,51 @@ fn a_harness_soyeht_did_not_start_is_typed_for_in_the_terminal() {
             "text": "yes", "idempotencyKey": "m-1"}),
     );
     assert_eq!(kind(&refused), "terminal_only");
+}
+
+#[test]
+fn an_engine_that_starts_again_reads_at_the_screen_that_the_harness_waits() {
+    let mut harness = Harness::start();
+    harness.session_starts();
+    harness.rig.kill_engine();
+    // The record the engine finds by itself is the one of the id it gave the harness.
+    harness.rig.set_record_session(&harness.pane, SESSION);
+    harness.rig.start();
+    harness.client = harness.rig.client();
+    wait_until("the screen did not say the harness waits", || {
+        harness.page()["idle"] == true
+    });
+    let page = harness.page();
+    assert_eq!(page["started"], true, "{page}");
+    let sent = harness.say(&page, "go on", "m-1");
+    assert_eq!(sent["result"]["complete"], true, "{sent}");
+    harness.wait_for_typed(&entered("go on"));
+}
+
+/// Nothing is typed for a harness that exited while the engine was down: the supervisor says so,
+/// whatever the screen it left shows.
+#[test]
+fn a_harness_that_exited_while_the_engine_was_down_takes_no_message() {
+    let mut harness = Harness::start();
+    harness.session_starts();
+    harness.rig.kill_engine();
+    let pid = fs::read_to_string(&harness.pid).unwrap();
+    let killed = std::process::Command::new("kill")
+        .args(["-KILL", &pid])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    harness.rig.start();
+    harness.client = harness.rig.client();
+    harness.client.wait_state(&harness.pane, "dead");
+    // Longer than a screen has to stand still before the engine reads it as the harness's.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let page = harness.page();
+    assert_eq!(
+        (&page["started"], &page["idle"]),
+        (&json!(false), &json!(false)),
+        "{page}"
+    );
+    assert_eq!(kind(&harness.say(&page, "next", "m-1")), "stale_reference");
+    assert_eq!(harness.typed(), "");
 }

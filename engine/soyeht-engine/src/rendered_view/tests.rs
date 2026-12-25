@@ -22,6 +22,8 @@ mod prompt;
 #[cfg(not(windows))]
 mod say;
 #[cfg(not(windows))]
+mod say_restart;
+#[cfg(not(windows))]
 mod say_screen;
 #[cfg(not(windows))]
 mod say_stand_in;

@@ -73,7 +73,7 @@ pub(super) enum Seen {
 }
 
 impl Seen {
-    fn kind(self) -> &'static str {
+    pub(super) fn kind(self) -> &'static str {
         match self {
             Self::Shown => "shown",
             Self::NotShown => "not-shown",
@@ -204,7 +204,7 @@ pub(super) fn offer(core: &mut Core) {
                 missed(core, &pane_id, seen);
                 continue;
             }
-            if prompt.looks.slow >= SLOW_LOOKS {
+            if too_slow(prompt.looks.slow) {
                 continue;
             }
         }
@@ -250,6 +250,42 @@ fn missed(core: &mut Core, pane_id: &str, seen: Seen) {
     }
 }
 
+/// Rests the pane after a look that `took` this long and waited `wait_ms` for no other reason:
+/// [`REST_FACTOR`] times what it took, and the wait when that is longer.
+pub(super) fn rest(core: &mut Core, pane_id: &str, took: Duration, wait_ms: i64) {
+    let rest = core
+        .hooks
+        .screen_look_took(took)
+        .saturating_mul(REST_FACTOR);
+    let rest_ms = i64::try_from(rest.as_millis()).unwrap_or(i64::MAX);
+    let until = core.now_ms().saturating_add(rest_ms.max(wait_ms));
+    core.rendered_views_mut()
+        .resting
+        .insert(pane_id.to_owned(), until);
+}
+
+/// Until when the pane rests from its last look.
+pub(super) fn rests_until(core: &Core, pane_id: &str) -> Option<i64> {
+    core.rendered_views().resting.get(pane_id).copied()
+}
+
+/// Counts in `slow` the looks in a row that ran out of time, of which `seen` is the newest: how
+/// long to wait before the next, which doubles up to [`SLOW_LOOKS`] times; 0 after a look that
+/// did not run out.
+pub(super) fn slowed(slow: &mut u8, seen: Seen) -> i64 {
+    if seen != Seen::GaveUp(GaveUp::TooSlow) {
+        *slow = 0;
+        return 0;
+    }
+    *slow = slow.saturating_add(1);
+    LOOK_AFTER_MS << (*slow).min(SLOW_LOOKS)
+}
+
+/// Whether `slow` looks in a row that ran out of time are as many as one screen is given.
+pub(super) fn too_slow(slow: u8) -> bool {
+    slow >= SLOW_LOOKS
+}
+
 /// Applies what a look for the answers saw, when it is still of the question and of the screen. The
 /// pane rests for what the look took, whatever it was of.
 pub(super) fn looked(
@@ -261,14 +297,7 @@ pub(super) fn looked(
     took: Duration,
 ) -> Result<()> {
     let now = core.now_ms();
-    let rest = core
-        .hooks
-        .screen_look_took(took)
-        .saturating_mul(REST_FACTOR);
-    let rest_ms = i64::try_from(rest.as_millis()).unwrap_or(i64::MAX);
-    core.rendered_views_mut()
-        .resting
-        .insert(pane_id.to_owned(), now.saturating_add(rest_ms));
+    rest(core, pane_id, took, 0);
     let now_at = question(core, pane_id).map(|(at, _, _)| at);
     let before = super::seen(core, pane_id);
     // The tick applies what a look saw before it lets go of the questions of a process that is
@@ -288,12 +317,9 @@ pub(super) fn looked(
     };
     // A look that ran out of time doubles the wait before the next, of this output or a newer one:
     // it holds a worker the terminal needs too.
-    if seen == Seen::GaveUp(GaveUp::TooSlow) {
-        prompt.looks.slow = prompt.looks.slow.saturating_add(1);
-        let wait = LOOK_AFTER_MS << prompt.looks.slow.min(SLOW_LOOKS);
+    let wait = slowed(&mut prompt.looks.slow, seen);
+    if wait > 0 {
         prompt.looks.next_ms = Some(now.saturating_add(wait));
-    } else {
-        prompt.looks.slow = 0;
     }
     // Output arrived while it looked: the next look reads it.
     if now_at != Some(at) {

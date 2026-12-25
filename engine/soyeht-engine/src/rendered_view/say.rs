@@ -4,7 +4,8 @@
 //! harness shows a dialog would choose the option highlighted in it: trust a folder, allow a tool.
 //! So the engine types only when what it was told says the harness waits at its input prompt and
 //! the pane's screen shows that prompt, and it checks both twice: before the message is pasted,
-//! and again before its Enter, on a screen that shows the pasted message in the input line.
+//! and again before its Enter, on a screen that shows the pasted message in the input line. A
+//! harness the engine finds running when it starts is told of by its screen (`unheard`).
 //!
 //! What says the harness waits at its prompt is the hook of a turn's end, the hook of a session
 //! start the harness was seen to run with its prompt up, or, after an interrupt, which no hook
@@ -31,7 +32,7 @@ use soyeht_protocol::{
     method, rendered_input,
 };
 use soyeht_transcript::ShownPrompt;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How many times the screen is looked at for the empty prompt after an interrupt.
 const REST_LOOKS: u8 = 8;
@@ -74,6 +75,11 @@ fn current<'a>(core: &'a Core, pane_id: &str) -> Option<&'a Screen> {
         .screens
         .get(pane_id)
         .filter(|screen| require_current(&core.panes, &screen.terminal).is_ok())
+}
+
+/// How many things have been told of or typed into the harness of `pane_id`.
+pub(super) fn told_of(core: &Core, pane_id: &str) -> u64 {
+    current(core, pane_id).map_or(0, |screen| screen.changes)
 }
 
 /// Records one thing told of or typed into the process `terminal`, and tells the clients when
@@ -139,6 +145,7 @@ pub(super) fn settled(core: &mut Core, terminal: &TerminalInstance, turn_ended: 
 /// After an `interrupt` of a harness past its start, the screen is looked at to say when the
 /// harness is back at its prompt, which no hook does.
 pub(super) fn typed(core: &mut Core, pane_id: &str, interrupt: bool) {
+    super::unheard::touched(core, pane_id);
     let next_ms = core.now_ms().saturating_add(look::LOOK_AFTER_MS);
     if let Some(terminal) = current(core, pane_id).map(|screen| screen.terminal.clone()) {
         change(core, &terminal, |screen| {
@@ -198,7 +205,7 @@ fn set_left(core: &mut Core, pane_id: &str, left: bool) {
 }
 
 /// What one look at the input prompt reads, copied under the lock.
-struct Sight {
+pub(super) struct Sight {
     look: Look,
     prompt: &'static ShownPrompt,
     within: Duration,
@@ -253,8 +260,33 @@ impl Sight {
     }
 }
 
+/// Replays the screen `sight` copied, off the Core lock, asks it for the prompt at rest and gives
+/// what was seen to `then`, with how long that took.
+pub(super) fn look_for_rest(
+    core: &mut Core,
+    job: String,
+    sight: Sight,
+    then: impl FnOnce(&mut Core, Seen, Duration) + Send + 'static,
+) {
+    let spawned = core.spawn_prompt_background(
+        job,
+        move || {
+            let started = Instant::now();
+            Ok((sight.read(ShownPrompt::rests), started.elapsed()))
+        },
+        move |core, seen| {
+            let (seen, took) = seen?;
+            then(core, seen, took);
+            Ok(())
+        },
+        |seen| matches!(seen, Ok((Seen::Shown, _))),
+    );
+    // ignored: a look that could not be run is reported by `Background`, once per streak.
+    let _ = spawned;
+}
+
 /// A look at the screen `pane_id` has now, when the engine knows its harness's prompt.
-fn sight(core: &Core, pane_id: &str) -> Option<(At, Sight)> {
+pub(super) fn sight(core: &Core, pane_id: &str) -> Option<(At, Sight)> {
     let harness = super::harness_of(core, pane_id).and_then(soyeht_transcript::harness)?;
     let prompt = harness.prompt.shown?;
     let at = look::now_at(core, pane_id)?;
@@ -292,19 +324,16 @@ pub(super) fn offer(core: &mut Core) {
             continue;
         };
         let pane = pane_id.clone();
-        let spawned = core.spawn_prompt_background(
+        look_for_rest(
+            core,
             format!("view.rest:{pane_id}"),
-            move || Ok(sight.read(ShownPrompt::rests)),
-            move |core, seen| {
-                if seen? == Seen::Shown {
+            sight,
+            move |core, seen, _| {
+                if seen == Seen::Shown {
                     rested(core, &pane, at, changes);
                 }
-                Ok(())
             },
-            |seen| matches!(seen, Ok(Seen::Shown)),
         );
-        // ignored: a look that could not be run is reported by `Background`, once per streak.
-        let _ = spawned;
     }
 }
 
@@ -321,6 +350,14 @@ fn rested(core: &mut Core, pane_id: &str, at: At, changes: u64) {
             screen.left = false;
         });
     }
+}
+
+/// A harness nothing had been told of shows its prompt at rest.
+pub(super) fn found_at_prompt(core: &mut Core, terminal: &TerminalInstance) {
+    change(core, terminal, |screen| {
+        screen.started = true;
+        screen.idle = true;
+    });
 }
 
 /// When the tick must run for the looks after an interrupt.
@@ -346,29 +383,33 @@ pub(super) fn forget_stale(core: &mut Core) {
     }
 }
 
-/// Whether the engine is told of the dialogs of the harness `pane_id` runs: Soyeht started it in
-/// the pane, so with its hooks, and every release of it that the view shows tells its dialog
-/// (the clients' `renderedDialogHarnesses`). A harness a person started and wired by hand may tell
-/// its session and no dialog. Never where nothing may be typed unseen.
-fn reports_questions(core: &Core, pane_id: &str) -> bool {
+/// The process Soyeht started a harness in for `pane_id`, so with its hooks, as the engine stored
+/// it, when every release of that harness that the view shows tells its dialog (the clients'
+/// `renderedDialogHarnesses`). A harness a person started and wired by hand may tell its session
+/// and no dialog. Never where nothing may be typed unseen.
+pub(super) fn started_by_soyeht(core: &Core, pane_id: &str) -> Option<TerminalInstance> {
     if !types_messages(cfg!(windows)) {
-        return false;
+        return None;
     }
-    let Some(session) = core.terminal_harnesses.get(pane_id) else {
-        return false;
-    };
+    let session = core.terminal_harnesses.get(pane_id)?;
     let started = TerminalInstance {
         pane_id: pane_id.to_owned(),
         instance_key: session.spawn.instance_key.clone(),
         generation: session.spawn.generation,
     };
     let id = super::harness_of(core, pane_id);
-    require_current(&core.panes, &started).is_ok()
+    let told = require_current(&core.panes, &started).is_ok()
         && id == session.harness.id()
         && id
             .and_then(soyeht_transcript::harness)
             // A message waits for any of its questions, answered on the phone or not.
-            .is_some_and(|harness| harness.dialog.reports_every_question())
+            .is_some_and(|harness| harness.dialog.reports_every_question());
+    told.then_some(started)
+}
+
+/// Whether the engine is told of the dialogs of the harness `pane_id` runs.
+fn reports_questions(core: &Core, pane_id: &str) -> bool {
+    started_by_soyeht(core, pane_id).is_some()
 }
 
 /// What a page says a client may send through `pane.view.say`: whether the dialogs are reported,

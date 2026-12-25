@@ -135,8 +135,19 @@ impl Core {
                 self.terminal_harnesses
                     .insert(stored.pane.pane_id.clone(), session);
             }
+            if self.terminal_harnesses.contains_key(&stored.pane.pane_id)
+                && stored.pane.state != soyeht_protocol::PaneState::Dead
+            {
+                // Without it a look sees nothing until the program draws again.
+                errors::log_if_failed("engine.screen_recall_failed", screen.recall());
+            }
             self.panes
                 .insert(stored.pane.pane_id.clone(), RunningPane { stored, screen });
+        }
+        // What a harness that goes on running was told before is gone: its screen is looked at.
+        let harnesses: Vec<String> = self.terminal_harnesses.keys().cloned().collect();
+        for pane in harnesses {
+            crate::rendered_view::found_running(self, &pane);
         }
         // The logs of harness processes whose panes are gone are not kept.
         crate::terminal_harness::sweep_logs(

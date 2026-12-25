@@ -104,6 +104,13 @@ nothing:
   answered `resync_required` and left to the person, because typing it again could be typing it
   into what is on the screen now.
 
+An engine that starts again, as at every update, has forgotten what it was told, and a harness
+waiting at its prompt runs no hook. For a harness the engine stored as one it started, in the
+process it started, the screen says it as after an interrupt: the pane quiet, the prompt empty, no
+turn. A phone that must first be given a turn in the raw terminal after every update could not rely
+on sending messages; the price is that a screen the recognition takes for the prompt is trusted
+without a hook, which is why the rule of the second harness's line is strict.
+
 A busy harness is refused with `harness_busy`, which the client can retry, so a message written on
 the phone while the agent works is sent when its turn ends. The wait has no time limit while the
 view is shown and connected with the message and its "Don't send" on screen, as the harness's own

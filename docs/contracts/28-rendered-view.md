@@ -330,6 +330,7 @@ engine, for the process the pane runs:
 | What the engine is told or sees | `started` | `idle` |
 | --- | --- | --- |
 | nothing yet (a new process, or an engine that just started) | false | false |
+| the screen of a harness found running when the engine started shows the empty prompt and no turn (below) | true | true |
 | `pane.view.bind` with a `source` the harness table lists (`prompt.ready_starts`: Claude Code's `startup` and `clear`) | true | true |
 | such a `pane.view.bind` again, of the session already bound, once `started` is true (`/clear` makes a new session) | true | unchanged |
 | `pane.view.bind` with another `source` or none, or another session found in the harness's log | unchanged | false |
@@ -434,10 +435,33 @@ input too. A change of `idle` is announced by `pane.view.changed`.
   package), because an older one shows a settings dialog at every start of a pane for an event it
   does not know. Of a release installed another way the version is not read: there such a turn
   leaves the harness busy until the person presses Stop.
-- **After the engine restarts** nothing it was told is left: every message is refused
-  (`terminal_only`) until a hook speaks, since `started` is false, and nothing is typed on a guess.
-  The first hook heard may be the end of a turn while a dialog is still up (its question was asked
-  before the restart and is forgotten): the look refuses it.
+- **After the engine restarts** nothing it was told is left, its processes go on, and a harness
+  that waits at its prompt runs no hook to say so. So for each harness it had started (from what it
+  stored of the pane: the harness, and the process it started it in), when that harness's dialogs
+  are all told to the engine, **the screen says where it is**: while the view is read, once a read
+  of that process was applied to the end of its output since the watch of the supervisor
+  connected, nothing was announced since and no read is under way (the recorded screen may be an
+  old one until then), and the pane has written nothing for 750 ms, a look asks what the look
+  after an interrupt asks (the empty prompt, nothing that says a turn runs), and then `started`
+  and `idle` are true. **With no watch** (an older supervisor, or the watch connection down)
+  nothing says the screen is current, so there is no such look at all. A screen that says anything
+  else (a dialog, a menu, a turn, a draft, a message left in the line) is looked at again after
+  the pane next writes or a key is typed; meanwhile every message is `terminal_only`. A look that
+  ended while output was not read yet or after something was told is taken again. The looks have
+  the bounds of those for a question: between two the pane rests three times as long as the last
+  took; one that ran out of time is taken again after a wait that doubles, and after three in a
+  row the same screen is not looked at again; a screen of more than 100,000 cells is not looked at
+  until the pane writes or changes size. The log says either once (`engine.view_start_unread`),
+  and such a harness is known again at its next hook. A key typed while a look is under way takes
+  the look back. The looks end at the first rest seen, at the first hook that says the harness is
+  past its start (a turn's hook, a question, a start with its prompt up; not a `pane.view.bind` of
+  another source), or when the process ends: nothing else ends them. The end of a turn may come
+  while a dialog is still up
+  (its question was asked before the restart and is forgotten), which the look of a message
+  refuses. A pane made after the engine started is told of by its hooks only. The screen is the
+  newest output the pane recorded, taken back into memory at the start: of a pane that records
+  nothing the engine holds no screen until the program draws again, and every message is
+  `terminal_only` until then.
 - **A subagent in the background** goes on after the turn's end, and the tools it starts refuse
   the phone (`harness_busy`). The busy period ends by itself: when the subagent finishes or fails,
   the harness takes its result in a turn of its own, which ends with `Stop` (seen in Claude Code
