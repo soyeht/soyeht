@@ -192,7 +192,9 @@ shows those names; the harness decides which actions it asks about.
 ## 5. Capabilities the engine offers the agent
 
 - `fs/read_text_file` and `fs/write_text_file`: yes, restricted to the pane
-  worktree; refuse paths outside it with an error.
+  worktree. A path may be any spelling of a file whose real path is inside it,
+  also one through a link. Refuse the others with an error that names the
+  worktree.
 - `terminal/*` (the agent asks the client to run a command and read its output):
   **DECIDED (Caio, 2026-09-10): yes.** The command runs in a Soyeht terminal
   attached to the pane, and output appears as a terminal line within the conversation.
@@ -414,6 +416,22 @@ behind it are held. So a `pane.cancel` meant for a turn that has just ended by i
 queued message, which stays in the transcript as cancelled. A prompt that waits for the person (a
 paused queue, one a draft holds, a pane that needs sign-in or whose agent stopped) is not about to
 begin, and the engine's own continuation package is not cancelled this way.
+
+When the package is next and anything else waits behind it, the cancel holds the queue: nothing
+leaves it, the answer says `cancelling: false`, and one `pane.queue.paused` tells the clients. A
+restart of the engine does not end the hold. Resume sends the package first and then the rest, so
+the new session has its context. A pane that needs sign-in, one with a draft that holds its queue
+and one whose agent stopped keep their queue as it was. The prompt a move starts its arrival with
+runs although the queue is paused (contract 26, section 6.4).
+
+The package is not a message that waits, so an interruption never leaves a queue paused with only
+the package in it: a cancel then holds nothing, and when the person removes the last other message
+of a paused queue, the engine gives the queue back and the package runs. No client lists, counts or
+removes what the engine queued this way: `pane.queue.list` and `pane.queued` leave it out, and
+`pane.queue.remove` with its id answers `removed: false`, as for an id that is not in the queue. The
+`agent.queue` of a snapshot differs on purpose: it is what the pane still has to do and carries no
+text, so it names the package too, and whoever waits for the pane to rest sees that a turn is still
+to come.
 
 **Context meter.** The agent pane header shows a small ring with the
 fraction of the model's context window in use, only when the harness
