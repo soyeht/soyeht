@@ -3,7 +3,7 @@
 
 use super::{MachineId, carry_out};
 use crate::workbench::Workbench;
-use soyeht_client::quit_rule::{self, UnsentFile};
+use soyeht_client::quit_rule::{self, Quit, UnsentFile};
 use soyeht_protocol::client_policy::{MACHINE_CHANGE_UNSENT_LOSS, MACHINE_REMOVE_UNSENT_LOSS};
 
 /// The files of the machine `id` whose last changes only this app has.
@@ -60,6 +60,14 @@ pub(in crate::workbench) fn end_quit(window: &mut Workbench) {
     window.state.editors.end_quit();
     for parked in window.machines.parked.values_mut() {
         parked.state.editors.end_quit();
+    }
+}
+
+/// The machine whose removal waited for those sends stays after all: what is refused from now on
+/// is treated as ever, unless a quit is still being decided.
+pub(super) fn removal_off(window: &mut Workbench) {
+    if window.quit.rule == Quit::Open {
+        end_quit(window);
     }
 }
 

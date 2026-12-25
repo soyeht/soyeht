@@ -91,6 +91,7 @@ fn text_a_writing_document_had_refused_is_kept_while_a_quit_is_decided() {
     state.editors.end_quit();
     // The person typed on: it goes again, and is dropped when refused, as ever.
     assert_eq!(writes(&retyped(&mut state, "yxab")), 1);
+    assert_eq!(state.editors.unsent(), held(None, true));
     refuse(&mut state);
     assert_eq!(state.editors.unsent(), Vec::new());
 }
