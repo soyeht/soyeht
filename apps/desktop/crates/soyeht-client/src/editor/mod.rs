@@ -442,9 +442,12 @@ impl Editors {
                     return Vec::new();
                 };
                 let (ended, mut effects) = file.write_failed(send, &why, &reason);
+                let pane_id = file.doc.pane_id.clone();
                 // A close that waited for these edits is not made later, when the person is not
-                // waiting for it any more.
+                // waiting for it any more; nor is one of a workspace, when a writing pane of it
+                // gave edits up.
                 effects.extend(ended.and_then(|ended| self.stop_close(&file_id, ended)));
+                self.heed_typing(&pane_id);
                 effects
             }
             Failure::Current {
@@ -478,7 +481,11 @@ impl Editors {
                 let effects = self
                     .files
                     .get_mut(&file_id)
-                    .map(|file| file.read_failed(from_line))
+                    .map(|file| {
+                        let mut effects = file.read_failed(from_line);
+                        effects.extend(file.page_not_read(&reason));
+                        effects
+                    })
                     .unwrap_or_default();
                 self.page_failed(&file_id, &reason, panes);
                 effects

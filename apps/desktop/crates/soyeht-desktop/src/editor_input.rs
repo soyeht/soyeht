@@ -280,7 +280,7 @@ impl Workbench {
         cx.notify();
     }
 
-    fn asks_to_discard(&self, pane_id: &str) -> bool {
+    pub(crate) fn asks_to_discard(&self, pane_id: &str) -> bool {
         self.state
             .editors
             .file_of_pane(pane_id)

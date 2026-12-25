@@ -595,6 +595,16 @@ pub(crate) mod testing {
         serde_json::from_value(value).unwrap()
     }
 
+    /// The one page of `file`, which holds the line `ab`.
+    pub(crate) fn page_of_ab(file: Value) -> Event {
+        Event::Editor(soyeht_client::editor::EditorEvent::Page(Box::new(typed(
+            serde_json::json!({
+                "file": file, "source": "buffer", "fromLine": 0, "toLine": 1,
+                "lines": [{"line": 0, "text": "ab", "highlights": []}]
+            }),
+        ))))
+    }
+
     /// An engine that lists one workspace, at a folder that is not on this computer, with the
     /// pane `t` of `mode`.
     pub(crate) fn snapshot(mode: &str) -> Snapshot {

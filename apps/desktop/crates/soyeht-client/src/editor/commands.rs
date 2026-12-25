@@ -53,7 +53,8 @@ pub enum EditorCommand {
         key: String,
         /// Numbers the send, for its failure to name it.
         send: u64,
-        /// The text is shown in a writing document's field, which has no line for a refusal.
+        /// The text is shown in a writing document's field, whose line says only that the file
+        /// changed under it.
         writing: bool,
         /// A try before this one already failed in a way that would come again, and was said.
         told: bool,
@@ -98,14 +99,14 @@ pub enum EditorCommand {
 
 impl EditorCommand {
     /// Whether the pane of the file says what `error` did to a write: the edits are kept and sent
-    /// again, or an editor pane's line says why the engine refused them.
+    /// again, or the pane's line says why the engine refused them.
     pub(crate) fn failure_is_shown_by_the_pane(&self, error: &Error) -> bool {
         let Self::Write { writing, told, .. } = self else {
             return false;
         };
         match Unsent::of(error) {
             Unsent::Disconnected | Unsent::Late => true,
-            Unsent::Refused(_) => !writing,
+            Unsent::Refused(because) => !writing || because == Because::FileChanged,
             Unsent::Recurring => {
                 *told || matches!(error, Error::Io(_) | Error::TerminalNotTakingInput)
             }
@@ -654,5 +655,14 @@ mod tests {
             *told = true;
         }
         assert!(command.failure_is_shown_by_the_pane(&unreadable));
+
+        // A writing pane has a line only for a file that changed under it.
+        if let EditorCommand::Write { writing, .. } = &mut command {
+            *writing = true;
+        }
+        let stale = crate::testing::refused(ErrorKind::StaleVersion);
+        assert!(command.failure_is_shown_by_the_pane(&stale));
+        let gone = crate::testing::refused(ErrorKind::NotFound);
+        assert!(!command.failure_is_shown_by_the_pane(&gone));
     }
 }

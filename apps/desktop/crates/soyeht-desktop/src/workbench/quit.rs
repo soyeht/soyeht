@@ -18,7 +18,11 @@ pub(crate) struct QuitUi {
     pub(crate) rule: Quit,
     /// The wait for what is being sent.
     wait: Option<Task<()>>,
+    /// What ends the app in place of a plain quit, once that is decided.
+    then: Option<Leave>,
 }
+
+type Leave = Box<dyn FnOnce(&mut Workbench, &mut Context<Workbench>)>;
 
 /// The shortcut and the menu ask, whatever window is in front.
 pub(crate) fn request_from_anywhere(cx: &mut App) {
@@ -88,6 +92,32 @@ impl QuitUi {
 pub(crate) fn request(workbench: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>) {
     workbench.commit_preedit(cx);
     window.activate_window();
+    decide(workbench, cx);
+}
+
+/// For what ends the app and cannot be called off once begun, the uninstall: typed text is sent,
+/// and asked about, before `begin` runs. Kept, it never runs. While a quit is being decided, or
+/// was, nothing is started.
+pub(crate) fn before(
+    workbench: &mut Workbench,
+    cx: &mut Context<Workbench>,
+    begin: impl FnOnce(&mut Workbench, &mut Context<Workbench>) + 'static,
+) {
+    if workbench.quit.rule == Quit::Open {
+        workbench.quit.then = Some(Box::new(begin));
+        workbench.commit_preedit(cx);
+        decide(workbench, cx);
+    }
+}
+
+/// What was to end the app did not begin after all: the yes is withdrawn.
+pub(crate) fn stays(workbench: &mut Workbench) {
+    workbench.quit.rule = Quit::Open;
+    workbench.quit.then = None;
+    unsent::end_quit(workbench);
+}
+
+fn decide(workbench: &mut Workbench, cx: &mut Context<Workbench>) {
     let holds = !unsent::all(workbench).is_empty();
     if workbench.quit.rule.requested(holds) {
         unsent::send_all(workbench);
@@ -111,14 +141,17 @@ fn may_close(workbench: &mut Workbench, window: &mut Window, cx: &mut Context<Wo
 pub(crate) fn answer(workbench: &mut Workbench, quit: bool, cx: &mut Context<Workbench>) {
     workbench.quit.rule.answered(quit);
     if workbench.quit.rule == Quit::Open {
-        unsent::end_quit(workbench);
+        stays(workbench);
     }
     leave_if_decided(workbench, cx);
 }
 
 fn leave_if_decided(workbench: &mut Workbench, cx: &mut Context<Workbench>) {
     if workbench.quit.rule == Quit::Leaving {
-        cx.quit();
+        match workbench.quit.then.take() {
+            Some(begin) => begin(workbench, cx),
+            None => cx.quit(),
+        }
     }
     cx.notify();
 }
@@ -139,16 +172,26 @@ pub(super) fn takes_key(workbench: &mut Workbench, key: &str, cx: &mut Context<W
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workbench::machines::{self, form, testing, unsent};
+    use crate::{
+        uninstall_ui,
+        workbench::machines::{self, form, testing, unsent},
+    };
     use gpui::{EntityInputHandler as _, Modifiers, TestAppContext, VisualTestContext};
     use serde_json::json;
     use soyeht_client::{
         Command, Effect, Event, Snapshot,
         editor::{Because, EditorCommand, EditorEvent, Failure, Unsent},
         machines::{Held, MachineId},
+        uninstall::{Refusal, Uninstall, Way},
     };
     use soyeht_protocol::EventName;
-    use std::cell::RefCell;
+    use std::{
+        cell::RefCell,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
 
     thread_local! {
         /// The key of the write `typed` sent, which the engine's answer repeats.
@@ -183,10 +226,7 @@ mod tests {
                 files: vec![testing::typed(file("1"))],
                 ..testing::snapshot("editor")
             });
-            let page = Event::Editor(EditorEvent::Page(Box::new(testing::typed(json!({
-                "file": file("1"), "source": "buffer", "fromLine": 0, "toLine": 1,
-                "lines": [{"line": 0, "text": "ab", "highlights": []}]
-            })))));
+            let page = testing::page_of_ab(file("1"));
             testing::tell(this, vec![connected, page], cx);
             let sent = this.state.editors.insert("t", "x");
             let key = sent.into_iter().find_map(|effect| match effect {
@@ -434,6 +474,51 @@ mod tests {
             machines::confirm(this, &id, cx);
             assert!(this.state.editors.unsent().is_empty());
         });
+    }
+
+    #[gpui::test]
+    fn an_uninstall_asks_about_typed_text_before_its_command_starts(cx: &mut TestAppContext) {
+        let workbench = typed_offline(cx);
+        workbench.update(cx, |this, _| {
+            this.uninstall = Uninstall::of(Way::Ask { afterwards: None });
+            this.uninstall.ask();
+        });
+        let window = testing::draw(cx, &workbench);
+        let started = Arc::new(AtomicUsize::new(0));
+        let press = |window: &mut VisualTestContext, refused: bool| {
+            let started = started.clone();
+            let command = move |_, _| {
+                started.fetch_add(1, Ordering::SeqCst);
+                if refused {
+                    Err(Refusal::OtherWindow(1))
+                } else {
+                    Ok(())
+                }
+            };
+            workbench.update(window, |this, cx| {
+                uninstall_ui::answer_with(this, false, command, cx);
+            });
+            window.run_until_parked();
+        };
+
+        press(window, false);
+        assert_asking(window, &workbench);
+        assert_eq!(started.load(Ordering::SeqCst), 0, "asked first");
+        click(window, "quit-question-keep");
+        assert_eq!(started.load(Ordering::SeqCst), 0, "kept: nothing starts");
+        assert!(!workbench.update(window, |this, _| this.uninstall.working()));
+
+        // A command that is refused takes the yes with it.
+        press(window, true);
+        click(window, "quit-question-quit");
+        assert_eq!(started.load(Ordering::SeqCst), 1);
+        assert_eq!(rule(window, &workbench), Quit::Open);
+
+        press(window, false);
+        assert_asking(window, &workbench);
+        click(window, "quit-question-quit");
+        assert_eq!(started.load(Ordering::SeqCst), 2);
+        assert!(may_close(window, &workbench), "nothing is asked again");
     }
 
     #[gpui::test]

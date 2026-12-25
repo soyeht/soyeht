@@ -269,19 +269,24 @@ watches the disk, keeps history); the app renders and edits.
       press. Not covered: signing out, restarting or shutting down the computer, and ending the
       process. Windows and Linux then end the app without asking. The question's words and what each
       send leads to are the cases of `contracts/vectors/quit-unsent-edits.json`, for every client that
-      asks.
-    - The pane of a writing document offers the choice of a conflict in its banner (item 15)
-      and shows no refusal: its draft goes on over the conflict, and an edit the
-      engine refuses is told and dropped, with what was typed after it. The pane then shows the
-      text the engine has, also when the refusal left the file
-      at the same revision (`disk_full`), and takes no key until that text is on screen: a key
-      typed on the refused one would go to the wrong place. When that text cannot be
-      read, as after `not_found` or when no answer comes within `requestTimeoutMs`, the pane keeps
-      what it shows, to be selected and copied, and typing is paused: the person is told so, with
-      the reason, then and again at each key after the read failed. While the page is still being
-      read a key is not taken either, and nothing is said. A read that got no answer is made again
-      by itself, and a key, the choice of the pane or the next connection asks again too.
-      The pause and its message end when the text is read.
+      asks. "Uninstall Soyeht…" (ADR 0118) sends and asks in the same way before it starts its
+      command or opens the installer's uninstaller: kept, nothing is started; after a yes nothing
+      more is asked; a command that is refused takes the yes back.
+    - The pane of a writing document offers the choice of a conflict in its banner (item 15): its
+      draft goes on over the conflict. When an edit finds that its file changed under it
+      (`stale_version`), the Windows and Linux app pauses it as an editor pane: the text stays,
+      and one line under the page offers to load the current text; the Mac drops that edit as any
+      other. Any other edit the engine refuses is told and dropped, with what was typed after it.
+      The pane then shows the text the engine has, also when the refusal left the file at the same
+      revision (`disk_full`), and takes no key until that text is on screen: a key typed on the
+      refused one would go to the wrong place. A close of the pane or of its workspace that waited
+      for the edit is not made. When that text cannot be read, as after `not_found` or when no
+      answer comes within `requestTimeoutMs`, the pane keeps what it shows, to be selected and
+      copied, and typing is paused: the person is told so, with the reason, then and again at each
+      key after the read failed. While the page is still being read a key is not taken either, and
+      nothing is said. A read that got no answer is made again by itself, and a key, the choice of
+      the pane or the next connection asks again too; the Windows and Linux app asks again only at
+      a key or the next connection. The pause and its message end when the text is read.
       The pane's header says that the text is not saved while as much waits as the client keeps,
       and from the refusal of an edit until the text is read.
 14b. The pane of a writing document holds one page of at most `editorViewportLines` lines, and
