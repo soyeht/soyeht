@@ -62,6 +62,9 @@ enum HostPathText {
       onClick?()
     }
 
+    /// The file the text is of.
+    private(set) var documentFileId: String?
+
     open override func setMarkedText(
       _ string: Any, selectedRange: NSRange, replacementRange: NSRange
     ) {
@@ -152,9 +155,10 @@ enum HostPathText {
       (value as? String) ?? (value as? NSAttributedString)?.string
     }
 
-    /// What every update takes from the file: whether the text is edited, or only read, selected
-    /// and copied.
+    /// What every update takes from the file: which one it is, and whether the text is edited,
+    /// or only read, selected and copied.
     public func takeEdits(as file: EditorFileView) {
+      documentFileId = file.file.fileId
       if isEditable != file.takesEdits { isEditable = file.takesEdits }
     }
 

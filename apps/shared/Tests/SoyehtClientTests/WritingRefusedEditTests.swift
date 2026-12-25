@@ -8,7 +8,7 @@
   // the refused letter hides that it is not in the file, and moves the place of every key after it.
 
   /// "abc" is in the file, and the engine refuses the next key.
-  @MainActor private func paneRefusing(
+  @MainActor func paneRefusing(
     _ error: ErrorKind, _ kind: WritingSurfaceKind = .text
   ) async throws -> WritingSurface {
     let pane = try WritingSurface("", kind)
@@ -81,6 +81,7 @@
       throw ClientFailure.remote(ErrorKind.not_found.rawValue, "Open file not found")
     }
     try await until { client.problem == paused }
+    #expect(client.editorFiles["file-1"]?.headerStatus == .notSaved)
     try pane.draw()
     #expect(pane.source == "abcd")
 
@@ -94,6 +95,7 @@
     client.disconnect()
     try await pane.engine.connect()
     try await until { client.problem == nil }
+    #expect(client.editorFiles["file-1"]?.headerStatus != .notSaved)
     try await pane.takesTheNextKeyAfterABC()
   }
 
@@ -108,6 +110,8 @@
       throw ClientFailure.timeout
     }
     try await until { read.isAsked }
+    // The read has no answer yet, and the refused letter is still on screen.
+    #expect(client.editorFiles["file-1"]?.headerStatus == .notSaved)
     client.problem = nil
     #expect(try !pane.takes("e"))
     #expect(client.problem == nil)
