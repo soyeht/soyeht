@@ -205,6 +205,7 @@
       pipe.push(try Frame(kind: FrameKind.json, payload: JSONEncoder().encode(command)).encode())
       #expect(await settles(within: 3000) { (try? Greeting.messages(in: pipe.written).count) == 2 })
       let sent = try Greeting.messages(in: pipe.written)
+      try #require(sent.count == 2)
       #expect(sent[0]["method"].string == RequestMethod.hello.rawValue)
       #expect(sent[0]["params"]["capabilities"] == .null)
       #expect(sent[1]["id"].string == "w1")
