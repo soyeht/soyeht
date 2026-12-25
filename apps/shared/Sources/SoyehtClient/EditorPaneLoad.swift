@@ -305,7 +305,7 @@ extension EngineClient {
         answered.revision = onScreen
       }
       if keep == .disk, !result.file.conflicted, waited { forgetEditorEditsGivenUp(fileId) }
-      upsertEditor(answered)
+      upsertAnswered(answered)
       guard !result.file.conflicted else {
         throw ClientFailure.editorCommand(ClientPolicy.editorConflictNotTaken)
       }
@@ -332,6 +332,8 @@ extension EngineClient {
       guard editorFiles[fileId]?.file.conflicted == true else { return nil }
       throw ClientFailure.editorCommand(ClientPolicy.editorConflictChanged)
     }
+    // The person saw this disk version, so what got no answer is no longer held for it either.
+    if let file = editorFiles[fileId]?.file { editorWriteQueues[fileId]?.chooseDraft(over: file) }
     if try await releaseEditsHeldByConflict(fileId) != nil { return nil }
     try await settleEditorWritesFully(fileId)
     guard let file = editorFiles[fileId]?.file, file.conflicted else { return nil }

@@ -108,6 +108,7 @@ private func conflict(draftRevision: String = "2", diskRevision: String) throws 
 ) throws -> EngineClient {
   let client = EngineClient(socket: "/tmp/editor-conflict.sock")
   client.requestStub = { try engine.answer($0, $1) }
+  client.connected = true
   client.connectionActor = Actor(role: .human_local, client: "mac")
   client.lastOffered = [EngineCapability.conflict_choice.rawValue]
   client.editorFiles["file-1"] = EditorFileView(
@@ -320,7 +321,6 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
   let engine = ConflictEngine()
   let chooser = try client(of: engine)
   let other = try client(of: engine)
-  other.connected = true
   let before = try #require(other.editorFiles["file-1"]?.viewport)
 
   try await chooser.resolveEditorConflict(keeping: keep, of: engine.file)
@@ -338,7 +338,6 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
   await other.settleEditorWrites("file-1")
   await other.editorRefreshTasks["file-1"]?.value
   let sent = engine.requests.dropFirst(asked).map(\.method)
-  chooser.connected = true
   try chooser.applyEditorEvent(.fileChangedOnDisk, told)
   await chooser.editorRefreshTasks["file-1"]?.value
 
@@ -374,7 +373,6 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
   let engine = ConflictEngine()
   engine.file.lineCount = 3000
   let client = try client(of: engine, from: 2500)
-  client.connected = true
   client.panes = [
     Pane(
       paneId: "editor-pane", workspaceId: "workspace-1", name: "main.swift", cwd: "/repo",
@@ -392,7 +390,6 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
 @MainActor @Test func theDiskTextKeptOnAnotherDeviceEndsTheQuestionHere() async throws {
   let engine = ConflictEngine()
   let client = try client(of: engine)
-  client.connected = true
   engine.file.conflicted = false
   engine.file.dirty = false
 
@@ -416,11 +413,11 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
 }
 
 /// The choice was taken and the read after it was refused, so the page on screen is still the
-/// draft. A key typed on it is refused, which reads the disk text, and the next one is taken.
+/// draft. A key typed on it is refused and held, never put in the disk text: the person discards
+/// it, which reads that text, and the next one is taken.
 @MainActor @Test func aDiskChoiceWhoseReadFailsLetsNoKeyIntoTheDiskText() async throws {
   let engine = ConflictEngine()
   let client = try client(of: engine)
-  client.connected = true
   engine.refusedReads = 1
 
   try await client.resolveEditorConflict(keeping: .disk, of: engine.file)
@@ -431,6 +428,8 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
 
   await type("z", into: client)
   #expect(engine.draftText == "draft")
+  #expect(client.editorFiles["file-1"]?.refusal != nil)
+  try await client.discardRefusedEditorEdits("file-1")
   #expect(client.editorFiles["file-1"]?.viewport?.lines.first?.text == engine.diskText)
 
   await type("y", into: client)
@@ -443,7 +442,6 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
 @MainActor @Test func anAnswerFromBeforeTheConflictDoesNotEndIt() async throws {
   let engine = ConflictEngine()
   let client = try client(of: engine)
-  client.connected = true
   var first = engine.file
   (first.diskRevision, first.conflicted) = ("1", false)
   engine.replayedWrite = first
@@ -620,6 +618,6 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
 
   #expect(engine.client.editorWriteQueues["file-1"]?.heldForChoice == false)
   #expect(engine.client.hasUnacknowledgedEdits("file-1"))
-  try await engine.client.settleEditorWritesFully("file-1")
+  try await engine.client.resolveEditorConflict(keeping: .draft, of: engine.document)
   #expect(engine.lines == ["one!?"])
 }

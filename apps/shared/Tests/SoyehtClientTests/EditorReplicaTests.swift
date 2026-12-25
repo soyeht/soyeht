@@ -89,7 +89,6 @@ import Testing
   #expect(client.editorFiles[file.fileId]?.diagnostics.first?.diagnosticId == "diagnostic-1")
 
   saved.revision = "3"
-  saved.diskRevision = "4"  // Past the conflict's: the engine gives every save the next one.
   try client.applyEditorEvent(
     .fileSaved,
     .encoded(

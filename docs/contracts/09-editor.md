@@ -191,8 +191,8 @@ watches the disk, keeps history); the app renders and edits.
       a preview opens as a permanent tab, so that no preview takes the place of that text. A tab
       the client does not know to be permanent counts as the preview. A preview that another
       client opens in the same workspace still takes the place of such a tab.
-    - The pane of a writing document offers no choice in a conflict and shows no refusal: it
-      says that the file changed (item 15), its draft goes on over the conflict, and an edit the
+    - The pane of a writing document offers the choice of a conflict in its banner (item 15)
+      and shows no refusal: its draft goes on over the conflict, and an edit the
       engine refuses is told and dropped, with what was typed after it. The pane then shows the
       text the engine has, also when the refusal left the file
       at the same revision (`disk_full`), and takes no key until that text is on screen: a key

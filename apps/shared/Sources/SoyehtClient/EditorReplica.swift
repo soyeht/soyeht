@@ -729,12 +729,9 @@ extension EngineClient {
   }
 
   func upsertEditor(
-    _ answered: FileDocument, update: (inout EditorFileView) -> Void = { _ in }
+    _ file: FileDocument, update: (inout EditorFileView) -> Void = { _ in }
   ) {
-    var view = editorFiles[answered.fileId] ?? EditorFileView(file: answered)
-    // An answer older than what is held takes nothing back: the page is read again.
-    let outdated = answered.predates(view.file)
-    let file = outdated ? view.file : answered
+    var view = editorFiles[file.fileId] ?? EditorFileView(file: file)
     if view.diagnosticRevision != file.revision {
       view.diagnostics = []
       view.diagnosticRevision = nil
@@ -747,7 +744,6 @@ extension EngineClient {
     if view.refusal == .full, !hasUnacknowledgedEdits(file.fileId) { view.refusal = nil }
     editorFiles[file.fileId] = view
     synchronizeWritingFile(file)
-    if outdated { scheduleEditorReload(file.fileId) }
     // Another client made the choice that edits typed here waited for.
     if !file.conflicted, connected, editorWriteQueues[file.fileId]?.halt == .conflict {
       releaseEditorWrites(file.fileId)

@@ -182,7 +182,7 @@ extension EngineClient {
         // The queue the answer belongs to is gone when the person discarded it meanwhile.
         guard editorWriteQueues[fileId]?.next?.key == batch.key else { return }
         editorWriteQueues[fileId]?.acknowledge(revision: result.file.revision)
-        upsertEditor(result.file) {
+        upsertAnswered(result.file) {
           $0.changedLines = result.changedLines
           $0.textRevision = nil
         }
@@ -342,6 +342,19 @@ extension EngineClient {
       $0.asksToDiscard = false
       $0.textDiscards += 1
     }
+  }
+
+  /// Takes the file a mutation answered. The engine answers one sent again after a reconnect as
+  /// it answered it first, and an answer from before the disk version held takes nothing back:
+  /// the page is read again. Reads and events are never that old.
+  func upsertAnswered(
+    _ answered: FileDocument, update: (inout EditorFileView) -> Void = { _ in }
+  ) {
+    guard let held = editorFiles[answered.fileId]?.file, answered.predates(held) else {
+      return upsertEditor(answered, update: update)
+    }
+    upsertEditor(held, update: update)
+    scheduleEditorReload(held.fileId)
   }
 
   func holdEditorEditsForChoice(_ fileId: String) {
