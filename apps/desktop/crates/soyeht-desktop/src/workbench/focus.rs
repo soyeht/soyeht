@@ -231,7 +231,7 @@ impl Workbench {
     }
 
     /// A sheet the window keeps itself is open: the folder picker or Add a machine.
-    pub(crate) fn window_sheet_open(&self) -> bool {
+    fn window_sheet_open(&self) -> bool {
         self.folder_choice.is_some() || self.machines.adding().is_some()
     }
 
