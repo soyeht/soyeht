@@ -268,7 +268,7 @@ pub(crate) mod noted {
 mod tests {
     use super::noted;
     use crate::{
-        avatar_settings_ui, folder_flow, move_fixture,
+        avatar_settings_ui, folder_flow,
         workbench::{
             Workbench,
             machines::{form, testing},
@@ -277,6 +277,7 @@ mod tests {
     use gpui::{Context, TestAppContext};
     use soyeht_client::{
         Event,
+        r#move::{Held, Sheet},
         uninstall::{Uninstall, Way},
         web_host::PersonInput,
     };
@@ -326,7 +327,7 @@ mod tests {
             ("add a machine", form::open, form::cancel),
             (
                 "move",
-                |this, _| this.moving = move_fixture::sheet("ready", "t"),
+                |this, _| this.moving = Some(Held::shown(Sheet::new("t", "Laptop", "", &[]), "t")),
                 |this, _| this.moving = None,
             ),
         ];
