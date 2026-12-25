@@ -4,6 +4,7 @@
   import Testing
 
   @testable import SoyehtClient
+  @testable import SoyehtTheme
 
   @MainActor private final class SilentRecognizer: SpeechRecognizing {
     func authorize() async -> DictationAuthorization { .authorized }
@@ -54,6 +55,56 @@
         .appendingPathComponent("dictation-preferences-\(theme.rawValue).png")
       try bitmap.representation(using: .png, properties: [:])?.write(to: url)
     }
+  }
+
+  /// How far the pixel nearest to `ink` got from `face`, 1 being `ink` itself. Only pixels on
+  /// the line between the two count.
+  private func reach(toward ink: String, from face: String, in pixels: [UInt32: Int]) -> Double {
+    guard let ink = ThemeHexColorMath.rgb8(ink), let face = ThemeHexColorMath.rgb8(face)
+    else { return 0 }
+    let base = [Double(face.0), Double(face.1), Double(face.2)]
+    let line = zip([Double(ink.0), Double(ink.1), Double(ink.2)], base).map { $0 - $1 }
+    let squared = line.reduce(0) { $0 + $1 * $1 }
+    return pixels.keys.reduce(0) { best, key in
+      let channels = [key >> 16 & 0xFF, key >> 8 & 0xFF, key & 0xFF].map(Double.init)
+      let offset = zip(channels, base).map { $0 - $1 }
+      let along = zip(offset, line).reduce(0) { $0 + $1.0 * $1.1 } / squared
+      let aside = zip(offset, line).reduce(0) { $0 + abs($1.0 - along * $1.1) }
+      return along <= 1.02 && aside <= 8 ? max(best, along) : best
+    }
+  }
+
+  /// An engine that cannot be chosen is read like any other, because its words say why: the
+  /// name draws in full `ink`. Faded, as it was, it was under 2:1 on the light palettes.
+  @MainActor @Test(arguments: [TerminalColorTheme.neoMilk, .neoSunriseGold])
+  func anEngineThatCannotBeChosenKeepsItsWordsUnfaded(theme: TerminalColorTheme) throws {
+    PaneInteriorRendering.registerFonts()
+    let phone = DictationEngine(
+      id: "phone", name: "Phone engine", badge: "Phone", summary: "Phones only.",
+      platforms: [.iPhone], languages: [.system], make: { SilentRecognizer() })
+    let store = DictationEngineStore(
+      registry: DictationEngineRegistry(fallback: .apple, others: [phone]),
+      defaults: scratchDefaults("dictation-unfaded"), platform: .mac)
+    let choice = try #require(store.choices.first { $0.id == "phone" })
+    #expect(!choice.isSelectable)
+    let style = AgentConversationStyle.pane(SoyehtThemeColorSet(palette: theme.palette))
+    let row = DictationEngineRow(
+      choice: choice, style: style,
+      actions: .init(select: {}, install: {}, remove: {}, cancel: {}))
+    func reached(_ view: some View) throws -> Double {
+      // On the face rather than on nothing, which would read as darker than any ink.
+      let bitmap = try #require(
+        PaneInteriorRendering.bitmap(
+          view.background(style.face), size: CGSize(width: 560, height: 120)))
+      return reach(
+        toward: theme.palette.ink, from: theme.palette.face,
+        in: PaneInteriorRendering.histogram(bitmap))
+    }
+    // A thin stem need not cover a whole pixel, so the darkest pixels of words in `ink` fall
+    // a few parts in a hundred short of it. `secondary` words stop well before, as faded ones do.
+    #expect(try reached(row) > 0.85, "\(theme)")
+    let secondary = Text(choice.engine.name).font(style.bodyFont).foregroundStyle(style.secondary)
+    #expect(try reached(secondary) < 0.85, "\(theme)")
   }
 
   /// The mic's failure bubble wraps a long reason instead of cutting it: it grows by whole

@@ -786,12 +786,25 @@ export interface PaneStateChangedEvent {
   "source": StateSource;
 }
 
+export interface StreamSize {
+  "fromOffset": Decimal;
+  "cols": number;
+  "rows": number;
+}
+
+export interface StreamResizedEvent {
+  "streamId": Id;
+  "generation": number;
+  "size": StreamSize;
+}
+
 export interface StreamReplayStartEvent {
   "streamId": Id;
   "generation": number;
   "fromOffset": Decimal;
   "toOffset": Decimal;
   "reset": boolean;
+  "sizes"?: Array<StreamSize>;
 }
 
 export interface StreamReplayDoneEvent {
@@ -4652,6 +4665,7 @@ export interface Events {
   "pane.state_changed": PaneStateChangedEvent;
   "stream.replay_start": StreamReplayStartEvent;
   "stream.replay_done": StreamReplayDoneEvent;
+  "stream.resized": StreamResizedEvent;
   "stream.gap": StreamGapEvent;
   "device.pair_requested": DevicePairRequestedEvent;
   "device.paired": DevicePairedEvent;
@@ -4745,6 +4759,7 @@ export const eventRegistry = {
   "pane.state_changed": { paramsType: "PaneStateChangedEvent", durable: true },
   "stream.replay_start": { paramsType: "StreamReplayStartEvent", durable: false },
   "stream.replay_done": { paramsType: "StreamReplayDoneEvent", durable: false },
+  "stream.resized": { paramsType: "StreamResizedEvent", durable: false },
   "stream.gap": { paramsType: "StreamGapEvent", durable: false },
   "device.pair_requested": { paramsType: "DevicePairRequestedEvent", durable: true },
   "device.paired": { paramsType: "DevicePairedEvent", durable: true },

@@ -199,7 +199,7 @@ struct EditorConflictSheet: View {
       }
       Spacer()
       Button("Return to editing") { dismiss() }.buttonStyle(.floatingSecondary)
-      Button("Keep my draft") { Task { await keepDraft() } }
+      Button(ClientPolicy.editorConflictKeepDraft) { Task { await keepDraft() } }
         .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
         .buttonStyle(.floatingPrimary).disabled(draft == nil || disk == nil)
     }

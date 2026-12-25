@@ -8,6 +8,10 @@ struct NewPaneSheet: View {
   let workspaceId: String?
   /// The workspace the new pane must join (a split's), else the folder's workspace.
   let slotWorkspaceId: String?
+  /// Where the pane will be drawn, and the place a split holds for it: a terminal starts at the
+  /// size it will have there.
+  let room: NewTerminalRoom
+  let slot: PaneLayoutProvisionalInsertion
   @Binding var mode: PaneMode
   let onCancel: () -> Void
   let onCreated: (String, PaneLayoutKind) -> Void
@@ -351,7 +355,7 @@ struct NewPaneSheet: View {
     submitting = true
     Task { @MainActor in
       do {
-        let paneId = try await client.createPane(request)
+        let paneId = try await client.createPane(request, room: room, slot: slot)
         onCreated(paneId, PaneLayoutKind(mode: mode))
         if request.kind == .agent, !request.firstPrompt.isEmpty {
           client.sendFirstPrompt(paneId, text: request.firstPrompt)

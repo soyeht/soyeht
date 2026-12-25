@@ -23,6 +23,7 @@ struct WritingBeatBoardPane: View {
   var body: some View {
     VStack(spacing: 0) {
       header
+      WritingFileNotices(context: WritingPaneContext(client: client, pane: pane))
       board
     }
     .task(id: "\(fileId):\(document.sidecarRevision)") { await reload() }

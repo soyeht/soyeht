@@ -64,6 +64,12 @@
       try await approvedPairing(rig).value
     }
 
+    private func connectedPair(_ rig: Rig) async throws -> MachineHandle {
+      let handle = try await pair(rig)
+      try await phoneWait("the paired machine did not connect") { handle.client.connected }
+      return handle
+    }
+
     /// The pairing the person allowed at the engine, still being finished by the computer.
     /// `beforeAllowing` runs while the pairing waits for that person.
     private func approvedPairing(
@@ -162,6 +168,33 @@
       #expect(removal == .stillListed)
       #expect(removal.text == ClientPolicy.machineRemoveStillListed)
       #expect(rig.vault.count == 0 && rig.registry.handles.isEmpty)
+    }
+
+    @Test func anUninstallTakesThisComputerOffAPairedMachineThatAnswers() async throws {
+      let rig = try await start()
+      defer { stop(rig) }
+      let handle = try await connectedPair(rig)
+      await rig.registry.leavePairedMachines()
+      #expect(rig.vault.count == 0 && rig.registry.handles.isEmpty)
+      // Off the saved list too, so the command line does not name it as still listing us.
+      #expect(try rig.store.load().isEmpty)
+      try await phoneWait("this computer stayed in the engine's list") { rig.host.devices.isEmpty }
+    }
+
+    @Test func anUninstallDoesNotWaitForAPairedMachineThatIsSilent() async throws {
+      let rig = try await start()
+      defer { stop(rig) }
+      let handle = try await connectedPair(rig)
+      // The engine still holds the connection and answers nothing: this test's own process.
+      let engine = try #require(rig.engine?.processIdentifier)
+      #expect(kill(engine, SIGSTOP) == 0)
+      defer { kill(engine, SIGCONT) }
+      let started = ContinuousClock.now
+      await rig.registry.leavePairedMachines(within: .milliseconds(300))
+      // Well under the deadline one request has of its own.
+      #expect(ContinuousClock.now - started < .milliseconds(ClientPolicy.machineProbeMs))
+      #expect(rig.vault.count == 1 && rig.registry.handles.map(\.id) == [handle.id])
+      #expect(try rig.store.load().map(\.id) == [handle.id])
     }
 
     @Test func aMachineThatRevokedThisComputerIsShownAsRevokedAndNotAskedForADay() async throws {
