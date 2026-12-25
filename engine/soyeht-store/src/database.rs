@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 mod migrations;
 
-pub const SCHEMA_VERSION: u32 = 43;
+pub const SCHEMA_VERSION: u32 = 44;
 /// What the operation key of a message of `pane.view.say` starts with. The engine's orphan sweep
 /// leaves its intent for [`Store::prune`]: a message is never typed a second time while its key is
 /// remembered.
@@ -65,12 +65,12 @@ pub enum Error {
     InvalidTranscriptPageLimit,
     TranscriptPageTooLarge,
     InvalidSegmentEntry,
-    InvalidSegmentName,
     InvalidSegmentHeader,
     SegmentHole,
     InvalidTerminalRecord,
     SegmentIndexMissing,
-    SegmentRetentionLost,
+    SegmentWriteUnderLock,
+    SegmentsNotWritable,
     CursorOutOfRange,
     TerminalRecordTooLarge,
     MalformedRecordOffset,
@@ -171,14 +171,14 @@ impl fmt::Display for Error {
             Self::InvalidTranscriptPageLimit => f.write_str("invalid transcript page limit"),
             Self::TranscriptPageTooLarge => f.write_str("transcript message exceeds page bounds"),
             Self::InvalidSegmentEntry => f.write_str("invalid segment filename or type"),
-            Self::InvalidSegmentName => f.write_str("invalid segment filename"),
             Self::InvalidSegmentHeader => f.write_str("invalid segment header or size"),
             Self::SegmentHole => f.write_str("unmarked hole in terminal segments"),
             Self::InvalidTerminalRecord => f.write_str("noncontiguous or empty terminal record"),
             Self::SegmentIndexMissing => f.write_str("terminal segment was not created"),
-            Self::SegmentRetentionLost => {
-                f.write_str("terminal segment disappeared during retention")
+            Self::SegmentWriteUnderLock => {
+                f.write_str("terminal segment written while a lock is held")
             }
+            Self::SegmentsNotWritable => f.write_str("the terminal segments take no write"),
             Self::CursorOutOfRange => f.write_str("terminal cursor outside retained range"),
             Self::TerminalRecordTooLarge => f.write_str("terminal record too large"),
             Self::MalformedRecordOffset => f.write_str("terminal record offset is malformed"),
@@ -367,10 +367,10 @@ impl Change<'_> {
 }
 
 fn backup_before_migration(connection: &Connection, directory: &Path) -> Result<()> {
-    let backups = directory.join("backups");
+    let backups = crate::backups::folder(directory);
     fs::create_dir_all(&backups)?;
     set_private_dir(&backups)?;
-    let backup = backups.join(format!("before-v{SCHEMA_VERSION}-{}.db", Uuid::new_v4()));
+    let backup = backups.join(crate::backups::file_name(SCHEMA_VERSION, Uuid::new_v4()));
     connection.backup("main", &backup, None)?;
     set_private_file(&backup)?;
     // Flushing needs a handle that can write; Windows refuses a read-only one.
@@ -729,8 +729,8 @@ impl Store {
         tx.execute(
             "DELETE FROM events WHERE id<=?1 OR created_unix<?2",
             params![
-                current.saturating_sub(10_000) as i64,
-                Utc::now().timestamp() - 7 * 86400
+                current.saturating_sub(soyeht_protocol::limits::EVENT_COUNT as u64) as i64,
+                Utc::now().timestamp() - soyeht_protocol::limits::EVENT_DAYS as i64 * 86400
             ],
         )?;
         let day_ago = Utc::now().timestamp() - 86400;
