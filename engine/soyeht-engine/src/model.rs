@@ -1,4 +1,5 @@
 use crate::{
+    agents::sender_line::PeerProcess,
     errors::{self, Result},
     outbox::Outbox,
     ports::StorePort,
@@ -68,6 +69,8 @@ pub struct Connected {
     /// connection presented. The connection speaks for that process only: once the pane runs
     /// another one, its requests are refused (ADR 0165).
     pub terminal_instance: Option<TerminalInstance>,
+    /// The process that opened the connection, where the system names it.
+    pub process: PeerProcess,
 }
 
 /// The process of a terminal pane, as the store knows it.

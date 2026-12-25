@@ -305,6 +305,8 @@ fn a_quiet_pane_is_not_acknowledged_every_tick() {
             "the output was never acknowledged"
         );
         core.drain_terminal(&id).unwrap();
+        // The second read may come while the first is still being written: the tick starts its write.
+        terminal_writes::advance(&mut core).unwrap();
         core.apply_background();
         std::thread::sleep(Duration::from_millis(2));
     }
