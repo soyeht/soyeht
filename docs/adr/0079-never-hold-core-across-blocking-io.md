@@ -199,7 +199,8 @@ step 1b).
   `enumerate_project_files`), the digest of a harness's program and the preparation of a harness
   that runs in a terminal (`terminal_harness::launch::start`, with the manifest it reads for the
   release) refuse a thread that holds the lock too (`disk_walk::refuse_under_lock`), and so does the
-  lookup of a file an agent reads or writes (`agents/filesystem.rs`, ADR 0097). The other
+  lookup of a file an agent reads or writes (`agents/filesystem.rs`, ADR 0097) and the parse of an
+  editor's text (`editor::syntax_trees::parse_off_the_lock`). The other
   folder reads of the engine call the file system directly and are not refused.
   `disk_walk::Accepted` names the walks accepted under the lock: the listing of a watched project
   folder and the plan of a replacement (see "What still runs under the lock").
@@ -276,13 +277,18 @@ under the lock, and each is bounded:
     lines above show that time as `checkpointMs`.
   - *While a checkpoint runs*, the one inside a commit does nothing, so the log grows for as long as the
     disk takes. The first checkpoint after it lets the log start again.
-- Single-file reads and writes of bounded size: editor open, the save of a pending
+- Single-file reads and writes of bounded size: editor open (the parse of its text runs off the
+  lock, as every parse does), the save of a pending
   draft before a delete (the autosave, the disk watch and the save of a closed tab run off the
   lock, ADR 0097), the listing of a watched project folder and of one skill folder after a file
   event (ADR 0075), writing documents, settings and registry files. `project.tree.list`, and what a
   harness needs from the disk before it starts (its program is read whole for its digest), run off
   the lock, and so do `project.entry.delete`, permanent or to the trash (ADR 0097), and
   `skills.delete`.
+- The copies of an editor's text: a key makes one of the whole text and moves the starts of the lines
+  after it, and the draft it stores is the whole text too. The first page asked for finds the starts of
+  the lines, after a start of the engine and after something else than an edit changed the text. Each is
+  a few milliseconds for a text of 1 MB and grows with it, up to the 50 MB limit.
 - `file.search` with a replacement still plans and writes under the lock, so
   the editor buffers, the disk and the replacement journal stay consistent.
   A plain search runs off the lock.

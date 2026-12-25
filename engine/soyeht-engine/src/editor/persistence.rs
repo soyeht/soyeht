@@ -33,7 +33,7 @@ impl Core {
             self.now_ms(),
         )?;
         let result = serde_json::to_value(FileWriteResult {
-            file: document(&prepared.file).map_err(errors::storage)?,
+            file: prepared.document()?,
             changed_lines: prepared.changed_lines.clone(),
         })
         .map_err(|_| errors::internal("File write result serialization failed"))?;
@@ -183,14 +183,7 @@ impl Core {
         let events = vec![conflict_ended(&file, Vec::new())?];
         file.disk_text = disk;
         file.updated_ms = self.now_ms();
-        self.persist_editor_system(
-            "keep-draft",
-            file,
-            outside.as_slice(),
-            json!({}),
-            events,
-            true,
-        )
+        self.persist_editor_system("keep-draft", file, outside.as_slice(), json!({}), events)
     }
 
     /// The text found on the disk becomes the text of the file, and the draft ends. Nothing is
@@ -205,7 +198,7 @@ impl Core {
         file.disk_text = disk;
         file.draft_author = None;
         file.updated_ms = self.now_ms();
-        self.persist_editor_system("keep-disk", file, &versions, json!({}), events, false)
+        self.persist_editor_system("keep-disk", file, &versions, json!({}), events)
     }
 
     pub(super) fn apply_disk_change(
@@ -254,7 +247,7 @@ impl Core {
         let wire = document(&file).map_err(errors::storage)?;
         let result = json!({"file":wire});
         let events = vec![(event::FILE_SAVED.into(), json!({"file":wire,"by":author}))];
-        self.persist_editor_system("save", file, &versions, result, events, true)
+        self.persist_editor_system("save", file, &versions, result, events)
     }
 
     fn reload_editor_file(
@@ -281,7 +274,6 @@ impl Core {
             &[version],
             json!({}),
             vec![(event::FILE_CHANGED_ON_DISK.into(), event)],
-            false,
         )
     }
 
@@ -309,7 +301,6 @@ impl Core {
             earlier.as_slice(),
             json!({}),
             vec![(event::FILE_CONFLICT.into(), event)],
-            true,
         )
     }
 
@@ -320,7 +311,6 @@ impl Core {
         versions: &[StoredFileVersion],
         result: Value,
         events: Vec<(String, Value)>,
-        preserve_syntax: bool,
     ) -> Result<()> {
         let key = format!("{action}:{}:{}", file.file_id, file.disk_revision);
         let saved = file.clone();
@@ -332,12 +322,7 @@ impl Core {
             Ok((result, events))
         })
         .map_err(errors::storage)?;
-        if preserve_syntax {
-            self.editor
-                .replace_preserving_syntax(file.clone(), self.now_ms());
-        } else {
-            self.editor.replace(file.clone(), self.now_ms());
-        }
+        self.editor.replace(file.clone(), self.now_ms());
         self.publish(&mutation.events)?;
         self.track_language_file(&file);
         Ok(())

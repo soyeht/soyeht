@@ -23,7 +23,7 @@ impl fmt::Display for Error {
             Self::EditTooLarge => "text edit exceeds the protocol limit",
             Self::ViewportTooLarge => "one editor line exceeds the viewport byte budget",
             Self::ParserLanguage => "syntax parser refused its language",
-            Self::ParserStopped => "syntax parser did not return a tree",
+            Self::ParserStopped => "syntax parser gave up before it had a tree",
             Self::EmptySearch => "search query is empty",
             Self::SearchPattern => "search pattern could not be compiled",
         };

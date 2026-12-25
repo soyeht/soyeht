@@ -26,7 +26,8 @@ showed three things at once:
 **A read may overtake the requests behind it.** `Offload::concurrent()` marks a request whose
 work runs while the connection goes on reading: the reply is sent when the work ends, and the
 client matches it by id. It is set only for reads no later request depends on: `file.diff`,
-`file.search` (without a replacement) and `servers.local.list`. The one change among them is
+`file.read` (when its page waits for colors, or is of a text the editor does not hold), `file.search`
+(without a replacement) and `servers.local.list`. The one change among them is
 `project.entry.delete`, which may take long and guards its path itself (ADR 0097). Every other offloaded request
 keeps its place in the connection's order, as ADR 0079 says. A connection has at most
 `CONCURRENT_OFFLOADS` of them in progress and then waits for one to end.
@@ -49,9 +50,8 @@ no blame, without starting `git`, when no folder above the workspace holds a `.g
 is not an error and needs no error code.
 
 **A read of the buffer copies nothing.** `file.read` reads the lines from the document the
-editor already holds (`EditorService::viewport_of_buffer`), compares it with the text through
-`TextBuffer::matches` instead of building a copy, and describes the file with
-`document(&EditorFile)` instead of a clone.
+editor already holds (`Service::page`), which knows the text it is of without comparing a byte
+(`TextBuffer::is_of`) and the number of its lines without counting them.
 
 **The client reads the diff after the text, once per revision.** `EngineClient.loadEditorDiff`
 asks only when the first page is held, after the revision has been still for a moment, and never
