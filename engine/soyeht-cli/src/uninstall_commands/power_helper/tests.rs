@@ -43,7 +43,8 @@ impl Mac {
     }
 
     fn executable(&self) -> PathBuf {
-        self.rig.root.join("Soyeht.app/Contents/MacOS/soyeht")
+        let app = format!("{}.app", PROD.mac_app_name);
+        self.rig.root.join(app).join("Contents/MacOS/soyeht")
     }
 
     /// The socket's folder, the marker's and the log's.
