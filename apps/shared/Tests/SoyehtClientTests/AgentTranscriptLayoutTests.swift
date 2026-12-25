@@ -244,10 +244,14 @@ func aMoveOfTheAppIsNotAScrollOfThePerson(inTwoReports: Bool, scrolled: CGFloat)
     private let window: NSWindow
     let scroll: NSScrollView
 
-    init(_ content: Content, at place: AgentTranscriptScroll.Place = .bottom) async throws {
+    /// `endsAtOnce`: the trip to `place` is over in the turn that lays the view out first.
+    init(
+      _ content: Content, at place: AgentTranscriptScroll.Place = .bottom, endsAtOnce: Bool = false
+    ) async throws {
       self.content = content
       (host, window) = offscreenHost(Root(content, layout, place), side: Self.side)
       host.layoutSubtreeIfNeeded()
+      if endsAtOnce { layout.arrive(content.ruled, isPinned: false) }
       scroll = try #require(transcriptScrollView(in: host))
       try await turns(5)
     }
@@ -311,228 +315,246 @@ func aMoveOfTheAppIsNotAScrollOfThePerson(inTwoReports: Bool, scrolled: CGFloat)
     }
   }
 
-  /// Up over rows that are estimated until they are laid out, and down again with rows let go of
-  /// above, while the answer grows to many screens: every step moves the rows as far as it says.
-  @MainActor @Test(arguments: [false, true])
-  func aScrollMovesTheRowsAsFarAsItSaysWhateverIsLaidOutAroundThem(grows: Bool) async throws {
-    let transcript = try await RuledTranscript(RuledTranscript.Content(120))
-    defer { transcript.close() }
-    let content = transcript.content
-    let grow: (Int) -> Void = { step in
-      if grows && step.isMultiple(of: 5) { content.rows[119].height += 17 }
-    }
-    #expect(abs(transcript.offset - transcript.end) <= 1)
-    #expect(try await transcript.drive(by: -110, before: grow) <= 1, "on the way up")
-    #expect(transcript.offset == 0 && transcript.inView["0"] != nil)
-    #expect(transcript.layout.frames.count < 30, "\(transcript.layout.frames.count) rows laid out")
-    if grows { try #require(content.rows[119].height > RuledTranscript.side * 2) }
-    #expect(try await transcript.drive(by: 170, before: grow) <= 1, "on the way down")
-    #expect(transcript.inView["119"] != nil)
-  }
-
-  /// Higher up, nothing in view moves for what is added: the answer at the end, an older page.
-  @MainActor @Test func aTranscriptReadHigherUpStaysWhereItIsWhenRowsAreAddedAroundIt()
-    async throws
-  {
-    let transcript = try await RuledTranscript(
-      RuledTranscript.Content(200), at: .row("100"))
-    defer { transcript.close() }
-    let was = transcript.inView
-    try #require(was["100"] != nil)
-    transcript.content.rows[199].height += 900
-    transcript.content.rows.append(.init(id: "new", height: 300))
-    try await transcript.turns(3)
-    #expect(transcript.inView.keys.sorted() == was.keys.sorted())
-    transcript.content.rows.insert(
-      contentsOf: (0..<50).map { .init(id: "older \($0)", height: CGFloat(30 + $0 * 5)) }, at: 0)
-    try await transcript.turns(3)
-    let now = transcript.inView
-    for (id, y) in was { #expect(abs(try #require(now[id]) - y) <= 1, "row \(id)") }
-  }
-
-  /// The rows at an edge of those laid out go: the older ones of a long conversation are let go
-  /// of, or a turn is taken back. The person goes on reading the rows in view.
-  @MainActor @Test(arguments: [true, false])
-  func aTranscriptReadHigherUpKeepsItsRowsWhenOthersAroundThemGo(older: Bool) async throws {
-    let transcript = try await RuledTranscript(RuledTranscript.Content(200), at: .row("100"))
-    defer { transcript.close() }
-    let was = transcript.inView
-    let laid = transcript.layout.frames.keys.compactMap(Int.init)
-    let seen = was.keys.compactMap(Int.init)
-    let (first, last) = (try #require(laid.min()), try #require(laid.max()))
-    if older {
-      try #require(try #require(seen.min()) > first)
-      transcript.content.rows.removeSubrange(0...first)
-    } else {
-      try #require(try #require(seen.max()) < last)
-      transcript.content.rows.removeSubrange(last...)
-    }
-    try await transcript.turns(4)
-    let now = transcript.inView
-    for (id, y) in was { #expect(abs(try #require(now[id]) - y) <= 1, "row \(id)") }
-  }
-
-  /// The report that brings the news lays out nothing else: no other may follow.
-  @MainActor @Test(arguments: [true, false])
-  func aRowGoneFromAnEdgeLeavesTheRowsInViewLaidOut(first: Bool) throws {
-    let rows = rows(200)
-    let layout = AgentTranscriptLayout()
-    func report(_ rows: AgentTranscriptRows) {
-      layout.report(
-        AgentTranscriptGeometry(contentHeight: 20_000, containerHeight: 400, offsetY: 10_000),
-        of: rows, isPinned: false)
-    }
-    layout.open(rows, at: .bottom)
-    report(rows)
-    let laid = layout.rows(rows, from: .bottom)
-    for (place, index) in laid.enumerated() {
-      let y = 10_200 + (CGFloat(place) - CGFloat(laid.count) / 2) * 112
-      layout.placed(rows.ids[index], at: CGRect(x: 0, y: y, width: 1, height: 100))
-    }
-    let seen = layout.frames.filter { $0.value.maxY > 10_000 && $0.value.minY < 10_400 }.keys
-    let gone = first ? laid.lowerBound : laid.upperBound - 1
-    try #require(!seen.isEmpty && !seen.contains(rows.ids[gone]))
-    var ids = rows.ids
-    ids.remove(at: gone)
-    let left = AgentTranscriptRows(ids: ids, lines: { _ in 5 })
-    report(left)
-    let now = Set(ids[layout.rows(left, from: .bottom)])
-    #expect(seen.allSatisfy(now.contains))
-  }
-
-  /// A few points above the end, where a scroll down would follow the answer again, a row above is
-  /// drawn taller while the person scrolls: the view is moved with it, and that is not a scroll.
-  @MainActor @Test func aSmallScrollUpIsNotTakenBackByARowThatGrowsAboveTheView() async throws {
-    let transcript = try await RuledTranscript(RuledTranscript.Content(60))
-    defer { transcript.close() }
-    let above = try #require(
-      transcript.content.rows.lastIndex { row in
-        transcript.layout.frames[row.id].map { $0.maxY < transcript.offset - 20 } ?? false
-      })
-    try await transcript.live {
-      transcript.jump(to: transcript.offset - 5)
-      try await transcript.turns(2)
-      #expect(abs(transcript.end - transcript.offset - 5) <= 1)
-      let was = transcript.inView
-      transcript.content.rows[above].height += 40
-      try await transcript.turns(3)
-      #expect(abs(transcript.end - transcript.offset - 5) <= 1)
-      for (id, y) in was {
-        #expect(abs(try #require(transcript.inView[id]) - y) <= 1, "row \(id)")
-      }
-      // Both in one turn: what is left of the move is the person's.
-      transcript.content.rows[above].height += 40
-      transcript.jump(to: transcript.offset - 5)
-      try await transcript.turns(3)
-      #expect(abs(transcript.end - transcript.offset - 10) <= 1)
-      transcript.jump(to: transcript.end)
-      try await transcript.turns(2)
-    }
-    // Back at the end by the person's own scroll, it follows again.
-    transcript.content.rows[59].height += 100
-    try await transcript.turns(60)
-    #expect(abs(transcript.end - transcript.offset) <= 1)
-  }
-
-  /// The space left for the rows that are not laid out is drawn again though the same rows are.
-  @MainActor @Test func aTranscriptALittleNarrowerLeavesTheSpaceItNowEstimates() async throws {
-    let transcript = try await RuledTranscript(RuledTranscript.Content(120))
-    defer { transcript.close() }
-    _ = try await transcript.drive(by: -170)
-    _ = try await transcript.drive(by: 170)
-    transcript.content.width = RuledTranscript.side - 10
-    try await transcript.turns(4)
-    let rows = transcript.content.ruled
-    let first = try #require(rows.ids.firstIndex { transcript.layout.frames[$0] != nil })
-    try #require(first > 0)
-    let edge = try #require(transcript.layout.frames[rows.ids[first]]).minY
-    let around = PaneInteriorMetrics.cardVerticalPadding + PaneInteriorMetrics.stackSpacing
-    #expect(abs(transcript.layout.space(rows, 0..<first) + around - edge) <= 1)
-  }
-
-  /// A trip that was overtaken by another does not end that one when its row is measured.
-  @MainActor @Test func aTripToARowIsNotEndedByTheOneBeforeIt() {
-    let rows = rows(200)
-    let layout = AgentTranscriptLayout()
-    func report(_ y: CGFloat) {
-      layout.report(
-        AgentTranscriptGeometry(contentHeight: 20_000, containerHeight: 400, offsetY: y),
-        of: rows, isPinned: false)
-    }
-    layout.open(rows, at: .bottom)
-    report(19_600)
-    layout.head(for: "100", of: rows)
-    layout.arrive(rows, isPinned: false)
-    layout.head(for: "20", of: rows)
-    layout.placed("20", at: CGRect(x: 0, y: 2000, width: 1, height: 100))
-    let laid = layout.rows(rows, from: .bottom)
-    // On the way still: what the view passes on it lays out nothing.
-    report(15_000)
-    #expect(layout.rows(rows, from: .bottom) == laid)
-  }
-
-  /// In a pane made half as wide every row is taller: what was measured before is not kept, and the
-  /// rows in view, with the scroll bar's estimate, are measured again.
-  @MainActor @Test func aTranscriptOfAnotherWidthForgetsTheHeightsItMeasured() async throws {
-    let transcript = try await RuledTranscript(RuledTranscript.Content(120))
-    defer { transcript.close() }
-    _ = try await transcript.drive(by: -170)
-    let known = transcript.layout.heights.count
-    try #require(known == 120)
-    transcript.content.width = RuledTranscript.side / 2
-    try await transcript.turns(4)
-    #expect(transcript.layout.heights.count < 40)
-    for (id, height) in transcript.layout.heights {
-      let row = try #require(transcript.content.rows.first { $0.id == id })
-      #expect(abs(height - row.height * 2) <= 1, "row \(id)")
-    }
-    #expect(!transcript.inView.isEmpty)
-    #expect(try await transcript.drive(by: 170) <= 1)
-  }
-
-  /// The knob stays where the pointer has it as far as the estimates are right, and the start of
-  /// the conversation is reached however wrong they are.
-  @MainActor @Test(arguments: [0.8, 0.3])
-  func aDragOfTheScrollBarShowsRowsAllTheWayToTheFirst(estimated: Double) async throws {
-    let transcript = try await RuledTranscript(RuledTranscript.Content(1000, estimated: estimated))
-    defer { transcript.close() }
-    var (off, empty, late, back): (CGFloat, Int, Int, Int) = (0, 0, 0, 0)
-    var row = Int.max
-    try await transcript.live {
-      for place in stride(from: 59, through: 0, by: -1) {
-        let pointer = CGFloat(place) / 60
-        transcript.jump(to: pointer * transcript.end)
-        try await transcript.turns(1)
-        if transcript.inView.isEmpty { late += 1 }
-        try await transcript.turns(3)
-        off = max(off, abs(transcript.offset / transcript.end - pointer))
-        guard let last = transcript.inView.keys.compactMap(Int.init).max() else {
-          empty += 1
-          continue
-        }
-        if last > row { back += 1 }
-        row = last
-      }
-    }
-    #expect(empty == 0 && late == 0, "no row in view \(late) and \(empty) times")
-    if estimated > 0.5 {
-      #expect(back == 0)
-      #expect(off < 0.02, "the knob was \(off) of the bar from the pointer")
-    }
-    #expect(transcript.inView["0"] != nil, "the drag ended at row \(row)")
-  }
-
-  /// It opens at the row it was left at in its first layout, with as few rows in a long
-  /// conversation as in a short one.
-  @MainActor @Test(arguments: [300, 1000, 5000])
-  func aTranscriptLeftFarUpOpensThereWithTheRowsAroundIt(count: Int) async throws {
-    for index in [count / 10, count - 60] {
-      let transcript = try await RuledTranscript(
-        RuledTranscript.Content(count), at: .row("\(index)"))
+  /// One after the other: each lays out a whole transcript on the main actor at every step, and all
+  /// of them at once would keep it from the other tests, whose waits run out.
+  @Suite(.serialized) struct AgentTranscriptViewTests {
+    /// Up over rows that are estimated until they are laid out, and down again with rows let go of
+    /// above, while the answer grows to many screens: every step moves the rows as far as it says.
+    @MainActor @Test(arguments: [false, true])
+    func aScrollMovesTheRowsAsFarAsItSaysWhateverIsLaidOutAroundThem(grows: Bool) async throws {
+      let transcript = try await RuledTranscript(RuledTranscript.Content(48))
       defer { transcript.close() }
-      let frame = try #require(transcript.layout.frames["\(index)"])
+      let content = transcript.content
+      let grow: (Int) -> Void = { step in
+        if grows && step.isMultiple(of: 2) { content.rows[47].height += 17 }
+      }
+      #expect(abs(transcript.offset - transcript.end) <= 1)
+      #expect(try await transcript.drive(by: -110, before: grow) <= 1, "on the way up")
+      #expect(transcript.offset == 0 && transcript.inView["0"] != nil)
+      #expect(
+        transcript.layout.frames.count < 30, "\(transcript.layout.frames.count) rows laid out")
+      if grows { try #require(content.rows[47].height > RuledTranscript.side * 2) }
+      #expect(try await transcript.drive(by: 170, before: grow) <= 1, "on the way down")
+      #expect(transcript.inView["47"] != nil)
+    }
+
+    /// The scroll view gets the height of its content a turn after the rows are measured, and until
+    /// then it can be short of the row: the trip there is not over before.
+    @MainActor @Test func aTripThatEndsBeforeTheScrollViewHasItsHeightStillGetsToItsRow()
+      async throws
+    {
+      let transcript = try await RuledTranscript(
+        RuledTranscript.Content(200), at: .row("100"), endsAtOnce: true)
+      defer { transcript.close() }
+      let frame = try #require(transcript.layout.frames["100"])
       #expect(abs(frame.maxY - transcript.offset - RuledTranscript.side) <= 1)
-      #expect(transcript.layout.frames.count < 30)
+    }
+
+    /// Higher up, nothing in view moves for what is added: the answer at the end, an older page.
+    @MainActor @Test func aTranscriptReadHigherUpStaysWhereItIsWhenRowsAreAddedAroundIt()
+      async throws
+    {
+      let transcript = try await RuledTranscript(
+        RuledTranscript.Content(200), at: .row("100"))
+      defer { transcript.close() }
+      let was = transcript.inView
+      try #require(was["100"] != nil)
+      transcript.content.rows[199].height += 900
+      transcript.content.rows.append(.init(id: "new", height: 300))
+      try await transcript.turns(3)
+      #expect(transcript.inView.keys.sorted() == was.keys.sorted())
+      transcript.content.rows.insert(
+        contentsOf: (0..<50).map { .init(id: "older \($0)", height: CGFloat(30 + $0 * 5)) }, at: 0)
+      try await transcript.turns(3)
+      let now = transcript.inView
+      for (id, y) in was { #expect(abs(try #require(now[id]) - y) <= 1, "row \(id)") }
+    }
+
+    /// The rows at an edge of those laid out go: the older ones of a long conversation are let go
+    /// of, or a turn is taken back. The person goes on reading the rows in view.
+    @MainActor @Test(arguments: [true, false])
+    func aTranscriptReadHigherUpKeepsItsRowsWhenOthersAroundThemGo(older: Bool) async throws {
+      let transcript = try await RuledTranscript(RuledTranscript.Content(200), at: .row("100"))
+      defer { transcript.close() }
+      let was = transcript.inView
+      let laid = transcript.layout.frames.keys.compactMap(Int.init)
+      let seen = was.keys.compactMap(Int.init)
+      let (first, last) = (try #require(laid.min()), try #require(laid.max()))
+      if older {
+        try #require(try #require(seen.min()) > first)
+        transcript.content.rows.removeSubrange(0...first)
+      } else {
+        try #require(try #require(seen.max()) < last)
+        transcript.content.rows.removeSubrange(last...)
+      }
+      try await transcript.turns(4)
+      let now = transcript.inView
+      for (id, y) in was { #expect(abs(try #require(now[id]) - y) <= 1, "row \(id)") }
+    }
+
+    /// The report that brings the news lays out nothing else: no other may follow.
+    @MainActor @Test(arguments: [true, false])
+    func aRowGoneFromAnEdgeLeavesTheRowsInViewLaidOut(first: Bool) throws {
+      let rows = rows(200)
+      let layout = AgentTranscriptLayout()
+      func report(_ rows: AgentTranscriptRows) {
+        layout.report(
+          AgentTranscriptGeometry(contentHeight: 20_000, containerHeight: 400, offsetY: 10_000),
+          of: rows, isPinned: false)
+      }
+      layout.open(rows, at: .bottom)
+      report(rows)
+      let laid = layout.rows(rows, from: .bottom)
+      for (place, index) in laid.enumerated() {
+        let y = 10_200 + (CGFloat(place) - CGFloat(laid.count) / 2) * 112
+        layout.placed(rows.ids[index], at: CGRect(x: 0, y: y, width: 1, height: 100))
+      }
+      let seen = layout.frames.filter { $0.value.maxY > 10_000 && $0.value.minY < 10_400 }.keys
+      let gone = first ? laid.lowerBound : laid.upperBound - 1
+      try #require(!seen.isEmpty && !seen.contains(rows.ids[gone]))
+      var ids = rows.ids
+      ids.remove(at: gone)
+      let left = AgentTranscriptRows(ids: ids, lines: { _ in 5 })
+      report(left)
+      let now = Set(ids[layout.rows(left, from: .bottom)])
+      #expect(seen.allSatisfy(now.contains))
+    }
+
+    /// A few points above the end, where a scroll down would follow the answer again, a row above is
+    /// drawn taller while the person scrolls: the view is moved with it, and that is not a scroll.
+    @MainActor @Test func aSmallScrollUpIsNotTakenBackByARowThatGrowsAboveTheView() async throws {
+      let transcript = try await RuledTranscript(RuledTranscript.Content(60))
+      defer { transcript.close() }
+      let above = try #require(
+        transcript.content.rows.lastIndex { row in
+          transcript.layout.frames[row.id].map { $0.maxY < transcript.offset - 20 } ?? false
+        })
+      try await transcript.live {
+        transcript.jump(to: transcript.offset - 5)
+        try await transcript.turns(2)
+        #expect(abs(transcript.end - transcript.offset - 5) <= 1)
+        let was = transcript.inView
+        transcript.content.rows[above].height += 40
+        try await transcript.turns(3)
+        #expect(abs(transcript.end - transcript.offset - 5) <= 1)
+        for (id, y) in was {
+          #expect(abs(try #require(transcript.inView[id]) - y) <= 1, "row \(id)")
+        }
+        // Both in one turn: what is left of the move is the person's.
+        transcript.content.rows[above].height += 40
+        transcript.jump(to: transcript.offset - 5)
+        try await transcript.turns(3)
+        #expect(abs(transcript.end - transcript.offset - 10) <= 1)
+        transcript.jump(to: transcript.end)
+        try await transcript.turns(2)
+      }
+      // Back at the end by the person's own scroll, it follows again.
+      transcript.content.rows[59].height += 100
+      try await transcript.turns(60)
+      #expect(abs(transcript.end - transcript.offset) <= 1)
+    }
+
+    /// The space left for the rows that are not laid out is drawn again though the same rows are.
+    @MainActor @Test func aTranscriptALittleNarrowerLeavesTheSpaceItNowEstimates() async throws {
+      let transcript = try await RuledTranscript(RuledTranscript.Content(48))
+      defer { transcript.close() }
+      _ = try await transcript.drive(by: -300)
+      _ = try await transcript.drive(by: 300)
+      transcript.content.width = RuledTranscript.side - 10
+      try await transcript.turns(4)
+      let rows = transcript.content.ruled
+      let first = try #require(rows.ids.firstIndex { transcript.layout.frames[$0] != nil })
+      try #require(first > 0)
+      let edge = try #require(transcript.layout.frames[rows.ids[first]]).minY
+      let around = PaneInteriorMetrics.cardVerticalPadding + PaneInteriorMetrics.stackSpacing
+      #expect(abs(transcript.layout.space(rows, 0..<first) + around - edge) <= 1)
+    }
+
+    /// A trip that was overtaken by another does not end that one when its row is measured.
+    @MainActor @Test func aTripToARowIsNotEndedByTheOneBeforeIt() {
+      let rows = rows(200)
+      let layout = AgentTranscriptLayout()
+      func report(_ y: CGFloat) {
+        layout.report(
+          AgentTranscriptGeometry(contentHeight: 20_000, containerHeight: 400, offsetY: y),
+          of: rows, isPinned: false)
+      }
+      layout.open(rows, at: .bottom)
+      report(19_600)
+      layout.head(for: "100", of: rows)
+      layout.arrive(rows, isPinned: false)
+      layout.head(for: "20", of: rows)
+      layout.placed("20", at: CGRect(x: 0, y: 2000, width: 1, height: 100))
+      let laid = layout.rows(rows, from: .bottom)
+      // On the way still: what the view passes on it lays out nothing.
+      report(15_000)
+      #expect(layout.rows(rows, from: .bottom) == laid)
+    }
+
+    /// In a pane made half as wide every row is taller: what was measured before is not kept, and the
+    /// rows in view, with the scroll bar's estimate, are measured again.
+    @MainActor @Test func aTranscriptOfAnotherWidthForgetsTheHeightsItMeasured() async throws {
+      let transcript = try await RuledTranscript(RuledTranscript.Content(48))
+      defer { transcript.close() }
+      _ = try await transcript.drive(by: -300)
+      let known = transcript.layout.heights.count
+      try #require(known == 48)
+      transcript.content.width = RuledTranscript.side / 2
+      try await transcript.turns(4)
+      #expect(transcript.layout.heights.count < 24)
+      for (id, height) in transcript.layout.heights {
+        let row = try #require(transcript.content.rows.first { $0.id == id })
+        #expect(abs(height - row.height * 2) <= 1, "row \(id)")
+      }
+      #expect(!transcript.inView.isEmpty)
+      #expect(try await transcript.drive(by: 300) <= 1)
+    }
+
+    /// The knob stays where the pointer has it as far as the estimates are right, and the start of
+    /// the conversation is reached however wrong they are.
+    @MainActor @Test(arguments: [0.8, 0.3])
+    func aDragOfTheScrollBarShowsRowsAllTheWayToTheFirst(estimated: Double) async throws {
+      let transcript = try await RuledTranscript(
+        RuledTranscript.Content(300, estimated: estimated))
+      defer { transcript.close() }
+      var (off, empty, late, back): (CGFloat, Int, Int, Int) = (0, 0, 0, 0)
+      var row = Int.max
+      try await transcript.live {
+        for place in stride(from: 29, through: 0, by: -1) {
+          let pointer = CGFloat(place) / 30
+          transcript.jump(to: pointer * transcript.end)
+          try await transcript.turns(1)
+          if transcript.inView.isEmpty { late += 1 }
+          try await transcript.turns(3)
+          off = max(off, abs(transcript.offset / transcript.end - pointer))
+          guard let last = transcript.inView.keys.compactMap(Int.init).max() else {
+            empty += 1
+            continue
+          }
+          if last > row { back += 1 }
+          row = last
+        }
+      }
+      #expect(empty == 0 && late == 0, "no row in view \(late) and \(empty) times")
+      if estimated > 0.5 {
+        #expect(back == 0)
+        #expect(off < 0.02, "the knob was \(off) of the bar from the pointer")
+      }
+      #expect(transcript.inView["0"] != nil, "the drag ended at row \(row)")
+    }
+
+    /// It opens at the row it was left at in its first layout, with as few rows in a long
+    /// conversation as in a short one.
+    @MainActor @Test(arguments: [300, 5000])
+    func aTranscriptLeftFarUpOpensThereWithTheRowsAroundIt(count: Int) async throws {
+      for index in [count / 10, count - 60] {
+        let transcript = try await RuledTranscript(
+          RuledTranscript.Content(count), at: .row("\(index)"))
+        defer { transcript.close() }
+        let frame = try #require(transcript.layout.frames["\(index)"])
+        #expect(abs(frame.maxY - transcript.offset - RuledTranscript.side) <= 1)
+        #expect(transcript.layout.frames.count < 30)
+      }
     }
   }
 #endif

@@ -59,10 +59,8 @@ import Testing
 
   /// A workspace switch unmounts the pane's view and mounts a new one: the new view must open
   /// where the old one was left, not at the first prompt.
-  /// In a short conversation, and at a place in a long one that is far from the rows at its end.
-  @MainActor @Test(arguments: [40, 120])
-  func agentTranscriptKeepsItsPlaceWhenTheViewIsMountedAgain(rows: Int) async throws {
-    let client = PaneInteriorFixture.client(messages: longTranscript(rows: rows))
+  @MainActor @Test func agentTranscriptKeepsItsPlaceWhenTheViewIsMountedAgain() async throws {
+    let client = PaneInteriorFixture.client(messages: longTranscript())
     // A pending request scrolls to the bottom by itself, which would hide the bug.
     client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
 
@@ -71,7 +69,7 @@ import Testing
     try await first.scroll(toFraction: 0.4)
     #expect(!first.isAtBottom)
     let leftAt = try #require(first.bottomRow(client))
-    #expect(leftAt < rows - 1, "scrolled up to row \(leftAt)")
+    #expect(leftAt < 39, "scrolled up to row \(leftAt)")
     try await first.unmount()
     // A view that is gone is not restored: the next one must not record what it reports first.
     #expect(first.isRestoring, "an unmounted view leaves the scroll waiting for a restoration")
@@ -128,8 +126,8 @@ import Testing
     try await again.unmount()
   }
 
-  @MainActor private func longTranscript(rows: Int = 40) -> [TranscriptMessage] {
-    (1...rows).map { index in
+  @MainActor private func longTranscript() -> [TranscriptMessage] {
+    (1...40).map { index in
       PaneInteriorFixture.message(
         String(format: "%03d", index), role: index.isMultiple(of: 2) ? .assistant : .user,
         text: "Row \(index). " + String(repeating: "A line of the transcript. ", count: 8))

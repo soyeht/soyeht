@@ -50,6 +50,11 @@ struct TranscriptOwnMoves {
 
   #if os(macOS)
     private var moves = TranscriptOwnMoves()
+    private var owed = 0
+    /// Whether the rest of a move is still to come, in the next turn.
+    var isOnItsWay: Bool { owed > 0 }
+    /// Where the scroll view is, which SwiftUI may not have reported yet.
+    var offset: CGFloat? { scroll?.contentView.bounds.origin.y }
     fileprivate weak var marker: NSView?
     private var scroll: NSScrollView? { marker?.enclosingScrollView }
 
@@ -80,7 +85,11 @@ struct TranscriptOwnMoves {
       move(scroll, to: offset, from: start)
       let rest = offset - scroll.contentView.bounds.origin.y
       guard rest > 0 else { return }
-      Task { move(scroll, to: scroll.contentView.bounds.origin.y + rest) }
+      owed += 1
+      Task {
+        owed -= 1
+        move(scroll, to: scroll.contentView.bounds.origin.y + rest)
+      }
     }
 
     /// `TranscriptOwnMoves.before`.
@@ -104,6 +113,8 @@ struct TranscriptOwnMoves {
       max(0, (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height)
     }
   #else
+    var isOnItsWay: Bool { false }
+    var offset: CGFloat? { nil }
     @discardableResult func moveToEnd() -> Bool { false }
     func move(lowerEdgeTo y: CGFloat) {}
     func move(by points: CGFloat, from offset: CGFloat?) {}

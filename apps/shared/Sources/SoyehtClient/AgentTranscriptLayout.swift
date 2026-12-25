@@ -36,7 +36,8 @@ import SwiftUI
   @ObservationIgnored private var kept: String?
   /// The row the transcript is on its way to, whose lower edge is put at the viewport's.
   @ObservationIgnored private var goal: String?
-  /// `arrive` was called before that row was measured: the way ends once it is.
+  /// `arrive` was called before that row was measured, or before the scroll view had said where it
+  /// is: the way ends once both are known.
   @ObservationIgnored private var arrives = false
   @ObservationIgnored private var reported: AgentTranscriptGeometry?
   @ObservationIgnored let scroller = TranscriptScroller()
@@ -118,26 +119,43 @@ import SwiftUI
     }
   }
 
-  func arrive(_ rows: AgentTranscriptRows, isPinned: Bool) {
-    if let goal, rows.ids.contains(goal), ruler.frames[goal] == nil {
-      arrives = true
-      return
+  /// Ends the way to the row once the view is there. The row may have been measured before there
+  /// was a scroll view to move, and the scroll view gets the height of its content a turn after the
+  /// rows are measured: ended before, the rows would be laid out where the view happens to be. It
+  /// asks again for at most `turns`.
+  func arrive(_ rows: AgentTranscriptRows, isPinned: Bool, turns: Int = 8) {
+    if let id = goal, rows.ids.contains(id) {
+      guard let frame = ruler.frames[id], reported != nil, scroller.offset != nil else {
+        arrives = true
+        return
+      }
+      scroller.move(lowerEdgeTo: frame.maxY)
+      if scroller.isOnItsWay, turns > 0 {
+        Task { if goal == id { arrive(rows, isPinned: isPinned, turns: turns - 1) } }
+        return
+      }
     }
     goal = nil
-    if let reported { report(reported, of: rows, isPinned: isPinned) }
+    guard var now = reported else { return }
+    now.offsetY = scroller.offset ?? now.offsetY
+    report(now, of: rows, isPinned: isPinned)
   }
 
   /// The scroll view moved, or its content or room changed.
   func report(_ geometry: AgentTranscriptGeometry, of rows: AgentTranscriptRows, isPinned: Bool) {
     guard Self.isUsed, geometry.containerHeight > 0 else { return }
     if let reported, reported.containerWidth != geometry.containerWidth { forgetMeasures() }
-    let roomChanged = ruler.room != geometry.containerHeight
+    let roomChanged = reported == nil || ruler.room != geometry.containerHeight
     reported = geometry
     ruler.room = geometry.containerHeight
     ruler.prune(to: rows)
     if let goal, rows.ids.contains(goal) {
       // The composer or a request took some of the viewport on the way.
       if roomChanged, let frame = ruler.frames[goal] { scroller.move(lowerEdgeTo: frame.maxY) }
+      if arrives, ruler.frames[goal] != nil {
+        arrives = false
+        arrive(rows, isPinned: isPinned)
+      }
       return
     }
     goal = nil
@@ -162,8 +180,13 @@ import SwiftUI
     let before = ruler.place(id, at: frame)
     if id == goal {
       scroller.move(lowerEdgeTo: frame.maxY)
-      if arrives { goal = nil }
+      guard arrives, reported != nil, scroller.offset != nil else { return }
       arrives = false
+      if scroller.isOnItsWay {
+        Task { if goal == id { goal = nil } }
+      } else {
+        goal = nil
+      }
     } else if id == kept, let before, before.minY != frame.minY {
       scroller.move(by: frame.minY - before.minY, from: reported?.offsetY)
     }
