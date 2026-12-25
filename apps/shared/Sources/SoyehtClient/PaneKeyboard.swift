@@ -148,15 +148,6 @@
     }
   }
 
-  extension EngineClient {
-    /// The person clicked in the pane, which selects it. The keyboard is where they clicked, so its
-    /// composer does not take it back.
-    public func selectByClick(_ paneId: String) {
-      if selectedPaneId != paneId { _ = drafts.takeFocus(for: paneId) }
-      select(paneId)
-    }
-  }
-
   extension EnvironmentValues {
     /// For the text of the pane this is in.
     @Entry public var paneKeyboard = PaneKeyboard.State()
