@@ -3,6 +3,7 @@
 
 use super::{
     cards::Role,
+    harness_menu::not_listed,
     menus,
     switch_popover::action_pill,
     ui::{column, id},
@@ -45,7 +46,10 @@ pub(super) fn popover(
             })
         })
         .collect();
-    let few = candidates.len() < usize::try_from(RACE_MIN_HARNESSES).unwrap_or(usize::MAX);
+    let list = workbench.state.harness_list(None);
+    let unlisted = not_listed(list, palette, "retry-race-harnesses", cx);
+    let few = unlisted.is_none()
+        && candidates.len() < usize::try_from(RACE_MIN_HARNESSES).unwrap_or(usize::MAX);
     let ready = race::can_start(prompt, chosen.len());
     let label = race::label(prompt);
     let pane = pane_id.to_owned();
@@ -60,6 +64,7 @@ pub(super) fn popover(
                 "Pick {RACE_MIN_HARNESSES} to {RACE_MAX_HARNESSES} harnesses. Each works on it side by side in its own worktree, and you keep the one you like."
             ),
         ))
+        .children(unlisted)
         .when(few, |body| {
             body.child(menus::note(
                 palette,

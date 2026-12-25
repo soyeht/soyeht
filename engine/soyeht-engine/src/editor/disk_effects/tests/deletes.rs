@@ -153,7 +153,7 @@ async fn a_delete_that_waits_for_a_save_keeps_its_place_until_it_started() {
     rig.writes.release();
     while rig.fixture.core.project_deletes().is_empty() {
         assert!(!wait.is_concurrent(), "the requests behind it went on");
-        end_jobs(&rig.fixture.core);
+        end_jobs(&rig.fixture.core, &rig.disks());
         let (_, work, _) = wait.into_parts();
         wait = Rig::waiting(work()(&mut rig.fixture.core).unwrap());
     }

@@ -1,13 +1,17 @@
 //! The queued prompts a harness switch gave its new agent inside the continuation package.
 //!
 //! The switch commits when the new agent takes the package, which is before the agent has answered
-//! anything (ADR 0067). So these prompts leave the queue at the commit, where they would run a
+//! anything (ADR 0226). So these prompts leave the queue at the commit, where they would run a
 //! second time, and wait here until the turn that answers the package ends. A turn that ends with
 //! an answer has answered them. One that does not (an error, a refusal, an interruption, a process
 //! that was lost) gives them back to the front of the queue, in their order, and holds the queue:
 //! the agent may have acted on a part of them, so the person decides whether they run.
+//!
+//! The commit that takes them out of the queue writes them to the transcript, so that the person
+//! sees them while the new agent works on them (contract 04, R17). One that comes back keeps that
+//! row, and gets no second one when it runs.
 
-use super::{Changes, methods, state::State};
+use super::{Changes, early_rows, methods, state::State};
 use crate::errors::Result;
 use serde_json::{Value, json};
 use soyeht_protocol::{TurnStopReason, event, limits};
@@ -32,6 +36,16 @@ impl State {
     pub(crate) fn queue_is_full(&self) -> bool {
         self.queue.len() + self.carried.len() >= limits::PROMPT_QUEUE_COUNT
     }
+}
+
+/// Writes the carried prompts to the transcript, in their order, but for one that it holds already
+/// (written while the pane waited for sign-in). It goes in the commit that carries them, after the
+/// marker of the switch: they are what the new agent answers first.
+pub(super) fn record(state: &mut State, generation: u32, changes: &mut Changes) -> Result<()> {
+    for prompt in state.carried.clone() {
+        early_rows::write(state, generation, &prompt, changes)?;
+    }
+    Ok(())
 }
 
 /// The event that says the queue waits for the person because a turn did not end with an answer.
@@ -62,7 +76,7 @@ pub(super) fn settle(
     };
     if answered {
         for prompt in &carried {
-            state.transcribed_prompts.remove(&prompt.prompt_id);
+            state.early_rows.forget(&prompt.prompt_id);
         }
         return Ok(());
     }
@@ -104,7 +118,8 @@ mod tests {
         let first = enqueue(&mut state, "first", PromptOrigin::Human);
         let second = enqueue(&mut state, "second", PromptOrigin::Human);
         enqueue(&mut state, "behind", PromptOrigin::Human);
-        state.transcribed_prompts.insert(first.clone());
+        let written = state.queue[0].clone();
+        early_rows::write(&mut state, 1, &written, &mut Changes::default()).unwrap();
         state.carry(&[first, second]).unwrap();
         assert_eq!(texts(&state), ["behind"]);
         state
@@ -127,7 +142,7 @@ mod tests {
             assert!(end(&mut state, reason).is_empty());
             assert_eq!(texts(&state), ["behind"]);
             assert!(!state.queue_paused);
-            assert!(state.carried.is_empty() && state.transcribed_prompts.is_empty());
+            assert!(state.carried.is_empty() && state.early_rows == Default::default());
         }
     }
 
@@ -144,11 +159,22 @@ mod tests {
             assert_eq!(texts(&state), ["first", "second", "behind"]);
             assert!(state.queue_paused && state.carried.is_empty());
             // The transcript holds the first one already, and it still says so.
-            assert!(
-                state
-                    .transcribed_prompts
-                    .contains(&state.queue[0].prompt_id)
-            );
+            assert!(state.early_rows.holds(&state.queue[0].prompt_id));
+        }
+    }
+
+    #[test]
+    fn the_transcript_gets_each_carried_prompt_that_it_does_not_hold_yet() {
+        // The first was written while the pane waited for sign-in.
+        let mut state = carrying();
+        let mut changes = Changes::default();
+        for _ in 0..2 {
+            record(&mut state, 1, &mut changes).unwrap();
+            let written: Vec<_> = changes.messages.iter().map(|m| m.text.as_str()).collect();
+            assert_eq!(written, ["second"]);
+            // A client takes a prompt that a row names out of its waiting list, and this one may
+            // come back to it.
+            assert!(changes.messages[0].prompt_id.is_none());
         }
     }
 

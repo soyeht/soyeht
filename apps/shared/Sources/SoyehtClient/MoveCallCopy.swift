@@ -6,7 +6,7 @@ import os
 /// A part is a piece of binary data: the engine reads its type from nothing else.
 private let partMime = "application/octet-stream"
 /// A part that failed is asked for again after this.
-private let partPause = Duration.milliseconds(500)
+private let partPause = Duration.milliseconds(ClientPolicy.movePartPauseMs)
 /// How often the whole of an artifact is sent again after the target found it wrong.
 private let artifactRounds = 2
 

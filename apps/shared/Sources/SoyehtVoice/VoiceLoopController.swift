@@ -124,7 +124,12 @@ public enum VoiceLoopError: LocalizedError, Equatable {
   /// The person had begun to talk when the system started the sentence, so it was cut at once.
   @ObservationIgnored private var gaveWay = false
   /// The failure of the audio that `failure` says, until a sentence is heard again.
-  @ObservationIgnored private var playbackFailure: String?
+  @ObservationIgnored private var playbackFailure: (any Error)?
+  /// The last sentence had no speaker to play on, and none was heard since.
+  package var lacksSpeaker: Bool {
+    failure != nil && failure == playbackFailure?.localizedDescription
+      && playbackFailure as? VoiceAudioError == .noOutput
+  }
   @ObservationIgnored private var heardOnInterruption: String?
 
   public init(
@@ -198,7 +203,9 @@ public enum VoiceLoopError: LocalizedError, Equatable {
     let token = startToken
     switch await makeRecognizer().authorize() {
     case .authorized: break
-    case .denied(let reason), .unavailable(let reason): throw VoiceLoopError.notAuthorized(reason)
+    case .denied(let permission):
+      throw VoiceLoopError.notAuthorized(permission.refusal(.conversation))
+    case .unavailable(let reason): throw VoiceLoopError.notAuthorized(reason)
     }
     guard token == startToken, phase == .off else { return }
     await frontEnd.reset()
@@ -546,7 +553,7 @@ public enum VoiceLoopError: LocalizedError, Equatable {
       try await audio.play(speech) { [weak self] in self?.started(speech, saying: sentence) }
     } catch {
       try Task.checkCancellation()
-      playbackFailure = error.localizedDescription
+      playbackFailure = error
       throw error
     }
     try Task.checkCancellation()
@@ -562,7 +569,7 @@ public enum VoiceLoopError: LocalizedError, Equatable {
       return
     }
     // The speaker is back: what was said of it is no longer so.
-    if let playbackFailure, failure == playbackFailure { failure = nil }
+    if let playbackFailure, failure == playbackFailure.localizedDescription { failure = nil }
     playbackFailure = nil
     currentSpeech = speech
     currentSentence = sentence

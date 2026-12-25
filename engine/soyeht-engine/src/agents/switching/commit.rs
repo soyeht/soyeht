@@ -151,6 +151,11 @@ impl Core {
         // The generic pane.update event cannot carry TranscriptKind::Handover.
         // The client reloads the typed transcript on pane.harness_switch_done.
         changes.messages.push(marker_message);
+        crate::agents::carried::record(
+            &mut candidate.state,
+            candidate.saved.pane.generation,
+            &mut changes,
+        )?;
         changes
             .events
             .push((event::PANE_HARNESS_SWITCH_DONE.into(), result));
@@ -236,7 +241,7 @@ impl Core {
                 .get_mut(pane)
                 .ok_or_else(|| errors::internal("Candidate pane disappeared after commit"))?
                 .screen
-                .append_data(
+                .append_data_flushed(
                     candidate.saved.sequence_base,
                     std::mem::take(&mut candidate.raw_output),
                 )?;

@@ -120,18 +120,6 @@ public struct WorkspaceFolderBrowser: Hashable, Sendable {
     return next
   }
 
-  /// The folder above this one, or `nil` at the root.
-  public func leaving() -> WorkspaceFolderBrowser? {
-    guard !relativePath.isEmpty else { return nil }
-    var next = self
-    if let slash = relativePath.lastIndex(of: "/") {
-      next.relativePath = String(relativePath[..<slash])
-    } else {
-      next.relativePath = ""
-    }
-    return next
-  }
-
   /// The folders of a listing in name order, without the ones the project ignores.
   public static func folders(in listing: ProjectTreeListResult) -> [ProjectEntry] {
     listing.entries
@@ -150,6 +138,11 @@ public enum WorkspaceNaming {
 }
 
 extension EngineClient {
+  /// The folder of the workspace of the pane `paneId`: the root its paths are shown against.
+  func workspaceFolder(ofPane paneId: String) -> String? {
+    pane(paneId).flatMap { pane in workspaces.first { $0.workspaceId == pane.workspaceId }?.path }
+  }
+
   /// The workspace for a folder on the Mac. A folder that already has one gets that one back;
   /// otherwise the engine makes it, named `name` or after the folder.
   @discardableResult

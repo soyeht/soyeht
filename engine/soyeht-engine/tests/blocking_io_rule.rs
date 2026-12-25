@@ -8,6 +8,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "blocking_io_rule/clock_proofs.rs"]
+mod clock_proofs;
+#[path = "blocking_io_rule/git_probe.rs"]
+mod git_probe;
+#[path = "blocking_io_rule/segments.rs"]
+mod segments;
+
 /// Crates whose code runs inside the engine process.
 const ENGINE_CRATES: &[&str] = &[
     "soyeht-engine",
@@ -181,13 +188,9 @@ fn every_engine_command_runs_through_the_bounded_runner() {
         if runs_process_directly(&shipped) {
             violations.push(format!("{relative}: runs a process directly"));
         }
-        // `run_git` and `run_git_with` are `run` behind the check that git can start without a
-        // system prompt (ADR 0093).
-        let bounded = [
-            "soyeht_process::run(",
-            "soyeht_process::run_git(",
-            "soyeht_process::run_git_with(",
-        ];
+        // `run_git_with` is `run` behind the check that git can start without a system prompt
+        // (ADR 0093).
+        let bounded = ["soyeht_process::run(", "soyeht_process::run_git_with("];
         if shipped.contains("Command::new(") && !bounded.iter().any(|call| shipped.contains(call)) {
             violations.push(format!(
                 "{relative}: builds a Command but never runs it through soyeht_process::run"
@@ -319,13 +322,12 @@ fn calls_to(shipped: &str, name: &str) -> usize {
         .sum()
 }
 
-#[test]
-fn requests_to_the_supervisor_under_the_core_lock_do_not_grow() {
+/// The shipped source of each file of the engine crate, by its path with forward slashes.
+fn shipped_engine_sources() -> Vec<(String, String)> {
     let root = engine_root();
     let mut files = Vec::new();
     rust_files(&root.join("soyeht-engine").join("src"), &mut files);
-    let mut found = Vec::new();
-    let mut stray = Vec::new();
+    let mut sources = Vec::new();
     for file in files {
         let relative = file
             .strip_prefix(&root)
@@ -343,30 +345,45 @@ fn requests_to_the_supervisor_under_the_core_lock_do_not_grow() {
             continue;
         }
         let source = fs::read_to_string(&file).unwrap();
-        let shipped = shipped(&source);
-        let waiting = supervisor_waits(shipped);
-        if waiting > 0 {
-            found.push((relative.clone(), waiting));
-        }
-        if calls_to(shipped, "call_supervisor") > 0
-            && !CALL_SUPERVISOR_FILES.contains(&relative.as_str())
-        {
-            stray.push(relative);
-        }
+        sources.push((relative, shipped(&source).to_owned()));
     }
-    found.sort();
+    sources.sort();
+    sources
+}
+
+/// How many of the calls `count` finds each file has, where it has any.
+fn calls_by_file(count: fn(&str) -> usize) -> Vec<(String, usize)> {
+    shipped_engine_sources()
+        .into_iter()
+        .map(|(file, shipped)| (file, count(&shipped)))
+        .filter(|(_, calls)| *calls > 0)
+        .collect()
+}
+
+/// A table of allowed calls, as [`calls_by_file`] finds them.
+fn allowed_calls(table: &[(&str, usize, &str)]) -> Vec<(String, usize)> {
+    table
+        .iter()
+        .map(|(file, count, _)| ((*file).to_owned(), *count))
+        .collect()
+}
+
+#[test]
+fn requests_to_the_supervisor_under_the_core_lock_do_not_grow() {
+    let stray = calls_by_file(|shipped| calls_to(shipped, "call_supervisor"))
+        .into_iter()
+        .map(|(file, _)| file)
+        .filter(|file| !CALL_SUPERVISOR_FILES.contains(&file.as_str()))
+        .collect::<Vec<_>>();
     assert!(
         stray.is_empty(),
         "call_supervisor waits for the supervisor on the caller's thread; use Supervisor::call \
          off the Core lock (ADR 0117):\n{}",
         stray.join("\n")
     );
-    let allowed = SUPERVISOR_WAITS
-        .iter()
-        .map(|(file, count, _)| ((*file).to_owned(), *count))
-        .collect::<Vec<_>>();
     assert_eq!(
-        found, allowed,
+        calls_by_file(supervisor_waits),
+        allowed_calls(SUPERVISOR_WAITS),
         "a request to the supervisor waits somewhere that is not a known job or offload (ADR 0117, \
          ADR 0126): wait through Supervisor::call off the lock, in an Outcome::Offload or a \
          Core::spawn_background job, settle the answer with Core::settle_supervisor, and add the \
@@ -643,16 +660,28 @@ const FOLDER_WALKS: &[(&str, usize, &str)] = &[
         "Store::list and Store::delete: see CALLS_THAT_WALK",
     ),
     (
-        "soyeht-store/src/segments.rs",
+        "soyeht-store/src/backups.rs",
         1,
+        "Backups::remove_old, one level: see CALLS_THAT_WALK",
+    ),
+    (
+        "soyeht-store/src/segments/restore.rs",
+        4,
         "one level of a pane's own output folder: empty for a pane being made under the lock, and read \
-         in Core::open, before the Core is shared, for one that is restored",
+         in Core::open, before the Core is shared, for one that is restored; the removal of what was \
+         set aside: see CALLS_THAT_WALK",
     ),
 ];
 
-/// The calls of the engine to the functions of `soyeht-skills` that walk, by file: the crate below
+/// The calls of the engine to the functions of the crates below that walk, by file: the crate below
 /// cannot say whether its caller holds the lock.
 const CALLS_THAT_WALK: &[(&str, &str, usize, &str)] = &[
+    (
+        ".remove_old",
+        "soyeht-engine/src/store_backups.rs",
+        1,
+        "job: the removal of the old backups of the database",
+    ),
     (
         ".store.delete",
         "soyeht-engine/src/skills/deletion.rs",
@@ -666,16 +695,27 @@ const CALLS_THAT_WALK: &[(&str, &str, usize, &str)] = &[
         "under the lock today, at most `skillEntries` manifests: skills.list and the listing after a \
          file event (ADR 0147, step 5)",
     ),
+    (
+        "::remove_set_aside",
+        "soyeht-engine/src/pane_restore.rs",
+        1,
+        "job: the damaged files of a pane that closed",
+    ),
 ];
 
 /// The shipped source of every file of the crates that run inside the engine, by its path from the
 /// engine's root, with forward slashes, in order.
 fn shipped_sources() -> Vec<(String, String)> {
+    shipped_sources_of(ENGINE_CRATES.iter().map(|krate| engine_root().join(krate)))
+}
+
+/// [`shipped_sources`] of the crates in `folders`.
+fn shipped_sources_of(folders: impl Iterator<Item = PathBuf>) -> Vec<(String, String)> {
     let root = engine_root();
     let mut sources = Vec::new();
-    for krate in ENGINE_CRATES {
+    for folder in folders {
         let mut files = Vec::new();
-        rust_files(&root.join(krate).join("src"), &mut files);
+        rust_files(&folder.join("src"), &mut files);
         let test_modules = test_modules(&files);
         files.retain(|file| !is_test_module(file, &test_modules));
         sources.extend(files.iter().map(|file| {

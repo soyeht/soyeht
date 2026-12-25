@@ -78,7 +78,7 @@ fn rename(rig: &mut Rig, from: &str, to: &str) -> crate::errors::Result<Value> {
 
 #[tokio::test]
 async fn a_rename_waits_for_the_save_in_flight_instead_of_losing_the_edit() {
-    let mut rig = Rig::saving().await.0;
+    let mut rig = Rig::saving().await;
     let waiting = rename_that_waits(&mut rig);
     assert!(rig.path().exists(), "it moved a file that is being written");
     let job = job_key(&rig.file_id);
@@ -100,7 +100,7 @@ async fn a_rename_waits_for_the_save_in_flight_instead_of_losing_the_edit() {
 
 #[tokio::test]
 async fn a_rename_or_delete_that_cannot_wait_is_refused_and_moves_nothing() {
-    let mut rig = Rig::saving().await.0;
+    let mut rig = Rig::saving().await;
 
     let asked = Instant::now();
     let refused = rename(&mut rig, "main.rs", "moved.rs");
@@ -154,7 +154,7 @@ async fn a_result_for_a_file_that_moved_never_marks_it_saved() {
 
 #[tokio::test]
 async fn a_tab_closed_during_the_write_still_gets_the_text_typed_after_it() {
-    let mut rig = Rig::saving().await.0;
+    let mut rig = Rig::saving().await;
     // The person types more while the write waits, then closes the tab.
     rig.type_at(10, " gamma");
     close_tab(&mut rig);
@@ -243,7 +243,7 @@ async fn two_workspaces_on_one_folder_saving_at_once_leave_one_conflict_not_an_o
 /// step runs. A rename waits for the disk once, so its second pass refuses.
 #[tokio::test]
 async fn a_rename_that_finds_another_save_started_is_refused_not_offloaded_again() {
-    let mut rig = Rig::saving().await.0;
+    let mut rig = Rig::saving().await;
     rig.type_at(10, " gamma");
     let offload = rename_that_waits(&mut rig);
 
@@ -269,7 +269,7 @@ async fn a_rename_that_finds_another_save_started_is_refused_not_offloaded_again
 /// when the rename arrives, and the rename waits for it too.
 #[tokio::test]
 async fn a_rename_waits_for_the_job_that_saves_a_closed_tab() {
-    let mut rig = Rig::saving().await.0;
+    let mut rig = Rig::saving().await;
     rig.type_at(10, " gamma");
     close_tab(&mut rig);
     finish_first_save_and_hold_the_disk(&rig);
@@ -295,7 +295,7 @@ async fn a_rename_waits_for_the_job_that_saves_a_closed_tab() {
 
 #[tokio::test]
 async fn saving_again_while_an_autosave_is_in_flight_still_creates_the_deleted_file() {
-    let mut rig = Rig::saving().await.0;
+    let mut rig = Rig::saving().await;
     // The file goes away while the autosave waits for the disk, and the person saves again.
     fs::remove_file(rig.path()).unwrap();
     rig.fixture
