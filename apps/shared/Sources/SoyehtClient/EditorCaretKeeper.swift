@@ -42,6 +42,8 @@ import SoyehtProtocol
   /// The caret's place in the file while the text on screen does not hold it.
   public private(set) var away: TextPosition?
   private var waiting: [Key] = []
+  /// Where the keys that wait are to be done, once the caret is back there (`releaseSoon`).
+  private var ready: TextPosition?
   /// The request for the caret's page that is on its way, and the number the next one gets.
   private var asking: UInt64?
   private var asked: UInt64 = 0
@@ -98,6 +100,7 @@ import SoyehtProtocol
     // A view that is new has no text whose lines moved.
     let move = text.isEmpty ? nil : made
     away = away.map { move?.moved($0) ?? $0 }
+    ready = ready.map { move?.moved($0) ?? $0 }
     if away == nil, text.isEmpty, let kept = client?.editorPlaces[viewport.file] {
       if let ranges = kept.ranges(in: viewport) { return ranges }
       away = kept.selections.first?.start
@@ -127,7 +130,7 @@ import SoyehtProtocol
       return [NSRange(location: 0, length: 0)]
     }
     (away, told) = (nil, false)
-    releaseSoon()
+    releaseSoon(at: caret)
     return [NSRange(location: offset, length: 0)]
   }
 
@@ -144,12 +147,19 @@ import SoyehtProtocol
   /// The caret is on `line` now. Keys that waited to be done elsewhere are dropped: this is not
   /// the place they were typed for. Returns whether the page of where it was is on its way.
   private func leave(for line: @autoclosure () -> UInt32?) -> Bool {
-    guard let caret = away else { return false }
+    guard let caret = away else {
+      // Back at its place and moved on before the keys were done, as by a jump on the same page.
+      if !waiting.isEmpty, let ready, ready.line != line() {
+        dropWaiting()
+        told = false
+      }
+      return false
+    }
     let isThere = caret.line == line()
     if !isThere, !waiting.isEmpty { dropWaiting() }
     (away, told) = (nil, false)
     if isThere {
-      releaseSoon()
+      releaseSoon(at: caret)
       return false
     }
     defer { asking = nil }
@@ -228,9 +238,13 @@ import SoyehtProtocol
     Task { client.tell(ClientFailure.editorCommand(ClientPolicy.editorKeysNotTyped)) }
   }
 
-  /// After the render that brought the caret, which must end before its text is edited.
-  private func releaseSoon() {
-    if !waiting.isEmpty { Task { release() } }
+  /// After the render that brought the caret, which must end before its text is edited. The view
+  /// reports each move of the caret meanwhile (`placed`, `landed`), and one off `caret` drops the
+  /// keys.
+  private func releaseSoon(at caret: TextPosition) {
+    guard !waiting.isEmpty else { return }
+    ready = caret
+    Task { release() }
   }
 
   private func release() {

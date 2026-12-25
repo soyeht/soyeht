@@ -270,8 +270,10 @@
     #expect(engine.client.problem == nil)
   }
 
-  /// Go to Line while a key waits: the key has no place any more, and the person is told.
-  @MainActor @Test func aJumpWhileKeysWaitSaysThatTheyWereNotTyped() async throws {
+  /// Go to Line while a key waits: the key has no place any more, and the person is told. The page
+  /// of line 200 holds the caret's line too, so that one is back for a moment.
+  @MainActor @Test(arguments: [6_005, 200] as [UInt32])
+  func aJumpWhileKeysWaitSaysThatTheyWereNotTyped(line: UInt32) async throws {
     let surface = try await scrolledAway()
     let client = surface.engine.client
     let read = HeldRead()
@@ -279,14 +281,14 @@
     surface.type("A")
     try await until { read.isAsked }
     surface.engine.beforeRead = nil
-    try await client.goToEditorLine("file-1", line: 6_005)
+    try await client.goToEditorLine("file-1", line: line)
     surface.draw()
-    #expect(surface.position == [6_005, 0])
+    #expect(surface.position == [line, 0])
     try await until { client.problem != nil }
     #expect(client.problem == ClientPolicy.editorKeysNotTyped)
     read.resume()
     try await surface.settle()
-    #expect(surface.position == [6_005, 0])
+    #expect(surface.position == [line, 0])
     #expect(surface.engine.revision == 1)
   }
 
