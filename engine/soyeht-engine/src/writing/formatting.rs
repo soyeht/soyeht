@@ -56,7 +56,7 @@ impl Core {
             )?;
         }
         let mutation = self.mutate(connection, method::WRITING_FORMAT, params, |change| {
-            change.save_editor_file(&file)?;
+            prepared.persist(change)?;
             Ok((result, vec![(event::WRITING_CHANGED.into(), event)]))
         })?;
         if !mutation.repeated {

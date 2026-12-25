@@ -48,14 +48,19 @@ INTERIOR_FILES = (
     "apps/mac/Sources/HarnessRaceViews.swift",
     "apps/mac/Sources/EditorFindBar.swift",
     "apps/mac/Sources/EditorHistoryViews.swift",
+    "apps/mac/Sources/EditorLineGutter.swift",
     "apps/mac/Sources/EditorMarkdownPreview.swift",
+    "apps/mac/Sources/EditorNativeViewport.swift",
+    "apps/mac/Sources/EditorNavigationPalette.swift",
     "apps/mac/Sources/EditorPaneView.swift",
     "apps/mac/Sources/EditorProjectPanel.swift",
     "apps/mac/Sources/EditorStatusBar.swift",
     "apps/mac/Sources/EditorTabBar.swift",
+    "apps/mac/Sources/EditorTextView.swift",
     "apps/mac/Sources/MacAvatarStage.swift",
     "apps/mac/Sources/MoveArrivalCardView.swift",
     "apps/mac/Sources/MoveRecordCardView.swift",
+    "apps/mac/Sources/PaneAutomationControls.swift",
     "apps/mac/Sources/PaneTabStrip.swift",
     "apps/mac/Sources/PaneCard.swift",
     "apps/mac/Sources/PaneCardHeader.swift",
@@ -68,6 +73,7 @@ INTERIOR_FILES = (
     "apps/mac/Sources/TaskRows.swift",
     "apps/mac/Sources/TaskToolbarViews.swift",
     "apps/mac/Sources/TaskWorkspaceViews.swift",
+    "apps/mac/Sources/Web/WebElementPicker.swift",
     "apps/mac/Sources/Web/WebPaneSurface.swift",
     "apps/mac/Sources/Web/WebWorkspace.swift",
     "apps/mac/Sources/ScreenplayViewport.swift",
@@ -76,6 +82,7 @@ INTERIOR_FILES = (
     "apps/mac/Sources/WritingPaneChrome.swift",
     "apps/mac/Sources/WritingPresentationPane.swift",
     "apps/mac/Sources/WritingScreenplayPane.swift",
+    "apps/mac/Sources/WritingSlideShow.swift",
     "apps/mac/Sources/WritingTextPane.swift",
     "apps/mac/Sources/WritingTextViewSupport.swift",
     "apps/mac/Sources/WritingTextViewport.swift",
@@ -95,6 +102,39 @@ RAW_COLOR = re.compile(
     rf"|\bColor\s*\.\s*{SYSTEM_COLOR}\b"
     rf"|\.(?:foregroundStyle|foregroundColor|background|fill|stroke|tint|border)"
     rf"\s*\(\s*\.{SYSTEM_COLOR}\b"
+)
+# AppKit takes a colour as an implicit member (`.labelColor`, `= .white`), which names no type.
+# IMPLICIT_COLOR sees a system colour name wherever it stands, but a plain colour name only when it
+# is assigned to something named a colour (a ternary on that line included) or passed with the label
+# `of:` or `...color:`, so that an enum case of the same name (`case .blue`, `== .red`) passes. It
+# also sees `CGColor`, `#colorLiteral` and `.init(gray:`, `.init(white:`, `.init(red:`. `.clear`
+# passes.
+# Known holes: a bare colour returned from a function or a computed property; a ternary branch after
+# a label, or after a condition that holds `=`; a positional argument (`setFill(.white)`); a
+# subscript target (`attrs[.foregroundColor] = .white`); an array of colours; a ternary whose `?`
+# ends the line.
+SYSTEM_APPKIT_COLOR = (
+    r"(?:(?:label|secondaryLabel|tertiaryLabel|quaternaryLabel|text|textBackground|selectedText"
+    r"|selectedTextBackground|control|controlBackground|controlText|controlAccent|disabledControlText"
+    r"|windowBackground|windowFrameText|underPageBackground|separator|grid|link|placeholderText"
+    r"|selectedContentBackground|unemphasizedSelectedContentBackground|keyboardFocusIndicator"
+    r"|findHighlight|headerText|selectedMenuItemText)Color"
+    r"|system(?:Red|Green|Blue|Orange|Yellow|Brown|Pink|Purple|Gray|Teal|Indigo|Mint|Cyan|Fill"
+    r"|Background)|(?:secondary|tertiary)SystemBackground)"
+)
+PLAIN_COLOR = (
+    r"(?:black|white|gray|lightGray|darkGray|red|green|blue|cyan|magenta|yellow|orange|purple|pink"
+    r"|brown|teal|indigo|mint)"
+)
+IMPLICIT_COLOR = re.compile(
+    rf"(?<![\w)\]}}>?!])\.{SYSTEM_APPKIT_COLOR}\b"
+    # Assigned to something named a colour, a ternary's branches included.
+    rf"|[Cc]olor\w*\??[ \t]*=(?!=)[ \t]*(?:[^\n=]*?[?:][ \t]*)?\.{PLAIN_COLOR}\b"
+    # Passed as a colour: `color: .red`, `blended(withFraction: 0.5, of: .white)`.
+    rf"|(?:\bof|[Cc]olor)\s*:\s*\.{PLAIN_COLOR}\b"
+    r"|\bCGColor\s*[(.]"
+    r"|#colorLiteral\s*\("
+    r"|\.init\s*\(\s*(?:gray|white|red)\s*:"
 )
 HEX_LITERAL = re.compile(r'"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?"')
 # The interior speaks Inter (`MacTheme.ui`); Nunito (`MacTheme.chrome`) stays in the window chrome.
@@ -154,6 +194,9 @@ def violations(source: str, spans: list[tuple[int, int]] | None = None) -> list[
     with_strings = strip_comments(source)
     found = [(m.start(), "neumorphic shadow inside a pane") for m in NEUMORPHIC.finditer(code)]
     found += [(m.start(), "color outside the palette roles") for m in RAW_COLOR.finditer(code)]
+    found += [
+        (m.start(), "color outside the palette roles") for m in IMPLICIT_COLOR.finditer(code)
+    ]
     found += [(m.start(), "window chrome font inside a pane") for m in CHROME_FONT.finditer(code)]
     found += [
         (m.start(), "literal hex color") for m in HEX_LITERAL.finditer(with_strings)

@@ -7,9 +7,9 @@ import SwiftUI
 /// agent runs).
 ///
 /// The row is `AgentComposerControls`, built from the pane's ACP options, so a harness shows
-/// only the menus it advertises. The chips sit in one horizontal scroll view: when they do not
-/// fit (an iPhone, a narrow pane) they scroll sideways, a fading edge shows which side has more,
-/// and "+", the ring, the mic and send stay put. The row never switches between two layouts while a menu is open.
+/// only the menus it advertises. What shows at which width is `AgentComposerRowPlan`: when the
+/// row does not fit (an iPhone, a narrow pane) the model chip shortens and then selectors move
+/// into a "more" menu, so no control is ever drawn over another.
 struct AgentComposer<HarnessControl: View>: View {
   @Bindable var client: EngineClient
   let paneId: String
@@ -35,6 +35,7 @@ struct AgentComposer<HarnessControl: View>: View {
     DictationEngineStore.shared.session()
   })
   @State private var slash = SlashCompletionState()
+  @State private var chipWidths = AgentComposerChipWidths()
   #if os(macOS)
     @State private var showingRace = false
   #endif
@@ -44,17 +45,20 @@ struct AgentComposer<HarnessControl: View>: View {
 
   private var pane: Pane? { client.pane(paneId) }
 
+  /// What the harness chip says, as the host's switch control draws it.
+  private var harness: HarnessSwitchControl? {
+    pane?.agent.map {
+      HarnessSwitchModel.control(
+        current: $0.harness, switchState: client.agentPanes[paneId]?.harnessSwitch,
+        harnesses: client.harnesses, paneName: pane?.name)
+    }
+  }
+
   private var controls: AgentComposerControls {
     let agent = pane?.agent
     let usage = client.agentPanes[paneId]?.messages.reversed().lazy.compactMap(\.usage).first
-    let name = agent.map {
-      HarnessSwitchModel.control(
-        current: $0.harness, switchState: client.agentPanes[paneId]?.harnessSwitch,
-        harnesses: client.harnesses, paneName: pane?.name
-      ).title
-    }
     return AgentComposerControls(
-      harnessName: name ?? "the agent", agent: agent, state: pane?.state, usage: usage,
+      harnessName: harness?.title ?? "the agent", agent: agent, state: pane?.state, usage: usage,
       hasDraft: !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       connected: connected,
       catalogue: agent.flatMap { client.agentCatalogues[$0.harness]?.models } ?? [],
@@ -68,9 +72,15 @@ struct AgentComposer<HarnessControl: View>: View {
       field(placeholder: controls.placeholder)
       GeometryReader { row in
         controlRow(
-          controls, plan: .plan(rowWidth: row.size.width, hasContext: controls.showsContext))
+          controls,
+          plan: .plan(
+            rowWidth: row.size.width, chips: chipWidths.only(controls),
+            hasContext: controls.showsContext))
       }
       .frame(height: controlHeight)
+      .background(alignment: .leading) {
+        AgentComposerChipRuler(controls: controls, style: style, widths: $chipWidths)
+      }
     }
     .padding(.horizontal, PaneInteriorMetrics.cardPadding)
     .padding(.vertical, PaneInteriorMetrics.cardVerticalPadding)
@@ -82,7 +92,7 @@ struct AgentComposer<HarnessControl: View>: View {
     .onAppear { dictation.onTranscript = insert }
     .onDisappear { dictation.cancel() }
     #if os(macOS)
-      .sheet(isPresented: $showingRace) {
+      .appSheet(isPresented: $showingRace) {
         if let workspaceId = pane?.workspaceId {
           HarnessRaceSheet(
             client: client, workspaceId: workspaceId, prompt: prompt, style: style,
@@ -97,9 +107,8 @@ struct AgentComposer<HarnessControl: View>: View {
   ) -> some View {
     HStack(spacing: AgentComposerMetrics.controlSpacing) {
       AgentAttachButton(attachments: attachments, style: style)
-      ScrollView(.horizontal) { chips(controls).fixedSize() }.scrollIndicators(.hidden)
-        .fadesCutOffEdges()
-        .frame(minWidth: AgentComposerMetrics.chipsMinimumWidth)
+      chips(controls, plan: plan)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: controlHeight)
       if plan.showsContext {
         AgentContextGauge(
@@ -115,23 +124,35 @@ struct AgentComposer<HarnessControl: View>: View {
     }
   }
 
-  private func chips(_ controls: AgentComposerControls) -> some View {
+  private func chips(
+    _ controls: AgentComposerControls, plan: AgentComposerRowPlan
+  ) -> some View {
     HStack(spacing: AgentComposerMetrics.controlSpacing) {
       harnessControl
-      if let model = controls.model {
+        .environment(\.composerHarnessWidth, plan.harnessWidth)
+        .environment(\.composerHarnessNaturalWidth, $chipWidths.harness)
+      if let model = controls.model, !plan.overflow.contains(.model) {
         AgentConfigMenuChip(
-          menu: model, enabled: controls.configurable, style: style, accessibilityName: "Model",
-          dropsProvider: true, select: { select($0, in: model) })
+          menu: model, enabled: controls.configurable, style: style,
+          accessibilityName: AgentComposerSelector.model.title, dropsProvider: true,
+          width: plan.modelWidth, select: { select($0, in: model) })
       }
-      if let effort = controls.effort {
+      if let effort = controls.effort, !plan.overflow.contains(.effort) {
         AgentConfigMenuChip(
           menu: effort, enabled: controls.configurable, style: style,
-          accessibilityName: "Reasoning effort", select: { select($0, in: effort) })
+          accessibilityName: AgentComposerSelector.effort.title,
+          select: { select($0, in: effort) })
       }
-      if let modes = controls.permission {
+      if let modes = controls.permission, !plan.overflow.contains(.permission) {
         AgentPermissionModeMenu(
           modes: modes, enabled: controls.configurable, style: style,
           select: { client.setPermissionMode(paneId, to: $0) })
+      }
+      if !plan.overflow.isEmpty {
+        AgentComposerMoreMenu(
+          selectors: plan.overflow, controls: controls, style: style,
+          select: { select($0, in: $1) },
+          selectMode: { client.setPermissionMode(paneId, to: $0) })
       }
     }
   }

@@ -445,6 +445,7 @@ object PaneLayout {
     const val newPaneFormHeight: Float = 150.0f
     const val newPaneMetadataHeight: Float = 32.0f
     const val newPaneCompactFooterHeight: Float = 64.0f
+    const val newPaneHintTextWidth: Float = 180.0f
 }
 
 object Layout {
@@ -574,7 +575,7 @@ object Composer {
     const val ringLineWidth: Float = 3.0f
     const val contextSpacing: Float = 6.0f
     const val contextHorizontalPadding: Float = 4.0f
-    const val chipsMinimumWidth: Float = 112.0f
+    const val chipMinimumWidth: Float = 72.0f
     const val contextPercentageWidth: Float = 30.0f
 }
 
