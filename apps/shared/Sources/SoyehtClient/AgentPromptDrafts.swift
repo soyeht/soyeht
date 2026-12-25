@@ -18,7 +18,13 @@ public final class AgentPromptDrafts {
   private static let maxPersistedCount = 100
   private static let saveDelay = Duration.milliseconds(500)
 
+  private struct ElicitationDraft: Equatable {
+    let requestId: String
+    var values: [String: String]
+  }
+
   private var texts: [String: String] = [:]
+  private var elicitations: [String: ElicitationDraft] = [:]
   /// Prompts on their way: the file has them until the engine does, so a quit loses none.
   @ObservationIgnored private var inFlight: [String: [(id: UUID, text: String)]] = [:]
   @ObservationIgnored private var fileURL: URL?
@@ -101,6 +107,22 @@ public final class AgentPromptDrafts {
     noteChanged()
   }
 
+  func elicitationValues(for paneId: String, requestId: String) -> [String: String] {
+    guard let draft = elicitations[paneId], draft.requestId == requestId else { return [:] }
+    return draft.values
+  }
+
+  func setElicitationValue(
+    _ value: String, for paneId: String, requestId: String, key: String
+  ) {
+    var values =
+      elicitations[paneId]?.requestId == requestId ? (elicitations[paneId]?.values ?? [:]) : [:]
+    values[key] = value.isEmpty ? nil : value
+    let next = values.isEmpty ? nil : ElicitationDraft(requestId: requestId, values: values)
+    guard elicitations[paneId] != next else { return }
+    elicitations[paneId] = next
+  }
+
   /// Forgets the drafts of panes this computer's engine no longer has. Only where drafts are kept
   /// in a file: the iPhone's drafts are of every Mac it is paired with, not of one snapshot.
   func retainOnly(_ paneIds: Set<String>) {
@@ -113,6 +135,9 @@ public final class AgentPromptDrafts {
     for paneId in inFlight.keys where !paneIds.contains(paneId) {
       inFlight.removeValue(forKey: paneId)
       removed = true
+    }
+    for paneId in elicitations.keys where !paneIds.contains(paneId) {
+      elicitations.removeValue(forKey: paneId)
     }
     if removed { noteChanged() }
   }
@@ -199,6 +224,7 @@ public final class AgentPromptDrafts {
   func discard(_ paneId: String) {
     let hadText = texts.removeValue(forKey: paneId) != nil
     let hadFlight = inFlight.removeValue(forKey: paneId) != nil
+    elicitations.removeValue(forKey: paneId)
     staged[paneId] = nil
     _ = takeFocus(for: paneId)
     carets[paneId] = nil

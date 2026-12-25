@@ -234,7 +234,6 @@ struct AgentElicitationCard: View {
   let client: EngineClient
   let request: ElicitationRequest
   let style: AgentConversationStyle
-  @State private var values: [String: String] = [:]
 
   private var fields: [AgentElicitationFields.Field] {
     AgentElicitationFields.fields(schema: request.schema)
@@ -245,7 +244,14 @@ struct AgentElicitationCard: View {
       Label(request.title, systemImage: "list.clipboard").font(style.headingFont)
       ForEach(fields, id: \.key) { field in
         let value = Binding(
-          get: { values[field.key, default: ""] }, set: { values[field.key] = $0 })
+          get: {
+            client.drafts.elicitationValues(for: request.paneId, requestId: request.requestId)[
+              field.key, default: ""]
+          },
+          set: {
+            client.drafts.setElicitationValue(
+              $0, for: request.paneId, requestId: request.requestId, key: field.key)
+          })
         TextField(field.title, text: value)
           .keepsHostPathsOut(of: value, for: client)
           .textFieldStyle(.plain).font(style.bodyFont)
@@ -260,6 +266,8 @@ struct AgentElicitationCard: View {
         .buttonStyle(PanePillButtonStyle(.secondary, style: style))
         Spacer()
         Button(AgentElicitationFields.submitTitle) {
+          let values = client.drafts.elicitationValues(
+            for: request.paneId, requestId: request.requestId)
           client.answerElicitation(
             request, fields: .object(values.mapValues(JsonValue.string)), cancel: false)
         }

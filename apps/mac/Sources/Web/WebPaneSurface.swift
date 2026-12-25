@@ -11,6 +11,8 @@ struct WebPaneSurface: View {
   let pane: Pane
   let isVisible: Bool
   @State private var address: String
+  /// The person changed the line and has not sent it: the page's own moves leave it alone.
+  @State private var addressEdited = false
 
   init(client: EngineClient, host: MacWebHost, pane: Pane, isVisible: Bool) {
     self.client = client
@@ -45,9 +47,9 @@ struct WebPaneSurface: View {
   private func content(_ session: MacWebSession) -> some View {
     VStack(spacing: MacTheme.Space.x8) {
       WebNavigationBar(
-        client: client, address: $address, pane: pane, session: session,
-        navigate: navigate, resize: resize, togglePicker: session.elementPicker.toggle,
-        reportProblem: { client.problem = $0 })
+        client: client, address: $address, addressEdited: $addressEdited, pane: pane,
+        session: session, navigate: navigate, resize: resize,
+        togglePicker: session.elementPicker.toggle, reportProblem: { client.problem = $0 })
       ZStack(alignment: .bottom) {
         viewportBody(session, viewport: session.viewport ?? pane.viewport)
         WebPickTray(
@@ -63,7 +65,7 @@ struct WebPaneSurface: View {
         view: client.webPanes[pane.paneId], session: session,
         servers: client.localServers)
     }
-    .onChange(of: pane.url) { _, value in address = value ?? "" }
+    .onChange(of: pane.url) { _, value in if !addressEdited { address = value ?? "" } }
     .onDisappear { session.elementPicker.navigationStarted() }
   }
 
@@ -84,6 +86,7 @@ struct WebPaneSurface: View {
   }
 
   private func navigate(url: String?, action: WebNavigationAction?) {
+    addressEdited = false
     host.session(for: pane)?.noteHumanInput()
     Task {
       do {
@@ -158,6 +161,7 @@ private struct WebControlBadgeView: View {
 private struct WebNavigationBar: View {
   let client: EngineClient
   @Binding var address: String
+  @Binding var addressEdited: Bool
   let pane: Pane
   let session: MacWebSession
   let navigate: (String?, WebNavigationAction?) -> Void
@@ -171,6 +175,7 @@ private struct WebNavigationBar: View {
   @State private var addressRowWidth: CGFloat = 0
   @State private var addressWidth: CGFloat = 0
   @State private var serverLabelWidth: CGFloat = 0
+  @FocusState private var addressFocused: Bool
 
   var body: some View {
     HStack(spacing: MacTheme.Space.x8) {
@@ -362,13 +367,26 @@ private struct WebNavigationBar: View {
       Image(systemName: secure ? "lock.fill" : "exclamationmark.triangle.fill")
         .foregroundStyle(secure ? MacTheme.muted : MacTheme.warning)
       HStack(spacing: MacTheme.Space.x6) {
-        TextField("Address", text: $address)
+        let editedAddress = Binding(
+          get: { address },
+          set: {
+            if $0 != address { addressEdited = true }
+            address = $0
+          })
+        TextField("Address", text: editedAddress)
           .textFieldStyle(.plain)
           .font(MacTheme.mono(MacTheme.TypeScale.small))
           .lineLimit(1).truncationMode(.tail)
+          .focused($addressFocused)
           .simultaneousGesture(TapGesture().onEnded { session.noteHumanInput() })
           .onSubmit { navigate(address, nil) }
-          .keepsHostPathsOut(of: $address, for: client)
+          .onChange(of: addressFocused) { _, focused in
+            if !focused, addressEdited {
+              addressEdited = false
+              address = pane.url ?? ""
+            }
+          }
+          .keepsHostPathsOut(of: editedAddress, for: client)
         if let label = serverLabel, showsServerLabel {
           serverLabelText(label).foregroundStyle(MacTheme.muted)
         }
