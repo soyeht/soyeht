@@ -343,11 +343,11 @@
 
     // Settling the connection, then what the pane's task does once its load key changed.
     try await pane.client.settleConnection()
-    try await pane.client.loadWritingPaneForItsView(paneId)
+    await pane.client.loadWritingPaneForItsView(paneId)
     #expect(reads() == 1)
 
     // Only that one load is skipped.
-    try await pane.client.loadWritingPaneForItsView(paneId)
+    await pane.client.loadWritingPaneForItsView(paneId)
     #expect(reads() == 2)
   }
 
@@ -367,9 +367,9 @@
     let settle = Task { try await client.settleConnection(followsEveryTerminal: false) }
     try await until { pane.server.requests.contains { $0.method == subscribe } }
 
-    if askedFirst { try await client.loadWritingPaneForItsView(paneId) }
+    if askedFirst { await client.loadWritingPaneForItsView(paneId) }
     client.selectedPaneId = "pane-2"
-    if !askedFirst { try await client.loadWritingPaneForItsView(paneId) }
+    if !askedFirst { await client.loadWritingPaneForItsView(paneId) }
     let held = pane.server.requests.first { $0.method == subscribe }
     // Refused, as for a terminal that closed meanwhile: the connection goes on.
     let refusal = JsonValue.object(["code": .integer(-32000), "message": .string("Closed")])
