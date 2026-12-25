@@ -286,7 +286,9 @@ private struct TranscriptBottomKeeper: ViewModifier {
         follow = next.observe(from: before, to: new, byPerson: true)
       }
       if next != pin { pin = next }
-      if let laying { laying.layout.report(new, of: laying.rows, isPinned: next.isPinned) }
+      if let laying {
+        laying.layout.report(new, of: laying.rows, isPinned: next.isPinned, byPerson: byPerson)
+      }
       if follow { scrollToEnd(new) }
       if byPerson && next.isPinned { deferred += 1 }
     }.task(id: deferred) {

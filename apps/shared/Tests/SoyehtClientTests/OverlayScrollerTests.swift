@@ -83,15 +83,49 @@
   @MainActor private func settledOverlayHost() -> (
     NSView, NSWindow, [NSScrollView]
   ) {
-    let (host, window) = offscreenHost(
-      AgentConversationView(
-        client: PaneInteriorFixture.client(), paneId: PaneInteriorFixture.paneId,
-        showsConfiguration: false,
-        style: .pane(SoyehtThemeColorSet(palette: TerminalColorTheme.neoMilk.palette))))
+    let (host, window) = offscreenHost(conversation())
     settle(host) { overlaid(descendants(of: host)) }
     let scrollViews = descendants(of: host)
     #expect(!scrollViews.isEmpty)
     return (host, window, scrollViews)
+  }
+
+  /// On a Mac with a mouse each conversation after the first was 17 points narrower than its pane
+  /// (its scroll view was made with the legacy scroller). In a process of its own, because AppKit
+  /// takes the preference up once, as the app starts.
+  @Test func aConversationHasItsWholeWidthWhereTheSystemPrefersTheLegacyScroller() async {
+    await #expect(processExitsWith: .success) {
+      try await MainActor.run {
+        // The legacy style, over what this Mac is set to, until the app says what it prefers.
+        UserDefaults.standard.setVolatileDomain(
+          ["AppleShowScrollBars": "Always"], forName: UserDefaults.argumentDomain)
+        OverlayScrollers.preferInThisProcess()
+        for _ in 1...2 { try expectWholeWidth() }
+      }
+    }
+  }
+
+  /// In its first layout, before anything done later has had a turn, and after one.
+  @MainActor private func expectWholeWidth() throws {
+    let (host, window) = offscreenHost(conversation())
+    defer { withExtendedLifetime(window) {} }
+    for _ in 1...2 {
+      host.layoutSubtreeIfNeeded()
+      let transcript = try #require(transcriptScrollView(in: host))
+      #expect(transcript.documentView?.frame.width == transcript.frame.width)
+      for scrollView in descendants(of: host) {
+        #expect(scrollView.scrollerStyle == .overlay)
+        #expect(scrollView.contentView.bounds.width == scrollView.frame.width)
+      }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+  }
+
+  @MainActor private func conversation() -> some View {
+    AgentConversationView(
+      client: PaneInteriorFixture.client(), paneId: PaneInteriorFixture.paneId,
+      showsConfiguration: false,
+      style: .pane(SoyehtThemeColorSet(palette: TerminalColorTheme.neoMilk.palette)))
   }
 
   /// Lays the view out and runs the main loop until `done` holds: at least 20 turns and up to 30

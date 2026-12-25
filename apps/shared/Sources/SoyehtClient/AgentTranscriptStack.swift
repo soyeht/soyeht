@@ -48,7 +48,7 @@ struct AgentTranscriptStack<Header: View, Rows: View, Footer: View>: View {
       .frame(maxWidth: .infinity).scrollTargetLayout()
       // In the space the rows report in, as it is in the content the scroll view counts.
       .padding(.top, PaneInteriorMetrics.cardVerticalPadding)
-      .background { TranscriptScrollMarker(scroller: layout.scroller) }
+      .background { TranscriptScrollMarker(layout: layout) }
       .coordinateSpace(.named(TranscriptContentSpace.name))
       .onAppear { layout.open(rows, at: place) }
     }
