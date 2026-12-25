@@ -112,6 +112,7 @@ impl Core {
                     limits::PROMPT_ATTACHMENT_TOTAL_BYTES.max(limits::WEB_SCREENSHOT_BYTES),
                 )?,
                 terminal_instance: None,
+                process: Default::default(),
             },
         );
         Ok(id)
@@ -717,6 +718,7 @@ impl Core {
             EngineCapability::Avatars,
             EngineCapability::SessionMove,
             EngineCapability::ViewSay,
+            EngineCapability::ConflictChoice,
         ];
         if self.push.enabled() {
             offered.push(EngineCapability::Push);

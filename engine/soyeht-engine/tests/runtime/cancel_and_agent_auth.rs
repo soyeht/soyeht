@@ -146,14 +146,7 @@ fn unconfirmed_cancel_stops_the_process_and_returns_owned_work() {
 fn a_turn_that_emits_then_pauses_and_resumes_never_becomes_a_no_output_warning() {
     let mut rig = Rig::new();
     let (mut client, pane) = rig.agent();
-    client.call(
-        "pane.prompt",
-        json!({"paneId":pane,"text":"quiet-then-resume","idempotencyKey":"stream-started"}),
-    );
-    let session = client.pane(&pane)["agent"]["sessionId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let session = start_held_turn(&mut client, &pane);
     let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
     loop {
         let thought_arrived = client.call("pane.transcript", json!({"paneId":pane}))["items"]
@@ -162,11 +155,7 @@ fn a_turn_that_emits_then_pauses_and_resumes_never_becomes_a_no_output_warning()
             .iter()
             .any(|message| message["kind"] == "thought");
         let outbox_empty = rig.database_probe().agent_outbox_empty(&pane).unwrap();
-        let harness_received = rig
-            .path
-            .join("native")
-            .join(format!("quiet-then-resume-{session}.started"))
-            .exists();
+        let harness_received = rig.held_turn(&session, "started").exists();
         if thought_arrived && outbox_empty && harness_received {
             break;
         }
@@ -193,13 +182,7 @@ fn a_turn_that_emits_then_pauses_and_resumes_never_becomes_a_no_output_warning()
         thread::sleep(Duration::from_millis(20));
     }
     assert!(client.section("attention").is_empty());
-    fs::write(
-        rig.path
-            .join("native")
-            .join(format!("quiet-then-resume-{session}.release")),
-        b"resume",
-    )
-    .unwrap();
+    fs::write(rig.held_turn(&session, "release"), b"resume").unwrap();
     let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
     loop {
         let transcript = client.call("pane.transcript", json!({"paneId":pane}));

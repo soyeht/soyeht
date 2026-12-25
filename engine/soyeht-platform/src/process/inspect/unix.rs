@@ -1,6 +1,6 @@
 //! The foreground program of a terminal on macOS and Linux.
 
-use super::{Program, bounded, bounded_executable};
+use super::{Link, Program, bounded, bounded_executable};
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::program::at_its_path;
 use std::{io, os::fd::AsRawFd};
@@ -87,6 +87,58 @@ fn can_read(pid: u32) -> io::Result<bool> {
 /// The file the process `pid` runs, or `None` when it has ended or cannot be read.
 pub fn executable_of(pid: u32) -> Option<String> {
     read_process(pid)?.0
+}
+
+/// What the process `pid` runs.
+///
+/// # Errors
+/// [`io::ErrorKind::NotFound`] when it has ended or cannot be read.
+pub fn program(pid: u32) -> io::Result<Program> {
+    program_of(pid).ok_or_else(|| io::ErrorKind::NotFound.into())
+}
+
+/// Where the process `pid` stands.
+///
+/// # Errors
+/// [`io::ErrorKind::NotFound`] when no such process exists, [`io::ErrorKind::PermissionDenied`]
+/// when it is one of another user that the system keeps to itself (macOS), and the system's error
+/// otherwise.
+pub fn link(pid: u32) -> io::Result<Link> {
+    read_link(pid).map_err(|error| match error.raw_os_error() {
+        Some(libc::ESRCH) => io::ErrorKind::NotFound.into(),
+        _ => error,
+    })
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn read_link(pid: u32) -> io::Result<Link> {
+    /// Where the parent and the start time stand among the fields after the name.
+    const PARENT: usize = 1;
+    const STARTED: usize = 19;
+    let stat = crate::process::unix::stat_after_name(pid)?;
+    let field = |at: usize| {
+        let field = stat.split_whitespace().nth(at);
+        field.ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
+    };
+    let parent: u32 = field(PARENT)?.parse().map_err(io::Error::other)?;
+    Ok(Link {
+        parent: Some(parent).filter(|parent| *parent != 0),
+        started: field(STARTED)?.parse().map_err(io::Error::other)?,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn read_link(pid: u32) -> io::Result<Link> {
+    let pid = libc::pid_t::try_from(pid).map_err(io::Error::other)?;
+    let info = crate::process::unix::bsd_info(pid)?;
+    Ok(Link {
+        parent: Some(info.pbi_ppid).filter(|parent| *parent != 0),
+        // Microseconds: the seconds and the rest of them come apart.
+        started: info
+            .pbi_start_tvsec
+            .saturating_mul(1_000_000)
+            .saturating_add(info.pbi_start_tvusec),
+    })
 }
 
 /// What the process `pid` runs, or `None` when it has ended or cannot be read (another user's).
@@ -392,6 +444,25 @@ mod tests {
             foreground_is_led_by(&master, shell.0.id()).unwrap()
         });
         assert!(!foreground_is_led_by(&master, program).unwrap());
+    }
+
+    #[test]
+    fn a_process_says_its_parent_its_start_and_what_it_runs_until_it_ends() {
+        let _serial = serialize_processes();
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id();
+        let first = link(pid).unwrap();
+        assert_eq!(first.parent, Some(std::process::id()));
+        assert_eq!(link(pid).unwrap(), first);
+        // Until it runs the new program, a child is still a copy of this one.
+        eventually("the child never ran its program", || {
+            program(pid).is_ok_and(|program| program.arguments == ["sleep", "30"])
+        });
+        assert_eq!(link(pid).unwrap(), first, "a program run keeps the start");
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(link(pid).unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(program(pid).unwrap_err().kind(), io::ErrorKind::NotFound);
     }
 
     #[test]

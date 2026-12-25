@@ -17,16 +17,20 @@ watches the disk, keeps history); the app renders and edits.
   in a 100k-line file; project search over 1 GB in < 1 s.
 - Large files are handled in pieces (rope or piece table); highlighting is
   incremental (tree-sitter); never reparse the whole file per keystroke.
-- While no language server runs for a file, a key makes one durable write: the
-  draft. The engine stores once that the file is open for the server, not each
-  revision of it, and tells the server the text it has when the server is ready.
+- While no language server runs for a file, a key makes one durable write, once
+  the file is noted: the draft. The engine stores once that the file is open for
+  the server, not each revision of it, and tells the server the text it has when
+  the server is ready.
   `lsp.status` stores nothing when it finds nothing new.
 
 ## 3. v1 features (closed list)
 **Navigation**
 1. Command palette (`Cmd+Shift+P`) and open file by name (`Cmd+P`), fuzzy.
 2. "Search everywhere" (double Shift): files, symbols, commands and settings
-   in one box.
+   in one box. Double Shift is two taps of Shift alone, the second pressed within
+   0.35 s of the first. A tap lasts no longer than that. Any other key, modifier,
+   mouse button or scroll during a tap or between the two ends it, so capitals
+   and shortcuts never open the box. Caps Lock may be on.
 3. Project-wide search with replace, results grouped by file, click goes to
    the line.
 4. Go to definition (`Cmd+click`) and find references.
@@ -109,7 +113,13 @@ watches the disk, keeps history); the app renders and edits.
     One long message never costs the file its other errors: a message over
     `limits.diagnosticMessageChars` characters is cut to that many, the last one a `…`, and a
     list too long to send loses items from its end, with the number lost in the engine's log.
+    A file with more than 1 MiB of text is not given to its server, which goes on with the other
+    files; a language request about it answers `file_too_large`.
 13. The same LSP provides go to definition, references and the symbol list.
+    The symbol list has the symbols inside others too, each after the one that holds it, whichever
+    form the server answers in. A kind the clients have no name for is given as the nearest one, or
+    as `variable`: it never costs the file its list. A name over `limits.fileSymbolNameChars`
+    characters is cut to that many. A list too long to send keeps its start.
 
 **File and disk**
 14. Autosave (500 ms debounce); unsaved text survives engine and app restarts
@@ -171,7 +181,20 @@ watches the disk, keeps history); the app renders and edits.
       over a conflict, and an edit the engine refuses is told and dropped.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
-    with both versions, never overwrite silently.
+    with both versions, never overwrite silently. Whatever ends the conflict
+    first puts the text it replaces in the local history. `file.save` with
+    `keep` (`draft` or `disk`) is the person's choice between the two. It names
+    both texts as the person saw them, `baseRevision` for the draft and
+    `diskRevision` for the disk, and is refused as `stale_version`, with nothing
+    changed, when either changed since or the conflict has ended. Either choice
+    is told to every client with `file.changed_on_disk`, on which a client reads
+    the file again and finds it without a conflict. So a client
+    that lost the answer sends the choice again without an idempotency key (the
+    method is no `mutation` in the contract: that flag asks for a key), and on
+    `stale_version` reads the file again and says `editorConflictChanged`. An
+    engine that takes `keep` lists `conflict-choice` in its `capabilities`. For
+    one that does not, by its latest greeting, a client sends no `keep` and
+    shows `editorConflictNotTaken` in place of the choices (ADR 0047).
 16. Local history for every file, even without git: every write becomes a
     version in the engine, with who wrote it (you or which agent); "restore
     this version".
@@ -208,6 +231,10 @@ collaboration, extensions.
   events `file.changed_on_disk`, `file.saved {by}`, `file.save_failed {fileId, reason}`,
   `file.conflict`, `lsp.diagnostics`, `editor.agent_cursor`, `editor.review_requested`,
   `editor.tabs_updated`, `project.entry_renamed`, `project.tree_changed`.
+  `file.changed_on_disk` says that the disk text the file is based on is another one. It is also
+  sent when a person ends a conflict: by keeping the disk text, and by keeping the draft, then
+  with the same revision and no `changedLines`. A client sends the edits it still holds, reads
+  the file again and drops the conflict it showed.
   `file.open` and `pane.create` with `mode: "editor"` (`soyeht pane create --editor`) take a
   `path` relative to the workspace or an absolute path inside it; a path outside is refused.
   A `project.entry.delete` that takes long is answered after a few seconds with `stale_version`,
