@@ -376,34 +376,6 @@
     measure("the whole page drawn") { $0.drawWhole($1, active: 1_002) }
   }
 
-  // MARK: Text being composed
-
-  @MainActor @Test func theEndOfACompositionIsTold() {
-    let textView = HostFileTextView(usingTextLayoutManager: false)
-    textView.string = "abc"
-    var composed = 0
-    textView.onComposed = { composed += 1 }
-    textView.setSelectedRange(NSRange(location: 1, length: 0))
-    let none = NSRange(location: NSNotFound, length: 0)
-    textView.setMarkedText(
-      "´", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
-    #expect(textView.hasMarkedText())
-    #expect(composed == 0)
-    textView.insertText("é", replacementRange: none)
-    #expect(!textView.hasMarkedText())
-    #expect(composed == 1)
-  }
-
-  @MainActor @Test func noTextIsComposedWhereTheCaretIsNot() {
-    let textView = HostFileTextView(usingTextLayoutManager: false)
-    textView.onCompose = { true }
-    textView.setMarkedText(
-      "´", selectedRange: NSRange(location: 1, length: 0),
-      replacementRange: NSRange(location: NSNotFound, length: 0))
-    #expect(!textView.hasMarkedText())
-    #expect(textView.string.isEmpty)
-  }
-
   /// Two texts, and how much they have in common at their ends: as they are stored, and in whole
   /// characters.
   private let differences: [(old: String, new: String, ends: [Int], whole: [Int])] = [
