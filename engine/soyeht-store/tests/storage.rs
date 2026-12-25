@@ -123,10 +123,10 @@ fn events_are_kept_to_the_contracts_count_and_age() {
     assert_eq!((limits::EVENT_COUNT, limits::EVENT_DAYS), (10_000, 7));
     let directory = Profile::new();
     let mut store = Store::open(&directory.0).unwrap();
-    // Two events more than the count keeps. Of the newer ones, one is a day inside the age the
-    // contract keeps and one a day past it.
+    // Two events more than the count keeps. Of the newer ones, one is an hour inside the age the
+    // contract keeps and one an hour past it.
     let now = chrono::Utc::now().timestamp();
-    let days = limits::EVENT_DAYS as i64;
+    let age = limits::EVENT_DAYS as i64 * 86400;
     let written = limits::EVENT_COUNT as i64 + 2;
     store
         .connection()
@@ -135,12 +135,7 @@ fn events_are_kept_to_the_contracts_count_and_age() {
              INSERT INTO events(id,method,params,created_unix) \
              SELECT i,'engine.restarted','{}', \
              CASE i WHEN 3 THEN ?3 WHEN 4 THEN ?4 ELSE ?2 END FROM n",
-            rusqlite::params![
-                written,
-                now,
-                now - (days - 1) * 86400,
-                now - (days + 1) * 86400
-            ],
+            rusqlite::params![written, now, now - age + 3600, now - age - 3600],
         )
         .unwrap();
     store.prune().unwrap();
