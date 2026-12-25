@@ -12,7 +12,11 @@ extension View {
   /// so the scroller itself is taken off, kept off by the same looks that keep the style.
   public func overlayScrollersWithin(hiding hidden: Axis.Set = []) -> some View {
     #if os(macOS)
-      background { OverlayScrollerScope(hidden: hidden) }
+      // Over the scroll views, so that it is made after them, and finds them in the pass that made
+      // them.
+      overlay {
+        OverlayScrollerScope(hidden: hidden).allowsHitTesting(false).accessibilityHidden(true)
+      }
     #else
       self
     #endif
@@ -41,12 +45,12 @@ extension View {
 
   /// Gives scroll views the overlay style and keeps it. AppKit and SwiftUI put the preferred style
   /// back on one at any time, SwiftUI each time it updates the view, and the style is given again in
-  /// that same call. A turn later is too late: the legacy scroller takes its width from the content,
+  /// that same call. Later is too late: the legacy scroller takes its width from the content,
   /// SwiftUI lays the content out narrower, and does not lay it out again when the width is given
   /// back.
   @MainActor final class OverlayScrollerKeeper {
     private let hidden: Axis.Set
-    private let kept = NSMapTable<NSScrollView, NSKeyValueObservation>(
+    private let kept = NSMapTable<NSScrollView, NSArray>(
       keyOptions: .weakMemory, valueOptions: .strongMemory)
 
     init(hiding hidden: Axis.Set = []) { self.hidden = hidden }
@@ -54,10 +58,15 @@ extension View {
     func keep(_ scrollView: NSScrollView) {
       OverlayScrollers.apply(to: scrollView, hiding: hidden)
       guard kept.object(forKey: scrollView) == nil else { return }
-      let token = scrollView.observe(\.scrollerStyle) { [hidden] scrollView, _ in
-        MainActor.assumeIsolated { OverlayScrollers.apply(to: scrollView, hiding: hidden) }
+      func again<Value>(_ property: KeyPath<NSScrollView, Value>) -> NSKeyValueObservation {
+        scrollView.observe(property) { [hidden] scrollView, _ in
+          MainActor.assumeIsolated { OverlayScrollers.apply(to: scrollView, hiding: hidden) }
+        }
       }
-      kept.setObject(token, forKey: scrollView)
+      var tokens = [again(\.scrollerStyle)]
+      if hidden.contains(.vertical) { tokens.append(again(\.hasVerticalScroller)) }
+      if hidden.contains(.horizontal) { tokens.append(again(\.hasHorizontalScroller)) }
+      kept.setObject(tokens as NSArray, forKey: scrollView)
     }
   }
 
@@ -95,7 +104,7 @@ extension View {
       EnclosingOverlayScrollersView()
     }
     func updateNSView(_ view: EnclosingOverlayScrollersView, context: Context) {
-      view.needsLayout = true
+      view.keepThoseAround()
     }
   }
 
@@ -104,13 +113,16 @@ extension View {
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
-      needsLayout = true
+      keepThoseAround()
     }
 
-    /// In the layout pass that built the scroll views, as `OverlayScrollerScopeView.layout`. A
-    /// writing pane has an AppKit scroll view inside SwiftUI's: each one above gets the style.
-    override func layout() {
-      super.layout()
+    override func setFrameSize(_ newSize: NSSize) {
+      super.setFrameSize(newSize)
+      keepThoseAround()
+    }
+
+    /// A writing pane has an AppKit scroll view inside SwiftUI's: each one above gets the style.
+    func keepThoseAround() {
       var around = enclosingScrollView
       while let scrollView = around {
         keeper.keep(scrollView)
@@ -152,21 +164,14 @@ extension View {
           self, selector: #selector(preferredStyleChanged),
           name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
       }
-      configureSoon()
+      configureNow()
     }
 
     @objc private func preferredStyleChanged() { configureSoon() }
 
     override func setFrameSize(_ newSize: NSSize) {
       super.setFrameSize(newSize)
-      needsLayout = true
-      configureSoon()
-    }
-
-    /// In the layout pass that built the scroll views: before SwiftUI reads their width.
-    override func layout() {
-      super.layout()
-      configure()
+      configureNow()
     }
 
     func contentChanged() {
@@ -174,7 +179,14 @@ extension View {
       if wait <= 0 { configureSoon() } else { look(after: wait) }
     }
 
-    /// AppKit builds a SwiftUI scroll view's backing view after this marker, so the look waits
+    /// In the pass that placed the scroll views, before SwiftUI reads the width they leave, and
+    /// again for one that is not there yet.
+    private func configureNow() {
+      configure()
+      configureSoon()
+    }
+
+    /// AppKit can build a scroll view's backing view after this marker, so the look waits
     /// a run-loop turn and tries again, a moment apart, while the frame holds no scroll view yet.
     func configureSoon() {
       findUntil = Date().addingTimeInterval(Self.findWindow)

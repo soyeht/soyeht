@@ -108,13 +108,20 @@
   /// The same for the conversation: its transcript, which stays at its end, and the card of a
   /// request, whose scroll view comes after the pane was shown.
   @MainActor @Test func theConversationKeepsItsWidthWhenTheLegacyStyleComes() throws {
-    let client = PaneInteriorFixture.client()
+    let client = PaneInteriorFixture.client(messages: [
+      PaneInteriorFixture.message(
+        "1", role: .assistant, text: (1...40).map { "Line \($0)." }.joined(separator: "\n\n"))
+    ])
     let request = try #require(client.agentPanes[PaneInteriorFixture.paneId]?.permission)
     client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
     let (host, window) = offscreenHost(conversation(client), resizes: true)
     defer { withExtendedLifetime(window) {} }
-    settle(host) { overlaid(descendants(of: host)) }
+    host.layoutSubtreeIfNeeded()
     let before = descendants(of: host)
+    for scrollView in before {
+      #expect(scrollView.documentView?.frame.width == scrollView.frame.width)
+    }
+    settle(host) { overlaid(before) }
     client.agentPanes[PaneInteriorFixture.paneId]?.permission = request
     settle(host) { descendants(of: host).count > before.count }
     let card = try #require(descendants(of: host).first { !before.contains($0) })
