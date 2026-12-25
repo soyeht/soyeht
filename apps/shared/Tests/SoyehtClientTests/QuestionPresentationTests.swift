@@ -1,6 +1,7 @@
 import Observation
 import SoyehtProtocol
 import Testing
+import os
 
 @testable import SoyehtClient
 
@@ -220,20 +221,21 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
   #expect(turns.turn(of: failure) == failure, "once up, nothing sends it away")
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
-func aSheetTornDownWithoutSayingSoWakesWhoWaits() async {
+@MainActor @Test func aSheetTornDownWithoutSayingSoWakesWhoWaits() async {
   let turns = QuestionTurns()
   let failure = QuestionPresentation.problem("It could not be removed.")
   var asking: QuestionTurns.Sheet? = QuestionTurns.Sheet(in: turns)
   asking?.appeared(showing: nil)
-  await withCheckedContinuation { (woken: CheckedContinuation<Void, Never>) in
-    withObservationTracking {
-      #expect(turns.turn(of: failure) == nil)
-    } onChange: {
-      woken.resume()
-    }
-    asking = nil
+  let woken = OSAllocatedUnfairLock(initialState: false)
+  withObservationTracking {
+    #expect(turns.turn(of: failure) == nil)
+  } onChange: {
+    woken.withLock { $0 = true }
   }
+  asking = nil
+  // The suite's wait grows with the load: a fixed limit counts the queue of the main actor.
+  let released = await settle { woken.withLock { $0 } }
+  #expect(released, "releasing the sheet wakes who waits")
   #expect(turns.turn(of: failure) == failure)
 }
 
