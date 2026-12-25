@@ -95,11 +95,10 @@ private struct QuestionSheetHost: ViewModifier {
   func body(content: Content) -> some View {
     // Keyed on the question's identity: one shown in place of another is a sheet of its own,
     // which macOS gives the keyboard as it does any new one.
-    content.sheet(item: Binding(get: { question }, set: { _ in })) { shown in
+    content.appSheet(item: Binding(get: { question }, set: { _ in })) { shown in
       // The words as they are now; nil while the sheet goes away with its last ones.
       let current = question?.id == shown.id ? question : nil
       QuestionSheet(question: current ?? shown, asking: current != nil, answer: answer)
-        .sheetOnScreen(showing: shown.id)
     }
   }
 }

@@ -61,7 +61,7 @@ struct MoveSheetHost: ViewModifier {
         else { return }
         shown = (model, client.pane(paneId)?.name ?? "")
       }
-      .sheet(
+      .appSheet(
         isPresented: Binding(
           get: { shown != nil },
           set: { if !$0, shown?.model.sheet.canDismiss != false { shown = nil } })

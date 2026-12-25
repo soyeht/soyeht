@@ -187,11 +187,12 @@ import Testing
 
 @MainActor @Test func aRefusedPermissionExplainsAndTheNextTapAsksAgain() async {
   let (controller, recognizer, _, _) = makeController()
-  recognizer.access = .denied("Allow the microphone")
+  recognizer.access = .denied(.speechRecognition)
   controller.toggle()
   await settle(controller)
-  #expect(controller.state == .failed("Allow the microphone"))
-  #expect(controller.failure == "Allow the microphone")
+  let reason = "Allow speech recognition for Soyeht in System Settings to dictate."
+  #expect(controller.state == .failed(reason))
+  #expect(controller.failure == reason)
 
   recognizer.access = .authorized
   controller.toggle()

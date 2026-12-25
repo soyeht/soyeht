@@ -181,7 +181,7 @@ struct PaneGrid: View {
     panel.canChooseDirectories = false
     panel.canChooseFiles = true
     panel.allowsMultipleSelection = false
-    guard panel.runModal() == .OK, let file = panel.url,
+    guard panel.runModalLettingQuit() == .OK, let file = panel.url,
       let relative = relativePath(file, within: root)
     else { return }
     Task { @MainActor in
