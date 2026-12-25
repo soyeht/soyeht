@@ -58,7 +58,8 @@ watches the disk, keeps history); the app renders and edits.
     default, ADR 0074) a long line scrolls sideways; with View > Soft Wrap (`Cmd+Option+Z`) it
     wraps at the width of the text area; either way within what the project panel and the
     Markdown preview leave of the pane. The scroll bar covers the file from its first line to
-    its last, whichever part is loaded; it never reaches past the end.
+    its last, whichever part is loaded; on the Mac it does not reach past the last line the view
+    holds.
     Go to Line and Go to Symbol count lines in the whole
     file: the page that holds the line is read when the loaded one does not, and the view
     scrolls to it. A page a command asks for (a line, a symbol, a find jump, undo, redo,
