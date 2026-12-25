@@ -40,6 +40,17 @@ The first later `file.write` is explicit resolution: it adopts the observed disk
 version as the new base, preserves the edited buffer as the draft, and schedules
 a conditional autosave. `file.revert` follows the same resolution rule.
 
+A resolution replaces a text that is in no version yet, so it records that text
+in the history first, in the transaction of the request that resolves. A write,
+an undo, a redo or any other command that edits the buffer (replace, format)
+records the text found on the disk; `PreparedEdit::persist` is the one place
+that does it, and every request that edits a buffer stores its result through
+it. A revert replaces both texts and records both: the draft with its own
+author, then the text found on the disk. A revision names one version of a
+file, so the second takes the next revision and the restored text the one
+after. The text found on the disk has the author of an external change, as
+above. A `file.save` during a conflict is not a resolution: it writes nothing.
+
 Each completed engine or external write creates one attributed history version.
 History remains bounded and paged by the store limits. Restoring a version
 creates a new draft and therefore a new attributed version after autosave; it
@@ -48,9 +59,12 @@ does not rewrite or delete history.
 ## Consequences
 
 No acknowledged draft depends on a pending file-system effect. A disk change is
-never silently overwritten after the engine has observed it. File replacement
-by another process in the final comparison-to-rename interval remains a local
-file-system race; the engine detects the resulting contents on its next watch.
+never overwritten after the engine has observed it without being in the history
+first, within the store's limits: a file's history keeps 200 versions and 50
+MiB, so of two texts that together exceed that the older one is dropped. File
+replacement by another process in the final comparison-to-rename interval
+remains a local file-system race; the engine detects the resulting contents on
+its next watch.
 
 The sentinel author is distinguishable from a signed-in person or bound agent,
 but it stays within the protocol's closed actor roles. A future protocol version

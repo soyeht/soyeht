@@ -20,14 +20,14 @@ const TICK_MS: i64 = 250;
 const TEN_MINUTES_MS: i64 = 600_000;
 const EXPECTED_ATTEMPTS_IN_TEN_MINUTES: u32 = 15;
 
-struct Rig {
-    fixture: EditorFixture,
-    file_id: String,
+pub(super) struct Rig {
+    pub(super) fixture: EditorFixture,
+    pub(super) file_id: String,
     now: i64,
 }
 
 impl Rig {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         Self::over(Box::new(SystemFiles)).await
     }
 
@@ -70,17 +70,17 @@ impl Rig {
         fs::set_permissions(self.path(), permissions).unwrap();
     }
 
-    fn path(&self) -> std::path::PathBuf {
+    pub(super) fn path(&self) -> std::path::PathBuf {
         self.fixture.project().join("main.rs")
     }
 
-    fn type_text(&mut self, text: &str) {
+    pub(super) fn type_text(&mut self, text: &str) {
         let file_id = self.file_id.clone();
         self.fixture.type_at(&file_id, 0, 0, text);
     }
 
     /// Runs the ticks of `ms` milliseconds.
-    fn tick_for(&mut self, ms: i64) {
+    pub(super) fn tick_for(&mut self, ms: i64) {
         let until = self.now + ms;
         while self.now < until {
             self.now += TICK_MS;
@@ -89,7 +89,7 @@ impl Rig {
         }
     }
 
-    fn save_failure(&mut self) -> Value {
+    pub(super) fn save_failure(&mut self) -> Value {
         let file_id = self.file_id.clone();
         self.fixture.read(&file_id)["saveFailure"].clone()
     }
@@ -99,7 +99,7 @@ impl Rig {
         self.fixture.read(&file_id)["file"]["dirty"] == true
     }
 
-    fn save_again(&mut self) -> Value {
+    pub(super) fn save_again(&mut self) -> Value {
         let file_id = self.file_id.clone();
         self.fixture.call("file.save", json!({"fileId":file_id}))
     }
@@ -390,13 +390,13 @@ async fn a_client_that_never_saw_the_event_learns_the_failure_by_reading() {
 /// A disk whose write fails with the kind set by the test, or that the owner made read-only
 /// without the disk being touched.
 #[derive(Default)]
-struct Scripted {
+pub(super) struct Scripted {
     failing: Mutex<Option<io::ErrorKind>>,
     read_only: AtomicBool,
 }
 
 impl Scripted {
-    fn fail_with(&self, kind: Option<io::ErrorKind>) {
+    pub(super) fn fail_with(&self, kind: Option<io::ErrorKind>) {
         *self.failing.lock().unwrap() = kind;
     }
 }
@@ -414,7 +414,7 @@ impl Interference for Arc<Scripted> {
     }
 }
 
-async fn scripted_rig() -> (Rig, Arc<Scripted>) {
+pub(super) async fn scripted_rig() -> (Rig, Arc<Scripted>) {
     let disk = Arc::new(Scripted::default());
     let rig = Rig::over(Box::new(InterferedFiles(Arc::clone(&disk)))).await;
     (rig, disk)

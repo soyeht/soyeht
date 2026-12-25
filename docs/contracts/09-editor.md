@@ -177,7 +177,8 @@ watches the disk, keeps history); the app renders and edits.
       over a conflict, and an edit the engine refuses is told and dropped.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
-    with both versions, never overwrite silently.
+    with both versions, never overwrite silently. Whatever ends the conflict
+    first puts the text it replaces in the local history (ADR 0047).
 16. Local history for every file, even without git: every write becomes a
     version in the engine, with who wrote it (you or which agent); "restore
     this version".

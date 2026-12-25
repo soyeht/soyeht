@@ -3,6 +3,8 @@
 pub(crate) mod agent_review;
 pub(crate) mod api;
 #[cfg(test)]
+mod conflict_history_tests;
+#[cfg(test)]
 mod containment_fuzz;
 mod creation;
 mod disk_effects;
@@ -33,6 +35,7 @@ mod save_temporary_tests;
 mod schedule;
 mod search;
 mod service;
+mod system_files;
 mod tabs;
 #[cfg(test)]
 pub(crate) mod test_fixture;
@@ -51,7 +54,8 @@ pub use project_watch::Watches as ProjectWatches;
 pub use save_failure::ReadOnly;
 pub(crate) use schedule::{Effect, Failure};
 pub(crate) use service::resolve_in;
-pub use service::{FileSystemPort, Service, SystemFiles};
+pub use service::{FileSystemPort, Service};
+pub use system_files::SystemFiles;
 pub(crate) use tabs::refresh_tabs;
 
 use crate::{core::Core, errors, errors::Result};
