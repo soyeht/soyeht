@@ -8,11 +8,9 @@ private struct QuestionSheet: View {
   /// False while the sheet goes away: it still draws its last question and answers nothing.
   let asking: Bool
   let answer: @MainActor (QuestionPresentation.Answer) async -> Void
-  /// An answer is being applied: another press waits for it.
-  @State private var answering = false
+  @State private var answering = QuestionAnswering()
   @FocusState private var focused: QuestionPresentation.Answer?
-  /// Whether macOS, with keyboard navigation on, has given the keyboard to a button yet.
-  @State private var keyboardStarted = false
+  @State private var keyboard = QuestionKeyboard()
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x18) {
@@ -39,7 +37,7 @@ private struct QuestionSheet: View {
         choice in
         Button(question.label(of: choice)) { give(choice) }
           .keyboardShortcut(.cancelAction)
-          .disabled(answering || !asking)
+          .disabled(answering.isGiving || !asking)
           .frame(width: 0, height: 0)
           .opacity(0)
           .focusable(false)
@@ -48,29 +46,35 @@ private struct QuestionSheet: View {
     }
     .interactiveDismissDisabled()
     .onChange(of: focused) { _, now in
-      if now != nil { keyboardStarted = true }
+      if now != nil { keyboard.gave(question) }
     }
     .accessibilityElement(children: .contain)
     .accessibilityLabel(question.title)
     .accessibilityIdentifier("question-sheet")
   }
 
-  @ViewBuilder private func button(_ choice: QuestionPresentation.Answer) -> some View {
+  private func button(_ choice: QuestionPresentation.Answer) -> some View {
     let button = Button(
       question.label(of: choice),
       role: choice == .dismiss ? .cancel : question.isDestructive ? .destructive : nil
     ) { give(choice) }
-    .disabled(answering || !asking)
+    .disabled(answering.isGiving || !asking)
     .focused($focused, equals: choice)
     .keyboardShortcut(shortcut(of: choice))
     // macOS starts the keyboard on the first button that can take it, and neither
-    // `.defaultFocus` nor a write to the focus state moves it from there. So the button that
+    // `.defaultFocus` nor a write to the focus state moves it from there. So a button that
     // loses something cannot take it until another one has; Tab then reaches it.
-    let skips = !question.takesKeyboard(choice, started: keyboardStarted)
-    switch question.kind(of: choice) {
+    return styled(button, question.kind(of: choice))
+      .skippingKeyboardFocus(!keyboard.takes(choice, of: question))
+  }
+
+  @ViewBuilder private func styled(
+    _ button: some View, _ kind: QuestionPresentation.ButtonKind
+  ) -> some View {
+    switch kind {
     case .primary: button.buttonStyle(.floatingPrimary)
     case .secondary: button.buttonStyle(.floatingSecondary)
-    case .destructive: button.buttonStyle(.floatingDanger).skippingKeyboardFocus(skips)
+    case .destructive: button.buttonStyle(.floatingDanger)
     }
   }
 
@@ -82,10 +86,10 @@ private struct QuestionSheet: View {
   }
 
   private func give(_ choice: QuestionPresentation.Answer) {
-    answering = true
+    guard answering.begin() else { return }
     Task {
       await answer(choice)
-      answering = false
+      answering.end()
     }
   }
 }
@@ -93,21 +97,15 @@ private struct QuestionSheet: View {
 private struct QuestionSheetHost: ViewModifier {
   let question: QuestionPresentation?
   let answer: @MainActor (QuestionPresentation.Answer) async -> Void
-  /// The last question asked, drawn while the sheet goes away.
-  @State private var last: QuestionPresentation?
 
   func body(content: Content) -> some View {
-    content
-      .onChange(of: question, initial: true) { _, now in
-        if let now { last = now }
-      }
-      .appSheet(isPresented: Binding(get: { question != nil }, set: { _ in })) {
-        if let shown = question ?? last {
-          // Another question is another sheet, so its keyboard starts over.
-          QuestionSheet(question: shown, asking: question != nil, answer: answer)
-            .id(shown.title)
-        }
-      }
+    // Keyed on the question's identity: one shown in place of another is a sheet of its own,
+    // which macOS gives the keyboard as it does any new one.
+    content.appSheet(item: Binding(get: { question }, set: { _ in })) { shown in
+      // The words as they are now; nil while the sheet goes away with its last ones.
+      let current = question?.id == shown.id ? question : nil
+      QuestionSheet(question: current ?? shown, asking: current != nil, answer: answer)
+    }
   }
 }
 
