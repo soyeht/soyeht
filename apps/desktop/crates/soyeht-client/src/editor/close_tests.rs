@@ -112,7 +112,7 @@ fn a_close_after_a_failed_write_asks_and_yes_closes_and_only_then_drops() {
     assert!(closes(&yes), "{yes:?}");
     // The text is there until the engine says the pane is closed.
     assert!(state.editors.file("main").unwrap().has_unsent());
-    assert!(said(&pane_closed(&mut state)).is_empty());
+    assert_eq!(pane_closed(&mut state), []);
     assert!(state.editors.file("main").is_none());
 }
 
