@@ -377,7 +377,7 @@ impl Core {
 
     fn reattach_writing(&mut self, context: OpenContext<'_>, file: EditorFile) -> Result<Value> {
         let disk = self.editor.read_disk(context.canonical)?;
-        let (mut file, version) = crate::editor::api::reconcile_reopened_file(
+        let (mut file, versions) = crate::editor::api::reconcile_reopened_file(
             file,
             disk,
             self.now_ms(),
@@ -392,7 +392,7 @@ impl Core {
         file.pane_id = Some(pane.pane_id.clone());
         file.watching = true;
         let saved_pane = model::stored_pane(pane.clone());
-        self.commit_new_writing(context, saved_pane, file, version)
+        self.commit_new_writing(context, saved_pane, file, versions)
     }
 
     fn open_new_writing(&mut self, context: OpenContext<'_>, relative: String) -> Result<Value> {
@@ -412,7 +412,7 @@ impl Core {
             context.canonical,
             self.now_ms(),
         );
-        self.commit_new_writing(context, saved_pane, file, None)
+        self.commit_new_writing(context, saved_pane, file, Vec::new())
     }
 
     /// Saves a writing pane that is new to this run, with its document, and installs it. A
@@ -422,7 +422,7 @@ impl Core {
         context: OpenContext<'_>,
         saved_pane: StoredPane,
         file: EditorFile,
-        version: Option<StoredFileVersion>,
+        versions: Vec<StoredFileVersion>,
     ) -> Result<Value> {
         let pane = saved_pane.pane.clone();
         let record = self.record_or_default(file.file_id.clone(), context.kind, context.section)?;
@@ -444,7 +444,7 @@ impl Core {
                 persist_new_pane(change, &saved_pane, None)?;
                 change.save_editor_file(&saved_file)?;
                 change.save_writing_document(&saved_record)?;
-                if let Some(version) = &version {
+                for version in &versions {
                     change.record_file_version(version)?;
                 }
                 Ok((result, vec![created_event]))

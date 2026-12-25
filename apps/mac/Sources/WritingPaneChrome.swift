@@ -20,17 +20,18 @@ import SwiftUI
     return client.editorFiles[fileId]
   }
 
+  /// The line under the page (`WritingDisplayText.footnote`).
+  var footnote: String? { WritingDisplayText.footnote(file?.viewport, of: writing) }
+
+  /// What the pane says in place of a document that no structure will come for.
+  var pastLimits: String? {
+    writing.flatMap { $0.isPastLimits ? WritingDisplayText.pastLimits($0.document.kind) : nil }
+  }
+
   var loadKey: String { writing?.loadIdentity ?? "missing" }
 
   var documentFileName: String {
     WritingDisplayText.fileName(path: writing?.document.file.path, fallback: pane.name)
-  }
-
-  /// Closes the pane after what was typed in it has reached the engine.
-  func close(answered question: CloseConfirmation? = nil) {
-    let client = client
-    let paneId = pane.paneId
-    Task { @MainActor in await client.closePaneSavingEdits(paneId, answered: question) }
   }
 
   /// Loads the document's first viewport. A pane that only needs the text once passes
@@ -55,17 +56,13 @@ import SwiftUI
     guard let fileId = writing?.document.file.fileId, let viewport = file?.viewport,
       line < viewport.fromLine || line >= viewport.toLine
     else { return }
-    client.perform { try await client.loadEditorViewport(fileId: fileId, fromLine: line) }
+    client.perform { try await client.goToEditorLine(fileId, line: line) }
   }
 }
 
-/// What the chrome of one writing pane shows right now: how far it has faded and whether a
-/// close waits for the person's answer.
+/// What the chrome of one writing pane shows right now: how far it has faded.
 @MainActor @Observable final class WritingChromeModel {
   private(set) var activity = WritingChromeActivityState()
-  /// The question before the pane closes, while it waits for its answer.
-  var closeQuestion: CloseConfirmation?
-
   var opacity: Double { WritingChromeMetrics.standard.opacity(for: activity.visibility) }
 
   func send(_ event: WritingChromeActivityEvent) {
@@ -74,21 +71,10 @@ import SwiftUI
     let duration = WritingChromeMetrics.standard.fadeDuration(into: next.visibility)
     withAnimation(.easeOut(duration: duration)) { activity = next }
   }
-
-  /// Closes the pane at once, or asks first when its file has unsaved changes
-  /// (`PaneClosePolicy`, shared with the iPhone).
-  func requestClose(_ context: WritingPaneContext) {
-    if let question = context.client.closeConfirmation(forPane: context.pane.paneId) {
-      closeQuestion = question
-    } else {
-      context.close()
-    }
-  }
 }
 
 private struct WritingPaneLifecycle: ViewModifier {
   let context: WritingPaneContext
-  @Bindable var chrome: WritingChromeModel
   let loadsOnlyWithoutViewport: Bool
 
   func body(content: Content) -> some View {
@@ -96,23 +82,16 @@ private struct WritingPaneLifecycle: ViewModifier {
       .task(id: context.loadKey) {
         await context.loadIfNeeded(onlyWithoutViewport: loadsOnlyWithoutViewport)
       }
-      .questionSheet(chrome.closeQuestion.map(QuestionPresentation.closing)) { answer in
-        let asked = chrome.closeQuestion
-        chrome.closeQuestion = nil
-        if answer == .confirm { context.close(answered: asked) }
-      }
   }
 }
 
 extension View {
-  /// Loads the pane's document when it appears or changes, and shows its close question.
+  /// Loads the pane's document when it appears or changes.
   func writingPaneLifecycle(
-    _ context: WritingPaneContext, chrome: WritingChromeModel,
-    loadsOnlyWithoutViewport: Bool = false
+    _ context: WritingPaneContext, loadsOnlyWithoutViewport: Bool = false
   ) -> some View {
     modifier(
-      WritingPaneLifecycle(
-        context: context, chrome: chrome, loadsOnlyWithoutViewport: loadsOnlyWithoutViewport))
+      WritingPaneLifecycle(context: context, loadsOnlyWithoutViewport: loadsOnlyWithoutViewport))
   }
 }
 
@@ -129,35 +108,59 @@ struct WritingPaneChrome<Ready, Header: View, Surface: View>: View {
   let chrome: WritingChromeModel
   /// Whether the planned page is clipped to the card's corners as well as the scroll view.
   var clipsPage = false
+  /// The line under the page.
+  var footnote: String?
+  /// What the placeholder says when no plan will come.
+  var pastLimits: String?
   let resolve: (CGSize) -> WritingResolvedPane<Ready>?
   /// The header; `nil` while the placeholder is showing.
   @ViewBuilder let header: (Ready?) -> Header
   @ViewBuilder let surface: (WritingLayoutPlan, Ready) -> Surface
+  @State private var footnoteHeight = WritingChromeMetrics.standard.headerHeight
 
   var body: some View {
     GeometryReader { proxy in
-      if let resolved = resolve(proxy.size) {
-        ScrollView(
-          Axis.Set(overflow: resolved.plan.overflowAxes),
-          showsIndicators: !resolved.plan.overflowAxes.isEmpty
-        ) {
-          page(resolved.plan, ready: resolved.ready)
-            .forceEnclosingOverlayScrollers()
+      let size = CGSize(
+        width: proxy.size.width,
+        height: max(0, proxy.size.height - (footnote == nil ? 0 : CGFloat(footnoteHeight))))
+      if let resolved = resolve(size) {
+        VStack(spacing: 0) {
+          ScrollView(
+            Axis.Set(overflow: resolved.plan.overflowAxes),
+            showsIndicators: !resolved.plan.overflowAxes.isEmpty
+          ) {
+            page(resolved.plan, ready: resolved.ready)
+              .forceEnclosingOverlayScrollers()
+          }
+          .scrollBounceBehavior(.basedOnSize)
+          .scrollDisabled(resolved.plan.overflowAxes.isEmpty)
+          .frame(width: size.width, height: size.height)
+          if let footnote {
+            note(footnote).writingFootnote(height: $footnoteHeight)
+          }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollDisabled(resolved.plan.overflowAxes.isEmpty)
-        .frame(width: proxy.size.width, height: proxy.size.height)
+        .background(MacTheme.face)
         .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.card))
         .paneShell()
       } else {
         VStack(spacing: PaneLayoutContentMetrics.paneStackSpacing) {
           header(nil)
-          ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+          Group {
+            if let pastLimits { note(pastLimits) } else { ProgressView() }
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(PaneLayoutContentMetrics.paneCardInset)
         .paneShell()
       }
     }
+  }
+
+  private func note(_ words: String) -> some View {
+    Text(words)
+      .font(MacTheme.ui(WritingChromeMetrics.standard.headerFontPointSize))
+      .foregroundStyle(MacTheme.secondary)
+      .multilineTextAlignment(.center)
   }
 
   private func page(_ plan: WritingLayoutPlan, ready: Ready) -> some View {

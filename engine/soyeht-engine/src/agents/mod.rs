@@ -17,6 +17,7 @@ pub mod delivery;
 mod digest;
 pub(crate) mod draft;
 pub mod driver;
+pub(crate) mod early_rows;
 pub mod effects;
 pub mod environment;
 pub mod failures;
@@ -50,17 +51,20 @@ mod prompt_files;
 mod prompt_request;
 pub mod purpose;
 pub mod questions;
+pub(crate) mod queued_cancel;
 pub mod recovery;
 pub mod registry;
 mod reset;
 pub mod responses;
 pub mod roster;
+pub mod sender_line;
 mod sign_in;
 mod staging;
 pub mod state;
 pub mod subagents;
 pub mod switching;
 pub mod terminals;
+mod tool_outcome;
 pub mod transcript;
 pub mod updates;
 pub(crate) mod user_cli;
@@ -92,8 +96,8 @@ pub struct Running {
     pub state: State,
     pub decoder: Decoder,
     pub(crate) idle: idle::Idle,
-    /// The disk work of its file requests runs, off the lock (see `effects`).
-    files_under_way: bool,
+    /// Since when the disk work of its file requests runs, off the lock (see `effects`).
+    files_under_way: Option<i64>,
     prompt_files: Option<prompt_files::Read>,
 }
 impl Running {
@@ -102,7 +106,7 @@ impl Running {
             decoder: Decoder::new(state.acknowledged_offset),
             state,
             idle: Default::default(),
-            files_under_way: false,
+            files_under_way: None,
             prompt_files: None,
         }
     }
@@ -474,6 +478,7 @@ impl Core {
         pane.stored = saved;
         if pane.stored.closed {
             pane.screen.release();
+            self.remove_damaged_history(id);
             self.supervisor_retry.dispatch_retries.forget_lost_tasks(id);
         }
         let model_before = self

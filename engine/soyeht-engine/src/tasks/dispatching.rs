@@ -142,7 +142,8 @@ impl Core {
             WORKTREE_TIMEOUT,
             move || request.prepare(),
             move |core, prepared| {
-                worktree_step::record(core, &claimed, reserved, prepared)?;
+                worktree_step::record(core, &claimed, reserved, prepared)?
+                    .map_err(errors::Error::RecordedRpc)?;
                 core.advance_dispatches_for(&claimed.workspace_id, &claimed.task_id)?;
                 Ok(Outcome::Reply(result))
             },
@@ -643,12 +644,13 @@ impl Core {
             pane_id: pane_id.clone(),
         };
         let text = worktree::first_prompt(&request, &checkpoint)?;
-        let prompt_id = format!(
-            "task:{}:{}:{}",
-            current.workspace_id, current.task_id, current.current_attempt
-        );
         let mut state = self.agent_state(&pane_id)?;
-        state.enqueue_identified(prompt_id, text, PromptOrigin::Automatic, self.timestamp())?;
+        state.enqueue_identified(
+            first_prompt_id(&current),
+            text,
+            PromptOrigin::Automatic,
+            self.timestamp(),
+        )?;
         let mut updated = current.clone();
         updated.version = next_version(&updated)?;
         updated.executor = Some(request.preset);
@@ -688,6 +690,14 @@ impl Core {
         self.commit_agent(saved, state, changes, None, json!({}))?;
         Ok(())
     }
+}
+
+/// The id of the first prompt of the attempt `task` is on.
+pub(super) fn first_prompt_id(task: &Task) -> String {
+    format!(
+        "task:{}:{}:{}",
+        task.workspace_id, task.task_id, task.current_attempt
+    )
 }
 
 fn claimed_events(task: &Task, movement: &TaskMove, pane: &str) -> Vec<(String, Value)> {

@@ -143,7 +143,9 @@
         "move_refused",
         "terminal_only",
         "harness_busy",
-        "connection_limit_reached"
+        "sender_unidentified",
+        "connection_limit_reached",
+        "input_left"
       ]
     },
     "RpcError": {
@@ -2116,7 +2118,8 @@
         "held",
         "paused",
         "unsupported",
-        "failed"
+        "failed",
+        "needs_approval"
       ]
     },
     "PowerPauseReason": {
@@ -2129,7 +2132,7 @@
       ]
     },
     "PowerStatus": {
-      "description": "Whether this computer is kept awake for the agents (contract 27). `keepAwake` is the setting `power.keepAwake`, what the person asked for, kept across an engine restart. `state` is what the engine did about it: `off` (not asked), `held` (the system will not go to sleep on its own for lack of activity; the screen may still turn off), `paused` (asked, and let go for the reason in `pausedReason`; the engine holds again by itself when the reason ends), `unsupported` (this system cannot be held, and nothing is kept) or `failed` (the system refused, and the engine tries again within a minute). `lidCovered` is true only while `held` and when closing the lid is covered too. `releaseAt` is present only while `held` with `power.keepAwakeOnlyWhileAgentsWork` when no agent is at work (the grace, or a question for the person): the time, RFC 3339, at which the lock is let go if no agent starts meanwhile. `batteryPercent` is the charge when the computer runs on a battery, and is absent on mains power or when there is none.",
+      "description": "Whether this computer is kept awake for the agents (contract 27). `keepAwake` is the setting `power.keepAwake`, what the person asked for, kept across an engine restart. `state` is what the engine did about it: `off` (not asked), `held` (the system will not go to sleep on its own for lack of activity; the screen may still turn off), `paused` (asked, and let go for the reason in `pausedReason`; the engine holds again by itself when the reason ends), `unsupported` (this system cannot be held, and nothing is kept), `failed` (the system refused, and the engine tries again within a minute) or `needs_approval` (the computer is kept awake as in `held`, but closing the lid is not covered until the person approves the Mac helper once, in System Settings, General, Login Items; the engine looks again every minute). `lidCovered` is true only while `held` and when closing the lid is covered too. `releaseAt` is present only while `held` or `needs_approval` with `power.keepAwakeOnlyWhileAgentsWork` when no agent is at work (the grace, or a question for the person): the time, RFC 3339, at which the lock is let go if no agent starts meanwhile. `batteryPercent` is the charge when the computer runs on a battery, and is absent on mains power or when there is none.",
       "type": "object",
       "properties": {
         "keepAwake": {
@@ -2252,7 +2255,7 @@
       "additionalProperties": true
     },
     "PaneViewBindParams": {
-      "description": "What a harness running in a terminal pane tells the engine about its own session, from one of its hooks (contract 28, section 3). `harness` is the harness's registry id; `sessionId` is the id the harness gives its session or conversation, which names its record; `transcriptPath` is the record's path as the harness reports it. `source` is the harness's own word for how the session started, as its session-start hook gives it (`startup`, `resume`, `clear`, `compact`), and is absent when a hook gives none. The pane is the one whose binding the connection presented, so it is not a parameter. The engine finds the record by the exact name the harness gives it and never reads the reported path: it only checks that it is the same file, and the view says `unreadable` when it is not.",
+      "description": "What a harness running in a terminal pane tells the engine about its own session, from one of its hooks (contract 28, section 3). `harness` is the harness's registry id; `sessionId` is the id the harness gives its session or conversation, which names its record; `transcriptPath` is the record's path as the harness reports it. `source` is the harness's own word for how the session started, as its session-start hook gives it (`startup`, `resume`, `clear`, `compact`), and is absent when a hook gives none. `attemptId` names one run of the hook: a bind tried a second time carries the same one, so the engine takes the first it hears, and a bind with another is another start. The pane is the one whose binding the connection presented, so it is not a parameter. The engine finds the record by the exact name the harness gives it and never reads the reported path: it only checks that it is the same file, and the view says `unreadable` when it is not.",
       "type": "object",
       "properties": {
         "harness": {
@@ -2270,6 +2273,10 @@
         "source": {
           "type": "string",
           "maxLength": 32
+        },
+        "attemptId": {
+          "type": "string",
+          "maxLength": 64
         }
       },
       "required": [
@@ -2305,7 +2312,7 @@
       ]
     },
     "PaneViewAskParams": {
-      "description": "What a harness running in a terminal pane tells the engine about a question it waits on, from one of its hooks (contract 28, section 7). `harness` is the harness's registry id; `tool` is the name the harness gives the tool the question is about, and `summary` the one line that says what the tool is asked to do (a command, a path), both for `asked` and, when the harness's own event has them, for `settled` (a `settled` that names a tool and a line ends only the question about that tool and line). `turnEnded` is true when the hook is the one the harness runs as a turn ends and it goes back to its input prompt (`Stop`), and is absent for every other event, a prompt sent among them. An `event` of `working` says the harness started a tool or a subagent, so it is not at its input prompt: it ends no question. `truncated` says the hook cut `summary`: a question about a line that was cut is shown with no answers. The pane is the one whose binding the connection presented. The engine decides which answers the harness's own dialog has: the hook only says that the dialog is there, and a question about a tool whose dialog the engine does not know is shown with no answers.",
+      "description": "What a harness running in a terminal pane tells the engine about a question it waits on, from one of its hooks (contract 28, section 7). `harness` is the harness's registry id; `tool` is the name the harness gives the tool the question is about, and `summary` the one line that says what the tool is asked to do (a command, a path), both for `asked` and, when the harness's own event has them, for `settled` (a `settled` that names a tool and a line ends only the question about that tool and line). `turnEnded` is true when the hook is the one the harness runs as a turn ends and it goes back to its input prompt (`Stop`), and is absent for every other event, a prompt sent among them. `promptSent` is true when the hook is the one the harness runs as a prompt is submitted (`UserPromptSubmit`), so its input line was emptied, and is absent for every other event. An `event` of `working` says the harness started a tool or a subagent, so it is not at its input prompt: it ends no question. `truncated` says the hook cut `summary`: a question about a line that was cut is shown with no answers. The pane is the one whose binding the connection presented. The engine decides which answers the harness's own dialog has: the hook only says that the dialog is there, and a question about a tool whose dialog the engine does not know is shown with no answers.",
       "type": "object",
       "properties": {
         "harness": {
@@ -2327,6 +2334,9 @@
           "type": "boolean"
         },
         "turnEnded": {
+          "type": "boolean"
+        },
+        "promptSent": {
           "type": "boolean"
         }
       },
@@ -2380,7 +2390,7 @@
       "additionalProperties": true
     },
     "PaneViewSayParams": {
-      "description": "A person's message for the harness of a terminal pane, typed from its rendered view (contract 28, section 5). `epoch` and `afterSeq` are the cursor of the view the person was looking at. The engine types the message itself, as a bracketed paste and Enter, only when what it knows says no question of the harness is on the screen: it refuses with `stale_reference` when `epoch` is not the view's, the view started again since `afterSeq` or is not `live`, a question is held or appeared or changed after `afterSeq`, or the pane's process ended; and with `terminal_only` when it cannot know what the screen shows (every time on Windows; `reportsQuestions` or `started` of the page is false, or a question ended without the harness saying so), which a client shows as \"Type in the terminal\". Nothing is typed on a refusal. `text` is cleaned by the engine (`contracts/vectors/rendered-input.json`); a message of nothing, or longer than one input piece (`terminalInputChunkBytes` of the typed bytes), is `invalid_params`. Only a human client and a paired device may call it, never an agent.",
+      "description": "A person's message for the harness of a terminal pane, typed from its rendered view (contract 28, section 5). `epoch` and `afterSeq` are the cursor of the view the person was looking at. The engine types the message itself, as a bracketed paste and Enter, only when what it knows says no question of the harness is on the screen: it refuses with `stale_reference` when `epoch` is not the view's, the view started again since `afterSeq` or is not `live`, a question is held or appeared or changed after `afterSeq`, or the pane's process ended; with `terminal_only` when it cannot type there (every time on Windows; `reportsQuestions` or `started` of the page is false, or the pane's screen does not show the harness's input prompt), which a client shows as \"Type in the terminal\"; with `harness_busy` while the harness is not known to wait at its prompt; and with `input_left` while a message the engine pasted and did not submit may still be in the input line. Nothing is typed on a refusal. `text` is cleaned by the engine (`contracts/vectors/rendered-input.json`); a message of nothing, or longer than one input piece (`terminalInputChunkBytes` of the typed bytes), is `invalid_params`. Only a human client and a paired device may call it, never an agent.",
       "type": "object",
       "properties": {
         "paneId": {
@@ -2411,7 +2421,7 @@
       "additionalProperties": true
     },
     "PaneViewSayResult": {
-      "description": "What became of a `pane.view.say`. `complete` is true when the whole message and its Enter went in. With `refused`, the message was pasted and its Enter withheld, because what the engine had been told by then no longer allowed it (`refused` is the kind that says why): the text may be left in the harness's input line, and a client says so and never sends it again by itself. With `acceptedBytes` 0 nothing was typed (the terminal's input had no room) and a client may ask again with a new key. Any other `complete` false is a part of a message, from a terminal that stopped taking input, which a client says (`texts.terminalNotTakingInput`) and does not send again.",
+      "description": "What became of a `pane.view.say`. `complete` is true when the whole message and its Enter went in. With `refused`, the message was pasted and its Enter withheld, because what the engine had been told or the pane's screen showed by then no longer allowed it (`refused` is the kind that says why): the text may be left in the harness's input line, a client says so and never sends it again by itself, and until the engine sees that line empty it refuses the pane's next message with `input_left`. With `acceptedBytes` 0 nothing was typed (the terminal's input had no room) and a client may ask again with a new key. Any other `complete` false is a part of a message, from a terminal that stopped taking input, which a client says (`texts.terminalNotTakingInput`) and does not send again.",
       "type": "object",
       "properties": {
         "acceptedBytes": {
@@ -3379,7 +3389,8 @@
         "pending",
         "in_progress",
         "completed",
-        "failed"
+        "failed",
+        "cancelled"
       ]
     },
     "PlanStatus": {
@@ -3551,11 +3562,11 @@
     },
     "TerminalHarness": {
       "type": "object",
-      "description": "The harness a terminal pane runs in its foreground (ADR 0165): which known harness it is and, when its install path carries one, its version (read from the path; no program is run). Absent while the foreground is a shell or any other program.",
+      "description": "The harness a terminal pane runs in its foreground (ADR 0165): which known harness it is and, when its install says one, its version (read from the install path or from the manifest of its npm package; no program is run). Absent while the foreground is a shell or any other program.",
       "properties": {
         "id": { "type": "string", "description": "The registry id of the harness, such as `registry.opencode`." },
         "name": { "type": "string", "description": "The name the person knows it by." },
-        "version": { "type": "string", "maxLength": 64, "description": "The version the install path carries, such as `2.1.325`; absent when the path carries none." }
+        "version": { "type": "string", "maxLength": 64, "description": "The version the install says, such as `2.1.325`: a label, since a program chooses the path it runs from. Absent when neither the path nor the manifest says one." }
       },
       "required": ["id", "name"],
       "additionalProperties": true
@@ -5765,7 +5776,7 @@
     },
     "PaneQueuedEvent": {
       "type": "object",
-      "description": "`promptIds` is the whole queue of the pane, in order, and `n` is its length. `draft` is true while a person's unsent text holds that queue (`pane.draft`): no automatic prompt starts.",
+      "description": "`promptIds` is the whole queue of the pane, in order, without the engine's own continuation package, and `n` is its length. `draft` is true while a person's unsent text holds that queue (`pane.draft`): no automatic prompt starts.",
       "properties": {
         "eventId": {
           "$ref": "#/$defs/Decimal"
@@ -9569,6 +9580,15 @@
       "properties": {
         "fileId": {
           "$ref": "#/$defs/Id"
+        },
+        "keep": {
+          "$ref": "#/$defs/FileConflictChoice"
+        },
+        "baseRevision": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "diskRevision": {
+          "$ref": "#/$defs/Decimal"
         }
       },
       "required": [
@@ -11131,6 +11151,13 @@
       ],
       "additionalProperties": true
     },
+    "FileConflictChoice": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "disk"
+      ]
+    },
     "FileConflictEvent": {
       "type": "object",
       "properties": {
@@ -11283,7 +11310,7 @@
     },
     "EngineCapability": {
       "type": "string",
-      "description": "A capability the engine offers, in the `capabilities` of `welcome` and of the snapshot. `push` is offered only while the engine can send alerts to a paired phone (contract 08 section 2.3); a client that would ask for notification permission for push asks only when it is offered. `ink-recognition` is offered only where the system has a handwriting recognizer (ADR 0158). `pairing-code` is offered only by an engine whose person approves a pairing by typing the code the new device shows (ADR 0164): a client sends `approvalCode` in `device.pair.decide` only when it is offered. `avatars` is offered by every engine that has the avatar library (ADR 0166, contract 19): a client shows the avatar screens only when it is offered. `session-move` is offered by an engine that can be the source or the target of a move (contract 26): a client offers \"Move to...\" for a pair of machines only when both list it. `view-say` is offered by an engine that types a person's message into a terminal pane itself (`pane.view.say`, contract 28).",
+      "description": "A capability the engine offers, in the `capabilities` of `welcome` and of the snapshot. `push` is offered only while the engine can send alerts to a paired phone (contract 08 section 2.3); a client that would ask for notification permission for push asks only when it is offered. `ink-recognition` is offered only where the system has a handwriting recognizer (ADR 0158). `pairing-code` is offered only by an engine whose person approves a pairing by typing the code the new device shows (ADR 0164): a client sends `approvalCode` in `device.pair.decide` only when it is offered. `avatars` is offered by every engine that has the avatar library (ADR 0166, contract 19): a client shows the avatar screens only when it is offered. `session-move` is offered by an engine that can be the source or the target of a move (contract 26): a client offers \"Move to...\" for a pair of machines only when both list it. `view-say` is offered by an engine that types a person's message into a terminal pane itself (`pane.view.say`, contract 28). `conflict-choice` is offered by an engine that takes `keep` in `file.save` (contract 09, item 15): an older one ignores the field and saves nothing.",
       "enum": [
         "terminal",
         "workspaces",
@@ -11298,7 +11325,8 @@
         "pairing-code",
         "avatars",
         "session-move",
-        "view-say"
+        "view-say",
+        "conflict-choice"
       ]
     },
     "WebInteractionMode": {
@@ -18492,6 +18520,7 @@
     "terminalMessageTtlSec": "How long a message waits for a terminal pane before the engine gives up on it (`expired`), in seconds. A message that ended is kept as long again.",
     "agentNameChars": "The longest name (in characters) the engine puts in the header of a message between agents, and the longest it compares when a message names its recipient. A longer name is cut.",
     "deviceNameBytes": "The longest name (in UTF-8 bytes) a device gives itself when it pairs. The engine shows it to the person who allows access.",
+    "fileSymbolNameChars": "The longest name (in characters) of a symbol of a file: the `maxLength` of `FileSymbol.name`. The engine cuts a longer one, with a `…` as its last character.",
     "editorPathBytes": "The longest path a client links as a file reference in text (`path:line`). It bounds the clients' detector; the engine does not enforce it, and `file.open` takes the path the schema allows.",
     "inkStrokes": "The most strokes one `ink.recognize` request carries.",
     "inkStrokePoints": "The most points one stroke of an `ink.recognize` request carries.",
@@ -18618,6 +18647,7 @@
     "editorEditBytes": 262144,
     "editorPathBytes": 4096,
     "diagnosticMessageChars": 4096,
+    "fileSymbolNameChars": 512,
     "editorSearchResults": 500,
     "editorHistoryVersions": 200,
     "editorHistoryBytes": 52428800,
@@ -18898,7 +18928,9 @@
     "move_refused": -32050,
     "terminal_only": -32051,
     "harness_busy": -32052,
-    "connection_limit_reached": -32055
+    "sender_unidentified": -32054,
+    "connection_limit_reached": -32055,
+    "input_left": -32056
   },
   "x-clientPolicy": {
     "timeouts": {
@@ -18918,7 +18950,8 @@
       "bridgeGreetingMs": 45000,
       "machineProbeMs": 3000,
       "wakeDialFloorMs": 5000,
-      "renderedViewKeepAliveMs": 10000
+      "renderedViewKeepAliveMs": 10000,
+      "renderedSayRetryMs": 300
     },
     "webRead": {
       "settlePollMs": 80,
@@ -18942,7 +18975,8 @@
       "pasteStart": "\u001b[200~",
       "pasteEnd": "\u001b[201~",
       "submit": "\r",
-      "interrupt": "\u001b"
+      "interrupt": "\u001b",
+      "interruptReported": "\u001b[27u"
     },
     "caps": {
       "waitingMessages": 1000,
@@ -18950,11 +18984,13 @@
       "webLinks": 128,
       "modelPages": 32,
       "tickerHistory": 3,
+      "tickerSubjectChars": 60,
       "inboxSummaryChars": 120,
       "heldMessages": 300,
       "heldMoveNotes": 32,
       "offscreenMessages": 50,
       "followedReadTries": 3,
+      "renderedSayTries": 3,
       "diagnosticsReportBytes": 4194304,
       "incomingQueueBytes": 33554432,
       "requestWindows": 2,
@@ -19020,6 +19056,10 @@
       "indentUnit": "    ",
       "indentOpeners": "{[("
     },
+    "writing": {
+      "countStillMs": 240,
+      "countEveryMs": 1000
+    },
     "voice": {
       "frameMs": 32,
       "sampleRate": 16000,
@@ -19069,6 +19109,12 @@
       "addressPrefixes": "http://|https://|www.",
       "addressOpeners": "([{<\"'",
       "repliesRemembered": 64
+    },
+    "avatar": {
+      "stepsPerSecond": 30,
+      "speakingStepsPerSecond": 60,
+      "idleStepsPerSecond": 10,
+      "settleMs": 1500
     },
     "watch": {
       "version": 1,
@@ -19130,14 +19176,40 @@
     "move": {
       "partsInFlight": 2,
       "partRetries": 3,
+      "partPauseMs": 500,
       "progressMs": 250,
       "forceReleaseAfterMs": 120000,
-      "commitWaitMs": 30000
+      "commitWaitMs": 30000,
+      "retryPauseMs": 1000,
+      "updateWaitMs": 1000
     },
     "texts": {
       "webAgentDriving": "Agent driving · {host}",
       "webAgentDrivingNoHost": "web pane",
       "terminalNotTakingInput": "The terminal is not taking input. What was typed or pasted after that point was not sent.",
+      "renderedBlockDisconnected": "Not connected to the computer.",
+      "renderedBlockEnded": "The program has ended.",
+      "renderedBlockQuestion": "Answer the question first.",
+      "renderedBlockNotLive": "This conversation is not live: a dialog could be waiting on the terminal.",
+      "renderedBlockReading": "Still reading the conversation. Send again.",
+      "renderedBlockUnreportedHarness": "A dialog of this program would not show here.",
+      "renderedBlockTooLong": "Too long to type from here in one piece.",
+      "renderedBlockOlderEngine": "This computer's Soyeht is older and takes no message from here.",
+      "renderedBlockNotStarted": "The program was not seen at its prompt yet.",
+      "renderedBlockNotTypable": "This computer cannot type a message into this program from here.",
+      "renderedSending": "Sending…",
+      "renderedWaiting": "The program is busy. This is sent when it is ready.",
+      "renderedTerminalOnly": "The computer cannot type into what the program shows now.",
+      "renderedNotRead": "The computer could not take the message just now. Send again.",
+      "renderedViewChanged": "The conversation changed. Read it, then send again.",
+      "renderedInvalid": "This message cannot be typed from here.",
+      "renderedNotTyped": "Nothing was typed. Send again.",
+      "renderedNoEnter": "Not sent. The text may be in the program's input line: open the terminal to send or clear it.",
+      "renderedInputLeft": "An earlier message may still be in the input line. Open the terminal and press Enter to send it, or erase it.",
+      "renderedUnknown": "It may not have arrived. Look at the conversation before sending again.",
+      "renderedGivenUp": "Your message was not sent.",
+      "renderedDoNotSend": "Don't send",
+      "renderedTypeInTerminal": "Type in the terminal",
       "harnessSwitchTitle": "Switch agent",
       "harnessSwitchHandover": "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.",
       "harnessSwitchStarting": "Starting {agent}…",
@@ -19149,8 +19221,27 @@
       "harnessesLoading": "Loading agents…",
       "harnessesNone": "No other agents",
       "harnessesRescan": "Check agents again",
+      "harnessesLoadFailed": "Could not load the agent list. The engine may be busy.",
+      "harnessesNoneAvailable": "No agents available",
+      "harnessesNoneAvailableHint": "Rescan after installing or configuring an agent.",
+      "harnessEnvironmentMissingShell": "No login shell is configured; using the app environment.",
+      "harnessEnvironmentUnsupportedShell": "The configured login shell is not supported.",
+      "harnessEnvironmentUnavailableShell": "The configured login shell could not be started.",
+      "harnessEnvironmentProbeFailed": "The login-shell environment could not be read.",
+      "harnessEnvironmentProbeTimedOut": "Reading the login-shell environment timed out.",
+      "harnessEnvironmentOutputTooLarge": "The login shell produced too much startup output.",
+      "harnessEnvironmentInvalidOutput": "The login shell returned an invalid environment.",
+      "harnessEnvironmentUnknown": "The login-shell environment has a problem this version does not know.",
       "cancel": "Cancel",
+      "retry": "Retry",
       "taskMoveReason": "Moved on the workspace board",
+      "editorConflict": "The file changed on disk while this draft was open.",
+      "editorConflictCompare": "Compare versions",
+      "editorConflictKeepDraft": "Keep my draft",
+      "editorConflictUseDisk": "Use the disk version",
+      "editorConflictWaiting": "Your draft is kept here and is not saved until you choose.",
+      "editorConflictChanged": "The draft or the file on disk changed. Choose again.",
+      "editorConflictNotTaken": "Your choice was not taken. Update Soyeht on the computer that holds this file.",
       "editorNoFile": "The engine has no file for this editor tab.",
       "editorFileNotText": "Binary file, can't be shown.",
       "editorFileTooLarge": "This file is too large to open in the editor.",
@@ -19193,6 +19284,7 @@
       "keepAwakeModeWhileWorking": "While an agent works",
       "keepAwakeAgentWorking": "Awake: an agent is working.",
       "keepAwakeAgentIdle": "Idle: no agent is working.",
+      "keepAwakeStaysUntil": "Stays awake until {time}.",
       "keepAwakeTitle": "Keep awake",
       "keepAwakeHelp": "Keep the computer awake for agents. The screen can still turn off.",
       "keepAwakeLidNote": "Closing the lid of the computer Soyeht runs on may still put it to sleep.",
@@ -19203,6 +19295,8 @@
       "keepAwakeBatteryFloorOnly": "Never on battery",
       "keepAwakeUnsupported": "This computer cannot be kept awake from Soyeht.",
       "keepAwakeFailed": "Soyeht could not keep the computer awake. Try again.",
+      "keepAwakeNeedsApproval": "To keep running with the lid closed, approve Soyeht once in System Settings > General > Login Items.",
+      "keepAwakeApprove": "Open System Settings",
       "copyCode": "Copy code",
       "copiedCode": "Copied",
       "crashNoticeTitle": "Soyeht closed unexpectedly",
@@ -19246,6 +19340,8 @@
       "projectTrustRestrict": "Keep restricted",
       "projectTrustRestrictedNote": "This folder is restricted: language servers run with code execution off, or do not start.",
       "projectTrustFailed": "Soyeht could not save this choice.",
+      "projectTrustRefusedRestricted": "Soyeht cannot record your answer here, so this folder stays restricted.",
+      "projectTrustRefusedTrusted": "Soyeht cannot record your answer here, so this folder stays trusted.",
       "projectTrustStateTrusted": "Trusted",
       "projectTrustStateRestricted": "Restricted",
       "projectTrustTrustedNote": "This folder is trusted: language servers may run its build files.",
@@ -19275,6 +19371,7 @@
       "pairingCodeInstruction": "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:",
       "pairingCodeMismatch": "If it shows another one, or none, tap Cancel.",
       "pairingCodeRefused": "The code was not accepted. Start again on the computer.",
+      "pairingUnavailable": "This computer cannot pair a phone yet.",
       "deviceRevoked": "The computer no longer accepts this device.",
       "deviceConnectionLimit": "This device has too many connections open to the computer. Soyeht keeps trying.",
       "machineNeedsLogin": "SSH could not sign in to this machine without asking you something. Sign in once in a terminal with the command below, then try again.",
@@ -19349,6 +19446,7 @@
       "moveUnfinished": "A move to {machine} didn't finish.",
       "moveFinish": "Finish",
       "moveCancelMove": "Cancel the move",
+      "moveClose": "Close",
       "moveCancelled": "The move was cancelled.",
       "moveNothingLost": "Nothing was lost: the session is still here.",
       "moveForced": "The session was released here. If {machine} had started it, it is still running there.",
@@ -19363,22 +19461,23 @@
       "moveTryAgain": "Try again",
       "moveForce": "Release it here anyway",
       "movePausedCopying": "The move to {machine} stopped part of the way.",
-      "movePausedNowhere": "The session left this computer, but {machine} did not start it.",
+      "movePausedNowhere": "The session left {source}, but {machine} did not start it.",
       "movePausedCannotFinish": "This move cannot be finished from here. You can cancel it.",
       "movePausedCancelling": "{machine} did not answer the cancel, so the move is not undone there yet.",
-      "movePausedCancellingHere": "This computer did not answer the cancel, so the move is not undone here yet.",
-      "movePausedCommitting": "This computer is still finishing the move to {machine}. Cancel the move again in a moment.",
+      "movePausedCancellingHere": "{source} did not answer the cancel, so the move is not undone yet.",
+      "movePausedCommitting": "{source} is still finishing the move to {machine}. Cancel the move again in a moment.",
       "movePausedSourceAway": "{source} is not answering. You can close this: the move stays as it is, and it is shown here again when {source} answers.",
-      "movePausedComputerGone": "This window no longer reaches the Soyeht this move went to, on {machine}. You can close this: the move stays open on {source}, and this pane still offers to end it.",
+      "movePausedComputerGone": "This window does not reach the Soyeht this move went to, on {machine}. You can close this: the move stays open on {source}, and this pane still offers to end it.",
       "moveNotInWindow": "The Soyeht this session moved to, on {machine}, is not in this window. You can release the session here.",
       "moveReleaseQuestion": "If {machine} started the session, it is still running there. Releasing it here starts it again on {source}.",
       "moveReleaseKeep": "Keep it as it is",
       "moveReleaseIn": "It is too soon to release this session on {source}. You can do it in {duration}.",
       "moveBringBackNeedsComputer": "Bring it back needs {machine}, which this window does not reach.",
       "moveOpenThereNotYet": "A session on {machine} can't be opened from here yet.",
-      "moveWaitingSource": "Waiting for this computer to finish the move.",
+      "moveWaitingSource": "Waiting for {source} to finish the move.",
       "moveWaitingTarget": "Waiting for {machine} to finish.",
       "moveUnreachable": "{machine} is not answering. Soyeht keeps trying.",
+      "moveSourceSilent": "{source} isn't answering. The session hasn't moved.",
       "moveCloneIt": "Clone it there",
       "movePushIt": "Push the branch",
       "movePushing": "Pushing the branch to its origin",
@@ -19386,7 +19485,7 @@
       "moveRefusalEngineTooOld": "{machine} runs a version of Soyeht that can't receive a session. Update it there.",
       "moveRefusalRepositoryNotFound": "{machine} doesn't have this project open. Open it there first, then move.",
       "moveRefusalNoOrigin": "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one.",
-      "moveRefusalBaseMissing": "{machine} can't get the commits this branch is built on. Push the branch from this computer, then move.",
+      "moveRefusalBaseMissing": "{machine} can't get the commits this branch is built on. Push the branch from {source}, then move.",
       "moveRefusalHarnessNotInstalled": "{harness} isn't installed on {machine}. Set it up there, then move.",
       "moveRefusalHarnessNeedsLogin": "{harness} isn't signed in on {machine}. Sign in there. Logins never travel with a session.",
       "moveRefusalFolderNotTrusted": "You haven't trusted this folder on {machine} yet. Trust it there, then move.",
@@ -19409,14 +19508,14 @@
       "moveRefusalChangedSincePrepare": "Files changed while the session was moving, so it stayed here. Try again.",
       "moveRefusalAlreadyMoving": "This session is already being moved.",
       "moveRefusalAlreadyMoved": "This session already moved to {machine}.",
-      "moveRefusalPushFailed": "The branch could not be pushed. Check that this computer can reach the origin with its own access, and that origin has not moved the branch elsewhere, then try again.",
+      "moveRefusalPushFailed": "The branch could not be pushed. Check that {source} can reach the origin with its own access, and that origin has not moved the branch elsewhere, then try again.",
       "moveRefusalCloneFailed": "{machine} couldn't clone the project. Check that it can reach the origin with its own access, then move.",
       "moveRefusalLeaseRunning": "It is too soon to release this session by force: {machine} may still be starting it. Try again in a few minutes.",
       "moveRefusalOther": "This session can't be moved right now.",
       "moveWarningFolderShared": "Another pane works in this folder. Its changes after the move starts do not travel.",
       "moveWarningModelNotOffered": "{machine} doesn't offer the model this session used, so the agent uses its own default.",
       "moveWarningEffortNotOffered": "{machine} doesn't offer the effort this session used, so the agent uses its own default.",
-      "moveWarningModeNotCarried": "Permissions are back to {mode} on this computer. Change them here if you want more.",
+      "moveWarningModeNotCarried": "Permissions are back to {mode} on {machine}. Change them here if you want more.",
       "moveWarningWorktreeUntrusted": "This folder isn't trusted on {machine} yet, so its language features stay off until you trust it there.",
       "moveWarningBranchInUse": "Arrived on the branch {branch} because {original} is in use here.",
       "moveWarningLfsPointers": "Some files are Git LFS pointers. Check the server with git lfs env here, then run git lfs pull to fetch them.",

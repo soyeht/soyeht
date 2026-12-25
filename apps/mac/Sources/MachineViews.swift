@@ -244,7 +244,8 @@ struct MachineStrip: View {
 
   private func question(_ removal: MachineRemoval) -> QuestionPresentation {
     .removingMachine(
-      handle.displayName, notes: [removal.note].compactMap { $0 } + handle.removalNotes)
+      handle.displayName, notes: [removal.note].compactMap { $0 } + handle.removalNotes,
+      about: handle.id)
   }
 
   private func remove(leavingMoveOpen: Bool) {

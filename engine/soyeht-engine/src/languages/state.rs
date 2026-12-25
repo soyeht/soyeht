@@ -1,22 +1,24 @@
 use crate::{errors, errors::Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use soyeht_lsp::{Client, Decoder, Incoming, PositionValue, RequestKind};
-use soyeht_platform::log::Line;
+use soyeht_lsp::{Client, Decoder, PositionValue, RequestKind};
+use soyeht_platform::log::streak::Streak;
 use soyeht_protocol::{EditorLanguage, FileAuthor, FileDiagnostic, LspServerStatus, LspState};
 use soyeht_ptyd::wire::{Instance, Spawn};
 use soyeht_store::languages::LanguageServerCheckpoint;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use uuid::Uuid;
 
 const COMPLETED_LIMIT: usize = 128;
 const REQUEST_LIMIT: usize = 128;
-/// Pending writes of one server with no supervisor: half of what the store takes for its checkpoint.
+/// The pending writes of one server that are stored, and that wait with no supervisor: half of
+/// what the store takes for its checkpoint.
 pub(super) const PENDING_WRITE_BYTES: usize = soyeht_protocol::limits::JSON_BYTES / 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenDocument {
     pub file_id: String,
+    /// What the server was told; for one that is not ready, the revision the file was noted at.
     pub revision: u64,
     pub generation: u32,
 }
@@ -47,7 +49,10 @@ pub struct Server {
     pub decoder: Decoder,
     pub documents: BTreeMap<String, OpenDocument>,
     pub diagnostics: BTreeMap<String, Vec<FileDiagnostic>>,
+    #[serde(serialize_with = "super::writes::store")]
     pub pending_writes: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub(super) sending: super::writes::Sending,
     /// The pending writes that change a document, by operation key, with the document's URI.
     #[serde(default)]
     pub pending_changes: BTreeMap<String, String>,
@@ -63,6 +68,20 @@ pub struct Server {
     /// clock. Not stored: after a restart of the engine nothing is warm.
     #[serde(skip)]
     pub idle_since_ms: Option<i64>,
+    /// The receipts the supervisor of this link held for the pending writes when it was made.
+    #[serde(skip)]
+    pub(super) held_receipts: BTreeSet<String>,
+    /// The messages of this process that were passed over, for the log: once for each run of the
+    /// same kind, and not again when a good message came in between, which would be a line for each.
+    #[serde(skip, default = "Streak::once")]
+    pub(super) skipped: Streak,
+    /// For each file, how many of its diagnostics were too many and how many could not be read, as
+    /// the log has it. At most one entry for each file of `diagnostics`: they go together.
+    #[serde(skip)]
+    pub(super) lost_diagnostics: BTreeMap<String, (usize, usize)>,
+    /// Set only in the store: the checkpoint was too large, and is without what the server said.
+    #[serde(default)]
+    pub(super) cut: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -94,13 +113,6 @@ pub struct Completed {
     pub public_result: Option<Value>,
 }
 
-#[derive(Clone, Debug)]
-pub struct DiagnosticUpdate {
-    pub file_id: String,
-    pub revision: u64,
-    pub items: Vec<FileDiagnostic>,
-}
-
 #[derive(Default)]
 pub struct Service {
     servers: BTreeMap<String, Server>,
@@ -130,12 +142,17 @@ impl Server {
             documents: BTreeMap::new(),
             diagnostics: BTreeMap::new(),
             pending_writes: BTreeMap::new(),
+            sending: super::writes::Sending::default(),
             pending_changes: BTreeMap::new(),
             requests: BTreeMap::new(),
             completed: BTreeMap::new(),
             completed_order: VecDeque::new(),
             writes_made: 0,
             idle_since_ms: None,
+            held_receipts: BTreeSet::new(),
+            skipped: Streak::once(),
+            lost_diagnostics: BTreeMap::new(),
+            cut: false,
         })
     }
 
@@ -165,23 +182,14 @@ impl Server {
         self.detail = Some(detail.into());
         self.client = Client::default();
         self.decoder = Decoder::default();
-        self.pending_writes.clear();
-        self.pending_changes.clear();
+        self.cut = false;
+        self.skipped.succeed();
+        self.forget_writes();
         if let Some(reason) = self.refusal() {
             self.state = LspState::Restricted;
             self.detail = Some(reason.into());
         }
         Ok(())
-    }
-
-    /// Whether something waits on the process: a write the supervisor has not confirmed, or a
-    /// request not answered yet. An answered request stays in `requests` as a cache.
-    pub fn has_pending_work(&self) -> bool {
-        !self.pending_writes.is_empty()
-            || self
-                .requests
-                .keys()
-                .any(|context| !self.completed.contains_key(context))
     }
 
     /// Drops the requests with no answer yet that `unwanted` picks, and returns their contexts,
@@ -206,67 +214,6 @@ impl Server {
             detail: self.detail.clone(),
             safe_mode: (!self.trusted && self.refusal().is_none()).then_some(true),
         }
-    }
-
-    pub fn accept(&mut self, bytes: &[u8]) -> Result<Vec<DiagnosticUpdate>> {
-        let messages = self.decoder.push(bytes).map_err(errors::lsp)?;
-        let mut updates = Vec::new();
-        for value in messages {
-            match self.client.accept(value).map_err(errors::lsp)? {
-                Incoming::Response { call, result } => {
-                    if call.kind == RequestKind::Initialize {
-                        self.state = LspState::Ready;
-                        self.detail = None;
-                    } else if self.requests.contains_key(&call.context) {
-                        self.save_completed(call.context, call.kind, result, None);
-                    }
-                }
-                Incoming::Failure {
-                    call,
-                    code,
-                    message,
-                } => {
-                    if self.requests.contains_key(&call.context) {
-                        self.save_completed(
-                            call.context,
-                            call.kind,
-                            Value::Null,
-                            Some(format!("Language server error {code}: {message}")),
-                        );
-                    }
-                }
-                Incoming::Diagnostics(published) => {
-                    if let Some(document) = self.documents.get(&published.uri) {
-                        let items: Vec<FileDiagnostic> = published
-                            .diagnostics
-                            .into_iter()
-                            .map(super::runtime::wire_diagnostic)
-                            .collect();
-                        let (items, unsent) = super::runtime::bounded_diagnostics(
-                            &document.file_id,
-                            document.revision,
-                            items,
-                        )?;
-                        let omitted = published.omitted + unsent;
-                        if omitted > 0 {
-                            Line::new("engine.lsp_diagnostics_truncated")
-                                .field("fileId", &document.file_id)
-                                .field("omitted", omitted)
-                                .emit();
-                        }
-                        self.diagnostics
-                            .insert(document.file_id.clone(), items.clone());
-                        updates.push(DiagnosticUpdate {
-                            file_id: document.file_id.clone(),
-                            revision: document.revision,
-                            items,
-                        });
-                    }
-                }
-                Incoming::Notification { .. } => {}
-            }
-        }
-        Ok(updates)
     }
 
     pub fn queue(&mut self, context: &str, query: Query) -> Result<Option<Value>> {
@@ -335,9 +282,14 @@ impl Server {
         self.completed_order
             .retain(|context| self.completed.contains_key(context));
         if changed {
-            self.diagnostics.remove(file_id);
+            self.forget_diagnostics(file_id);
         }
         stale
+    }
+
+    pub(super) fn forget_diagnostics(&mut self, file_id: &str) {
+        self.diagnostics.remove(file_id);
+        self.lost_diagnostics.remove(file_id);
     }
 
     pub fn query(&self, context: &str) -> Option<&Query> {
@@ -367,7 +319,7 @@ impl Server {
         self.completed_order.retain(|item| item != context);
     }
 
-    fn save_completed(
+    pub(super) fn save_completed(
         &mut self,
         context: String,
         kind: RequestKind,
@@ -487,10 +439,12 @@ impl Service {
         self.servers.keys().cloned().collect()
     }
 
-    pub fn has_pending_write(&self, operation_key: &str) -> bool {
+    /// Whether the supervisor of a new link must keep the receipt `operation_key` it holds. A server
+    /// that has it for a pending write notes it, to confirm it if the write is dropped.
+    pub fn keeps_receipt(&mut self, operation_key: &str) -> bool {
         self.servers
-            .values()
-            .any(|server| server.pending_writes.contains_key(operation_key))
+            .values_mut()
+            .any(|server| server.keeps_receipt(operation_key))
     }
 
     pub fn checkpoint(&self, key: &str) -> Result<LanguageServerCheckpoint> {
@@ -500,8 +454,7 @@ impl Service {
         Ok(LanguageServerCheckpoint {
             workspace_id: server.workspace_id.clone(),
             language: server.language.clone(),
-            payload: serde_json::to_value(server)
-                .map_err(|_| errors::internal("Language server checkpoint is too large"))?,
+            payload: super::checkpoint::payload(server)?,
         })
     }
 }

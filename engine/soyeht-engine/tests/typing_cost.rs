@@ -16,13 +16,20 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::Value;
-use std::{collections::BTreeMap, fs, time::Duration};
+use std::{
+    collections::BTreeMap,
+    fs,
+    time::{Duration, Instant},
+};
 
+#[path = "support/holds.rs"]
+mod holds;
 mod support;
+use holds::MEASURE;
 use support::*;
 
-const MEASURE: (&str, &str) = ("SOYEHT_TEST_MEASURE_COST", "1");
-/// Time for the shell's prompt and what the engine does about it to be over.
+/// Time for the shell's prompt to be over before the keys of a typing test. The outcome of that start
+/// can still be recorded among the keys: the limits of those tests allow for it.
 const SETTLE: Duration = Duration::from_secs(3);
 /// Time for the carried work of the last key to be over; its outcome waits for the linger and is
 /// not in the window.
@@ -134,11 +141,20 @@ fn log_len(rig: &Rig) -> usize {
 /// linger for seconds first, so this is also the end of what the shell's start caused.
 fn wait_for_outcomes(rig: &Rig) {
     let log = rig.path.join("engine.log");
-    wait_until("the outcome of what was typed was not recorded", || {
+    let deadline = Instant::now() + assertion_timeout();
+    loop {
         let requests = read_window(&log, 0, log_len(rig)).requests;
         let count = |kind| requests.get(kind).map_or(0, Vec::len);
-        count("input") > 0 && count("confirm_input") == count("input")
-    });
+        let (inputs, confirmed) = (count("input"), count("confirm_input"));
+        if inputs > 0 && confirmed == inputs {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the supervisor was sent {inputs} inputs and {confirmed} confirmations of an input"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Types `keys` letters one request each into an idle shell, `gap` after the echo of each, and
