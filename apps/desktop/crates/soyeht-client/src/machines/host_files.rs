@@ -27,10 +27,27 @@ pub fn stage_file(machine: Option<&MachineId>, path: &Path) -> Result<Draft, Rej
     stage_path(path, machine == Some(&MachineId::local()))
 }
 
-/// Why this computer's folder dialog is not shown with `machine` in view: none when it is this
-/// computer, whose folders the dialog shows.
-pub fn folder_dialog_refusal(machine: &MachineId) -> Option<&'static str> {
-    (*machine != MachineId::local()).then_some(client_policy::MACHINE_FOLDER_NOT_CHOOSABLE)
+/// Where a folder is chosen with a machine in view (contract 22, section 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderChooser {
+    /// This computer's folder dialog: the machine in view is this computer.
+    System,
+    /// The list the machine's engine gives (`folder.list`), which the application draws.
+    Engine,
+    /// Nothing lists the machine's folders, and the application says these words instead.
+    Unavailable(&'static str),
+}
+
+/// How a folder is chosen with `machine` in view, whose engine `lists_folders` or not (none while
+/// it has not said): never this computer's dialog for another machine.
+pub fn folder_chooser(machine: &MachineId, lists_folders: Option<bool>) -> FolderChooser {
+    if *machine == MachineId::local() {
+        FolderChooser::System
+    } else if lists_folders == Some(false) {
+        FolderChooser::Unavailable(client_policy::MACHINE_FOLDER_NOT_CHOOSABLE)
+    } else {
+        FolderChooser::Engine
+    }
 }
 
 /// What a web pane of `machine` says in place of a page: none for this computer's, which this
@@ -112,11 +129,16 @@ mod tests {
     fn only_this_computer_has_its_folder_dialog_and_its_web_panes() {
         let local = MachineId::local();
         let remote = MachineId::new();
-        assert_eq!(folder_dialog_refusal(&local), None);
+        for said in [None, Some(false), Some(true)] {
+            assert_eq!(folder_chooser(&local, said), FolderChooser::System);
+        }
         assert_eq!(
-            folder_dialog_refusal(&remote),
-            Some(client_policy::MACHINE_FOLDER_NOT_CHOOSABLE)
+            folder_chooser(&remote, Some(false)),
+            FolderChooser::Unavailable(client_policy::MACHINE_FOLDER_NOT_CHOOSABLE)
         );
+        for said in [None, Some(true)] {
+            assert_eq!(folder_chooser(&remote, said), FolderChooser::Engine);
+        }
         assert_eq!(web_pane_refusal(Some(&local)), None);
         for machine in [Some(&remote), None] {
             assert_eq!(

@@ -66,12 +66,11 @@ pub enum HistoryDirection {
     Redo,
 }
 
-/// The result of replaying one transaction: the edit sets in the order they
-/// were applied, every applied edit, and where the cursor belongs afterwards.
+/// The result of replaying one transaction: the edits as they were applied, one set after the
+/// other, and where the cursor belongs afterwards.
 #[derive(Debug, Default)]
 pub struct Replay {
-    pub edits: Vec<Vec<TextEdit>>,
-    pub applied: Vec<AppliedEdit>,
+    pub applied: Vec<Vec<AppliedEdit>>,
     pub cursor: Option<TextPosition>,
 }
 
@@ -162,8 +161,7 @@ impl EditHistory {
         let mut replay = Replay::default();
         for edits in ordered {
             let applied = apply_tracked(buffer, edits, true)?;
-            replay.edits.push(edits.to_vec());
-            replay.applied.extend(applied.applied);
+            replay.applied.push(applied.applied);
             replay.cursor = applied.cursor.or(replay.cursor);
         }
         Ok(Some(replay))

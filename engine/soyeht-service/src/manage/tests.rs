@@ -359,6 +359,8 @@ fn linux_uninstall_disables_each_unit_and_reloads() {
     assert_eq!(
         recorder.lines(),
         [
+            // Asked first: a manager that cannot be asked means nothing is changed.
+            "systemctl --user show-environment".to_owned(),
             format!("systemctl --user disable --now {engine}"),
             "systemctl --user daemon-reload".to_owned(),
             format!("systemctl --user disable --now {ptyd}"),

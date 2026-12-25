@@ -71,7 +71,12 @@ extension NSTextView {
     self.delegate = delegate
     isRichText = false
     importsGraphics = false
-    allowsUndo = true
+    // Undo is the engine's history of the file (`WritingDocumentTextView`): AppKit's would bring
+    // back text the engine does not have.
+    allowsUndo = false
+    (self as? WritingDocumentTextView)?.nothingToRedo = {
+      NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)
+    }
     // A prediction is drawn as composed text, which can end up in the document.
     inlinePredictionType = .no
     usesFindPanel = true
@@ -103,7 +108,7 @@ extension NSTextView {
   }
 }
 
-extension WritingTextCoordinator {
+extension WritingTextCoordinator where TextView: HostFileTextView {
   func takePalette() { textView.applyWritingPalette() }
 }
 

@@ -470,7 +470,6 @@ INLINE_LITERALS = [
         "layout",
         "taskSheetHeight",
     ),
-    (MAC + "TaskWorkspaceViews.swift", ".padding(.top, {})", "layout", "newTaskSheetTopInset"),
     (
         MAC + "TaskWorkspaceViews.swift",
         "Circle().fill(indicatorColor).frame(width: {0}, height: {0})",

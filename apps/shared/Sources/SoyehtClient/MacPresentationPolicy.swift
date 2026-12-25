@@ -14,12 +14,15 @@ public enum MacSheetKind: String, CaseIterable, Equatable, Sendable {
   case editorDiscard
   case question
   case projectTrust
+  case uninstall
   case moveSession
   case needsYou
   case newTask
+  case taskDetail
   case crashNotice
   case addMachine
   case harnessEditor
+  case skillDraft
   case avatarSettings
   case preferences
 }
@@ -33,11 +36,17 @@ public struct MacSheetLayoutPlan: Equatable, Sendable {
   public var width: Double
   public var height: Double?
   public var navigation: MacSheetNavigation
+  /// What the window offers a sheet that is as tall as its content (`ScrollingSheet`); none when the
+  /// sheet has a height, or no window was measured.
+  public var heightLimit: Double?
 
-  public init(width: Double, height: Double?, navigation: MacSheetNavigation) {
+  public init(
+    width: Double, height: Double?, navigation: MacSheetNavigation, heightLimit: Double? = nil
+  ) {
     self.width = width
     self.height = height
     self.navigation = navigation
+    self.heightLimit = heightLimit
   }
 }
 
@@ -86,7 +95,9 @@ public struct MacSheetLayoutPolicy: Equatable, Sendable {
     let height = preferred.height.map { min($0, heightLimit) }
     let navigation: MacSheetNavigation =
       kind == .preferences && width < metrics.compactPreferencesWidth ? .stack : .sidebar
-    return MacSheetLayoutPlan(width: width, height: height, navigation: navigation)
+    return MacSheetLayoutPlan(
+      width: width, height: height, navigation: navigation,
+      heightLimit: height == nil && heightLimit > 0 ? heightLimit : nil)
   }
 
   public func preferredSize(for kind: MacSheetKind) -> (width: Double, height: Double?) {
@@ -102,13 +113,16 @@ public struct MacSheetLayoutPolicy: Equatable, Sendable {
     case .editorPalette: (Double(DesignTokens.Layout.editorPaletteWidth), nil)
     case .reviewComment: (480, nil)
     case .editorDiscard, .projectTrust, .question: (420, nil)
+    case .uninstall: (Double(DesignTokens.Sheet.width), nil)
     case .moveSession: (DesignTokens.Layout.taskSheetWidth, nil)
     case .needsYou: (Double(DesignTokens.Layout.needsYouPickerWidth), nil)
     case .newTask: (Double(DesignTokens.Layout.newTaskSheetWidth), nil)
+    case .taskDetail:
+      (Double(DesignTokens.Layout.taskSheetWidth), Double(DesignTokens.Layout.taskSheetHeight))
     case .crashNotice: (Double(DesignTokens.Layout.crashNoticeWidth), nil)
     case .addMachine: (460, nil)
     case .harnessEditor: (560, nil)
-    case .avatarSettings: (560, 720)
+    case .avatarSettings, .skillDraft: (560, 720)
     case .preferences:
       (Double(DesignTokens.Preferences.width), Double(DesignTokens.Preferences.height))
     }

@@ -19,6 +19,11 @@ import SoyehtProtocol
   /// A quit was asked for and is not answered yet.
   public private(set) var isDeciding = false
   private var successor: (@MainActor () async -> Bool)?
+  /// While `mayEnd` decides, what a quit asked meanwhile is answered through.
+  private var isEnding = false
+  private var meanwhile: (@MainActor (Bool) -> Void)?
+  /// The person agreed to lose what is held, for the quit that follows.
+  private var lossAccepted = false
 
   public init(
     clients: @escaping @MainActor () -> [EngineClient] = { [] },
@@ -38,8 +43,29 @@ import SoyehtProtocol
   /// one stays the only one. A quit stops when it answers false.
   public func startAtQuit(_ start: @escaping @MainActor () async -> Bool) { successor = start }
 
+  /// For what ends the app and cannot be called off once begun, the uninstall: typed text is sent,
+  /// and asked about, before it begins. After a yes the quit that follows does not ask again.
+  public func mayEnd() async -> Bool {
+    guard !isDeciding else { return false }
+    (isDeciding, isEnding) = (true, true)
+    let may = await mayLeaveEdits()
+    (isDeciding, isEnding) = (false, false)
+    lossAccepted = may && holdsEdits
+    meanwhile?(may)
+    meanwhile = nil
+    return may
+  }
+
+  /// What was to end the app did not begin after all.
+  public func stays() { lossAccepted = false }
+
   public func quitRequested(reply: @escaping @MainActor (Bool) -> Void) -> Reply {
+    if lossAccepted, successor == nil {
+      lossAccepted = false
+      return .now
+    }
     guard holdsEdits || successor != nil else { return .now }
+    if isEnding { meanwhile = reply }
     // A request that comes while one is decided is answered by that decision.
     if !isDeciding {
       isDeciding = true

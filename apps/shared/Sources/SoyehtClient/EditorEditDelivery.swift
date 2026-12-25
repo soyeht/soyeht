@@ -1,13 +1,6 @@
 import Foundation
 import SoyehtProtocol
 
-/// What the header of an editor pane says of its file. "Saved" is said only of text the engine
-/// has and wrote to the disk.
-public enum EditorHeaderStatus: String, Sendable {
-  case loading, conflict, unsaved, saved
-  case notSaved = "not saved"
-}
-
 /// Why a file takes no keystrokes: the engine refused what was typed, or too much waits for it.
 /// The pane says it for as long as it lasts.
 public struct EditorEditRefusal: Equatable, Sendable {
@@ -63,9 +56,12 @@ enum EditorAwaitedPage: Equatable, Sendable {
 }
 
 extension EditorFileView {
-  public var headerStatus: EditorHeaderStatus {
+  /// What a header says of the file. "Saved" is said only of text the engine has and wrote to
+  /// the disk.
+  public var headerStatus: FileState {
     if file.conflicted { return .conflict }
     if saveStatus.failure != nil || refusal != nil { return .notSaved }
+    if awaitedPage != nil { return .notSaved }
     return file.dirty ? .unsaved : .saved
   }
 

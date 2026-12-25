@@ -1,6 +1,7 @@
 import Observation
 import SoyehtProtocol
 import Testing
+import os
 
 @testable import SoyehtClient
 
@@ -221,20 +222,21 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
   #expect(turns.turn(of: failure) == failure, "once up, nothing sends it away")
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
-func aSheetTornDownWithoutSayingSoWakesWhoWaits() async {
+@MainActor @Test func aSheetTornDownWithoutSayingSoWakesWhoWaits() async {
   let turns = QuestionTurns()
   let failure = QuestionPresentation.problem("It could not be removed.")
   var asking: QuestionTurns.Sheet? = QuestionTurns.Sheet(in: turns)
   asking?.appeared(showing: nil)
-  await withCheckedContinuation { (woken: CheckedContinuation<Void, Never>) in
-    withObservationTracking {
-      #expect(turns.turn(of: failure) == nil)
-    } onChange: {
-      woken.resume()
-    }
-    asking = nil
+  let woken = OSAllocatedUnfairLock(initialState: false)
+  withObservationTracking {
+    #expect(turns.turn(of: failure) == nil)
+  } onChange: {
+    woken.withLock { $0 = true }
   }
+  asking = nil
+  // The suite's wait grows with the load: a fixed limit counts the queue of the main actor.
+  let released = await settle { woken.withLock { $0 } }
+  #expect(released, "releasing the sheet wakes who waits")
   #expect(turns.turn(of: failure) == failure)
 }
 
@@ -242,10 +244,19 @@ func aSheetTornDownWithoutSayingSoWakesWhoWaits() async {
   let notes = [ClientPolicy.machineRemoveMoveAway, ClientPolicy.machineRemoveWaitsADay]
   let question = QuestionPresentation.removingMachine("studio", notes: notes, about: "m1")
   #expect(question.title == "Remove studio?")
-  #expect(question.message.hasSuffix(notes.joined(separator: " ")))
+  let stays = "Its workspaces keep running on that machine. This window forgets it."
+  #expect(question.message == ([stays] + notes).joined(separator: " "))
+  #expect(QuestionPresentation.removingMachine("studio", notes: [], about: "m1").message == stays)
+  #expect(question.label(of: .confirm) == "Remove")
   #expect(question.label(of: question.primary) == ClientPolicy.cancel)
-  #expect(QuestionPresentation.revokingDevice.title == PairingCopy.revokeQuestion)
-  #expect(QuestionPresentation.revokingDevice.primary == .dismiss)
   let namesake = QuestionPresentation.removingMachine("studio", notes: notes, about: "m2")
   #expect(namesake.title == question.title && namesake.id != question.id, "two machines")
+}
+
+@Test func revokingADeviceSaysWhatItLosesAndReturnKeepsIt() {
+  let question = QuestionPresentation.revokingDevice
+  #expect(question.title == "Revoke this device's access?")
+  #expect(question.message == "Connections will close. Access will require pairing again.")
+  #expect(question.label(of: .confirm) == "Revoke")
+  #expect(question.label(of: question.primary) == ClientPolicy.cancel)
 }

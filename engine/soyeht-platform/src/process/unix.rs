@@ -53,6 +53,23 @@ pub(super) fn terminate(pid: u32) -> std::io::Result<()> {
     }
 }
 
+/// Whether there is a process `pid`, which [`super::wait_for_exit`] has checked is neither 0, 1
+/// nor this process. One of another account is there too.
+pub(super) fn running(pid: u32) -> std::io::Result<bool> {
+    let pid = libc::pid_t::try_from(pid)
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    // SAFETY: signal 0 sends nothing; it only asks whether the process could be signalled.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return Ok(true);
+    }
+    let error = std::io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::ESRCH) => Ok(false),
+        Some(libc::EPERM) => Ok(true),
+        _ => Err(error),
+    }
+}
+
 /// Whether the child `pid` of this process has ended, without reaping it: until it is reaped
 /// its number, and the group it leads, cannot be given to another process.
 ///
@@ -141,6 +158,12 @@ pub fn kill_trees(leaders: &[u32]) {
             }
         }
     }
+}
+
+/// The parent of each process that runs now.
+pub(super) fn parent_of() -> impl Fn(u32) -> Option<u32> {
+    let parents: BTreeMap<u32, u32> = parent_links().into_iter().collect();
+    move |pid| parents.get(&pid).copied()
 }
 
 /// Every running process, by its parent.

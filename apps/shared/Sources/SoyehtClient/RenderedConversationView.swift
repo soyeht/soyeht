@@ -36,9 +36,9 @@ import SwiftUI
   private var workspaceRoot: String? {
     client.workspaceFolder(ofPane: paneId)
   }
-  private var draft: String { AgentPromptDrafts.shared.text(for: paneId) }
+  private var draft: String { client.drafts.text(for: paneId) }
   private var draftBinding: Binding<String> {
-    Binding(get: { draft }, set: { AgentPromptDrafts.shared.set($0, for: paneId) })
+    Binding(get: { draft }, set: { client.drafts.set($0, for: paneId) })
   }
   private var inset: CGFloat { PaneInteriorMetrics.phoneInset }
 
@@ -52,7 +52,7 @@ import SwiftUI
     }
     .background(style.face).foregroundStyle(style.ink)
     .onAppear { dictation.onTranscript = insert }
-    .onDisappear { dictation.cancel() }
+    .endsDictationUnderCover(dictation)
   }
 
   private func transcript(_ view: RenderedView, waiting: RenderedQuestion?) -> some View {
@@ -215,7 +215,7 @@ import SwiftUI
 
   private func insert(_ transcript: String) {
     let result = DictationInsertion.insert(transcript, into: draft, at: caret.offset(in: draft))
-    AgentPromptDrafts.shared.set(result.text, for: paneId)
+    client.drafts.set(result.text, for: paneId)
     caret.place(at: result.cursor, in: result.text)
     focused = true
   }
