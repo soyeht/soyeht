@@ -9,11 +9,12 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AgentCommand, AttentionItem, EngineReadinessResult, EventName, HarnessInfo, LoopConfig, Pane,
-    PaneClosedEvent, PaneCreatedEvent, PaneUpdatedEvent, ProjectTrustChangedEvent,
-    SkillsListResult, Task, TaskShowResult, UsageReading, WebNavigatedEvent, Workspace,
-    WorkspaceClosedEvent, WorkspaceCreatedEvent, WorkspaceLayoutUpdatedEvent,
-    WorkspacePaneLayoutAxis, WorkspaceRenamedEvent,
+    AgentCommand, AttentionItem, EngineReadinessResult, EventName, HarnessEnvironmentIssue,
+    HarnessInfo, LoopConfig, Pane, PaneClosedEvent, PaneCreatedEvent, PaneUpdatedEvent,
+    ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult, UsageReading,
+    WebAgentDrivingEvent, WebNavigatedEvent, Workspace, WorkspaceClosedEvent,
+    WorkspaceCreatedEvent, WorkspaceLayoutUpdatedEvent, WorkspacePaneLayoutAxis,
+    WorkspaceRenamedEvent,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -67,11 +68,20 @@ pub struct State {
     screens: HashMap<String, TerminalScreen>,
     gaps: HashSet<String>,
     pub(crate) agents: HashMap<String, AgentView>,
+    /// What the person has not seen of each pane's last turn, and the panes the window draws
+    /// (`unseen`).
+    pub(crate) unseen: HashMap<String, crate::needs_you::Unseen>,
+    in_view: InView<'static>,
     /// The message each pane sent or received a moment ago, for its header.
     pub(crate) message_flows: crate::message_flow::MessageFlows,
     /// The question an agent put to the person about a web pane (may it use the signed-in
     /// session of this site?), by pane: a web pane has no agent view to hold it.
     pub(crate) web_permissions: HashMap<String, soyeht_protocol::PermissionRequest>,
+    /// The web panes the engine has said an agent drove since this client started. A snapshot
+    /// says nothing of it, so it outlives one.
+    pub(crate) agent_driven: HashSet<String>,
+    /// The web panes an agent drives now, each with the site the engine named.
+    pub(crate) agent_driving: HashMap<String, Option<String>>,
     /// The loop of each pane that has one.
     pub(crate) loops: HashMap<String, LoopConfig>,
     /// The tasks of every workspace, in the order they arrived.
@@ -93,6 +103,10 @@ pub struct State {
     pub(crate) harnesses: Vec<HarnessInfo>,
     /// The engine has answered the request for the harnesses at least once.
     pub(crate) harnesses_loaded: bool,
+    /// What became of the last read of the harnesses, and the engine's trouble with the
+    /// machine's environment in the last one that arrived.
+    pub(crate) harness_reads: crate::account_events::HarnessReads,
+    pub(crate) harness_environment_issue: Option<HarnessEnvironmentIssue>,
     pub(crate) catalogues: HashMap<String, Catalogue>,
     /// Why the models of a harness could not be read, until they are.
     pub(crate) catalogue_failures: HashMap<String, String>,
@@ -147,8 +161,12 @@ impl Default for State {
             screens: HashMap::new(),
             gaps: HashSet::new(),
             agents: HashMap::new(),
+            unseen: HashMap::new(),
+            in_view: InView::default(),
             message_flows: crate::message_flow::MessageFlows::default(),
             web_permissions: HashMap::new(),
+            agent_driven: HashSet::new(),
+            agent_driving: HashMap::new(),
             loops: HashMap::new(),
             tasks: Vec::new(),
             task_details: HashMap::new(),
@@ -160,6 +178,8 @@ impl Default for State {
             avatar_face: avatar_face::FaceReplica::default(),
             harnesses: Vec::new(),
             harnesses_loaded: false,
+            harness_reads: Default::default(),
+            harness_environment_issue: None,
             catalogues: HashMap::new(),
             catalogue_failures: HashMap::new(),
             preferences: Preferences::default(),
@@ -334,8 +354,7 @@ impl State {
                 self.connection = Connection::Starting;
                 Vec::new()
             }
-            // The reason a machine's route ended is the machine's, shown with its name where the
-            // machines are listed (contract 22, slice F4); this engine's state is the same.
+            // Why a machine's route ended is shown where machines are listed (contract 22, F4).
             Event::RouteEnded(_) | Event::Held(_) | Event::Machine(_) => Vec::new(),
             Event::Notification { name, params } => self.notify(name, params),
             Event::Terminal(output) => {
@@ -344,6 +363,7 @@ impl State {
             }
             Event::Problem { cause, message } => self.request_failed(&cause, message),
             event @ Event::Transcript { .. } => self.transcript_page(event),
+            Event::ConversationStartedOver { pane_id } => self.conversation_started_over(&pane_id),
             event @ (Event::Task(_) | Event::TaskMoveFailed { .. } | Event::TaskPane { .. }) => {
                 self.task_event(event)
             }
@@ -368,6 +388,14 @@ impl State {
                 self.fail_request(ticket);
                 Vec::new()
             }
+            Event::SwitchRefused {
+                pane_id,
+                cause,
+                reason,
+            } => {
+                self.switch_refused(&pane_id, &cause, reason);
+                Vec::new()
+            }
             Event::TranscriptFailed { pane_id } => self.transcript_failed(&pane_id),
             Event::LayoutRejected { workspace_id } => {
                 self.restore_confirmed_layout(&workspace_id);
@@ -380,9 +408,12 @@ impl State {
             Event::Avatars(list) => self.adopt_avatar_list(list),
             Event::AvatarPackage(report) => self.package_arrived(&report),
             Event::AvatarPackagesKeptElsewhere => Vec::new(),
-            Event::Harnesses(items) => {
-                self.harnesses = items;
-                self.harnesses_loaded = true;
+            Event::Harnesses(items, environment_issue) => {
+                self.harnesses_read(items, environment_issue);
+                Vec::new()
+            }
+            Event::HarnessesFailed => {
+                self.harness_read_failed();
                 Vec::new()
             }
             Event::Catalogue { harness, catalogue } => {
@@ -444,7 +475,7 @@ impl State {
             return Vec::new();
         };
         if let Some(view) = self.agents.get_mut(&pane_id)
-            && let Err(error) = view.merge_transcript(items, next_cursor, newest.then_some(epoch))
+            && let Err(error) = view.merge_transcript(items, next_cursor, newest, epoch)
         {
             self.report(problem::kind::TRANSCRIPT_UNREADABLE, error.to_string());
         }
@@ -457,7 +488,12 @@ impl State {
             self.confirm_layout(workspace);
         }
         self.workspaces = snapshot.workspaces;
+        self.replace_restarted(&snapshot.panes);
         self.panes = snapshot.panes;
+        // An "off" sent while this client was away is lost, and nothing replays what drives on
+        // connect: the next command's "on" sets it again.
+        self.agent_driving.clear();
+        self.adopt_unseen();
         self.forget_requests();
         self.screens.retain(|id, _| {
             self.panes
@@ -619,6 +655,10 @@ impl State {
                 self.web_navigated(serde_json::from_value::<WebNavigatedEvent>(params)?);
                 Vec::new()
             }
+            EventName::WebAgentDriving => {
+                self.web_driving(serde_json::from_value::<WebAgentDrivingEvent>(params)?);
+                Vec::new()
+            }
             // The engine lost the supervisor that holds the terminals and is getting it back
             // (ADR 0108): the terminals look alive and take no input until it does.
             EventName::PtydLost => self.supervisor_link(false),
@@ -657,6 +697,8 @@ mod moves;
 pub use moves::{Arrival as MoveArrival, Record as MoveRecord, Unfinished};
 pub mod problem;
 mod trust;
+mod unseen;
+pub use unseen::InView;
 mod writing;
 pub(crate) use layout_draft::same_panes;
 pub use writing::Companion;

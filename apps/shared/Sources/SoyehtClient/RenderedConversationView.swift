@@ -12,6 +12,7 @@ import SwiftUI
   private let style: AgentConversationStyle
   private let openTerminal: () -> Void
   @State private var pin = AgentTranscriptPin()
+  @State private var thoughts = AgentRowDisclosure()
   @State private var caret = AgentComposerCaret()
   @State private var dictation = DictationController(makeSession: {
     DictationEngineStore.shared.session()
@@ -33,7 +34,7 @@ import SwiftUI
   private var pane: Pane? { client.pane(paneId) }
   private var view: RenderedView { client.renderedViews.view(of: paneId) }
   private var workspaceRoot: String? {
-    pane.flatMap { pane in client.workspaces.first { $0.workspaceId == pane.workspaceId }?.path }
+    client.workspaceFolder(ofPane: paneId)
   }
   private var draft: String { AgentPromptDrafts.shared.text(for: paneId) }
   private var draftBinding: Binding<String> {
@@ -67,14 +68,17 @@ import SwiftUI
               .buttonStyle(PanePillButtonStyle(.secondary, style: style))
           }
           ForEach(rows) { row($0) }
-          Color.clear.frame(height: PaneInteriorMetrics.cardVerticalPadding)
-            .id(AgentConversationFollow.bottomAnchor)
+          AgentTranscriptEnd()
         }
         .padding(.horizontal, inset)
         .padding(.top, PaneInteriorMetrics.cardVerticalPadding)
       }
-      .defaultScrollAnchor(.bottom)
-      .keepsAtBottom(proxy, pin: $pin)
+      .liesAtBottom(opensAtEnd: true)
+      .keepsAtBottom(
+        proxy, pin: $pin,
+        content: TranscriptContent(
+          revision: view.latestRevision, rows: rows.count, open: [thoughts])
+      )
       .onChange(of: AgentTranscriptNewest(count: rows.count, id: rows.last?.id)) { _, _ in
         guard pin.isPinned else { return }
         proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
@@ -88,7 +92,7 @@ import SwiftUI
       VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
         AgentTranscriptRow(
           message: message, revision: revision, workspaceId: pane?.workspaceId ?? "",
-          workspaceRoot: workspaceRoot, style: style
+          workspaceRoot: workspaceRoot, style: style, thoughts: $thoughts
         ).equatable()
         if truncated { note("Cut short here. The terminal has all of it.") }
       }
@@ -139,6 +143,7 @@ import SwiftUI
             }
           }
           .accessibilityLabel("Message")
+          .keepsHostPathsOut(of: draftBinding, for: client)
           .accessibilityIdentifier("rendered-composer")
           .lineLimit(1...6).textFieldStyle(.plain).font(style.bodyFont).focused($focused)
           .frame(minHeight: AgentComposerMetrics.controlHeight)

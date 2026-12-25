@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from check_swallowed_errors import measure as swallowed_errors
-from check_wire_names import generated_prefix
+from generated_outputs import GENERATED_NAMES, is_generated
 from hardening_gate import engine_production_panics as count_engine_panics
 
 
@@ -31,7 +31,6 @@ FILE_LIMIT = 800
 # The Python of the gate scripts and the contract generator: the same file limit as the other
 # languages (tests included), and one duplication scan.
 PYTHON_DIRS = ("scripts", "contracts")
-GENERATED_PYTHON_HEADER = "# " + generated_prefix()
 AREAS = {
     "engine": ("engine", "rust", ".rs"),
     "desktop": ("apps/desktop", "rust", ".rs"),
@@ -74,9 +73,10 @@ SWIFT_LITERAL_PATTERNS = {
 }
 RUST_LITERAL_PATTERN = re.compile(r"\b(?:4096|512)\b")
 IGNORED_PARTS = {"target", ".build", ".cache", "node_modules"}
-IGNORED_FILES = {"generated.rs", "Generated.swift"}
 BASELINE_NAME = "scripts/quality_baseline.json"
 JUSTIFICATIONS_NAME = "scripts/quality_baseline_justifications.json"
+# What the last passing check of a checkout measured; `post_merge.py` puts it in the health record.
+MEASURED_NAME = ".cache/quality-measured.json"
 PANIC_KEY = "engine_production_panics"
 # try?, .ok() and let _ = in production code: each new one must log, propagate,
 # surface the error, or be justified like any other baseline raise.
@@ -172,7 +172,7 @@ def source_files(repo: Path, relative_dir: str, suffix: str) -> list[Path]:
         for path in directory.rglob(f"*{suffix}")
         if path.is_file()
         and not IGNORED_PARTS.intersection(path.relative_to(repo).parts)
-        and path.name not in IGNORED_FILES
+        and path.name not in GENERATED_NAMES
     )
 
 
@@ -262,35 +262,31 @@ def scan_timeout(
     return min(SCAN_TIMEOUT_CEILING, SCAN_TIMEOUT * max(1.0, load / cores))
 
 
-def oversized_python(repo: Path) -> dict[str, int]:
-    """Python files over FILE_LIMIT lines, a generated output excepted (it is not written by hand)."""
-    oversized: dict[str, int] = {}
-    for relative_dir in PYTHON_DIRS:
-        for path in source_files(repo, relative_dir, ".py"):
-            lines = path.read_text(encoding="utf-8").splitlines()
-            if len(lines) > FILE_LIMIT and not (
-                lines and lines[0].startswith(GENERATED_PYTHON_HEADER)
-            ):
-                oversized[path.relative_to(repo).as_posix()] = len(lines)
-    return oversized
+def add_if_oversized(oversized: dict[str, int], path: str, source: str) -> None:
+    """The one size rule of every language. The length of a generated output is its generator's: not measured."""
+    lines = len(source.splitlines())
+    if lines > FILE_LIMIT and not is_generated(path, source):
+        oversized[path] = lines
 
 
 def source_measurements(repo: Path) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
-    oversized = oversized_python(repo)
+    oversized: dict[str, int] = {}
+    for relative_dir in PYTHON_DIRS:
+        for path in source_files(repo, relative_dir, ".py"):
+            add_if_oversized(oversized, path.relative_to(repo).as_posix(), path.read_text(encoding="utf-8"))
     literals: dict[str, dict[str, int]] = {}
     for relative_dir, _, suffix in AREAS.values():
         for path in source_files(repo, relative_dir, suffix):
             relative_path = path.relative_to(repo).as_posix()
-            lines = path.read_text(encoding="utf-8").splitlines()
-            if len(lines) > FILE_LIMIT:
-                oversized[relative_path] = len(lines)
+            source = path.read_text(encoding="utf-8")
+            add_if_oversized(oversized, relative_path, source)
             if path.name == "limits.rs":
                 continue
             counts = dict.fromkeys(
                 SWIFT_LITERAL_PATTERNS if suffix == ".swift" else ("rust_limits",),
                 0,
             )
-            for line in lines:
+            for line in source.splitlines():
                 if suffix == ".swift":
                     for name, pattern in SWIFT_LITERAL_PATTERNS.items():
                         counts[name] += len(pattern.findall(line))
@@ -499,6 +495,27 @@ def baseline_relaxations(before: dict, after: dict) -> list[Change]:
     ]
 
 
+def head_commit(repo: Path) -> str:
+    result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def write_measured(repo: Path, baseline: dict) -> None:
+    """Keep the measurement of this checkout, in the form of the baseline file."""
+    path = repo / MEASURED_NAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"commit": head_commit(repo), "baseline": baseline}))
+
+
+def read_measured(repo: Path, commit: str) -> dict | None:
+    """What a check measured in `repo` at `commit`, or None when it left nothing for that commit."""
+    try:
+        record = json.loads((repo / MEASURED_NAME).read_text())
+        return record["baseline"] if record["commit"] == commit else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def baseline_at(repo: Path, commit: str) -> dict | None:
     """The checked-in baseline at `commit`, or None when it did not exist yet."""
     result = subprocess.run(
@@ -519,6 +536,18 @@ def load_justifications(repo: Path) -> dict[str, dict]:
     if not isinstance(data, dict):
         raise QualityError(f"{JUSTIFICATIONS_NAME} must hold one JSON object")
     return data
+
+
+def new_justifications(repo: Path, commit: str) -> dict[str, dict]:
+    """The reasons written since `commit`. One that `commit` already holds was written for an
+    earlier raise, and justifies no other: the baseline may have been lowered below it since."""
+    result = subprocess.run(
+        ["git", "show", f"{commit}:{JUSTIFICATIONS_NAME}"], cwd=repo, capture_output=True, text=True
+    )
+    held = json.loads(result.stdout) if result.returncode == 0 else {}
+    return {
+        key: entry for key, entry in load_justifications(repo).items() if held.get(key) != entry
+    }
 
 
 def justification_for(change: Change, justifications: dict[str, dict]) -> str:

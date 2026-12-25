@@ -7,7 +7,7 @@ use soyeht_client::{
     CLIENT_NAME, Command, Connection, Effect, Engine, Error, Event, State,
     attachments::{Draft, Source},
     autostart::Autostart,
-    editor::selection::Motion,
+    editor::{EditorCommand, selection::Motion},
 };
 use soyeht_platform::local::Listener;
 use soyeht_protocol::{ErrorKind, EventName, PromptAttachmentKind, error_code, frame::Frame};
@@ -389,6 +389,7 @@ fn opening_a_pane_is_answered_with_its_ticket_and_a_failure_releases_it() {
     engine
         .send(Command::CreateTerminal {
             workspace_id: "w1".into(),
+            harness: None,
             cwd: None,
             ticket: 5,
         })
@@ -403,6 +404,7 @@ fn opening_a_pane_is_answered_with_its_ticket_and_a_failure_releases_it() {
     engine
         .send(Command::CreateTerminal {
             workspace_id: "w1".into(),
+            harness: None,
             cwd: None,
             ticket: 6,
         })
@@ -637,16 +639,17 @@ fn page_text(state: &State) -> String {
     file.page.as_ref().unwrap().text(0).to_owned()
 }
 
-#[test]
-fn a_file_is_opened_edited_to_the_revision_the_engine_gave_and_saved() {
-    let (engine, inbox, mut remote, path) = connected("editor");
-    let mut state = State::default();
-    state.apply(next(&inbox));
-
-    dispatch(&engine, state.editor_open("w1", "main.rs", true));
+/// Opens `main.rs`, holding `hi`, in the pane `e1`, answering as the engine. Returns the request,
+/// the pane and what the answer made the client do.
+fn open_main_rs(
+    engine: &Engine,
+    inbox: &async_channel::Receiver<Event>,
+    remote: &mut FakeEngine,
+    state: &mut State,
+) -> (Value, Value, Vec<Effect>) {
+    state.apply(next(inbox));
+    dispatch(engine, state.editor_open("w1", "main.rs", true));
     let open = remote.expect("file.open");
-    assert_eq!(open["params"]["path"], "main.rs");
-    assert_eq!(open["params"]["preview"], true);
     let pane = json!({"paneId": "e1", "workspaceId": "w1", "name": "main.rs", "cwd": "/work",
         "mode": "editor", "state": "idle", "source": "none", "confidence": 0.0, "phrase": "",
         "generation": 1, "cols": 80, "rows": 24, "record": false});
@@ -654,7 +657,17 @@ fn a_file_is_opened_edited_to_the_revision_the_engine_gave_and_saved() {
         &open,
         json!({"file": document(1, false), "pane": pane, "viewport": read_of(1, false, "hi")}),
     );
-    let effects = state.apply(next(&inbox));
+    let effects = state.apply(next(inbox));
+    (open, pane, effects)
+}
+
+#[test]
+fn a_file_is_opened_edited_to_the_revision_the_engine_gave_and_saved() {
+    let (engine, inbox, mut remote, path) = connected("editor");
+    let mut state = State::default();
+    let (open, _, effects) = open_main_rs(&engine, &inbox, &mut remote, &mut state);
+    assert_eq!(open["params"]["path"], "main.rs");
+    assert_eq!(open["params"]["preview"], true);
     assert!(effects.contains(&Effect::FocusPane("e1".into())));
     assert_eq!(page_text(&state), "hi");
 
@@ -684,6 +697,78 @@ fn a_file_is_opened_edited_to_the_revision_the_engine_gave_and_saved() {
     remote.reply(&second, read_of(2, false, "hi!"));
     state.apply(next(&inbox));
     assert!(!state.editors.file_of_pane("e1").unwrap().doc.dirty);
+
+    finish(&engine, remote, &path);
+}
+
+#[test]
+fn a_write_the_engine_never_answered_reaches_the_engine_that_starts_next_as_it_was() {
+    let (listener, path) = listen("resend");
+    let (engine, inbox) = Engine::start(path.clone());
+    let mut remote = FakeEngine::accept(&listener);
+    remote.handshake();
+    let mut state = State::default();
+    let (_, pane, _) = open_main_rs(&engine, &inbox, &mut remote, &mut state);
+    dispatch(&engine, state.editors.insert("e1", "!"));
+    let write = remote.expect("file.write");
+
+    // The engine goes away without answering, and another one listens where it did.
+    drop(remote);
+    let mut second = FakeEngine::accept(&listener);
+    second.handshake_offering(
+        &[],
+        &[
+            ("panes", json!([pane])),
+            ("files", json!([document(1, false)])),
+        ],
+    );
+    loop {
+        let event = next(&inbox);
+        let connected = matches!(event, Event::Connected(_));
+        dispatch(&engine, state.apply(event));
+        if connected {
+            break;
+        }
+    }
+    let again = std::iter::repeat_with(|| second.request())
+        .find(|request| request["method"] == "file.write")
+        .unwrap();
+    assert_eq!(again["params"], write["params"]);
+    assert_eq!(page_text(&state), "!hi");
+
+    finish(&engine, second, &path);
+}
+
+#[test]
+fn a_write_sent_again_waits_without_holding_back_what_is_sent_after_it() {
+    let (engine, inbox, mut remote, path) = connected("delayed");
+    next(&inbox);
+    let write = |after| {
+        Command::Editor(EditorCommand::Write {
+            file_id: "f1".into(),
+            base: "1".into(),
+            edits: Vec::new(),
+            key: "k".into(),
+            send: 2,
+            after,
+        })
+    };
+    engine
+        .send(write(std::time::Duration::from_millis(300)))
+        .unwrap();
+    // A command of the same queue as the write.
+    engine
+        .send(Command::Resize {
+            pane_id: "t1".into(),
+            rows: 30,
+            cols: 90,
+        })
+        .unwrap();
+    let first = remote.request();
+    assert_eq!(first["method"], "pane.resize");
+    remote.refuse(&first, "not_found", error_code(&ErrorKind::NotFound), "no");
+    let second = remote.request();
+    assert_eq!(second["method"], "file.write");
 
     finish(&engine, remote, &path);
 }

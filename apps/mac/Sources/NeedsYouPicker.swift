@@ -1,8 +1,9 @@
 import SoyehtClient
 import SwiftUI
 
-/// The needs-you inbox (contract 24): every agent pane of every workspace, with its state and one
-/// line. The rules are `NeedsYouPolicy`; this draws the rows and forwards the keys.
+/// The needs-you inbox (contract 24): every agent pane of every workspace, and every terminal whose
+/// harness tells its state, with that state and one line. The rules are `NeedsYouPolicy`; this draws
+/// the rows and forwards the keys.
 struct NeedsYouPicker: View {
   @Bindable var client: EngineClient
   let onOpen: (NeedsYouRow) -> Void
@@ -36,11 +37,13 @@ struct NeedsYouPicker: View {
         .onKeyPress(.tab) { cycleFilter() }
         .onSubmit { if let row = chosen(in: rows) { onOpen(row) } }
         .accessibilityIdentifier("needs-you-search")
+        .keepsHostPathsOut(of: $query, for: client)
       list(rows)
     }
     .padding(MacTheme.Space.x14)
-    .frame(width: DesignTokens.Layout.needsYouPickerWidth)
+    .frame(maxWidth: .infinity)
     .floatingSurface(.sheet)
+    .macCover(.needsYou)
     .task {
       // The overlay is inserted in the same update that shows it: focus the field once it exists.
       await Task.yield()
@@ -55,7 +58,7 @@ struct NeedsYouPicker: View {
   private var header: some View {
     HStack(spacing: MacTheme.Space.x8) {
       Text("Needs you")
-        .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
+        .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold)).lineLimit(1)
       Spacer()
       ForEach(NeedsYouFilter.allCases, id: \.self) { option in
         Button(option.title) { filter = option }
@@ -116,9 +119,11 @@ struct NeedsYouPicker: View {
 }
 
 /// A row of the needs-you picker (contract 24): the state dot, `workspace · pane` over what the
-/// agent said, and the state's word. The row the keyboard is on has the `hover` fill and a check at
-/// its trailing edge, never a fill of its own; every row keeps the room for the check so the
-/// states line up (ADR 0191, as `FloatingMenuRow` and the Windows and Linux app draw it).
+/// agent said, and the state's word. Choosing it opens the pane, which is all it does: a request is
+/// answered in the pane, and a terminal's in the terminal (section 1.1). The row the keyboard is on
+/// has the `hover` fill and a check at its trailing edge, never a fill of its own; every row keeps
+/// the room for the check so the states line up (ADR 0191, as `FloatingMenuRow` and the Windows and
+/// Linux app draw it).
 struct NeedsYouRowView: View {
   let row: NeedsYouRow
   let isChosen: Bool
@@ -141,7 +146,7 @@ struct NeedsYouRowView: View {
         Spacer(minLength: MacTheme.Space.x8)
         Text(row.state.label)
           .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .semibold))
-          .foregroundStyle(MacTheme.muted)
+          .foregroundStyle(MacTheme.muted).fixedSize()
         check
       }
       .padding(.horizontal, MacTheme.Space.x10)
@@ -182,11 +187,14 @@ struct NeedsYouHost: ViewModifier {
   @Bindable var client: EngineClient
   let onOpen: (NeedsYouRow) -> Void
   @State private var shown = false
+  @State private var owner = UUID()
   @Environment(PaneMenuAvailability.self) private var menu
 
   func body(content: Content) -> some View {
     content
-      .onChange(of: shown) { _, shown in menu.reportNeedsYou(shown: shown) }
+      .onAppear { menu.reportNeedsYou(shown: shown, by: owner) }
+      .onChange(of: shown) { _, shown in menu.reportNeedsYou(shown: shown, by: owner) }
+      .onDisappear { menu.reportNeedsYou(shown: false, by: owner) }
       .onReceive(NotificationCenter.default.publisher(for: .showSoyehtNeedsYou)) { _ in
         shown.toggle()
       }

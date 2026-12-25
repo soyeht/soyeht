@@ -14,7 +14,8 @@ use crate::{
 use soyeht_platform::{
     fs::{LockError, PTYD_LOCK, lock_singleton},
     local::{BindError, ProvedListener, Stream, peer_is_same_user, remove_proved},
-    log,
+    log::{self, repeats::Repeats},
+    program::Stop,
 };
 use soyeht_protocol::{
     frame::{read_json, write_json},
@@ -41,7 +42,6 @@ mod test_rig;
 mod watch;
 
 use close::{close_answer, close_many_answer, record_exit};
-use spawn::execute_spawn;
 use watch::{Watchers, hello_refusal, welcome};
 
 struct Live {
@@ -59,6 +59,19 @@ struct Live {
     /// Whether the last read of what the terminal runs failed, so a failure that repeats is logged
     /// once and its end is noticed (AGENTS.md, logging).
     foreground_unreadable: AtomicBool,
+    /// Whether anything still holds the descriptors of the process ([`Closing::held`]). The last
+    /// field, because fields are dropped in order: it goes once the descriptors above are closed.
+    /// True once a start has waited for them as long as one may, in vain (`close::waited_out`).
+    held: Arc<AtomicBool>,
+}
+
+/// A process a close is ending or has ended.
+struct Closing {
+    live: Weak<Live>,
+    /// Alive until every descriptor the supervisor had for the process is closed. That is later
+    /// than the answer of the close: the threads that read its output and waited for its exit let
+    /// go of theirs when they next run.
+    held: Weak<AtomicBool>,
 }
 
 struct OutputState {
@@ -76,7 +89,7 @@ struct State {
     registry: Registry,
     live: BTreeMap<String, Arc<Live>>,
     /// The processes a close is ending, until nothing holds them any more.
-    closing: BTreeMap<String, Weak<Live>>,
+    closing: BTreeMap<String, Closing>,
     active: Option<(String, Stream)>,
     inputs: BTreeMap<String, (String, String, usize)>,
     watchers: Arc<Watchers>,
@@ -118,12 +131,21 @@ fn refuse(stream: &mut Stream, kind: &str, message: &str) -> Result<()> {
     send(stream, &error(kind, message))
 }
 
-pub fn run(directory: &Path) -> Result<()> {
+/// Serves the engine until it fails. `when_alone` is called once no other supervisor serves
+/// `directory`, before anything else is done there: what they share, the log, is this one's from
+/// then on. `before_exit` is called before the process ends any other way than by returning from
+/// here.
+pub fn run(
+    directory: &Path,
+    when_alone: impl FnOnce(),
+    before_exit: impl FnOnce() + Send + 'static,
+) -> Result<()> {
     let _lock = match lock_singleton(directory, PTYD_LOCK) {
         Ok(lock) => lock,
         Err(LockError::Held) => return Err(Error::AlreadyRunning),
         Err(LockError::Io(error)) => return Err(error.into()),
     };
+    when_alone();
     let endpoint = directory.join(PTYD_SOCKET);
     // Every connection proves that it can read the secret file beside the socket before the first
     // frame is read (ADR 0160); the engine is the one client that can.
@@ -134,17 +156,17 @@ pub fn run(directory: &Path) -> Result<()> {
     };
     let gone_endpoint = endpoint.clone();
     let _endpoint = EndpointFile(endpoint);
-    // The app that holds this program was deleted: end, with the terminals, as the registration
-    // of the program no longer restarts it (ADR 0130; macOS only, `program::on_gone`).
+    // The app or package that holds this program was deleted: end, with the terminals, as the
+    // registration of the program no longer restarts it (ADR 0130; not on Windows,
+    // `program::on_gone`).
     end_when_program_is_gone(soyeht_platform::program::on_gone, gone_endpoint, || {
-        std::process::exit(0)
+        let status = soyeht_process::leave(Stop::ProgramGone);
+        before_exit();
+        std::process::exit(i32::from(status))
     });
     let registry = Registry::load(directory)?;
     let state = Arc::new(Mutex::new(State::new(directory.to_owned(), registry)));
-    println!(
-        "{}",
-        log::record("ptyd.ready", &[("version", &VERSION.to_string())])
-    );
+    log::event("ptyd.ready", &[("version", &VERSION.to_string())]);
     loop {
         let stream = listener.accept()?;
         // The socket's mode and directory keep other users out; this does not depend on them.
@@ -155,11 +177,15 @@ pub fn run(directory: &Path) -> Result<()> {
         let state = Arc::clone(&state);
         thread::spawn(move || {
             if let Err(error) = linger::after(stream, |stream| connection(stream, state)) {
-                log::failure("ptyd.connection_failed", &error);
+                CONNECTION_FAILURES.failure(&error);
             }
         });
     }
 }
+
+/// The connections that ended with an error. A client can open one after another, so they are
+/// counted and not logged one by one.
+static CONNECTION_FAILURES: Repeats = Repeats::new("ptyd.connection_failed");
 
 /// The `reason` of `ptyd.connection_refused` for a peer that runs as another user. These are log
 /// reasons, not wire kinds (`wire_kind` is what `Response::Error` carries).
@@ -263,9 +289,7 @@ fn connection(stream: &mut Stream, shared: Arc<Mutex<State>>) -> Result<()> {
             // Asked with the state released: it can wait for the user's service manager.
             session.before(&request);
             let mut state = lock(&shared, "state")?;
-            if state.active.as_ref().map(|(id, _)| id.as_str()) != Some(connection_id.as_str()) {
-                return Err(Error::ConnectionSuperseded);
-            }
+            still_active(&state, &connection_id)?;
             let response = match request {
                 // What the terminals run is read with the state released: on Windows it opens a
                 // handle per process of a job, which must not stall the terminals' input and output.
@@ -278,8 +302,13 @@ fn connection(stream: &mut Stream, shared: Arc<Mutex<State>>) -> Result<()> {
                 // and output, and every other request, go on meanwhile.
                 Request::Close { instance_id } => close_answer(state, &[instance_id]),
                 Request::CloseMany { instance_ids } => close_many_answer(state, &instance_ids),
+                // A start that finds no descriptor waits, with the state released, for the ones a
+                // close is giving back.
+                Request::Spawn(config) => {
+                    spawn::answer(state, &shared, &connection_id, &config, &session)?
+                }
                 request => {
-                    let response = execute(&mut state, &shared, request, &session)
+                    let response = execute(&mut state, request)
                         .unwrap_or_else(|e| error(wire_kind::OPERATION_FAILED, &e.to_string()));
                     drop(state);
                     response
@@ -290,22 +319,28 @@ fn connection(stream: &mut Stream, shared: Arc<Mutex<State>>) -> Result<()> {
         Ok(())
     })();
     let mut state = lock(&shared, "state")?;
-    if state.active.as_ref().map(|(id, _)| id.as_str()) == Some(connection_id.as_str()) {
+    if still_active(&state, &connection_id).is_ok() {
         state.active = None;
     }
     result
 }
 
-fn execute(
-    state: &mut State,
-    shared: &Arc<Mutex<State>>,
-    request: Request,
-    session: &Session,
-) -> Result<Response> {
+/// Refuses to go on for a connection that a newer engine's has replaced.
+fn still_active(state: &State, connection_id: &str) -> Result<()> {
+    match &state.active {
+        Some((active, _)) if active == connection_id => Ok(()),
+        _ => Err(Error::ConnectionSuperseded),
+    }
+}
+
+fn execute(state: &mut State, request: Request) -> Result<Response> {
     match request {
         Request::Hello { .. } => execute_hello(),
         Request::List => execute_list(state),
-        Request::Spawn(config) => execute_spawn(state, shared, config, session),
+        Request::Spawn(_) => Ok(error(
+            wire_kind::OPERATION_FAILED,
+            "a start is answered outside the state",
+        )),
         Request::Kill { instance_id } => execute_kill(state, &instance_id),
         Request::Close { .. } | Request::CloseMany { .. } => Ok(error(
             wire_kind::OPERATION_FAILED,
@@ -536,6 +571,9 @@ fn start_readers(mut reader: Output, live: Arc<Live>, shared: Arc<Mutex<State>>,
                 Err(_) => break,
             }
         }
+        // Closed before the thread lets go of the process, which says that nothing holds it
+        // (`Live::held`).
+        drop(reader);
         reading.mark_read_done();
     });
     thread::spawn(move || {

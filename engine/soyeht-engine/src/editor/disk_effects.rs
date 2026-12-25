@@ -194,7 +194,7 @@ impl Service {
 const JOB_PREFIX: &str = "editor.disk:";
 const CLOSE_PREFIX: &str = "editor.close:";
 
-fn job_key(file_id: &str) -> String {
+pub(super) fn job_key(file_id: &str) -> String {
     format!("{JOB_PREFIX}{file_id}")
 }
 
@@ -539,7 +539,6 @@ impl Core {
         file.revision = current_revision;
         file.disk_revision = next_revision(file.disk_revision)?;
         file.disk_text = written.clone();
-        file.conflict_text = None;
         file.updated_ms = now;
         if file.draft_text.as_deref() == Some(&*written) {
             file.draft_text = None;

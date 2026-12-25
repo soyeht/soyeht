@@ -1,7 +1,8 @@
 use super::{
     Changes,
     batch::Earlier,
-    native_error,
+    effects::FileWork,
+    prompt_files,
     purpose::Purpose,
     questions, responses, sign_in,
     state::{Phase, State},
@@ -11,24 +12,18 @@ use crate::{
     core::Core,
     errors::{self, Result},
     ports::{Clock, StorePort},
-    streak::{Streak, first_failure, recovered},
 };
 use serde_json::{Value, json};
-use soyeht_acp::{
-    Message, RpcError,
-    prompt::{self, PromptFile},
-    rpc::Record as NativeRecord,
-};
+use soyeht_acp::{Message, RpcError, rpc::Record as NativeRecord};
 use soyeht_protocol::{
     PaneState, ProbeCapability, ProbeResult, PromptItem, TranscriptKind, TranscriptRole,
     ndjson::Decoder,
 };
 use soyeht_ptyd::wire::Request;
-use std::sync::{Arc, Mutex};
-use uuid::Uuid;
+use std::sync::Arc;
 
 /// How long a probe may stay silent before the agent restarts without its answers.
-const PROBE_DEADLINE_MS: i64 = 10_000;
+const PROBE_DEADLINE_MS: i64 = soyeht_protocol::limits::PROBE_TIMEOUT_SEC as i64 * 1000;
 
 fn next_prompt<S: StorePort, C: Clock + ?Sized>(
     store: &S,
@@ -40,69 +35,6 @@ fn next_prompt<S: StorePort, C: Clock + ?Sized>(
     let open = store.agent_open_requests(pane).map_err(errors::storage)?;
     let next = state.take_next(generation, clock.now_ms(), !open.is_empty())?;
     Ok((open, next))
-}
-
-/// The `session/prompt` parameters for a queued prompt of the pane named `pane_name`. Only files
-/// this agent could take inline are read; a file that is gone or too large is linked.
-fn prompt_payload(
-    state: &super::state::State,
-    session: &str,
-    prompt: &PromptItem,
-    pane_name: &str,
-) -> Result<Value> {
-    let capabilities = state
-        .initialized
-        .as_ref()
-        .map(|initialized| initialized.prompt_capabilities)
-        .unwrap_or_default();
-    let files = prompt
-        .attachments
-        .iter()
-        .flatten()
-        .map(PromptFile::from_attachment)
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(native_error)?;
-    let contents: Vec<_> = files
-        .iter()
-        .map(|file| {
-            file.needs_contents(capabilities)
-                .then(|| read_inline_candidate(file.path))
-                .flatten()
-        })
-        .collect();
-    let files: Vec<_> = files
-        .into_iter()
-        .zip(contents.iter().map(Option::as_deref))
-        .collect();
-    prompt::prompt_with_files(
-        session,
-        &super::peer::native_text(prompt, pane_name),
-        &files,
-        capabilities,
-    )
-    .map_err(native_error)
-}
-
-/// The bytes of an attachment to send inline, when it is small enough and readable. One that
-/// cannot be read goes by reference instead; the first such failure, and each change of kind, is
-/// logged.
-fn read_inline_candidate(path: &str) -> Option<Vec<u8>> {
-    use soyeht_platform::log::{self, Failure as _};
-    use std::io::Read;
-    static UNREADABLE: Mutex<Streak> = Mutex::new(Streak::once());
-    let mut bytes = Vec::new();
-    let read = std::fs::File::open(path).and_then(|file| {
-        file.take(soyeht_protocol::limits::ACP_MESSAGE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-    });
-    if let Err(error) = read {
-        if first_failure(&UNREADABLE, &error.failure_kind()) {
-            log::failure("engine.attachment_read_failed", &error);
-        }
-        return None;
-    }
-    recovered(&UNREADABLE);
-    (bytes.len() <= soyeht_protocol::limits::ACP_MESSAGE_BYTES).then_some(bytes)
 }
 
 #[derive(Clone, Copy)]
@@ -192,7 +124,7 @@ impl Core {
                 true
             }
             Message::Notification { method, params } => {
-                if method == "session/update" {
+                if method == soyeht_acp::session::UPDATE {
                     let observed = updates::update(
                         &self.store,
                         pane,
@@ -233,10 +165,7 @@ impl Core {
                     }
                     // Receipt and native outbox were committed together. The
                     // outbox resumes its byte offset instead of sending twice.
-                } else if matches!(
-                    method.as_str(),
-                    "session/request_permission" | "elicitation/create"
-                ) {
+                } else if questions::asks_the_person(&method) {
                     changes = self.receive_question(context, id, &method, params, state, saved)?;
                 } else if matches!(
                     method.as_str(),
@@ -477,6 +406,11 @@ impl Core {
         if self.agents.require(pane)?.is_settled(self.now_ms()) {
             return Ok(());
         }
+        self.advance_pass(pane)
+    }
+
+    /// What an agent that is not at rest does next: the only way to the start of a queued prompt.
+    pub(super) fn advance_pass(&mut self, pane: &str) -> Result<()> {
         let revision = self.agents.require(pane)?.idle.revision();
         if !self.check_agent_deadlines(pane)? {
             return Ok(());
@@ -497,16 +431,7 @@ impl Core {
         }
         let mut saved = self.pane(pane)?.stored.clone();
         let mut state = self.agent_state(pane)?;
-        saved.instance_key = Uuid::new_v4().to_string();
-        saved.pane.generation = saved
-            .pane
-            .generation
-            .checked_add(1)
-            .ok_or_else(|| errors::internal("Pane generation exhausted"))?;
-        saved.instance_id = None;
-        saved.supervisor_id = None;
-        saved.pane.pid = None;
-        saved.sequence_base = self.pane(pane)?.screen.next_offset();
+        super::reset::next_process(&mut saved, self.pane(pane)?.screen.next_offset())?;
         state.client = Default::default();
         state.initialized = None;
         state.options = Default::default();
@@ -514,7 +439,7 @@ impl Core {
         state.probe_started_ms = None;
         state.acknowledged_offset = 0;
         state.discard_until_newline = false;
-        state.open_messages.clear();
+        state.forget_open_messages();
         state.replay_role = None;
         state.release_held_updates();
         state.phase = Phase::Initializing;
@@ -588,12 +513,20 @@ impl Core {
     }
 
     /// Answers the open questions that a rule decides or whose time ran out.
-    fn decide_open_questions(&mut self, pane: &str, state: &mut State) -> Result<()> {
+    pub(super) fn decide_open_questions(&mut self, pane: &str, state: &mut State) -> Result<()> {
         let open = self
             .store
             .agent_open_requests(pane)
             .map_err(errors::storage)?;
+        // A file request whose work runs, or waits behind it, is answered by that work.
+        let files = self.file_work_of(pane)?;
         for request in &open {
+            if files != FileWork::Idle && request.method.starts_with("fs/") {
+                if files == FileWork::Stuck {
+                    self.answer_stuck_file_request(request)?;
+                }
+                continue;
+            }
             let selected = questions::automatic(state, request, &self.pane(pane)?.stored.pane.cwd)?;
             let expired = request.expires_ms <= self.now_ms();
             if !expired && selected.is_none() {
@@ -626,6 +559,8 @@ impl Core {
     /// Sends the next queued prompt, and shows the pane as working while one is active.
     fn start_next_prompt(&mut self, pane: &str, mut state: State) -> Result<()> {
         let mut saved = self.pane(pane)?.stored.clone();
+        // The hold of a draft whose reports stopped ends with this pass.
+        let hold_ended = state.expire_draft(self.now_ms());
         let (open, next) = next_prompt(
             &self.store,
             self.clock.as_ref(),
@@ -633,10 +568,20 @@ impl Core {
             saved.pane.generation,
             &mut state,
         )?;
+        let contents = match &next {
+            None => Vec::new(),
+            Some(prompt) => {
+                let generation = saved.pane.generation;
+                match prompt_files::contents(self, (pane, generation), &state, prompt)? {
+                    Some(contents) => contents,
+                    // Nothing changed yet: the prompt is still the next one of the queue.
+                    None => return Ok(()),
+                }
+            }
+        };
         if open.is_empty() && saved.pane.state == PaneState::WaitingForYou && state.active.is_some()
         {
-            saved.pane.state = PaneState::Working;
-            saved.pane.phrase = "Agent is working".into();
+            super::show_working(&mut saved.pane);
             self.commit_agent(
                 saved.clone(),
                 state.clone(),
@@ -646,6 +591,9 @@ impl Core {
             )?;
         }
         let Some(prompt) = next else {
+            if hold_ended {
+                super::draft::commit_ended(self, pane, state)?;
+            }
             return Ok(());
         };
         let session = state
@@ -658,7 +606,8 @@ impl Core {
             .events
             .push(super::methods::queued(pane, &state, self.now_ms(), None)?);
         sign_in::record_started(&mut state, saved.pane.generation, &prompt, &mut changes)?;
-        let payload = prompt_payload(&state, &session, &prompt, &saved.pane.name)?;
+        let payload =
+            prompt_files::payload(&state, &session, &prompt, &saved.pane.name, &contents)?;
         let payload = super::persona::ahead_of(
             &self.store,
             &mut state,
@@ -673,8 +622,7 @@ impl Core {
             &Purpose::identified(&prompt.prompt_id),
             self.now_ms(),
         )?;
-        saved.pane.state = PaneState::Working;
-        saved.pane.phrase = "Agent is working".into();
+        super::show_working(&mut saved.pane);
         self.commit_agent(saved, state, changes, None, json!({}))?;
         Ok(())
     }

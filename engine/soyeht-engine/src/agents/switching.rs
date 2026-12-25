@@ -3,38 +3,51 @@
 //! The original process and checkpoint remain authoritative while a candidate
 //! initializes beside it. Only a candidate that has opened a native session,
 //! accepted requested configuration, and accepted the bounded continuation
-//! package may replace the pane's durable runtime.
+//! package may replace the pane's durable runtime. It has accepted the package
+//! at the first sign that it took it (`acceptance`), not when it has answered it:
+//! the answer is the first turn of the pane on its new agent.
 
 use super::{
     Changes, adapter_directory,
     harness_sign_in::{self, SignInChange},
     naming, native_error,
     pending::{Completion, UserOperation},
+    preparation::prepare_harness,
+    registry::{self, PreparedHarness},
     state::{HarnessSwitchCheckpoint, InternalContinuation, Phase, RetiredAgentProcess, State},
     transcript, user_cli,
 };
 use crate::supervisor_handle::Supervisor;
 use crate::{
     core::Core,
+    dispatch::Outcome,
     errors::{self, Result},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use candidate::decode_candidate_output;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use soyeht_acp::{Message, config::Options, rpc::decode, session};
 use soyeht_platform::log::{self, Failure as _};
 use soyeht_protocol::{
-    ConfigValue, PaneHarnessSwitchParams, PaneState, StateSource, TranscriptKind, TranscriptRole,
-    event, limits, method::PANE_HARNESS_SWITCH, ndjson::Decoder,
+    ConfigValue, PaneHarnessSwitchParams, PaneState, PromptItem, PromptOrigin, PromptStatus,
+    StateSource, TranscriptKind, TranscriptRole, event, limits, method::PANE_HARNESS_SWITCH,
+    ndjson::Decoder,
 };
 use soyeht_ptyd::wire::{Instance, ProcessKind, Request, Response, Spawn};
-use std::time::{Duration, Instant};
+use stages::{Stage, Stages};
+use std::{
+    mem::discriminant,
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 
+mod acceptance;
 mod candidate;
 mod commit;
+mod stages;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// The `reason` of the queue events a switch publishes: the person's own choice holds the queue
 /// while the new session starts, and the end of the switch gives it back.
@@ -66,12 +79,12 @@ fn queue_released(
         .collect()
 }
 
-/// How long a switch waits for the candidate to become ready (`harnessSwitchTimeoutSec`) before
-/// it is abandoned and the original session is restored. Until then the pane is locked: it
-/// accepts no prompt, configuration change or close, and the switch cannot be cancelled
-/// (ADR 0126). The value covers a harness that starts cold, which has taken 30 to 35 seconds. It
-/// is not the wait the engine gives an open, which has no deadline and only turns to `no_signal`
-/// after `noSignalSec`.
+/// How long a switch waits for the candidate to start and take the continuation package
+/// (`harnessSwitchTimeoutSec`) before it is abandoned and the original session is restored. Until
+/// then the pane is locked: it accepts no prompt, configuration change or close, and the switch
+/// cannot be cancelled (ADR 0126). It says nothing of the turn that answers the package. The value
+/// covers a harness that starts cold, which has taken 30 to 35 seconds. It is not the wait the
+/// engine gives an open, which has no deadline and only turns to `no_signal` after `noSignalSec`.
 const SWITCH_TIMEOUT: Duration = Duration::from_secs(limits::HARNESS_SWITCH_TIMEOUT_SEC as u64);
 
 pub(crate) struct HarnessSwitchRuntime {
@@ -80,6 +93,7 @@ pub(crate) struct HarnessSwitchRuntime {
     binary_digest: String,
     candidate: Option<Candidate>,
     deadline: Instant,
+    stages: Stages,
 }
 
 struct Candidate {
@@ -88,6 +102,9 @@ struct Candidate {
     state: State,
     decoder: Decoder,
     raw_output: Vec<u8>,
+    /// Where the next record of its output starts, after the last one the switch took in: what
+    /// follows is the pane's to read once the switch commits.
+    consumed: u64,
     phase: CandidatePhase,
     /// The new harness's preferred mode, used when it does not offer the
     /// mode the pane kept from the previous harness.
@@ -98,12 +115,26 @@ struct Candidate {
     outgoing: Option<Message>,
 }
 
+impl HarnessSwitchRuntime {
+    /// The process of the candidate, once it has been started.
+    pub(crate) fn candidate_pid(&self) -> Option<u32> {
+        self.candidate
+            .as_ref()
+            .map(|candidate| candidate.instance.pid)
+    }
+}
+
 /// A candidate whose process has not been started yet.
 struct Draft {
     saved: crate::model::StoredPane,
     state: State,
     default_mode: Option<String>,
     initialize: Message,
+}
+
+fn switch_params(raw: &Value) -> Result<PaneHarnessSwitchParams> {
+    serde_json::from_value(raw.clone())
+        .map_err(|_| errors::invalid("Invalid harness switch parameters"))
 }
 
 /// The job of the step of the switch of `pane`.
@@ -121,20 +152,47 @@ enum CandidatePhase {
         desired: ConfigValue,
         remaining: Vec<(String, String)>,
     },
-    Continuing {
-        incorporated_pending: Vec<String>,
-    },
+    /// Given the continuation package, which it has not taken yet.
+    Continuing(FirstTurn),
+}
+
+/// The turn that answers the continuation package: the first of the pane on its new agent.
+#[derive(Clone)]
+struct FirstTurn {
+    prompt: PromptItem,
+    /// The queued prompts the package took in.
+    carried: Vec<String>,
+    sent_at_ms: i64,
 }
 
 impl Core {
-    pub fn agent_harness_switch(&mut self, connection: &str, raw: &Value) -> Result<Value> {
-        let params: PaneHarnessSwitchParams = serde_json::from_value(raw.clone())
-            .map_err(|_| errors::invalid("Invalid harness switch parameters"))?;
-        if let Some(result) = self.repeated_mutation(connection, PANE_HARNESS_SWITCH, raw)? {
-            return Ok(result);
-        }
+    /// `pane.harness.switch`: reads the program of the new harness off the lock, then starts the
+    /// switch, which answers the request when it ends.
+    pub(crate) fn pane_switch(
+        &self,
+        connection: &str,
+        request_id: Value,
+        raw: &Value,
+    ) -> Result<Outcome> {
+        let params = switch_params(raw)?;
+        self.switchable(&params)?;
+        Ok(prepare_harness(
+            self,
+            connection,
+            PANE_HARNESS_SWITCH,
+            raw,
+            move |directory| registry::prepare(directory, &params.harness),
+            move |core, connection, raw, prepared| {
+                let result = core.agent_harness_switch(connection, raw, prepared)?;
+                core.native_rpc_result(connection, request_id, PANE_HARNESS_SWITCH, raw, result)
+            },
+        ))
+    }
+
+    /// The state of the pane `params` switches, when it can be switched now.
+    fn switchable(&self, params: &PaneHarnessSwitchParams) -> Result<State> {
         let pane = params.pane_id.as_str();
-        let mut state = self.agent_state(pane)?;
+        let state = self.agent_state(pane)?;
         crate::moves::refuse_busy(&self.pane(pane)?.stored.pane)?;
         if self.agents.switch(pane).is_some()
             || state.harness_switch.is_some()
@@ -150,7 +208,23 @@ impl Core {
         if state.launch.id == params.harness {
             return Err(errors::invalid("Choose a different harness"));
         }
-        let (launch, binary_digest) = super::registry::prepare(&self.directory, &params.harness)?;
+        Ok(state)
+    }
+
+    /// Starts the switch `raw` asks for, to the harness whose program was read.
+    pub fn agent_harness_switch(
+        &mut self,
+        connection: &str,
+        raw: &Value,
+        prepared: PreparedHarness,
+    ) -> Result<Value> {
+        let params = switch_params(raw)?;
+        if let Some(result) = self.repeated_mutation(connection, PANE_HARNESS_SWITCH, raw)? {
+            return Ok(result);
+        }
+        let pane = params.pane_id.as_str();
+        let mut state = self.switchable(&params)?;
+        let (launch, binary_digest) = prepared.of(&params.harness)?;
         // A package nobody acknowledged is refused before the pane is locked for the switch.
         let acknowledging =
             self.acknowledgement_of(connection, params.acknowledged_package.as_deref(), &launch)?;
@@ -208,6 +282,7 @@ impl Core {
                 pending,
             )?
             .result;
+        let now = Instant::now();
         self.agents.set_switch(
             pane.into(),
             HarnessSwitchRuntime {
@@ -215,7 +290,8 @@ impl Core {
                 launch,
                 binary_digest,
                 candidate: None,
-                deadline: Instant::now() + SWITCH_TIMEOUT,
+                deadline: now + SWITCH_TIMEOUT,
+                stages: Stages::start(now),
             },
         );
         Ok(result)
@@ -242,12 +318,13 @@ impl Core {
             self.agents.switch(pane),
             "Harness switch runtime disappeared",
         )?;
-        if Instant::now() >= runtime.deadline {
-            return Err(errors::harness_unavailable(
-                "The selected harness did not become ready in time",
-            ));
+        let candidate = runtime.candidate.as_ref();
+        // Past the deadline nothing more is asked of the candidate, but what it said until then is
+        // read once: it may have taken the package (`finish_candidate_read`).
+        if self.switch_is_late(runtime) && candidate.is_none_or(|c| c.outgoing.is_some()) {
+            return Err(not_ready_in_time());
         }
-        if runtime.candidate.is_some() {
+        if candidate.is_some() {
             return self.begin_candidate_read(pane);
         }
         if self.agent_state(pane)?.active.is_some() {
@@ -316,6 +393,7 @@ impl Core {
             state,
             decoder: Decoder::new(0),
             raw_output: Vec::new(),
+            consumed: 0,
             phase: CandidatePhase::Initializing,
             default_mode,
             sign_in_refused: false,
@@ -327,6 +405,7 @@ impl Core {
             "Harness switch runtime disappeared",
         )?;
         runtime.candidate = Some(candidate);
+        runtime.stages.reached(Stage::CandidateStarted);
         self.confirm_candidate_writes(keys);
         self.settle_supervisor(used, written)
     }
@@ -366,8 +445,9 @@ impl Core {
         )
     }
 
-    /// Takes the candidate's answer under the lock: decodes it and takes the next step of the
-    /// handshake, or commits the switch.
+    /// Takes what the candidate said under the lock: decodes it and takes the next step of the
+    /// handshake, or commits the switch. The deadline counts only once that has been looked at, so
+    /// a candidate that took the package in time is not given up for being read late.
     fn finish_candidate_read(
         &mut self,
         pane: &str,
@@ -386,20 +466,34 @@ impl Core {
         let params = runtime.params.clone();
         let advanced = match runtime.candidate.as_mut() {
             Some(candidate) => {
-                candidate.outgoing = None;
-                self.decode_candidate_output(candidate, output).and_then(
-                    |response| match response {
-                        None => Ok(false),
-                        Some((call, response)) => self.advance_candidate_response(
-                            pane, &next_name, &params, candidate, call, response,
-                        ),
-                    },
-                )
+                let wrote = candidate.outgoing.take().is_some();
+                if wrote && matches!(candidate.phase, CandidatePhase::Continuing(_)) {
+                    runtime.stages.reached(Stage::PackageSent);
+                }
+                let (waited_in, answered) =
+                    (discriminant(&candidate.phase), candidate.phase.answered());
+                let advanced = decode_candidate_output(candidate, output).and_then(|records| {
+                    self.apply_candidate_records(pane, &next_name, &params, candidate, records)
+                });
+                let committed = matches!(advanced, Ok(true));
+                if (committed || waited_in != discriminant(&candidate.phase))
+                    && let Some(stage) = answered
+                {
+                    runtime.stages.reached(stage);
+                }
+                if committed {
+                    runtime.stages.reached(Stage::Accepted);
+                }
+                advanced
             }
             None => Err(errors::internal("Harness switch candidate disappeared")),
         };
         match advanced {
             Ok(true) => Ok(()),
+            Ok(false) if self.switch_is_late(&runtime) => {
+                self.agents.set_switch(pane.into(), runtime);
+                Err(not_ready_in_time())
+            }
             Ok(false) => {
                 self.agents.set_switch(pane.into(), runtime);
                 Ok(())
@@ -409,6 +503,10 @@ impl Core {
                 Err(error)
             }
         }
+    }
+
+    fn switch_is_late(&self, runtime: &HarnessSwitchRuntime) -> bool {
+        Instant::now() >= runtime.deadline || self.hooks.switch_time_is_over()
     }
 
     /// Ends the step of a switch: a step that failed ends the switch.
@@ -433,6 +531,7 @@ impl Core {
         let Some(mut runtime) = self.agents.take_switch(pane) else {
             return Ok(());
         };
+        runtime.stages.failed(&error);
         let mut forget = None;
         if let Some(candidate) = runtime.candidate.take() {
             self.retire_failed_candidate(pane, &candidate.instance)?;
@@ -649,6 +748,10 @@ fn requested_options(params: &PaneHarnessSwitchParams, state: &State) -> Vec<(St
     .into_iter()
     .filter_map(|(name, value)| value.map(|value| (name.into(), value.clone())))
     .collect()
+}
+
+fn not_ready_in_time() -> errors::Error {
+    errors::harness_unavailable("The selected harness did not become ready in time")
 }
 
 fn candidate_rpc_error(error: soyeht_acp::RpcError) -> errors::Error {

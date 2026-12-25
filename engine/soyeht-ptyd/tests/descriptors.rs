@@ -8,6 +8,7 @@ use std::{
     fs,
     os::unix::process::CommandExt as _,
     process::{Command, Stdio},
+    time::{Duration, Instant},
 };
 use uuid::Uuid;
 
@@ -69,18 +70,30 @@ fn shell_limits(flag: &str) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-#[test]
-fn a_spawn_with_no_descriptor_left_says_so_and_the_next_one_works_after_a_close() {
-    let (daemon, mut client) = start_with(LIMIT, true);
+/// Starts terminals until one is refused: those that started, the refusal, and how long the
+/// refused request took to be answered.
+fn fill(
+    daemon: &Daemon,
+    client: &mut soyeht_ptyd::client::Client,
+) -> (Vec<Instance>, (String, String), Duration) {
     let mut started = Vec::new();
-    let refusal = loop {
+    loop {
+        let asked = Instant::now();
         match client.request(Request::Spawn(daemon.shell())).unwrap() {
             Response::Instance(instance) => started.push(instance),
-            Response::Error { kind, message } => break (kind, message),
+            Response::Error { kind, message } => {
+                return (started, (kind, message), asked.elapsed());
+            }
             other => panic!("{other:?}"),
         }
         assert!(started.len() < 40, "the ceiling was never reached");
-    };
+    }
+}
+
+#[test]
+fn a_spawn_with_no_descriptor_left_says_so_and_the_next_one_works_after_a_close() {
+    let (daemon, mut client) = start_with(LIMIT, true);
+    let (mut started, refusal, _) = fill(&daemon, &mut client);
     assert!(!started.is_empty(), "no terminal started at all");
     assert_eq!(refusal.0, wire_kind::TOO_MANY_OPEN_FILES, "{refusal:?}");
     assert!(refusal.1.to_lowercase().contains("too many open files"));
@@ -97,6 +110,38 @@ fn a_spawn_with_no_descriptor_left_says_so_and_the_next_one_works_after_a_close(
     ));
     let again = spawn(&mut client, daemon.shell());
     assert!(!again.instance_id.is_empty());
+}
+
+/// A program the person detached keeps the closed terminal's descriptors for as long as it runs.
+/// The start that finds none left waits for them once (`REAP_LIMIT`, 2 s), and is answered before
+/// the client gives up on the request; the starts after it do not wait. Each that did would take
+/// the whole limit, so the quickest of several tells, whatever the host does to one of them.
+/// macOS takes the terminal from every program when its shell ends, so nothing is held there.
+#[test]
+fn a_closed_terminal_that_a_detached_program_holds_is_waited_for_once() {
+    const LIMIT_OF_THE_WAIT: Duration = Duration::from_secs(2);
+    let (daemon, mut client) = start_with(LIMIT, true);
+    let (config, marker) = shell_with_escaped_child(&daemon, ProcessKind::Pty);
+    let terminal = spawn(&mut client, config);
+    let escaped = wait_for_pid(&marker);
+    close(&mut client, &terminal);
+
+    let (_, refusal, first) = fill(&daemon, &mut client);
+    assert_eq!(refusal.0, wire_kind::TOO_MANY_OPEN_FILES, "{refusal:?}");
+    let again = (0..5).map(|_| {
+        let (started, refusal, took) = fill(&daemon, &mut client);
+        assert!(started.is_empty() && refusal.0 == wire_kind::TOO_MANY_OPEN_FILES);
+        took
+    });
+    let quickest = again.min().unwrap();
+    eprintln!("first refusal {first:?}, quickest of the next {quickest:?}");
+    assert!(is_running(escaped), "the detached program had ended");
+    let _ = Command::new("kill").arg(escaped.to_string()).status();
+    assert!(
+        cfg!(target_os = "macos") || first >= LIMIT_OF_THE_WAIT,
+        "it was not waited for: {first:?}"
+    );
+    assert!(quickest < LIMIT_OF_THE_WAIT, "waited again: {quickest:?}");
 }
 
 #[test]

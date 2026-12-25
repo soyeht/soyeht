@@ -4,7 +4,7 @@
 use crate::{
     Command,
     agent::{self, AgentView},
-    layout,
+    layout, new_terminal,
     state::{Connection, Effect, Expected, State, same_panes},
     switch::{HarnessSwitchView, Phase},
 };
@@ -12,9 +12,9 @@ use serde_json::Value;
 use soyeht_protocol::{
     EventName, HarnessInfo, Pane, PaneConfigChangedEvent, PaneHarnessSwitchDoneEvent, PaneMode,
     PanePermissionAnsweredEvent, PanePermissionRequestedEvent, PaneSessionLostEvent,
-    PaneSessionStartedEvent, PaneState, PaneUpdateEvent, PermissionRequest, UsageChangedEvent,
-    UsageReading, Workspace, WorkspacePaneLayoutAxis, WorkspacePaneLayoutEnvelope,
-    WorkspacePaneLayoutNode,
+    PaneSessionResetEvent, PaneSessionStartedEvent, PaneState, PaneUpdateEvent, PermissionRequest,
+    UsageChangedEvent, UsageReading, Workspace, WorkspacePaneLayoutAxis,
+    WorkspacePaneLayoutEnvelope, WorkspacePaneLayoutNode,
 };
 
 impl State {
@@ -52,13 +52,22 @@ impl State {
         crate::attention::count(&self.panes, |pane_id| self.agents.get(pane_id), workspace)
     }
 
-    /// How many agent panes need the person, as the badge of the needs-you inbox counts them (a
-    /// request or a reply nobody has read). Nothing needs them while the engine is out of reach.
+    /// What the needs-you inbox reads of the panes.
+    fn held_for_inbox(&self) -> crate::needs_you::Held<'_> {
+        crate::needs_you::Held {
+            agents: &self.agents,
+            unseen: &self.unseen,
+        }
+    }
+
+    /// How many panes need the person, as the badge of the needs-you inbox counts them (a request,
+    /// a harness that waits in a terminal or a reply nobody has read). Nothing needs them while the
+    /// engine is out of reach.
     pub fn needs_you_count(&self) -> usize {
         if self.connection != Connection::Connected {
             return 0;
         }
-        crate::needs_you::count(&self.panes, |pane_id| self.agents.get(pane_id))
+        crate::needs_you::count(&self.panes, self.held_for_inbox())
     }
 
     /// The rows of the needs-you inbox, in the order of the workspaces and their panes.
@@ -66,9 +75,7 @@ impl State {
         if self.connection != Connection::Connected {
             return Vec::new();
         }
-        crate::needs_you::rows(&self.workspaces, &self.panes, |pane_id| {
-            self.agents.get(pane_id)
-        })
+        crate::needs_you::rows(&self.workspaces, &self.panes, self.held_for_inbox())
     }
 
     /// Whether an agent of `workspace`, or of any, is working: the dot beside the badges.
@@ -215,17 +222,6 @@ impl State {
         Some(workspace_id)
     }
 
-    /// What a pane split from `pane_id` is made like: the same kind (the harness of an agent, none
-    /// for a terminal) and the folder the pane is in, when it has one.
-    pub fn split_template(&self, pane_id: &str) -> (Option<String>, Option<String>) {
-        let pane = self.pane(pane_id);
-        let harness = pane.and_then(|pane| pane.agent.as_ref().map(|agent| agent.harness.clone()));
-        let cwd = pane
-            .map(|pane| pane.cwd.clone())
-            .filter(|cwd| !cwd.is_empty());
-        (harness, cwd)
-    }
-
     /// The request that opens the pane `ticket` waits for: an agent running `harness`, else a
     /// terminal. A pane starts in the folder it is asked for (a split's: that of the pane it
     /// splits), else in the folder of its workspace, as the Mac asks.
@@ -236,24 +232,48 @@ impl State {
         cwd: Option<String>,
         ticket: u64,
     ) -> Command {
-        let cwd = cwd.or_else(|| {
-            self.workspace(&workspace_id)
-                .map(|workspace| workspace.path.clone())
-        });
         match harness {
             Some(harness) => Command::CreateAgent {
+                cwd: self.pane_folder(&workspace_id, cwd),
                 workspace_id,
                 acknowledged: self.acknowledged_package(&harness),
                 harness,
-                cwd,
                 ticket,
             },
             None => Command::CreateTerminal {
+                cwd: self.pane_folder(&workspace_id, cwd),
                 workspace_id,
-                cwd,
+                harness: None,
                 ticket,
             },
         }
+    }
+
+    /// The request that opens a terminal running `harness` in the folder of `workspace_id`, for
+    /// `ticket`; `None`, and nothing is to be created, while [`new_terminal::blocker`] stops it.
+    pub fn open_harness_terminal_request(
+        &self,
+        workspace_id: String,
+        harness: String,
+        ticket: u64,
+    ) -> Option<Command> {
+        let cwd = self.pane_folder(&workspace_id, None);
+        let directory = cwd.as_deref().unwrap_or_default();
+        new_terminal::blocker(self.harnesses(), directory, &harness)
+            .is_none()
+            .then_some(Command::CreateTerminal {
+                workspace_id,
+                harness: Some(harness),
+                cwd,
+                ticket,
+            })
+    }
+
+    fn pane_folder(&self, workspace_id: &str, cwd: Option<String>) -> Option<String> {
+        cwd.or_else(|| {
+            self.workspace(workspace_id)
+                .map(|workspace| workspace.path.clone())
+        })
     }
 
     /// The engine answered request `ticket` with the pane it opened.
@@ -355,6 +375,23 @@ impl State {
         }
     }
 
+    /// Before a snapshot's panes replace the known ones: a pane whose process changed while the
+    /// window was away may have been started over (`pane.session.reset`), and no event will say
+    /// so now, so what it holds is replaced by the page read next.
+    pub(crate) fn replace_restarted(&mut self, arriving: &[Pane]) {
+        for new in arriving {
+            let changed = self
+                .panes
+                .iter()
+                .any(|old| old.pane_id == new.pane_id && old.generation != new.generation);
+            if changed && let Some(view) = self.agents.get_mut(&new.pane_id) {
+                // What was said of the earlier process is not said of the new conversation.
+                view.notice = None;
+                view.expect_replacement();
+            }
+        }
+    }
+
     /// After a snapshot: a view for every agent pane, the permission requests the engine lists,
     /// and the loads the views need.
     pub(crate) fn adopt_agents(&mut self, requests: &[Value]) -> Vec<Effect> {
@@ -402,7 +439,10 @@ impl State {
                         to: running.to_harness.clone(),
                         phase: Phase::Switching,
                         reason: None,
+                        restored: false,
                     });
+                // An answer still on its way was lost with the old connection.
+                view.switch_request = None;
             }
         }
         for entry in requests {
@@ -478,12 +518,8 @@ impl State {
                     .get("stopReason")
                     .and_then(|reason| serde_json::from_value(reason.clone()).ok())
                     .unwrap_or(soyeht_protocol::TurnStopReason::EndTurn);
-                if let Some(view) = params
-                    .get("paneId")
-                    .and_then(Value::as_str)
-                    .and_then(|id| self.agents.get_mut(id))
-                {
-                    view.note_turn_ended(&reason);
+                if let Some(pane_id) = params.get("paneId").and_then(Value::as_str) {
+                    self.note_turn_ended(pane_id, &reason);
                 }
                 self.reload_shown_transcript(&params)
             }
@@ -509,13 +545,21 @@ impl State {
                 }
                 if let Some(view) = self.agents.get_mut(&event.pane_id) {
                     view.notice = None;
-                    // The session was loaded again: the transcript the engine keeps is the replay,
-                    // with messages of other ids, so what follows it reads the page as a new one.
-                    view.expect_read();
+                    // The session was loaded again, or started over: the transcript the engine
+                    // keeps is the replay, or nothing, so the page read next is the conversation.
+                    view.expect_replacement();
                 }
                 let mut effects = self.reload_transcript(&params);
                 effects.push(Effect::LoadHarnesses);
                 effects
+            }
+            EventName::PaneSessionReset => {
+                let event = serde_json::from_value::<PaneSessionResetEvent>(params.clone())?;
+                if let Some(view) = self.agents.get_mut(&event.pane_id) {
+                    view.notice = None;
+                    view.clear_conversation();
+                }
+                self.reload_transcript(&params)
             }
             EventName::PaneConfigChanged => {
                 let event = serde_json::from_value::<PaneConfigChangedEvent>(params)?;
@@ -658,6 +702,16 @@ impl State {
         }
     }
 
+    /// The engine took the reset this device asked for: the conversation is read again, and the
+    /// page replaces what is held.
+    pub(crate) fn conversation_started_over(&mut self, pane_id: &str) -> Vec<Effect> {
+        let Some(view) = self.agents.get_mut(pane_id) else {
+            return Vec::new();
+        };
+        view.expect_replacement();
+        vec![self.load_transcript(pane_id)]
+    }
+
     pub(crate) fn reload_transcript(&self, params: &Value) -> Vec<Effect> {
         params
             .get("paneId")
@@ -714,12 +768,14 @@ pub(crate) fn observe_turn(view: &mut AgentView, pane: &Pane) {
         .as_ref()
         .and_then(|agent| agent.active_prompt_id.as_deref());
     view.turn.observe(prompt, std::time::Instant::now());
-    if pane.state.is_turn_running() {
-        view.note_turn_running();
-    }
 }
 
 #[cfg(test)]
 mod hidden_tests;
+#[cfg(test)]
+mod session_tests;
+mod split;
+#[cfg(test)]
+mod split_tests;
 #[cfg(test)]
 mod tests;

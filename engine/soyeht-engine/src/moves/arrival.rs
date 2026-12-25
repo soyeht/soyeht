@@ -8,7 +8,7 @@
 
 use super::{artifacts::TRANSCRIPT_VERSION, status};
 use crate::{
-    agents::{mode_ceiling::ModeCeiling, state::State, transcript},
+    agents::{mode_ceiling::ModeCeiling, registry::PreparedHarness, state::State, transcript},
     core::Core,
     errors::{self, Result},
     model::{self, StoredPane},
@@ -25,7 +25,7 @@ use soyeht_protocol::{
     ProjectTrustChangedDraft, PromptItem, TranscriptKind, TranscriptMessage, TranscriptRole,
 };
 use soyeht_store::moves::{self, MoveRow};
-use soyeht_vcs::carry::{BranchKind, BranchPlan};
+use soyeht_vcs::carry::{BranchKind, BranchPlan, LfsLeft};
 use uuid::Uuid;
 
 /// The transcript artifact, as the source wrote it.
@@ -58,6 +58,10 @@ pub(super) struct Landing {
     pub(super) cwd: String,
     pub(super) plan: BranchPlan,
     pub(super) document: Document,
+    /// The large files the worktree holds as pointers, when it does.
+    pub(super) lfs: Option<LfsLeft>,
+    /// The harness of the pane, whose program was read off the lock.
+    pub(super) harness: PreparedHarness,
 }
 
 /// The messages the arrival opens with: the source's, in the order of this pane's own sequence
@@ -123,7 +127,8 @@ fn create_params(row: &MoveRow, manifest: &MoveManifest, cwd: &str) -> Result<Pa
 }
 
 /// The warnings the arrival ends with that the engine knows when it makes it.
-fn warnings(plan: &BranchPlan, trust_kept: bool) -> Vec<MoveWarning> {
+fn warnings(landing: &Landing, trust_kept: bool) -> Vec<MoveWarning> {
+    let plan = &landing.plan;
     let mut found = Vec::new();
     if plan.kind == BranchKind::MoveBranch {
         found.push(MoveWarning {
@@ -139,6 +144,13 @@ fn warnings(plan: &BranchPlan, trust_kept: bool) -> Vec<MoveWarning> {
             original: None,
         });
     }
+    if let Some(left) = &landing.lfs {
+        found.push(MoveWarning {
+            kind: MoveWarningKind::LfsPointers,
+            subject: left.server.clone(),
+            original: None,
+        });
+    }
     found
 }
 
@@ -148,7 +160,7 @@ fn warnings(plan: &BranchPlan, trust_kept: bool) -> Vec<MoveWarning> {
 pub(super) fn store(core: &mut Core, row: MoveRow, landing: Landing, trust: bool) -> Result<()> {
     let manifest = errors::required(row.manifest.clone(), "The move has no manifest")?;
     let create = create_params(&row, &manifest, &landing.cwd)?;
-    let (saved, agent, screen) = core.unstarted_agent_pane(&create)?;
+    let (saved, agent, screen) = core.unstarted_agent_pane(&create, landing.harness.clone())?;
     let session = core.directory.join("sessions").join(&saved.pane.pane_id);
     let stored = arrive(core, row, landing, trust, (saved, agent, screen));
     if stored.is_err() {
@@ -200,8 +212,12 @@ fn arrive(
     row.pane_id = Some(pane_id.clone());
     row.branch = Some(landing.plan.name.clone());
     row.updated_unix = core.now_unix();
+    let warned = warnings(&landing, trust);
     saved.pane.r#move = Some(soyeht_protocol::PaneMove {
         at: status::rfc3339(row.updated_unix),
+        // The agent has not started: the pane keeps what the target warned of until it does, and
+        // then it is the arrival's (section 10.2).
+        warnings: Some(warned.clone()).filter(|warned| !warned.is_empty()),
         ..status::pane_move(&row)
     });
     saved.pane.state = PaneState::Idle;
@@ -227,11 +243,7 @@ fn arrive(
             })?);
         }
     }
-    events.push(status::updated_with(
-        &row,
-        false,
-        Some(warnings(&landing.plan, trust)),
-    )?);
+    events.push(status::updated_with(&row, false, Some(warned))?);
     let (stored, kept) = (saved.clone(), agent.clone());
     let mutation = StorePort::mutate(
         &mut core.store,

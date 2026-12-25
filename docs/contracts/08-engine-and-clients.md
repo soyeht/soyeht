@@ -84,12 +84,20 @@ in `SECURITY.md` and is revisited after launch.
    in the message, because it could not check the engine's answer.
 3. The engine responds ONCE: `welcome {engineVersion, protocolVersion,
    connectionId, role, capabilities, dbId, engineProof?, machine?}` or an error
-   (`unauthorized`, `protocol_version_unsupported`) and closes. To a device,
+   (`unauthorized`, `protocol_version_unsupported`, and `connection_limit_reached`
+   for a device that already holds as many connections as section 8 allows) and closes. The
+   limit is checked only after the device's proof, so a device the engine does not know, or that
+   cannot prove itself, reads `unauthorized` whatever the number of connections. On
+   `unauthorized` a device stops dialling and the person pairs again (text `deviceRevoked`). On
+   `connection_limit_reached` the access is good: the device keeps it, says why (text
+   `deviceConnectionLimit`) and dials again with the reconnection backoff, which the refusal does
+   not start over. An engine from before this code answers the limit as `unauthorized` too: the
+   two cannot be told apart then, and the device shows the refused access. To a device,
    `engineProof = Ed25519(engine private key, bytes = "soyeht-engine-v1" ||
    nonce || clientNonce || engineId || 0x00 || deviceId)`. The device holds the
    engine's public key from pairing (§2.2) and closes the connection when the
    proof is absent or does not verify (`not_your_mac` on the device, which keeps
-   trying with backoff: only an engine's own refusal stops it). The vectors of
+   trying with backoff: only an engine's own `unauthorized` stops it). The vectors of
    `contracts/vectors/engine-proof.json` hold the bytes for both languages.
    `machine` names the computer the engine runs on, for a client that shows
    several engines (contract 22, section 6).
@@ -151,7 +159,16 @@ while the Mac's “Pair iPhone or iPad” window is open:
    reconnects with the normal handshake. Refusal reasons: `expired`,
    `consumed`, `bad_proof`, `denied`, `revoked`.
 `device.revoke {deviceId}` invalidates the token, closes open connections and
-removes that device's push tokens.
+removes that device's push tokens. From then on nothing its open connections send is applied (a
+request the engine had not begun, an attachment frame, a response) and nothing more is sent to them:
+no event, no terminal output, no replay, no answer, and what was queued for them is dropped unsent. A
+device that revokes itself is still sent one frame, the answer to that call, and then its connection
+closes. Only the frame being written at that moment, and what the system's own buffers already held,
+can arrive before the answer. The answer has 5 seconds from the revocation to be written, and the
+close at most 2 more: a device that does not read loses the connection without it.
+Called again for a device that is already revoked it answers the same and changes nothing: no second
+`device.revoked` event, and the 24 hours its node is refused (below) still run from the first
+revocation. Another device of the same node has its own time.
 **The person's code (ADR 0164).** On a system that cannot attest the app, the engine asks for
 an action no program of the same user can fake. The rule is chosen by platform alone, never by a
 failed attestation: `SignedApp` on macOS (everything in this section as written), `PersonsCode`
@@ -255,6 +272,19 @@ the device name's length). The Mac writes neither, and a device with none is not
   reviewer's), so the list cannot miss one; a pane the person or an agent made, or that the engine
   opened on its own for a queued task, is nobody's, and so is one made before this was recorded.
 
+`soyeht device revoke ID [--close-panes]` is the same at a terminal, for a machine with no window
+(contract 22, section 3). It asks nothing, so a script can run it. It calls `device.revoke`, then
+`device.panes.list`, and answers `device` (the device revoked; only its id if it was revoked before)
+and `openPanes`, which keep running; with `--close-panes` it closes them with `pane.close` and answers
+`closedPanes` too. An unknown id is an error that changes nothing. A pane that could not be closed, or
+a list that could not be read, is said in `incomplete` with a failing exit status: the device is revoked
+by then, and a second run finishes the rest: it lists the panes still open and, with `--close-panes`,
+closes them. Two edges. A request the engine had already begun before the revocation and finishes later
+(a task review that was reading the repository) may open its pane after the list was read, and a second
+run has it. A command run inside one of the panes it closes ends with that pane. It has no power of its
+own: who may revoke is the engine's rule (§2.2), and where only the signed app may (a Mac) it prints
+the engine's refusal and changes nothing.
+
 **The desktop client's pairing view (ADR 0164, slice 5).** The Windows and Linux app draws the place
 "iPhone or iPad" of the rail: the paired devices, each with Revoke (after "Revoke this device's
 access?"), the requests that wait while the sheet is closed with Deny, and the button "Pair a phone",
@@ -280,11 +310,24 @@ the new window's, to scan again. The app never sends `confirmTailnet` to an engi
 refusal under them, in place of a code. `contracts/vectors/pairing-approval.json` and
 `pairing-comparison.json` are passed by the client's tests.
 
+**A failure in the Mac's pairing sheet.** The window's alert is not shown while a sheet is attached, so
+the sheet says the failures of its own calls, at once and in itself. A `device.pair.start` that does not
+succeed is shown as the desktop client shows it, in place of the code and of the instruction to scan:
+`pairingUnavailable`, with the engine's own words under it, and no spinner. That stays until the
+window is asked for again, whatever else the sheet does, and the answer of a request that a later one
+superseded is dropped. A denial or a revocation
+asked from the sheet that does not succeed is said in the engine's words, and the request or the device
+stays. A call that fails after the sheet was closed is told by the window's alert, so an approval, which
+closes the sheet, is never silent. The other sheets of the Mac, iPhone and iPad that wait on the engine
+follow the same rule with one piece (`SheetFailure`). Nothing of what the engine accepts or refuses
+changes.
+
 Only the signed Soyeht app opens the window, decides a request or revokes a device, on every
 system where the engine attests it (ADR 0162, 0163): a shell, the command line, a script or a terminal a paired device opened on
 the local endpoint gets `forbidden_role` and no window opens, so it cannot put an approval prompt
-with a name of its own in front of the person. Neither the command line nor the MCP program has a
-command for any of the three. Where the engine cannot tell the app from another program and has no other rule, which today
+with a name of its own in front of the person. The MCP program has no
+command for any of the three, and the command line has one only to revoke (`soyeht device revoke`,
+above), which gets that refusal there. Where the engine cannot tell the app from another program and has no other rule, which today
 is Windows, no connection counts as the app, so a pairing is started or approved and a
 device revoked nowhere on that system until its app can prove itself (ADR 0162, which holds the open
 question). A paired device may revoke only itself (ADR 0128). Attestation does not stop a program of
@@ -344,6 +387,7 @@ only from the engine of its own computer (contract 22, section 7).
 | view everything in the workspace | yes | yes | own task/pane only | yes |
 | `pane.input` (type into raw terminal) | yes | yes | no | no |
 | `pane.prompt`, `pane.cancel`, permission, mode, config | yes | yes | no | no |
+| `pane.session.reset` (contract 19 section 6.1) | yes | yes | no | no |
 | `task.create/comment/subitem/block/release/request_review/complete` | yes | yes | own task only | yes |
 | `task.next` | no | no | yes | no |
 | `task.dispatch`, `task.unblock`, `task.list` | yes | yes | no | yes |
@@ -402,8 +446,13 @@ supervisor replaces with a new secret each time it starts (after its singleton l
 binds the socket) and removes when it stops. A client connects first, reads the file second, and
 refuses a file that is not owner-only. The engine's own socket (`engine.sock`) does not ask: the
 apps and the command line reach it with the kernel's word for who the peer is. A connection that
-fails the proof is dropped without a reply; the supervisor logs `local.proof_refused`. A socket with
-no secret file beside it is a supervisor from before the proof, not an absent one.
+fails the proof is dropped without a reply, and only then does the supervisor log
+`local.proof_refused`: the first at once, then one line at the end of each minute that had any, with
+their `count` and the `seconds` since the line before. The 2 s are for the whole exchange, however
+its bytes arrive. The limit of 256 is that of section 2.5: a client that would have proved the
+secret is dropped when 256 newer connections arrive during its own exchange, and must connect
+again. A socket with no secret file beside it is a supervisor from before the proof, not an absent
+one.
 
 ## 3. State snapshot and events without loss (R05)
 - **State change and event originate in the same database transaction.** Every
@@ -476,6 +525,8 @@ answered by any permission mode),
 `pane.config.set {configId, value}` → `{applied: bool, effective, sessionPreserved: bool}`,
 `pane.harness.switch {paneId, harness, model?, effort?, idempotencyKey}` →
 `{paneId, fromHarness, toHarness, newSessionId, markerSeq}`,
+`pane.session.reset {paneId, idempotencyKey}` → `{paneId}` (an avatar pane's conversation starts
+over, contract 19 section 6.1),
 `loop.set {paneId, prompt, interval, maxRounds, stopWhen, enabled}`,
 `pane.role.set {role: "chief"|"worker"}`,
 `pane.auth.start` → opens login or, on a signed-in pane, an account switch (contract 04 §7);
@@ -486,24 +537,53 @@ localId, generation, seq, complete`,
 `pane.stream.subscribe {paneId, from: "tail" | {streamId, offset}}` /
 `pane.stream.unsubscribe` (§6),
 `agent.message {targetPaneId | targetName, inReplyTo?, text, idempotencyKey}` →
-`{promptId, queued, messageId}` (an agent pane, or a terminal pane with its binding, queues a
-prompt in an agent pane of any workspace, contract 04 R17; exactly one of `targetPaneId` and `targetName` names the
+`{promptId, queued, messageId, delivery?, reason?}` (an agent pane, or a terminal pane with its binding, queues a
+prompt in an agent pane of any workspace, contract 04 R17, or stores a message for a terminal pane that
+runs a known harness, below; exactly one of `targetPaneId` and `targetName` names the
 recipient, a name is compared without case, accents or surrounding space; `inReplyTo` is the `m:ID`
-of the message being answered, and when it names a message the sender has open, the reply goes to
+of the message being answered, and when it names a message the sender has open (for a terminal pane, one the
+engine still keeps), the reply goes to
 the pane that sent that message, whatever workspace that pane is in and whatever panes of that name
-the sender's own workspace holds; otherwise a name that exactly one agent pane of the sender's own
-workspace carries is that pane, and when the own workspace has none or several, the agent panes of
-every workspace count and several are `invalid_params` that lists them; `inReplyTo` is only a hint,
-so a stale or unknown one is ignored; a web page and a terminal pane are never candidates for a name, and a name or an id
+the sender's own workspace holds; otherwise a name that exactly one candidate of the sender's own
+workspace carries is that pane, and when the own workspace has none or several, the candidates of
+every workspace count and several are `invalid_params` that lists them; the candidates are the agent
+panes and the terminal panes that run a known harness other than Gemini CLI (contract 29, section 2), so a
+terminal and an agent of one name are ambiguous; `inReplyTo` is only a hint, so a stale or unknown one is ignored; a web page and a
+terminal pane that runs that one, a shell or any other program are never candidates, and a name or an id
 that is one is `not_found` with the reason: a page has no recorded creator to receive messages, and
-a terminal pane cannot receive messages yet) and `agent.list` (the agent panes of every workspace
+the terminal runs no harness Soyeht knows, or one that takes no message; a sender in a terminal pane whose command
+was run by the server a harness shares between panes, or whose parent processes the engine cannot read, is
+`sender_unidentified`, on macOS and Linux, contract 29 H6) and `agent.list` (the agent panes of every workspace
 that the caller can message and the terminal panes that run a known harness (contract 05, "The harness a terminal
-pane runs"), which are named and take no message yet, its own workspace first, each as `{paneId, name, harness,
-kind, workspaceName}` with `kind` `agent` or `terminal`),
+pane runs"), its own workspace first, each as `{paneId, name, harness, kind, workspaceName, canReceive?, reason?}`
+with `kind` `agent` or `terminal`; a `terminal` item says with `canReceive` whether it takes a message and in
+`reason` why the engine cannot type one there),
 `pane.record.set {on}` (do not record this pane's screen; contract 07 §2).
 `pane.commands.list {paneId}` → `{paneId, items: [{name, description, inputHint?}]}`,
 the slash commands the harness last advertised with ACP
 `available_commands_update` (ADR 0075).
+
+**A message to a terminal pane.** What the terminals run is read before the recipient is looked for, when the
+name or the id may be a terminal's (as fresh as `agent.list`'s, contract 05). The message is stored in the
+transaction that answers, in the order the engine accepts the messages, whoever sends them, and survives a
+restart; a repeat by the same sender with the same `idempotencyKey` gives the first answer and stores nothing. In
+the answer `promptId` is the stored message, `messageId` differs from that of every stored message (one character
+longer when the short ones are crowded), and none of it is a delivery: `delivery` is `waiting` for a harness Soyeht
+started with hooks that tell its turns, with a `reason` (`behind`, `question`, else `busy`), and `held` for any other,
+whose message is the person's to paste, with a `reason`: `by_hand` for a harness the person started and
+whose state nothing tells now (every one, since what a harness reports is not used for this yet), `unverified` for
+one Soyeht started that nothing tells the turns of, which on Windows is every one. `agent.list` gives the reason of a
+held one too. No part of the engine types an agent's message yet, none offers the paste, so none is answered `typing_now`,
+and a client learns nothing of a message from the snapshot or an event: it expires unread, so the texts of the MCP
+server tell a sender to tell the person itself. A reply (`inReplyTo`) of a harness in a
+terminal pane finds the pane that wrote the message by the same rows. The same rate holds
+as for an agent pane (`agentMessagesPerWindow` for each sender and recipient). The words, once reduced, are at
+most one terminal input (`inputChunkBytes`) less the 1024 bytes kept for what the engine types around
+them; longer ones are `invalid_params` with the limit in the message, and a sender writes a file and sends its
+path. A pane has at most `terminalMessagesPending` open messages, of which one sender has at most
+`terminalMessagesPerSender`; the next is `pane_busy` with the count. A message is open at most
+`terminalMessageTtlSec`, after which it is `expired`, whether or not anyone sends again; one that ended is kept as long again, so a reply to it still
+resolves. The recipient's permission mode is not asked (the harness's own approval prompts decide).
 
 `agent.report_problem {kind, text, idempotencyKey}` → `{attentionId, message}` (an agent or chief pane,
 with or without a task: its task or its environment looks broken). `kind` is `tool_failed`,
@@ -548,7 +628,9 @@ column pairs. Mutations name a base revision when they change existing text;
 the complete shapes and limits are generated from `contracts/protocol.json`.
 `file.save` is not a mutation of the contract: it asks the engine to save now and answers with the
 document as it is (accepted, not the outcome); the outcome is `file.saved`, or `saveFailure` on the
-next `file.read` and the `file.save_failed` event.
+next `file.read` and the `file.save_failed` event. During a conflict it writes nothing unless `keep`
+says which text stays (contract 09, item 15). With `keep` the conflict has ended when it answers:
+with `disk` the document is the outcome and its text has changed, with `draft` the save follows.
 
 **Experiment (contract 05 §4)**: `experiment.record.set {paneId, on}`,
 `experiment.export {from, to}` → `{path, bytes}`, `experiment.metrics`,
@@ -561,7 +643,8 @@ closed source `not_probed | native_session`),
 `push.register|unregister`, `settings.get`/`settings.set {key, value}`
 (schema-typed keys), `skills.list {workspaceId?}` → `{items, userDirectory,
 workspaceDirectory?}` and `skills.read|create|update|delete` over the user's and
-a workspace's skill folders (ADR 0075), `engine.status` → `{version, generation,
+a workspace's skill folders (ADR 0075; while a delete removes the folder, a change of that skill is
+refused with `stale_version`), `engine.status` → `{version, generation,
 ptyd: {connected, version, generation}, db: {id, schemaVersion},
 reachability?: {remote, reason?}, keepsRunningAfterLogout?}` (the last one: contract 22,
 section 6). `engine.reachability_changed` (transient)
@@ -586,17 +669,28 @@ sends against them (ADR 0090).
   `pane.updated` or `pane.state_changed` for that pane in the same commit or after it, so a
   client that applies events in order never sees a closed pane again.
 - `pane.session_started {harness, version, sessionId, generation, options}`
+- `pane.session_reset {generation}`: the pane's conversation was started over and its transcript
+  is empty from here (contract 19 section 6.1); a client drops what it holds of it. `generation`
+  is informational. A client that was not connected gets no event: the app for Linux and Windows
+  reads again a pane whose `generation` in the snapshot changed, and the Swift replica reads again
+  every presented pane on a new connection, without comparing generations
 - `pane.state_changed {state, confidence, phrase, source}` (single enum from 05)
 - `pane.update {kind, ...}` (closed union: `agent_message_chunk`,
   `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`,
   `usage`, `terminal_output {terminalId, bytes}`, `config_option_update`,
   `subagent {subagent}`); message, thought, tool, plan and subagent updates
-  carry `subagentId` when a harness subagent owns them (contract 04 §2.7)
+  carry `subagentId` when a harness subagent owns them (contract 04 §2.7).
+  `config_option_update` carries `text`, the line the engine put in the transcript for the
+  change, when the engine sends it: a client shows that line and words none of its own; without
+  it the client adds no row and the transcript read brings it
   The engine commits the agent records it reads together, so a `pane.update` of a kind
   that carries the whole message so far (message, thought, tool, plan, usage, subagent) is
   coalesced per commit: a client must not rely on seeing the intermediate states of a message,
   only on each update holding it up to that point and the last one holding all of it.
-- `pane.turn_ended {promptId, stopReason}`, `pane.queued {n, promptIds, agentMessage?, paneName?}` (`agentMessage` and `paneName` name the sender and the recipient when the prompt is a message from another pane, ADR 0188)
+- `pane.turn_ended {promptId, stopReason}`, `pane.queued {n, promptIds, draft, agentMessage?, paneName?}` (`agentMessage` and `paneName` name the sender and the recipient when the prompt is a message from another pane, ADR 0188).
+  `promptIds` is the whole queue of the pane, in order (`n` of them), and `draft` is true while a
+  person's unsent text holds that queue, so that no automatic prompt starts (`pane.draft`,
+  contract 03 R21).
 - `pane.queue.paused {paneId, paused, reason}`,
   `pane.queue.resumed {paneId, paused}`. A steering event is introduced
   only with the proven steering method described by contract 04.
@@ -695,11 +789,16 @@ what is missing and that nothing was installed. Features that do not need Git ke
 and a later request succeeds once Git is installed),
 `file_not_text` (a file the editor was asked to open is not UTF-8 text) and `file_too_large`
 (it exceeds the editor's size limit); a client shows both in the editor pane, not as a dialog
-(ADR 0094),
+(ADR 0094). `file_too_large` is also the answer to a language request about a file with more text
+than its language server is given (contract 09, item 12); the file stays open and editable,
 `too_many_open_files` (the supervisor had no descriptor left to start a pane's process with: the
 person's panes need more open files than the limit of the supervisor allows; the pane that could
 not start says so, and a start may pass when another pane closes, ADR 0169),
+`sender_unidentified` (`agent.message` from a terminal pane: the engine cannot tell that the binding is the one of the
+pane the command runs in; the message says how to start the harness so that it can send, and nothing is stored,
+contract 29 H6, ADR 0223),
 `push_unavailable` (`push.register` while the engine cannot send alerts, §2.3; nothing is stored),
+`terminal_only` (`pane.view.say` for a pane whose screen the engine cannot know: the person types in the terminal, contract 28 §5), `harness_busy` (`pane.view.say` while the engine is not told the harness waits at its prompt: the client keeps the message and sends it when the page says `idle`, contract 28 §5), `connection_limit_reached` (the `hello` of a known device that already holds the connections of section 8, §2.1),
 `pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),
 `adapter_not_acknowledged` (a built-in agent that its package runner downloads unchecked,
 `HarnessInfo.package` with `packageLocked` false, was asked to start without a person's
@@ -721,7 +820,7 @@ that workspace with a way to close it, not as a dialog (ADR 0154).
 | comments within snapshot | 20 per task (remainder through `task.comments`) |
 | retained event log | 10,000 events or 7 days |
 | output queue per connection | 8 MiB (control before terminal); overflow = `slow_consumer` |
-| connections per device | 8 |
+| connections per device | 8; one more = `connection_limit_reached` |
 | `tail` replay | 2 MiB |
 
 **Attachment chunks.** The type 3 subheader is the 16 raw bytes of the UUID

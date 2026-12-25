@@ -2,6 +2,7 @@
 //! their `{...}` filled by one function, which `contracts/vectors/move.json` tests, so the Mac, the
 //! Windows and Linux app and the phone say the same sentence.
 
+use super::carrier::End;
 use crate::{attachments::file_size, usage::duration_text};
 use soyeht_protocol::{
     MoveFinding, MovePhase, MoveRefusal, MoveSummary, MoveWarning, MoveWarningKind,
@@ -20,29 +21,57 @@ use soyeht_protocol::{
         MOVE_REFUSAL_OTHER, MOVE_REFUSAL_OWNS_TASK, MOVE_REFUSAL_PUSH_FAILED,
         MOVE_REFUSAL_REPOSITORY_NOT_FOUND, MOVE_REFUSAL_SUBMODULE_UNPUSHED, MOVE_REFUSAL_TOO_LARGE,
         MOVE_REFUSAL_TOO_MANY_MOVES, MOVE_REFUSAL_TURN_RUNNING, MOVE_REFUSAL_UNSAFE_PATH,
-        MOVE_STAYS_IGNORED, MOVE_STAYS_LARGE, MOVE_STAYS_SECRET, MOVE_UNFINISHED,
-        MOVE_WARNING_BRANCH_IN_USE, MOVE_WARNING_EFFORT_NOT_OFFERED, MOVE_WARNING_FOLDER_SHARED,
-        MOVE_WARNING_LFS_POINTERS, MOVE_WARNING_MODE_NOT_CARRIED, MOVE_WARNING_MODEL_NOT_OFFERED,
-        MOVE_WARNING_WORKTREE_UNTRUSTED,
+        MOVE_SOURCE_SILENT, MOVE_STAYS_IGNORED, MOVE_STAYS_LARGE, MOVE_STAYS_SECRET,
+        MOVE_THIS_COMPUTER, MOVE_UNFINISHED, MOVE_UNREACHABLE, MOVE_WARNING_BRANCH_IN_USE,
+        MOVE_WARNING_EFFORT_NOT_OFFERED, MOVE_WARNING_FOLDER_SHARED, MOVE_WARNING_LFS_POINTERS,
+        MOVE_WARNING_LFS_POINTERS_FROM, MOVE_WARNING_MODE_NOT_CARRIED,
+        MOVE_WARNING_MODEL_NOT_OFFERED, MOVE_WARNING_WORKTREE_UNTRUSTED,
     },
 };
 
 /// `template` with each `{key}` replaced by its value in `fills`. A `{key}` that has no value is
-/// left as it is.
+/// left as it is. `MOVE_THIS_COMPUTER` stands for a name the client does not know: it is words and
+/// not a name, so it takes a capital where it opens the sentence. A name is never changed.
 pub fn fill(template: &str, fills: &[(&str, &str)]) -> String {
     fills
         .iter()
         .fold(template.to_owned(), |text, (key, value)| {
-            text.replace(&format!("{{{key}}}"), value)
+            let place = format!("{{{key}}}");
+            let filled = text.replace(&place, value);
+            if *value == MOVE_THIS_COMPUTER && text.starts_with(&place) {
+                capitalized(&filled)
+            } else {
+                filled
+            }
         })
 }
 
-/// What a sentence of a move names: the other computer, and the agent's harness as the person
+/// `sentence` with its first letter in upper case.
+fn capitalized(sentence: &str) -> String {
+    let mut letters = sentence.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
+/// What a sentence of a move names: the other computer, the source as this window calls it
+/// (`MOVE_THIS_COMPUTER` when it does not know the name), and the agent's harness as the person
 /// knows it. A computer's name is shown and never trusted (contract 22).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct Names<'a> {
     pub machine: &'a str,
+    pub source: &'a str,
     pub harness: &'a str,
+}
+
+impl Default for Names<'_> {
+    fn default() -> Self {
+        Self {
+            machine: "",
+            source: MOVE_THIS_COMPUTER,
+            harness: "",
+        }
+    }
 }
 
 /// What a refusal says, in words (section 7), with what it names filled in.
@@ -87,6 +116,7 @@ pub fn refusal(finding: &MoveFinding, names: Names<'_>) -> String {
         template,
         &[
             ("machine", names.machine),
+            ("source", names.source),
             ("harness", names.harness),
             ("name", subject),
             ("folder", subject),
@@ -106,6 +136,7 @@ pub fn warning(warning: &MoveWarning, names: Names<'_>) -> String {
         MoveWarningKind::ModeNotCarried => MOVE_WARNING_MODE_NOT_CARRIED,
         MoveWarningKind::WorktreeUntrusted => MOVE_WARNING_WORKTREE_UNTRUSTED,
         MoveWarningKind::BranchInUse => MOVE_WARNING_BRANCH_IN_USE,
+        MoveWarningKind::LfsPointers if warning.subject.is_some() => MOVE_WARNING_LFS_POINTERS_FROM,
         MoveWarningKind::LfsPointers => MOVE_WARNING_LFS_POINTERS,
         _ => return String::new(),
     };
@@ -117,6 +148,7 @@ pub fn warning(warning: &MoveWarning, names: Names<'_>) -> String {
             ("machine", names.machine),
             ("mode", subject),
             ("branch", subject),
+            ("name", subject),
             ("original", original),
         ],
     )
@@ -138,6 +170,26 @@ pub fn phase(phase: &MovePhase, machine: &str) -> String {
         _ => MOVE_PROGRESS_STARTING,
     };
     fill(template, &[("machine", machine)])
+}
+
+/// What a running move says while `end` does not answer (section 8.3). Of the source it says that the
+/// session has not moved only after a phase before the start: with no phase told, the carrier may be
+/// reading a move that already left.
+pub fn silent(end: End, phase: Option<&MovePhase>, names: Names<'_>) -> String {
+    match (end, phase) {
+        (
+            End::Source,
+            Some(
+                MovePhase::Stopping
+                | MovePhase::Cloning
+                | MovePhase::Packing
+                | MovePhase::Sending
+                | MovePhase::Unpacking,
+            ),
+        ) => fill(MOVE_SOURCE_SILENT, &[("source", names.source)]),
+        (End::Source, _) => fill(MOVE_UNREACHABLE, &[("machine", names.source)]),
+        (End::Target, _) => fill(MOVE_UNREACHABLE, &[("machine", names.machine)]),
+    }
 }
 
 /// What goes, under the chosen project (section 10.2): the changed and new files and their size,
@@ -235,7 +287,8 @@ pub fn arrived(machine: &str, time: Option<&str>) -> String {
     }
 }
 
-/// "A move to {machine} didn't finish.": the banner of section 10.5.
+/// "A move to {machine} didn't finish.": the banner of section 10.5. `machine` is the computer the
+/// move goes to, on both sides of it.
 pub fn unfinished(machine: &str) -> String {
     fill(MOVE_UNFINISHED, &[("machine", machine)])
 }

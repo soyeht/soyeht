@@ -30,13 +30,15 @@ struct WritingAssetImage: View {
 
 /// The text view of a writing surface: Command-B and Command-I format the selection, and a
 /// pasted or dropped image goes to `imageHandler` first.
-@MainActor final class WritingImagePasteTextView: NSTextView {
+@MainActor final class WritingImagePasteTextView: HostFileTextView {
   var imageHandler: ((NSPasteboard) -> Bool)?
   var writingFormatShortcutHandler: ((WritingFormatKind) -> Void)?
 
-  /// Accepts images pasted or dropped on the view; `insert` returns whether it took them.
-  func acceptImages(_ insert: @escaping (NSPasteboard) -> Bool) {
+  /// Accepts images pasted or dropped on a document of `engine`; `insert` returns whether it
+  /// took them.
+  func acceptImages(for engine: EngineClient, _ insert: @escaping (NSPasteboard) -> Bool) {
     registerForDraggedTypes([.png, .tiff, .fileURL])
+    documentEngine = engine
     imageHandler = insert
   }
 
@@ -72,7 +74,7 @@ enum WritingImageInsertion {
     client: EngineClient, fileId: String
   ) -> Bool {
     let selection = textView.selectedRange()
-    guard let start = text.position(utf16Offset: selection.location),
+    guard text.away == nil, let start = text.position(utf16Offset: selection.location),
       let end = text.position(utf16Offset: NSMaxRange(selection)),
       let image = NSImage(pasteboard: pasteboard)
     else { return false }

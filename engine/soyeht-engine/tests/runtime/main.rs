@@ -56,25 +56,44 @@ mod attack_web;
 mod attack_wire;
 mod beat_board_and_messages;
 mod cancel_and_agent_auth;
+mod cancelled_tool_calls;
 mod chief_notices;
 mod chief_opens_panes;
+mod device_revoke_command;
+// Its harness is a `#!/bin/sh` stub, and it reads what a shell prints.
+#[cfg(unix)]
+mod disk_work_off_the_lock;
 mod editor_agent_writes;
+mod editor_conflicts;
 mod editor_drafts_and_web_panes;
 mod harness_catalogue_and_mcp;
+// Both of its tests are for Unix only.
+#[cfg(unix)]
 mod harness_race;
+mod harness_read_off_the_lock;
 mod harness_switch;
+mod harness_switch_first_turn;
 mod harness_switch_names_and_failures;
 mod ink_recognition;
+mod keep_awake;
 mod language_and_project_search;
 mod language_idle;
+#[cfg(unix)]
+mod login_path_entries;
 mod move_arrival;
 mod move_check;
 mod move_clone;
 // Its `ssh` is a `#!/bin/sh` script, which Windows does not run.
 #[cfg(unix)]
 mod move_clone_crash;
+// Its filters are shell scripts, and it reads which git started one from `ps`.
+#[cfg(unix)]
+mod move_lfs;
 mod move_native;
 mod move_push;
+// Its filter and its git are shell scripts, on the search path of a stand-in login shell.
+#[cfg(unix)]
+mod move_search_path;
 mod move_source;
 mod move_source_states;
 mod move_target;
@@ -82,18 +101,39 @@ mod move_target;
 #[cfg(unix)]
 mod many_terminals_subscribed_at_once;
 mod native_permissions_and_modes;
+// Its terminal runs `stty`, which a Windows shell does not have.
+#[cfg(unix)]
 mod pane_size;
 mod permissions_and_queue;
+// Its terminals are a `#!/bin/sh` script and `terminal_sender`, below.
+#[cfg(unix)]
 mod rendered_view;
+// Its stand-in dialog is `stty` and `dd`, and it drives `terminal_sender`, below.
+#[cfg(unix)]
 mod rendered_view_questions;
+// Its stand-in harness is a `#!/bin/sh` script, which Windows does not run.
+#[cfg(unix)]
+mod rendered_view_say;
+// Its stand-in for the harness is a `#!/bin/sh` script, which Windows does not run.
+#[cfg(unix)]
+mod rendered_view_served;
 mod report_problem;
+mod rig_logs;
 mod task_attempts;
 mod task_dispatch;
+mod task_dispatch_away;
+// It cleans the worktree up, which Windows cannot, and its stand-in makes a link.
+#[cfg(unix)]
+mod task_worktree_path;
 mod terminal_hooks_and_phone;
+// Its stand-in harnesses are `#!/bin/sh` scripts, which Windows does not run.
+#[cfg(unix)]
 mod terminal_launch;
 mod terminal_replay_and_capture;
 #[cfg(unix)]
 mod terminal_sender;
+#[cfg(unix)]
+mod terminal_status;
 mod workspace_and_writing;
 mod workspace_trust;
 mod writing_documents;
@@ -277,7 +317,10 @@ struct TaskLifecycleRig {
 
 impl TaskLifecycleRig {
     fn new() -> Self {
-        let rig = Rig::new();
+        Self::over(Rig::new())
+    }
+
+    fn over(rig: Rig) -> Self {
         let repository = initialize_review_repository(&rig.path);
         let mut human = rig.client();
         let workspace =
@@ -582,8 +625,8 @@ fn wait_for_editor_file(
 /// engine can close nothing afterwards. Count a process that the engine closes only after
 /// `wait_for_open_processes`, which reads the registry file and takes nothing over.
 fn process_instances(rig: &Rig) -> Vec<soyeht_ptyd::wire::Instance> {
-    let generation = rig.supervisor_takeover_generation().unwrap();
-    process_instances_at(rig, generation)
+    let linked = process_registry(rig)["engine_generation"].as_u64().unwrap();
+    process_instances_at(rig, linked + 1)
 }
 
 /// Waits until `count` processes of the rig are open. A harness switch retires the old process
@@ -612,10 +655,22 @@ fn assert_open_processes(rig: &Rig, count: usize) {
     assert_eq!(process_instances(rig).len(), count);
 }
 
+/// The supervisor's registry file, once the engine is in it. The rig waits for the engine only, so a
+/// test that reads the file early, before the supervisor has started, waits here.
+fn process_registry(rig: &Rig) -> Value {
+    eventually("the supervisor's registry", || {
+        let bytes =
+            fs::read(rig.path.join("ptyd-registry.json")).map_err(|error| error.to_string())?;
+        let registry: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        match registry["engine_generation"].as_u64() {
+            Some(1..) => Ok(registry),
+            _ => Err("no engine has linked".to_owned()),
+        }
+    })
+}
+
 fn process_registry_instances(rig: &Rig) -> Vec<soyeht_ptyd::wire::Instance> {
-    let bytes = fs::read(rig.path.join("ptyd-registry.json")).unwrap();
-    let registry: Value = serde_json::from_slice(&bytes).unwrap();
-    registry["instances"]
+    process_registry(rig)["instances"]
         .as_object()
         .unwrap()
         .values()

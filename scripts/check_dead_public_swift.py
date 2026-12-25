@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Fail on `public` declarations of `apps/shared` that nothing in the Swift code refers to.
+"""Fail on `public` declarations of `apps/shared` that no production Swift code refers to.
 
 `public` hides a declaration from the compiler's unused-code check, so a function that only
 its own declaration names stays in the shared package for ever. The check lists every `public`
 `func`, `var`, `let`, `struct`, `class`, `enum`, `actor`, `protocol` and `typealias` of
-`apps/shared/Sources` whose name appears nowhere else in the Swift code of the repository
-(`apps/shared`, `apps/dictation`, `apps/mac`, `apps/ios`, their tests, and the generated
-`contracts/swift` sources), comments left out. The match is by name, so a name shared with
+`apps/shared/Sources` whose name appears nowhere else in the production Swift code of the
+repository (`apps/shared`, `apps/dictation`, `apps/mac`, `apps/ios` and the generated
+`contracts/swift` sources), comments left out. A test is not a reader: a file under a directory
+whose name ends in `Tests` keeps no declaration alive. The match is by name, so a name shared with
 another declaration, a protocol requirement or a member of the standard library counts as
 used: the check misses some dead code. It can also report a declaration that a framework
 calls without naming it; the names in `CALLED_BY_FRAMEWORK` and the reviewed entries of
@@ -28,7 +29,7 @@ from dead_declarations import problems_of, run
 
 ALLOWLIST = Path(__file__).resolve().with_name("dead_public_swift_allowlist.json")
 UNLISTED = (
-    "{path}:{line}: public {name} is never referred to by the Swift code; delete it "
+    "{path}:{line}: public {name} is never referred to by production Swift code; delete it "
     "(and the tests that only use it), make it internal, or allowlist it with a reason"
 )
 DEFINITION_ROOT = "apps/shared/Sources"
@@ -77,6 +78,11 @@ def swift_files(root: Path, relative: str) -> list[Path]:
         for path in (root / relative).rglob("*.swift")
         if path.is_file() and not IGNORED_PARTS.intersection(path.relative_to(root).parts)
     )
+
+
+def is_test(path: Path, root: Path) -> bool:
+    """True for a file under a test target's directory (`Tests`, `PerformanceUITests`)."""
+    return any(part.endswith("Tests") for part in path.relative_to(root).parts[:-1])
 
 
 def blank_comments(source: str) -> str:
@@ -132,18 +138,34 @@ def string_end(source: str, start: int, hashes: str, quotes: str) -> int:
     return n
 
 
+def code_only(source: str) -> str:
+    """The source with its comments and string literals blanked, keeping every offset."""
+    code = blank_comments(source)
+    out: list[str] = []
+    index = 0
+    while index < len(code):
+        if opening := STRING_START.match(code, index):
+            end = string_end(code, opening.end(), opening.group(1), opening.group(2))
+            out.append(re.sub(r"[^\n]", " ", code[index:end]))
+            index = end
+        else:
+            out.append(code[index])
+            index += 1
+    return "".join(out)
+
+
 def code_of(path: Path) -> str:
     """The source with its comments blanked and its line numbers kept."""
     return blank_comments(path.read_text(encoding="utf-8"))
 
 
 def referenced_names(root: Path) -> Counter[str]:
-    """Count each identifier that is not the name a declaration introduces."""
+    """Count each identifier of production code that is not the name a declaration introduces."""
     counts: Counter[str] = Counter()
     seen: set[Path] = set()
     for relative in REFERENCE_ROOTS:
         for path in swift_files(root, relative):
-            if path in seen:
+            if path in seen or is_test(path, root):
                 continue
             seen.add(path)
             code = code_of(path)
@@ -155,7 +177,7 @@ def referenced_names(root: Path) -> Counter[str]:
 
 
 def candidates(root: Path) -> list[tuple[str, int, str]]:
-    """Return (path, line, name) for every `public` declaration that nothing refers to."""
+    """Return (path, line, name) for every `public` declaration no production code refers to."""
     counts = referenced_names(root)
     found: list[tuple[str, int, str]] = []
     for path in swift_files(root, DEFINITION_ROOT):

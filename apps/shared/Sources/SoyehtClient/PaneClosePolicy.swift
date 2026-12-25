@@ -6,16 +6,50 @@ public struct CloseConfirmation: Equatable, Sendable {
   public let title: String
   public let message: String
   public let confirmTitle: String
+  /// Whether agreeing loses something: a running program ends, or unsaved text is gone.
+  public let isDestructive: Bool
+  /// The files the question says lose what was typed in them. An answer covers no other file: one
+  /// whose edits are refused while the person reads the question is not in it.
+  let losingEditsIn: Set<String>
 
-  public init(title: String, message: String, confirmTitle: String = "Close") {
+  init(
+    title: String, message: String, confirmTitle: String = "Close", isDestructive: Bool = true,
+    losingEditsIn: Set<String> = []
+  ) {
     self.title = title
     self.message = message
     self.confirmTitle = confirmTitle
+    self.isDestructive = isDestructive
+    self.losingEditsIn = losingEditsIn
   }
 
   /// The question for a pane that runs a process: a terminal, an agent or a web page.
   public static let runningPane = CloseConfirmation(
     title: "Close pane?", message: "The process in this pane will be terminated.")
+}
+
+/// What a close that waits for the person's answer is now. The question is read from the replica,
+/// so it can go by itself: the pane is closed from elsewhere, or a document's save lands.
+public enum PendingClose: Equatable, Sendable {
+  /// The question still stands.
+  case asking(CloseConfirmation)
+  /// Nothing is left to ask: the close the person asked for happens.
+  case close
+  /// What was to close is gone, or can no longer be judged: the request is dropped.
+  case drop
+
+  public var question: CloseConfirmation? {
+    if case .asking(let question) = self { question } else { nil }
+  }
+
+  /// Applies it to `id`, what waits for the answer. A question that still stands keeps the id;
+  /// otherwise the id is cleared, and `close` runs when the close is still to happen. A Cancel
+  /// pressed as a save lands can lose to this: what closes then has nothing left to lose.
+  public func settle(_ id: inout String?, close: (String) -> Void) {
+    guard question == nil, let target = id else { return }
+    id = nil
+    if self == .close { close(target) }
+  }
 }
 
 /// When closing a pane or a workspace asks first. The Mac and the paired iPhone and iPad share
@@ -42,7 +76,8 @@ public enum PaneClosePolicy {
       guard EditorTabPolicy.closeNeedsConfirmation(file) else { return nil }
       return CloseConfirmation(
         title: "Close \(fileName(file, fallback: pane.name))?",
-        message: "Its changes conflict with the file on disk. The draft stays on the Mac.")
+        message: "Its changes conflict with the file on disk. The draft stays on the computer.",
+        isDestructive: false)
     }
   }
 
@@ -56,12 +91,12 @@ public enum PaneClosePolicy {
     let panes = paneCount == 1 ? "its pane" : "its \(paneCount) panes"
     return CloseConfirmation(
       title: "Close \(workspace.name)?",
-      message: "The processes in \(panes) will be terminated. The folder stays on the Mac.",
+      message: "The processes in \(panes) will be terminated. The folder stays on the computer.",
       confirmTitle: closeWorkspaceTitle)
   }
 
   private static func fileName(_ file: FileDocument?, fallback: String) -> String {
-    file.map { URL(fileURLWithPath: $0.path).lastPathComponent } ?? fallback
+    file.map { WorkspaceFolderPolicy.name(of: $0.path) } ?? fallback
   }
 }
 
@@ -69,8 +104,13 @@ extension EngineClient {
   /// The question to ask before closing the pane, or `nil` when it closes at once.
   public func closeConfirmation(forPane paneId: String) -> CloseConfirmation? {
     guard let pane = panes.first(where: { $0.paneId == paneId }) else { return nil }
-    return PaneClosePolicy.confirmation(
-      for: pane, file: editorFiles.values.first { $0.file.paneId == paneId }?.file)
+    let file = editorFiles.values.first { $0.file.paneId == paneId }?.file
+    if let file, closingLosesEdits(file.fileId) {
+      return CloseConfirmation(
+        title: "Close \(WorkspaceFolderPolicy.name(of: file.path))?",
+        message: ClientPolicy.editorEditsLostOnClose, losingEditsIn: [file.fileId])
+    }
+    return PaneClosePolicy.confirmation(for: pane, file: file)
   }
 
   /// The question to ask before closing the workspace, or `nil` when it closes at once.
@@ -78,41 +118,92 @@ extension EngineClient {
     guard let workspace = workspaces.first(where: { $0.workspaceId == workspaceId }) else {
       return nil
     }
-    return PaneClosePolicy.confirmation(
+    let question = PaneClosePolicy.confirmation(
       for: workspace, paneCount: panes.filter { $0.workspaceId == workspaceId }.count)
+    let losing = editorFiles.values.map(\.file).filter {
+      $0.workspaceId == workspaceId && closingLosesEdits($0.fileId)
+    }
+    guard let question, !losing.isEmpty else { return question }
+    let names = losing.map { WorkspaceFolderPolicy.name(of: $0.path) }.sorted()
+      .joined(separator: ", ")
+    return CloseConfirmation(
+      title: question.title,
+      message: "\(names): \(ClientPolicy.editorEditsLostOnClose) \(question.message)",
+      confirmTitle: question.confirmTitle, losingEditsIn: Set(losing.map(\.fileId)))
+  }
+
+  /// What the close of the pane that waits for its answer is now.
+  public func pendingClose(forPane paneId: String) -> PendingClose {
+    if let question = closeConfirmation(forPane: paneId) { return .asking(question) }
+    // Only a document stops asking while its pane is there, and only its file can say that it
+    // has nothing left to lose: without the file the pane stays. The next press closes it with
+    // no question, and nothing typed is lost by that: the engine keeps a closed pane's draft
+    // with its file (`prepare_pane_close` only marks the pane closed), and opening the path
+    // again brings it back (`reconcile_reopened_file`).
+    let judged =
+      panes.contains { $0.paneId == paneId }
+      && editorFiles.values.contains { $0.file.paneId == paneId }
+    return judged ? .close : .drop
+  }
+
+  /// What the close of the workspace that waits for its answer is now. It stops asking when it
+  /// is gone or empty, and neither is closed on an old press: an empty one loses nothing by
+  /// staying, and the engine, which publishes each `pane.closed` before `workspace.closed`, may
+  /// have closed it already.
+  public func pendingClose(forWorkspace workspaceId: String) -> PendingClose {
+    closeConfirmation(forWorkspace: workspaceId).map(PendingClose.asking) ?? .drop
   }
 
   /// Closes a workspace and its panes, after what was typed in its documents has reached the
-  /// engine, as `closePaneSavingEdits` does for one pane. When the engine refuses, the
-  /// workspace stays and the person is told so. Returns whether it closed.
+  /// engine, as `closePaneSavingEdits` does for one pane. When the engine refuses, or typed text
+  /// is still only here, the workspace stays and the person is told so. One that another client or
+  /// a script closed first is closed as asked, and nothing is said. `question` is the one the
+  /// person answered, if one was asked. Returns whether it is closed.
   @discardableResult
-  public func closeWorkspaceReportingFailure(_ workspaceId: String) async -> Bool {
-    for editor in editorFiles.values where editor.file.workspaceId == workspaceId {
-      await flushEditorEdits(fileId: editor.file.fileId)
-    }
+  public func closeWorkspaceReportingFailure(
+    _ workspaceId: String, answered question: CloseConfirmation? = nil
+  ) async -> Bool {
     do {
+      for file in filesWithUnsentEdits where file.workspaceId == workspaceId {
+        try await settleEditorWritesBeforeClosing(file.fileId, answered: question)
+      }
       try await closeWorkspace(workspaceId)
       return true
     } catch {
-      problem = "Couldn't close the workspace. It is still available."
+      forgetCloseAnswer(question)
+      if Self.isNotFound(error) { return true }
+      if case ClientFailure.editorCommand = error {
+        tell(error)
+      } else {
+        problem = "Couldn't close the workspace. It is still available."
+      }
       return false
     }
   }
 
   /// Closes a pane the way its kind needs: an editor tab hands its place to the next tab, and a
-  /// document saves what the person typed first. When the engine refuses an edit the pane closes
-  /// all the same: the replica has dropped the unsent edits, reported `problem` and read the
-  /// file again, so a pane kept open would show text the engine never took (the Mac's text view
-  /// can still hold the typed characters, but they no longer match the file), and a second
-  /// close would lose them just as well.
-  public func closePaneSavingEdits(_ paneId: String) async {
+  /// document saves what the person typed first. A pane whose edits are still only here stays, and
+  /// the person is told why: without a connection until there is one, and in an editor pane whose
+  /// edits the engine refuses until they answer `question` (`closeConfirmation`), the one that was
+  /// on screen and says so. A writing pane closes
+  /// when the engine refuses an edit: the replica has dropped it, reported `problem` and read the
+  /// file again, so a second close would lose it just as well.
+  public func closePaneSavingEdits(
+    _ paneId: String, answered question: CloseConfirmation? = nil
+  ) async {
     guard let pane = panes.first(where: { $0.paneId == paneId }) else { return }
     switch pane.mode {
     case .editor:
-      do { try await closeEditorTab(paneId) } catch { problem = error.localizedDescription }
+      do { try await closeEditorTab(paneId, answered: question) } catch {
+        forgetCloseAnswer(question)
+        if !absorbMissingPane(paneId, error) { tell(error) }
+      }
     case .writing:
       if let fileId = editorFiles.values.first(where: { $0.file.paneId == paneId })?.file.fileId {
-        await flushEditorEdits(fileId: fileId)
+        do { try await settleEditorWritesBeforeClosing(fileId, answered: question) } catch {
+          tell(error)
+          return
+        }
       }
       closePane(paneId)
     case .terminal, .agent, .web:

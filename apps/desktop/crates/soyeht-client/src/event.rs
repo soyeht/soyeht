@@ -5,8 +5,9 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AgentCommand, AvatarListResult, EngineReadinessResult, EventName, HarnessInfo, LoopConfig,
-    ProjectTrust, PromptItem, SkillsListResult, Task, TranscriptMessage, UsageReading, Workspace,
+    AgentCommand, AvatarListResult, EngineReadinessResult, EventName, HarnessEnvironmentIssue,
+    HarnessInfo, LoopConfig, ProjectTrust, PromptItem, SkillsListResult, Task, TranscriptMessage,
+    UsageReading, Workspace,
 };
 
 /// What the connection tells the application, in the order it happened.
@@ -42,10 +43,14 @@ pub enum Event {
         /// Whether this is the newest page (asked for without a cursor), which holds what was
         /// said last, rather than a page of earlier messages.
         newest: bool,
-        /// The read epoch of the pane when the newest page was asked for (`Command::LoadTranscript`):
-        /// a page asked for before the pane was read again does not cover that read.
+        /// The read epoch of the pane when the page was asked for (`Command::LoadTranscript`,
+        /// `LoadOlder`): a page asked for before the pane was read again does not cover that read,
+        /// and one asked for before its conversation was replaced is dropped.
         epoch: u64,
     },
+    /// The engine started the conversation of `pane_id` over, as `Command::ResetConversation`
+    /// asked.
+    ConversationStartedOver { pane_id: String },
     /// What the engine told about the tasks.
     Task(TaskUpdate),
     /// A task a request created or dispatched, with the pane it opened for it, if any.
@@ -74,6 +79,12 @@ pub enum Event {
     TranscriptFailed { pane_id: String },
     /// The request to open a pane that `ticket` names failed.
     OpenFailed { ticket: u64 },
+    /// The engine did not take a request to switch a pane's agent, so no switch started.
+    SwitchRefused {
+        pane_id: String,
+        cause: String,
+        reason: String,
+    },
     /// The engine did not store the arrangement of a workspace (`Command::SetLayout`).
     LayoutRejected { workspace_id: String },
     /// The usage of every provider.
@@ -85,8 +96,11 @@ pub enum Event {
     /// A removal or a prune of packages was not carried out: another engine of the client keeps
     /// the folder (contract 22, section 7).
     AvatarPackagesKeptElsewhere,
-    /// The agent harnesses the engine can start.
-    Harnesses(Vec<HarnessInfo>),
+    /// The agent harnesses the engine can start, and what kept it from reading the machine's
+    /// environment to find them.
+    Harnesses(Vec<HarnessInfo>, Option<HarnessEnvironmentIssue>),
+    /// The harnesses could not be read (`Command::LoadHarnesses`): the list already held stays.
+    HarnessesFailed,
     /// The models and options a harness offers.
     Catalogue {
         harness: String,

@@ -8,6 +8,7 @@ hold the reply back to keep the harness's turn running.
 
 import json
 import threading
+import uuid
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -48,8 +49,14 @@ def user_texts(body):
             if isinstance(message, dict) and message.get("role") == "user"]
 
 
+def message_id():
+    """A new id for each reply, as a real server gives: a harness records its messages by it, and
+    the rendered view would show two replies of one id as one."""
+    return f"msg_{uuid.uuid4().hex}"
+
+
 def messages_events(model, reply):
-    message = {"id": "msg_1", "type": "message", "role": "assistant", "model": model, "content": [],
+    message = {"id": message_id(), "type": "message", "role": "assistant", "model": model, "content": [],
                "stop_reason": None, "stop_sequence": None,
                "usage": {"input_tokens": 1, "output_tokens": 1}}
     return [
@@ -69,7 +76,7 @@ def messages_whole(model, reply):
 
 
 def responses_whole(model, reply):
-    item = {"type": "message", "id": "msg_1", "role": "assistant", "status": "completed",
+    item = {"type": "message", "id": message_id(), "role": "assistant", "status": "completed",
             "content": [{"type": "output_text", "text": reply, "annotations": []}]}
     usage = {"input_tokens": 1, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 1,
              "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 2}

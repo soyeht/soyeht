@@ -21,6 +21,7 @@ pub mod ndjson;
 pub mod pairing_link;
 pub mod profile;
 pub mod readiness;
+pub mod rendered_input;
 pub mod service_report;
 pub mod setting;
 pub mod shared_text;
@@ -38,5 +39,12 @@ impl Role {
     /// Whether the actor is a person, at this machine or on a paired device, and not an agent.
     pub fn is_person(&self) -> bool {
         matches!(self, Self::HumanLocal | Self::HumanDevice)
+    }
+}
+
+impl ToolStatus {
+    /// Whether a tool call is over, whichever way: a failed or cancelled call is a finished one.
+    pub fn is_finished(&self) -> bool {
+        matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
     }
 }

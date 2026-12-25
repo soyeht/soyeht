@@ -6,7 +6,7 @@ import os
 /// A part is a piece of binary data: the engine reads its type from nothing else.
 private let partMime = "application/octet-stream"
 /// A part that failed is asked for again after this.
-private let partPause = Duration.milliseconds(500)
+private let partPause = Duration.milliseconds(ClientPolicy.movePartPauseMs)
 /// How often the whole of an artifact is sent again after the target found it wrong.
 private let artifactRounds = 2
 
@@ -82,11 +82,7 @@ extension MoveCall {
   private func lacks(_ run: MoveRun, _ manifest: MoveManifest, _ round: Int) async -> Result<
     [MoveMissing], MoveHalt
   > {
-    let params = MoveReceiveParams(
-      moveId: run.moveId, manifest: manifest, peer: source.peer,
-      workspaceId: run.choice.workspaceId,
-      confirmSameRepository: run.choice.confirmSameRepository ? true : nil,
-      idempotencyKey: run.runKey("receive.\(round)"))
+    let params = run.receiveParams(manifest, from: source.peer, key: "receive.\(round)")
     let received: Result<MoveReceiveResult, MoveHalt> = await ask(
       .target, .moveReceive, params, .patient)
     return received.map(\.missing)

@@ -55,8 +55,7 @@ public enum MovePause: Sendable, Equatable {
   case tooSoon
   /// An engine did not answer the cancel: the move is not undone there yet.
   case cancelling
-  /// This computer, the source, did not answer the cancel after the target was cancelled: the move
-  /// is not undone here yet.
+  /// The source did not answer the cancel: the move is not undone there yet.
   case cancellingHere
   /// The cancel of a source that was still committing waited as long as `commitWaitMs` and the
   /// commit did not end. The target is cancelled; "Cancel the move" asks the source again.
@@ -77,6 +76,9 @@ public enum MoveOutcome: Sendable {
 
 /// What the carrier tells the person while it runs: the sheet draws it (section 10.2).
 public enum MoveReport: Sendable, Equatable {
+  /// The move a run began, named before anything is asked of an engine: what "Try again" and
+  /// "Finish" name when the run is paused.
+  case move(String)
   /// The phase of the move, in the words of `moveProgress<Phase>`.
   case phase(MovePhase)
   /// Bytes of parts sent of the bytes to send.
@@ -98,6 +100,20 @@ public enum MoveDecision: Sendable, Equatable {
   case cancel
   /// Release the source by force, because the target cannot be asked.
   case force
+  /// `cancel` when the window has no computer to ask at the other end: the source alone.
+  case cancelAlone
+  /// `force` when the window has no computer to ask: the target is not tried and the carrier waits for
+  /// nothing, so the source's lease is the only guard.
+  case forceAlone
+
+  /// The same choice for a move whose other end the window has no way to.
+  var alone: MoveDecision {
+    switch self {
+    case .cancel: .cancelAlone
+    case .force: .forceAlone
+    default: self
+    }
+  }
 }
 
 /// What the person chose on the sheet.
@@ -106,6 +122,9 @@ public struct MoveChoice: Sendable, Equatable {
   public var paneId = ""
   /// The workspace of the target that holds the project.
   public var workspaceId = ""
+  /// "Clone it there": the target has no project of the repository, so it clones the origin and
+  /// `workspaceId` is empty (contract 26, section 5.6).
+  public var cloneProject = false
   /// "This is the same project", for a workspace over another origin.
   public var confirmSameRepository = false
   /// "This copy will be trusted on {machine}".

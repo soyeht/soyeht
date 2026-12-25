@@ -42,40 +42,56 @@ fn warm_up_binaries() {
 
 struct Rig {
     path: PathBuf,
+    /// `None` only until the rig has started it.
     engine: Option<Child>,
     ptyd: Child,
 }
+
+/// The engine of the rig whose data folder is `directory`.
+fn start_engine(directory: &Path) -> Child {
+    Command::new(sibling_binary("soyeht-engine"))
+        .args(["--listen", "127.0.0.1:0", "--data-dir"])
+        .arg(directory)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
 impl Rig {
     fn start() -> Self {
-        Self::start_in(&Self::scratch_name(), &sibling_binary("soyeht-engine"))
+        Self::start_then(|_| {})
     }
-    /// A folder no other rig has, which `start_in` makes.
-    fn scratch_name() -> PathBuf {
+
+    /// `supervisor_started` gets the supervisor's process id before the engine is started.
+    fn start_then(supervisor_started: impl FnOnce(u32)) -> Self {
+        warm_up_binaries();
         // A Unix socket path is limited to about a hundred bytes; the temporary folder of macOS is long.
         let root = if cfg!(unix) {
             PathBuf::from("/tmp")
         } else {
             std::env::temp_dir()
         };
-        root.join(format!("sn-cli-{}", Uuid::new_v4()))
-    }
-    fn start_in(path: &Path, engine: &Path) -> Self {
-        warm_up_binaries();
-        fs::create_dir(path).unwrap();
-        let path = soyeht_platform::fs::canonicalize(path).unwrap();
+        let path = root.join(format!("sn-cli-{}", Uuid::new_v4()));
+        fs::create_dir(&path).unwrap();
+        let path = soyeht_platform::fs::canonicalize(&path).unwrap();
+        // A terminal pane's zsh takes its startup files from here, not from the person's home.
+        // With none it would open its first-run wizard, which takes the first key typed.
+        fs::write(path.join(".zshrc"), "").unwrap();
         let ptyd = Command::new(sibling_binary("soyeht-ptyd"))
             .arg("--data-dir")
             .arg(&path)
+            .env("ZDOTDIR", &path)
             .stdout(Stdio::null())
             .spawn()
             .expect("build workspace binaries first");
-        // The rig owns the supervisor before anything else can fail: its drop is what ends it.
+        // The rig owns the supervisor from here: whatever fails below, dropping it stops it.
         let mut rig = Self {
             path,
             engine: None,
             ptyd,
         };
-        rig.start_engine(engine);
+        supervisor_started(rig.ptyd.id());
+        rig.engine = Some(start_engine(&rig.path));
         let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
         while soyeht_cli::Client::connect(&rig.path).is_err() {
             assert!(Instant::now() < deadline);
@@ -86,15 +102,6 @@ impl Rig {
             thread::sleep(Duration::from_millis(10));
         }
         rig
-    }
-    fn start_engine(&mut self, program: &Path) {
-        let engine = Command::new(program)
-            .args(["--listen", "127.0.0.1:0", "--data-dir"])
-            .arg(&self.path)
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap_or_else(|error| panic!("the engine did not start: {error}"));
-        self.engine = Some(engine);
     }
     fn command(&self, args: &[&str]) -> Value {
         self.command_with_binding(args, None)
@@ -214,34 +221,18 @@ impl Drop for Rig {
     }
 }
 
-/// The supervisor is running when the engine fails to start, for instance because its program was
-/// not built; a rig that does not end it then leaves one behind on every such run.
 #[test]
-fn a_rig_whose_engine_does_not_start_leaves_no_supervisor() {
-    let path = Rig::scratch_name();
-    let missing = path.join("no-such-engine");
-    let failure = std::panic::catch_unwind(|| Rig::start_in(&path, &missing))
-        .err()
-        .expect("the engine program does not exist");
-    let said = failure.downcast_ref::<String>().unwrap();
-    assert!(said.starts_with("the engine did not start"), "{said}");
-    // The supervisor's arguments name the folder, which is this test's alone.
-    #[cfg(unix)]
-    {
-        let listed = Command::new("ps")
-            .args(["-A", "-ww", "-o", "pid=,args="])
-            .output()
-            .unwrap();
-        assert!(listed.status.success());
-        let name = path.file_name().unwrap().to_str().unwrap();
-        let alive: Vec<_> = std::str::from_utf8(&listed.stdout)
-            .unwrap()
-            .lines()
-            .filter(|line| line.contains(name))
-            .collect();
-        assert!(alive.is_empty(), "{alive:?}");
-    }
-    assert!(!path.exists());
+fn a_rig_that_fails_to_start_stops_its_supervisor() {
+    let mut supervisor = 0;
+    let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Rig::start_then(|id| {
+            supervisor = id;
+            panic!("the rest of the rig does not start");
+        })
+    }));
+    assert!(started.is_err());
+    assert_ne!(supervisor, 0, "the supervisor had started");
+    assert!(!soyeht_platform::testing::is_running(supervisor).unwrap());
 }
 
 #[test]
@@ -542,10 +533,11 @@ fn client_reconnects_after_engine_restart() {
     let before: soyeht_protocol::EngineStatusResult = client
         .request("engine.status", serde_json::json!({}))
         .unwrap();
-    let mut engine = rig.engine.take().unwrap();
-    engine.kill().unwrap();
-    engine.wait().unwrap();
-    rig.start_engine(&sibling_binary("soyeht-engine"));
+    // The rig keeps the engine until it has ended: a failure here leaves it to the rig to stop.
+    let stopped = rig.engine.as_mut().unwrap();
+    stopped.kill().unwrap();
+    stopped.wait().unwrap();
+    rig.engine = Some(start_engine(&rig.path));
     // Wait on a separate connection so a slow engine start on a busy host does not
     // exhaust the client's reconnect budget; `client` still has to reconnect itself.
     let started = Instant::now();

@@ -22,16 +22,17 @@ import base64
 import json
 import os
 import re
+import shlex
 import socket
 import struct
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import e2e_terminal_harnesses as harnesses
 from e2e import (
     PRODUCT_NAMES,
-    ROOT,
     Services,
     argument_parser,
     describe_failure,
@@ -54,10 +55,6 @@ POLL_SECONDS = 0.2
 COLUMNS, ROWS = 120, 40
 SCREEN_BYTES = 262144
 REQUIRED = ("any", "stand-in", "all")
-# Contracts 08 (`agent.message`) and 17: a terminal pane takes no message yet. The change that lets
-# it take one flips this line and `a_message_to_a_terminal_harness_is_refused`, its only reader.
-# The words are `TERMINAL_PANE_REASON` of `engine/soyeht-engine/src/agents/methods.rs`.
-REFUSED_TODAY = "A terminal pane cannot receive messages yet"
 MESSAGE = "rig message"
 # The variables a run keeps: what a pane may see, where the installed programs are, and how the
 # services start.
@@ -197,19 +194,37 @@ class Rig:
         wait_pane(self.client, pane_id)
         return pane_id
 
-    def message(self, sender, recipient, text):
-        """`soyeht message` from the shell `sender`: its exit status and what it printed."""
-        folder = self.services.data / f"message-{time.monotonic_ns()}"
+    def run(self, sender, program, *arguments, given=""):
+        """Runs one of Soyeht's programs in the shell `sender`, which gives it the pane's binding,
+        with `given` as its input. Answers what it printed; it must succeed."""
+        folder = self.services.data / f"run-{time.monotonic_ns()}"
         folder.mkdir()
-        (folder / "text").write_text(text)
+        (folder / "in").write_text(given)
+        command = shlex.join([str(self.services.programs / executable(program)), *arguments])
         (folder / "run").write_text(
-            f"'{self.services.programs / executable('soyeht')}' --profile dev"
-            f" --data-dir '{self.services.data}' message '{recipient.name}'"
-            f" \"$(cat '{folder}/text')\" > '{folder}/out' 2>&1\n"
+            f"{command} < '{folder}/in' > '{folder}/out' 2>&1\n"
             f"echo $? > '{folder}/part'\nmv '{folder}/part' '{folder}/status'\n")
         self.input(sender, f"sh '{folder}/run'\n")
-        until((folder / "status").is_file, "the message command did not end", TURN_SECONDS)
-        return int((folder / "status").read_text()), (folder / "out").read_text()
+        until((folder / "status").is_file, f"{program} did not end", TURN_SECONDS)
+        status, output = (folder / "status").read_text().strip(), (folder / "out").read_text()
+        require(status == "0", f"{program} {arguments} ended with {status}: {output}")
+        return output
+
+    def message(self, sender, recipient, *options):
+        """What `soyeht message` answers in the shell `sender` for `MESSAGE` to `recipient`."""
+        return json.loads(self.run(
+            sender, "soyeht", "--profile", "dev", "--data-dir", str(self.services.data), "message",
+            recipient.name, MESSAGE, *options))
+
+    def listed(self, sender):
+        """What the tool `list_agents` says of each pane, by its id, to a harness in `sender`."""
+        requests = [{"method": "initialize", "params": {}},
+                    {"method": "tools/call", "params": {"name": "list_agents", "arguments": {}}}]
+        output = self.run(sender, "soyeht-mcp", "--data-dir", str(self.services.data), given="".join(
+            json.dumps({"jsonrpc": "2.0", "id": number, **request}) + "\n"
+            for number, request in enumerate(requests)))
+        answer = json.loads(output.splitlines()[-1])
+        return {item["paneId"]: item for item in answer["result"]["structuredContent"]["items"]}
 
     def explain(self):
         """What each pane drew and what its view holds, for a run that failed."""
@@ -233,9 +248,10 @@ def turn(script):
             ("turn_end", "end_turn")]
 
 
-def view_holds(rig, pane, scripts):
-    """Waits until the pane's conversation is the finished turns of `scripts` and nothing else."""
-    wanted = [item for script in scripts for item in turn(script)]
+def view_holds(rig, pane, scripts, before=()):
+    """Waits until the pane's conversation is what it held `before`, then the finished turns of
+    `scripts`, and nothing else."""
+    wanted = [*before, *(item for script in scripts for item in turn(script))]
     wait(lambda: said(rig.view(pane)[1]) == wanted,
          lambda: f"the view of {pane.harness.key} holds {said(rig.view(pane)[1])}")
 
@@ -259,11 +275,8 @@ def turns_run_at_once(rig):
         script.release()
     for pane, script in zip(rig.panes, scripts, strict=True):
         rig.shows(pane, script.reply)
-        if pane.harness.bound:
-            view_holds(rig, pane, [script])
-    # The engine sees no turn of the others yet; their replies were read from the screen.
-    rig.results.append({"name": "turns_run_at_once", "passed": True,
-                        "seen": [pane.harness.key for pane in rig.panes if pane.harness.bound]})
+        view_holds(rig, pane, [script])
+    rig.results.append({"name": "turns_run_at_once", "passed": True})
 
 
 def restart_keeps_the_panes(rig):
@@ -289,21 +302,57 @@ def restart_keeps_the_panes(rig):
         script = rig.prompt(pane)
         script.release()
         rig.shows(pane, script.reply)
-        if pane.harness.bound:
-            view_holds(rig, pane, pane.prompts if kept else [script])
+        view_holds(rig, pane, pane.prompts if kept else [script])
     rig.results.append({"name": "restart_keeps_the_panes", "passed": True})
 
 
-def a_message_to_a_terminal_harness_is_refused(rig):
+def stored(rig, sender, pane, ahead, *options):
+    """Sends `MESSAGE` and requires the answer contracts 08 and 29 give for a message that is stored
+    and not typed: its id, and why it waits (`ahead`: behind an earlier one) or is held."""
+    answer = rig.message(sender, pane, *options)
+    expected = (("waiting", "behind" if ahead else "busy") if pane.harness.tells_turns
+                else ("held", "unverified"))
+    require(answer["queued"] and (answer["delivery"], answer["reason"]) == expected,
+            f"a message to {pane.harness.key} was not stored as {expected}: {answer}")
+    require(re.fullmatch("m:[0-9A-Z]{4,5}", answer["messageId"]), f"no message id: {answer}")
+    return answer
+
+
+def a_message_is_stored_and_not_typed(rig):
+    """Another pane finds each harness by name and sends it messages while its turn runs. They are
+    stored, in order and over an engine restart. Nothing types them yet (contract 29, "Built"): the
+    turn ends, the person's next prompt goes alone, and no message shows in the terminal or the
+    conversation or reaches the model. The change that types them changes this acceptance."""
     sender = rig.sender()
-    code = json.loads((ROOT / "contracts/protocol.json").read_text())["x-errorCodes"]["not_found"]
-    refusal = f"remote error {code}: {REFUSED_TODAY}"
+    listed = rig.listed(sender)
+    leaked = rig.model.script(MESSAGE, "a message reached the model")
+    before = [said(rig.view(pane)[1]) for pane in rig.panes]
+    running = [rig.prompt(pane) for pane in rig.panes]
+    ids = []
     for pane in rig.panes:
-        status, answer = rig.message(sender, pane, MESSAGE)
-        require(status != 0 and refusal in answer,
-                f"a message to {pane.harness.key} was not refused as today: {status} {answer}")
-        require(unspaced(MESSAGE) not in rig.screen(pane), "a refused message reached the terminal")
-    rig.results.append({"name": "a_message_to_a_terminal_harness_is_refused", "passed": True})
+        item = listed[pane.pane_id]
+        told = (item["name"], item["canReceive"], item.get("reason"))
+        require(told == (pane.name, True, None if pane.harness.tells_turns else "unverified"),
+                f"{pane.harness.key} is not listed as one that receives: {item}")
+        again = ("--idempotency-key", str(uuid.uuid4()))
+        first = stored(rig, sender, pane, False, *again)
+        second = stored(rig, sender, pane, True)
+        require(rig.message(sender, pane, *again) == first, "a repeat did not get its first answer")
+        ids += [first["messageId"], second["messageId"]]
+    require(len(set(ids)) == len(ids), f"two messages have one id: {ids}")
+    for pane, items, script in zip(rig.panes, before, running, strict=True):
+        script.release()
+        view_holds(rig, pane, [script], items)
+        following = rig.prompt(pane)
+        following.release()
+        view_holds(rig, pane, [script, following], items)
+        require(unspaced(MESSAGE) not in rig.screen(pane),
+                f"a stored message was typed into {pane.harness.key}")
+    require(not leaked.received, f"a stored message reached a model: {leaked.received}")
+    rig.restart_engine()
+    for pane in rig.panes:
+        stored(rig, sender, pane, True)
+    rig.results.append({"name": "a_message_is_stored_and_not_typed", "passed": True})
 
 
 # In order, on one set of panes. The changes that deliver messages add theirs here.
@@ -311,7 +360,7 @@ ACCEPTANCES = (
     panes_report_their_harness,
     turns_run_at_once,
     restart_keeps_the_panes,
-    a_message_to_a_terminal_harness_is_refused,
+    a_message_is_stored_and_not_typed,
 )
 
 

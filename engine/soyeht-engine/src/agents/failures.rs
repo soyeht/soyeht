@@ -7,7 +7,7 @@ use super::{
 use crate::{
     core::Core,
     errors::{self, Result},
-    model::{config_failed, turn_ended},
+    model::config_failed,
     ports::StorePort,
 };
 use serde_json::json;
@@ -174,7 +174,7 @@ impl Core {
                     true,
                 )?);
             }
-            fail_work_in_flight(&mut state, &mut changes, pane, reason)?;
+            fail_work_in_flight(&mut state, &mut changes, pane, reason, self.now_ms())?;
             if !fenced && state.loads_placed_session() {
                 // The harness went away while it loaded the session a move placed: the next start
                 // opens a new session from the package instead of loading the same one again, as
@@ -355,12 +355,7 @@ impl Core {
             .agent_open_requests(pane)
             .map_err(errors::storage)?
             .iter()
-            .any(|r| {
-                matches!(
-                    r.method.as_str(),
-                    "session/request_permission" | "elicitation/create"
-                )
-            });
+            .any(|r| super::questions::asks_the_person(&r.method));
         // Parsed protocol state decides whether the turn has produced output.
         // Elapsed time only escalates a non-destructive presentation; it never
         // infers activity, cancels, restarts, or otherwise acts on the turn.
@@ -418,12 +413,10 @@ pub(super) fn fail_work_in_flight(
     changes: &mut Changes,
     pane: &str,
     reason: &str,
+    now_ms: i64,
 ) -> Result<()> {
-    if let Some(prompt) = state.active.take() {
-        changes
-            .events
-            .push(turn_ended(pane, prompt.prompt_id, TurnStopReason::Error)?);
-    }
+    super::reset::end_active_turn(pane, state, changes, TurnStopReason::Error)?;
+    super::carried::settle(pane, state, &TurnStopReason::Error, now_ms, changes)?;
     if let Some(operation) = state.operation.take() {
         changes.events.push(config_failed(
             pane,

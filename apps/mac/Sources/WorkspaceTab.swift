@@ -14,6 +14,8 @@ struct WorkspaceTab: View {
   let action: () -> Void
   let onClose: () -> Void
   var identifierPrefix = "workspace-tab"
+  /// The strip's room for one tab when that is less than the tab's widest: the title truncates.
+  var maximumWidth = MacPaneLayoutMetrics.workspaceTabMaximumWidth
 
   /// What the tab shows of its agents. Read here, in the tab, so an agent that starts or stops in
   /// another workspace does not run this body.
@@ -69,7 +71,7 @@ struct WorkspaceTab: View {
     }
     .padding(.horizontal, MacTheme.Space.x12)
     .frame(height: MacPaneLayoutMetrics.workspaceTabHeight)
-    .frame(maxWidth: MacPaneLayoutMetrics.workspaceTabMaximumWidth)
+    .frame(maxWidth: maximumWidth)
     .modifier(WorkspaceTabSurface(selected: selected))
   }
 }

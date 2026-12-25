@@ -183,17 +183,17 @@ impl Workbench {
         }
     }
 
-    /// The "Trust this folder?" sheet owns the keyboard while it is shown: the window takes it
-    /// from a composer or a page, so no pane under the sheet receives a key. When the sheet goes,
-    /// the pane in front gets the keyboard back. Called at the start of each frame, before
-    /// `apply_focus_request`.
-    pub(crate) fn hold_trust_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.trust_prompt().is_some() {
+    /// The "Trust this folder?" sheet and the one of "Move to..." own the keyboard while they are
+    /// shown: the window takes it from a composer or a page, so no pane under the sheet receives a
+    /// key. When the sheet goes, the pane in front gets the keyboard back. Called at the start of
+    /// each frame, before `apply_focus_request`.
+    pub(crate) fn hold_sheet_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.trust_prompt().is_some() || crate::move_ui::has_keys(self) {
             if window.focused(cx).is_none_or(|held| held != self.focus) {
                 window.focus(&self.focus, cx);
             }
-            self.trust_sheet_holds_keys = true;
-        } else if std::mem::take(&mut self.trust_sheet_holds_keys) {
+            self.sheet_holds_keys = true;
+        } else if std::mem::take(&mut self.sheet_holds_keys) {
             let pane = self.state.focused_pane().map(|pane| pane.pane_id.clone());
             self.focus_request = pane;
         }
@@ -209,21 +209,26 @@ impl Workbench {
         self.field_request = Some(field.focus_handle(cx));
     }
 
-    /// A sheet that is modal for the window's actions is shown: the trust question or the pairing
-    /// sheet. No action that changes a pane or a workspace runs under it, whichever way it
-    /// arrives (its key, or the menu item, which no key handler sees); a copy may.
+    /// A sheet that is modal for the window's actions is shown: the trust question, the pairing
+    /// sheet, the one that adds a machine, or the one of "Move to...". No action that changes a
+    /// pane or a workspace runs under it, whichever way it arrives (its key, or the menu item,
+    /// which no key handler sees); a copy may.
     pub(crate) fn sheet_is_modal(&self) -> bool {
         modal_sheet_shown(&self.state)
+            || self.machines.adding().is_some()
+            || crate::move_ui::has_keys(self)
     }
 
     /// A sheet or form is on the stage and owns the keyboard: the new-task sheet, the
-    /// new-document form of the place on the stage, the "Start with an agent" form, or the trust
-    /// question. A pane that asks for the keyboard meanwhile (a terminal that finished opening,
-    /// say) waits.
+    /// new-document form of the place on the stage, the "Start with an agent" form, the trust
+    /// question, or the sheet of "Move to...". A pane that asks for the keyboard meanwhile (a
+    /// terminal that finished opening, say) waits.
     fn form_open(&self) -> bool {
         self.state.trust_prompt().is_some()
+            || crate::move_ui::has_keys(self)
             || self.state.pairing.shown()
             || self.state.avatar_settings().is_some()
+            || self.machines.adding().is_some()
             || self.start.as_ref().is_some_and(|start| start.shown)
             || (self.destination == Destination::Tasks && self.tasks_ui.form.is_some())
             || self.places.form_open_in(self.destination)

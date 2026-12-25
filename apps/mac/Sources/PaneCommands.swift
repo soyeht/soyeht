@@ -36,6 +36,8 @@ struct PaneCommands: Commands {
       Divider()
       item("Zoom Pane", .zoomPane, post: .zoomSoyehtPane)
       item("Close Pane", .closePane, post: .closeSoyehtPane)
+      Divider()
+      PaneMoveItem(menu: menu)
     }
     // Shift-Command-Z is Redo in a text and Zoom Pane elsewhere: the stock Redo item would take
     // the key before the Pane menu saw it (ADR 0184), so this one redoes when it can and zooms
@@ -62,6 +64,20 @@ struct PaneCommands: Commands {
     item(
       title, shortcut, post: .moveSoyehtPaneFocus,
       object: shortcut.focusDirection.map(PaneFocusMove.toward))
+  }
+}
+
+/// "Move to…" (contract 26): enabled where the pane commands act and the selected pane can move. When it
+/// cannot, a line under the item says why.
+private struct PaneMoveItem: View {
+  let menu: PaneMenuAvailability
+
+  var body: some View {
+    Button(ClientPolicy.moveMenu) {
+      NotificationCenter.default.post(name: .moveSoyehtPane, object: nil)
+    }
+    .disabled(!menu.offersMove)
+    if let reason = menu.moveReason { Text(verbatim: reason) }
   }
 }
 

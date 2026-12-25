@@ -445,6 +445,7 @@ object PaneLayout {
     const val newPaneFormHeight: Float = 150.0f
     const val newPaneMetadataHeight: Float = 32.0f
     const val newPaneCompactFooterHeight: Float = 64.0f
+    const val newPaneHintTextWidth: Float = 180.0f
 }
 
 object Layout {
@@ -458,8 +459,12 @@ object Layout {
     const val workspaceTabHeight: Float = 36.0f
     const val workspaceTabFace: Float = 28.0f
     const val workspaceTabMaximumWidth: Float = 216.0f
+    const val workspaceTabTitleMinimumCharacters: Float = 6.0f
+    const val topBarMachineNameMinimumWidth: Float = 40.0f
     const val workspaceOverflowButtonWidth: Float = 44.0f
     const val workspaceOverflowPopoverWidth: Float = 340.0f
+    const val machineListMinWidth: Float = 280.0f
+    const val machineStripMaxWidth: Float = 640.0f
     const val workspaceOverflowPopoverMaximumHeight: Float = 420.0f
     const val readinessWidth: Float = 480.0f
     const val readinessRowHeight: Float = 30.0f
@@ -469,12 +474,17 @@ object Layout {
     const val taskSheetWidth: Float = 460.0f
     const val taskSheetHeight: Float = 826.0f
     const val attentionPopoverWidth: Float = 340.0f
+    const val coverWindowInset: Float = 12.0f
+    const val editorPaletteWidth: Float = 620.0f
+    const val pairRequestWidth: Float = 420.0f
+    const val crashNoticeWidth: Float = 380.0f
     const val needsYouPickerWidth: Float = 560.0f
     const val needsYouRowHeight: Float = 48.0f
     const val needsYouListMaximumHeight: Float = 336.0f
     const val switchPopoverWidth: Float = 380.0f
     const val harnessPickerWidth: Float = 420.0f
     const val harnessListHeight: Float = 260.0f
+    const val switchConfigurationHeight: Float = 132.0f
     const val searchFieldHeight: Float = 32.0f
     const val modelFieldHeight: Float = 30.0f
     const val newTaskSheetTopInset: Float = 47.0f
@@ -565,7 +575,7 @@ object Composer {
     const val ringLineWidth: Float = 3.0f
     const val contextSpacing: Float = 6.0f
     const val contextHorizontalPadding: Float = 4.0f
-    const val chipsMinimumWidth: Float = 112.0f
+    const val chipMinimumWidth: Float = 72.0f
     const val contextPercentageWidth: Float = 30.0f
 }
 

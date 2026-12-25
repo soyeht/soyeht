@@ -20,79 +20,6 @@ import post_merge_hosts
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOWS = ROOT / ".github/workflows"
-GATE_CALL = re.compile(r"\bbash\s+scripts/check_all\.sh\b")
-# Commands that are gate steps; a workflow running one keeps a second list.
-OWN_STEPS = re.compile(
-    r"\bunittest\b"
-    r"|\bcargo\s+(?:fmt|clippy|build|test)\b"
-    r"|\bswift\s+(?:format|test)\b"
-    r"|\bnpm\s+(?:run|test)\b"
-    r"|\bscripts/(?!check_all\.sh\b)[\w./-]+\.(?:py|sh)\b"
-    r"|\bcontracts/generate\.py\b"
-)
-
-
-# A scheduled monitor is no part of the merge gate: it watches something outside the tree and runs
-# no step of it. Each is named with the one script call it may make; anything else in it is still a
-# gate step and fails, and it must run only on a schedule or by hand.
-MONITORS = {
-    "update-manifest-expiry.yml":
-        "uv run python scripts/release_manifest.py check-expiry --allow-unpublished",
-}
-MONITOR_TRIGGERS = {"schedule", "workflow_dispatch"}
-ON_KEY = re.compile(r"""^(?:on|"on"|'on')\s*:(?P<inline>.*)$""")
-NAME = re.compile(r"[A-Za-z_][A-Za-z_-]*")
-
-
-def triggers(text: str) -> set[str]:
-    """The events a workflow runs on: `on: push`, `on: [push, pull_request]`, `on: {push: ...}` (every
-    word of an inline value counts, so none can hide) and the keys of a block `on:` (the keys at its
-    first indentation, or its `- name` items), whatever the form."""
-    lines = [line.split(" #")[0].rstrip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
-    found: set[str] = set()
-    for number, line in enumerate(lines):
-        match = ON_KEY.match(line)
-        if not match:
-            continue
-        found.update(NAME.findall(match["inline"]))
-        indent = None
-        for after in lines[number + 1 :]:
-            width = len(after) - len(after.lstrip())
-            if width == 0:
-                break
-            indent = width if indent is None else indent
-            if width == indent:
-                item = re.match(r"\s*(?:-\s+)?[\"']?(?P<name>[A-Za-z_][A-Za-z_-]*)", after)
-                found.add(item["name"]) if item else None
-    return found
-
-
-def gate_list_problems(name: str, text: str) -> list[str]:
-    commands = "\n".join(
-        line for line in text.splitlines() if not line.lstrip().startswith("#")
-    )
-    if name in MONITORS:
-        problems = [
-            f"{name}: runs its own gate step `{found.group()}`; add it to scripts/check_all.sh"
-            for found in OWN_STEPS.finditer(commands.replace(MONITORS[name], ""))
-        ]
-        if MONITORS[name] not in commands:
-            problems.append(f"{name}: does not run `{MONITORS[name]}`")
-        found = triggers(commands)
-        if not found or found - MONITOR_TRIGGERS:
-            problems.append(
-                f"{name}: a monitor runs only on {sorted(MONITOR_TRIGGERS)}, not on {sorted(found - MONITOR_TRIGGERS) or 'no trigger'}"
-            )
-        return problems
-    problems = [
-        f"{name}: runs its own gate step `{found.group()}`; add it to scripts/check_all.sh"
-        for found in OWN_STEPS.finditer(commands)
-    ]
-    if not GATE_CALL.search(commands):
-        problems.append(f"{name}: does not run bash scripts/check_all.sh")
-    return problems
-
 
 # A fast step that stands in for a full one is named `<full id>-changed`, `-fast` or `-build`.
 STAND_IN = re.compile(r"^(?P<full>.+)-(?:changed|fast|build)$")
@@ -114,13 +41,13 @@ E2E_SET = (
     "engine:build-product", "engine:build-test-engine", "e2e:tcc-snapshot", "e2e:core", "e2e:agents",
     "e2e:tasks", "e2e:editor", "e2e:web", "e2e:writing", "e2e:move", "e2e:tcc-check",
 )
-# The unit tests of the gate scripts that only a change to the scripts can break.
+# The unit tests of the gate scripts that only a change to the scripts can break, and two that a source
+# can break too (`quality:unit`, `gate-list:unit`): they take about 20 s, so they run after the merge.
 GATE_SCRIPT_UNITS = (
     "post-merge:unit", "post-merge-editor:unit", "post-merge-flakes:unit", "post-merge-remote:unit",
     "post-merge-halves:unit", "post-merge-load:unit", "post-merge-waiver:unit", "post-merge-prerequisites:unit",
-    "post-merge-control:unit", "e2e-real-harnesses:unit",
-    "e2e-real-terminal-messaging:unit", "main-watch:unit", "quality:unit",
-    "gate-list:unit", "gate-timings:unit", "e2e-swift-client:unit",
+    "post-merge-control:unit", "e2e-real-harnesses:unit", "main-watch:unit", "quality:unit",
+    "gate-list:unit", "gate-workflows:unit", "gate-timings:unit", "hosted-gate:unit", "e2e-swift-client:unit",
 )
 # One sample change per kind: files that `gate_plan.py` maps to areas.
 DESKTOP_ONLY = ["apps/desktop/crates/soyeht-client/src/lib.rs"]
@@ -133,12 +60,12 @@ ANDROID_CORE_STEPS = ("android-core:fmt", "android-core:clippy", "android-core:t
 ANDROID_APP_STEPS = ("android-app:build", "android-app:test")
 
 
-def listed_steps(tier: str, files: list[str]) -> list[str]:
+def listed_steps(tier: str, files: list[str], *arguments: str) -> list[str]:
     """The ids `check_all.sh --list` prints for a change of `files`, in the order they run."""
     changed = Path(tempfile.mkdtemp()) / "changed.txt"
     changed.write_text("\n".join(files) + "\n")
     result = subprocess.run(
-        ["bash", "scripts/check_all.sh", "--list", "--tier", tier],
+        ["bash", "scripts/check_all.sh", "--list", "--tier", tier, *arguments],
         cwd=ROOT, capture_output=True, text=True,
         env={**os.environ, "SOYEHT_GATE_FILES_FROM": str(changed)},
     )
@@ -283,8 +210,6 @@ class StepListTests(unittest.TestCase):
         for step_id, (area, tiers) in steps.items():
             if step_id.startswith("e2e:real-"):
                 self.assertEqual((area, tiers), ("e2e", "full"))
-        # Needs no account, so it is always listed; `terminal_messaging` says where it does not run.
-        self.assertEqual(steps["e2e:terminal-messaging"], ("e2e", "full"))
 
     def test_the_end_to_end_programs_are_built_after_every_cargo_test_of_the_engine(self):
         # `cargo test` links target/debug/soyeht-engine from the library with the test hooks on.
@@ -324,8 +249,10 @@ class StepListTests(unittest.TestCase):
         for step_id in GATE_SCRIPT_UNITS:
             with self.subTest(step=step_id):
                 self.assertEqual(steps[step_id], ("gate_scripts", "both"))
-        # The plan's own tests read the engine and desktop sources (CROSS_READS): every change runs them.
-        self.assertEqual(steps["gate-plan:unit"], ("always", "both"))
+        # These read the sources of the engine and the apps in a few seconds: every change runs them.
+        for step_id in ("gate-plan:unit", "gate-vectors:unit", "e2e-package-fetch:unit"):
+            with self.subTest(step=step_id):
+                self.assertEqual(steps[step_id], ("always", "both"))
 
     def test_every_test_module_of_the_scripts_and_contracts_runs_in_a_step(self):
         # A test module no step runs keeps passing until someone changes it, and nothing notices.
@@ -578,6 +505,15 @@ class VocabularySkipTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("SOYEHT_SKIP_FORBIDDEN_TERMS", result.stderr)
 
+    def test_a_run_that_leaves_the_scan_out_needs_no_vocabulary_and_says_what_it_left_out(self):
+        result, timings = self.run_script("--only", "gate-timings:unit", "--pr-text", "skip")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("without the steps that read the pull request text: forbidden-terms:scan", result.stdout)
+        self.assertIn("pr-text-skipped", timings.read_text())
+        result, _ = self.run_script("--pr-text", "only")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SOYEHT_SKIP_FORBIDDEN_TERMS", result.stderr)
+
     def test_a_skipped_run_passes_but_says_and_records_that_it_is_not_merge_grade(self):
         result, timings = self.run_script("--only", "gate-timings:unit", SOYEHT_SKIP_FORBIDDEN_TERMS="1")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -739,23 +675,6 @@ class WindowsLintTests(unittest.TestCase):
         self.assertEqual([(row[0], row[3], row[4]) for row in rows],
                          [("a:skips", "0", "no target; no compiler"), ("b:whole", "0", "")])
 
-    def test_the_terminal_rig_runs_only_on_a_linux_host_that_asks_for_it(self):
-        function = re.search(r"^terminal_messaging\(\) \{\n.*?^\}\n", self.CHECK_ALL, re.MULTILINE | re.DOTALL)[0]
-        self.program("uv", f'echo "$@" >> {self.cargo_log}')
-        for system, opted, reason in (("Darwin", "1", "only Linux can limit"), ("Linux", "", "set SOYEHT_TERMINAL_RIG=1"),
-                                      ("Linux", "1", None)):
-            with self.subTest(system=system, opted=opted):
-                self.program("uname", f"echo {system}")
-                code, output = self.call(f"{function}\nSOYEHT_TERMINAL_RIG={opted} terminal_messaging",
-                                         compiler=True, rustup=False)
-                self.assertEqual((code, "SKIPPED the:step: " in output), (0, reason is not None))
-                self.assertIn(reason or "", output)
-                self.assertEqual(self.cargo_log.exists(), reason is None)
-        arguments = self.cargo_log.read_text()
-        self.assertIn("scripts/e2e_real_terminal_messaging.py --install --require stand-in --require-loopback", arguments)
-        # The one place that opts in, for every run of the gate on the Linux host.
-        self.assertIn("    export SOYEHT_TERMINAL_RIG=1\n", (ROOT / "scripts/remote_gate.sh").read_text())
-
     def test_a_host_with_everything_lints_all_and_skips_nothing(self):
         self.rustc_with(libstd=True)
         for function in ("lint_windows", "lint_desktop_windows"):
@@ -763,53 +682,6 @@ class WindowsLintTests(unittest.TestCase):
             self.assertEqual((code, "SKIPPED" in output), (0, False))
         self.assertIn("-p soyeht-engine -p soyeht-cli", self.cargo_log.read_text())
         self.assertEqual(self.skips.read_text(), "")
-
-
-class GateListTests(unittest.TestCase):
-    def test_every_workflow_delegates_to_check_all(self):
-        problems = [
-            problem
-            for path in sorted(WORKFLOWS.glob("*.y*ml"))
-            for problem in gate_list_problems(path.name, path.read_text())
-        ]
-        self.assertEqual(problems, [])
-
-    def test_a_workflow_with_its_own_steps_is_rejected(self):
-        drifted = (
-            "steps:\n"
-            "  - run: cargo test --locked --workspace\n"
-            "  - run: uv run python scripts/e2e.py --report r.json\n"
-            "  # bash scripts/check_all.sh only in a comment\n"
-        )
-        problems = gate_list_problems("drifted.yml", drifted)
-        self.assertEqual(len(problems), 3)
-        self.assertIn("does not run bash scripts/check_all.sh", problems[-1])
-
-    def test_a_monitor_runs_only_its_one_script_and_only_off_the_merge_path(self):
-        name = "update-manifest-expiry.yml"
-        call = MONITORS[name]
-        monitor = f"on:\n  schedule:\n    - cron: '1 2 * * 1'\njobs:\n  j:\n    steps:\n      - run: {call}\n"
-        self.assertEqual(gate_list_problems(name, monitor), [])
-        self.assertEqual(len(gate_list_problems(name, monitor + "      - run: cargo test\n")), 1)
-        self.assertEqual(len(gate_list_problems(name, monitor + "      - run: uv run python scripts/e2e.py\n")), 1)
-        body = monitor.split("jobs:", 1)[1]
-        for bypass in ("on: [push]", "on: pull_request", "on: [schedule, pull_request_target]", "on: {push: {branches: [main]}}",
-                       "on:\n  workflow_run:\n    workflows: [x]", "on:\n  - push", "on:\n  schedule:\n    - cron: '1 2 * * 1'\n  push:"):
-            self.assertTrue(
-                [p for p in gate_list_problems(name, bypass + "\njobs:" + body) if "a monitor runs only" in p], bypass
-            )
-        for allowed in ("on: workflow_dispatch", "on: [schedule, workflow_dispatch]", "on:\n  workflow_dispatch:\n  schedule:\n    - cron: '1 2 * * 1'"):
-            self.assertEqual(gate_list_problems(name, allowed + "\njobs:" + body), [], allowed)
-        self.assertIn("does not run", "\n".join(gate_list_problems(name, "on:\n  schedule:\n")))
-        # The same call in a workflow that is not a named monitor is a gate step.
-        self.assertEqual(len(gate_list_problems("other.yml", monitor)), 2)
-
-    def test_tool_setup_is_not_a_gate_step(self):
-        setup = (
-            "  - run: npm ci --prefix scripts/quality --ignore-scripts\n"
-            "  - run: bash scripts/check_all.sh --base \"$BASE_OID\"\n"
-        )
-        self.assertEqual(gate_list_problems("ok.yml", setup), [])
 
 
 if __name__ == "__main__":

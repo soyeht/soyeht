@@ -59,6 +59,8 @@ struct PhoneWritingWorkspace: View {
   @State private var splitTitle = ""
   @State private var splitHarnessId = ""
   @State private var creatingSplit = false
+  /// What the sheet on screen (new text or split) says when its call did not succeed.
+  @State private var sheetFailure = SheetFailure()
   @State private var scrollActivityTick = 0
   private let stateStore: PhoneWritingLocalStateStore
   private let engineId: String
@@ -84,7 +86,7 @@ struct PhoneWritingWorkspace: View {
         if plan.leaves.isEmpty {
           ContentUnavailableView(
             "No writing documents", systemImage: "text.book.closed",
-            description: Text("Create a text document or open one on the Mac."))
+            description: Text("Create a text document or open one on the computer."))
         } else {
           ScrollView(.vertical) {
             ZStack(alignment: .topLeading) {
@@ -145,7 +147,7 @@ struct PhoneWritingWorkspace: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") { showingNewText = false }
+          Button("Cancel") { sheetFailure.close { showingNewText = false } }
         }
         ToolbarItem(placement: .confirmationAction) {
           Button("Create") { createText() }
@@ -157,6 +159,7 @@ struct PhoneWritingWorkspace: View {
         }
       }
     }
+    .saysFailure(sheetFailure)
     .presentationDetents([.medium])
   }
 
@@ -177,7 +180,7 @@ struct PhoneWritingWorkspace: View {
           }
           .phoneWritingSheetRow()
           if availableHarnesses.isEmpty {
-            Text("No ready agent harness is available on this Mac.")
+            Text("No ready agent harness is available on the computer.")
               .foregroundStyle(PhonePalette.secondary)
               .phoneWritingSheetRow()
           }
@@ -197,7 +200,7 @@ struct PhoneWritingWorkspace: View {
       )
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") { splitRequest = nil }
+          Button("Cancel") { sheetFailure.close { splitRequest = nil } }
         }
         ToolbarItem(placement: .confirmationAction) {
           Button("Create") { createSplit(request) }
@@ -207,6 +210,7 @@ struct PhoneWritingWorkspace: View {
       }
     }
     .phoneWritingSheet(.split)
+    .saysFailure(sheetFailure)
     .onChange(of: availableHarnesses.map(\.id)) { _, harnessIds in
       guard splitChoice == .agent, !harnessIds.contains(splitHarnessId) else { return }
       splitHarnessId =
@@ -315,43 +319,41 @@ struct PhoneWritingWorkspace: View {
     let title = splitTitle.trimmingCharacters(in: .whitespacesAndNewlines)
     let harnessId = splitHarnessId
     creatingSplit = true
-    Task { @MainActor in
+    sheetFailure.run(
+      in: client, saying: "Could not create the split. The layout was not changed."
+    ) {
       defer { creatingSplit = false }
-      do {
-        let insertion = PaneLayoutProvisionalInsertion(
-          baseTree: request.baseTree,
-          placeholder: PaneLayoutLeaf(paneId: "phone-new-pane", kind: choice.kind),
-          placement: .split(anchorPaneId: request.anchorPaneId, axis: request.axis))
-        let paneId: String
-        let completed: PaneLayoutTree
-        if let section = choice.section {
-          let result = try await client.createWritingDocument(
-            workspaceId: workspaceId, section: section, title: title,
-            selectPane: false)
-          paneId = result.pane.paneId
-          completed = try insertion.completedTree(
-            with: PaneLayoutLeaf(paneId: paneId, kind: choice.kind),
-            sizing: PhoneWritingMetrics.sizing)
-          let identity = PhoneWritingIdentity(
-            paneId: paneId, fileId: result.document.file.fileId)
-          let state = (localState ?? PhoneWritingLocalState()).opening(identity)
-          localState = state
-          persist(state)
-        } else {
-          guard let workspace = client.workspaces.first(where: { $0.workspaceId == workspaceId })
-          else { throw PhoneWritingSplitFailure.missingWorkspace }
-          paneId = try await client.createAgentPaneNow(
-            directory: URL(fileURLWithPath: workspace.path), harness: harnessId,
-            model: nil, effort: nil, selectPane: false)
-          completed = try insertion.completedWritingCompanionTree(
-            with: PaneLayoutLeaf(paneId: paneId, kind: .agent),
-            writingPaneId: request.anchorPaneId, sizing: PhoneWritingMetrics.sizing)
-        }
-        try client.paneLayouts.commit(tree: completed, workspaceId: workspaceId)
-        splitRequest = nil
-      } catch {
-        client.problem = "Could not create the split. The layout was not changed."
+      let insertion = PaneLayoutProvisionalInsertion(
+        baseTree: request.baseTree,
+        placeholder: PaneLayoutLeaf(paneId: "phone-new-pane", kind: choice.kind),
+        placement: .split(anchorPaneId: request.anchorPaneId, axis: request.axis))
+      let paneId: String
+      let completed: PaneLayoutTree
+      if let section = choice.section {
+        let result = try await client.createWritingDocument(
+          workspaceId: workspaceId, section: section, title: title,
+          selectPane: false)
+        paneId = result.pane.paneId
+        completed = try insertion.completedTree(
+          with: PaneLayoutLeaf(paneId: paneId, kind: choice.kind),
+          sizing: PhoneWritingMetrics.sizing)
+        let identity = PhoneWritingIdentity(
+          paneId: paneId, fileId: result.document.file.fileId)
+        let state = (localState ?? PhoneWritingLocalState()).opening(identity)
+        localState = state
+        persist(state)
+      } else {
+        guard let workspace = client.workspaces.first(where: { $0.workspaceId == workspaceId })
+        else { throw PhoneWritingSplitFailure.missingWorkspace }
+        paneId = try await client.createAgentPaneNow(
+          directory: workspace.path, harness: harnessId,
+          model: nil, effort: nil, selectPane: false)
+        completed = try insertion.completedWritingCompanionTree(
+          with: PaneLayoutLeaf(paneId: paneId, kind: .agent),
+          writingPaneId: request.anchorPaneId, sizing: PhoneWritingMetrics.sizing)
       }
+      try client.paneLayouts.commit(tree: completed, workspaceId: workspaceId)
+      splitRequest = nil
     }
   }
 
@@ -359,20 +361,16 @@ struct PhoneWritingWorkspace: View {
     let title = newTextTitle.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !title.isEmpty, !creatingText else { return }
     creatingText = true
-    Task { @MainActor in
+    sheetFailure.run(in: client, saying: "Could not create the text document.") {
       defer { creatingText = false }
-      do {
-        let result = try await client.createWritingDocument(
-          workspaceId: workspaceId, section: .texts, title: title, selectPane: false)
-        let identity = PhoneWritingIdentity(
-          paneId: result.pane.paneId, fileId: result.document.file.fileId)
-        let state = (localState ?? PhoneWritingLocalState()).opening(identity)
-        localState = state
-        persist(state)
-        showingNewText = false
-      } catch {
-        client.problem = "Could not create the text document."
-      }
+      let result = try await client.createWritingDocument(
+        workspaceId: workspaceId, section: .texts, title: title, selectPane: false)
+      let identity = PhoneWritingIdentity(
+        paneId: result.pane.paneId, fileId: result.document.file.fileId)
+      let state = (localState ?? PhoneWritingLocalState()).opening(identity)
+      localState = state
+      persist(state)
+      showingNewText = false
     }
   }
 }

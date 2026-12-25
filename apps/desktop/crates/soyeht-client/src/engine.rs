@@ -12,6 +12,7 @@ pub use self::packages::PackageFolder;
 use self::supervise::supervise;
 #[cfg(test)]
 use self::supervise::{connection_opened, note_connection, settle_service_change};
+use self::wire::Said;
 pub use self::wire::Wire;
 use crate::{
     Error, Result,
@@ -28,6 +29,7 @@ use crate::{
     paging, pairing, preferences,
     rpc::Rpc,
     session::EventSink,
+    state::State,
     web_host::Host,
     writing,
 };
@@ -91,8 +93,8 @@ struct Shared {
     again: AtomicBool,
     /// The `move.updated` events of the connections, which the carrier of a move reads.
     moves: Arc<Inbox>,
-    /// What the engine offered in the snapshot of the connection that is up.
-    capabilities: Mutex<Vec<serde_json::Value>>,
+    /// What the engine said of itself on its last connection; none while it has not answered.
+    said: Mutex<Option<Said>>,
     /// The system woke: only a wait for a timer ends. A route that waits for the person is not
     /// dialled by it (contract 22, section 4.5).
     nudged: AtomicBool,
@@ -129,13 +131,6 @@ impl Shared {
 
     fn set(&self, rpc: Option<Arc<Rpc>>) {
         *self.rpc.lock().unwrap_or_else(PoisonError::into_inner) = rpc;
-    }
-
-    fn set_capabilities(&self, capabilities: Vec<serde_json::Value>) {
-        *self
-            .capabilities
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = capabilities;
     }
 
     /// Makes `rpc` the connection a hold closes. A hold that came before is acted on now: the
@@ -325,7 +320,35 @@ impl Engine {
         } else {
             &self.commands
         };
+        if let Some(wait) = command.delay() {
+            let queue = queue.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(wait);
+                // The worker is gone only when the application quits.
+                if queue.send(command).is_err() {
+                    soyeht_platform::log::event("desktop.delayed_command_dropped", &[]);
+                }
+            });
+            return Ok(());
+        }
         Ok(queue.try_send(command)?)
+    }
+
+    /// [`send`](Self::send) for a command whose answer `state` waits for: a read of the harness
+    /// list is marked there as running, or as failed when the queue refuses it. A caller that
+    /// applies the answers on another thread holds `state` locked across this, so no answer is
+    /// applied before its read is marked.
+    pub fn send_for(&self, state: &mut State, command: Command) -> Result<()> {
+        let reads_harnesses = matches!(command, Command::LoadHarnesses { .. });
+        let sent = self.send(command);
+        if reads_harnesses {
+            if sent.is_ok() {
+                state.harness_read_started();
+            } else {
+                state.harness_read_refused();
+            }
+        }
+        sent
     }
 
     /// Drops the current connection so the supervisor reconnects and starts again from a fresh
@@ -578,6 +601,7 @@ fn execute(rpc: &Rpc, command: &Command) -> Result<Option<Event>> {
         Command::KeepAwake(command) => return keep_awake::run(rpc, command),
         Command::LoadQueue { pane_id } => return paging::queue(rpc, pane_id).map(Some),
         Command::LoadTasks { workspace_id } => return paging::tasks(rpc, workspace_id).map(Some),
+        Command::LoadHarnesses { rescan } => return paging::harnesses(rpc, *rescan).map(Some),
         // A harness whose models cannot be read is told apart from a failed request: the
         // popover says so beside that harness and offers to try again.
         Command::LoadCatalogue { harness } => {

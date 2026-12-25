@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -13,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import e2e_terminal_harnesses as harnesses
+import test_gate_list as gate_list
 from e2e_model_server import UNSCRIPTED, ModelServer, user_texts
 from e2e_real_terminal_messaging import (
     MESSAGE,
@@ -47,6 +49,16 @@ class ModelServerTest(unittest.TestCase):
                     answer = ask(self.server, path, {field: prompt, "stream": stream})
                     self.assertIn("pong", answer)
                     self.assertEqual(end in answer, stream)
+
+    def test_every_reply_is_a_message_of_its_own(self):
+        self.server.script("ping", "pong")
+        body = {"messages": [{"role": "user", "content": "ping"}], "input": "ping"}
+        for path in ("/v1/messages", "/v1/responses"):
+            with self.subTest(path=path):
+                ids = [set(re.findall(r"msg_\w+", ask(self.server, path, {**body, "stream": stream})))
+                       for stream in (True, True, False)]
+                self.assertEqual([len(found) for found in ids], [1, 1, 1])
+                self.assertEqual(len(set.union(*ids)), 3)
 
     def test_the_newest_scripted_prompt_is_answered_and_kept_as_it_was_sent(self):
         first, second = self.server.script("one", "1"), self.server.script("two", "2")
@@ -211,6 +223,44 @@ class RigTest(unittest.TestCase):
         self.assertEqual(said([{"kind": "user_message", "text": "a", "seq": "1"},
                                {"kind": "turn_end", "stopReason": "end_turn", "seq": "2"}]),
                          [("user_message", "a"), ("turn_end", "end_turn")])
+
+
+class GateStepTest(unittest.TestCase):
+    """The two steps of the rig in `check_all.sh`, kept here beside what they run."""
+
+    CHECK_ALL = (gate_list.ROOT / "scripts/check_all.sh").read_text()
+    UNIT = "e2e-real-terminal-messaging:unit"
+
+    def test_the_steps_run_where_they_are_meant_to(self):
+        steps = {step_id: (area, tiers) for area, tiers, step_id in gate_list.gate_steps()}
+        # Needs no account, so it is always listed; `terminal_messaging` says where it does not run.
+        self.assertEqual(steps["e2e:terminal-messaging"], ("e2e", "full"))
+        self.assertEqual(steps[self.UNIT], ("gate_scripts", "both"))
+        for tier, files, listed in (("fast", gate_list.SCRIPTS_ONLY, True), ("full", gate_list.DOCS_ONLY, True),
+                                    ("fast", gate_list.DOCS_ONLY, False), ("fast", gate_list.ENGINE_CORE, False),
+                                    ("fast", gate_list.DESKTOP_ONLY, False)):
+            with self.subTest(tier=tier, files=files):
+                self.assertEqual(self.UNIT in gate_list.listed_steps(tier, files), listed)
+
+    def test_the_terminal_rig_runs_only_on_a_linux_host_that_asks_for_it(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        ran = Path(scratch.name) / "ran"
+        functions = "".join(re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", self.CHECK_ALL, re.MULTILINE | re.DOTALL)[0]
+                            for name in ("skip_note", "terminal_messaging"))
+        for system, opted, reason in (("Darwin", "1", "only Linux can limit"), ("Linux", "", "set SOYEHT_TERMINAL_RIG=1"),
+                                      ("Linux", "1", None)):
+            with self.subTest(system=system, opted=opted):
+                script = (f"skip_file=/dev/null; current_step=the:step\nuname() {{ echo {system}; }}\n"
+                          f'uv() {{ echo "$@" > {ran}; }}\n{functions}SOYEHT_TERMINAL_RIG={opted} terminal_messaging')
+                result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+                self.assertEqual((result.returncode, "SKIPPED the:step: " in result.stdout), (0, reason is not None))
+                self.assertIn(reason or "", result.stdout)
+                self.assertEqual(ran.exists(), reason is None)
+        self.assertIn("scripts/e2e_real_terminal_messaging.py --install --require stand-in --require-loopback",
+                      ran.read_text())
+        # The one place that opts in, for every run of the gate on the Linux host.
+        self.assertIn("    export SOYEHT_TERMINAL_RIG=1\n", (gate_list.ROOT / "scripts/remote_gate.sh").read_text())
 
 
 if __name__ == "__main__":

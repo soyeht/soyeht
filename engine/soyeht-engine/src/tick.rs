@@ -23,7 +23,10 @@ use crate::{
     streak::Streak,
     tick_due::FLOOR,
 };
-use soyeht_platform::log::{self, Failure as _};
+use soyeht_platform::{
+    hold_cost::step,
+    log::{self, Failure as _},
+};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -48,14 +51,21 @@ struct Run {
 fn run_once(core: &mut Core, due_prune: bool) -> Run {
     let changes = core.store.change_counter();
     let output = core.poll_output();
-    let streams = core.pump_streams();
+    // After the poll: a prompt it started has already said that its hold ended.
+    let drafts = step("drafts", || crate::agents::draft::expire(core));
+    let streams = step("streams", || core.pump_streams());
+    let kept = step("keep_awake", || crate::keep_awake::observe(core));
     let pruned = if due_prune {
-        core.store.prune().map_err(crate::errors::storage)
+        step("prune", || core.store.prune()).map_err(crate::errors::storage)
     } else {
         Ok(())
     };
+    let checkpointed = crate::store_checkpoint::advance(core, due_prune);
     Run {
-        result: pruned.and(output.and(streams)),
+        result: pruned
+            .and(output.and(drafts).and(streams))
+            .and(kept)
+            .and(checkpointed),
         wait: wait_after(core, changes),
     }
 }
@@ -146,10 +156,15 @@ pub(crate) async fn run(core: Shared) -> crate::errors::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{ports::StorePort, tick_due::CEILING};
     use serde_json::json;
+
+    /// One full run of the tick, for a test that drives the engine's clock.
+    pub(crate) fn run_tick(core: &mut Core) -> crate::errors::Result<()> {
+        run_once(core, false).result
+    }
 
     #[test]
     fn every_hold_the_tick_takes_is_listed_as_its_own() {
@@ -167,6 +182,90 @@ mod tests {
                 "the hold `{purpose}` of the tick is not in OWN_HOLDS, so its end would run the tick"
             );
         }
+    }
+
+    /// Notes who holds a lock on the thread that does a disk work.
+    struct DiskWork(std::sync::Mutex<std::sync::mpsc::Sender<(String, Option<&'static str>)>>);
+
+    impl crate::hooks::Hooks for DiskWork {
+        fn before_disk_work(&self, work: &str) {
+            let sender = self.0.lock().unwrap();
+            sender
+                .send((work.to_owned(), soyeht_process::forbidden()))
+                .ok();
+        }
+    }
+
+    fn core_that_notes_disk_work() -> (
+        Shared,
+        std::path::PathBuf,
+        std::sync::mpsc::Receiver<(String, Option<&'static str>)>,
+    ) {
+        let directory =
+            std::env::temp_dir().join(format!("soyeht-checkpoint-{}", uuid::Uuid::new_v4()));
+        let (sender, works) = std::sync::mpsc::channel();
+        let hooks = std::sync::Arc::new(DiskWork(std::sync::Mutex::new(sender)));
+        let core = Core::open_with(&directory, hooks).unwrap();
+        (
+            std::sync::Arc::new(std::sync::Mutex::new(core)),
+            directory,
+            works,
+        )
+    }
+
+    /// Runs the tick's part of the checkpoint until the job has ended.
+    fn until_it_ends(core: &mut Core) {
+        let limit = std::time::Instant::now() + Duration::from_secs(30);
+        while core.background.is_active("store_checkpoint") {
+            assert!(std::time::Instant::now() < limit, "the checkpoint ends");
+            core.apply_background();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_long_log_is_checkpointed_without_waiting_for_the_prune() {
+        let (shared, directory, works) = core_that_notes_disk_work();
+        let mut core = core_lock::lock(&shared, "tick").unwrap();
+        // The log starts with what opening the store wrote.
+        run_once(&mut core, true).result.unwrap();
+        until_it_ends(&mut core);
+        works.try_recv().unwrap();
+        let text = "x".repeat(64 * 1024);
+        let mut written = 0;
+        while works.try_recv().is_err() {
+            written += 1;
+            assert!(written < 1_000, "the log grew and nothing copied it");
+            StorePort::mutate(
+                &mut core.store,
+                "test",
+                &written.to_string(),
+                "seed",
+                |_| Ok((json!({"text":text}), Vec::new())),
+            )
+            .unwrap();
+            run_once(&mut core, false).result.unwrap();
+        }
+        assert!(written > 1, "one short commit is left to the prune");
+        until_it_ends(&mut core);
+        drop(core);
+        drop(shared);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn the_prune_checkpoints_the_store_off_the_core_lock() {
+        let (shared, directory, works) = core_that_notes_disk_work();
+        {
+            let mut core = core_lock::lock(&shared, "tick").unwrap();
+            run_once(&mut core, true).result.unwrap();
+            // The lock is still held here, and the checkpoint does not wait for it.
+            let work = works.recv_timeout(Duration::from_secs(30)).unwrap();
+            assert_eq!(work, ("store_checkpoint".to_owned(), None));
+            until_it_ends(&mut core);
+        }
+        drop(shared);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

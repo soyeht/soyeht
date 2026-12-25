@@ -31,8 +31,17 @@ pub(super) fn request(command: &Command) -> Option<Request> {
             idempotency_key: key(),
         }),
         Command::CreateTerminal {
-            workspace_id, cwd, ..
-        } => create(workspace_id, PaneMode::Terminal, None, cwd.as_ref()),
+            workspace_id,
+            harness,
+            cwd,
+            ..
+        } => create(
+            workspace_id,
+            PaneMode::Terminal,
+            // The terminal runs the person's own program: there is no package to acknowledge.
+            harness.as_ref().map(|harness| (harness, None)),
+            cwd.as_ref(),
+        ),
         Command::CreateAgent {
             workspace_id,
             harness,
@@ -67,7 +76,9 @@ pub(super) fn request(command: &Command) -> Option<Request> {
             idempotency_key: key(),
         }),
         Command::LoadTranscript { pane_id, .. } => transcript_page(pane_id, None),
-        Command::LoadOlder { pane_id, before } => transcript_page(pane_id, Some(before)),
+        Command::LoadOlder {
+            pane_id, before, ..
+        } => transcript_page(pane_id, Some(before)),
         Command::LoadCommands { pane_id } => Request::PaneCommandsList(PaneCommandsListParams {
             pane_id: pane_id.clone(),
         }),

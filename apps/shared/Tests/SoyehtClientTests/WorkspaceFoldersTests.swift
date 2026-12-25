@@ -52,12 +52,11 @@ func pane(_ id: String, cwd: String) -> Pane {
   #expect(WorkspaceNaming.submission("   ", current: "app") == nil)
 }
 
-@Test func browsingStartsAtAWorkspaceRootAndWalksDownAndBackUp() throws {
+@Test func browsingStartsAtAWorkspaceRootAndWalksDown() throws {
   #expect(WorkspaceFolderBrowser(root: WorkspaceFolder(path: "/Users/me/loose")) == nil)
   let root = try #require(
     WorkspaceFolderBrowser(root: WorkspaceFolder(path: "/Users/me/app", workspaceId: "w1")))
   #expect(root.path == "/Users/me/app")
-  #expect(root.leaving() == nil)
 
   let packages = root.entering(
     ProjectEntry(name: "packages", path: "packages", kind: .directory, ignored: false))
@@ -66,8 +65,6 @@ func pane(_ id: String, cwd: String) -> Pane {
 
   #expect(web.path == "/Users/me/app/packages/web")
   #expect(web.name == "web")
-  #expect(web.leaving()?.path == "/Users/me/app/packages")
-  #expect(web.leaving()?.leaving() == root)
 }
 
 @Test func aFolderListingKeepsOnlyVisibleFoldersInNameOrder() {
@@ -133,4 +130,17 @@ func pane(_ id: String, cwd: String) -> Pane {
   let folders = try await client.listFolders(in: docs)
   #expect(folders.map(\.path) == ["docs/guides"])
   #expect(requests[2].1["path"].string == "docs")
+}
+
+/// The engine may run on another system: its paths are shown by their last component whichever
+/// separator it writes.
+@Test func anEnginesFolderOrFileIsShownByItsLastComponent() {
+  for path in [
+    "/home/ana/app", #"C:\Users\ana\app"#, #"C:\Users\ana\app\"#, #"\\server\share\app"#,
+  ] {
+    let tab = WorkspaceTabPresentation(
+      workspaceName: "w", workspacePath: path, avatarName: "Sábio")
+    #expect(tab.subtitle == "app", "\(path)")
+    #expect(WritingDisplayText.fileName(path: path, fallback: "pane") == "app", "\(path)")
+  }
 }

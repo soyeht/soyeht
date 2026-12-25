@@ -7,18 +7,22 @@ mod elicitation;
 mod moved;
 mod queue;
 mod sign_in;
+mod switch;
 mod transcript;
 
 use super::{
     agent::{labelled, pill},
     prelude::*,
 };
-use crate::theme::{Palette, pane_interior};
+use crate::theme::{Palette, desktop, pane_interior};
+use gpui::{Animation, AnimationExt, ElementId, Transformation, percentage};
+pub(in crate::views) use moved::arrived_on;
 use soyeht_client::{
     cards::{SignInState, SilencePresentation, silence as silence_words},
     timestamp,
 };
 use soyeht_protocol::Pane;
+use std::time::Duration;
 pub(in crate::views) use transcript::Windowing;
 
 /// How the buttons of the cards are filled: the primary action in ink, the others on a well, a
@@ -63,9 +67,24 @@ pub(super) fn lane(card: AnyElement) -> Div {
 
 /// A card's title: a small icon and a heavy line of text.
 fn heading(glyph: Icon, color: u32, text: impl Into<SharedString>) -> Div {
-    labelled(glyph, color, text)
-        .font_weight(FontWeight::EXTRA_BOLD)
+    titled(labelled(glyph, color, text))
+}
+
+/// `line` as a card's title.
+fn titled(line: Div) -> Div {
+    line.font_weight(FontWeight::EXTRA_BOLD)
         .text_size(px(pane_interior::HEADING_POINT_SIZE))
+}
+
+/// The mark of work in progress: the refresh arrow, turning.
+fn turning(key: impl Into<ElementId>, palette: &Palette) -> AnyElement {
+    icon(Icon::Refresh, desktop::INLINE_GLYPH, palette.accent)
+        .with_animation(
+            key,
+            Animation::new(Duration::from_secs(1)).repeat(),
+            |mark, delta| mark.with_transformation(Transformation::rotate(percentage(delta))),
+        )
+        .into_any_element()
 }
 
 pub(super) fn caption(color: u32, text: impl Into<SharedString>) -> Div {
@@ -111,7 +130,8 @@ impl Workbench {
     }
 
     /// The cards between the transcript and the composer, in the Mac's order: the silence notice,
-    /// the sign-in card, the permission request, the agent's question and the queue.
+    /// the line about a switch of agent, the sign-in card, the permission request, the agent's
+    /// question and the queue.
     pub(super) fn cards_under_transcript(
         &mut self,
         pane: &Pane,
@@ -129,10 +149,13 @@ impl Workbench {
         };
         let mut cards: Vec<AnyElement> = Vec::new();
         cards.extend(
-            moved::move_cards(self, pane, palette).map(|card| lane(card).into_any_element()),
+            moved::move_cards(self, pane, palette, cx).map(|card| lane(card).into_any_element()),
         );
         if let Some(silent_since) = pane.agent.as_ref().and_then(|a| a.silent_since.as_deref()) {
             cards.push(lane(self.silence_card(pane, silent_since, palette, cx)).into_any_element());
+        }
+        if let Some(status) = self.state.switch_status(pane_id) {
+            cards.push(lane(switch::switch_card(pane_id, status, palette, cx)).into_any_element());
         }
         let sign_in = SignInState::new(
             pane.agent.as_ref(),

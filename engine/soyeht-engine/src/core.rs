@@ -8,7 +8,10 @@ use crate::{
     tasks::{revision::GitRevision, worktree::CommandWorktree},
 };
 use serde_json::{Value, json};
-use soyeht_platform::log::{self, Line};
+use soyeht_platform::{
+    hold_cost::step,
+    log::{self, Line},
+};
 use soyeht_protocol::{
     PaneState, PaneStateChangedDraft, StateSource, event,
     profile::{DEV, PTYD_SOCKET, Profile},
@@ -87,6 +90,8 @@ pub struct Core {
     pub vcs: soyeht_vcs::Service,
     pub editor: crate::editor::Service,
     pub(crate) project_watches: crate::editor::ProjectWatches,
+    /// The deletes of project entries under way (`editor/project_delete.rs`).
+    project_deletes: crate::editor::ProjectDeletes,
     pub(crate) skill_watches: crate::skills::Watches,
     /// What the tick remembers between its runs (ADR 0147, step 1b).
     tick: crate::tick_due::State,
@@ -160,13 +165,13 @@ fn engine_signing_key(store: &Store) -> Result<ed25519_dalek::SigningKey> {
 }
 
 impl Core {
-    /// Whether the last pump left a subscriber behind (see `tick_due`).
-    pub(crate) fn streams_behind(&self) -> bool {
-        self.tick.streams_behind
+    /// What the tick remembers between its runs (see `tick_due`).
+    pub(crate) fn tick_state(&self) -> &crate::tick_due::State {
+        &self.tick
     }
 
-    pub(crate) fn note_streams_behind(&mut self, behind: bool) {
-        self.tick.streams_behind = behind;
+    pub(crate) fn tick_state_mut(&mut self) -> &mut crate::tick_due::State {
+        &mut self.tick
     }
 
     /// Makes the address this engine shows for pairing follow the port of `profile`.
@@ -230,13 +235,16 @@ impl Core {
             ink: crate::ink::Service::new(
                 hooks.ink_recognizer().map_or_else(soyeht_ink::system, Ok),
             ),
-            vcs: soyeht_vcs::Service::new(Box::new(soyeht_vcs::SystemGit)),
+            vcs: soyeht_vcs::Service::new(Box::new(soyeht_vcs::SystemGit(
+                crate::agents::environment::git_probe,
+            ))),
             editor: crate::editor::Service::new(Box::new(crate::editor::timed_files::TimedFiles(
                 hooks
                     .editor_disk()
                     .unwrap_or_else(|| Box::new(crate::editor::SystemFiles)),
             ))),
             project_watches: Default::default(),
+            project_deletes: Default::default(),
             skill_watches: Default::default(),
             tick: Default::default(),
             languages: crate::languages::Service::restore(language_servers)?,
@@ -254,7 +262,11 @@ impl Core {
             web_waiters: BTreeMap::new(),
             clients: BTreeMap::new(),
             pairing: crate::pairing_approval::Pairing::at(loopback_address(&DEV)),
-            host: crate::machine::Host::new(hooks.keep_awake_port(), directory),
+            host: crate::machine::Host::new(
+                hooks.keep_awake_port(),
+                hooks.keep_awake_grace(),
+                directory,
+            ),
             push: crate::push::Notifier::disabled(),
             task_notices: Default::default(),
             move_progress: Default::default(),
@@ -287,6 +299,7 @@ impl Core {
         crate::avatars::interrupt_builds(&mut core);
         // A commit that was reading the folder when the engine stopped is asked for again.
         crate::moves::reconcile(&mut core);
+        crate::store_backups::remove_old(&mut core);
         Ok(core)
     }
 
@@ -318,6 +331,10 @@ impl Core {
             client.outbox.send(frame.clone());
         }
         Ok(())
+    }
+
+    pub(crate) fn project_deletes(&mut self) -> &mut crate::editor::ProjectDeletes {
+        &mut self.project_deletes
     }
 
     pub(crate) fn move_progress(&mut self) -> &mut crate::moves::Progress {
@@ -359,26 +376,7 @@ impl Core {
     where
         F: FnOnce(&Change<'_>) -> soyeht_store::database::Result<(Value, Vec<(String, Value)>)>,
     {
-        let client = self
-            .clients
-            .get(connection)
-            .ok_or_else(|| errors::unauthorized("Connection not found"))?;
-        let actor = self.actor_json(connection)?;
-        let key = params["idempotencyKey"]
-            .as_str()
-            .ok_or_else(|| errors::invalid("Missing idempotency key"))?;
-        let fingerprint = crate::auth::call_fingerprint(method, params);
-        let mutation = StorePort::mutate_as(
-            &mut self.store,
-            &client.scope,
-            key,
-            &fingerprint,
-            Some(&actor),
-            change,
-        )
-        .map_err(errors::storage)?;
-        self.publish(&mutation.events)?;
-        Ok(mutation)
+        crate::caller::Caller::of(self, connection, method, params)?.mutate(self, change)
     }
 
     /// Who the connection is, as the store records it with an idempotency receipt.
@@ -556,7 +554,13 @@ impl Core {
             return Ok(());
         }
         if let Some(instance) = existing.filter(|instance| !instance.closed) {
-            return self.adopt(id, instance);
+            if self.agent_leaves(id, instance) {
+                return self.replace_agent_process(id, instance);
+            }
+            self.adopt(id, instance)?;
+            // What it printed meanwhile is old.
+            self.terminal_status_mut().found_again(id);
+            return Ok(());
         }
         if self.agents.has(id) {
             if self.agents.require(id)?.state.phase == crate::agents::state::Phase::Faulted {
@@ -616,6 +620,8 @@ impl Core {
         // A harness that is already running, and idle, prints nothing to be noticed by: read the
         // pane once now that it has a process.
         self.foreground_mut().note_output(id);
+        self.terminal_status_mut()
+            .adopted(id, &instance.instance_id);
         let mut saved = self.pane(id)?.stored.clone();
         saved.instance_id = Some(instance.instance_id.clone());
         saved.supervisor_id = Some(instance.supervisor_id.clone());
@@ -631,7 +637,7 @@ impl Core {
         saved.pane.phrase = if instance.exit_code.is_some() {
             "Shell exited"
         } else {
-            "Shell active"
+            crate::terminal_status::SHELL_ACTIVE
         }
         .into();
         // The size is durable: nobody waits for the supervisor to take it.
@@ -643,7 +649,8 @@ impl Core {
         self.save_runtime(id, saved)
     }
 
-    pub fn save_runtime(&mut self, id: &str, saved: StoredPane) -> Result<()> {
+    pub fn save_runtime(&mut self, id: &str, mut saved: StoredPane) -> Result<()> {
+        crate::terminal_status::end_with_the_process(&mut saved.pane);
         let state_changed = state_event(&saved)?;
         self.save_pane(id, saved, "runtime", vec![state_changed])
     }
@@ -655,6 +662,14 @@ impl Core {
 
     pub(crate) fn foreground_mut(&mut self) -> &mut crate::terminal_foreground::Service {
         &mut self.tick.foreground
+    }
+
+    pub(crate) fn terminal_status(&self) -> &crate::terminal_status::Service {
+        &self.tick.terminal_status
+    }
+
+    pub(crate) fn terminal_status_mut(&mut self) -> &mut crate::terminal_status::Service {
+        &mut self.tick.terminal_status
     }
 
     /// The records of the harnesses in terminal panes that clients read (contract 28).
@@ -671,6 +686,8 @@ impl Core {
     /// never stops the terminal drain or the subsystems after it.
     pub fn poll_output(&mut self) -> Result<()> {
         self.apply_background();
+        // The disk takes what the panes have shown whether or not there is a supervisor.
+        self.isolated("terminal_writes", crate::terminal_writes::advance);
         self.isolated("editor", Self::advance_editor);
         self.isolated("project_tree", Self::advance_project_tree);
         self.isolated("skills", Self::advance_skills);
@@ -687,10 +704,11 @@ impl Core {
         self.isolated("harness_switches", Self::advance_harness_switches);
         self.isolated("retired_agents", Self::cleanup_retired_agent_processes);
         self.isolated("experiment_captures", Self::reconcile_experiment_captures);
-        let drained = self.drain_panes();
+        let drained = step("panes", || self.drain_panes());
         self.isolated("foreground", Self::advance_foreground);
+        self.isolated("terminal_status", crate::terminal_status::advance);
         self.isolated("rendered_views", crate::rendered_view::advance);
-        self.advance_language_servers();
+        step("languages", || self.advance_language_servers());
         self.isolated("task_reviews", Self::advance_task_reviews);
         self.isolated("task_feedback", Self::advance_task_feedback);
         self.isolated("task_blocking", Self::advance_task_blocking);
@@ -701,38 +719,9 @@ impl Core {
         drained
     }
 
-    fn isolated(&mut self, subsystem: &'static str, step: fn(&mut Self) -> Result<()>) {
-        let result = step(self);
+    fn isolated(&mut self, subsystem: &'static str, work: fn(&mut Self) -> Result<()>) {
+        let result = step(subsystem, || work(self));
         self.background.report(subsystem, &result);
-    }
-
-    /// Moves new terminal and agent output from the supervisor into each
-    /// pane's screen. This is the terminal path.
-    pub(crate) fn drain_panes(&mut self) -> Result<()> {
-        self.sweep_watch();
-        let ids: Vec<_> = self
-            .panes
-            .iter()
-            .filter(|(_, p)| !p.stored.closed && p.stored.instance_id.is_some())
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in ids {
-            // Its output waits in the supervisor until the capture it belongs to is restored.
-            if self.capture_restore_pending(&id) {
-                continue;
-            }
-            // A tick woken by a read polls the agents and the panes a notice marked.
-            if self.polling_woken() && !self.agents.has(&id) && !self.pane_marked(&id) {
-                continue;
-            }
-            if self.agents.has(&id) {
-                let polled = self.poll_agent(&id);
-                self.settle_agent_poll(&id, polled)?;
-                continue;
-            }
-            self.drain_terminal(&id)?;
-        }
-        Ok(())
     }
 
     /// The pane `id` runs, for a caller that needs it to exist: an internal error when it does

@@ -1,4 +1,5 @@
 use crate::{
+    agents::sender_line::PeerProcess,
     errors::{self, Result},
     outbox::Outbox,
     ports::StorePort,
@@ -68,6 +69,8 @@ pub struct Connected {
     /// connection presented. The connection speaks for that process only: once the pane runs
     /// another one, its requests are refused (ADR 0165).
     pub terminal_instance: Option<TerminalInstance>,
+    /// The process that opened the connection, where the system names it.
+    pub process: PeerProcess,
 }
 
 /// The process of a terminal pane, as the store knows it.
@@ -137,6 +140,9 @@ pub fn to_value(value: &impl Serialize) -> Result<Value> {
     serde_json::to_value(value).map_err(|_| errors::internal("Serialization failed"))
 }
 
+/// The generation of a pane's first process.
+pub(crate) const FIRST_GENERATION: u32 = 1;
+
 /// A pane the engine creates: idle and in the protocol's own words, with a fresh id, a first
 /// generation, no size, no recording, the experiment capture off and no optional field set. A
 /// site sets what differs with `..new_pane(..)` or the setters of `PaneSetup`.
@@ -156,7 +162,7 @@ pub(crate) fn new_pane(
         source: StateSource::Protocol,
         confidence: 1.0,
         phrase: "Ready".into(),
-        generation: 1,
+        generation: FIRST_GENERATION,
         cols: 0,
         rows: 0,
         record: false,
@@ -178,7 +184,20 @@ pub(crate) fn new_pane(
         writing_section: None,
         terminal_harness: None,
         r#move: None,
+        arrival: None,
         sized_by: None,
+    }
+}
+
+/// A pane as it is stored when it is made: open, with a key of its own and no process yet.
+pub(crate) fn stored_pane(pane: Pane) -> StoredPane {
+    StoredPane {
+        pane,
+        closed: false,
+        instance_key: uuid::Uuid::new_v4().to_string(),
+        instance_id: None,
+        supervisor_id: None,
+        sequence_base: 0,
     }
 }
 
@@ -219,6 +238,13 @@ impl PaneSetup for Pane {
     }
 }
 
+/// The time `ms` of the engine's clock as the protocol writes one (RFC 3339, in milliseconds).
+pub(crate) fn timestamp_of(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".into())
+}
+
 /// `pane.created` for a pane that has no document yet.
 pub fn pane_created(pane: &Pane) -> Result<(String, Value)> {
     pending(&PaneCreatedDraft {
@@ -236,18 +262,9 @@ pub fn attention_changed(workspace: &str, items: &[AttentionItem]) -> (String, V
     )
 }
 
-/// `pane.queued`: `n` prompts wait in the pane; `prompt_ids` are the ones this event names.
-pub fn pane_queued(
-    pane_id: &str,
-    n: usize,
-    prompt_ids: Vec<String>,
-    draft: bool,
-) -> Result<(String, Value)> {
-    pane_queued_from(pane_id, n, prompt_ids, draft, None)
-}
-
-/// `pane.queued` for a message another pane sent: it also names the sender and the recipient's
-/// own name, so a client can show the message flowing between the two panes (ADR 0188).
+/// `pane.queued`: `n` prompts wait in the pane, `prompt_ids`. For a message another pane sent it
+/// also names the sender and the recipient's own name, so a client can show the message flowing
+/// between the two panes (ADR 0188). `agents::methods::queued` builds it from an agent's state.
 pub fn pane_queued_from(
     pane_id: &str,
     n: usize,

@@ -51,7 +51,7 @@ Per system:
 
 | System | Also needed | Details |
 | --- | --- | --- |
-| macOS 15 or later | Xcode 26.6 (Swift 6.3.3) for `apps/shared`, `apps/dictation`, `apps/mac` and `apps/ios`. The desktop client on macOS also needs Xcode with the Metal toolchain. | `docs/toolchains.md`, `docs/apps-mac.md` |
+| macOS 15 or later | Xcode 26.6 (Swift 6.3.3) for `apps/shared`, `apps/dictation`, `apps/mac` and `apps/ios`; no Xcode before 16 opens the Mac project (`objectVersion` 77, ADR 0222). The desktop client on macOS also needs Xcode with the Metal toolchain. | `docs/toolchains.md`, `docs/apps-mac.md` |
 | Linux (Ubuntu, Fedora) | A C toolchain (`build-essential` on Ubuntu, `gcc` and `make` on Fedora) and `cmake`, `clang`. For `apps/desktop`: the Wayland, X11, xkbcommon, fontconfig, freetype, OpenSSL and ALSA development packages, and a Vulkan driver to run it. | "Running the Linux check" and "Graphics on Linux" in `docs/platforms.md` list the package names for both distributions |
 | Windows 11 | Visual Studio C++ build tools (MSVC and a Windows SDK), Git for Windows, and on ARM64 LLVM. An elevated shell or Developer Mode, because tests check that symbolic links are never followed. | "Running the Windows check" in `docs/platforms.md` |
 | Android (any host) | Android SDK with NDK 27.0.12077973 (`ANDROID_HOME`), JDK 17 and the Rust targets `aarch64-linux-android` and `x86_64-linux-android`. Only for the Kotlin app; its Rust core builds and tests with plain cargo. | `docs/apps-android.md` |
@@ -256,9 +256,8 @@ every failure at once. The steps below are the whole list.
    Xcode (the Swift packages, the Mac and iOS builds) run only where you touched them and
    only on macOS; if you changed `apps/mac` or `apps/ios`, also run `bash scripts/check_mac.sh`
    or `bash scripts/check_ios.sh`.
-5. If a number in `scripts/quality_baseline.json` improved (fewer clones, smaller files,
-   fewer swallowed errors), lower it in the same pull request:
-   `uv run python scripts/check_quality.py --print-baseline > scripts/quality_baseline.json`.
+5. A number in `scripts/quality_baseline.json` that improved (fewer clones, smaller files,
+   fewer swallowed errors) needs no edit: it is lowered after the merge (ADR 0221).
    Raising a baseline needs a written reason for the exact value in
    `scripts/quality_baseline_justifications.json`.
 6. Commit messages, the pull request title and body are in English and carry no AI

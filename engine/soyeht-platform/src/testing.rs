@@ -123,6 +123,19 @@ pub fn load_average() -> Option<[f64; 3]> {
     None
 }
 
+/// How long the calling thread has been ready to run and waiting for a processor since it began,
+/// where the system says; only Linux does.
+pub fn run_queue_delay() -> Option<Duration> {
+    let Ok(statistics) = std::fs::read_to_string("/proc/thread-self/schedstat") else {
+        return None;
+    };
+    // The time on a processor, the time waiting for one (both in nanoseconds) and the turns taken.
+    let waiting = statistics.split_whitespace().nth(1)?;
+    waiting
+        .parse()
+        .map_or(None, |nanos| Some(Duration::from_nanos(nanos)))
+}
+
 /// The most a test deadline grows under load: the ratio between the base and the ceiling of the
 /// duplication scan's deadline (`scripts/quality_core.py`).
 const LOAD_FACTOR_CEILING: f64 = 6.0;
@@ -153,10 +166,40 @@ fn icacls(path: &Path, arguments: &[&str]) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("icacls failed"))
 }
 
+/// Whether a process with this id exists and has not ended (an ended one that nobody has reaped
+/// yet has). A test asks it of a process it started.
+///
+/// # Errors
+/// The error of the system when it cannot be asked.
+pub fn is_running(pid: u32) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        let asked = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()?;
+        let state = String::from_utf8_lossy(&asked.stdout);
+        Ok(!state.trim().is_empty() && !state.trim().starts_with('Z'))
+    }
+    #[cfg(windows)]
+    {
+        let listing = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output()?;
+        Ok(String::from_utf8_lossy(&listing.stdout).contains(&format!("\"{pid}\"")))
+    }
+}
+
 /// The binary called `name` that was built next to `reference` (a `CARGO_BIN_EXE_*` path);
-/// Windows adds the `.exe`.
+/// Windows adds the `.exe`. The path is canonical: a program finds its own neighbours by the path
+/// the system gives it, with the links resolved on Linux, and a build folder can be reached
+/// through a link. A test that compares the two starts its program by this path as well, because
+/// macOS gives a program the path it was started by.
 pub fn sibling_binary(reference: &str, name: &str) -> PathBuf {
-    PathBuf::from(reference)
+    // The file is canonicalized and not its folder, so a `reference` that is itself a link leads to
+    // the folder of the program it names.
+    // One that is not there is named as it was given, and the test that starts it reports it.
+    crate::fs::canonicalize(Path::new(reference))
+        .unwrap_or_else(|_| reference.into())
         .with_file_name(name)
         .with_extension(std::env::consts::EXE_EXTENSION)
 }
@@ -200,6 +243,57 @@ pub fn warm_up(binary: &Path) -> Duration {
         }
     }
     started.elapsed()
+}
+
+/// Holds the caller for as long as the file `marker` exists, and says so first in a file beside it
+/// (see [`Held::reached`]). A program under test calls it where a slow system would keep it
+/// waiting. The test decides when the wait ends, by what it has seen happen meanwhile, so no clock
+/// says how slow is slow enough. The marker names its hold, so one hold can follow another: what
+/// waited for the first goes on, and what reached the first says nothing about the second.
+pub fn wait_while_held(marker: &Path, what: &str) {
+    let Ok(hold) = std::fs::read(marker) else {
+        return;
+    };
+    if let Err(error) = std::fs::write(marker.with_extension(what), &hold) {
+        crate::log::failure("platform.hold_not_reported", &error);
+    }
+    while std::fs::read(marker).is_ok_and(|now| now == hold) {
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// The test's side of [`wait_while_held`]: whatever gets there waits until this is dropped.
+pub struct Held {
+    marker: PathBuf,
+    /// The content of the marker, different for every hold of this process.
+    hold: String,
+}
+
+impl Held {
+    /// # Errors
+    /// The error of the system when the marker cannot be written.
+    pub fn at(marker: PathBuf) -> io::Result<Self> {
+        static HOLDS: AtomicU32 = AtomicU32::new(0);
+        let hold = format!("hold {}", HOLDS.fetch_add(1, Ordering::Relaxed));
+        // Renamed into place, so nobody reads a marker without its content.
+        let written = marker.with_extension("written");
+        std::fs::write(&written, &hold)?;
+        std::fs::rename(&written, &marker)?;
+        Ok(Self { marker, hold })
+    }
+
+    /// Whether the program is waiting at the place it calls `what`.
+    pub fn reached(&self, what: &str) -> bool {
+        std::fs::read_to_string(self.marker.with_extension(what)).is_ok_and(|at| at == self.hold)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_file(&self.marker) {
+            crate::log::failure("platform.hold_not_released", &error);
+        }
+    }
 }
 
 /// The soft limit of open files of this process.
@@ -254,5 +348,48 @@ mod tests {
         assert_eq!(scaled(quiet, 8.0, 8), quiet);
         assert_eq!(scaled(quiet, 20.0, 8), Duration::from_secs(25));
         assert_eq!(scaled(quiet, 500.0, 8), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_held_caller_says_so_and_goes_on_only_when_it_is_let_go() {
+        let directory = scratch_dir("held");
+        let marker = directory.join("hold");
+        wait_while_held(&marker, "write");
+        let held = Held::at(marker.clone()).unwrap();
+        assert!(!held.reached("write"), "nothing waited before the hold");
+        let waited = marker.clone();
+        let waiting = thread::spawn(move || wait_while_held(&waited, "write"));
+        eventually("the caller never said it waits", || held.reached("write"));
+        assert!(!waiting.is_finished() && !held.reached("read"));
+        drop(held);
+        let again = Held::at(marker).unwrap();
+        waiting.join().unwrap();
+        assert!(!again.reached("write"), "that was the hold before");
+        drop(again);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_binary_next_to_one_reached_through_a_link_has_its_canonical_path() {
+        let directory = scratch_dir("sibling");
+        let (built, link) = (directory.join("built"), directory.join("link"));
+        std::fs::create_dir(&built).unwrap();
+        std::fs::write(built.join("one"), "").unwrap();
+        std::os::unix::fs::symlink(&built, &link).unwrap();
+        let other = sibling_binary(link.join("one").to_str().unwrap(), "other");
+        let expected = crate::fs::canonicalize(&built).unwrap().join("other");
+        std::fs::remove_dir_all(directory).unwrap();
+        assert_eq!(other, expected);
+    }
+
+    #[test]
+    fn the_wait_for_a_processor_is_known_where_the_kernel_counts_it_and_never_shrinks() {
+        let before = run_queue_delay();
+        // A Linux kernel built without the count, or a sandbox that hides it, has no such file.
+        let counted = Path::new("/proc/thread-self/schedstat").exists();
+        assert_eq!(before.is_some(), counted);
+        thread::yield_now();
+        assert!(run_queue_delay() >= before);
     }
 }
