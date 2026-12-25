@@ -199,7 +199,8 @@ step 1b).
   `enumerate_project_files`), the digest of a harness's program and the preparation of a harness
   that runs in a terminal (`terminal_harness::launch::start`, with the manifest it reads for the
   release) refuse a thread that holds the lock too (`disk_walk::refuse_under_lock`), and so does the
-  parse of an editor's text (`editor::syntax_trees::parse_off_the_lock`). The other
+  lookup of a file an agent reads or writes (`agents/filesystem.rs`, ADR 0097) and the parse of an
+  editor's text (`editor::syntax_trees::parse_off_the_lock`). The other
   folder reads of the engine call the file system directly and are not refused.
   `disk_walk::Accepted` names the walks accepted under the lock: the listing of a watched project
   folder and the plan of a replacement (see "What still runs under the lock").

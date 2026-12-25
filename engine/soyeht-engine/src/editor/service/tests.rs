@@ -387,3 +387,14 @@ fn a_changed_read_only_file_is_reported_as_changed_not_refused() {
     set_read_only(&path, false);
     fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn the_file_an_agent_writes_is_not_looked_up_under_the_lock() {
+    let root = std::env::temp_dir();
+    let _held = soyeht_process::forbid("Core");
+    let refused = resolve_absolute_if_contained(&SystemFiles, &root, &root.join("note.txt"));
+    let refused = std::error::Error::source(&refused.err().unwrap())
+        .unwrap()
+        .to_string();
+    assert!(refused.contains("the Core lock is held"), "{refused}");
+}

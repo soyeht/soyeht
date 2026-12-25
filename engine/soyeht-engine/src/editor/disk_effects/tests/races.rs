@@ -4,7 +4,7 @@
 use super::{Rig, job_running};
 use crate::{
     dispatch::Outcome,
-    editor::disk_effects::{close_key, job_key},
+    editor::disk_effects::{SETTLE_WAIT, close_key, job_key},
     errors::Error,
     offload::{Background, Offload},
 };
@@ -102,7 +102,12 @@ async fn a_rename_waits_for_the_save_in_flight_instead_of_losing_the_edit() {
 async fn a_rename_or_delete_that_cannot_wait_is_refused_and_moves_nothing() {
     let mut rig = Rig::saving().await;
 
+    let asked = Instant::now();
     let refused = rename(&mut rig, "main.rs", "moved.rs");
+    assert!(
+        asked.elapsed() >= SETTLE_WAIT,
+        "refused without waiting for the save"
+    );
     assert!(
         matches!(refused, Err(Error::StaleVersion(_))),
         "{refused:?}"

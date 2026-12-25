@@ -120,9 +120,14 @@ impl Gate {
         *self.open.lock().unwrap() = true;
         self.changed.notify_all();
         assert!(
-            !self.gave_up.load(Ordering::SeqCst),
+            !self.gave_up(),
             "hung: a call waited at the held work until it gave up"
         );
+    }
+
+    /// Whether an operation stopped waiting for `release`.
+    pub fn gave_up(&self) -> bool {
+        self.gave_up.load(Ordering::SeqCst)
     }
 
     /// Holds the next operation again, after a `release`.

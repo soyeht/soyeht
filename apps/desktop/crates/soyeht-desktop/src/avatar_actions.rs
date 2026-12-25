@@ -141,6 +141,11 @@ fn carry_out(wb: &mut Workbench, pane_id: &str, steps: Vec<Step>, cx: &mut Conte
                 }
             }
             Step::Cancel => wb.cancel_turn(pane_id),
+            Step::Remove(prompt_id) => {
+                if !wb.remove_queued(pane_id, &prompt_id) {
+                    removal_failed(wb, pane_id, &prompt_id);
+                }
+            }
         }
     }
 }
@@ -150,6 +155,21 @@ fn carry_out(wb: &mut Workbench, pane_id: &str, steps: Vec<Step>, cx: &mut Conte
 pub(crate) fn prompt_returned(wb: &Workbench, pane_id: &str, typed: &str) {
     if let Some(conversation) = conversation_of(wb, pane_id) {
         conversation.borrow_mut().turn_refused(typed);
+    }
+}
+
+/// The engine took what `typed` holds, for `pane_id`, as `prompt_id`: a conversation that sent it
+/// as a turn the person spoke can take it out of the queue while it waits.
+pub(crate) fn prompt_taken(wb: &Workbench, pane_id: &str, typed: &str, prompt_id: &str) {
+    if let Some(conversation) = conversation_of(wb, pane_id) {
+        conversation.borrow_mut().turn_taken(typed, prompt_id);
+    }
+}
+
+/// The request to take `prompt_id` out of the queue failed, which the person is shown.
+pub(crate) fn removal_failed(wb: &Workbench, pane_id: &str, prompt_id: &str) {
+    if let Some(conversation) = conversation_of(wb, pane_id) {
+        conversation.borrow_mut().removal_failed(prompt_id);
     }
 }
 

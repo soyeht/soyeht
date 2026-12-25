@@ -688,9 +688,10 @@ sends against them (ADR 0090).
   coalesced per commit: a client must not rely on seeing the intermediate states of a message,
   only on each update holding it up to that point and the last one holding all of it.
 - `pane.turn_ended {promptId, stopReason}`, `pane.queued {n, promptIds, draft, agentMessage?, paneName?}` (`agentMessage` and `paneName` name the sender and the recipient when the prompt is a message from another pane, ADR 0188).
-  `promptIds` is the whole queue of the pane, in order (`n` of them), and `draft` is true while a
-  person's unsent text holds that queue, so that no automatic prompt starts (`pane.draft`,
-  contract 03 R21).
+  `promptIds` is the whole queue of the pane, in order (`n` of them), without the engine's own
+  continuation package, which the snapshot's `agent.queue` does name (contract 04), and `draft` is
+  true while a person's unsent text holds that queue, so that no automatic prompt starts
+  (`pane.draft`, contract 03 R21).
 - `pane.queue.paused {paneId, paused, reason}`,
   `pane.queue.resumed {paneId, paused}`. A steering event is introduced
   only with the proven steering method described by contract 04.

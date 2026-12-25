@@ -24,9 +24,9 @@ mod viewport;
 mod workspace_close;
 mod write_queue;
 
-pub use commands::{EditorCommand, EditorEvent, Failure, Unsent};
+pub use commands::{Because, EditorCommand, EditorEvent, Failure, Unsent};
 use file::Action;
-pub use file::EditorFile;
+pub use file::{EditorFile, Paused};
 pub use load::PaneLoad;
 pub use trees::ProjectTrees;
 pub use viewport::PAGE_LINES;
@@ -393,6 +393,11 @@ impl Editors {
                     .or_insert_with(|| EditorFile::new(read.file.clone()))
                     .install(&read, PAGE_LINES)
             }
+            EditorEvent::Current { ask, read } => self
+                .files
+                .get_mut(&read.file.file_id)
+                .map(|file| file.current(ask, &read))
+                .unwrap_or_default(),
             EditorEvent::Written {
                 file_id,
                 key,
@@ -448,10 +453,31 @@ impl Editors {
 
     fn failed(&mut self, failure: Failure, panes: &[Pane]) -> Vec<Effect> {
         match failure {
-            Failure::Write { file_id, send, why } => self
+            Failure::Write {
+                file_id,
+                send,
+                why,
+                reason,
+            } => {
+                let Some(file) = self.files.get_mut(&file_id) else {
+                    return Vec::new();
+                };
+                let effects = file.write_failed(send, &why, &reason);
+                // A close that waited for edits the engine refuses is not made once the person
+                // has decided about them.
+                if file.paused().is_some() {
+                    self.closing.remove(&file.doc.workspace_id);
+                }
+                effects
+            }
+            Failure::Current {
+                file_id,
+                from_line,
+                ask,
+            } => self
                 .files
                 .get_mut(&file_id)
-                .map(|file| file.write_failed(send, why))
+                .map(|file| file.current_failed(ask, from_line))
                 .unwrap_or_default(),
             Failure::Replay(file_id) => self
                 .files

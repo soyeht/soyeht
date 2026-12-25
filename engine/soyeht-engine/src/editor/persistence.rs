@@ -115,7 +115,7 @@ impl Core {
             .map_err(errors::storage)?
             .ok_or_else(|| errors::not_found("File version not found"))?;
         let mut file = current;
-        let replaced = conflicting_versions(&file, &self.timestamp());
+        let replaced = replaced_versions(&file, &self.timestamp());
         if let Some(disk) = file.conflict_text.take() {
             file.disk_text = disk;
         }
@@ -189,9 +189,7 @@ impl Core {
     /// The text found on the disk becomes the text of the file, and the draft ends. Nothing is
     /// written to the disk.
     fn keep_disk_text(&mut self, mut file: EditorFile) -> Result<()> {
-        let mut versions = conflicting_versions(&file, &self.timestamp());
-        // The history drops its oldest version first, and the draft is in no other place.
-        versions.reverse();
+        let versions = replaced_versions(&file, &self.timestamp());
         let (Some(disk), Some(draft)) = (file.conflict_text.take(), file.draft_text.take()) else {
             return Ok(());
         };
@@ -414,18 +412,16 @@ pub(super) fn outside_version(file: &EditorFile, created_at: String) -> Option<S
     Some(stored_version(file, text, filesystem_author(), created_at))
 }
 
-/// The history versions of both texts of a conflict, for a request that replaces both: the
-/// draft, then the text found on the disk. Without a conflict there are none.
-fn conflicting_versions(file: &EditorFile, created_at: &str) -> Vec<StoredFileVersion> {
-    let (Some(outside), Some(text), Some(author)) = (
-        outside_version(file, created_at.into()),
-        file.draft_text.clone(),
-        file.draft_author.clone(),
-    ) else {
-        return Vec::new();
-    };
-    let draft = stored_version(file, text, author, created_at.into());
-    vec![draft, outside]
+/// The history versions of the texts that a request replaces when it puts another one in the buffer:
+/// in a conflict the text found on the disk, then the draft that is not saved, unless it says what
+/// the disk does. The history drops its oldest version first, and the draft is in no other place.
+fn replaced_versions(file: &EditorFile, created_at: &str) -> Vec<StoredFileVersion> {
+    let outside = outside_version(file, created_at.into());
+    let unsaved = file.draft_text.clone();
+    let unsaved = unsaved.filter(|text| outside.is_some() || *text != file.disk_text);
+    let draft = unsaved.zip(file.draft_author.clone());
+    let draft = draft.map(|(text, author)| stored_version(file, text, author, created_at.into()));
+    outside.into_iter().chain(draft).collect()
 }
 
 pub(super) fn filesystem_author() -> FileAuthor {

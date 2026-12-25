@@ -54,6 +54,7 @@ pub mod hostname;
 pub mod library;
 pub mod local;
 pub mod log;
+pub mod motion;
 pub mod net;
 pub mod power;
 pub mod process;
