@@ -272,12 +272,14 @@ mod tests {
         workbench::{
             Workbench,
             machines::{form, testing},
+            quit,
         },
     };
     use gpui::{Context, TestAppContext};
     use soyeht_client::{
         Event,
         r#move::{Held, Sheet},
+        quit_rule::Quit,
         uninstall::{Uninstall, Way},
         web_host::PersonInput,
     };
@@ -287,7 +289,7 @@ mod tests {
 
     #[gpui::test]
     fn a_page_is_covered_while_any_sheet_of_the_window_is_shown(cx: &mut TestAppContext) {
-        let sheets: [(&str, Step, Step); 7] = [
+        let sheets: [(&str, Step, Step); 8] = [
             (
                 "trust",
                 |this, cx| {
@@ -329,6 +331,11 @@ mod tests {
                 "move",
                 |this, _| this.moving = Some(Held::shown(Sheet::new("t", "Laptop", "", &[]), "t")),
                 |this, _| this.moving = None,
+            ),
+            (
+                "quit",
+                |this, _| this.quit.rule = Quit::Asking(String::new()),
+                |this, cx| quit::answer(this, false, cx),
             ),
         ];
         let workbench = testing::window(cx, false);
