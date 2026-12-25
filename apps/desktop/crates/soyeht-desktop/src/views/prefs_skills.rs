@@ -198,22 +198,25 @@ pub(super) fn form_buttons(
     (on_cancel, on_send): (WorkbenchAct, WorkbenchAct),
     cx: &mut Context<Workbench>,
 ) -> Div {
-    sheet::footer(
-        role_button(palette, cancel.into(), Role::Secondary)
-            .child("Cancel")
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| on_cancel(this, cx))),
-        role_button(palette, send.into(), Role::Primary)
-            .child(label)
-            .when(!ready, |button| {
-                button.opacity(pane_interior::DISABLED_OPACITY)
-            })
-            .own_press()
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if ready {
-                    on_send(this, cx);
-                }
-            })),
-    )
+    sheet::footer()
+        .child(
+            role_button(palette, cancel.into(), Role::Secondary)
+                .child("Cancel")
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| on_cancel(this, cx))),
+        )
+        .child(
+            role_button(palette, send.into(), Role::Primary)
+                .child(label)
+                .when(!ready, |button| {
+                    button.opacity(pane_interior::DISABLED_OPACITY)
+                })
+                .own_press()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if ready {
+                        on_send(this, cx);
+                    }
+                })),
+        )
 }
 
 /// What a button of a form does to the window.
