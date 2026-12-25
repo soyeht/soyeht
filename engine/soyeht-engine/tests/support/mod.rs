@@ -259,6 +259,10 @@ impl Rig {
         workspace: &Value,
         harness: &str,
     ) -> (Client, String) {
+        assert!(
+            sibling_binary("soyeht-mcp").is_file(),
+            "no agent session opens without soyeht-mcp: run `cargo build --workspace --bins`"
+        );
         let pane = create_agent_pane(&mut client, workspace, harness);
         let deadline = Instant::now() + assertion_timeout();
         loop {

@@ -6,8 +6,8 @@
 #                [--merged] [--list] [scanner arguments]
 #
 # Every step is one `step AREA TIERS ID command...` line (ADR 0089):
-#   AREA   always | gate_scripts | engine | protocol_vectors | desktop | swift | swift_vectors | dictation
-#          | mac_app | ios_app | android_core | android_app | typescript | e2e | editor_perf | timing
+#   AREA   always | gate_scripts | engine | protocol_vectors | desktop | swift | swift_client
+#          | swift_vectors | swift_format | watch_app | dictation | mac_app | ios_app | android_core | android_app | typescript | e2e | editor_perf | timing
 #   TIERS  both  runs in the fast and the full tier
 #          full  runs only in the full tier
 #          fast  runs only in the fast tier (a cheaper stand-in for a full step)
@@ -74,7 +74,7 @@ case "$pr_text" in
         ;;
     *) echo "check_all: --pr-text must be only or skip" >&2; exit 64 ;;
 esac
-known_areas=" always gate_scripts engine protocol_vectors desktop swift swift_vectors dictation mac_app ios_app android_core android_app typescript e2e editor_perf timing "
+known_areas=" always gate_scripts engine protocol_vectors desktop swift swift_client swift_vectors swift_format watch_app dictation mac_app ios_app android_core android_app typescript e2e editor_perf timing "
 set -- ${gate_args[@]+"${gate_args[@]}"}
 # A contributor without the vocabulary sets SOYEHT_SKIP_FORBIDDEN_TERMS=1: the scan prints
 # that it was skipped (scripts/forbidden_terms.py), the run is recorded as not merge-grade, and
@@ -119,7 +119,7 @@ step_log="$(mktemp "${TMPDIR:-/tmp}/soyeht-gate-steps.XXXXXX")"
 # What a step says it did not check (`skip_note`).
 skip_file="$(mktemp "${TMPDIR:-/tmp}/soyeht-gate-skips.XXXXXX")"
 current_step=""
-GATE_AREAS="always gate_scripts engine protocol_vectors desktop swift swift_vectors dictation mac_app ios_app android_core android_app typescript e2e editor_perf timing"
+GATE_AREAS="always gate_scripts engine protocol_vectors desktop swift swift_client swift_vectors swift_format watch_app dictation mac_app ios_app android_core android_app typescript e2e editor_perf timing"
 # The engine crates `engine:test-changed` tests. The plan sets them from the changed paths; a
 # `--only` run has no plan, so a caller that ran the plan elsewhere (scripts/gate_remote.py, whose
 # remote half is a `--only` run) hands the result over.
@@ -322,6 +322,7 @@ step gate_scripts both gate-list:unit uv run python -m unittest discover -s scri
 step gate_scripts both gate-workflows:unit uv run python -m unittest discover -s scripts -p 'test_gate_workflows.py'
 step always both gate-plan:unit uv run python -m unittest discover -s scripts -p 'test_gate_plan.py'
 step always both gate-plan-macos:unit uv run python -m unittest discover -s scripts -p 'test_gate_plan_macos.py'
+step always both gate-plan-apple:unit uv run python -m unittest discover -s scripts -p 'test_gate_plan_apple.py'
 # Reads the sources of every client for the shared vector files, so any change can break it.
 step always both gate-vectors:unit uv run python -m unittest discover -s scripts -p 'test_gate_vectors.py'
 step gate_scripts both hosted-gate:unit uv run python -m unittest discover -s scripts -p 'test_hosted_gate.py'
@@ -530,14 +531,14 @@ step e2e both e2e:writing uv run python scripts/e2e_writing.py --report .cache/e
 step e2e both e2e:move uv run python scripts/e2e_move.py --report .cache/e2e-move.json
 # The Swift client's integration test against the engine just built: a change to the engine can
 # break it with every Rust test green, and the full `swift test` runs only after the merge. It sits
-# between the TCC snapshot and its check, is the `swift` area's (the Mac runs it, the Linux host has
-# no Swift) and builds the programs itself, so it also holds when the e2e steps ran on another host.
+# between the TCC snapshot and its check, has an area of its own, which the engine selects too (the Mac
+# runs it, the Linux host has no Swift) and builds the programs itself, so it also holds when the e2e steps ran on another host.
 # The paired device's test starts the engine with the test hooks and the fake agent, so it builds
 # the same programs as `swift:engine-binaries`.
 swift_client_fast() {
     build_engine_programs && uv run python scripts/e2e_swift_client.py
 }
-step swift fast swift:test-shared-fast swift_client_fast
+step swift_client fast swift:test-shared-fast swift_client_fast
 if [[ "${SOYEHT_REAL_ACP:-}" == 1 ]]; then
     step e2e full e2e:real-acp uv run python scripts/e2e_real_acp.py --report .cache/e2e-real-acp.json
     step e2e full e2e:real-agent-messaging uv run python scripts/e2e_real_agent_messaging.py --report .cache/e2e-real-agent-messaging.json
@@ -574,7 +575,7 @@ step always both mac-view-colors:unit uv run python -m unittest discover -s scri
 step always both mac-view-colors:check uv run python scripts/check_mac_view_colors.py
 step always both representable-updates:unit uv run python -m unittest discover -s scripts -p 'test_check_representable_updates.py'
 step always both representable-updates:check uv run python scripts/check_representable_updates.py
-step swift both swift:format-lint swift format lint --strict --recursive apps/shared/Sources apps/shared/Tests apps/dictation/Sources apps/dictation/Tests apps/mac/Sources apps/ios/Sources
+step swift_format both swift:format-lint swift format lint --strict --recursive apps/shared/Sources apps/shared/Tests apps/dictation/Sources apps/dictation/Tests apps/mac/Sources apps/ios/Sources
 # EngineConnectionTests and PhoneConnectionTests launch the engine binaries from engine/target,
 # so the Swift tests need them built (with the contract checks on, like every engine build), the
 # engine with the test hooks included: PhoneConnectionTests starts it. When the e2e steps run on
@@ -586,7 +587,7 @@ step swift fast swift:test-shared-build swift build --package-path apps/shared
 # The four targets a watch app links (the avatar, the voice, the relay rules and the theme), and the watch app, for the watchOS SDK, in both
 # slices a watch runs, `arm64` and `arm64_32`. The Mac and iOS builds never compile them for a
 # watch, so an AppKit or Speech import there would pass every other step.
-step swift both swift:watchos-build bash scripts/check_watchos.sh
+step watch_app both swift:watchos-build bash scripts/check_watchos.sh
 # The part of `swift:test-shared` that reads `contracts/vectors/`: the rules every client passes, which a
 # change to a vector file or to the shared package can break with every Rust test green, and the
 # `protocol-vectors` program of contracts/swift. The filter is the test files that the vector scan finds

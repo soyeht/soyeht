@@ -9,6 +9,10 @@ import Testing
 #endif
 
 @Suite struct PowerHelperRegistrationTests {
+  /// How long a stand-in that answers at once may take on a busy machine. A test that passes does
+  /// not spend it.
+  private static let answer = 60.0
+
   @Test func aHelperThatIsNotRegisteredIsRegisteredAndWaitsForApproval() {
     let service = FakePowerHelperService(.notRegistered)
     let registration = PowerHelperRegistration(service: service)
@@ -50,11 +54,11 @@ import Testing
 
   @Test func anUninstallTakesBackWhatWasRegisteredAndNothingElse() {
     let never = FakePowerHelperService(.notRegistered)
-    #expect(PowerHelperRegistration(service: never).unregister(within: 5))
+    #expect(PowerHelperRegistration(service: never).unregister(within: Self.answer))
     #expect(never.unregistered == 0)
     for status in [PowerHelperStatus.requiresApproval, .enabled] {
       let service = FakePowerHelperService(status)
-      #expect(PowerHelperRegistration(service: service).unregister(within: 5))
+      #expect(PowerHelperRegistration(service: service).unregister(within: Self.answer))
       #expect(service.unregistered == 1)
       #expect(service.status == .notRegistered)
     }
@@ -62,7 +66,7 @@ import Testing
 
   @Test func aRegistrationThatStaysOrDoesNotAnswerIsAFailure() {
     let refused = FakePowerHelperService(.enabled, fails: true)
-    #expect(!PowerHelperRegistration(service: refused).unregister(within: 5))
+    #expect(!PowerHelperRegistration(service: refused).unregister(within: Self.answer))
     let late = FakePowerHelperService(.enabled)
     late.unregistering.lock()
     #expect(!PowerHelperRegistration(service: late).unregister(within: 0.05))
