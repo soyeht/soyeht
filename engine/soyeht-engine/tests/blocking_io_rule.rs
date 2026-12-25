@@ -8,6 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "blocking_io_rule/clock_proofs.rs"]
+mod clock_proofs;
 #[path = "blocking_io_rule/git_probe.rs"]
 mod git_probe;
 #[path = "blocking_io_rule/parses.rs"]

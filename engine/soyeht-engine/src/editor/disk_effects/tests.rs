@@ -90,15 +90,13 @@ impl Rig {
     }
 
     /// The draft "alpha beta" of `main.rs` being saved: its writes are held at a gate, and the
-    /// job has started and waits for the disk. Also returns how long the tick took.
-    async fn saving() -> (Self, Duration) {
+    /// job has started and waits for the disk.
+    async fn saving() -> Self {
         let mut rig = Self::typed_over_a_held_disk().await;
         rig.fixture.at(10_000);
-        let started = Instant::now();
         rig.fixture.core.advance_editor_effects();
-        let tick = started.elapsed();
         rig.writes.wait_for_visitors(1);
-        (rig, tick)
+        rig
     }
 
     fn file(&self) -> soyeht_store::editor::EditorFile {
@@ -319,19 +317,14 @@ async fn a_result_for_a_file_closed_meanwhile_is_dropped() {
 
 #[tokio::test]
 async fn a_save_waiting_for_the_disk_holds_neither_the_tick_nor_a_second_write() {
-    let (mut rig, tick) = Rig::saving().await;
-    assert!(
-        tick < Duration::from_secs(1),
-        "the tick waited {tick:?} for the write"
-    );
+    // The tick returned while the write is held: the disk answers only at `release` below.
+    let mut rig = Rig::saving().await;
 
     // Later ticks neither wait nor start a second write for the file, and neither does a
     // person's close-time save.
     for step in 1..=3 {
         rig.fixture.at(10_000 + step * 600);
-        let started = Instant::now();
         rig.fixture.core.advance_editor_effects();
-        assert!(started.elapsed() < Duration::from_secs(1));
     }
     // A close-time save leaves the file to the job that is writing it.
     let file_id = rig.file_id.clone();
@@ -363,13 +356,7 @@ async fn a_disk_check_waiting_for_the_disk_does_not_hold_the_tick() {
     rig.reads.arm();
     fs::write(rig.path(), "external\n").unwrap();
 
-    let started = Instant::now();
     rig.tick_at(10_000);
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "the tick waited {:?} for the read",
-        started.elapsed()
-    );
     rig.reads.wait_for_visitors(1);
     assert_eq!(
         rig.file().disk_text,
@@ -422,15 +409,9 @@ async fn closing_a_tab_with_a_draft_does_not_wait_for_the_disk() {
     let mut rig = Rig::typed_over_a_held_disk().await;
     let pane = rig.file().pane_id.unwrap();
 
-    let started = Instant::now();
     rig.fixture.call(
         "pane.close",
         json!({"paneId":pane,"idempotencyKey":"close"}),
-    );
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "the close waited {:?} for the write",
-        started.elapsed()
     );
     // The save has started and is held at the disk: nothing is written, and the tab is closed.
     rig.writes.wait_for_visitors(1);
@@ -479,13 +460,7 @@ impl Rig {
 async fn deleting_a_file_with_a_draft_does_not_wait_for_the_disk_and_then_deletes_it() {
     let mut rig = Rig::typed_over_a_held_disk().await;
 
-    let started = Instant::now();
     let outcome = rig.delete("main.rs");
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "the delete waited {:?} for the write",
-        started.elapsed()
-    );
     // The request is answered once the save is done: it waits for the job off the lock.
     let offload = Rig::waiting(outcome);
     rig.writes.wait_for_visitors(1);

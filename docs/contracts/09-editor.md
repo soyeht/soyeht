@@ -142,15 +142,22 @@ watches the disk, keeps history); the app renders and edits.
     again with a growing wait, and a language request answers `harness_unavailable` while it
     waits. With no process supervisor a language request answers `ptyd_unavailable`.
     One long message never costs the file its other errors: a message over
-    `limits.diagnosticMessageChars` characters is cut to that many, the last one a `…`, and a
-    list too long to send loses items from its end, with the number lost in the engine's log.
+    `limits.diagnosticMessageChars` characters is cut to that many, the last one a `…`. Errors come
+    first in the list, then warnings, then the rest, so a list too long to send loses the least
+    important items; one that cannot be read is left out alone. The engine's log has the number lost.
     A file with more than 1 MiB of text is not given to its server, which goes on with the other
-    files; a language request about it answers `file_too_large`.
+    files; a language request about it answers `file_too_large`. A file that grows past that while
+    it is open is closed in the server, and opened there again when it is small enough.
+    A message of a server that is over 1 MiB, or no JSON, costs only itself: the request it answers,
+    if there is one, answers `harness_unavailable`, and the server goes on. A length over 64 MiB is
+    taken for a broken header: the server is stopped, and the next edit, status or language request
+    starts it again.
 13. The same LSP provides go to definition, references and the symbol list.
     The symbol list has the symbols inside others too, each after the one that holds it, whichever
     form the server answers in. A kind the clients have no name for is given as the nearest one, or
     as `variable`: it never costs the file its list. A name over `limits.fileSymbolNameChars`
-    characters is cut to that many. A list too long to send keeps its start.
+    characters is cut to that many. A list too long to send, of symbols or of references, keeps its
+    start.
 
 **File and disk**
 14. Autosave (500 ms debounce); unsaved text survives engine and app restarts

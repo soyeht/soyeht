@@ -1,7 +1,7 @@
 //! One open editor file over `EditorFixture`, for request-level tests, and a gate to hold the work
 //! of a job at.
 
-use crate::editor::test_fixture::EditorFixture;
+use crate::{editor::test_fixture::EditorFixture, test_panes::GATE_HANG};
 use serde_json::{Value, json};
 use soyeht_platform::testing::load_scaled;
 use std::{
@@ -78,6 +78,8 @@ pub(super) struct Gate {
     armed: AtomicBool,
     denied: AtomicBool,
     entered: AtomicUsize,
+    /// Set when an operation stopped waiting for `release`: see there.
+    gave_up: AtomicBool,
     open: Mutex<bool>,
     changed: Condvar,
 }
@@ -103,15 +105,24 @@ impl Gate {
         self.entered.fetch_add(1, Ordering::SeqCst);
         let open = self.open.lock().unwrap();
         // A test that fails must not leave the worker waiting for good.
-        let _ = self
+        let (_open, waited) = self
             .changed
-            .wait_timeout_while(open, load_scaled(Duration::from_secs(5)), |open| !*open)
+            .wait_timeout_while(open, GATE_HANG, |open| !*open)
             .unwrap();
+        if waited.timed_out() {
+            self.gave_up.store(true, Ordering::SeqCst);
+        }
     }
 
+    /// Lets the work go on. It fails when an operation gave up waiting: something waited for the
+    /// held work before the test could get here to let it go.
     pub fn release(&self) {
         *self.open.lock().unwrap() = true;
         self.changed.notify_all();
+        assert!(
+            !self.gave_up.load(Ordering::SeqCst),
+            "hung: a call waited at the held work until it gave up"
+        );
     }
 
     /// Holds the next operation again, after a `release`.
