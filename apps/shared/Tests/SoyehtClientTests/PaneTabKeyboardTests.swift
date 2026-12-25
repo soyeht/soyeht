@@ -8,9 +8,10 @@
 
   /// What a tab shows. Each case is also the pane's id.
   enum TabKind: String, CaseIterable, Sendable {
-    case editor, writing, terminal, agent
+    case editor, writing, terminal, agent, secondAgent
 
     var paneId: String { self == .agent ? PaneInteriorFixture.paneId : rawValue }
+    var isAgent: Bool { self == .agent || self == .secondAgent }
   }
 
   /// Tabs as `PaneGrid.tabGroupSurface` draws them: those that are not shown stay in the window,
@@ -39,7 +40,7 @@
       case .editor, .writing:
         PaneText(paneId: kind.paneId, keeper: nil, writing: kind == .writing)
       case .terminal: MacTerminal(client: client, paneId: kind.paneId)
-      case .agent:
+      case .agent, .secondAgent:
         if shown {
           AgentConversationView(client: client, paneId: kind.paneId)
         }
@@ -126,7 +127,7 @@
       switch kind {
       case .editor, .writing: window.firstResponder === text(kind)
       case .terminal: terminal != nil && window.firstResponder === terminal
-      case .agent: false
+      case .agent, .secondAgent: false
       }
     }
 
@@ -135,7 +136,7 @@
       host.rootView.covered = covered
       host.layoutSubtreeIfNeeded()
       try await waitUntil {
-        self.kinds.filter { $0 != .agent }.allSatisfy { kind in
+        self.kinds.filter { !$0.isAgent }.allSatisfy { kind in
           let keyboard =
             kind == .terminal ? self.terminal?.keyboard : self.text(kind)?.keyboard
           guard let state = keyboard?.state else { return false }
@@ -282,16 +283,44 @@
     try await waitUntil { tabs.composing?.selectedRange() == NSRange(location: 1, length: 0) }
   }
 
-  /// Beside another agent the composer keeps the keyboard, which it then has not to take back: it
-  /// is still noted for the next pane that takes it.
+  /// Two agents beside each other and nothing else. The second never had the keyboard, so nothing
+  /// has it: a letter and Return go to neither, and least of all to the one the person left.
+  @MainActor @Test func aKeyGoesToNoAgentThatWasLeft() async throws {
+    let tabs = TabWindow(.agent, .secondAgent, beside: true)
+    defer { tabs.window.close() }
+    var sent: [RequestMethod] = []
+    tabs.client.requestStub = { method, _ in
+      sent.append(method)
+      return .object([:])
+    }
+    try await tabs.drawn()
+    try await tabs.compose("ac", caret: 1)
+    let first = try #require(tabs.composing)
+
+    tabs.client.select(TabKind.secondAgent.paneId)
+    #expect(tabs.window.firstResponder !== first)
+    try tabs.window.type("k\r")
+    try await tabs.drawn()
+    try await Task.sleep(for: .milliseconds(700))
+    #expect(tabs.composing == nil)
+    try tabs.window.type("k\r")
+    #expect(tabs.client.drafts.text(for: TabKind.agent.paneId) == "ac")
+    #expect(tabs.client.drafts.text(for: TabKind.secondAgent.paneId) == "")
+    #expect(sent.isEmpty)
+
+    tabs.client.select(TabKind.agent.paneId)
+    try await waitUntil { tabs.composing?.selectedRange() == NSRange(location: 1, length: 0) }
+  }
+
+  /// An overlay that takes no keyboard leaves it in the composer, which then has not to take it
+  /// back: it is still noted for the next pane that is selected.
   @MainActor @Test func aComposerThatKeptTheKeyboardIsStillNoted() async throws {
-    let tabs = TabWindow(.agent, beside: true)
+    let tabs = TabWindow(.agent, .editor, beside: true)
     defer { tabs.window.close() }
     try await tabs.drawn()
     try await tabs.compose("ac", caret: 1)
-    tabs.client.select("another agent")
-    try await tabs.drawn()
-    tabs.client.select(TabKind.agent.paneId)
+    try await tabs.drawn(covered: true)
+    #expect(tabs.composing != nil)
     try await tabs.drawn()
     try await Task.sleep(for: .milliseconds(700))
     #expect(tabs.composing != nil)

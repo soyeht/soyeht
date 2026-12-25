@@ -257,6 +257,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
     }
     .modifier(PaneShownReport(client: client, paneId: paneId, isVisible: isVisible))
     #if os(macOS)
+      .background(ComposerPlace(state: keyboard))
       .onChange(of: keyboard.takes, initial: true) { _, takes in restoreKeyboard(takes) }
       .onChange(of: client.selectedPaneId == paneId && isVisible, initial: true) { _, selected in
         if InitialComposerFocus.shared.claim(selectedAndShown: selected) {
@@ -622,7 +623,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
     /// the Mac: a phone or a tablet raises its software keyboard when a field takes focus, which
     /// the person asks for by tapping.
     private func restoreKeyboard(_ takes: Bool) {
-      // One that kept the keyboard all the while keeps its note too.
+      // One that kept the keyboard under an overlay keeps its note too.
       guard takes, !promptFocused, client.drafts.takeFocus(for: paneId) else { return }
       caretToPlace = client.drafts.caret(for: paneId).takeKept() ?? .max
       Task { @MainActor in

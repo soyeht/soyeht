@@ -122,11 +122,29 @@
       let all = self.all.allObjects
       for keyboard in all where keyboard.state.paneId != paneId { keyboard.leave() }
       if !all.contains(where: { $0.has(paneId) }) { for keyboard in all { keyboard.clear() } }
+      guard let paneId else { return }
       for keyboard in all where keyboard.state.paneId == paneId { keyboard.enter() }
     }
 
     nonisolated static func == (one: PaneKeyboards, other: PaneKeyboards) -> Bool {
       one === other
+    }
+  }
+
+  /// Stands for the composer of an agent, a field of SwiftUI's that no `PaneKeyboard` is of, so
+  /// that it too gives the keyboard up in the step that selects another pane, whatever the panes of
+  /// the window are. It takes the keyboard by a rule of its own (`AgentConversationView`).
+  struct ComposerPlace: NSViewRepresentable {
+    let state: PaneKeyboard.State
+
+    func makeCoordinator() -> PaneKeyboard { PaneKeyboard() }
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+      var place = state
+      // Of no pane, so that a selection gives this view nothing.
+      (place.selected, place.paneId) = (false, nil)
+      context.coordinator.update(view, place)
     }
   }
 
