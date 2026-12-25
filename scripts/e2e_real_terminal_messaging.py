@@ -42,7 +42,7 @@ from e2e import (
     require_binaries,
     wait_pane,
 )
-from e2e_agents import until
+from e2e_agents import query, until
 from e2e_model_server import ModelServer
 from e2e_platform import LAUNCHER_ENV, raise_file_limit
 
@@ -108,6 +108,11 @@ class Rig:
         for harness in chosen:
             harness.configure(self.services.home, [self.folder(item.key) for item in chosen],
                               self.model.url)
+        # What a harness leaves in the temporary folder goes with the run. The services, their panes
+        # and `harnesses.stop` take it from here.
+        temporary = self.services.data / "tmp"
+        temporary.mkdir(mode=0o700)
+        os.environ["TMPDIR"] = str(temporary)
         programs = os.pathsep.join(str(harnesses.program(harness).parent) for harness in chosen)
         for component in ("ptyd", "engine"):
             self.services.prepend_path(component, programs)
@@ -318,6 +323,24 @@ def stored(rig, sender, pane, ahead, *options):
     return answer
 
 
+def inbox_holds(rig, pane, ids):
+    """Requires that the store has the messages `ids` for the pane, in this order, and that the
+    engine began to type none. The answer to a sender does not say so for a harness that is held."""
+    rows = query(rig.services, "SELECT 'm:' || message_id, state, attempts, text"
+                 " FROM terminal_messages WHERE pane_id=? ORDER BY seq", (pane.pane_id,))
+    require(rows == [(message, "queued", 0, MESSAGE) for message in ids],
+            f"the store does not hold {ids} for {pane.harness.key}: {rows}")
+
+
+def no_message_arrived(rig):
+    """Requires that no pane shows a message and that no prompt a model received holds one."""
+    for pane in rig.panes:
+        require(unspaced(MESSAGE) not in rig.screen(pane),
+                f"a stored message was typed into {pane.harness.key}")
+    seen = [text for script in rig.model.scripts for text in script.received if MESSAGE in text]
+    require(not seen, f"a stored message reached a model: {seen}")
+
+
 def a_message_is_stored_and_not_typed(rig):
     """Another pane finds each harness by name and sends it messages while its turn runs. They are
     stored, in order and over an engine restart. Nothing types them yet (contract 29, "Built"): the
@@ -325,33 +348,40 @@ def a_message_is_stored_and_not_typed(rig):
     conversation or reaches the model. The change that types them changes this acceptance."""
     sender = rig.sender()
     listed = rig.listed(sender)
-    leaked = rig.model.script(MESSAGE, "a message reached the model")
+    # A message that goes to a model by itself is kept here; one in front of a prompt, with that.
+    rig.model.script(MESSAGE, "a message reached the model")
     before = [said(rig.view(pane)[1]) for pane in rig.panes]
     running = [rig.prompt(pane) for pane in rig.panes]
-    ids = []
+    ids = {}
     for pane in rig.panes:
-        item = listed[pane.pane_id]
-        told = (item["name"], item["canReceive"], item.get("reason"))
+        item = listed.get(pane.pane_id, {})
+        told = (item.get("name"), item.get("canReceive"), item.get("reason"))
         require(told == (pane.name, True, None if pane.harness.tells_turns else "unverified"),
                 f"{pane.harness.key} is not listed as one that receives: {item}")
         again = ("--idempotency-key", str(uuid.uuid4()))
         first = stored(rig, sender, pane, False, *again)
         second = stored(rig, sender, pane, True)
         require(rig.message(sender, pane, *again) == first, "a repeat did not get its first answer")
-        ids += [first["messageId"], second["messageId"]]
-    require(len(set(ids)) == len(ids), f"two messages have one id: {ids}")
+        ids[pane.pane_id] = [first["messageId"], second["messageId"]]
+        inbox_holds(rig, pane, ids[pane.pane_id])
     for pane, items, script in zip(rig.panes, before, running, strict=True):
         script.release()
         view_holds(rig, pane, [script], items)
         following = rig.prompt(pane)
         following.release()
         view_holds(rig, pane, [script, following], items)
-        require(unspaced(MESSAGE) not in rig.screen(pane),
-                f"a stored message was typed into {pane.harness.key}")
-    require(not leaked.received, f"a stored message reached a model: {leaked.received}")
+    no_message_arrived(rig)
     rig.restart_engine()
     for pane in rig.panes:
-        stored(rig, sender, pane, True)
+        inbox_holds(rig, pane, ids[pane.pane_id])
+        ids[pane.pane_id].append(stored(rig, sender, pane, True)["messageId"])
+    for pane in rig.panes:
+        # A whole turn, so that what the engine typed after the restart had the time to show.
+        script = rig.prompt(pane)
+        script.release()
+        rig.shows(pane, script.reply)
+        inbox_holds(rig, pane, ids[pane.pane_id])
+    no_message_arrived(rig)
     rig.results.append({"name": "a_message_is_stored_and_not_typed", "passed": True})
 
 

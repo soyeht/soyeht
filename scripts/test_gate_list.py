@@ -620,8 +620,8 @@ class WindowsLintTests(unittest.TestCase):
         )
         script = (f'skip_file={self.skips}; current_step=the:step; CC_x86_64_pc_windows_msvc={self.bin}/fake-cc\n'
                   f'{definitions}\n{function}')
-        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
-                                env={"PATH": f"{self.bin}:/usr/bin:/bin"})
+        # The stand-ins alone: a host may have a real `rustc` in `/usr/bin`. The functions need no other program.
+        result = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, env={"PATH": str(self.bin)})
         return result.returncode, result.stdout
 
     def test_the_target_is_found_with_rustup_and_without_it(self):
