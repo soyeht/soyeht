@@ -75,6 +75,8 @@ public final class EngineClient {
   public internal(set) var localServers: [LocalServer] = []
   public internal(set) var connected = false
   public internal(set) var connectionRevision: UInt64 = 0
+  /// The writing pane the current connection reads, until that pane's own load has asked.
+  @ObservationIgnored var writingPaneReadByConnection: String?
   /// Per agent pane, how many times the engine loaded its session again: it replays the stored
   /// transcript with ids of its own, so what a follower reads then is not news.
   var agentSessionStarts: [String: UInt64] = [:]
