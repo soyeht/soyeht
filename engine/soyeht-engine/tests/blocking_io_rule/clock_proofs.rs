@@ -73,7 +73,7 @@ const KEPT: &[Listed] = &[
          host",
     ),
     (
-        "terminal_status/tests/answers.rs",
+        "terminal_foreground/tests/stuck_disk.rs",
         "apply_until",
         1,
         "it only ends a wait for work that never comes",
