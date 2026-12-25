@@ -80,6 +80,12 @@ Included, in this order:
    messages that come before that prompt: with delivered history and any
    number of queued prompts it carries the last 6 delivered messages. It is
    empty only when nothing comes before that prompt.
+   A prompt that is still in the queue is never given as a delivered message,
+   also when the transcript holds its row already (contract 04, R17): the new
+   session could answer it, and it would run once more from the queue. The
+   engine knows those rows by their id. This is a rule of every package, the
+   one of a lost session included, and of the package a moved session starts
+   from: its source does not send those rows (contract 26, section 9.2).
 4. The **file location** where the previous harness saved the conversation,
    when known (19 harnesses today; see
    (internal analysis, outside the repository)). Read-only.
