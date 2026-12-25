@@ -9,7 +9,7 @@
 //! Core lock, and so is the delete itself (`project_delete.rs`).
 
 use super::{
-    disk_effects::{OFFLOAD_SLACK, SETTLE_WAIT},
+    disk_effects::SETTLE_WAIT,
     persistence::parameters,
     project_delete::{self, ProjectDelete},
     project_paths::normalized,
@@ -20,6 +20,7 @@ use crate::{
     core::{Core, persist_pane},
     dispatch::Outcome,
     errors::{self, Result},
+    job_answer::WAIT_SLACK,
     model,
     offload::Offload,
 };
@@ -100,7 +101,7 @@ impl Core {
         // so nothing would refuse the ones it clashes with.
         Ok(Outcome::Offload(Offload::new(
             "The file is still being saved",
-            SETTLE_WAIT + OFFLOAD_SLACK,
+            SETTLE_WAIT + WAIT_SLACK,
             move || {
                 let deadline = Instant::now() + SETTLE_WAIT;
                 Ok(signals

@@ -19,6 +19,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from e2e_platform import signal_group
 from gate_fuzz_seed import seed_for
 from gate_worktree import git, scratch_root
 from post_merge_hosts import (REMOTE_AREAS, REMOTE_BUSY_EXIT, SSH_FAILED_EXIT, Remote, ShipError, drop_bundle,
@@ -40,7 +41,7 @@ PREREQUISITES: dict[str, tuple[str, ...]] = {
     "e2e:tcc-check": ("e2e:tcc-snapshot",),
     **{f"e2e:{suite}": BUILT_PROGRAMS for suite in
        ("core", "agents", "tasks", "editor", "web", "writing", "move", "real-acp",
-        "real-agent-messaging", "real-harnesses")},
+        "real-agent-messaging", "real-harnesses", "terminal-messaging")},
     "swift:test-shared": ("swift:engine-binaries",),
     # The attack tests start the supervisor and the fake programs the workspace build leaves beside them.
     "security:attacks": ("engine:build",),
@@ -195,23 +196,15 @@ def end_pump(process: subprocess.Popen) -> None:
             process.stdout.close()
 
 
-def signal_group(process: subprocess.Popen, number: int) -> None:
-    """Signal the process group the run started (by its id, never by a name)."""
-    try:
-        os.killpg(process.pid, number)
-    except ProcessLookupError:
-        pass  # the group is gone already
-
-
 def stop_process(process: subprocess.Popen) -> None:
     """SIGTERM to the run's group, and SIGKILL when it has not ended within `STOP_GRACE_SECONDS`, so
     that waiting for it cannot hang."""
     if process.poll() is None:
-        signal_group(process, signal.SIGTERM)
+        signal_group(process.pid, signal.SIGTERM)
         try:
             process.wait(timeout=STOP_GRACE_SECONDS)
         except subprocess.TimeoutExpired:
-            signal_group(process, signal.SIGKILL)
+            signal_group(process.pid, signal.SIGKILL)
     process.wait()
     end_pump(process)
 

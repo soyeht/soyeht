@@ -556,11 +556,24 @@ makes the audio of a sentence. The rules of section 2 and 3 are the same; what d
   (`tests/data/onnx_reference.json`, written by `tests/data/reference.py`), and an ignored test runs both real
   models against it.
 - **The audio** is `soyeht-voice-audio`, through cpal (WASAPI on Windows, ALSA on Linux, where PipeWire and
-  PulseAudio answer through their ALSA plug-in): the default input and output devices, each stream on a thread of
-  its own, the microphone mixed down to mono and brought to 16 kHz, a voice brought to the loudspeaker's rate by
+  PulseAudio answer through their ALSA plug-in): the default input and output devices, the microphone mixed down to mono and brought to 16 kHz, a voice brought to the loudspeaker's rate by
   a windowed-sinc resampler, a loudspeaker that opens at the first sentence and stays open until `stop`. The
   system's refusal of the microphone, a missing device and a stream that stops are `AudioError`s with fixed
   texts. No echo cancellation is attempted in this slice.
+- **A device the system holds** (section 4's rules for a start, on this app; ADR 0229): a stream is opened on
+  an audio thread (`line`), one for the microphone and one for the loudspeaker, each one call at a time, and is
+  held and closed by a thread of its own, never by the thread that draws. A close waits for nothing, not for a
+  held loudspeaker and not for a microphone that another pane is opening, and a device's next stream is made after
+  its closing ones are closed. A start has `startDeadlineMs`; past it,
+  the start is "There is no loudspeaker." or "There is no microphone to listen with.", the turn goes on, and a
+  stream that comes back later is dropped before it plays or records. While the system still holds that call,
+  every new start of either device is refused at once with the same text; a held call is never given up on its
+  thread, so the next start works once the system returns it. A stop closes the
+  microphone from the thread that asks (`Cutoff` of its `MicSink`), not when the loop hears of it: the loop may
+  be waiting on the loudspeaker. A microphone that was cut delivers nothing, and one that is still opening is not
+  started. The avatar speaks (`currentSentence`, the phase) from the moment the loudspeaker has started the
+  sentence. The loop's own thread waits for a start, up to the deadline, so what else is asked of the loop
+  meanwhile is read after it.
 - **When the voice cannot start for a reason the person can fix**, the line under the stage names the exact
   place, in the words of the system's own settings, so that nobody needs a terminal; the Mac's first words
   ("Allow the microphone for Soyeht in ...", "There is no microphone to listen with.") are kept. A failure

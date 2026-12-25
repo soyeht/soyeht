@@ -32,8 +32,6 @@ use std::{
 
 /// How long a request that moves or deletes a file waits for the job working on it.
 pub(super) const SETTLE_WAIT: Duration = Duration::from_millis(1500);
-/// How much longer than its own wait such a request may take before it is answered late.
-pub(super) const OFFLOAD_SLACK: Duration = Duration::from_secs(1);
 
 /// What a background disk job found.
 #[derive(Debug, PartialEq, Eq)]

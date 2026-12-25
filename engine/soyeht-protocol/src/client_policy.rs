@@ -42,6 +42,7 @@ pub const CAPS_FILE_LINKS: usize = 128;
 pub const CAPS_WEB_LINKS: usize = 128;
 pub const CAPS_MODEL_PAGES: usize = 32;
 pub const CAPS_TICKER_HISTORY: usize = 3;
+pub const CAPS_TICKER_SUBJECT_CHARS: usize = 60;
 pub const CAPS_INBOX_SUMMARY_CHARS: usize = 120;
 pub const CAPS_HELD_MESSAGES: usize = 300;
 pub const CAPS_HELD_MOVE_NOTES: usize = 32;
@@ -142,6 +143,7 @@ pub const KEEP_AWAKE_MODE_ALWAYS: &str = "Always";
 pub const KEEP_AWAKE_MODE_WHILE_WORKING: &str = "While an agent works";
 pub const KEEP_AWAKE_AGENT_WORKING: &str = "Awake: an agent is working.";
 pub const KEEP_AWAKE_AGENT_IDLE: &str = "Idle: no agent is working.";
+pub const KEEP_AWAKE_STAYS_UNTIL: &str = "Stays awake until {time}.";
 pub const KEEP_AWAKE_TITLE: &str = "Keep awake";
 pub const KEEP_AWAKE_HELP: &str =
     "Keep the computer awake for agents. The screen can still turn off.";
@@ -155,6 +157,8 @@ pub const KEEP_AWAKE_BATTERY_FLOOR_TITLE: &str = "On battery, keep awake down to
 pub const KEEP_AWAKE_BATTERY_FLOOR_ONLY: &str = "Never on battery";
 pub const KEEP_AWAKE_UNSUPPORTED: &str = "This computer cannot be kept awake from Soyeht.";
 pub const KEEP_AWAKE_FAILED: &str = "Soyeht could not keep the computer awake. Try again.";
+pub const KEEP_AWAKE_NEEDS_APPROVAL: &str = "To keep running with the lid closed, approve Soyeht once in System Settings > General > Login Items.";
+pub const KEEP_AWAKE_APPROVE: &str = "Open System Settings";
 pub const COPY_CODE: &str = "Copy code";
 pub const COPIED_CODE: &str = "Copied";
 pub const CRASH_NOTICE_TITLE: &str = "Soyeht closed unexpectedly";
@@ -357,6 +361,13 @@ pub const MOVE_PAUSED_CANCELLING_HERE: &str =
     "This computer did not answer the cancel, so the move is not undone here yet.";
 pub const MOVE_PAUSED_COMMITTING: &str =
     "This computer is still finishing the move to {machine}. Cancel the move again in a moment.";
+pub const MOVE_PAUSED_SOURCE_AWAY: &str = "{source} is not answering. You can close this: the move stays as it is, and it is shown here again when {source} answers.";
+pub const MOVE_PAUSED_COMPUTER_GONE: &str = "This window no longer reaches the Soyeht this move went to, on {machine}. You can close this: the move stays open on {source}, and this pane still offers to end it.";
+pub const MOVE_NOT_IN_WINDOW: &str = "The Soyeht this session moved to, on {machine}, is not in this window. You can release the session here.";
+pub const MOVE_RELEASE_QUESTION: &str = "If {machine} started the session, it is still running there. Releasing it here starts it again on {source}.";
+pub const MOVE_RELEASE_KEEP: &str = "Keep it as it is";
+pub const MOVE_RELEASE_IN: &str =
+    "It is too soon to release this session on {source}. You can do it in {duration}.";
 pub const MOVE_BRING_BACK_NEEDS_COMPUTER: &str =
     "Bring it back needs {machine}, which this window does not reach.";
 pub const MOVE_OPEN_THERE_NOT_YET: &str = "A session on {machine} can't be opened from here yet.";
@@ -512,6 +523,10 @@ pub const VOICE_PICTOGRAPHS: &str =
 pub const VOICE_ADDRESS_PREFIXES: &str = "http://|https://|www.";
 pub const VOICE_ADDRESS_OPENERS: &str = "([{<\"'";
 pub const VOICE_REPLIES_REMEMBERED: u64 = 64;
+pub const AVATAR_STEPS_PER_SECOND: u64 = 30;
+pub const AVATAR_SPEAKING_STEPS_PER_SECOND: u64 = 60;
+pub const AVATAR_IDLE_STEPS_PER_SECOND: u64 = 10;
+pub const AVATAR_SETTLE_MS: u64 = 1500;
 pub const WATCH_VERSION: u64 = 1;
 pub const WATCH_MIN_VERSION: u64 = 1;
 pub const WATCH_ID_CHARS: u64 = 128;

@@ -600,7 +600,7 @@ export interface PowerStatusParams {
 
 }
 
-export type PowerState = "off" | "held" | "paused" | "unsupported" | "failed" | (string & {});
+export type PowerState = "off" | "held" | "paused" | "unsupported" | "failed" | "needs_approval" | (string & {});
 
 export type PowerPauseReason = "battery_floor" | "battery_only" | "no_agent_working" | (string & {});
 
@@ -955,7 +955,7 @@ export type ProbeResult = "worked" | "unsupported" | "unauthenticated" | "inconc
 
 export type ConfigType = "select" | "boolean";
 
-export type ToolStatus = "pending" | "in_progress" | "completed" | "failed" | (string & {});
+export type ToolStatus = "pending" | "in_progress" | "completed" | "failed" | "cancelled" | (string & {});
 
 export type PlanStatus = "pending" | "in_progress" | "completed";
 
@@ -1946,6 +1946,7 @@ export interface ConfigOptionUpdate {
   "seq": Decimal;
   "localId": Id;
   "options": Array<ConfigOption>;
+  "text"?: string;
 }
 
 export type PaneUpdateEvent = AgentMessageUpdate | AgentThoughtUpdate | ToolCallUpdate | ToolProgressUpdate | PlanUpdate | UsageUpdate | TerminalOutputUpdate | ConfigOptionUpdate | SubagentUpdate;
