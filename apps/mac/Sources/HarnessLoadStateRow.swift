@@ -1,4 +1,5 @@
 import SoyehtClient
+import SoyehtProtocol
 import SwiftUI
 
 /// Stands in for a list the engine has not sent yet. A slow or failed load is a state of
@@ -55,11 +56,11 @@ struct HarnessLoadStateRow: View {
   @ViewBuilder private var retryButton: some View {
     switch surface {
     case .preference:
-      Button("Retry", action: retry)
+      Button(ClientPolicy.retry, action: retry)
         .buttonStyle(.floatingSecondary)
         .accessibilityIdentifier("harness-load-retry")
     case .pane:
-      Button("Retry", action: retry)
+      Button(ClientPolicy.retry, action: retry)
         .buttonStyle(.paneSecondary)
         .accessibilityIdentifier("harness-load-retry")
     }

@@ -101,11 +101,12 @@ public final class MoveSheetModel {
   /// the other computer.
   private var asksRelease = false
 
-  /// A sheet over `source` and the computers the person could move the pane to; `open` is the
+  /// A sheet over `source`, which this window calls `here`, and the computers the person could move
+  /// the pane to; `open` is the
   /// computer (by its place in `computers`) and the id of a move that is already open, which the
   /// banner of section 10.5 finishes.
   public init(
-    paneId: String, harness: String, source: MoveParty, computers: [MoveComputer],
+    paneId: String, here: String, harness: String, source: MoveParty, computers: [MoveComputer],
     open: (index: Int, moveId: String)? = nil,
     ends: @escaping @MainActor (String) -> MoveEnds = { _ in MoveEnds() },
     time: any MoveTime = MoveSystemTime()
@@ -115,9 +116,9 @@ public final class MoveSheetModel {
     sheet =
       open.map {
         MoveSheet(
-          paneId: paneId, harness: harness, computers: named, chosen: $0.index,
+          paneId: paneId, source: here, harness: harness, computers: named, chosen: $0.index,
           moveId: $0.moveId)
-      } ?? MoveSheet(paneId: paneId, harness: harness, computers: named)
+      } ?? MoveSheet(paneId: paneId, source: here, harness: harness, computers: named)
     self.source = source
     checkRounds = Array(repeating: 0, count: computers.count)
     let (stream, continuation) = AsyncStream.makeStream(of: MoveTold.self)
