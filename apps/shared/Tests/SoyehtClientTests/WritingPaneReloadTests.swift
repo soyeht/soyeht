@@ -19,8 +19,8 @@
     private var text = WritingViewportText()
     private var selection = NSRange()
 
-    init(_ document: String, _ kind: WritingSurfaceKind) throws {
-      engine = try TextEngine(document)
+    init(_ document: String, _ kind: WritingSurfaceKind, opened: UInt32 = 200) throws {
+      engine = try TextEngine(document, opened: opened)
       self.kind = kind
       try draw()
       selection = NSRange(location: text.source.utf16.count, length: 0)
@@ -33,6 +33,19 @@
     func type(_ keys: String) throws {
       for key in keys { try #require(try takes(key)) }
     }
+
+    /// Puts the caret at the end of `line`, which is on screen.
+    func click(line: UInt32) throws {
+      let range = try #require(text.range(fromLine: line, throughLine: line))
+      selection = NSRange(location: NSMaxRange(range), length: 0)
+      text.placed()
+    }
+
+    /// Command-A.
+    func selectAll() { selection = NSRange(location: 0, length: text.source.utf16.count) }
+
+    /// Command-C, without a clipboard.
+    func copy() { engine.client.didCopy(selection, of: text, in: "file-1") }
 
     /// Presses a key; false when the pane does not take it.
     func takes(_ key: Character) throws -> Bool {
@@ -65,7 +78,8 @@
     /// The page the client holds takes the place of the text: another page, font or theme.
     func draw() throws {
       let view = try #require(engine.view)
-      selection = text.take(view, selection: selection) ?? selection
+      let target = engine.client.editorNavigationTarget
+      selection = text.take(view, selection: selection, target: target) ?? selection
     }
   }
 

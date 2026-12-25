@@ -29,7 +29,8 @@ struct WritingPresentationPane: View {
 
   var body: some View {
     WritingPaneChrome(
-      chrome: chrome, clipsPage: true,
+      chrome: chrome, clipsPage: true, footnote: context.footnote,
+      pastLimits: context.pastLimits,
       resolve: { size -> WritingResolvedPane<PresentationReady>? in
         guard let document = context.writing?.document, let file = context.file,
           file.viewport != nil,
@@ -285,6 +286,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
 
   @MainActor final class Coordinator: NSObject, WritingTextCoordinator {
     var parent: WritingPresentationViewport
+    var client: EngineClient { parent.client }
     var file: EditorFileView { parent.view }
     let textView = WritingImagePasteTextView()
     var text = WritingViewportText()
@@ -296,7 +298,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     func makeScrollView() -> NSScrollView {
       let scroll = NSScrollView.writingScrollView(holding: textView)
       configure()
-      textView.onClick = { [weak self] in self?.text.placed() }
+      listen()
       return scroll
     }
 
@@ -306,10 +308,15 @@ private struct WritingPresentationViewport: NSViewRepresentable {
         renderedTheme = SoyehtThemeStore.shared.activeTheme
         render(selection: taken ?? textView.selectedRange())
       }
+      if let taken, text.landing() { textView.showLanding(taken) }
       if let line = parent.targetLine, line >= viewport.fromLine, line < viewport.toLine {
         scroll(to: line)
         parent.targetLine = nil
       }
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+      parent.client.does(selector, in: parent.view)
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {

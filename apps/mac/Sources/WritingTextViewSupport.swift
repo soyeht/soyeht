@@ -79,6 +79,15 @@ extension NSTextView {
     applyWritingPalette()
   }
 
+  /// Scrolls to where a jump put the caret, after the update that drew its page: the view tells
+  /// its delegate then, which may change what SwiftUI is drawing now.
+  @MainActor func showLanding(_ range: NSRange) {
+    Task { [weak self] in
+      guard let self, NSMaxRange(range) <= (string as NSString).length else { return }
+      placeCaret(at: range.location)
+    }
+  }
+
   /// Lays the text out as one column that follows the width of the view.
   @MainActor func configureWritingColumn(inset: NSSize) {
     textContainerInset = inset
@@ -93,22 +102,43 @@ extension NSTextView {
   }
 }
 
+extension EngineClient {
+  /// Does a command of the text view that goes to an end of the document the page does not reach.
+  func does(_ selector: Selector, in file: EditorFileView) -> Bool {
+    WritingEndCommand(selector: NSStringFromSelector(selector)).map {
+      does($0, in: file.file.fileId)
+    } ?? false
+  }
+}
+
 /// The coordinator of a writing text view. What it does the same way whatever the text looks like
 /// is here.
 @MainActor protocol WritingTextCoordinator: NSObject, NSTextViewDelegate {
   associatedtype TextView: HostFileTextView
   var textView: TextView { get }
   var text: WritingViewportText { get set }
+  var client: EngineClient { get }
   var file: EditorFileView { get }
 }
 
 extension WritingTextCoordinator {
+  /// Hears from the text view what its delegate is not told.
+  func listen() {
+    textView.onClick = { [weak self] in self?.text.placed() }
+    textView.onCopy = { [weak self] in
+      guard let self else { return }
+      client.didCopy(textView.selectedRange(), of: text, in: file.file.fileId)
+    }
+  }
+
   /// Takes the page the client holds (`WritingViewportText.take`), before it is drawn, with the
   /// selection to draw it with, or nil when the text on screen stays. Nil without a page.
   func takePage() -> (page: FileReadResult, selection: NSRange?)? {
     guard let page = file.viewport else { return nil }
     textView.follow(file)
-    return (page, text.take(file, selection: textView.selectedRange()))
+    let taken = text.take(
+      file, selection: textView.selectedRange(), target: client.editorNavigationTarget)
+    return (page, taken)
   }
 }
 

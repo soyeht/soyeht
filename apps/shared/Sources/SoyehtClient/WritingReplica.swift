@@ -4,6 +4,9 @@ import SoyehtProtocol
 public struct WritingDocumentView: Sendable {
   public var document: WritingDocument
   public var structure: WritingStructureResult?
+  /// The document has more elements, scenes or slides than the engine reads, so no structure
+  /// comes. A pane that is drawn from it says so, also under one from before (`footnote`).
+  public internal(set) var isPastLimits = false
 
   public init(document: WritingDocument, structure: WritingStructureResult? = nil) {
     self.document = document
@@ -63,11 +66,20 @@ extension EngineClient {
   public func loadWritingPane(_ paneId: String) async throws {
     guard let view = writingDocuments.values.first(where: { $0.document.file.paneId == paneId })
     else { throw ClientFailure.invalidSnapshot }
-    await settleEditorWrites(view.document.file.fileId)
-    _ = try await readEditorFile(
-      fileId: view.document.file.fileId,
-      fromLine: 0, lineCount: UInt32(ProtocolLimits.editorViewportLines))
-    _ = try await loadWritingStructure(fileId: view.document.file.fileId)
+    let fileId = view.document.file.fileId
+    await settleEditorWrites(fileId)
+    try await readWritingPage(fileId)
+    _ = try await loadWritingStructure(fileId: fileId)
+  }
+
+  /// Reads the page the pane has again, where the person left it. Of a document that got shorter
+  /// than that it is the last one.
+  @discardableResult
+  private func readWritingPage(_ fileId: String) async throws -> FileReadResult {
+    let start = editorFiles[fileId]?.viewport?.fromLine ?? 0
+    let page = try await fullEditorPage(fileId, from: start)
+    acceptEditorRead(page, requested: EditorViewportPaging.pageLines)
+    return page
   }
 
   public func listWritingSection(
@@ -121,17 +133,35 @@ extension EngineClient {
 
   @discardableResult
   public func loadWritingStructure(fileId: String) async throws -> WritingStructureResult {
-    let result: WritingStructureResult = try await withWritingRevision(fileId) { revision in
-      let value = try await self.request(
-        .writingStructure, .encoded(WritingStructureParams(fileId: fileId, revision: revision))
-      ).decoded(WritingStructureResult.self)
-      guard value.document.file.revision == revision else { throw ClientFailure.invalidFrame }
-      return value
+    let result: WritingStructureResult
+    do {
+      result = try await withWritingRevision(fileId) { revision in
+        let value = try await self.request(
+          .writingStructure, .encoded(WritingStructureParams(fileId: fileId, revision: revision))
+        ).decoded(WritingStructureResult.self)
+        guard value.document.file.revision == revision else { throw ClientFailure.invalidFrame }
+        return value
+      }
+    } catch {
+      notePastLimits(error, of: fileId)
+      throw error
     }
     writingDocuments[fileId] = WritingDocumentView(document: result.document, structure: result)
     return result
   }
 
+  /// Marks the document when `error` says that it is past the engine's limits.
+  @discardableResult
+  private func notePastLimits(_ error: any Error, of fileId: String) -> Bool {
+    guard case ClientFailure.remote(ErrorKind.writing_limit_exceeded.rawValue, _, _) = error else {
+      return false
+    }
+    writingDocuments[fileId]?.isPastLimits = true
+    return true
+  }
+
+  /// Formats `range`. Refused when that is all the page the pane has and the document has more:
+  /// the lines that are not loaded would be left out without a word.
   @discardableResult
   public func formatWritingDocument(
     fileId: String, range: SoyehtProtocol.TextRange, kind: WritingFormatKind,
@@ -140,7 +170,10 @@ extension EngineClient {
     let key = UUID().uuidString
     let result: WritingFormatResult = try await withWritingRevision(fileId, changesText: true) {
       revision in
-      try await self.mutation(
+      if let page = self.part(covering: range, in: fileId) {
+        throw ClientFailure.editorCommand(WritingDisplayText.formatOfPart(page))
+      }
+      return try await self.mutation(
         .writingFormat,
         WritingFormatParams(
           fileId: fileId, baseRevision: revision, range: range, kind: kind, value: value,
@@ -149,9 +182,7 @@ extension EngineClient {
       ).decoded(WritingFormatResult.self)
     }
     acceptWritingFile(result.file)
-    _ = try await readEditorFile(
-      fileId: result.file.fileId, revision: result.file.revision, fromLine: 0,
-      lineCount: UInt32(ProtocolLimits.editorViewportLines))
+    try await readWritingPage(result.file.fileId)
     return result
   }
 
@@ -295,9 +326,7 @@ extension EngineClient {
     let fileId = result.document.file.fileId
     writingDocuments[fileId] = WritingDocumentView(document: result.document)
     upsertEditor(result.document.file)
-    _ = try await readEditorFile(
-      fileId: fileId, revision: result.document.file.revision, fromLine: 0,
-      lineCount: UInt32(ProtocolLimits.editorViewportLines))
+    try await readWritingPage(fileId)
     _ = try await loadWritingStructure(fileId: fileId)
     return result
   }
@@ -321,11 +350,7 @@ extension EngineClient {
   }
 
   private func refreshWritingRevision(_ fileId: String) async throws -> String {
-    let fromLine = editorFiles[fileId]?.viewport?.fromLine ?? 0
-    let result = try await readEditorFile(
-      fileId: fileId, fromLine: fromLine,
-      lineCount: UInt32(ProtocolLimits.editorViewportLines))
-    return result.file.revision
+    try await readWritingPage(fileId).file.revision
   }
 
   private func acceptWritingBeatResult(_ result: WritingBeatResult, fileId: String) async throws {
@@ -370,7 +395,9 @@ extension EngineClient {
         try await self.refreshWritingStructure(fileId, generation: generation)
       } catch is CancellationError {} catch {
         guard self.writingRefreshGeneration[fileId] == generation else { return }
-        self.settleUnrequested(error, kind: "writing_reload", key: fileId)
+        if !self.notePastLimits(error, of: fileId) {
+          self.settleUnrequested(error, kind: "writing_reload", key: fileId)
+        }
       }
       if self.writingRefreshGeneration[fileId] == generation {
         self.writingRefreshTasks[fileId] = nil
@@ -402,7 +429,7 @@ extension EngineClient {
     _ replacement: String, over range: NSRange, in text: inout WritingViewportText,
     of fileId: String
   ) -> (edit: TextEdit, cursor: Int)? {
-    guard range.length > 0 || !replacement.isEmpty, mayType(in: text, of: fileId),
+    guard range.length > 0 || !replacement.isEmpty, mayType(in: text, over: range, of: fileId),
       let change = text.replace(range, with: replacement)
     else { return nil }
     send(change.edit, madeIn: &text, of: fileId)
@@ -414,16 +441,21 @@ extension EngineClient {
   public func type(
     _ edit: ScreenplayTypingEdit, in text: inout WritingViewportText, of fileId: String
   ) -> Bool {
-    guard mayType(in: text, of: fileId) else { return false }
+    guard mayType(in: text, over: edit.range, of: fileId) else { return false }
     text.source = edit.source
     send(edit.wireEdit, madeIn: &text, of: fileId)
     return true
   }
 
   /// False while `text` still has an edit the engine refused, until the page without it is drawn:
-  /// a key would go to a place that is off by that edit.
-  private func mayType(in text: WritingViewportText, of fileId: String) -> Bool {
-    guard let view = editorFiles[fileId], view.textDiscards != text.discards else { return true }
+  /// a key would go to a place that is off by that edit. False too for an edit of all the text
+  /// while the document has more.
+  private func mayType(
+    in text: WritingViewportText, over range: NSRange, of fileId: String
+  ) -> Bool {
+    guard let view = editorFiles[fileId], view.textDiscards != text.discards else {
+      return !refusesPart(range, of: text, in: fileId)
+    }
     answerRefusedKey(fileId)
     return false
   }
@@ -434,5 +466,64 @@ extension EngineClient {
   ) {
     text.edited(over: editorFiles[fileId]?.pageRead)
     enqueueEditorEdits(fileId: fileId, edits: [edit])
+  }
+
+  // MARK: The ends of the document (`WritingEndCommand`)
+
+  /// Does `command` when the page on screen does not reach that end of the document, and says
+  /// whether it did: the page of that end is read and the caret lands there
+  /// (`WritingViewportText.take`). A selection cannot go past the page, so the person is told.
+  /// False when the text view does the command itself.
+  public func does(_ command: WritingEndCommand, in fileId: String) -> Bool {
+    guard let page = editorFiles[fileId]?.viewport, !command.end.isHeld(by: page) else {
+      return false
+    }
+    if command.extendsSelection {
+      tell(ClientFailure.editorCommand(WritingDisplayText.selectionPastPart(page)))
+    } else {
+      perform { try await command.end.reach(fileId, in: self, extending: nil) }
+    }
+    return true
+  }
+
+  /// Whether an edit of `range` would take the text of the page for the text of the document, as
+  /// after Select All, and leave the lines that are not loaded. The person is told.
+  func refusesPart(_ range: NSRange, of text: WritingViewportText, in fileId: String) -> Bool {
+    guard let page = part(covering: range, of: text, in: fileId) else { return false }
+    tell(ClientFailure.editorCommand(WritingDisplayText.editOfPart(page)))
+    return true
+  }
+
+  /// The person copied `range`. Says which lines that was when it is all of the page and the
+  /// document has more, as after Select All.
+  public func didCopy(_ range: NSRange, of text: WritingViewportText, in fileId: String) {
+    guard let page = part(covering: range, of: text, in: fileId) else { return }
+    tell(ClientFailure.editorCommand(WritingDisplayText.copyOfPart(page)))
+  }
+
+  /// The page on screen, when `range` is all its text and the document has more.
+  private func part(
+    covering range: NSRange, of text: WritingViewportText, in fileId: String
+  ) -> FileReadResult? {
+    guard range.length > 0, range.length == text.source.utf16.count,
+      let page = editorFiles[fileId]?.viewport, page.isPart
+    else { return nil }
+    return page
+  }
+
+  /// The same for a range that names places in the document.
+  private func part(
+    covering range: SoyehtProtocol.TextRange, in fileId: String
+  ) -> FileReadResult? {
+    guard let view = editorFiles[fileId], let page = view.viewport, page.isPart,
+      let last = page.lines.last
+    else { return nil }
+    // The lines typed since the page was read are on screen too.
+    let typed = Int(view.file.lineCount) - Int(page.file.lineCount)
+    let (start, end) = (range.start, range.end)
+    let isAll =
+      start.line == page.fromLine && start.column == 0 && Int(end.line) == Int(last.line) + typed
+      && Int(end.column) >= last.text.utf16.count
+    return isAll ? page : nil
   }
 }

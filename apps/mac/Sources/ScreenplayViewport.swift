@@ -23,6 +23,7 @@ struct ScreenplayViewport: WritingScrollViewport {
 
   @MainActor final class Coordinator: NSObject, WritingTextCoordinator, WritingViewportCoordinator {
     var parent: ScreenplayViewport
+    var client: EngineClient { parent.client }
     var file: EditorFileView { parent.view }
     let textView = ScreenplayTextView()
     var text = WritingViewportText()
@@ -36,7 +37,7 @@ struct ScreenplayViewport: WritingScrollViewport {
     func makeScrollView() -> NSScrollView {
       let scroll = NSScrollView.writingScrollView(holding: textView)
       configure(scroll)
-      textView.onClick = { [weak self] in self?.text.placed() }
+      listen()
       NotificationCenter.default.addObserver(
         self, selector: #selector(viewportDidScroll(_:)),
         name: NSView.boundsDidChangeNotification, object: scroll.contentView)
@@ -54,6 +55,7 @@ struct ScreenplayViewport: WritingScrollViewport {
       } else if parent.activeLine != currentLine() || focusApplied != parent.document.focusMode {
         restyle(selection: text.clamped(textView.selectedRange()))
       }
+      if let taken, text.landing() { textView.showLanding(taken) }
       if let request = parent.editRequest, request.id != appliedRequest {
         appliedRequest = request.id
         // Consume before applying so a remounted viewport can never replay this request.
@@ -134,7 +136,7 @@ struct ScreenplayViewport: WritingScrollViewport {
         advance(tab: false)
         return true
       }
-      return false
+      return parent.client.does(commandSelector, in: parent.view)
     }
 
     private var focusApplied: Bool {

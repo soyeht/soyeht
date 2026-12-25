@@ -52,7 +52,8 @@ struct WritingScreenplayPane: View {
         .paneShell()
       } else {
         WritingPaneChrome(
-          chrome: chrome, clipsPage: true,
+          chrome: chrome, clipsPage: true, footnote: context.footnote,
+          pastLimits: context.pastLimits,
           resolve: { size -> WritingResolvedPane<ScreenplayReady>? in
             guard let writing = context.writing, let file = context.file, file.viewport != nil,
               let structure = writing.structure, let plan = layoutPlan(size: size),
