@@ -1,7 +1,7 @@
 import Foundation
 import SoyehtProtocol
 
-/// Whether the app may quit (contract 09, item 14b). Typed text that no engine has is only in the
+/// Whether the app may quit (contract 09, item 14c). Typed text that no engine has is only in the
 /// running app, so a quit sends it first and, when it cannot, asks. The Mac wires the question the
 /// system puts before it terminates the app to this.
 @MainActor public final class QuitRule {
@@ -74,10 +74,10 @@ import SoyehtProtocol
 
 extension QuestionPresentation {
   /// Before a machine's changed engine is accepted while files hold changes only this app has.
-  public static func changingEngine(_ title: String, note: String) -> Self {
+  public static func changingEngine(_ title: String, note: String, about id: String) -> Self {
     Self(
-      title: title, message: note, confirmTitle: title, dismissTitle: ClientPolicy.cancel,
-      isDestructive: true)
+      id: "change-engine:" + id, title: title, message: note, confirmTitle: title,
+      dismissTitle: ClientPolicy.cancel, isDestructive: true)
   }
 
   /// Asked at a quit that would lose what was typed, with the engine's words when it refused it.
@@ -85,7 +85,8 @@ extension QuestionPresentation {
   static func quitLosingEdits(in names: [String], refusals: [String] = []) -> Self {
     let said = [EngineClient.unsentEditsSentence(names)] + refusals + [ClientPolicy.quitUnsentLoss]
     return Self(
-      title: ClientPolicy.quitUnsentQuestion, message: said.joined(separator: " "),
+      id: "quit-unsent-edits", title: ClientPolicy.quitUnsentQuestion,
+      message: said.joined(separator: " "),
       confirmTitle: ClientPolicy.quitUnsentConfirm, dismissTitle: ClientPolicy.quitUnsentKeep,
       isDestructive: true)
   }

@@ -55,5 +55,7 @@ mod tests {
         let (left, _right) = pair().unwrap();
         assert!(same_user(&left));
         assert_eq!(peer_process(&left).unwrap(), std::process::id());
+        // A descriptor that is no socket is not a peer without a name: the lookup itself failed.
+        assert!(crate::local::unix::peer_process_of(-1).is_err());
     }
 }

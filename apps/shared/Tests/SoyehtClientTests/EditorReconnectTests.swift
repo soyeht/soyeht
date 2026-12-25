@@ -453,7 +453,7 @@ import Testing
   await engine.client.settleEditorWrites("file-1")
   #expect(
     engine.view?.refusal?.text
-      == "Edited file exceeds the editor size limit \(ClientPolicy.editorEditsPausedRetry)")
+      == "Edited file exceeds the editor size limit. \(ClientPolicy.editorEditsPausedRetry)")
   #expect(engine.shown == ["one!"])
   #expect(engine.client.problem == nil)
 }
@@ -466,7 +466,7 @@ import Testing
   engine.type("?", line: 0, column: 4)
   await engine.client.settleEditorWrites("file-1")
   #expect(
-    engine.view?.refusal?.text == "The disk is full \(ClientPolicy.editorEditsPausedRetry)")
+    engine.view?.refusal?.text == "The disk is full. \(ClientPolicy.editorEditsPausedRetry)")
   #expect(engine.view?.refusal?.offersRetry == true)
   #expect(engine.client.filesWithUnsentEdits.map(\.fileId) == ["file-1"])
   #expect(engine.writes.map(\.text) == ["!"])
@@ -496,7 +496,7 @@ import Testing
   #expect(EditorEditRefusal(ClientFailure.invalidFrame) == nil)
   let gone = EditorEditRefusal(ClientFailure.remote(ErrorKind.not_found.rawValue, "No such file"))
   #expect(gone?.offersRetry == false)
-  #expect(gone?.text == "No such file \(ClientPolicy.editorEditsPaused)")
+  #expect(gone?.text == "No such file. \(ClientPolicy.editorEditsPaused)")
 }
 
 @MainActor @Test func aPaneWithTextThatIsOnlyHereClosesOnlyWhenThePersonWasAsked() async throws {

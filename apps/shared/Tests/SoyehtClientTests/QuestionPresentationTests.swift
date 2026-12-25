@@ -1,3 +1,4 @@
+import Observation
 import SoyehtProtocol
 import Testing
 
@@ -7,9 +8,23 @@ private let questions: [QuestionPresentation] = [
   .loginStart, .appMove, .appMoveReplace,
   .appMoveReport(title: "Failed", report: "No.", offersRetry: true),
   .appMoveReport(title: "Moved", report: "Open it.", offersRetry: false),
-  .closing(.runningPane),
-  .removingMachine("studio", notes: []), .revokingDevice,
-  .closing(CloseConfirmation(title: "Close a.rs?", message: "Stays.", isDestructive: false)),
+  .closing(.runningPane, about: "p"),
+  .closing(
+    CloseConfirmation(title: "Close a.rs?", message: "Stays.", isDestructive: false), about: "p"),
+  .startingOver(about: "p"),
+  .removingHarness(name: "Mine", about: "mine"),
+  .deletingSkill(name: "notes", about: "/skills/notes"),
+  .deletingEntry(name: "a.rs", about: "/repo/a.rs"),
+  .problem("The engine refused."),
+  .recordingConsent(for: .agent, about: "p"),
+  .capturedData(exportsPath: "/exports", about: "p"),
+  .removingMachine("studio", notes: [], about: "m1"), .revokingDevice,
+  .quitLosingEdits(in: ["a.txt"]), .changingEngine("Connect", note: "Lost.", about: "m1"),
+]
+
+/// Raised by the app over whatever the person is typing, or asking consent.
+private let withoutReturn: Set<String> = [
+  "login-start", "app-move", "app-move-report:Failed", "app-move-report:Moved", "record-consent:p",
 ]
 
 @Test(arguments: questions)
@@ -26,10 +41,12 @@ func aQuestionHasOneInkButtonAtTheTrailingEdgeAndNeverOneThatLosesSomething(
     #expect(question.keys(of: .confirm) == [.commandDelete])
     #expect(question.keys(of: .dismiss) == [.returnKey, .escape])
   } else if question.confirmTitle != nil {
-    #expect(question.keys(of: .confirm) == [.returnKey])
+    let noReturn = withoutReturn.contains(question.id)
+    #expect(question.keys(of: .confirm) == (noReturn ? [] : [.returnKey]))
     #expect(question.keys(of: .dismiss) == [.escape])
   } else {
-    #expect(question.keys(of: .dismiss) == [.returnKey, .escape])
+    let byItself = withoutReturn.contains(question.id)
+    #expect(question.keys(of: .dismiss) == (byItself ? [.escape] : [.returnKey, .escape]))
   }
 }
 
@@ -47,11 +64,12 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
   #expect(question.answers == [.confirm, .dismiss])
   #expect(question.kind(of: .confirm) == .destructive)
   #expect(question.answers.first { question.takesKeyboard($0, started: false) } == .dismiss)
-  #expect(question.title != QuestionPresentation.appMove.title, "so its sheet starts over")
+  #expect(question.id != QuestionPresentation.appMove.id, "so it is a sheet of its own")
 }
 
-@Test func theLoginStartAndMoveQuestionsAgreeOnReturn() {
+@Test func aReturnTypedAheadAnswersNeitherQuestionAskedAtLaunch() {
   for question in [QuestionPresentation.loginStart, .appMove] {
+    #expect(question.answers.allSatisfy { !question.keys(of: $0).contains(.returnKey) })
     #expect(question.primary == .confirm)
     #expect(question.answers == [.dismiss, .confirm])
     #expect(question.kind(of: .dismiss) == .secondary)
@@ -63,6 +81,18 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
   #expect(QuestionPresentation.appMove.label(of: .confirm) == ClientPolicy.appMoveAction)
 }
 
+@Test func neitherAReportOfAMoveNorConsentIsAnsweredByReturn() {
+  let asked: [QuestionPresentation] = [
+    .appMoveReport(title: "T", report: "No.", offersRetry: true),
+    .appMoveReport(title: "T", report: "Open it.", offersRetry: false),
+    .recordingConsent(for: .agent, about: "p"),
+  ]
+  for question in asked {
+    #expect(question.answers.allSatisfy { !question.keys(of: $0).contains(.returnKey) })
+    #expect(question.keys(of: .dismiss) == [.escape])
+  }
+}
+
 @Test func replacingAndClosingKeepTheSafeAnswerOnReturn() {
   let replace = QuestionPresentation.appMoveReplace
   #expect(replace.answers == [.confirm, .dismiss])
@@ -70,7 +100,8 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
   #expect(replace.label(of: .dismiss) == ClientPolicy.cancel)
 
   let close = QuestionPresentation.closing(
-    CloseConfirmation(title: "Close second?", message: "Gone.", confirmTitle: "Close workspace"))
+    CloseConfirmation(title: "Close second?", message: "Gone.", confirmTitle: "Close workspace"),
+    about: "w")
   #expect(close.title == "Close second?" && close.message == "Gone.")
   #expect(close.answers == [.confirm, .dismiss])
   #expect(close.label(of: .confirm) == "Close workspace")
@@ -98,18 +129,123 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
     watching: true)
   let asked = try #require(PaneClosePolicy.confirmation(for: editor, file: conflicted))
   #expect(!asked.isDestructive, "the draft stays on the computer")
-  let question = QuestionPresentation.closing(asked)
+  let question = QuestionPresentation.closing(asked, about: "p")
   #expect(question.primary == .confirm)
   #expect(question.answers == [.dismiss, .confirm])
   #expect(CloseConfirmation.runningPane.isDestructive)
 }
 
+@Test func aQuestionShownInPlaceOfAnotherTakesTheKeyboardOnItsOwnAnswer() {
+  var keyboard = QuestionKeyboard()
+  keyboard.gave(.appMove)
+
+  let replace = QuestionPresentation.appMoveReplace
+  #expect(replace.answers.first { keyboard.takes($0, of: replace) } == .dismiss)
+  #expect(!keyboard.takes(.confirm, of: replace), "what the last one took counts for nothing")
+
+  keyboard.gave(replace)
+  #expect(replace.answers.allSatisfy { keyboard.takes($0, of: replace) }, "a Tab reaches both")
+}
+
+@Test func twoQuestionsWithOneTitleAreTwoQuestions() {
+  let first = QuestionPresentation.closing(.runningPane, about: "first")
+  let second = QuestionPresentation.closing(.runningPane, about: "second")
+  #expect(first.title == second.title && first.id != second.id)
+
+  var keyboard = QuestionKeyboard()
+  keyboard.gave(first)
+  #expect(!keyboard.takes(.confirm, of: second))
+}
+
+/// The words of a question can change while it stands: it stays the same sheet.
+@Test func aQuestionKeepsItsIdentityWhenItsWordsChange() {
+  func workspace(_ panes: String) -> QuestionPresentation {
+    .closing(CloseConfirmation(title: "Close repo?", message: panes), about: "w")
+  }
+  #expect(workspace("its 2 panes").id == workspace("its pane").id)
+}
+
+@Test func whatIsDeletedOrEndedIsNeverOnReturn() {
+  let plan = HarnessRace.KeepPlan(
+    raceId: "r", workspaceId: "w", keptTaskId: "t",
+    others: [HarnessRace.KeepPlan.Other(taskId: "u", paneId: "p")])
+  let losing: [QuestionPresentation] = [
+    .keepingRace(plan), .startingOver(about: "p"),
+    .removingHarness(name: "Mine", about: "mine"), .deletingSkill(name: "notes", about: "/s"),
+    .deletingEntry(name: "a.rs", about: "/a.rs"), .capturedData(exportsPath: "/e", about: "p"),
+  ]
+  for question in losing {
+    #expect(question.primary == .dismiss, "\(question.id)")
+    #expect(question.keys(of: .confirm) == [.commandDelete], "\(question.id)")
+  }
+}
+
+@Test func whatCouldNotBeDoneIsOneButtonThatReturnAndEscapeGive() {
+  let report = QuestionPresentation.problem("The engine refused.")
+  #expect(report.title == "Could not complete" && report.message == "The engine refused.")
+  #expect(report.answers == [.dismiss])
+  #expect(report.label(of: .dismiss) == ClientPolicy.ok)
+  #expect(report.keys(of: .dismiss) == [.returnKey, .escape])
+  #expect(report.id == QuestionPresentation.problem("Another report.").id, "one sheet")
+}
+
+@Test func aSecondPressWhileAnAnswerIsAppliedGivesNothing() {
+  var answering = QuestionAnswering()
+  // `#expect` takes its value unchanged, so each press is made before it is judged.
+  let first = answering.begin()
+  let second = answering.begin()
+  #expect(first && !second && answering.isGiving)
+  answering.end()
+  let next = answering.begin()
+  #expect(next, "and the next question, or a retry, answers")
+}
+
+@MainActor @Test func aFailureRaisedAsASheetGoesIsShownAfterIt() {
+  let turns = QuestionTurns()
+  let failure = QuestionPresentation.problem("It could not be removed.")
+  let asking = QuestionTurns.Sheet(in: turns)
+  asking.appeared(showing: "remove-harness:mine")
+  #expect(turns.turn(of: failure) == nil, "the first sheet is still there")
+  #expect(turns.turn(of: nil) == nil)
+
+  let comment = QuestionTurns.Sheet(in: turns)
+  comment.appeared(showing: nil)
+  asking.disappeared()
+  #expect(turns.turn(of: failure) == nil, "a sheet that is no question holds it too")
+  comment.disappeared()
+  #expect(turns.turn(of: failure) == failure, "then it is shown")
+
+  let own = QuestionTurns.Sheet(in: turns)
+  own.appeared(showing: failure.id)
+  QuestionTurns.Sheet(in: turns).appeared(showing: nil)
+  #expect(turns.turn(of: failure) == failure, "once up, nothing sends it away")
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func aSheetTornDownWithoutSayingSoWakesWhoWaits() async {
+  let turns = QuestionTurns()
+  let failure = QuestionPresentation.problem("It could not be removed.")
+  var asking: QuestionTurns.Sheet? = QuestionTurns.Sheet(in: turns)
+  asking?.appeared(showing: nil)
+  await withCheckedContinuation { (woken: CheckedContinuation<Void, Never>) in
+    withObservationTracking {
+      #expect(turns.turn(of: failure) == nil)
+    } onChange: {
+      woken.resume()
+    }
+    asking = nil
+  }
+  #expect(turns.turn(of: failure) == failure)
+}
+
 @Test func removingAMachineSaysWhatStaysThereAndReturnKeepsIt() {
   let notes = [ClientPolicy.machineRemoveMoveAway, ClientPolicy.machineRemoveWaitsADay]
-  let question = QuestionPresentation.removingMachine("studio", notes: notes)
+  let question = QuestionPresentation.removingMachine("studio", notes: notes, about: "m1")
   #expect(question.title == "Remove studio?")
   #expect(question.message.hasSuffix(notes.joined(separator: " ")))
   #expect(question.label(of: question.primary) == ClientPolicy.cancel)
   #expect(QuestionPresentation.revokingDevice.title == PairingCopy.revokeQuestion)
   #expect(QuestionPresentation.revokingDevice.primary == .dismiss)
+  let namesake = QuestionPresentation.removingMachine("studio", notes: notes, about: "m2")
+  #expect(namesake.title == question.title && namesake.id != question.id, "two machines")
 }

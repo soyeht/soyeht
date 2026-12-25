@@ -41,6 +41,7 @@ struct SoyehtMacApp: App {
     _machines = State(initialValue: machines)
     Self.quitRule.clients = { machines.clients }
     MacTheme.registerFonts()
+    FieldEditorSelection.install()
     DictationEngineStore.shared.install(DictationCatalogue.registry)
     AvatarVoiceKit.installCatalogues()
   }

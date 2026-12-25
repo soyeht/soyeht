@@ -21,27 +21,6 @@ final class Tally: Sendable {
   }
 }
 
-/// A call of the system's audio that does not return until the test lets go, as CoreAudio does
-/// when it holds a start. There is one thread for them, so one gate holds at a time. The wait has an
-/// end, which is a failure, so a run in which the main actor is what is held does not hang.
-final class AudioGate: Sendable {
-  private let calls = Tally()
-  private let opening = DispatchSemaphore(value: 0)
-
-  /// How many calls have come in.
-  var entered: Int { calls.count }
-
-  func hold() {
-    calls.add()
-    let end = TestDeadline.loadScaled(TestDeadline.quiet)
-    if opening.wait(timeout: .now() + .seconds(Int(end.components.seconds))) == .timedOut {
-      Issue.record("the test never let go of the system's call")
-    }
-  }
-
-  func letGo() { opening.signal() }
-}
-
 /// The clock of a line, whose time passes when the test says so: no test waits for a real one.
 final class ManualDeadline: Sendable {
   private struct State {
@@ -87,15 +66,15 @@ final class ManualDeadline: Sendable {
   nonisolated private let state = OSAllocatedUnfairLock(initialState: State())
   nonisolated let startable: Bool
   nonisolated let duration: TimeInterval = 2
-  nonisolated let preparing: AudioGate?
-  nonisolated let starting: AudioGate?
+  nonisolated let preparing: AudioGate.Door?
+  nonisolated let starting: AudioGate.Door?
 
   nonisolated init(
     startable: Bool = true, preparing: AudioGate? = nil, starting: AudioGate? = nil
   ) {
     self.startable = startable
-    self.preparing = preparing
-    self.starting = starting
+    self.preparing = preparing?.door
+    self.starting = starting?.door
   }
 
   nonisolated var currentTime: TimeInterval { state.withLock { $0.time } }
@@ -146,12 +125,12 @@ final class ManualDeadline: Sendable {
     var changed: (@Sendable () -> Void)?
   }
   nonisolated private let state = OSAllocatedUnfairLock(initialState: State())
-  nonisolated let starting: AudioGate?
+  nonisolated let starting: AudioGate.Door?
   /// Every speech of the conversation is played on this one.
   nonisolated let speaker = FakeSpeechPlayer()
 
   nonisolated init(starting: AudioGate? = nil) {
-    self.starting = starting
+    self.starting = starting?.door
   }
 
   nonisolated var starts: Int { state.withLock { $0.starts } }

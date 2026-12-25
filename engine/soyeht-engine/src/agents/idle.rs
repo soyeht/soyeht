@@ -494,17 +494,15 @@ pub(super) mod tests {
 
     #[test]
     fn a_slow_supervisor_does_not_hold_the_tick_of_an_agent() {
-        use crate::test_panes::{Answering, core_with_agent, quiet_read};
+        use crate::test_panes::{Answering, Gate, core_with_agent, quiet_read};
         let (mut core, directory) = core_with_agent(&[]);
-        // A tick that waited for the supervisor takes at least `delay`, so each tick is compared
-        // with the whole delay: the test is about blocking, and a loaded host that slows a tick
-        // has to slow it by seconds to fail it.
-        let delay = std::time::Duration::from_secs(2);
+        let gate = Gate::new("the supervisor");
+        let held = gate.clone();
         let closed = Arc::new(Mutex::new(Vec::new()));
         let record = Arc::clone(&closed);
         core.background = crate::offload::Background::default();
         core.link_supervisor(Box::new(Answering(move |request| {
-            std::thread::sleep(delay);
+            held.wait();
             Ok(match request {
                 Request::Close { instance_id } => {
                     record.lock().unwrap().push(instance_id);
@@ -524,16 +522,16 @@ pub(super) mod tests {
 
         // The tick starts the read of the agent and the close of the retired process, and goes
         // on with no wait for either.
-        let started = std::time::Instant::now();
         core.poll_output().unwrap();
-        assert!(
-            started.elapsed() < delay,
-            "the tick waited for the supervisor: {:?}",
-            started.elapsed()
-        );
         assert!(core.background.is_active("retired:agent"));
         assert!(core.background.is_active("read:agent:agent"));
+        // Nor does a later tick wait while one of them is inside the supervisor.
+        gate.wait_for_arrivals(1);
+        for _ in 0..3 {
+            core.poll_output().unwrap();
+        }
         assert!(closed.lock().unwrap().is_empty());
+        gate.open();
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !core
@@ -545,11 +543,9 @@ pub(super) mod tests {
         {
             assert!(
                 std::time::Instant::now() < deadline,
-                "the close never settled"
+                "hung: the close never settled"
             );
-            let started = std::time::Instant::now();
             core.poll_output().unwrap();
-            assert!(started.elapsed() < delay, "a later tick waited");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert_eq!(*closed.lock().unwrap(), ["old"]);

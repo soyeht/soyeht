@@ -235,7 +235,7 @@ struct MachineStrip: View {
     guard let title = handle.status.confirmTitle,
       let note = handle.client.unsentEditsNote(ClientPolicy.machineChangeUnsentLoss)
     else { return nil }
-    return .changingEngine(title, note: note)
+    return .changingEngine(title, note: note, about: handle.id)
   }
 
   private func askConfirmation() {
@@ -266,7 +266,7 @@ struct MachineStrip: View {
       removal.note, handle.client.unsentEditsNote(ClientPolicy.machineRemoveUnsentLoss),
     ]
     return .removingMachine(
-      handle.displayName, notes: notes.compactMap { $0 } + handle.removalNotes)
+      handle.displayName, notes: notes.compactMap { $0 } + handle.removalNotes, about: handle.id)
   }
 
   private func remove(leavingMoveOpen: Bool) {

@@ -3,7 +3,7 @@ import SoyehtClient
 import SwiftUI
 
 /// Wires the question the system puts before it terminates the app to `QuitRule` (contract 09,
-/// item 14b), which holds every rule of it. A logout or a restart of the Mac waits for the answer.
+/// item 14c), which holds every rule of it. A logout or a restart of the Mac waits for the answer.
 @MainActor final class QuitDelegate: NSObject, NSApplicationDelegate {
   private var rule: QuitRule?
   private var reopen: (@MainActor () -> Void)?

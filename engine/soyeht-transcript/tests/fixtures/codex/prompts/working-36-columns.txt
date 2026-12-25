@@ -1,0 +1,28 @@
+
+  >_ OpenAI Codex (v0.169.0)
+     /…/work
+
+
+› answer-slowly
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (3s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  gpt-5.2-codex default · /work
+  ← for agents             ⚠ 2 · f2
