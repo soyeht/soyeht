@@ -53,7 +53,7 @@ import SwiftUI
 
 extension View {
   /// Counts a sheet's content as on screen, `item` being what it shows (`QuestionTurns`).
-  public func sheetOnScreen(showing item: AnyHashable? = nil) -> some View {
+  func sheetOnScreen(showing item: AnyHashable? = nil) -> some View {
     modifier(SheetOnScreen(item: item))
   }
 }

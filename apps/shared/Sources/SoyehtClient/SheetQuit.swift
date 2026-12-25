@@ -14,13 +14,14 @@ import SwiftUI
 #endif
 
 extension View {
-  /// The one way a sheet is presented (`scripts/check_mac_questions.py`).
+  /// The one way a sheet is presented (`scripts/check_mac_questions.py`). Each is counted on
+  /// screen while it lives, so a message waits for it to go (`QuestionTurns`).
   public func appSheet<Content: View>(
     isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
     @ViewBuilder content: @escaping () -> Content
   ) -> some View {
     sheet(isPresented: isPresented, onDismiss: onDismiss) {
-      content().modifier(NeverHoldsQuit())
+      content().modifier(NeverHoldsQuit()).sheetOnScreen()
     }
   }
 
@@ -28,7 +29,9 @@ extension View {
   public func appSheet<Item: Identifiable, Content: View>(
     item: Binding<Item?>, @ViewBuilder content: @escaping (Item) -> Content
   ) -> some View {
-    sheet(item: item) { content($0).modifier(NeverHoldsQuit()) }
+    sheet(item: item) { shown in
+      content(shown).modifier(NeverHoldsQuit()).sheetOnScreen(showing: AnyHashable(shown.id))
+    }
   }
 
   /// Applied to the root content of every scene of the Mac app: the alerts and confirmation

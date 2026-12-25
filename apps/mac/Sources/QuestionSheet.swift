@@ -105,7 +105,6 @@ private struct QuestionSheetHost: ViewModifier {
       // The words as they are now; nil while the sheet goes away with its last ones.
       let current = question?.id == shown.id ? question : nil
       QuestionSheet(question: current ?? shown, asking: current != nil, answer: answer)
-        .sheetOnScreen(showing: shown.id)
     }
   }
 }
