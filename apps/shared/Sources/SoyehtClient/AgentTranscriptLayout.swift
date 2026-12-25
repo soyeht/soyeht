@@ -39,9 +39,14 @@ import SwiftUI
   /// The first row in view, which must not move when what is above it changes.
   @ObservationIgnored private var kept: String?
   /// The row the transcript is on its way to, whose lower edge is put at the viewport's.
-  @ObservationIgnored private var goal: String?
-  /// `arrive` was called before that row was measured, or before the scroll view had said where it
-  /// is: the way ends once both are known.
+  @ObservationIgnored private var goal: String? {
+    didSet { if goal == nil { isOpening = false } }
+  }
+  /// The view opens at that row and was not put there yet (`openAtGoal`).
+  @ObservationIgnored private var isOpening = false
+  @ObservationIgnored private var wasOpened = false
+  /// `arrive` was called before the view was opened, before that row was measured, or before the
+  /// scroll view had said where it is: the way ends once all are known.
   @ObservationIgnored private var arrives = false
   @ObservationIgnored private var reported: AgentTranscriptGeometry?
   /// Whether the transcript followed its end at the last report.
@@ -125,21 +130,39 @@ import SwiftUI
 
   /// Lays out the rows a view opens with.
   func open(_ rows: AgentTranscriptRows, at place: AgentTranscriptScroll.Place) {
-    if case .row(let id) = place, rows.ids.contains(id) { goal = id }
+    wasOpened = true
+    if case .row(let id) = place, rows.ids.contains(id) {
+      goal = id
+      isOpening = true
+      kept = nil
+    } else {
+      arrives = false
+    }
     lay(out: opening(rows, at: place), of: rows)
     openAtGoal()
   }
 
   /// Puts a view that opens higher up at its row, in the layout that makes it. The row is measured,
   /// asked for and in a scroll view of its full height in no fixed order, so each of the three
-  /// comes here. The layout asks the scroll view itself where it is: SwiftUI says so only once
-  /// that changes, which it may never do, and until then the trip would not end.
+  /// comes here. The layout asks the scroll view itself where it is: SwiftUI may have said so
+  /// before the row was asked for, and says it again only once that changes, which it may never do.
+  /// The trip goes on until `arrive`, for the composer that takes its room, or until the person
+  /// scrolls. An `arrive` that came first ends it in the next turn: this is part of a layout.
   func openAtGoal() {
-    guard reported == nil, let goal, let drawn, let frame = ruler.frames[goal],
-      !scroller.isOnItsWay, let now = scroller.geometry, now.contentHeight >= frame.maxY
+    guard isOpening, let goal, let drawn, let frame = ruler.frames[goal], !scroller.isOnItsWay,
+      var now = scroller.geometry, now.containerHeight > 0, now.contentHeight >= frame.maxY
     else { return }
-    report(now, of: drawn, isPinned: false)
+    isOpening = false
+    scroller.move(lowerEdgeTo: frame.maxY)
     scroller.movesAreReported()
+    now.offsetY = scroller.offset ?? now.offsetY
+    now.containerWidth = reported?.containerWidth ?? now.containerWidth
+    reported = now
+    ruler.room = now.containerHeight
+    looks = Self.looksPerReport
+    guard arrives else { return }
+    arrives = false
+    Task { if self.goal == goal { arrive(drawn, isPinned: false) } }
   }
 
   /// Lays out the end and goes there, wherever the view is: the app takes it there.
@@ -164,6 +187,7 @@ import SwiftUI
   func head(for id: String, of rows: AgentTranscriptRows) {
     guard Self.isUsed, let index = rows.ids.firstIndex(of: id) else { return }
     goal = id
+    isOpening = false
     arrives = false
     if laid(rows)?.contains(index) != true {
       lay(out: ruler.ending(at: index, of: rows), of: rows)
@@ -183,6 +207,7 @@ import SwiftUI
   /// rows are measured: ended before, the rows would be laid out where the view happens to be. It
   /// asks again for at most `turns`.
   func arrive(_ rows: AgentTranscriptRows, isPinned: Bool, turns: Int = 8) {
+    if !wasOpened, goal == nil { arrives = true }
     if let id = goal, rows.ids.contains(id) {
       guard let frame = ruler.frames[id], reported != nil, scroller.offset != nil else {
         arrives = true
@@ -200,9 +225,16 @@ import SwiftUI
     report(now, of: rows, isPinned: isPinned)
   }
 
-  /// The scroll view moved, or its content or room changed.
-  func report(_ geometry: AgentTranscriptGeometry, of rows: AgentTranscriptRows, isPinned: Bool) {
+  /// The scroll view moved, or its content or room changed. A scroll of the person ends a trip.
+  func report(
+    _ geometry: AgentTranscriptGeometry, of rows: AgentTranscriptRows, isPinned: Bool,
+    byPerson: Bool = false
+  ) {
     guard Self.isUsed, geometry.containerHeight > 0 else { return }
+    if byPerson {
+      goal = nil
+      arrives = false
+    }
     looks = Self.looksPerReport
     take(geometry, of: rows, isPinned: isPinned)
   }
@@ -218,7 +250,11 @@ import SwiftUI
     ruler.prune(to: rows)
     if let goal, rows.ids.contains(goal) {
       // The composer or a request took some of the viewport on the way.
-      if roomChanged, let frame = ruler.frames[goal] { scroller.move(lowerEdgeTo: frame.maxY) }
+      if isOpening {
+        openAtGoal()
+      } else if roomChanged, let frame = ruler.frames[goal] {
+        scroller.move(lowerEdgeTo: frame.maxY)
+      }
       if arrives, ruler.frames[goal] != nil {
         arrives = false
         arrive(rows, isPinned: isPinned)
@@ -249,8 +285,11 @@ import SwiftUI
       awaitsPlaces = false
       Task { look() }
     }
-    if id == goal {
+    if id == goal, isOpening {
       openAtGoal()
+      // The scroll view can get the height of its content a turn after the rows are measured.
+      if isOpening, scroller.geometry != nil { Task { openAtGoal() } }
+    } else if id == goal {
       scroller.move(lowerEdgeTo: frame.maxY)
       guard arrives, reported != nil, scroller.offset != nil else { return }
       arrives = false

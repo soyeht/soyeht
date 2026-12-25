@@ -710,6 +710,11 @@ func aMoveOfTheAppIsNotAScrollOfThePerson(inTwoReports: Bool, scrolled: CGFloat)
       for rows in [transcript.opened, transcript.inView] {
         #expect(abs(try #require(rows["100"]) - top) <= 1)
       }
+      try await transcript.live {
+        transcript.jump(to: transcript.offset - 100)
+        try await transcript.turns(5)
+      }
+      #expect(abs(try #require(transcript.inView["100"]) - top - 100) <= 1)
     }
     // Near the top there is nothing to move, so nothing to report either. The trip there is over all
     // the same, and the person's first scroll is not taken back.

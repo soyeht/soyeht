@@ -96,8 +96,9 @@
   @Test func aConversationHasItsWholeWidthWhereTheSystemPrefersTheLegacyScroller() async {
     await #expect(processExitsWith: .success) {
       try await MainActor.run {
-        // Under what the app says, as the system's own setting is: "Always" is the legacy style.
-        UserDefaults.standard.register(defaults: ["AppleShowScrollBars": "Always"])
+        // The legacy style, over what this Mac is set to, until the app says what it prefers.
+        UserDefaults.standard.setVolatileDomain(
+          ["AppleShowScrollBars": "Always"], forName: UserDefaults.argumentDomain)
         OverlayScrollers.preferInThisProcess()
         for _ in 1...2 { try expectWholeWidth() }
       }
