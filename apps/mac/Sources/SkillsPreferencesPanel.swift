@@ -45,13 +45,13 @@ struct SkillsPreferencesPanel: View {
     }
     .task { await run { try await client.loadSkills(workspaceId: nil) } }
     .appSheet(isPresented: $drafting) { SkillDraftSheet(client: client, isPresented: $drafting) }
-    .confirmationDialog(
-      "Delete the skill \u{201C}\(pendingDelete?.name ?? "")\u{201D} and its folder?",
-      isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
-    ) {
-      Button("Delete", role: .destructive) {
-        if let skill = pendingDelete { Task { await run { try await client.deleteSkill(skill) } } }
+    .questionSheet(
+      pendingDelete.map { .deletingSkill(name: $0.name, about: $0.path) }
+    ) { answer in
+      if answer == .confirm, let skill = pendingDelete {
+        Task { await run { try await client.deleteSkill(skill) } }
       }
+      pendingDelete = nil
     }
   }
 

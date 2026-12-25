@@ -37,6 +37,7 @@ struct SoyehtMacApp: App {
     // The machines of this window are created once, here, with the one place the app starts `ssh`.
     _machines = State(initialValue: Self.makeMachines(local: client))
     MacTheme.registerFonts()
+    FieldEditorSelection.install()
     DictationEngineStore.shared.install(DictationCatalogue.registry)
     AvatarVoiceKit.installCatalogues()
   }

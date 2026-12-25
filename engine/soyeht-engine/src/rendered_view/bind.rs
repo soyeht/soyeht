@@ -39,7 +39,12 @@ pub(super) struct Bound {
     session: String,
     reported: Option<PathBuf>,
     terminal: TerminalInstance,
+    /// The last runs of the hook heard from this process (`attemptId`), the newest last.
+    attempts: Vec<String>,
 }
+
+/// The runs of a hook a pane remembers, so a second try of one says nothing however late.
+const ATTEMPTS_HELD: usize = 4;
 
 impl Bound {
     fn same(&self, other: &Self) -> bool {
@@ -113,8 +118,9 @@ fn take(core: &mut Core, connection: &str, params: &Value) -> Result<Value> {
         session: told.session_id,
         reported,
         terminal: terminal.clone(),
+        attempts: Vec::new(),
     };
-    set(core, bound, Some(ready))?;
+    set(core, bound, Some(ready), told.attempt_id)?;
     model::to_value(&PaneViewBindResult {
         pane_id: terminal.pane_id,
         harness: harness.id.to_owned(),
@@ -148,33 +154,56 @@ pub(super) fn adopt(
             session,
             reported: None,
             terminal,
+            attempts: Vec::new(),
         },
+        None,
         None,
     )
 }
 
 /// Keeps what a pane's harness said of its session, and starts the pane's view again for it when
 /// it is another than the one held. `ready` is what the harness's own hook says of its prompt;
-/// the log says nothing of it, and another session found there leaves it unknown.
-fn set(core: &mut Core, bound: Bound, ready: Option<bool>) -> Result<()> {
+/// the log says nothing of it, and another session found there leaves it unknown. `attempt` names
+/// the run of the hook that says it: a second try of one already heard changes nothing.
+fn set(
+    core: &mut Core,
+    mut bound: Bound,
+    ready: Option<bool>,
+    attempt: Option<String>,
+) -> Result<()> {
     let pane_id = bound.terminal.pane_id.clone();
     let service = core.rendered_views_mut();
+    bound.attempts = service
+        .bound
+        .get(&pane_id)
+        .filter(|held| held.terminal == bound.terminal)
+        .map(|held| held.attempts.clone())
+        .unwrap_or_default();
+    let named = attempt.is_some();
+    if let Some(attempt) = attempt {
+        if bound.attempts.contains(&attempt) {
+            return Ok(());
+        }
+        bound.attempts.push(attempt);
+        if bound.attempts.len() > ATTEMPTS_HELD {
+            bound.attempts.remove(0);
+        }
+    }
     let changed = service
         .bound
         .get(&pane_id)
         .is_none_or(|held| !held.same(&bound));
     let ready = ready.or(changed.then_some(false));
-    // A start of the session already bound, told again once the harness is past its start, says
-    // nothing new, and a turn may run by then: the hook tries its bind twice. `/clear` makes a
-    // new session, so its start is not one of these.
+    // A hook that names no run of itself: a start of the session already bound, told once the
+    // harness is past its start, is taken for its second try, and a turn may run by then.
     let (_, started, _) = super::say::gates(core, &pane_id);
-    let again = !changed && started && ready == Some(true);
+    let again = !named && !changed && started && ready == Some(true);
     if let Some(ready) = ready.filter(|_| !again) {
         super::say::session_told(core, &bound.terminal, ready);
     }
     let service = core.rendered_views_mut();
+    service.bound.insert(pane_id.clone(), bound);
     if changed {
-        service.bound.insert(pane_id.clone(), bound);
         // What was read for the old session is not this pane's any more; a client that reads
         // takes the new one up.
         service.entries.remove(&pane_id);

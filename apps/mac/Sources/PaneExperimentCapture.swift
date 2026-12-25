@@ -52,7 +52,7 @@ import SwiftUI
 
 /// The consent question before a recording starts and the keep-or-delete question after it stops.
 private struct ExperimentCaptureDialogs: ViewModifier {
-  @Bindable var capture: PaneExperimentCapture
+  let capture: PaneExperimentCapture
   let pane: Pane
   let client: EngineClient
 
@@ -63,42 +63,22 @@ private struct ExperimentCaptureDialogs: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .confirmationDialog(
-        ExperimentCapturePresentation.consentTitle(for: pane.mode),
-        isPresented: $capture.isAskingConsent
-      ) {
-        Button("Start recording") { capture.set(on: true, pane: pane, client: client) }
-        Button("Cancel", role: .cancel) {}
-      } message: {
-        Text(ExperimentCapturePresentation.consentMessage(for: pane.mode))
+      .questionSheet(
+        capture.isAskingConsent ? .recordingConsent(for: pane.mode, about: pane.paneId) : nil
+      ) { answer in
+        capture.isAskingConsent = false
+        if answer == .confirm { capture.set(on: true, pane: pane, client: client) }
       }
-      .appSheet(isPresented: $capture.isAskingDeletion) {
-        VStack(alignment: .leading, spacing: MacTheme.Space.x18) {
-          Text("Keep the captured experiment data?")
-            .font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
-          Text(
-            "Recording has stopped. Delete removes only this pane's recorded segments. Export files remain at \(exportsPath)."
-          )
-          .font(MacTheme.ui(MacTheme.TypeScale.control))
-          .foregroundStyle(MacTheme.secondary)
-          HStack {
-            Button("Keep data") {
-              capture.notice = "Captured data kept on this Mac."
-              capture.isAskingDeletion = false
-            }
-            .buttonStyle(.floatingSecondary)
-            Spacer()
-            Button("Delete captured data", role: .destructive) {
-              capture.isAskingDeletion = false
-              capture.deleteData(pane, client: client)
-            }
-            // No button here takes Return: one typed as the question comes up would delete.
-            .buttonStyle(.floatingDanger)
-          }
+      .questionSheet(
+        capture.isAskingDeletion
+          ? .capturedData(exportsPath: exportsPath, about: pane.paneId) : nil
+      ) { answer in
+        capture.isAskingDeletion = false
+        if answer == .confirm {
+          capture.deleteData(pane, client: client)
+        } else {
+          capture.notice = "Captured data kept on this Mac."
         }
-        .padding(MacTheme.Space.x18)
-        .macSheetSurface(.captureDeletion)
-        .interactiveDismissDisabled()
       }
   }
 }

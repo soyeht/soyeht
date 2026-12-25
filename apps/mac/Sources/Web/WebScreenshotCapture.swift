@@ -12,13 +12,8 @@ import WebKit
     }
     let configuration = WKSnapshotConfiguration()
     configuration.rect = viewport
-    let pixels = viewport.width * viewport.height
-    if pixels > WebPageReader.pixelBudget {
-      configuration.snapshotWidth = NSNumber(
-        value: max(1, floor(viewport.width * sqrt(WebPageReader.pixelBudget / pixels))))
-    }
-    return try attachment(
-      for: try await WebPageReader.snapshot(webView, configuration: configuration))
+    let snapshot = try await WebPageReader.snapshot(webView, configuration: configuration)
+    return try attachment(for: try WebPageReader.withinBudget(snapshot))
   }
 
   /// The page as the reader walks it (ADR 0109): at most `webReadScreens` screens, so the caller
