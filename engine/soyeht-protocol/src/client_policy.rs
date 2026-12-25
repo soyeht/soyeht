@@ -269,9 +269,9 @@ pub const UNINSTALL_SESSIONS_COUNT: &str = "Terminals and agents open now:";
 pub const UNINSTALL_DELETE_PROJECTS: &str = "Delete my data also removes my project folders";
 pub const UNINSTALL_DELETE_PROJECTS_NOTE: &str =
     "Those folders and every file in them are removed. It cannot be undone.";
-pub const UNINSTALL_DELETE_MAC_NOTE: &str = "On this Mac it also removes the app's settings, the logins of its web panes and the saved voice provider keys.";
+pub const UNINSTALL_DELETE_MAC_NOTE: &str = "On this Mac it also removes the app's settings, the logins of its web panes, the saved voice provider keys and the downloaded dictation models.";
 pub const UNINSTALL_MAC_OLD_MODELS_NOTE: &str =
-    "Downloaded dictation models stay in ~/Library/Caches/qwen3-speech.";
+    "Dictation models an earlier build saved in ~/Library/Caches/qwen3-speech stay there.";
 pub const UNINSTALL_MAC_APP_NOTE: &str = "The app then moves to the Trash.";
 pub const UNINSTALL_APP_IMAGE_NOTE: &str = "Afterwards, delete the AppImage file you downloaded.";
 pub const UNINSTALL_PACKAGE_NOTE: &str =

@@ -4,8 +4,9 @@
 //! Keychain. On Linux and Windows all of this is inside the data directory, which goes with it.
 //!
 //! Every path is named after the profile's bundle identifier, below the person's `Library`, and
-//! carries "next" ([`guard`]). The dictation models are not among them: the downloader keeps them
-//! in a cache folder that is not the app's own name, which another application may use.
+//! carries "next" ([`guard`]). The dictation models need nothing here: the app keeps them in the
+//! data directory (ADR 0083). What an earlier build left in the downloader's shared cache folder
+//! stays, since another application may use it.
 
 use crate::{
     commands::Commands,
