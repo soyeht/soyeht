@@ -116,7 +116,7 @@
         textView.onPerformanceInsertText = { [weak self] in self?.recordInsertText() }
         textView.onPerformanceDrawStart = { [weak self] _ in self?.beginDraw() }
         textView.onPerformanceDraw = { [weak self] rect in self?.finishDraw(dirtyRect: rect) }
-        coordinator.onPerformanceViewportRequested = { [weak self] start in
+        coordinator.pager.onRequest = { [weak self] start in
           self?.loadViewport(fromLine: start)
         }
       }

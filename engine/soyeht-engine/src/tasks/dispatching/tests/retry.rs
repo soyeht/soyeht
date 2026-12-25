@@ -215,6 +215,25 @@ pub(super) fn assert_three_lost_tasks_end_the_loop(core: &mut Core, stage: &str)
 }
 
 #[test]
+fn a_loop_whose_setting_the_store_refused_still_counts_the_tasks_its_pane_lost() {
+    let (mut core, directory, _) = core_with_a_pane_to_start_again();
+    core.supervisor_retry
+        .dispatch_retries
+        .lost
+        .insert("pane-1".into(), 2);
+    let person = connect_as(&mut core, Role::HumanLocal, None);
+    let params = json!({"paneId":"pane-1","prompt":"go on","interval":60,"maxRounds":3,
+        "stopWhen":"round_limit","enabled":true,"idempotencyKey":"loop"});
+    let refusing = soyeht_store::test_support::refuse_commits();
+    core.loop_set(&person, &params).unwrap_err();
+    drop(refusing);
+    assert_eq!(core.supervisor_retry.dispatch_retries.lost["pane-1"], 2);
+    core.loop_set(&person, &params).unwrap();
+    assert!(core.supervisor_retry.dispatch_retries.lost.is_empty());
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
 fn a_loop_without_a_limit_ends_after_three_tasks_its_pane_could_not_start_for() {
     let (mut core, directory, _) = core_with_a_pane_to_start_again();
     assert_three_lost_tasks_end_the_loop(&mut core, "worktree_created");

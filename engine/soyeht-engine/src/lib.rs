@@ -21,6 +21,8 @@ pub mod engine_build;
 pub mod errors;
 mod experiment_build;
 mod experiment_export;
+#[cfg(test)]
+mod failed_commits_tests;
 mod file_events;
 mod frames;
 pub mod hooks;

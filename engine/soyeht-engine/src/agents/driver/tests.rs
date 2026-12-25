@@ -87,7 +87,8 @@ fn a_file_request_does_not_expire_while_its_work_runs() {
         .unwrap();
 
     let open = |core: &Core| core.store.agent_open_requests("agent").unwrap().len();
-    core.agents.get_mut("agent").unwrap().files_under_way = Some(core.now_ms());
+    let under_way = super::super::effects::file_work::UnderWay::since(core.now_ms());
+    core.agents.get_mut("agent").unwrap().files_under_way = Some(under_way);
     core.decide_open_questions("agent", &mut state).unwrap();
     assert_eq!(open(&core), 1);
     core.agents.get_mut("agent").unwrap().files_under_way = None;

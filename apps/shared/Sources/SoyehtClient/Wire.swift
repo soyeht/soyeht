@@ -227,6 +227,8 @@ final class Wire: Sendable {
   func close(_ reason: ClientFailure = .disconnected) {
     let (queue, deadline) = state.withLock { state in
       state.closed = true
+      // Under the same lock as `closed`: a read that finds the wire closed finds why.
+      if state.terminalFailure == nil { state.terminalFailure = reason }
       defer { state.greetingDeadline = nil }
       return (state.sendQueue, state.greetingDeadline)
     }
@@ -330,7 +332,7 @@ final class Wire: Sendable {
         return state.nextReadId
       }
       guard let id else {
-        continuation.resume(throwing: ClientFailure.disconnected)
+        continuation.resume(throwing: endedReadFailure)
         return
       }
       connection.receive(minimumIncompleteLength: 1, maximumLength: Self.readBytes) {
@@ -355,15 +357,20 @@ final class Wire: Sendable {
   }
 
   private func fail(_ error: Error) {
-    let (open, read, reason) = state.withLock { state in
+    let (open, read) = state.withLock { state in
       if state.terminalFailure == nil { state.terminalFailure = error }
       defer { (state.openWaiter, state.readWaiter) = (nil, nil) }
-      return (state.openWaiter, state.readWaiter, state.terminalFailure)
+      return (state.openWaiter, state.readWaiter)
     }
     open?.resume(throwing: error)
-    // A read ends with the reason the connection was closed for ("no answer in time"), not with
-    // the transport's own "cancelled".
-    read?.continuation.resume(throwing: reason as? ClientFailure ?? ClientFailure.disconnected)
+    read?.continuation.resume(throwing: endedReadFailure)
+  }
+
+  /// What a read reports once the wire has ended: the reason it was closed for ("no answer in
+  /// time"), not the transport's own "cancelled", and `disconnected` when no reason of the
+  /// client's ended it.
+  private var endedReadFailure: ClientFailure {
+    state.withLock { $0.terminalFailure as? ClientFailure } ?? .disconnected
   }
 
   /// A socket this wire closed reports `URLError.cancelled`, which reads "cancelled" to the
@@ -401,7 +408,7 @@ final class Wire: Sendable {
       }
     }
     while true {
-      guard isOpen else { throw ClientFailure.disconnected }
+      guard isOpen else { throw endedReadFailure }
       if let frame = try bufferedFrame() { return frame }
       let chunk = try await receiveChunk()
       state.withLock { $0.buffer.append(chunk) }
