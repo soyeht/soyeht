@@ -37,7 +37,12 @@ mod system {
             libc::__errno_location()
         }
         // SAFETY: as above.
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "android")]
+        unsafe {
+            libc::__errno()
+        }
+        // SAFETY: as above.
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         unsafe {
             libc::__error()
         }
