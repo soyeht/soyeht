@@ -516,19 +516,26 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_panes::{Answering, apply_until_done, core_with_agent};
+    use crate::test_panes::{Answering, Gate, apply_until_done, core_with_agent};
     use soyeht_protocol::ToolStatus;
-    use std::time::{Duration, Instant};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use std::time::Duration;
 
     #[test]
     fn the_requests_a_gap_hides_are_read_off_the_lock() {
         let (mut core, _directory) = core_with_agent(&[]);
         core.background = crate::offload::Background::default();
-        core.link_supervisor(Box::new(Answering(|request| {
+        let gate = Gate::new("the supervisor's list of requests");
+        let (held, asked) = (gate.clone(), Arc::new(AtomicUsize::new(0)));
+        let count = Arc::clone(&asked);
+        core.link_supervisor(Box::new(Answering(move |request| {
             Ok(match request {
                 Request::PendingRequests { .. } => {
-                    // A supervisor that takes its time to list what it holds.
-                    std::thread::sleep(Duration::from_millis(400));
+                    count.fetch_add(1, Ordering::SeqCst);
+                    held.wait();
                     Response::PendingRequests {
                         items: Vec::new(),
                         recovery_gap: false,
@@ -538,20 +545,17 @@ mod tests {
             })
         })));
 
-        let began = Instant::now();
         assert!(!core.agent_output_gap("agent", 5).unwrap());
-        // Asked again while the job runs, it waits for it and asks for nothing more.
+        gate.wait_for_arrivals(1);
+        // Asked again while the job runs, it says the read is not done and asks for nothing more.
         assert!(!core.agent_output_gap("agent", 5).unwrap());
-        assert!(
-            began.elapsed() < Duration::from_millis(250),
-            "the recovery waited for the supervisor: {:?}",
-            began.elapsed()
-        );
         assert_eq!(core.agents.agent("agent").decoder.next_offset(), 0);
+        gate.open();
 
         apply_until_done(&mut core, "recover:agent");
         assert!(core.agent_output_gap("agent", 5).unwrap());
         assert_eq!(core.agents.agent("agent").decoder.next_offset(), 5);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
     }
 
     #[test]

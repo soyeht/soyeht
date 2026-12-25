@@ -1,0 +1,30 @@
+  1. first
+  2. second
+
+  Press enter to confirm or esc to
+  cancel
+
+✻ Cogitated for 0s · done 11:32 AM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Select model
+  Your pick is the default for new
+  sessions. For other models, use
+  --model.
+
+  ❯ 1. Default (rec ✔  Use the
+       ommended)       default
+                       model
+                       (currently
+                       Opus 5.6)
+    2. Opus            Opus 5.6
+    3. Fable           Fable 5.2
+    4. Sonnet          Sonnet 5.6
+    5. Haiku           Haiku 5.5
+
+  $4/$20 per Mtok
+
+  ◐ Medium effort (default) ←/→ to
+  adjust
+
+  s to use this session only ·
+  enter to save · esc to cancel

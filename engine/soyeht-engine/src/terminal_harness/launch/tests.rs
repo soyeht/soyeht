@@ -99,7 +99,8 @@ fn a_claude_that_cannot_have_the_server_starts_without_it_and_is_not_told_of_it(
     let mut missing = tools(directory.join("no-managed-servers"));
     missing.server = None;
     for tools in [&tools(managed), &missing] {
-        let start = claude(&directory, &Binding::generate().unwrap(), tools).unwrap();
+        let program = directory.join("bin/claude");
+        let start = claude(&directory, &program, &Binding::generate().unwrap(), tools).unwrap();
         assert_eq!(start.args[0], "--settings");
         assert_eq!(start.args[2], "--session-id");
         assert_eq!(start.args.len(), 4);
@@ -202,6 +203,43 @@ fn claude_is_given_the_hook_and_the_session_id_it_names_its_record_by() {
 }
 
 #[cfg(unix)]
+#[test]
+fn the_hook_of_a_failed_turn_is_written_only_for_a_release_known_to_have_it() {
+    let directory = folder();
+    let package = directory.join("lib/node_modules/@anthropic-ai/claude-code");
+    std::fs::create_dir_all(&package).unwrap();
+    for (release, written) in [
+        (Some("2.1.77"), false),
+        (Some("2.1.78"), true),
+        (Some("2.1.354"), true),
+        (Some("soon"), false),
+        // Installed another way: nothing says its release.
+        (None, false),
+    ] {
+        let program = match release {
+            Some(release) => {
+                let manifest = json!({"name":CLAUDE_PACKAGE,"version":release});
+                std::fs::write(package.join("package.json"), manifest.to_string()).unwrap();
+                package.join("cli.js")
+            }
+            None => directory.join("bin/claude"),
+        };
+        let start = started_as(CLAUDE_HARNESS_ID, &directory, &program);
+        let at = start
+            .args
+            .iter()
+            .position(|arg| arg == "--settings")
+            .unwrap();
+        let settings: Value = serde_json::from_str(&start.args[at + 1]).unwrap();
+        assert_eq!(
+            settings["hooks"]["StopFailure"].is_array(),
+            written,
+            "{release:?}"
+        );
+        assert!(settings["hooks"]["Stop"].is_array());
+    }
+}
+
 #[test]
 fn codex_gets_an_override_of_its_configuration_for_each_event_and_no_file() {
     let directory = folder();

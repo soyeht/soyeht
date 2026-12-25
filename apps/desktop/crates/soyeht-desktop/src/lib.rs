@@ -36,6 +36,7 @@ mod layout_audit;
 mod layout_edit;
 mod logging;
 mod loop_form;
+mod motion;
 #[cfg(feature = "dev-tools")]
 mod move_fixture;
 mod move_ui;
