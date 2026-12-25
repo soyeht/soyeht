@@ -106,7 +106,7 @@ pub(crate) fn sheet(page: &str, pane_name: &str) -> Option<Held> {
         ("e-server".to_owned(), "Server".to_owned()),
         ("e-nas".to_owned(), "Home server".to_owned()),
     ];
-    let mut sheet = Sheet::new("claude", "Claude", &computers);
+    let mut sheet = Sheet::new("claude", "This laptop", "Claude", &computers);
     if page == "checking" {
         return Some(Held::shown(sheet, pane_name));
     }

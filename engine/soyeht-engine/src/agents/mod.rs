@@ -51,12 +51,13 @@ mod prompt_files;
 mod prompt_request;
 pub mod purpose;
 pub mod questions;
-mod queued_cancel;
+pub(crate) mod queued_cancel;
 pub mod recovery;
 pub mod registry;
 mod reset;
 pub mod responses;
 pub mod roster;
+pub mod sender_line;
 mod sign_in;
 mod staging;
 pub mod state;
@@ -477,6 +478,7 @@ impl Core {
         pane.stored = saved;
         if pane.stored.closed {
             pane.screen.release();
+            self.remove_damaged_history(id);
             self.supervisor_retry.dispatch_retries.forget_lost_tasks(id);
         }
         let model_before = self

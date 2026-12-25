@@ -561,7 +561,7 @@ pub(crate) fn prompt_response(
     // error was cancelled all the same.
     let cancelled =
         reason == TurnStopReason::Cancelled || cancel_requested && reason == TurnStopReason::Error;
-    transcript::complete_turn(store, &saved.pane.pane_id, state, changes, cancelled)?;
+    transcript::complete_turn(store, pane, state, changes, cancelled)?;
     let for_ceiling = std::mem::take(&mut state.cancelled_for_ceiling);
     if cancel_requested && reason == TurnStopReason::Cancelled {
         let notice = if for_ceiling {
