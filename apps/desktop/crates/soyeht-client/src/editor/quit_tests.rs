@@ -1,4 +1,4 @@
-//! A quit of the app over the files of a replica (contract 09, item 14c): what it sends, what it
+//! A quit of the app over the files of a replica (contract 09, item 14a): what it sends, what it
 //! says is not in the files and what it keeps.
 
 use super::{

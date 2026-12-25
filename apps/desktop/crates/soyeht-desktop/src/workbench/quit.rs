@@ -1,4 +1,4 @@
-//! Quitting the app while typed text is not in its file (contract 09, item 14c). Every way to
+//! Quitting the app while typed text is not in its file (contract 09, item 14a). Every way to
 //! quit comes here: the shortcut and the menu, the close button, and the window system's own
 //! close. The rule, the names and the words are `soyeht_client::quit_rule`; what waits is sent
 //! first, for a bounded time, and the question has a button that quits, so the app can always be
