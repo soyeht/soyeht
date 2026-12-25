@@ -18,6 +18,18 @@ public enum NewPaneKind: Equatable, Sendable {
   public var returnsFocusToPromptAfterPopover: Bool { self == .agent }
 }
 
+/// The first line of the new-pane form's message: its text, and at the trailing edge the hint
+/// that names the shortcut to it. They never overlap: the text stops short of the hint's room,
+/// and a field too narrow for both gives the hint up before anything else of the form.
+public enum NewPanePromptLayout {
+  /// The width the text leaves free for the hint in a field this wide, or nil when the hint is
+  /// not drawn and the text takes the whole line.
+  public static func shortcutHintRoom(fieldWidth: Double) -> Double? {
+    let room = PaneLayoutContentMetrics.newPanePromptTrailingInset
+    return fieldWidth - room >= PaneLayoutContentMetrics.newPaneHintTextWidth ? room : nil
+  }
+}
+
 /// Why the "create" button of the new-pane form is off. One rule for every client, so the
 /// Mac sheet and the iPhone and iPad sheet agree on what they accept.
 public enum NewPaneBlocker: Equatable, Sendable {

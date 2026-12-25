@@ -4,7 +4,10 @@
 use crate::{
     accept_loop::Failures,
     admission::Admission,
+    agents::sender_line::PeerProcess,
+    core::Core,
     core_lock::Shared,
+    outbox::Outbox,
     pairing_peers::{ListenerKind, Peer},
     server::{CatalogJob, connection},
     streak::Streak,
@@ -25,6 +28,40 @@ fn local_peer_audit_token(stream: &Stream) -> Option<ui_attestation::PeerAuditTo
     same_user(stream)
         .then(|| ui_attestation::peer_audit_token(stream))
         .flatten()
+}
+
+/// Where a connection came from, as its listener saw it.
+pub(crate) enum Origin {
+    /// The local endpoint: whether the signed app opened it, and which process did.
+    Local {
+        signed_ui: bool,
+        process: PeerProcess,
+    },
+    Network(Peer),
+}
+
+impl Origin {
+    pub(crate) fn is_local(&self) -> bool {
+        matches!(self, Self::Local { .. })
+    }
+
+    /// Registers the connection, whose messages go to `outbox`, and gives its id.
+    pub(crate) fn connect(self, core: &mut Core, outbox: Outbox) -> crate::errors::Result<String> {
+        match self {
+            Self::Local { signed_ui, process } => {
+                let id = core.connect(true, signed_ui, outbox)?;
+                if let Some(client) = core.clients.get_mut(&id) {
+                    client.process = process;
+                }
+                Ok(id)
+            }
+            Self::Network(peer) => {
+                let id = core.connect(false, false, outbox)?;
+                crate::pairing_gate::note_peer(core, &id, peer);
+                Ok(id)
+            }
+        }
+    }
 }
 
 /// What every accepted connection shares.
@@ -57,13 +94,15 @@ pub(crate) async fn serve_local(mut local: Listener, accept: Accept) -> crate::e
         let catalog_tx = catalog_tx.clone();
         tokio::spawn(async move {
             let _slot = slot;
+            let process = PeerProcess::of(&stream);
             let signed_ui = tokio::task::spawn_blocking(move || {
                 ui_attestation::signed_ui_peer(peer_audit_token, profile)
             })
             .await
             .unwrap_or(false);
             let (reader, writer) = transport::local(stream);
-            connection(core, catalog_tx, true, signed_ui, None, reader, writer).await;
+            let origin = Origin::Local { signed_ui, process };
+            connection(core, catalog_tx, origin, reader, writer).await;
         });
     }
 }
@@ -124,7 +163,7 @@ pub(crate) async fn serve_tcp(
             if let Ok(Ok((reader, writer))) =
                 tokio::time::timeout(Duration::from_secs(5), websocket).await
             {
-                connection(core, catalog_tx, false, false, Some(peer), reader, writer).await;
+                connection(core, catalog_tx, Origin::Network(peer), reader, writer).await;
             }
         });
     }
