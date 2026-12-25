@@ -302,7 +302,7 @@ impl Workbench {
     /// command the queue cannot take is reported to the user instead; false means it was not taken.
     pub(crate) fn send(&mut self, command: Command) -> bool {
         let sent = match self.machines.engine() {
-            Some(engine) => engine.send(command),
+            Some(engine) => engine.send_for(&mut self.state, command),
             None => Err(soyeht_client::Error::Disconnected),
         };
         match sent {

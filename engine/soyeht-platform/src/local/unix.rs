@@ -143,6 +143,47 @@ pub(super) fn peer_user_of(descriptor: std::os::fd::RawFd) -> io::Result<u32> {
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn peer_user_of(descriptor: std::os::fd::RawFd) -> io::Result<u32> {
+    Ok(peer_credential(descriptor)?.uid)
+}
+
+/// The process at the other end of the socket `descriptor`: the one that connected, as the kernel
+/// noted it then. The process may have ended since, and its number may name another one.
+#[cfg(target_os = "macos")]
+pub(super) fn peer_process_of(descriptor: std::os::fd::RawFd) -> io::Result<u32> {
+    let mut pid: libc::pid_t = 0;
+    let mut length = size_of::<libc::pid_t>() as libc::socklen_t;
+    // SAFETY: `pid` has the size passed in `length`.
+    let status = unsafe {
+        libc::getsockopt(
+            descriptor,
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            (&raw mut pid).cast(),
+            &raw mut length,
+        )
+    };
+    if status == 0 {
+        named_process(pid)
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn peer_process_of(descriptor: std::os::fd::RawFd) -> io::Result<u32> {
+    named_process(peer_credential(descriptor)?.pid)
+}
+
+/// The kernel says 0 for a peer it cannot name, such as one of another process namespace.
+fn named_process(pid: libc::pid_t) -> io::Result<u32> {
+    u32::try_from(pid)
+        .ok()
+        .filter(|pid| *pid != 0)
+        .ok_or_else(|| io::ErrorKind::NotFound.into())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn peer_credential(descriptor: std::os::fd::RawFd) -> io::Result<libc::ucred> {
     let mut credential = libc::ucred {
         pid: 0,
         uid: 0,
@@ -160,7 +201,7 @@ pub(super) fn peer_user_of(descriptor: std::os::fd::RawFd) -> io::Result<u32> {
         )
     };
     if status == 0 {
-        Ok(credential.uid)
+        Ok(credential)
     } else {
         Err(io::Error::last_os_error())
     }
@@ -189,8 +230,13 @@ mod tests {
         let me = crate::user::effective_id();
         assert!(peer_is_same_user(&left).unwrap());
         assert_eq!(peer_user_of(left.as_raw_fd()).unwrap(), me);
+        assert_eq!(
+            peer_process_of(left.as_raw_fd()).unwrap(),
+            std::process::id()
+        );
         // A descriptor that is no socket is not "another user": the lookup itself failed.
         assert!(peer_user_of(-1).is_err());
+        assert!(peer_process_of(-1).is_err());
     }
 
     use crate::local::{
