@@ -81,6 +81,10 @@ pub trait Hooks: Send + Sync {
         soyeht_platform::terminal::ANSWERS_STATUS_QUESTIONS
     }
 
+    /// Runs on the thread that reads the manifest of a harness's package, just before it does
+    /// (contract 05, "The version"). A test holds it there, as a disk that does not answer would.
+    fn before_manifest_read(&self) {}
+
     /// Whether the time a harness switch has for its new agent is over before the clock says so,
     /// which is how a test sees both sides of the deadline without waiting for it. `false` is the
     /// shipped engine's.
