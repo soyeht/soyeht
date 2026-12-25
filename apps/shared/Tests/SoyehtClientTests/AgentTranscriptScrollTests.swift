@@ -36,16 +36,16 @@ import Testing
   #expect(scroll.opening(rowIds: ["7", "8", "9"]) == .bottom, "its message was loaded again")
 }
 
-@Test func aPageIsWholeRowsOfAboutTenLinesAndAUsageReportCountsForNone() {
-  func row(_ id: String, _ kind: TranscriptKind = .message, lines: Int) -> AgentTranscriptEntry {
+@Test func aPageIsWholeRowsOfAboutTenLines() {
+  func row(_ id: String, lines: Int) -> AgentTranscriptEntry {
     .message(
       TranscriptMessage(
-        localId: id, generation: 1, seq: id, role: .assistant, kind: kind,
+        localId: id, generation: 1, seq: id, role: .assistant, kind: .message,
         text: Array(repeating: "A line.", count: lines).joined(separator: "\n"), complete: true))
   }
   let replies = (1...9).map { row("\($0)", lines: 4) }
-  let rows = replies + [row("usage", .usage, lines: 40), row("last", lines: 4)]
-  // Up from the newest row: the usage report is not drawn, so three replies of four lines go by.
+  let rows = replies + [row("last", lines: 4)]
+  // Up from the newest row: three replies of four lines go by.
   #expect(AgentTranscriptScroll.page(rows, from: "last", up: true) == .row("7"))
   #expect(AgentTranscriptScroll.page(rows, from: nil, up: true) == .row("7"))
   #expect(AgentTranscriptScroll.page(rows, from: "2", up: false) == .row("5"))
@@ -59,9 +59,8 @@ import Testing
 
   /// A workspace switch unmounts the pane's view and mounts a new one: the new view must open
   /// where the old one was left, not at the first prompt.
-  /// Once with every row always laid out, once with the place among the older rows, which are laid
-  /// out only when they come into view.
-  @MainActor @Test(arguments: [40, AgentTranscriptTail.newestRows * 2 + 20])
+  /// In a short conversation, and at a place in a long one that is far from the rows at its end.
+  @MainActor @Test(arguments: [40, 120])
   func agentTranscriptKeepsItsPlaceWhenTheViewIsMountedAgain(rows: Int) async throws {
     let client = PaneInteriorFixture.client(messages: longTranscript(rows: rows))
     // A pending request scrolls to the bottom by itself, which would hide the bug.
@@ -73,9 +72,6 @@ import Testing
     #expect(!first.isAtBottom)
     let leftAt = try #require(first.bottomRow(client))
     #expect(leftAt < rows - 1, "scrolled up to row \(leftAt)")
-    if rows > AgentTranscriptTail.newestRows {
-      try #require(leftAt <= rows - AgentTranscriptTail.newestRows, "not an older row: \(leftAt)")
-    }
     try await first.unmount()
     // A view that is gone is not restored: the next one must not record what it reports first.
     #expect(first.isRestoring, "an unmounted view leaves the scroll waiting for a restoration")

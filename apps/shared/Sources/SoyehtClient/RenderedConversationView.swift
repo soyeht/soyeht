@@ -59,11 +59,7 @@ import SwiftUI
     let rows = view.rows
     return ScrollViewReader { proxy in
       ScrollView {
-        let older = rows.dropLast(AgentTranscriptTail.newestRows)
-        AgentTranscriptStack(
-          hasOlder: view.earlier || view.mayBeIncomplete || !older.isEmpty
-            || (rows.isEmpty && waiting == nil)
-        ) {
+        LazyVStack(spacing: PaneInteriorMetrics.stackSpacing) {
           if view.earlier { note("Earlier messages are on the computer.") }
           if view.mayBeIncomplete { note("Some of this conversation may be missing.") }
           if rows.isEmpty && waiting == nil {
@@ -71,9 +67,8 @@ import SwiftUI
             Button("Show terminal", action: openTerminal)
               .buttonStyle(PanePillButtonStyle(.secondary, style: style))
           }
-          ForEach(older) { row($0) }
-        } newest: {
-          ForEach(rows[older.endIndex...]) { row($0) }
+          ForEach(rows) { row($0) }
+          AgentTranscriptEnd()
         }
         .padding(.horizontal, inset)
         .padding(.top, PaneInteriorMetrics.cardVerticalPadding)

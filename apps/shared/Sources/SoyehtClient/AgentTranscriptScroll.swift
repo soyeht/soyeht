@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtProtocol
 
 /// Where an agent transcript was left. A pane's view is unmounted when its workspace is not
 /// shown, so the place lives with the pane's replica: coming back restores it, at the
@@ -63,12 +64,14 @@ public final class AgentTranscriptScroll: @unchecked Sendable {
   /// are counted here, so a page is at most as long as it says.
   private static let charactersPerLine = 100
 
-  /// The least lines a row draws: a thought is folded, a tool call is one line, a usage report
-  /// is not drawn.
+  /// The least lines a row draws: a thought is folded, a tool call is one line.
   static func lines(_ entry: AgentTranscriptEntry) -> Int {
     guard case .message(let message) = entry else { return 1 }
+    return lines(message)
+  }
+
+  static func lines(_ message: TranscriptMessage) -> Int {
     switch message.kind {
-    case .usage: return 0
     case .message:
       let breaks = message.text.utf8.count { $0 == UInt8(ascii: "\n") } + 1
       return max(breaks, message.text.utf8.count / charactersPerLine + 1)

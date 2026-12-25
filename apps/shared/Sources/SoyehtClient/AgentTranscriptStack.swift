@@ -1,38 +1,75 @@
 import SwiftUI
 
-enum AgentTranscriptTail {
-  /// How many of the newest rows are always laid out, so that the end does not rest on a guess: at
-  /// least the height of a tall pane in rows of one line. A rule of this layout, in rows. It is not
-  /// `ClientPolicy.capsOffscreenMessages`, which has the same value and says how many messages a
-  /// replica holds for a pane that is not shown: either may change without the other.
-  static let newestRows = 50
-}
-
 /// The rows of a transcript, one under the other, with `AgentTranscriptEnd` under the newest.
 ///
-/// The older rows are laid out only as they come into view, and until then a lazy stack guesses
-/// their height from the rows it has laid out. After one tall row, a pasted page say, it guesses
-/// short rows as tall. A transcript of lazy rows only was then taken to the end of a height it does
-/// not have, past its last row, where no row is in view and so nothing is measured again: the pane
-/// was blank until the person scrolled it or gave it another size. So the newest rows are always
-/// laid out. The end of the content is their end, whatever height the older rows are guessed to
-/// have, and a transcript at its end has them in view.
-struct AgentTranscriptStack<Older: View, Newest: View>: View {
-  /// Whether anything stands above the newest rows: with nothing there, no space is left for it.
-  let hasOlder: Bool
-  @ViewBuilder let older: Older
-  @ViewBuilder let newest: Newest
+/// A lazy stack guesses the heights of the rows it has not laid out, and guesses them again as it
+/// is scrolled. After one tall row, a pasted page say, it took a transcript to the end of a height
+/// it does not have, past its last row, where no row is in view and so nothing is measured again:
+/// the pane was blank until the person scrolled it. With a lazy stack above rows that are always
+/// laid out, a scroll down into those was undone (macOS 27). So nothing is lazy on the Mac: the
+/// rows around the viewport are laid out (`AgentTranscriptLayout`), and those above and below leave
+/// their space. A phone and an iPad keep the lazy stack.
+struct AgentTranscriptStack<Header: View, Rows: View, Footer: View>: View {
+  let layout: AgentTranscriptLayout
+  let rows: AgentTranscriptRows
+  /// Where a view that has laid nothing out yet opens.
+  let place: AgentTranscriptScroll.Place
+  @ViewBuilder let header: Header
+  /// Draws the rows of a range, each with `reportsPlace`.
+  @ViewBuilder let row: (Range<Int>) -> Rows
+  @ViewBuilder let footer: Footer
 
   var body: some View {
-    VStack(spacing: 0) {
-      if hasOlder {
-        LazyVStack(spacing: PaneInteriorMetrics.stackSpacing) { older }.scrollTargetLayout()
-          .padding(.bottom, PaneInteriorMetrics.stackSpacing)
-      }
-      VStack(spacing: PaneInteriorMetrics.stackSpacing) {
-        newest
+    #if os(macOS)
+      ruled
+    #else
+      LazyVStack(spacing: PaneInteriorMetrics.stackSpacing) {
+        header
+        row(0..<rows.ids.count)
+        footer
         AgentTranscriptEnd()
-      }.frame(maxWidth: .infinity).scrollTargetLayout()
+      }.scrollTargetLayout().padding(.top, PaneInteriorMetrics.cardVerticalPadding)
+    #endif
+  }
+
+  #if os(macOS)
+    @ViewBuilder private var ruled: some View {
+      let laid = layout.rows(rows, from: place)
+      let above = layout.space(rows, 0..<laid.lowerBound)
+      let below = layout.space(rows, laid.upperBound..<rows.ids.count)
+      VStack(spacing: PaneInteriorMetrics.stackSpacing) {
+        header
+        if above > 0 { Color.clear.frame(height: above) }
+        row(laid)
+        if below > 0 { Color.clear.frame(height: below) }
+        footer
+        AgentTranscriptEnd()
+      }
+      .frame(maxWidth: .infinity).scrollTargetLayout()
+      // In the space the rows report in, as it is in the content the scroll view counts.
+      .padding(.top, PaneInteriorMetrics.cardVerticalPadding)
+      .background { TranscriptScrollMarker(scroller: layout.scroller) }
+      .coordinateSpace(.named(TranscriptContentSpace.name))
+      .onAppear { layout.open(rows, at: place) }
+    }
+  #endif
+}
+
+private enum TranscriptContentSpace {
+  static let name = "transcript-content"
+}
+
+extension View {
+  /// Tells the layout where a row of an `AgentTranscriptStack` is in its content.
+  @ViewBuilder func reportsPlace(_ id: String, to layout: AgentTranscriptLayout) -> some View {
+    if AgentTranscriptLayout.isUsed {
+      onGeometryChange(for: CGRect.self) {
+        $0.frame(in: .named(TranscriptContentSpace.name))
+      } action: {
+        layout.placed(id, at: $0)
+      }
+    } else {
+      self
     }
   }
 }

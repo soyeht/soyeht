@@ -14,6 +14,7 @@
     private struct Root: View {
       let stage: Stage
       let client: EngineClient
+      let size: CGSize
 
       var body: some View {
         Group {
@@ -24,11 +25,11 @@
           } else {
             Color.clear
           }
-        }.frame(width: ReturningPane.size.width, height: ReturningPane.size.height)
+        }.frame(width: size.width, height: size.height)
       }
     }
 
-    static let size = CGSize(width: 420, height: 440)
+    private let size: CGSize
     /// The last line is above the padding of the content's end, inside this height of the bottom.
     private static let tail: CGFloat = 90
 
@@ -37,12 +38,13 @@
     private let host: NSView
     private let window: NSWindow
 
-    init(_ messages: some Sequence<TranscriptMessage>) {
+    init(_ messages: some Sequence<TranscriptMessage>, height: CGFloat = 440) {
+      size = CGSize(width: 420, height: height)
       PaneInteriorRendering.registerFonts()
       client = PaneInteriorFixture.client(messages: Array(messages))
       client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
-      host = NSHostingView(rootView: Root(stage: stage, client: client))
-      host.frame = CGRect(origin: .zero, size: Self.size)
+      host = NSHostingView(rootView: Root(stage: stage, client: client, size: size))
+      host.frame = CGRect(origin: .zero, size: size)
       window = NSWindow(
         contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
       window.contentView = host
@@ -98,8 +100,8 @@
     private func inkPerLine() -> [Int] {
       guard let height = transcript?.frame.height,
         let bitmap = NSBitmapImageRep(
-          bitmapDataPlanes: nil, pixelsWide: Int(Self.size.width),
-          pixelsHigh: Int(Self.size.height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+          bitmapDataPlanes: nil, pixelsWide: Int(size.width),
+          pixelsHigh: Int(size.height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
           isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
       else { return [] }
       host.cacheDisplay(in: host.bounds, to: bitmap)
@@ -164,6 +166,22 @@
     }
   }
 
+  /// A pane too low for the reply before the last message: whole, that message is in view, in the
+  /// first pane made and in the next.
+  @MainActor @Test(arguments: [223, 264])
+  func aVeryLowPaneOpensWithItsLastLineInView(height: CGFloat) async throws {
+    for _ in 1...2 {
+      let pane = ReturningPane(
+        [
+          PaneInteriorFixture.message(
+            "1", role: .assistant, text: (1...20).map { "Line \($0)." }.joined(separator: "\n\n")),
+          PaneInteriorFixture.message("2", role: .user, text: "reply with three short sentences"),
+        ], height: height)
+      defer { pane.close() }
+      #expect(try await pane.showsItsLastLine())
+    }
+  }
+
   /// It opens there: the start of the conversation is not shown first.
   @MainActor @Test func aTranscriptThatComesBackIsAtItsEndInItsFirstLayout() async throws {
     let pane = ReturningPane(tallThenShort(lines: 40, steps: 4))
@@ -176,12 +194,11 @@
     }
   }
 
-  /// With more rows than are always laid out, so with older ones above whose heights are guessed.
-  /// Its end is where its rows end, to a point: the last line is as far from the bottom as in a
-  /// pane of the last rows only, which are all laid out.
+  /// With more rows than are laid out, so with the space of the older ones above, which is
+  /// estimated. Its end is where its rows end, to a point: the last line is as far from the bottom
+  /// as in a pane of the last rows only, which are all laid out.
   @MainActor @Test func aTranscriptWithOlderRowsComesBackAtItsEnd() async throws {
     let messages = tallThenShort(lines: 90, steps: 30)
-    try #require(messages.count > AgentTranscriptTail.newestRows)
     let pane = ReturningPane(messages)
     let exact = ReturningPane(messages.suffix(20))
     defer { for pane in [pane, exact] { pane.close() } }
@@ -199,6 +216,26 @@
     }
   }
 
+  /// Left higher up, it is there in its first layout: the lower edge of that row is at the
+  /// viewport's, over a composer that has taken its room only then.
+  @MainActor @Test func aTranscriptLeftHigherUpIsAtItsRowInItsFirstLayout() async throws {
+    let messages = tallThenShort(lines: 30, steps: 40)
+    // Among the rows a pane that is not shown still holds.
+    let left = messages[messages.count - 30].localId
+    let pane = ReturningPane(messages)
+    defer { pane.close() }
+    try #require(await pane.showsItsLastLine())
+    try await ReturningPane.comeBack([pane]) {
+      pane.client.agentPanes[PaneInteriorFixture.paneId]?.scroll.record(bottomVisibleId: left)
+    }
+    pane.layOutItsFirstFrame()
+    let first = try #require(pane.transcript?.contentView.bounds.origin.y)
+    #expect(first > 0 && !pane.isAtItsEnd)
+    try await Task.sleep(for: ReturningPane.rest)
+    let settled = try #require(pane.transcript?.contentView.bounds.origin.y)
+    #expect(abs(first - settled) <= 1, "opened at \(first), and moved to \(settled)")
+  }
+
   /// The row the person was at was let go of while the pane was away: the view opens at the end,
   /// where its restoration goes, and not at the start.
   @MainActor @Test func aTranscriptLeftAtARowThatIsGoneOpensAtItsEnd() async throws {
@@ -212,49 +249,40 @@
     #expect(pane.isAtItsEnd)
   }
 
-  /// The end of the scroll view's content is the end of the rows: reading the conversation from
-  /// its start does not change the height, as it does when heights were guessed.
-  @MainActor @Test func theHeightOfAReturnedTranscriptIsNotAGuess() async throws {
+  /// Read from its start to its end, over rows whose heights were only estimated until then, it
+  /// has rows in view at every stop.
+  @MainActor @Test func aReturnedTranscriptIsDrawnWhereverItIsRead() async throws {
     let pane = ReturningPane(tallThenShort(lines: 110, steps: 12))
     defer { pane.close() }
     try await ReturningPane.comeBack([pane])
     try #require(await pane.showsItsLastLine())
+    // Until the restoration is over it takes the view to its end again.
+    let scroll = try #require(pane.client.agentPanes[PaneInteriorFixture.paneId]?.scroll)
+    let restored = ContinuousClock.now + TestDeadline.loadScaled(TestDeadline.quiet)
+    while scroll.isRestoring && ContinuousClock.now < restored {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(!scroll.isRestoring)
     let scrollView = try #require(pane.transcript)
-    let document = try #require(scrollView.documentView)
-    let height = document.frame.height
-    let room = scrollView.contentView.bounds.height
-    try #require(height > room * 2)
-    var off: CGFloat = 0
-    for offset in stride(from: 0, through: height - room, by: room / 2) {
-      scrollView.contentView.scroll(to: NSPoint(x: 0, y: offset))
-      scrollView.reflectScrolledClipView(scrollView.contentView)
-      scrollView.layoutSubtreeIfNeeded()
-      try await Task.sleep(for: .milliseconds(20))
-      off = max(off, abs(document.frame.height - height))
+    let clip = scrollView.contentView
+    let height = { scrollView.documentView?.frame.height ?? 0 }
+    try #require(height() > clip.bounds.height * 2)
+    NotificationCenter.default.post(
+      name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
+    for part in 0...10 {
+      let y = (height() - clip.bounds.height) * CGFloat(part) / 10
+      clip.scroll(to: NSPoint(x: 0, y: y))
+      scrollView.reflectScrolledClipView(clip)
+      NotificationCenter.default.post(
+        name: NSScrollView.didLiveScrollNotification, object: scrollView)
+      let deadline = ContinuousClock.now + TestDeadline.loadScaled(TestDeadline.quiet)
+      repeat {
+        try await Task.sleep(for: .milliseconds(10))
+      } while !pane.drawsItsEnd && ContinuousClock.now < deadline
+      #expect(pane.drawsItsEnd, "nothing is drawn \(part) tenths down")
+      #expect(abs(clip.bounds.minY - y) < clip.bounds.height, "moved from \(part) tenths down")
     }
-    #expect(off <= 1, "the height was \(off) points off")
-  }
-
-  /// A long conversation does not pay for the rows above the newest ones.
-  @MainActor @Test func onlyTheNewestRowsAreLaidOutBeforeTheyAreInView() async throws {
-    @MainActor final class Made { var rows: Set<Int> = [] }
-    let made = Made()
-    let newest = AgentTranscriptTail.newestRows
-    let count = newest * 6
-    func row(_ index: Int) -> some View {
-      Color.clear.frame(height: 30).onAppear { made.rows.insert(index) }
-    }
-    let (_, window) = offscreenHost(
-      ScrollView {
-        AgentTranscriptStack(hasOlder: true) {
-          ForEach(0..<count - newest, id: \.self) { row($0) }
-        } newest: {
-          ForEach(count - newest..<count, id: \.self) { row($0) }
-        }
-      }, side: 300)
-    defer { window.contentView = NSView() }
-    await settle { made.rows.isSuperset(of: count - newest..<count) }
-    #expect(made.rows.isSuperset(of: count - newest..<count))
-    #expect(made.rows.count < newest * 2, "\(made.rows.count) of \(count) rows were laid out")
+    NotificationCenter.default.post(
+      name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
   }
 #endif
