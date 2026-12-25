@@ -131,12 +131,21 @@ fn refuse(stream: &mut Stream, kind: &str, message: &str) -> Result<()> {
     send(stream, &error(kind, message))
 }
 
-pub fn run(directory: &Path) -> Result<()> {
+/// Serves the engine until it fails. `when_alone` is called once no other supervisor serves
+/// `directory`, before anything else is done there: what they share, the log, is this one's from
+/// then on. `before_exit` is called before the process ends any other way than by returning from
+/// here.
+pub fn run(
+    directory: &Path,
+    when_alone: impl FnOnce(),
+    before_exit: impl FnOnce() + Send + 'static,
+) -> Result<()> {
     let _lock = match lock_singleton(directory, PTYD_LOCK) {
         Ok(lock) => lock,
         Err(LockError::Held) => return Err(Error::AlreadyRunning),
         Err(LockError::Io(error)) => return Err(error.into()),
     };
+    when_alone();
     let endpoint = directory.join(PTYD_SOCKET);
     // Every connection proves that it can read the secret file beside the socket before the first
     // frame is read (ADR 0160); the engine is the one client that can.
@@ -151,14 +160,13 @@ pub fn run(directory: &Path) -> Result<()> {
     // registration of the program no longer restarts it (ADR 0130; not on Windows,
     // `program::on_gone`).
     end_when_program_is_gone(soyeht_platform::program::on_gone, gone_endpoint, || {
-        std::process::exit(i32::from(soyeht_process::leave(Stop::ProgramGone)))
+        let status = soyeht_process::leave(Stop::ProgramGone);
+        before_exit();
+        std::process::exit(i32::from(status))
     });
     let registry = Registry::load(directory)?;
     let state = Arc::new(Mutex::new(State::new(directory.to_owned(), registry)));
-    println!(
-        "{}",
-        log::record("ptyd.ready", &[("version", &VERSION.to_string())])
-    );
+    log::event("ptyd.ready", &[("version", &VERSION.to_string())]);
     loop {
         let stream = listener.accept()?;
         // The socket's mode and directory keep other users out; this does not depend on them.

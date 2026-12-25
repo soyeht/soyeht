@@ -47,20 +47,14 @@ struct PreferencesHarnesses: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
     .onAppear { client.refreshCustomHarnesses() }
-    .sheet(isPresented: $showingEditor) {
+    .appSheet(isPresented: $showingEditor) {
       CustomHarnessEditor(
         client: client, original: editingHarness, isPresented: $showingEditor)
     }
-    .confirmationDialog(
-      "Remove \(pendingRemoval?.name ?? "custom agent")?",
-      isPresented: Binding(
-        get: { pendingRemoval != nil },
-        set: { if !$0 { pendingRemoval = nil } })
-    ) {
-      Button("Remove", role: .destructive) { removePendingHarness() }
-      Button("Cancel", role: .cancel) { pendingRemoval = nil }
-    } message: {
-      Text("Open panes using this agent must be closed first.")
+    .questionSheet(
+      pendingRemoval.map { .removingHarness(name: $0.name, about: $0.id) }
+    ) { answer in
+      if answer == .confirm { removePendingHarness() } else { pendingRemoval = nil }
     }
   }
 
@@ -121,14 +115,14 @@ struct PreferencesHarnesses: View {
 
   private func environmentIssueText(_ issue: HarnessEnvironmentIssue) -> String {
     switch issue {
-    case .missing_shell: return "No login shell is configured; using the app environment."
-    case .unsupported_shell: return "The configured login shell is not supported."
-    case .unavailable_shell: return "The configured login shell could not be started."
-    case .probe_failed: return "The login-shell environment could not be read."
-    case .probe_timed_out: return "Reading the login-shell environment timed out."
-    case .output_too_large: return "The login shell produced too much startup output."
-    case .invalid_output: return "The login shell returned an invalid environment."
-    case .unknown: return "The login-shell environment has a problem this version does not know."
+    case .missing_shell: return ClientPolicy.harnessEnvironmentMissingShell
+    case .unsupported_shell: return ClientPolicy.harnessEnvironmentUnsupportedShell
+    case .unavailable_shell: return ClientPolicy.harnessEnvironmentUnavailableShell
+    case .probe_failed: return ClientPolicy.harnessEnvironmentProbeFailed
+    case .probe_timed_out: return ClientPolicy.harnessEnvironmentProbeTimedOut
+    case .output_too_large: return ClientPolicy.harnessEnvironmentOutputTooLarge
+    case .invalid_output: return ClientPolicy.harnessEnvironmentInvalidOutput
+    case .unknown: return ClientPolicy.harnessEnvironmentUnknown
     }
   }
 

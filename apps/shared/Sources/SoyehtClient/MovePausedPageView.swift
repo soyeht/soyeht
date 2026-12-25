@@ -19,7 +19,7 @@
       if let question = model.releaseQuestion {
         page([question], keep: ClientPolicy.moveReleaseKeep, actions: [.force])
       } else if let paused = model.paused {
-        page(paused.lines, keep: "Close", actions: paused.actions)
+        page(paused.lines, keep: ClientPolicy.moveClose, actions: paused.actions)
       }
     }
 
@@ -59,8 +59,8 @@
         .keyboardShortcut(.cancelAction)
         .disabled(!enabled)
         .foregroundStyle(SoyehtThemeColors.active.secondary)
-        .help("Close")
-        .accessibilityLabel("Close")
+        .help(ClientPolicy.moveClose)
+        .accessibilityLabel(ClientPolicy.moveClose)
         .accessibilityIdentifier("move-close")
     }
   }

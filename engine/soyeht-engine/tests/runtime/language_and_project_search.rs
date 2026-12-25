@@ -206,6 +206,68 @@ fn assert_language_queries(client: &mut Client, workspace: &str, file_id: &str) 
     assert_eq!(diagnostics["items"][0]["message"], "deterministic warning");
 }
 
+/// The stand-in server answers as a tree and as a flat list, with every kind of symbol.
+#[test]
+fn the_symbols_of_a_file_are_listed_in_every_form_a_server_gives_them() {
+    let rig = Rig::new();
+    let repository = rig.path.join("symbols-repository");
+    fs::create_dir_all(&repository).unwrap();
+    for name in ["kinds.rs", "flat.rs"] {
+        fs::write(repository.join(name), "fn main() {}\n").unwrap();
+    }
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Symbols", &repository, "symbols-workspace");
+    trust_folder(&rig, &workspace);
+    for (name, first, count) in [("kinds.rs", "all", 28), ("flat.rs", "kind-1", 27)] {
+        let opened = client.call(
+            "file.open",
+            json!({"workspaceId":workspace,"path":name,"idempotencyKey":name}),
+        );
+        wait_lsp_ready(&mut client, &workspace, 1);
+        let query = json!({"fileId":opened["file"]["fileId"],"revision":"1"});
+        let listed = client.call("file.symbols", query);
+        let items = listed["items"].as_array().unwrap();
+        assert_eq!(items.len(), count, "{listed}");
+        assert_eq!(items[0]["name"], first);
+        let last = &items[count - 1];
+        assert_eq!(
+            (&last["name"], &last["kind"]),
+            (&json!("kind-99"), &json!("variable"))
+        );
+        assert_eq!(
+            last["selectionRange"]["start"],
+            json!({"line":99,"column":3})
+        );
+    }
+}
+
+#[test]
+fn a_server_that_says_too_much_or_nonsense_goes_on_and_only_its_long_answer_fails() {
+    let rig = Rig::new();
+    let repository = rig.path.join("noisy-repository");
+    fs::create_dir_all(&repository).unwrap();
+    for name in ["noisy.rs", "main.rs"] {
+        fs::write(repository.join(name), "fn main() {}\n").unwrap();
+    }
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Noisy", &repository, "noisy-workspace");
+    trust_folder(&rig, &workspace);
+    let noisy = client.open_file(&workspace, "noisy.rs")["file"]["fileId"].clone();
+    wait_lsp_ready(&mut client, &workspace, 1);
+    // What it says after a message that is too long, and one that is no JSON, is read.
+    wait_for_lsp_revision(&rig, "1");
+    let query = json!({"fileId":noisy,"revision":"1"});
+    let refused = client.request("file.symbols", query);
+    let kind = &refused["error"]["data"]["kind"];
+    assert_eq!(kind, "harness_unavailable", "{refused}");
+
+    let main = client.open_file(&workspace, "main.rs")["file"]["fileId"].clone();
+    let listed = client.call("file.symbols", json!({"fileId":main,"revision":"1"}));
+    assert_eq!(listed["items"][0]["name"], "main");
+    // The same process answered all along.
+    wait_lsp_ready(&mut client, &workspace, 1);
+}
+
 #[test]
 fn language_format_is_revision_checked_durable_and_idempotent() {
     let mut rig = Rig::new();

@@ -30,32 +30,69 @@ extension PairingLink {
   }
 }
 
+/// What the pairing sheet shows where the code goes.
+public enum PairingSheetCode: Equatable {
+  /// The window was asked for.
+  case waiting
+  case code
+  /// The engine opened no window: the sheet says why, and neither waits nor asks for a scan.
+  case failed
+}
+
 extension EngineClient {
+  public var pairingSheetCode: PairingSheetCode {
+    if pairCode != nil { return .code }
+    return pairingStart.notice == nil ? .waiting : .failed
+  }
+
   /// The pairing sheet's instruction, or why paired devices cannot reach this Mac.
   public var pairingGuidance: (text: String, isProblem: Bool) {
     if let problem = reachability?.problemText { return (problem, true) }
     return (PairingCopy.scanInstruction, false)
   }
 
-  public func beginPairing() {
-    perform {
-      let code = try await self.mutation(
-        .devicePairStart,
-        DevicePairStartParams(idempotencyKey: UUID().uuidString)
-      ).decoded(DevicePairStartResult.self)
-      self.pairCode = code
-      if let reachability = code.reachability { self.reachability = reachability }
+  /// Asks for a pairing window. A later call supersedes this one, whose answer is then dropped.
+  /// The task ends once the answer was applied or dropped.
+  @discardableResult
+  public func beginPairing() -> Task<Void, Never> {
+    pairingStarts += 1
+    let start = pairingStarts
+    return pairingStart.run(in: self, saying: ClientPolicy.pairingUnavailable) {
+      do {
+        let code = try await self.mutation(
+          .devicePairStart,
+          DevicePairStartParams(idempotencyKey: UUID().uuidString)
+        ).decoded(DevicePairStartResult.self)
+        guard start == self.pairingStarts else { return }
+        self.pairCode = code
+        if let reachability = code.reachability { self.reachability = reachability }
+      } catch {
+        if start == self.pairingStarts { throw error }
+      }
     }
   }
-  public func revokeDevice(_ id: String) {
-    perform {
+  /// `sheet` is the failure of the sheet the person asked from; without one the window says it.
+  public func revokeDevice(_ id: String, from sheet: SheetFailure? = nil) {
+    pairingCall(from: sheet) {
       _ = try await self.mutation(
         .deviceRevoke, DeviceRevokeParams(deviceId: id, idempotencyKey: UUID().uuidString))
     }
   }
-  public func clearPairCode() { pairCode = nil }
-  public func decidePairing(_ request: PairPrompt, approve: Bool) {
-    perform {
+  /// The pairing sheet is closing: a call that fails from here on is the window's to say.
+  public func closePairingSheet() {
+    pairingStart.close()
+    pairingFailure.close()
+  }
+
+  /// The pairing sheet closed: its code and what it said go.
+  public func clearPairCode() {
+    pairCode = nil
+    closePairingSheet()
+  }
+  public func decidePairing(
+    _ request: PairPrompt, approve: Bool, from sheet: SheetFailure? = nil
+  ) {
+    pairingCall(from: sheet) {
       _ = try await self.mutation(
         .devicePairDecide,
         DevicePairDecideParams(
@@ -63,6 +100,12 @@ extension EngineClient {
       self.pairRequests.removeAll { $0.requestId == request.requestId }
       if approve { self.pairCode = nil }
     }
+  }
+
+  private func pairingCall(
+    from sheet: SheetFailure?, _ call: @escaping @MainActor () async throws -> Void
+  ) {
+    if let sheet { sheet.run(in: self, call) } else { perform(call) }
   }
 
   func applyReachability(_ params: JsonValue) throws {
