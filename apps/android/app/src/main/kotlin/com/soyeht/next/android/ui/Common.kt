@@ -142,20 +142,22 @@ fun Pill(
     description: String = label,
     padding: Float = PaneInterior.pillHorizontalPadding,
     textSize: Float? = null,
+    enabled: Boolean = true,
 ) {
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
-    val fill = if (tone == Tone.Primary) roles.ink else roles.well
-    val ink = when (tone) {
-        Tone.Primary -> roles.face
-        Tone.Neutral -> roles.ink
-        Tone.Danger -> roles.danger
+    val fill = if (enabled && tone == Tone.Primary) roles.ink else roles.well
+    val ink = when {
+        !enabled -> roles.muted
+        tone == Tone.Primary -> roles.face
+        tone == Tone.Neutral -> roles.ink
+        else -> roles.danger
     }
     Box(
         modifier
             .defaultMinSize(minHeight = metrics.controlHeight.dp)
             .panel(fill, RoundedCornerShape(Radius.pill.dp))
-            .clickable(onClickLabel = description, onClick = onClick)
+            .clickable(enabled = enabled, onClickLabel = description, onClick = onClick)
             .padding(horizontal = padding.dp, vertical = PaneInterior.pillVerticalPadding.dp),
         contentAlignment = Alignment.Center,
     ) {

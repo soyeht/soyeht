@@ -17,6 +17,7 @@ import com.google.mlkit.vision.digitalink.DigitalInkRecognizerOptions
 import com.google.mlkit.vision.digitalink.Ink
 import com.google.mlkit.vision.digitalink.RecognitionContext
 import com.google.mlkit.vision.digitalink.WritingArea
+import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellableContinuation
@@ -100,8 +101,11 @@ private class MlKitReader(private val recognizer: DigitalInkRecognizer) : InkRea
     }
 }
 
-/** A Google task as a suspending call. */
-private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { continuation: CancellableContinuation<T> ->
-    addOnSuccessListener { continuation.resume(it) }
-    addOnFailureListener { continuation.resumeWithException(it) }
+private val direct = Executor { it.run() }
+
+/** A Google task as a suspending call; a cancelled task fails so the caller can retry. */
+internal suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { continuation: CancellableContinuation<T> ->
+    addOnSuccessListener(direct) { continuation.resume(it) }
+    addOnFailureListener(direct) { continuation.resumeWithException(it) }
+    addOnCanceledListener(direct) { continuation.resumeWithException(IllegalStateException("Task was cancelled")) }
 }
