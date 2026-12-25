@@ -112,6 +112,7 @@ impl Core {
                     limits::PROMPT_ATTACHMENT_TOTAL_BYTES.max(limits::WEB_SCREENSHOT_BYTES),
                 )?,
                 terminal_instance: None,
+                process: Default::default(),
             },
         );
         Ok(id)

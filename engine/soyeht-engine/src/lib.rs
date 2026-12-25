@@ -41,6 +41,7 @@ pub mod model;
 mod moves;
 pub use moves::native::{Layout, SessionFile, same_version};
 pub mod network;
+mod npm_manifest;
 pub mod offload;
 mod operation_log;
 pub mod outbox;

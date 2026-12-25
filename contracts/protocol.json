@@ -143,6 +143,7 @@
         "move_refused",
         "terminal_only",
         "harness_busy",
+        "sender_unidentified",
         "connection_limit_reached"
       ]
     },
@@ -3553,11 +3554,11 @@
     },
     "TerminalHarness": {
       "type": "object",
-      "description": "The harness a terminal pane runs in its foreground (ADR 0165): which known harness it is and, when its install path carries one, its version (read from the path; no program is run). Absent while the foreground is a shell or any other program.",
+      "description": "The harness a terminal pane runs in its foreground (ADR 0165): which known harness it is and, when its install says one, its version (read from the install path or from the manifest of its npm package; no program is run). Absent while the foreground is a shell or any other program.",
       "properties": {
         "id": { "type": "string", "description": "The registry id of the harness, such as `registry.opencode`." },
         "name": { "type": "string", "description": "The name the person knows it by." },
-        "version": { "type": "string", "maxLength": 64, "description": "The version the install path carries, such as `2.1.325`; absent when the path carries none." }
+        "version": { "type": "string", "maxLength": 64, "description": "The version the install says, such as `2.1.325`: a label, since a program chooses the path it runs from. Absent when neither the path nor the manifest says one." }
       },
       "required": ["id", "name"],
       "additionalProperties": true
@@ -18917,6 +18918,7 @@
     "move_refused": -32050,
     "terminal_only": -32051,
     "harness_busy": -32052,
+    "sender_unidentified": -32054,
     "connection_limit_reached": -32055
   },
   "x-clientPolicy": {

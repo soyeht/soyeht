@@ -6,12 +6,12 @@ use crate::{
     dispatch::Outcome,
     errors::{self, Error},
     hooks::Hooks,
-    listeners::{Accept, serve_local, serve_tcp},
+    listeners::{Accept, Origin, serve_local, serve_tcp},
     model, network,
     offload::Offload,
     operation_log::{OperationTimer, connection_close_record, logged_method, operation_pane_id},
     outbox::{self, CloseReason, Outbox},
-    pairing_peers::{ListenerKind, Peer},
+    pairing_peers::ListenerKind,
     transport,
 };
 use serde_json::Value;
@@ -191,20 +191,15 @@ pub async fn run(config: Config) -> crate::errors::Result<Stop> {
 pub(crate) async fn connection(
     core: Shared,
     catalog_tx: mpsc::Sender<CatalogJob>,
-    local: bool,
-    signed_ui: bool,
-    peer: Option<Peer>,
+    origin: Origin,
     mut reader: transport::Reader,
     writer: transport::Writer,
 ) {
+    let local = origin.is_local();
     let (outbox, receiver) = outbox::channel();
     let connected = outbox.clone();
     let id = match core_lock::with(&core, "connect", move |state| {
-        let id = state.connect(local, signed_ui, connected)?;
-        if let Some(peer) = peer {
-            crate::pairing_gate::note_peer(state, &id, peer);
-        }
-        Ok(id)
+        origin.connect(state, connected)
     })
     .await
     {
