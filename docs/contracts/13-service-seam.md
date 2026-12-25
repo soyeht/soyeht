@@ -57,6 +57,7 @@ renderer. A name or a place of the legacy app is refused before anything is writ
 | Log | `StandardOutPath`/`StandardErrorPath` = `logs/<component>.log` | `StandardOutput=append:` the same file | the host appends the program's output to the same file (section 6) |
 | Limits | `ProcessType` Interactive | none | no time limit; one instance; runs on battery; normal priority |
 | Account | the user's launchd domain: `gui/<uid>` if it exists, else `user/<uid>` | the user's manager | interactive token, least privilege |
+| Listed as | `AssociatedBundleIdentifiers`: the Mac app of the same profile (`appIds.macos`), so Login Items names the app; macOS honours it only when program and app are signed by one team, so not in an ad hoc build (ADR 0114, amendment) | the unit's description | the task's name |
 
 **The `PATH` of a program that no window started.** The engine gives its agents the `PATH` that
 the person's interactive login shell has (`launch_path`, asked at start, remembered in the data
@@ -257,7 +258,8 @@ stop`).
 
 The two programs append to `logs/engine.log` and `logs/ptyd.log` in the profile's data
 directory, the files the app's own start writes (`process::detached::spawn_service`). The folder
-and the files are owner-only. The engine bounds its own file (16 MiB, four rotated files).
+and the files are owner-only. Each program bounds its own file (16 MiB, four rotated files), and
+never waits for it: lines the disk is too slow for are lost, and a line says how many.
 `soyeht service install` creates them, since neither launchd nor systemd makes a folder.
 
 A Task Scheduler task cannot redirect output or hide the console of a console program. The task

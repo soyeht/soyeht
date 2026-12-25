@@ -207,7 +207,7 @@ struct EditorConflictSheet: View {
 
   private func load() async {
     do {
-      draft = try await client.previewEditorFile(fileId: file.fileId, source: .draft)
+      draft = try await client.previewEditorDraft(file.fileId)
       disk = try await client.previewEditorFile(fileId: file.fileId, source: .disk)
     } catch { problem = error.localizedDescription }
   }

@@ -29,6 +29,7 @@ use soyeht_protocol::{
 use uuid::Uuid;
 
 pub use coalesce::coalesce;
+pub(crate) use outcome::harness_page;
 pub use outcome::outcome;
 
 /// Raw input goes out in pieces of the contract's size, as on the Mac client.
@@ -53,6 +54,8 @@ pub enum Command {
     },
     CreateTerminal {
         workspace_id: String,
+        /// The harness the terminal runs (see `new_terminal::offered`); `None` is a plain shell.
+        harness: Option<String>,
         /// The folder the shell starts in; `None` is the workspace's folder.
         cwd: Option<String>,
         /// Names this request in the answer (`Event::Opened`, `Event::OpenFailed`).
@@ -406,6 +409,19 @@ impl Command {
                     _ => None,
                 },
             }),
+            // A switch that started and failed is told by its own event, in the pane.
+            Self::SwitchHarness { pane_id, .. } => match error {
+                crate::Error::Remote(refusal)
+                    if refusal.data.kind == soyeht_protocol::ErrorKind::HarnessSwitchFailed =>
+                {
+                    None
+                }
+                _ => Some(Event::SwitchRefused {
+                    pane_id: pane_id.clone(),
+                    cause: soyeht_platform::log::Failure::failure_kind(error),
+                    reason: error.to_string(),
+                }),
+            },
             Self::MoveTask {
                 workspace_id,
                 task_id,
@@ -451,6 +467,7 @@ impl Command {
         matches!(
             self,
             Self::SetLayout { .. }
+                | Self::SwitchHarness { .. }
                 | Self::SetProjectTrust { .. }
                 | Self::Pairing(_)
                 | Self::Avatar(_)

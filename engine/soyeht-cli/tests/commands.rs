@@ -8,7 +8,7 @@ use soyeht_ptyd::{
 use soyeht_store::test_support::DatabaseProbe;
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -42,11 +42,28 @@ fn warm_up_binaries() {
 
 struct Rig {
     path: PathBuf,
-    engine: Child,
+    /// `None` only until the rig has started it.
+    engine: Option<Child>,
     ptyd: Child,
 }
+
+/// The engine of the rig whose data folder is `directory`.
+fn start_engine(directory: &Path) -> Child {
+    Command::new(sibling_binary("soyeht-engine"))
+        .args(["--listen", "127.0.0.1:0", "--data-dir"])
+        .arg(directory)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
 impl Rig {
     fn start() -> Self {
+        Self::start_then(|_| {})
+    }
+
+    /// `supervisor_started` gets the supervisor's process id before the engine is started.
+    fn start_then(supervisor_started: impl FnOnce(u32)) -> Self {
         warm_up_binaries();
         // A Unix socket path is limited to about a hundred bytes; the temporary folder of macOS is long.
         let root = if cfg!(unix) {
@@ -67,13 +84,14 @@ impl Rig {
             .stdout(Stdio::null())
             .spawn()
             .expect("build workspace binaries first");
-        let engine = Command::new(sibling_binary("soyeht-engine"))
-            .args(["--listen", "127.0.0.1:0", "--data-dir"])
-            .arg(&path)
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        let rig = Self { path, engine, ptyd };
+        // The rig owns the supervisor from here: whatever fails below, dropping it stops it.
+        let mut rig = Self {
+            path,
+            engine: None,
+            ptyd,
+        };
+        supervisor_started(rig.ptyd.id());
+        rig.engine = Some(start_engine(&rig.path));
         let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
         while soyeht_cli::Client::connect(&rig.path).is_err() {
             assert!(Instant::now() < deadline);
@@ -184,8 +202,10 @@ fn wait_for_agent_options(rig: &Rig) -> Value {
 }
 impl Drop for Rig {
     fn drop(&mut self) {
-        let _ = self.engine.kill();
-        let _ = self.engine.wait();
+        if let Some(mut engine) = self.engine.take() {
+            let _ = engine.kill();
+            let _ = engine.wait();
+        }
         if let Ok(mut client) = Client::connect(&self.path.join("ptyd.sock"), u64::MAX)
             && let Ok(Response::Instances(instances)) = client.request(Request::List)
         {
@@ -199,6 +219,20 @@ impl Drop for Rig {
         let _ = self.ptyd.wait();
         let _ = fs::remove_dir_all(&self.path);
     }
+}
+
+#[test]
+fn a_rig_that_fails_to_start_stops_its_supervisor() {
+    let mut supervisor = 0;
+    let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Rig::start_then(|id| {
+            supervisor = id;
+            panic!("the rest of the rig does not start");
+        })
+    }));
+    assert!(started.is_err());
+    assert_ne!(supervisor, 0, "the supervisor had started");
+    assert!(!soyeht_platform::testing::is_running(supervisor).unwrap());
 }
 
 #[test]
@@ -499,21 +533,18 @@ fn client_reconnects_after_engine_restart() {
     let before: soyeht_protocol::EngineStatusResult = client
         .request("engine.status", serde_json::json!({}))
         .unwrap();
-    rig.engine.kill().unwrap();
-    rig.engine.wait().unwrap();
-    rig.engine = Command::new(sibling_binary("soyeht-engine"))
-        .args(["--listen", "127.0.0.1:0", "--data-dir"])
-        .arg(&rig.path)
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
+    // The rig keeps the engine until it has ended: a failure here leaves it to the rig to stop.
+    let stopped = rig.engine.as_mut().unwrap();
+    stopped.kill().unwrap();
+    stopped.wait().unwrap();
+    rig.engine = Some(start_engine(&rig.path));
     // Wait on a separate connection so a slow engine start on a busy host does not
     // exhaust the client's reconnect budget; `client` still has to reconnect itself.
     let started = Instant::now();
     let deadline = started + ASYNC_ASSERTION_TIMEOUT;
     while soyeht_cli::Client::connect(&rig.path).is_err() {
         // An engine that ended will never accept: say how it ended instead of waiting.
-        let ended = rig.engine.try_wait().unwrap();
+        let ended = rig.engine.as_mut().unwrap().try_wait().unwrap();
         assert!(
             ended.is_none(),
             "the restarted engine ended with {ended:?} after {:?}",

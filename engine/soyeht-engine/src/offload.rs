@@ -15,9 +15,13 @@ use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
+    slow_holds::job_step,
     streak::Streak,
 };
-use soyeht_platform::log::{self, Failure as _};
+use soyeht_platform::{
+    hold_cost::step_named,
+    log::{self, Failure as _},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Condvar, Mutex, PoisonError, mpsc},
@@ -25,10 +29,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+mod inline;
+
 /// Background jobs run concurrently on this many threads; more wait in line.
 const BACKGROUND_WORKERS: usize = 4;
 /// A job whose apply failed is not started again for this long.
-const BACKGROUND_RETRY_AFTER: Duration = Duration::from_secs(1);
+pub(crate) const BACKGROUND_RETRY_AFTER: Duration = Duration::from_secs(1);
 
 type ApplyOutcome = Box<dyn FnOnce(&mut Core) -> Result<Outcome> + Send>;
 type ApplyJob = Box<dyn FnOnce(&mut Core) -> Result<()> + Send>;
@@ -96,7 +103,8 @@ impl Offload {
 
     /// Lets the connection go on with the requests behind this one while the work runs, so
     /// a slow read does not hold back the ones that follow it (ADR 0095). Only for a request
-    /// that no later request on the connection depends on: a read whose reply carries its id.
+    /// that no later request on the connection depends on: a read whose reply carries its id, or a
+    /// change that refuses the requests it would clash with.
     pub(crate) fn concurrent(mut self) -> Self {
         self.concurrent = true;
         self
@@ -104,17 +112,6 @@ impl Offload {
 
     pub(crate) fn is_concurrent(&self) -> bool {
         self.concurrent
-    }
-
-    /// Runs both steps on this thread, for callers that hold no lock.
-    #[cfg(test)]
-    pub(crate) fn run_inline(self, core: &mut Core) -> Result<Outcome> {
-        let mut outcome = (self.work)()(core);
-        // A request may ask to wait again (see `resolve_offload`).
-        while let Ok(Outcome::Offload(next)) = outcome {
-            outcome = (next.work)()(core);
-        }
-        outcome
     }
 
     /// The deadline, the work, and the answer used when the work is late.
@@ -199,6 +196,8 @@ pub struct Background {
     /// Unit tests run work and apply in the caller, for determinism.
     #[cfg(test)]
     inline: bool,
+    #[cfg(test)]
+    unstartable: bool,
     pool: Option<mpsc::Sender<Task>>,
     active: BTreeSet<String>,
     finished: Arc<Mutex<Vec<(String, ApplyJob)>>>,
@@ -206,7 +205,7 @@ pub struct Background {
     failures: BTreeMap<String, Streak>,
     /// The kind the last job of a key ended with, for a screen that asks (`last_failure`).
     outcomes: BTreeMap<String, &'static str>,
-    /// How many times each key began or stopped being active: a job that starts and ends is two.
+    /// The answers of `turns`, for the keys it was asked for: many others name one message.
     turned: BTreeMap<String, u64>,
     /// Keys a request holds while its work runs as an `Offload`, each until the time it gives: a
     /// request whose connection ends is dropped without its last step, which would never let go.
@@ -293,13 +292,11 @@ impl Background {
         }
     }
 
-    /// Background work that cannot start: its workers are gone, so every job fails to submit.
+    /// Background work that cannot start: there are no threads, so every job fails to submit.
     #[cfg(test)]
     pub(crate) fn unstartable() -> Self {
-        let (sender, receiver) = mpsc::channel::<Task>();
-        drop(receiver);
         Self {
-            pool: Some(sender),
+            unstartable: true,
             ..Self::default()
         }
     }
@@ -312,12 +309,17 @@ impl Background {
 
     fn activate(&mut self, key: &str) {
         self.active.insert(key.to_owned());
-        *self.turned.entry(key.to_owned()).or_default() += 1;
+        self.turn(key);
     }
 
     fn deactivate(&mut self, key: &str) {
         self.active.remove(key);
-        *self.turned.entry(key.to_owned()).or_default() += 1;
+        self.turn(key);
+    }
+
+    fn turn(&mut self, key: &str) {
+        let turned = self.turned.get_mut(key);
+        turned.into_iter().for_each(|turns| *turns += 1);
     }
 
     /// Holds `key` for a request whose work runs as an `Offload` and must not run twice at once,
@@ -357,10 +359,10 @@ impl Background {
         };
     }
 
-    /// A number that changes whenever a job of `key` starts or ends, so
+    /// A number that changes whenever a job of `key` starts or ends from now on, so
     /// that a read made off the lock can tell a job came and went while it ran.
-    pub(crate) fn turns(&self, key: &str) -> u64 {
-        self.turned.get(key).copied().unwrap_or(0)
+    pub(crate) fn turns(&mut self, key: &str) -> u64 {
+        *self.turned.entry(key.to_owned()).or_default()
     }
 
     /// The kind the last job of `key` failed with, when it did.
@@ -403,6 +405,10 @@ impl Background {
     }
 
     fn submit(&mut self, task: Task, own_thread: bool) -> Result<()> {
+        #[cfg(test)]
+        if self.unstartable {
+            return Err(errors::internal("Background workers stopped"));
+        }
         if own_thread {
             // A job that may block for as long as a disk does must not take one of the shared
             // workers, which the terminal path also needs.
@@ -499,7 +505,7 @@ fn start_pool() -> Result<mpsc::Sender<Task>> {
 }
 
 /// The subsystem of a key, without task or workspace identifiers.
-fn subsystem(key: &str) -> &str {
+pub(crate) fn subsystem(key: &str) -> &str {
     key.split(':').next().unwrap_or(key)
 }
 
@@ -540,8 +546,8 @@ impl Core {
         self.background.activate(&key);
         #[cfg(test)]
         if self.background.inline {
-            let result = run_caught(work);
-            let applied = apply(self, result);
+            let result = inline::off_the_lock(|| run_caught(work));
+            let applied = inline::under_the_lock(|| apply(self, result));
             self.background.deactivate(&key);
             return applied;
         }
@@ -604,191 +610,11 @@ impl Core {
                 .unwrap_or_else(PoisonError::into_inner),
         );
         for (key, apply) in finished {
-            let result = apply(self);
+            let result = step_named(|| job_step(&key), || apply(self));
             self.background.settle(&key, &result, Instant::now());
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    fn core() -> (Core, std::path::PathBuf) {
-        let directory =
-            std::env::temp_dir().join(format!("soyeht-offload-{}", uuid::Uuid::new_v4()));
-        (Core::open(&directory).unwrap(), directory)
-    }
-
-    #[test]
-    fn a_pooled_job_runs_without_the_lock_and_applies_on_a_later_tick() {
-        let (core, directory) = core();
-        let shared = Arc::new(Mutex::new(core));
-        let (release, gate) = mpsc::channel::<()>();
-        let applied = Arc::new(AtomicUsize::new(0));
-        {
-            let counter = Arc::clone(&applied);
-            let mut core = shared.lock().unwrap();
-            core.spawn_background(
-                "test.slow:1".into(),
-                move || {
-                    gate.recv_timeout(Duration::from_secs(30)).ok();
-                    Ok(7)
-                },
-                move |_, value| {
-                    assert_eq!(value.unwrap(), 7);
-                    counter.fetch_add(1, Ordering::SeqCst);
-                    Ok(())
-                },
-            )
-            .unwrap();
-            // The same key is not started twice while it runs.
-            core.spawn_background("test.slow:1".into(), || Ok(0), |_, _| panic!("duplicate"))
-                .unwrap();
-        }
-        // The worker is blocked, yet the lock is free and ticks proceed.
-        for _ in 0..3 {
-            let mut core = shared.try_lock().unwrap();
-            core.apply_background();
-            assert!(core.background.is_active("test.slow:1"));
-        }
-        release.send(()).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while applied.load(Ordering::SeqCst) == 0 {
-            assert!(
-                Instant::now() < deadline,
-                "the finished job was never applied"
-            );
-            shared.lock().unwrap().apply_background();
-            thread::sleep(Duration::from_millis(5));
-        }
-        assert!(!shared.lock().unwrap().background.is_active("test.slow:1"));
-        drop(shared);
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_job_that_ends_raises_the_tick_even_when_its_result_can_wait() {
-        let (mut core, directory) = core();
-        let kick = core.background.kicker();
-        // Nothing asked for the result to be applied at once.
-        core.spawn_background("test.quiet".into(), || Ok(1), |_, _| Ok(()))
-            .unwrap();
-        tokio::time::timeout(Duration::from_secs(30), kick.notified())
-            .await
-            .expect("the tick was not raised");
-        drop(core);
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn a_port_still_serves_after_a_user_of_it_panicked() {
-        let port = SharedPort::new(Box::new(5_i32));
-        let panicking = port.clone();
-        let crashed = thread::spawn(move || panicking.with(|_| -> Result<()> { panic!("user") }));
-        assert!(crashed.join().is_err());
-        assert_eq!(port.with(|value| Ok(*value)).unwrap(), 5);
-    }
-
-    #[test]
-    fn a_failed_job_waits_before_it_runs_again() {
-        let (mut core, directory) = core();
-        core.background = Background::inline();
-        let runs = Arc::new(AtomicUsize::new(0));
-        let failing = |core: &mut Core, runs: &Arc<AtomicUsize>| {
-            let counter = Arc::clone(runs);
-            core.spawn_background(
-                "test.failing".into(),
-                move || {
-                    counter.fetch_add(1, Ordering::SeqCst);
-                    Err::<(), _>(errors::internal("failed"))
-                },
-                |_, result| result,
-            )
-        };
-        let failed = failing(&mut core, &runs);
-        assert!(failed.is_err());
-        core.background
-            .settle("test.failing", &failed, Instant::now());
-        assert!(failing(&mut core, &runs).is_ok());
-        assert_eq!(runs.load(Ordering::SeqCst), 1);
-        drop(core);
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn an_offload_answers_once_even_when_its_work_finishes_after_the_deadline() {
-        let (mut core, directory) = core();
-        let offload = Offload::new(
-            "test work timed out",
-            Duration::from_millis(1),
-            || Ok(1),
-            |_, result: Result<i32>| result.map(|value| Outcome::Reply(value.into())),
-        );
-        let (_, work, expire) = offload.into_parts();
-        let late = work();
-        let Err(errors::Error::Internal(message)) = expire(&mut core) else {
-            panic!("the expired request did not report its timeout")
-        };
-        assert_eq!(message, "test work timed out");
-        assert!(late(&mut core).is_err());
-        drop(core);
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn work_posted_by_a_running_job_is_applied_in_order_and_does_not_end_the_jobs_key() {
-        let (mut core, directory) = core();
-        let (release, gate) = mpsc::channel::<()>();
-        let order = Arc::new(Mutex::new(Vec::new()));
-        let posts = core.posts();
-        let (posted, ended) = (Arc::clone(&order), Arc::clone(&order));
-        core.spawn_background(
-            "test.posting:1".into(),
-            move || {
-                for number in 0..3 {
-                    let seen = Arc::clone(&posted);
-                    posts.post(format!("test.post:{number}"), move |_| {
-                        seen.lock().unwrap().push(format!("post {number}"));
-                        Ok(())
-                    });
-                }
-                gate.recv_timeout(Duration::from_secs(30)).ok();
-                Ok(())
-            },
-            move |_, result| {
-                result.unwrap();
-                ended.lock().unwrap().push("result".to_owned());
-                Ok(())
-            },
-        )
-        .unwrap();
-        // The posts are applied while the job still runs, and its key is still its own.
-        for _ in 0..500 {
-            core.apply_background();
-            if order.lock().unwrap().len() == 3 {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert_eq!(*order.lock().unwrap(), ["post 0", "post 1", "post 2"]);
-        assert!(core.background.is_active("test.posting:1"));
-        assert!(!core.background.is_active("test.post:0"));
-        release.send(()).unwrap();
-        for _ in 0..500 {
-            core.apply_background();
-            if order.lock().unwrap().len() == 4 {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert_eq!(
-            order.lock().unwrap().last().map(String::as_str),
-            Some("result")
-        );
-        assert!(!core.background.is_active("test.posting:1"));
-        drop(core);
-        std::fs::remove_dir_all(directory).ok();
-    }
-}
+mod tests;
