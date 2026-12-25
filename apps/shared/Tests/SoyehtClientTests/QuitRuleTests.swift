@@ -25,14 +25,12 @@ import Testing
   func request() -> QuitRule.Reply {
     rule.quitRequested { [unowned self] in self.replies.append($0) }
   }
-}
 
-@MainActor private func heldEdits() async throws -> FakeFileEngine {
-  let engine = FakeFileEngine(lines: ["one"])
-  try await engine.open()
-  engine.client.disconnect()
-  engine.type("!", line: 0, column: 3)
-  return engine
+  /// Asks to quit and waits for the answer, which is to stay.
+  func requestAndStay(sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    #expect(request() == .later, sourceLocation: sourceLocation)
+    try await waitUntil({ replies == [false] }, sourceLocation: sourceLocation)
+  }
 }
 
 /// The path of a file of the vector, which is its name when it gives none.
@@ -157,11 +155,10 @@ private func path(of file: JsonValue) throws -> String {
 }
 
 @MainActor @Test func aQuitWithoutAConnectionIsHeld() async throws {
-  let engine = try await heldEdits()
+  let engine = try await FakeFileEngine.typedOffline()
   let quit = Quit([engine.client])
 
-  #expect(quit.request() == .later)
-  try await waitUntil { quit.replies == [false] }
+  try await quit.requestAndStay()
 
   #expect(quit.asked == [.quitLosingEdits(in: ["a.txt"])])
 }
@@ -203,16 +200,12 @@ private func path(of file: JsonValue) throws -> String {
   var writing = engine.pane
   writing.mode = .writing
   engine.client.panes = [writing]
-  // An answer that cannot be read leaves the edit here with no try of its own.
-  engine.unreadableAnswer = ClientFailure.invalidFrame
-  engine.type("!", line: 0, column: 3)
-  await engine.client.settleEditorWrites("file-1")
+  await engine.typeWithAnUnreadableAnswer()
   (engine.unreadableAnswer, engine.client.problem) = (nil, nil)
   engine.refusal = .remote(ErrorKind.disk_full.rawValue, "The disk is full.")
   let quit = Quit([engine.client])
 
-  #expect(quit.request() == .later)
-  try await waitUntil { quit.replies == [false] }
+  try await quit.requestAndStay()
 
   #expect(
     quit.asked == [.quitLosingEdits(in: ["a.txt"], refusals: ["The disk is full."])])
@@ -222,7 +215,7 @@ private func path(of file: JsonValue) throws -> String {
 }
 
 @MainActor @Test func theCopyThatTakesOverStartsOnlyWhenTheQuitIsCertain() async throws {
-  let engine = try await heldEdits()
+  let engine = try await FakeFileEngine.typedOffline()
   let quit = Quit([engine.client])
   quit.rule.startAtQuit {
     quit.started.append("start after \(quit.asked.count) questions")
@@ -260,7 +253,7 @@ private func path(of file: JsonValue) throws -> String {
   let loss = ClientPolicy.machineRemoveUnsentLoss
   #expect(EngineClient(socket: "").unsentEditsNote(loss) == nil)
 
-  let engine = try await heldEdits()
+  let engine = try await FakeFileEngine.typedOffline()
 
   #expect(
     engine.client.unsentEditsNote(loss)
