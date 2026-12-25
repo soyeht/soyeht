@@ -95,6 +95,11 @@ impl Core {
         }
         state.restart_draft_hold(self.now_ms());
         state.restore_queue(self.store.agent_queue(pane).map_err(errors::storage)?);
+        // An older build could leave a queue held with only the engine's package in it, which no
+        // client shows. A harness switch that was running gives the queue back itself.
+        if state.only_packages_wait() && state.harness_switch.is_none() {
+            state.queue_paused = false;
+        }
         Ok(state)
     }
 
