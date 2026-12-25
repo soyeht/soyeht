@@ -210,3 +210,31 @@ private func reply(_ paneId: String, _ text: String, complete: Bool) throws -> J
   drafts.keepFocus(false, for: "v", selected: true)
   #expect(!drafts.takeFocus(for: "v"), "the person left the composer for its own pane")
 }
+
+/// A composer says that it lost the keyboard a moment later, when the person can be back.
+@MainActor @Test func aComposerThatWasLeftKeepsItsNoteWheneverItSaysSo() {
+  let drafts = AgentPromptDrafts()
+  drafts.keepFocus(true, for: "v", selected: true)
+  drafts.leave("v")
+  drafts.keepFocus(false, for: "v", selected: true)
+  #expect(drafts.hadFocus("v"))
+  drafts.keepFocus(true, for: "v", selected: true)
+  drafts.keepFocus(false, for: "v", selected: true)
+  #expect(!drafts.hadFocus("v"), "it was not left this time")
+  drafts.leave("v")
+  drafts.keepFocus(false, for: "v", selected: true)
+  #expect(!drafts.hadFocus("v"), "it had no keyboard when it was left")
+}
+
+/// What the field of a composer that is passed over says of its cursor is not where the person was.
+@available(macOS 15, iOS 18, *)
+@MainActor @Test func aCaretThatIsKeptStaysUntilItIsTaken() {
+  let caret = AgentComposerCaret()
+  caret.place(at: 1, in: "ac")
+  caret.keep(in: "ac")
+  caret.place(at: 2, in: "ac")
+  caret.keep(in: "ac")
+  #expect(caret.takeKept() == 1)
+  caret.keep(in: "ac")
+  #expect(caret.takeKept() == 2)
+}

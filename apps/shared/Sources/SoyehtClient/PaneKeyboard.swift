@@ -84,12 +84,23 @@
       return view.window?.firstResponder === view
     }
 
-    /// The pane is selected, and so shown. Its view takes the keyboard, which nothing has now.
+    /// The pane is selected now, and so shown. Its view takes the keyboard, which nothing has. It may
+    /// have taken it already and lost it: as a composer gives the keyboard up SwiftUI can draw the
+    /// panes, and the keyboard this view takes then goes with the composer's.
     fileprivate func enter() {
       guard let view, let window = view.window, window.firstResponder === window else { return }
+      owed = true
       var entered = state
       (entered.selected, entered.shown) = (true, true)
       update(view, entered)
+    }
+
+    /// The pane was selected before, and the composer of a pane left says only now what became of the
+    /// keyboard. The view takes it as its pane was drawn last, which can be hidden.
+    fileprivate func takeBack() {
+      guard let view, let window = view.window, window.firstResponder === window else { return }
+      owed = true
+      update(view, state)
     }
 
     /// A view that is kept is drawn at another place, which need not take it out of its window.
@@ -119,11 +130,24 @@
     fileprivate func join(_ keyboard: PaneKeyboard) { all.add(keyboard) }
 
     func select(_ paneId: String?) {
-      let all = self.all.allObjects
-      for keyboard in all where keyboard.state.paneId != paneId { keyboard.leave() }
-      if !all.contains(where: { $0.has(paneId) }) { for keyboard in all { keyboard.clear() } }
+      for keyboard in all.allObjects where keyboard.state.paneId != paneId { keyboard.leave() }
+      clear(for: paneId)
       guard let paneId else { return }
-      for keyboard in all where keyboard.state.paneId == paneId { keyboard.enter() }
+      for keyboard in all.allObjects where keyboard.state.paneId == paneId { keyboard.enter() }
+    }
+
+    /// What has the keyboard gives it up, unless it is the text of the pane `paneId`.
+    private func clear(for paneId: String?) {
+      let all = self.all.allObjects
+      if !all.contains(where: { $0.has(paneId) }) { for keyboard in all { keyboard.clear() } }
+    }
+
+    /// The composer of a pane left lost the keyboard, or `took` it after all. The pane selected,
+    /// `paneId`, has it if nothing else does.
+    func composerLeft(took: Bool, selected paneId: String?) {
+      if took { clear(for: paneId) }
+      guard let paneId else { return }
+      for keyboard in all.allObjects where keyboard.state.paneId == paneId { keyboard.takeBack() }
     }
 
     nonisolated static func == (one: PaneKeyboards, other: PaneKeyboards) -> Bool {
