@@ -1,24 +1,25 @@
-use super::creation::{
-    canonical_inside, create_contained_directories, validate_relative_creation_path,
-};
 use super::schedule::{WATCH_INTERVAL_MS, save_backoff, watch_backoff};
 use super::{
+    persistence::outside_version,
     project_files::ProjectFile,
     project_reader::{ProjectReader, disk_text, list_project_files},
     save_failure::ReadOnly,
+    syntax_trees::Syntax,
     text_refusal::TextRefusal,
 };
 use crate::{errors, errors::Result, streak::Streak};
 use soyeht_editor::{
-    AppliedStep, EditHistory, EditStep, HistoryDirection, Replay, SyntaxDocument, TextBuffer,
+    AppliedEdit, AppliedStep, EditHistory, EditStep, HistoryDirection, Replay, SyntaxDocument,
+    TextBuffer, Tree,
 };
-use soyeht_protocol::{
-    EditorLanguage, EditorLine, FileAuthor, TextEdit, TextPosition, shared_text::SharedText,
+use soyeht_protocol::{FileAuthor, FileDocument, TextEdit, TextPosition, shared_text::SharedText};
+use soyeht_store::{
+    database::Change,
+    editor::{EditorFile, StoredFileVersion, document_of_lines},
 };
-use soyeht_store::editor::EditorFile;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs, io,
+    io,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -54,163 +55,9 @@ pub trait FileSystemPort: Send + Sync {
     ) -> io::Result<PathBuf>;
 }
 
-#[derive(Default)]
-pub struct SystemFiles;
-
-impl FileSystemPort for SystemFiles {
-    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
-        soyeht_platform::fs::canonicalize(path)
-    }
-
-    fn project_files(&self, root: &Path) -> io::Result<Vec<ProjectFile>> {
-        super::project_files::enumerate_project_files(root)
-    }
-
-    fn read_text(&self, path: &Path, limit: usize) -> io::Result<String> {
-        let metadata = fs::metadata(path)?;
-        super::text_compare::require_regular_file(&metadata)?;
-        if metadata.len() > limit as u64 {
-            return Err(TextRefusal::TooLarge.into());
-        }
-        let bytes = fs::read(path)?;
-        if bytes.len() > limit {
-            return Err(TextRefusal::TooLarge.into());
-        }
-        String::from_utf8(bytes).map_err(|_| TextRefusal::NotText.into())
-    }
-
-    fn text_matches(&self, path: &Path, expected: &str) -> io::Result<bool> {
-        super::text_compare::file_holds(path, expected)
-    }
-
-    fn read_binary(&self, path: &Path, limit: usize) -> io::Result<Vec<u8>> {
-        let metadata = fs::symlink_metadata(path)?;
-        let limit = u64::try_from(limit)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "binary limit is invalid"))?;
-        if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > limit {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "asset is not a regular file within the writing image limit",
-            ));
-        }
-        let bytes = fs::read(path)?;
-        if bytes.is_empty()
-            || u64::try_from(bytes.len())
-                .ok()
-                .is_none_or(|size| size > limit)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "asset is outside the writing image limit",
-            ));
-        }
-        Ok(bytes)
-    }
-
-    fn write_text_if_unchanged(
-        &self,
-        path: &Path,
-        expected: &str,
-        text: &str,
-        read_only: ReadOnly,
-    ) -> io::Result<bool> {
-        // One writer per file between the comparison and the rename (see `write_lock`).
-        super::write_lock::exclusive(path, || {
-            if !self.text_matches(path, expected)? {
-                // A file that is no longer text, or too large, says so, as a read does.
-                self.read_text(path, soyeht_protocol::limits::EDITOR_HISTORY_BYTES)?;
-                return Ok(false);
-            }
-            let permissions = fs::metadata(path)?.permissions();
-            if read_only == ReadOnly::Refuse && permissions.readonly() {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "file is read-only",
-                ));
-            }
-            // The file keeps its own permissions, and the temporary one is owner-only until it
-            // does, so a private file's text is never readable by more people than before.
-            soyeht_platform::fs::write_atomic(
-                path,
-                text.as_bytes(),
-                soyeht_platform::fs::WriteMode::KeepPermissions,
-            )
-            .map(|()| true)
-        })
-    }
-
-    fn creation_target_exists(&self, root: &Path, relative: &Path) -> io::Result<bool> {
-        let root = soyeht_platform::fs::canonicalize(root)?;
-        validate_relative_creation_path(relative)?;
-        let target = root.join(relative);
-        match fs::symlink_metadata(&target) {
-            Ok(metadata) => {
-                if metadata.file_type().is_symlink() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "document target cannot be a symbolic link",
-                    ));
-                }
-                canonical_inside(&root, &target)?;
-                Ok(true)
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
-        }
-    }
-
-    fn create_empty_text(&self, root: &Path, relative: &Path) -> io::Result<PathBuf> {
-        let root = soyeht_platform::fs::canonicalize(root)?;
-        validate_relative_creation_path(relative)?;
-        let parent = create_contained_directories(&root, relative)?;
-        let filename = relative.file_name().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "document filename is missing")
-        })?;
-        let target = parent.join(filename);
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target)
-        {
-            Ok(file) => file.sync_all()?,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                let metadata = fs::symlink_metadata(&target)?;
-                if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() != 0 {
-                    return Err(io::Error::new(
-                        io::ErrorKind::AlreadyExists,
-                        "document target already exists",
-                    ));
-                }
-            }
-            Err(error) => return Err(error),
-        }
-        soyeht_platform::fs::sync_directory(&parent)?;
-        canonical_inside(&root, &target)
-    }
-
-    fn create_text_if_absent(&self, root: &Path, rel: &Path, text: &str) -> io::Result<PathBuf> {
-        super::creation::create_text_if_absent(root, rel, text)
-    }
-
-    fn create_binary_if_absent_or_matching(
-        &self,
-        root: &Path,
-        relative: &Path,
-        bytes: &[u8],
-    ) -> io::Result<PathBuf> {
-        if bytes.is_empty() || bytes.len() > soyeht_protocol::limits::WRITING_IMAGE_BYTES {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "writing image is outside the byte budget",
-            ));
-        }
-        super::creation::create_bytes_if_absent(root, relative, bytes)
-    }
-}
-
 pub(super) struct OpenDocument {
     pub(super) file: EditorFile,
-    syntax: Option<SyntaxDocument>,
+    pub(super) syntax: Syntax,
     history: EditHistory,
     pub(super) save_due_ms: Option<i64>,
     pub(super) watch_due_ms: i64,
@@ -224,6 +71,10 @@ pub struct Service {
     pub(super) open: BTreeMap<String, OpenDocument>,
     /// Log lines of applied background disk jobs, until the next tick returns them.
     pub(super) records: Vec<soyeht_platform::log::Line>,
+    /// Trees that nothing shows any more, until the next tick has a job let go of them.
+    pub(super) retired_trees: Vec<Tree>,
+    /// Counts each use of a file's colors, to tell which files were used last.
+    pub(super) tree_uses: u64,
 }
 
 pub struct ResolvedPath {
@@ -234,10 +85,30 @@ pub struct ResolvedPath {
 pub struct PreparedEdit {
     pub file: EditorFile,
     pub changed_lines: Vec<u32>,
-    /// Edit sets applied one after another; a plain write has exactly one.
-    steps: Vec<Vec<TextEdit>>,
+    /// The text of `file`, and the edits that made it, one set after the other; a plain write has
+    /// exactly one.
+    buffer: TextBuffer,
+    applied: Vec<Vec<AppliedEdit>>,
     history: HistoryChange,
     pub cursor: Option<TextPosition>,
+    /// The text the disk held, when the change ends a conflict and will be saved over it.
+    replaced: Option<StoredFileVersion>,
+}
+
+impl PreparedEdit {
+    /// Stores the changed file in the transaction of the request that made the change, after the
+    /// text it replaces on the disk: every request that prepares an edit stores it this way.
+    pub(crate) fn persist(&self, change: &Change<'_>) -> soyeht_store::database::Result<()> {
+        if let Some(replaced) = &self.replaced {
+            change.record_file_version(replaced)?;
+        }
+        change.save_editor_file(&self.file)
+    }
+
+    /// What the clients are told about the file. The lines are counted already.
+    pub fn document(&self) -> Result<FileDocument> {
+        document_of_lines(&self.file, self.buffer.line_count()).map_err(errors::storage)
+    }
 }
 
 enum HistoryChange {
@@ -251,25 +122,15 @@ impl Service {
             files: Arc::from(files),
             open: BTreeMap::new(),
             records: Vec::new(),
+            retired_trees: Vec::new(),
+            tree_uses: 0,
         }
     }
 
     pub fn restore(&mut self, file: EditorFile, now_ms: i64) {
         let save_due_ms = (file.draft_text.is_some() && file.conflict_text.is_none())
             .then_some(now_ms.saturating_add(autosave_ms()));
-        self.open.insert(
-            file.file_id.clone(),
-            OpenDocument {
-                file,
-                syntax: None,
-                history: EditHistory::default(),
-                save_due_ms,
-                watch_due_ms: 0,
-                save_backoff: save_backoff(),
-                watch_backoff: watch_backoff(),
-                save_state: Default::default(),
-            },
-        );
+        self.insert_open(file, None, save_due_ms);
     }
 
     pub fn resolve(&self, workspace_root: &Path, requested: &str) -> Result<ResolvedPath> {
@@ -290,29 +151,6 @@ impl Service {
             .map_err(errors::workspace_root)?;
         let target = self.files.canonicalize(requested).map_err(errors::io)?;
         contained_path(&root, target)
-    }
-
-    pub fn resolve_absolute_if_contained(
-        &self,
-        workspace_root: &Path,
-        requested: &Path,
-    ) -> Result<Option<ResolvedPath>> {
-        if !requested.is_absolute() {
-            return Err(errors::invalid("Agent file path must be absolute"));
-        }
-        let root = self
-            .files
-            .canonicalize(workspace_root)
-            .map_err(errors::workspace_root)?;
-        let target = match self.files.canonicalize(requested) {
-            Ok(target) => target,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(errors::io(error)),
-        };
-        if target == root || !target.starts_with(&root) {
-            return Ok(None);
-        }
-        contained_path(&root, target).map(Some)
     }
 
     pub fn read_disk(&self, path: &Path) -> Result<SharedText> {
@@ -339,14 +177,7 @@ impl Service {
             .open
             .values()
             .filter(|open| open.file.workspace_id == workspace_id)
-            .map(|open| {
-                let text = open
-                    .file
-                    .draft_text
-                    .as_ref()
-                    .unwrap_or(&open.file.disk_text);
-                (open.file.relative_path.clone(), text.clone())
-            })
+            .map(|open| (open.file.relative_path.clone(), text_of(&open.file).clone()))
             .collect();
         ProjectReader {
             files: Arc::clone(&self.files),
@@ -400,21 +231,27 @@ impl Service {
     }
 
     pub fn insert(&mut self, file: EditorFile) {
-        self.insert_with_syntax(file, None);
+        self.insert_open(file, None, None);
     }
 
-    pub fn insert_parsed(&mut self, file: EditorFile, syntax: SyntaxDocument) {
-        self.insert_with_syntax(file, Some(syntax));
+    /// Opens `file`, whose text `document` holds.
+    pub fn insert_document(&mut self, file: EditorFile, document: SyntaxDocument) {
+        self.insert_open(file, Some(document), None);
     }
 
-    fn insert_with_syntax(&mut self, file: EditorFile, syntax: Option<SyntaxDocument>) {
+    fn insert_open(
+        &mut self,
+        file: EditorFile,
+        document: Option<SyntaxDocument>,
+        save_due_ms: Option<i64>,
+    ) {
         self.open.insert(
             file.file_id.clone(),
             OpenDocument {
                 file,
-                syntax,
+                syntax: Syntax::new(document),
                 history: EditHistory::default(),
-                save_due_ms: None,
+                save_due_ms,
                 watch_due_ms: 0,
                 save_backoff: save_backoff(),
                 watch_backoff: watch_backoff(),
@@ -495,17 +332,18 @@ impl Service {
             return Ok(PreparedEdit {
                 file: item.file.clone(),
                 changed_lines: Vec::new(),
-                steps: Vec::new(),
+                buffer,
+                applied: Vec::new(),
                 history,
                 cursor: None,
+                replaced: None,
             });
         }
         let replay = Replay {
-            edits: vec![edits.to_vec()],
-            applied: recorded.applied,
+            applied: vec![recorded.applied],
             cursor: recorded.cursor,
         };
-        prepared_text(&item.file, &buffer, replay, history, author, now_ms)
+        prepared_text(&item.file, buffer, replay, history, author, now_ms)
     }
 
     /// Replays the newest undo or redo transaction, or returns `None` when the
@@ -523,7 +361,7 @@ impl Service {
             return Ok(None);
         };
         let history = HistoryChange::Replay(direction);
-        prepared_text(&item.file, &buffer, replay, history, author, now_ms).map(Some)
+        prepared_text(&item.file, buffer, replay, history, author, now_ms).map(Some)
     }
 
     fn revision_buffer(
@@ -538,12 +376,11 @@ impl Service {
         if item.file.revision != base_revision {
             return Err(errors::stale_version("File revision changed"));
         }
-        let text = item
-            .file
-            .draft_text
-            .as_ref()
-            .unwrap_or(&item.file.disk_text);
-        Ok((item, TextBuffer::new(text.clone())))
+        let buffer = match item.document() {
+            Some(document) => document.buffer().clone(),
+            None => TextBuffer::new(text_of(&item.file).clone()),
+        };
+        Ok((item, buffer))
     }
 
     pub fn commit_edit(&mut self, prepared: PreparedEdit) {
@@ -559,97 +396,42 @@ impl Service {
                 item.history.commit(direction, prepared.file.revision)
             }
         }
-        if !prepared.steps.is_empty() {
-            let old_text = item
-                .file
-                .draft_text
-                .as_deref()
-                .unwrap_or(&item.file.disk_text);
-            let language = item.file.language.clone();
-            let syntax = item
+        if !prepared.applied.is_empty() {
+            let now_ms = prepared.file.updated_ms;
+            let unused = item
                 .syntax
-                .take()
-                .and_then(|mut document| {
-                    (document.buffer().text() == old_text)
-                        .then(|| {
-                            prepared
-                                .steps
-                                .iter()
-                                .try_for_each(|edits| document.apply_all(edits).map(|_| ()))
-                                // ignored: a document that cannot take the edits is rebuilt below
-                                .ok()
-                                .map(|()| document)
-                        })
-                        .flatten()
-                })
-                // ignored: text no grammar can parse has no syntax tree, and the editor works without
-                .or_else(|| SyntaxDocument::new(prepared.file.draft_text.clone()?, language).ok());
-            item.syntax = syntax;
-            item.save_due_ms = Some(prepared.file.updated_ms.saturating_add(autosave_ms()));
+                .edited(prepared.buffer, &prepared.applied, now_ms);
+            self.retired_trees.extend(unused);
+            item.save_due_ms = Some(now_ms.saturating_add(autosave_ms()));
         }
         item.file = prepared.file;
     }
 
+    /// The file as something other than an edit made it: a save, a change of the disk, another
+    /// version. The colors stay when the text is the one it had.
     pub fn replace(&mut self, file: EditorFile, now_ms: i64) {
-        self.replace_with_syntax(file, now_ms, false);
-    }
-
-    pub fn replace_preserving_syntax(&mut self, file: EditorFile, now_ms: i64) {
-        self.replace_with_syntax(file, now_ms, true);
-    }
-
-    fn replace_with_syntax(&mut self, file: EditorFile, now_ms: i64, preserve: bool) {
         if let Some(item) = self.open.get_mut(&file.file_id) {
-            if !preserve {
-                item.syntax = None;
-            }
             item.save_due_ms = (file.draft_text.is_some() && file.conflict_text.is_none())
                 .then_some(now_ms.saturating_add(autosave_ms()));
+            if file.draft_text.is_none() {
+                // Nothing is left to save, so there is no failed save to tell about.
+                item.save_state = Default::default();
+            }
             item.watch_due_ms = now_ms.saturating_add(WATCH_INTERVAL_MS);
             item.file = file;
+            self.retired_trees.extend(item.follow_text());
         }
     }
 
-    fn open_item(&mut self, file_id: &str) -> Result<&mut OpenDocument> {
-        self.open
-            .get_mut(file_id)
-            .ok_or_else(|| errors::not_found("Open file not found"))
-    }
-
-    pub fn viewport(
-        &mut self,
-        file_id: &str,
-        text: &SharedText,
-        language: EditorLanguage,
-        from_line: usize,
-        line_count: usize,
-    ) -> Result<Vec<EditorLine>> {
-        let item = self.open_item(file_id)?;
-        let document = current_document(&mut item.syntax, text, language)?;
-        soyeht_editor::project(document, from_line, line_count).map_err(Into::into)
-    }
-
-    /// The lines of the file's current buffer (its draft, else its disk text), read from the
-    /// text the service already holds: a large file is not copied for each page.
-    pub fn viewport_of_buffer(
-        &mut self,
-        file_id: &str,
-        from_line: usize,
-        line_count: usize,
-    ) -> Result<Vec<EditorLine>> {
-        let item = self.open_item(file_id)?;
-        let text = item
-            .file
-            .draft_text
-            .as_ref()
-            .unwrap_or(&item.file.disk_text);
-        let document = current_document(&mut item.syntax, text, item.file.language.clone())?;
-        soyeht_editor::project(document, from_line, line_count).map_err(Into::into)
-    }
-
     pub fn remove_pane(&mut self, pane_id: &str) {
-        self.open
-            .retain(|_, item| item.file.pane_id.as_deref() != Some(pane_id));
+        let retired = &mut self.retired_trees;
+        self.open.retain(|_, item| {
+            let stays = item.file.pane_id.as_deref() != Some(pane_id);
+            if !stays {
+                retired.extend(item.syntax.forget());
+            }
+            stays
+        });
     }
 }
 
@@ -677,6 +459,22 @@ pub(crate) fn resolve_in(
         .canonicalize(&root.join(requested_path))
         .map_err(errors::io)?;
     contained_path(&root, target)
+}
+
+/// The file at `canonical`, which its caller resolved, if that is inside `workspace_root`.
+pub(crate) fn resolve_absolute_if_contained(
+    files: &dyn FileSystemPort,
+    workspace_root: &Path,
+    canonical: &Path,
+) -> Result<Option<ResolvedPath>> {
+    crate::disk_walk::refuse_under_lock("the lookup of a file an agent writes")?;
+    let root = files
+        .canonicalize(workspace_root)
+        .map_err(errors::workspace_root)?;
+    if canonical == root || !canonical.starts_with(&root) {
+        return Ok(None);
+    }
+    contained_path(&root, canonical.to_owned()).map(Some)
 }
 
 /// The text of the file at `path`, with the refusals of a file the editor cannot show.
@@ -712,21 +510,9 @@ fn creation_error(error: io::Error) -> errors::Error {
     }
 }
 
-/// The syntax document of `text`: the one held when it holds exactly this text, else a new one.
-fn current_document<'a>(
-    syntax: &'a mut Option<SyntaxDocument>,
-    text: &SharedText,
-    language: EditorLanguage,
-) -> Result<&'a SyntaxDocument> {
-    if syntax
-        .as_ref()
-        .is_none_or(|document| !document.buffer().matches(text))
-    {
-        *syntax = Some(SyntaxDocument::new(text.clone(), language)?);
-    }
-    syntax
-        .as_ref()
-        .ok_or_else(|| errors::internal("Editor document was not initialized"))
+/// The text the clients edit: the draft, else what is on the disk.
+pub(super) fn text_of(file: &EditorFile) -> &SharedText {
+    file.draft_text.as_ref().unwrap_or(&file.disk_text)
 }
 
 pub(super) fn autosave_ms() -> i64 {
@@ -749,16 +535,17 @@ fn contained_path(root: &Path, target: PathBuf) -> Result<ResolvedPath> {
 
 fn prepared_text(
     current: &EditorFile,
-    buffer: &TextBuffer,
+    mut buffer: TextBuffer,
     replay: Replay,
     history: HistoryChange,
     author: FileAuthor,
     now_ms: i64,
 ) -> Result<PreparedEdit> {
-    let next_text = buffer.text();
+    let next_text = buffer.settle();
     if next_text.len() > soyeht_protocol::limits::EDITOR_HISTORY_BYTES {
         return Err(errors::invalid("Edited file exceeds the editor size limit"));
     }
+    let replaced = outside_version(current, crate::model::timestamp_of(now_ms));
     let mut file = current.clone();
     if let Some(disk) = file.conflict_text.take() {
         file.disk_text = disk;
@@ -767,21 +554,23 @@ fn prepared_text(
         .revision
         .checked_add(1)
         .ok_or_else(|| errors::internal("File revision exhausted"))?;
-    file.draft_text = Some(next_text.into());
+    file.draft_text = Some(next_text);
     file.draft_author = Some(author);
     file.updated_ms = now_ms;
     Ok(PreparedEdit {
         file,
         changed_lines: changed_lines(&replay.applied),
-        steps: replay.edits,
+        buffer,
+        applied: replay.applied,
         history,
         cursor: replay.cursor,
+        replaced,
     })
 }
 
-fn changed_lines(applied: &[soyeht_editor::AppliedEdit]) -> Vec<u32> {
+fn changed_lines(applied: &[Vec<AppliedEdit>]) -> Vec<u32> {
     let mut lines = BTreeSet::new();
-    for edit in applied {
+    for edit in applied.iter().flatten() {
         let end = edit.old_end_line.max(edit.new_end_line);
         for line in edit.start_line..=end {
             if lines.len() >= soyeht_protocol::limits::EDITOR_VIEWPORT_LINES {

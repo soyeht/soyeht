@@ -18,6 +18,18 @@ public enum NewPaneKind: Equatable, Sendable {
   public var returnsFocusToPromptAfterPopover: Bool { self == .agent }
 }
 
+/// The first line of the new-pane form's message: its text, and at the trailing edge the hint
+/// that names the shortcut to it. They never overlap: the text stops short of the hint's room,
+/// and a field too narrow for both gives the hint up before anything else of the form.
+public enum NewPanePromptLayout {
+  /// The width the text leaves free for the hint in a field this wide, or nil when the hint is
+  /// not drawn and the text takes the whole line.
+  public static func shortcutHintRoom(fieldWidth: Double) -> Double? {
+    let room = PaneLayoutContentMetrics.newPanePromptTrailingInset
+    return fieldWidth - room >= PaneLayoutContentMetrics.newPaneHintTextWidth ? room : nil
+  }
+}
+
 /// Why the "create" button of the new-pane form is off. One rule for every client, so the
 /// Mac sheet and the iPhone and iPad sheet agree on what they accept.
 public enum NewPaneBlocker: Equatable, Sendable {
@@ -120,6 +132,17 @@ public struct NewPaneForm: Equatable, Sendable {
     !submitting && blocker(harnesses: harnesses) == nil
   }
 
+  /// What the form says while it cannot create the pane, or `nil` when it can: Return and the send
+  /// button answer with these words, never with nothing.
+  public func refusal(
+    harnesses: [HarnessInfo], engineAnswers: Bool, choosesFolders: Bool
+  ) -> String? {
+    guard engineAnswers else { return PaneMenuAvailability.waitsForEngine }
+    guard let blocker = blocker(harnesses: harnesses) else { return nil }
+    return blocker == .noFolder && !choosesFolders
+      ? ClientPolicy.machineFolderNotChoosable : blocker.explanation
+  }
+
   /// The line a terminal form shows: what it opens, or why the chosen harness cannot.
   public func terminalNote(harnesses: [HarnessInfo]) -> String {
     let blocked = blocker(harnesses: harnesses)
@@ -138,7 +161,12 @@ extension EngineClient {
   /// Creates the pane the form describes in its folder's workspace, opening that workspace
   /// when the Mac has none for the folder yet. Returns the new pane's identifier. The agent's
   /// first message is not sent here: the caller sends `form.firstPrompt` once the pane shows.
-  public func createPane(_ form: NewPaneForm) async throws -> String {
+  ///
+  /// `room` is where the pane will be drawn and `slot` the place a split holds for it: a terminal
+  /// starts at the size it will have there (`NewTerminalRoom`).
+  public func createPane(
+    _ form: NewPaneForm, room: NewTerminalRoom? = nil, slot: PaneLayoutProvisionalInsertion? = nil
+  ) async throws -> String {
     // A path of the engine's machine, sent back as it is: read as a path of this computer, a
     // Windows one would be taken for a relative one (contract 22, section 7).
     let directory = form.directory
@@ -146,7 +174,7 @@ extension EngineClient {
     case .terminal:
       return try await createTerminalPane(
         directory: directory, workspaceId: form.workspaceId,
-        harness: form.terminalHarness.isEmpty ? nil : form.terminalHarness)
+        harness: form.terminalHarness.isEmpty ? nil : form.terminalHarness, room: room, slot: slot)
     case .agent:
       return try await createAgentPaneNow(
         directory: directory, harness: form.harness,
@@ -168,17 +196,22 @@ extension EngineClient {
 extension EngineClient {
   /// Starts a terminal in `directory`: a shell, or `harness` with its hooks (contract 28). The
   /// pane joins `workspaceId` when one is given (a split's placeholder is a slot of that
-  /// workspace's layout), else the workspace at the folder.
+  /// workspace's layout), else the workspace at the folder. The program starts at the size of the
+  /// view it will have in `room`: one started at another size writes its first lines for that one,
+  /// and the history keeps them.
   public func createTerminalPane(
-    directory: String, workspaceId pinned: String? = nil, harness: String? = nil
+    directory: String, workspaceId pinned: String? = nil, harness: String? = nil,
+    room: NewTerminalRoom? = nil, slot: PaneLayoutProvisionalInsertion? = nil
   ) async throws -> String {
     try await createPaneNow(directory: directory, workspaceId: pinned, selecting: true) {
       workspaceId, path in
+      let grid = room?.gridOfNewTerminal(in: workspaceId, of: self, slot: slot)
       // The engine names a harness's pane after the harness.
-      PaneCreateParams(
+      return PaneCreateParams(
         workspaceId: workspaceId, mode: .terminal, cwd: path,
-        name: harness == nil ? "Terminal" : nil, idempotencyKey: UUID().uuidString,
-        harness: harness)
+        name: harness == nil ? "Terminal" : nil,
+        cols: grid.map { UInt32($0.cols) }, rows: grid.map { UInt32($0.rows) },
+        idempotencyKey: UUID().uuidString, harness: harness)
     }
   }
 
@@ -195,10 +228,11 @@ extension EngineClient {
     directory: String, workspaceId pinned: String?, selecting: Bool,
     params: (_ workspaceId: String, _ cwd: String) -> PaneCreateParams
   ) async throws -> String {
+    let asked = shownWorkspaceId
     let workspaceId = try await paneWorkspaceId(pinned: pinned, directory: directory)
     let result = try await mutation(.paneCreate, params(workspaceId, directory))
     let paneId = try result.decoded(PaneCreateResult.self).paneId
-    if selecting { select(paneId) }
+    if selecting { selectAnswered(paneId, in: workspaceId, askedFrom: asked) }
     return paneId
   }
 }

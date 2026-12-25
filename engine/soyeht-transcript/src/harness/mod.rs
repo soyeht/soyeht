@@ -20,7 +20,7 @@ use crate::{
     draft::{Decoder, PermissionChoice},
     listing::Listing,
     locate::is_session_id,
-    shown::ShownDialog,
+    shown::{ShownDialog, ShownPrompt},
 };
 use soyeht_protocol::PermissionOptionKind;
 use std::{
@@ -49,9 +49,8 @@ pub struct Harness {
     pub prompt: Prompt,
 }
 
-/// What was seen, in the program itself, of a harness's input prompt (ADR 0194). The engine does
-/// not see the screen, so a fact that was not seen is false: the message is then typed in the
-/// terminal.
+/// What was seen, in the program itself, of a harness's input prompt (ADR 0194). A fact that was
+/// not seen is false: the message is then typed in the terminal.
 pub struct Prompt {
     /// The prompt turns bracketed paste on, so the pasted text of a message presses no key.
     pub bracketed_paste: bool,
@@ -62,6 +61,9 @@ pub struct Prompt {
     /// The release of the program the facts above were seen in; empty when none was. Another
     /// release is typed for all the same: the engine does not ask the program which one it is.
     pub seen_in: &'static str,
+    /// How the screen draws the prompt. A message is typed only while the screen shows this, so
+    /// one that is not described here is never typed into.
+    pub shown: Option<&'static ShownPrompt>,
 }
 
 impl Prompt {
@@ -70,6 +72,7 @@ impl Prompt {
         bracketed_paste: false,
         ready_starts: &[],
         seen_in: "",
+        shown: None,
     };
 }
 
@@ -116,6 +119,15 @@ impl Dialog {
         shown: None,
         at_once: false,
     };
+}
+
+impl Dialog {
+    /// Whether the engine is told of the harness's questions whatever release runs: its dialog was
+    /// seen, and every release the view shows tells it. Whether its questions get answers on the
+    /// phone says nothing here.
+    pub fn reports_every_question(&self) -> bool {
+        self.told_by_every_release && !self.answers.is_empty()
+    }
 }
 
 impl Harness {
@@ -207,9 +219,7 @@ mod tests {
     fn the_clients_list_the_harnesses_whose_dialogs_are_known() {
         let known: Vec<&str> = HARNESSES
             .iter()
-            .filter(|harness| {
-                !harness.dialog.answers.is_empty() && harness.dialog.told_by_every_release
-            })
+            .filter(|harness| harness.dialog.reports_every_question())
             .map(|harness| harness.id)
             .collect();
         assert_eq!(

@@ -25,10 +25,15 @@ public struct EditorShortcut: Equatable, Sendable {
 
   /// Toggle Project Panel: Cmd+Shift+E, Zed's project panel key.
   public static let projectPanel = EditorShortcut(key: "e", shift: true)
+
+  /// Discards the edits the engine refused and loads the current text: Cmd+Shift+Delete, in the
+  /// focused text and only while its typing is paused.
+  public static let discardRefusedEdits = EditorShortcut(key: "\u{7F}", shift: true)
 }
 
 #if os(macOS)
   import AppKit
+  import SoyehtProtocol
 
   extension EditorShortcut {
     public var modifierFlags: NSEvent.ModifierFlags {
@@ -52,12 +57,32 @@ public struct EditorShortcut: Equatable, Sendable {
   /// the text. Subclasses override `editorKeyEquivalent(with:)`, not `performKeyEquivalent`.
   @MainActor open class EditorKeyCommandTextView: HostFileTextView {
     public var onToggleSoftWrap: (() -> Void)?
+    /// Runs for `EditorShortcut.discardRefusedEdits`, only while the text cannot be edited.
+    public var onDiscardRefusedEdits: (() -> Void)?
+    /// Opens the find bar for what is selected. Its field is drawn a moment later, and the keys are
+    /// the field's from this call on.
+    public func openFind(
+      _ find: EditorFindController, replace: Bool, selection: SoyehtProtocol.TextRange?
+    ) {
+      let range = selectedRange()
+      let text = range.length > 0 ? (string as NSString).substring(with: range) : nil
+      find.present(replace: replace, selection: selection, selectedText: text)
+      guard let window, window.firstResponder === self else { return }
+      OverlayKeyboardView.rules.object(forKey: window)?.keyboard?.fieldComing()
+    }
 
     public final override func performKeyEquivalent(with event: NSEvent) -> Bool {
+      guard takesKeys, mayAnswerCommandKeys else { return false }
       if window?.firstResponder === self, EditorShortcut.softWrap.matches(event),
         let onToggleSoftWrap
       {
         onToggleSoftWrap()
+        return true
+      }
+      if window?.firstResponder === self, !isEditable,
+        EditorShortcut.discardRefusedEdits.matches(event), let onDiscardRefusedEdits
+      {
+        onDiscardRefusedEdits()
         return true
       }
       return editorKeyEquivalent(with: event)

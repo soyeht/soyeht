@@ -26,6 +26,7 @@ mod file_open;
 #[cfg(feature = "dev-tools")]
 mod fixture;
 mod folder;
+mod folder_flow;
 mod fonts;
 #[cfg(feature = "dev-tools")]
 mod gallery;
@@ -36,6 +37,7 @@ mod layout_audit;
 mod layout_edit;
 mod logging;
 mod loop_form;
+mod motion;
 #[cfg(feature = "dev-tools")]
 mod move_fixture;
 mod move_ui;
@@ -63,6 +65,7 @@ mod terminal_view;
 #[cfg(test)]
 mod test_sources;
 pub mod theme;
+mod uninstall_ui;
 mod update_checks;
 mod views;
 mod voice_choices;

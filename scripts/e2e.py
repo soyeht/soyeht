@@ -137,7 +137,8 @@ class Client:
     def pane(self, pane_id):
         return next((p for p in self.snapshot()[1]["panes"] if p["paneId"] == pane_id), None)
 
-    def replay(self, pane_id, origin="tail"):
+    def replay(self, pane_id, origin="tail", keep=4096):
+        """The retained output of a terminal pane: the subscription, its last `keep` bytes, the gaps."""
         self.pending.clear()
         info = self.call("pane.stream.subscribe", {"paneId": pane_id, "from": origin})
         # Frames from an older mapping can precede the response to this request.
@@ -156,7 +157,7 @@ class Client:
                 require(message["generation"] == info["generation"], "terminal generation mismatch")
                 next_offset += len(message["bytes"])
                 tail.extend(message["bytes"])
-                del tail[:-4096]
+                del tail[:-keep]
                 continue
             params = message.get("params", {})
             if params.get("streamId") != info["streamId"]:
@@ -236,12 +237,22 @@ class Services:
         self.data = short_temp_root() / f"sn-e2e-{identity}"
         self.data.mkdir(mode=0o700)
         self.data = self.data.resolve()
+        try:
+            self.prepare(binaries, engine, home, identity)
+        except BaseException:
+            # Nothing has started, and the caller has no services to close.
+            remove_directory(self.data)
+            raise
+
+    def prepare(self, binaries, engine, home, identity):
+        """Fills the run's folder and defines the two services."""
         if home is None:
             home = self.data / "home"
             home.mkdir(mode=0o700)
             home_variables = empty_home_variables(home)
         else:
             home_variables = {"HOME": str(home), **({"USERPROFILE": str(home)} if WINDOWS else {})}
+        self.home = home
         shell_config=self.data/"shell-config"
         shell_config.mkdir(mode=0o700)
         (shell_config/".zshrc").write_text("PROMPT='E2E_READY> '\nRPROMPT=''\nHISTFILE=''\nSAVEHIST=0\n")
@@ -280,6 +291,10 @@ class Services:
     def start(self, component):
         require(not self.launcher.exists(component), "test service already exists")
         self.launcher.start(component)
+
+    def stop(self, component):
+        if self.launcher.exists(component):
+            self.launcher.stop(component)
 
     def stop_engine(self):
         self.launcher.stop("engine")
@@ -337,19 +352,29 @@ class Services:
         except (OSError, EOFError):
             pass
 
-    def close(self):
-        for client in self.clients:
-            client.close()
-        if self.launcher.exists("engine"):
-            self.launcher.stop("engine")
-        mismatches = self.contract_mismatches()
-        try:
-            self.close_supervised_processes()
-        finally:
-            if self.launcher.exists("ptyd"):
-                self.launcher.stop("ptyd")
-        # Every service has exited by now, so no process holds a file of the folder.
-        remove_directory(self.data)
+    def close(self, last=lambda: None):
+        """Stops the run and removes its folder; `last` runs between the two, for what a pane's
+        program left running outside its pane. A step that fails does not keep the next ones from
+        running: the first failure is raised at the end, and a later one is printed."""
+        mismatches, failure = [], None
+        for step in (
+            *(client.close for client in self.clients),
+            lambda: self.stop("engine"),
+            lambda: mismatches.extend(self.contract_mismatches()),
+            self.close_supervised_processes,
+            lambda: self.stop("ptyd"),
+            last,
+            # Every service has exited by now, so no process holds a file of the folder.
+            lambda: remove_directory(self.data),
+        ):
+            try:
+                step()
+            except BaseException as error:
+                if failure:
+                    print(f"the cleanup of the run also failed: {describe_failure(error)}", flush=True)
+                failure = failure or error
+        if failure:
+            raise failure
         require(not mismatches, "the engine sent what the contract does not describe: " + "".join(mismatches[:1]))
 
     def contract_mismatches(self):
@@ -510,29 +535,28 @@ def finish_timed_report(report, started, path):
 def run_suite(services, setup, run, expected, report_path):
     """Starts the supervisor and the engine, runs `run(results)` and reports `expected` results.
 
-    `setup` runs first; the services are closed at the end whatever happens, and a failure of
-    either ends the report with its error.
+    `setup` runs first; the services are closed at the end whatever happens. The first failure is
+    the report's `error`; one of the cleanup after it is told beside it.
     """
-    started, results, failure = time.monotonic(), [], None
+    started, results, failures = time.monotonic(), [], {}
     try:
         setup()
         services.start("ptyd")
         services.start("engine")
         run(results)
     except Exception as error:
-        failure = describe_failure(error)
+        failures["error"] = describe_failure(error)
     finally:
         try:
             services.close()
         except Exception as error:
-            failure = f"cleanup failed: {error}"
+            failures["cleanupError" if failures else "error"] = f"cleanup failed: {error}"
     report = {
-        "passed": failure is None and len(results) == expected,
+        "passed": not failures and len(results) == expected,
         "seconds": round(time.monotonic() - started, 2),
         "results": results,
+        **failures,
     }
-    if failure:
-        report["error"] = failure
     finish_report(report, report_path)
 
 

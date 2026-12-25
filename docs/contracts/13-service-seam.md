@@ -136,7 +136,9 @@ The commands, all printing the state of the services after they ran as JSON
 | --- | --- |
 | `soyeht [--profile P] service install [--component C] [--programs DIR]` | Writes the definitions, registers and starts them (supervisor first). A component whose program already runs, which the window starts when nothing is registered, is registered and not started: the program holds a singleton lock in the data directory (`engine.lock`, `ptyd.lock`), and a second copy would fail on it and be restarted for ever, so the logon trigger starts it next time. Ask the lock, never the service manager. |
 | `soyeht service uninstall [--component C]` | Stops (engine first), unregisters, deletes the definitions. Data and logs stay. |
-| `soyeht uninstall [--delete-data [--yes]]` | `service uninstall` of both components, and with `--delete-data` the profile's data directory too (section 7). |
+| `soyeht uninstall [--delete-data [--delete-projects] [--yes]]` | `service uninstall` of both components, and with `--delete-data` the profile's data directory too (section 7). |
+| `soyeht uninstall --list-windows` | Says which windows of the profile are open, and changes nothing (section 7). |
+| `soyeht uninstall --list-projects` | Says where the project folders are and how many there are, and changes nothing (section 7). |
 | `soyeht service start [--component C]` | Starts what is registered and not running (a component whose program holds its singleton lock counts as running, as for `install`). Fails with "not registered" otherwise, and on Linux and the Mac with "the program ... does not exist" when the program is gone (systemd would skip the unit, and launchd would not run the agent, and both would report success). |
 | `soyeht service stop [--component C]` | Stops what runs (engine first). Stays registered. |
 | `soyeht service status [--component C] [--programs DIR]` | Reports. Changes nothing. With `--programs`, each service also says whether its definition is current for that folder. |
@@ -227,12 +229,15 @@ is gone). They do not look on a timer there: the kernel reports the change (`ino
 then do the three looks run, so a folder above the programs' folder moved away is not noticed.
 Nothing restarts them. Each program then runs `systemctl --user daemon-reload` (with a deadline
 of 30 s, never under the Core lock), so the manager forgets the removed units, a unit installed by
-an earlier build without `RestartPreventExitStatus=` included, and exits with status 69, which the
-unit does not restart. The manager no longer knows the unit by then, so `systemctl --user --failed`
-lists it as `not-found failed` until `systemctl --user reset-failed` or the next login; nothing
-runs. A condition is not enough: systemd does not apply `ConditionPathExists=` to
+an earlier build without `RestartPreventExitStatus=` included. The program then asks the manager
+for the load state of the unit it runs as (the last name of its control group): when that is
+`not-found`, it exits with status 0, so the unit ends `inactive` and `systemctl --user --failed`
+does not list it. A unit with no definition has no `Restart=` and no command, so this cannot start
+the missing program again. In every other case (the manager still has a definition of the unit,
+the program runs as no unit of the app, or the manager does not answer) it exits with status 69,
+which the unit does not restart. A condition is not enough: systemd does not apply `ConditionPathExists=` to
 its automatic restarts, and a unit whose files were only deleted was started again every second.
-When the manager cannot be asked (no user bus), the program logs `program.reload_failed` and still
+When the manager cannot be asked (no user bus), the program logs `program.reload_failed` and
 exits with 69: a unit of the current text stays loaded and inactive until the next reload or
 logout, and one installed without that line is restarted every second until then. A package
 removal therefore ends the person's running terminals and agents too, about a minute later.
@@ -258,7 +263,8 @@ stop`).
 
 The two programs append to `logs/engine.log` and `logs/ptyd.log` in the profile's data
 directory, the files the app's own start writes (`process::detached::spawn_service`). The folder
-and the files are owner-only. The engine bounds its own file (16 MiB, four rotated files).
+and the files are owner-only. Each program bounds its own file (16 MiB, four rotated files), and
+never waits for it: lines the disk is too slow for are lost, and a line says how many.
 `soyeht service install` creates them, since neither launchd nor systemd makes a folder.
 
 A Task Scheduler task cannot redirect output or hide the console of a console program. The task
@@ -285,6 +291,10 @@ the supervisor of the profile, removes their registration and the definition fil
 `"dataDeleted"`. It works on all three systems and never connects to the engine. Stopping the
 supervisor ends the person's terminals.
 
+**On a Mac it also removes the power helper**, the root daemon that keeps a laptop running with its
+lid closed, after the services are stopped: contract 27, section 4, says what it runs, what it deletes
+and what it says when something stays.
+
 **It also ends a program that no registration covers**, the copy the Linux and Windows window
 started (section 4, step 2). Before anything is ended it leaves a file `uninstalled` in the data
 directory. After a component is unregistered, the engine first, a program that still holds its
@@ -297,6 +307,67 @@ tries every component, to unregister it and to end its program, whatever happens
 be asked, or that holds the lock with no id (one of an older build) makes the command fail once
 both were tried; the registrations that could be removed are removed by then.
 
+**Typed in a Soyeht terminal, it runs on its own.** Ending the supervisor closes its terminals,
+which ends a command typed in one of them, and on Linux systemd ends everything in the unit of a
+program it stops. So `soyeht uninstall` first looks at what it is in: its control groups name a unit
+of the profile (Linux), or a process that holds the supervisor's or the engine's lock is above it (a
+command an agent runs is below the engine). When either is so, it does there what can be refused or
+asked (the service manager answers, the deletion and app checks, the `--delete-data` confirmation),
+says that the terminal will close, that a message says how it ended and where the details are kept
+if it does not finish, and starts the same command with
+`--after PID --log FILE` outside what is about to end:
+
+- **Linux, in a unit:** a transient unit of the person's manager (`systemd-run --user --collect`,
+  unit `soyeht-next-uninstall-PID`), given the command's `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and
+  `XDG_STATE_HOME`. A shell with no user bus cannot do this: the command says that the service
+  manager cannot be reached and that nothing was changed. (A new session is not enough: `setsid`
+  does not leave a control group.)
+- **Linux with a supervisor the window started, and macOS:** a program in a session of its own
+  (`soyeht_platform::process::detached`). On the Mac `launchctl bootout` of the supervisor ends the
+  supervisor's process group (`launchd.plist(5)`, `AbandonProcessGroup`), which a terminal's shell
+  and this run are not in; the run has no controlling terminal, so closing the pane sends it
+  nothing. That launchd leaves it running has not been run on a Mac.
+- **Windows:** what a terminal starts stays in the job the supervisor holds it in, so the command
+  does not start anything: it says to run it from a terminal outside Soyeht, and changes nothing.
+
+The run waits for the command to end, then five seconds so the message can be read, and uninstalls.
+A window of the profile that is open (the terminal is often shown in one) is waited for, for up to
+five minutes, and the command says to close it; one that stays open is refused as for any
+uninstall, and nothing changes.
+It says how it ended in a message of the system, also when nothing was left to say
+(`uninstallDoneTitle`), since the terminal it was typed in is gone. Its log is the one below.
+
+**The logs of the runs that uninstall on their own** (for a window, or handed over from a terminal)
+are files of their own in `soyeht-next-uninstall/` under the person's log folder, outside the data
+they delete, holding what the run printed. A run that finished, with nothing in `"leftBehind"`,
+removes its log, and the folder when it is then empty: after its message was raised, when it had
+something to say (a machine that still lists this computer, what was left alone, a warning, or, for
+a terminal's run, that it is done), and at once when it had nothing. When no message can be raised
+(no dialog tool and no notification service), the log stays: it is then the only way to tell the
+person, and only a later uninstall removes it. A notification returns once it is queued, so nothing
+says it was read: where only a notification could say that a machine still lists this computer, or
+that something was left alone, the log stays too and the notification names the file; one that only
+says the uninstall is done removes it. A run that did not finish, or left something behind,
+keeps its log, and its message names the file. Every uninstall of a profile that finishes, typed
+at a terminal included, also removes the logs that earlier runs of that profile kept.
+
+`ptyd.sock` and `ptyd.sock.secret` go when the supervisor ends in order: its program is gone, or
+it is asked to stop (`SIGTERM`, as `systemctl --user stop` and `uninstall` do on Linux and the
+Mac); the engine removes `engine.sock` as it stops. Windows ends a task without asking the
+program, so the endpoint files stay there until the next start replaces them.
+
+**Outside a Soyeht terminal, a service manager that cannot be reached never stops an uninstall.**
+On Linux, when `systemctl --user show-environment` fails (WSL or a container without systemd, a
+plain ssh login with no lingering), `uninstall` and `service uninstall` ask it for nothing. With no
+unit file of the profile there is nothing to ask; with unit files, the command removes them and
+their `default.target.wants` links itself, and says that the manager drops the units when it next
+starts. A manager that runs and could not be reached still has the units loaded and starts an ended
+program again after the units' restart delay, so the command then waits three times that delay and
+fails when a program holds its lock. Inside a Soyeht terminal the hand-over needs the manager: with
+a unit file there and no answer, nothing is changed. **A failed uninstall leaves no record:**
+when a registration could not be removed or a program could not be ended, the file `uninstalled`
+(below) is removed again, so no program runs, or is started by its registration, under one.
+
 **An open window does not start them again.** Before anything is ended, the command writes a file
 `uninstalled` in the data directory, holding a value that no other uninstall writes. `service
 uninstall` writes it too, for one component as well (`--component engine`): an open window must not
@@ -308,11 +379,74 @@ unless the folder cannot be looked into. Only `service
 install` removes the file; a window never does.
 
 **Data stays by default.** The programs, the data directory, the database and the logs are left
-alone. `soyeht uninstall --delete-data` also deletes the profile's data directory (workspaces,
-transcripts, settings, logs, and the folders `projects` of ADR 0166, with whatever the person put in
-them), and only after the person types the profile's name at the prompt; `--yes` confirms for a
-script (`--yes` alone is refused). The prompt and the Windows uninstaller's question say that the
-project folders go too.
+alone, and so are the two files the programs locked (`engine.lock`, `ptyd.lock`), which hold no
+data and nothing reads while no program holds them. `soyeht uninstall --delete-data` also deletes the profile's data directory (workspaces,
+transcripts, settings and logs), and only after the person types the profile's name at the prompt;
+`--yes` confirms for a script (`--yes` alone is refused).
+
+**The project folders are the person's.** The folders Soyeht made under `projects` (ADR 0166), with
+whatever is in them, stay when the data is deleted; only `--delete-projects`, which goes with
+`--delete-data`, takes them. The folder is the one the data directory's listing gives, whatever the
+case of its ASCII letters (a Mac and Windows answer to `projects` for a folder spelled `Projects`),
+and so is the data of another profile inside this one. Without `--delete-projects` it is spared
+without a look at what is in it; after the deletion, one with nothing in it (a `.DS_Store` aside) goes
+by a removal that cannot take what is inside, so a project made while the programs were stopping
+stays. `--list-projects` prints `{"projects": {"path", "folders"}}`, or `null` when there is
+nothing in it, which is what the two sheets ask before they offer the box "also delete my project
+folders", unticked. The prompt says whether they stay, and the report names the folder that stayed
+(`"projectsKept"`). The Windows uninstaller keeps them and its question says where they are. Folders
+kept this way are not the app's data: they do not keep the Mac's voice provider keys.
+
+**What an AppImage unpacked and left** goes with every uninstall on Linux, data kept or not. Where
+the AppImage cannot mount (`--appimage-extract-and-run`, a system without FUSE), its runtime unpacks
+a copy of the programs into `appimage_extracted_<sum>` below `TMPDIR`, else `/tmp`, and removes it
+when the program ends; a kill of the whole control group (a logout, a shutdown, `systemctl stop`)
+ends the runtime too, and the folder stays. The uninstall removes each such folder that is this
+person's, not a link, and holds this product's `usr/lib/soyeht/BUILD_ID`, except one that a process
+of this person still uses: its program is inside, or its environment names the folder in `APPDIR`.
+The window of another profile is such a process (its programs run from the copy and name the
+folder), and so is a run started from the folder itself; their runtime removes it when they end.
+When the processes cannot all be read (more of them, or a longer environment, than the run reads),
+none of these folders is removed, and the report names each of them as left behind.
+
+**The machines this computer paired with** (contract 22) go with the data too. Two things are kept:
+here, the access to each (its device key and token), and there, this computer's entry in that
+machine's list of devices. `machines.json` in the data directory lists the machines
+(`x-clientPolicy.savedMachines.file`); Linux and Windows keep each access inside that file, so it goes
+with the directory, and a Mac keeps it in the Keychain, service `pairedCredentialService` of
+`contracts/profiles.json`, account `pairedMachineAccountPrefix` and the machine's id. That one
+service holds both profiles' items, so it follows the voice keys' rule: when no other profile has
+data left, all of its items are deleted; while one has, only the items of the machines this
+profile's file lists.
+
+The entry on the other machine is removed by the window, because only it can speak to that machine
+as this device. Once `soyeht` has accepted the deletion (one it refuses then changes nothing
+anywhere), the window asks every paired machine, all at once, to revoke this computer, as removing a
+machine does (contract 22, section 5), and waits no longer than
+`x-clientPolicy.savedMachines.leaveMs` for all of them together. A machine that revoked it is taken off `machines.json`. One that did not answer
+stays on it, keeps this computer in its list until it is revoked there, and is never waited for
+further. `soyeht uninstall --delete-data` reads the file before it deletes it and names those
+machines in `"stillListedOn"`; the run a window started says them in its message.
+A machine's name is the other computer's own word, so it is read without control or hidden
+characters and cut to 64 characters, and one run names at most 32 and counts the rest.
+From the command line, with no window, no machine is asked: every paired machine saved is named.
+**A refusal after the hand-over does not undo this.** The run that uninstalls starts only once the
+window has ended, and it can still refuse or stop part way: the window did not end in time, another
+window was opened, the check it repeats failed, or the removal itself did. The app and what was not
+removed stay, but the machines that had already answered no longer list this computer and are no
+longer saved, so the person pairs them again. The window gives that run the names of the machines
+saved when it asked (`--saved-machine`, and `--saved-more` for the number it does not name), and
+its message and log name those that are gone from `machines.json` (`uninstallMachinesLeft`,
+`uninstallMachinesMore`). When the file cannot be read by then, they say that some may be gone
+(`uninstallMachinesMaybeLeft`).
+
+The Windows uninstaller runs the command line, so on an installed Windows copy every paired machine
+keeps the entry. An engine that asks for the person's code refuses the computer's node for 24 hours
+after a revocation (contract 22), a new install included. A machine reached by `ssh` keeps no device
+entry and nothing of an access. If `machines.json` cannot be read, the report says in
+`"leftBehind"` that a paired machine may still list this computer and, on a Mac while the other
+profile has data, that the access kept in the Keychain was left. Keeping the data keeps all of
+this.
 
 **The Mac app keeps some of its data outside the data directory**, and `--delete-data` removes it too
 when the data directory is the profile's own (`soyeht_service::remove_mac_app_data`): under the
@@ -326,13 +460,18 @@ when it quits, so quit it first. On Linux and Windows the same things are inside
 `defaults` and `security` work on the account's own settings and Keychain whatever `HOME` says, so
 they run only when the home folder of the run is the one the user database names for the account. A
 run with another `HOME` (a test, a script) leaves them alone and the report says so in `"skipped"`.
-The keys are deleted from the account's login keychain only, one item a call, until `security` exits
+The keys and the paired access are deleted from the account's login keychain only, one item a call,
+until `security` exits
 with 44 (no item); its message is in the person's language and is never read. What could not be
 removed does not stop the rest: the report is printed with `"leftBehind"`, which names each thing and
 why, and the command exits with status 1. Running it again tries them again.
 
-**What `--delete-data` leaves on purpose:** the programs (the installer's); the dictation models the
-Mac downloads into `Library/Caches/qwen3-speech`, a folder that is not named after the app; what
+**What `--delete-data` leaves on purpose:** this computer's entry on a paired machine that was not
+asked or did not answer (above); the project folders, unless `--delete-projects`; the
+programs (the installer's); the models an earlier build of the Mac app downloaded into
+`Library/Caches/qwen3-speech`, a folder that is not named after the app and that it no longer loads
+from (ADR 0083; the models it downloads now are in the data directory, and a model's row offers to
+remove the old copy); what
 `npx` and `uvx` cache for the adapters; the records the agents keep in their own folders (`~/.claude`,
 `~/.codex`, ...), the git branches, worktrees and commits made in the person's repositories; the
 privacy permissions macOS granted, and a Windows firewall rule the person allowed (only an
@@ -359,9 +498,73 @@ A link inside the directory is removed, never followed (on Windows a link to a f
 as a folder). The data directory of another profile that lies inside this one (Dev is inside
 prod's) is kept, so deleting prod's data leaves Dev's; a folder above the deleted one, below the
 system's folder for application data, goes too once it is empty.
-Programs are the installer's to remove, since it chose where they are. The command touches only
-the names and the directory of its own profile (`--profile P`), and never a name or a place that
-lacks "next".
+Programs are the installer's to remove, since it chose where they are, except for the two below. The
+command touches only the names and the directory of its own profile (`--profile P`), and never a
+name or a place that lacks "next".
+
+**Where a person finds it.** "Uninstall Soyeht…" is in the Mac app's menu, when the app carries its
+command line (a development build does not), and in the Setup page of the Windows and Linux app
+(Preferences > Setup), for this computer only and not in a developer's own build. The Mac's item
+opens the window when it is closed. It asks "Keep my data" (the primary answer) or "Delete my data",
+with the words of `x-clientPolicy.texts`, and says how many terminals and agents are running, which
+it ends. A Windows copy that the installer made opens the
+installer's uninstaller (`unins000.exe` beside the program), which asks the same; one that cannot be
+opened is said in the window. A copy that no installer, package or AppImage made says that its
+program files stay.
+
+**One window at a time.** While it runs, a window of every client holds the exclusive advisory lock
+(`flock` on macOS and Linux, `LockFileEx` on Windows) of a file of its own in `windows/`
+(`x-clientPolicy.windowMarks.folder`) of the data directory, named by its process id: the Linux and
+Windows window from Rust, the Mac app from `apps/shared` (`WindowMark`). Where the file system has no
+locks, a mark counts while a window program runs under its id (`x-clientPolicy.windowMarks.program`, or
+the profile's Mac app). `soyeht uninstall
+--list-windows` says which are open and changes nothing. The uninstall refuses while a window of the
+profile other than the one that asks is open, naming its process and changing nothing: the window
+looks before it quits, and the command looks again once it has waited for that window and had its
+confirmation, right before the first change, so a typed `soyeht uninstall` refuses too. A window
+opened after that look is not seen. The Mac app also looks for another running copy of itself (the
+same bundle identifier) before it starts the command.
+
+**The Windows installer's uninstaller** follows the same rule: nothing ends a window that may hold
+unsaved text without the person knowing. The window that opened it from its button closes itself. It
+waits a few seconds for the windows of the install folder and, while one stays, asks Retry or Cancel,
+saying that text not saved in it would be lost; Cancel changes nothing. A silent run asks nobody and
+ends them by force. It then runs `soyeht uninstall`; when that fails it ends the programs of the
+folder and runs it again, so that the power settings keep-awake changed are put back, and only then
+removes the login tasks by name.
+
+**A window that uninstalls itself** runs the program that sits beside it (or inside the Mac app) as
+`soyeht uninstall [--delete-data --yes] [--remove-app] --detach --after PID`, `PID` being its own,
+and quits. `--detach` first refuses what the run would refuse (the deletion check, the app check), so
+the window can still say so; then it starts the same command without `--detach` as a program of its
+own (`soyeht_platform::process::detached`, started in the temporary folder, away from what it
+deletes) and returns. That program waits for `PID` to end, at most 60 seconds, so nothing writes the
+data back while it is deleted, and then runs the steps above. It has no terminal, so it asks nothing
+and shows what did not work in a message of the system: a window that stayed open (nothing changed),
+an uninstall that did not finish (and, once it had begun, that part of it was done), data that stayed behind (`leftBehind`), what was left alone
+(`skipped`), the computers that still list this one (`stillListedOn`), or app files that could not be
+removed. The message stays until the person closes it. On
+macOS and Linux the command that shows it is given a day, and a tool that reaches that deadline is not
+followed by another; the box of Windows has no deadline. On Linux `notify-send`, the last resort,
+returns once the notification is queued, so nothing says it was read.
+
+What the program prints (for a run handed over from a terminal, the report too) goes to a log in a
+private folder of the person's own,
+`soyeht-next-uninstall/<profile>-<PID>.log` under `~/Library/Logs` (macOS),
+`%LOCALAPPDATA%` (Windows) or `$XDG_STATE_HOME`, else `~/.local/state` (Linux). A message about a
+run that did not finish, or left something behind, names the file. When the log stays and when it
+goes is said above (**The logs of the runs that uninstall on their own**). A run whose standard
+error is a terminal (someone typed `--after`) prints as any command does and shows no message.
+
+`--remove-app` removes the app's own files last, after everything else worked:
+
+- on a Mac, the app around the program (`<name>.app/Contents/MacOS/soyeht`) goes to the Trash. It is
+  refused, before anything changes, unless the program is inside an app whose `Info.plist` names the
+  profile's bundle identifier, and never for a place of the legacy app;
+- on Linux, when the program runs from the folder the AppImage copied its programs to
+  (`soyeht-next-appimage/programs`, ADR 0121), that folder is removed. The AppImage file and a
+  package's files are the person's and the package manager's;
+- on Windows it removes nothing: the installer's uninstaller is the one path (ADR 0123).
 
 ## 8. Two profiles on one machine
 

@@ -46,13 +46,7 @@ pub(super) fn machine_sheet(wb: &Workbench, cx: &mut Context<Workbench>) -> Opti
                 .text_color(rgb(palette.danger()))
                 .child(error)
         }))
-        .child(
-            row()
-                .justify_end()
-                .gap(px(space::X8))
-                .child(cancel)
-                .child(add),
-        );
+        .child(sheet::footer().child(cancel).child(add));
     Some(
         sheet::centered_layer(palette)
             .id("machine-add-overlay")

@@ -116,6 +116,7 @@ extension EngineClient {
     createWorktree: Bool, dependencies: [String],
     dispatch: Bool, raceId: String? = nil
   ) async throws -> TaskCreateResult {
+    let asked = shownWorkspaceId
     let result = try await mutation(
       .taskCreate,
       TaskCreateParams(
@@ -127,7 +128,9 @@ extension EngineClient {
       timeoutSeconds: dispatch ? Self.dispatchRequestTimeout : defaultRequestTimeout
     ).decoded(TaskCreateResult.self)
     upsertTask(result.task)
-    if let paneId = result.paneId { select(paneId) }
+    if let paneId = result.paneId {
+      selectAnswered(paneId, in: workspaceId, askedFrom: asked)
+    }
     return result
   }
 
@@ -145,6 +148,7 @@ extension EngineClient {
   }
 
   public func dispatchTask(_ task: TaskRecord) {
+    let asked = shownWorkspaceId
     perform {
       let preset = task.executor ?? TaskExecutor(workspaceDefault: true)
       let result = try await self.mutation(
@@ -155,7 +159,7 @@ extension EngineClient {
         timeoutSeconds: Self.dispatchRequestTimeout
       ).decoded(TaskDispatchResult.self)
       self.upsertTask(result.task)
-      self.select(result.paneId)
+      self.selectAnswered(result.paneId, in: task.workspaceId, askedFrom: asked)
     }
   }
 
@@ -302,7 +306,7 @@ extension EngineClient {
             .paneClose, PaneCloseParams(paneId: paneId, idempotencyKey: UUID().uuidString))
         }
       } catch {
-        problem = error.localizedDescription
+        tell(error)
       }
     }
   }

@@ -142,17 +142,18 @@ pub(super) fn percent_of(current: i32, max: i32) -> Option<u8> {
 
 pub(super) fn recover(_home: &Path) {}
 
-pub(super) fn source() -> super::Source {
+/// What the internal battery says about itself, or none on a computer without one.
+fn internal_battery() -> Option<super::Source> {
     // SAFETY: the call takes nothing and returns a new object, or null.
     let info = unsafe { IOPSCopyPowerSourcesInfo() };
     if info.is_null() {
-        return super::Source::MAINS;
+        return None;
     }
     let info = Owned(info);
     // SAFETY: `info` is the blob just made.
     let list = unsafe { IOPSCopyPowerSourcesList(info.0) };
     if list.is_null() {
-        return super::Source::MAINS;
+        return None;
     }
     let list = Owned(list);
     // SAFETY: `list` is a live array.
@@ -165,14 +166,23 @@ pub(super) fn source() -> super::Source {
         if description.is_null() || !says(description, "Type", "InternalBattery") {
             continue;
         }
-        return super::Source {
+        return Some(super::Source {
             on_battery: says(description, "Power Source State", "Battery Power"),
             percent: number(description, "Current Capacity")
                 .zip(number(description, "Max Capacity"))
                 .and_then(|(current, max)| percent_of(current, max)),
-        };
+        });
     }
-    super::Source::MAINS
+    None
+}
+
+pub(super) fn source() -> super::Source {
+    internal_battery().unwrap_or(super::Source::MAINS)
+}
+
+/// Whether this computer has an internal battery, which is what a lid means here.
+pub(super) fn is_laptop() -> bool {
+    internal_battery().is_some()
 }
 
 impl Drop for Hold {
@@ -205,7 +215,7 @@ mod tests {
     fn the_system_lists_the_assertion_while_it_is_held_and_not_after() {
         let reason = format!("Soyeht platform test {}", std::process::id());
         let hold = keep_awake(&reason, std::path::Path::new(".")).unwrap();
-        assert!(!hold.lid_covered());
+        assert_eq!(hold.lid(), super::super::Lid::Uncovered);
         let held = assertions();
         let ours = held.lines().find(|line| line.contains(&reason)).unwrap();
         assert!(ours.contains("PreventUserIdleSystemSleep"), "{ours}");

@@ -17,6 +17,7 @@ use super::{
     Effect, Failure,
     persistence::{next_revision, stored_version},
     service::{FileSystemPort, Service, read_disk_from, resolve_in},
+    syntax_trees,
 };
 use crate::{core::Core, errors, errors::Result, model, offload::Done, tick_due::Next};
 use soyeht_platform::log::Line;
@@ -32,8 +33,6 @@ use std::{
 
 /// How long a request that moves or deletes a file waits for the job working on it.
 pub(super) const SETTLE_WAIT: Duration = Duration::from_millis(1500);
-/// How much longer than its own wait such a request may take before it is answered late.
-pub(super) const OFFLOAD_SLACK: Duration = Duration::from_secs(1);
 
 /// What a background disk job found.
 #[derive(Debug, PartialEq, Eq)]
@@ -196,7 +195,7 @@ impl Service {
 const JOB_PREFIX: &str = "editor.disk:";
 const CLOSE_PREFIX: &str = "editor.close:";
 
-fn job_key(file_id: &str) -> String {
+pub(super) fn job_key(file_id: &str) -> String {
     format!("{JOB_PREFIX}{file_id}")
 }
 
@@ -227,11 +226,12 @@ impl Core {
         for file_id in self.editor.due_watches(now) {
             self.start_disk_job(&file_id, Effect::Watch, now);
         }
+        syntax_trees::advance(self);
         self.editor.take_records()
     }
 
-    /// When the tick must start the autosaves and disk checks again. A file whose job runs is
-    /// looked at when the job ends, which kicks the tick.
+    /// When the tick must start the autosaves, disk checks and parses again. A file whose job runs
+    /// is looked at when the job ends, which kicks the tick.
     pub(crate) fn editor_due(&self, next: &mut Next, now: i64) {
         let saves = !self.hooks.pause_editor_autosave();
         for (file_id, due) in self.editor.due_times(saves) {
@@ -239,6 +239,7 @@ impl Core {
                 next.at_ms(now, due);
             }
         }
+        syntax_trees::next_due(self, next, now);
     }
 
     fn start_disk_job(&mut self, file_id: &str, effect: Effect, now: i64) {
@@ -541,7 +542,6 @@ impl Core {
         file.revision = current_revision;
         file.disk_revision = next_revision(file.disk_revision)?;
         file.disk_text = written.clone();
-        file.conflict_text = None;
         file.updated_ms = now;
         if file.draft_text.as_deref() == Some(&*written) {
             file.draft_text = None;

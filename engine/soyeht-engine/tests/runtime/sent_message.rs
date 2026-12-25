@@ -3,9 +3,6 @@
 
 use super::*;
 
-/// A turn of the stand-in that thinks, waits for its release and then answers.
-const HELD_TURN: &str = "quiet-then-resume";
-
 struct Held {
     rig: Rig,
     client: Client,
@@ -41,8 +38,7 @@ impl Held {
     }
 
     fn release(&self) {
-        let release = format!("native/quiet-then-resume-{}.release", self.session);
-        fs::write(self.rig.path.join(release), b"").unwrap();
+        fs::write(self.rig.held_turn(&self.session, "release"), b"").unwrap();
     }
 
     /// Waits for the update of the pane that says the turn of `prompt` is running, which is what a

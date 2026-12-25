@@ -347,7 +347,8 @@
     "newPaneHeadingHeight": 24,
     "newPaneFormHeight": 150,
     "newPaneMetadataHeight": 32,
-    "newPaneCompactFooterHeight": 64
+    "newPaneCompactFooterHeight": 64,
+    "newPaneHintTextWidth": 180
   },
   "layout": {
     "raceSheetMinWidth": 360,
@@ -385,9 +386,9 @@
     "switchPopoverWidth": 380,
     "harnessPickerWidth": 420,
     "harnessListHeight": 260,
+    "switchConfigurationHeight": 132,
     "searchFieldHeight": 32,
     "modelFieldHeight": 30,
-    "newTaskSheetTopInset": 47,
     "taskDot": 6,
     "newTaskSheetWidth": 560,
     "taskListMinimumWidth": 960,
@@ -472,7 +473,7 @@
     "ringLineWidth": 3,
     "contextSpacing": 6,
     "contextHorizontalPadding": 4,
-    "chipsMinimumWidth": 112,
+    "chipMinimumWidth": 72,
     "contextPercentageWidth": 30
   },
   "editor": {
@@ -707,6 +708,9 @@
     "referenceScreenplayLineHeight": 27,
     "referenceScreenplayPointSize": 16,
     "webAddressMinimumWidth": 160,
-    "pairingQrSide": 260
+    "pairingQrSide": 260,
+    "checkboxSide": 18,
+    "checkboxRadius": 4,
+    "folderListHeight": 336
   }
 }

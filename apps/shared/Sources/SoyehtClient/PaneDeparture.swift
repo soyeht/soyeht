@@ -26,8 +26,23 @@ extension EngineClient {
   /// The one way a pane enters the replica: a pane closed since the last snapshot is refused.
   @discardableResult func upsertPane(_ pane: Pane) -> Bool {
     guard !closedPaneIds.contains(pane.paneId) else { return false }
+    let known = paneStore.allUntracked.first { $0.paneId == pane.paneId }
     paneStore.upsert(pane)
+    if pane.paneId == selectedPaneId {
+      if let known {
+        // The engine moved the selected pane: the window stays, and the selection stays in it.
+        if known.workspaceId != pane.workspaceId {
+          moveSelection(
+            to: selection(in: windowWorkspaceId ?? known.workspaceId, keeping: pane.paneId))
+        }
+      } else {
+        // A pane can be selected before the engine's event about it arrives.
+        workspaceReturns.selected(pane)
+        showWorkspace(pane.workspaceId)
+      }
+    }
     paneSizes.holderChanged(pane.paneId)
+    renderedViews.paneChanged(pane)
     return true
   }
 
@@ -36,7 +51,7 @@ extension EngineClient {
   func perform(onPane paneId: String, _ action: @escaping @MainActor () async throws -> Void) {
     Task {
       do { try await action() } catch {
-        if !absorbMissingPane(paneId, error) { problem = error.localizedDescription }
+        if !absorbMissingPane(paneId, error) { tell(error) }
       }
     }
   }
@@ -61,18 +76,21 @@ extension EngineClient {
     editorWorkspace.missingFolders.remove(workspaceId)
     projectTrust.forget(workspaceId)
     avatars.forget(workspaceId)
+    workspaceReturns.forget(workspaceId: workspaceId)
   }
   /// Forgets a pane and everything this client kept for it. When it was selected, the selection
-  /// moves to another pane of the same workspace before any other workspace's.
+  /// moves to the pane to return to in the workspace on screen, or to none: never to a pane of
+  /// another workspace, which the person cannot see.
   func removePane(_ paneId: String?) {
     guard let paneId else { return }
     closedPaneIds.insert(paneId)
     avatarPanes.close(paneId)
-    renderedViews.forget(paneId)
+    renderedViews.remove(paneId)
     paneSizes.forget(paneId)
     let closing = pane(paneId)
-    let workspaceId = closing?.workspaceId
+    let shown = selectedPaneId == paneId ? shownWorkspaceId : nil
     paneStore.remove(paneId)
+    workspaceReturns.forget(paneId: paneId)
     // The last tab closing leaves the empty editor place, which has no file to explain.
     if let closing, closing.mode == .editor,
       !panes.contains(where: { $0.mode == .editor && $0.workspaceId == closing.workspaceId })
@@ -93,7 +111,7 @@ extension EngineClient {
     discardWritingPane(paneId)
     discardWebPane(paneId)
     guard selectedPaneId == paneId else { return }
-    select((panes.first { $0.workspaceId == workspaceId } ?? panes.first)?.paneId)
+    moveSelection(to: selection(in: shown, keeping: nil))
   }
 
   /// Settles the failure of a load nobody asked for. A failure that says the connection failed (a
@@ -111,7 +129,7 @@ extension EngineClient {
     _ error: any Error, kind: String, key: String, rereading paneId: String? = nil
   ) {
     guard let failure = error as? ClientFailure, failure.isTransient else {
-      problem = error.localizedDescription
+      tell(error)
       return
     }
     ClientDiagnostics.reportOnce(

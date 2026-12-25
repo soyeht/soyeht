@@ -79,6 +79,7 @@ impl Replica {
             self.refused = refusal;
         }
         let effects = self.state.apply(event);
+        self.state.draw_one_overdue_history();
         // A device that is accepted again is no longer refused: a later lost line is only that.
         if self.state.connection == Connection::Connected {
             self.refused = None;
@@ -180,9 +181,18 @@ impl Core {
                 };
                 for effect in effects {
                     for command in effect.commands() {
+                        let sent = {
+                            let mut replica = lock(&replica);
+                            // A newer connection has a replica of its own, which waits for
+                            // nothing this one asks.
+                            if epoch.load(Ordering::Acquire) != mine {
+                                break;
+                            }
+                            engine.send_for(&mut replica.state, command)
+                        };
                         // A command the queue refuses is a connection that stopped answering; the
                         // engine reconnects and the replica starts again from a snapshot.
-                        if engine.send(command).is_err() {
+                        if sent.is_err() {
                             engine.resync();
                         }
                     }
@@ -216,7 +226,7 @@ impl Core {
     pub fn terminal(&self, pane_id: String) -> Option<TerminalFrame> {
         lock(&self.replica)
             .state
-            .screen(&pane_id)
+            .shown_screen(&pane_id)
             .map(terminal::frame)
     }
 
@@ -338,8 +348,10 @@ impl Core {
 
 impl Core {
     fn send(&self, command: Command) {
-        let engine = lock(&self.engine).clone();
-        let sent = engine.as_ref().map(|engine| engine.send(command));
+        // The engine is held across the send, so no new connection replaces the replica meanwhile.
+        let sent = lock(&self.engine)
+            .as_ref()
+            .map(|engine| engine.send_for(&mut lock(&self.replica).state, command));
         if !matches!(sent, Some(Ok(()))) {
             // A command nobody could take is a connection that is not there: the views show the
             // link, and the person tries again.
@@ -352,10 +364,12 @@ impl Core {
 mod tests {
     use super::*;
     use crate::overview::Link;
+    use soyeht_client::{HarnessList, streams::StreamOutput};
     use soyeht_protocol::{
         ErrorKind,
         client_policy::{DEVICE_CONNECTION_LIMIT, DEVICE_REVOKED},
     };
+    use std::path::PathBuf;
 
     struct Silent;
 
@@ -431,6 +445,22 @@ mod tests {
     }
 
     #[test]
+    fn a_harness_list_asked_for_again_says_that_it_loads() {
+        let core = Core::new(Arc::new(Silent));
+        let (engine, _inbox) = Engine::start(PathBuf::from("no-engine.sock"));
+        *lock(&core.engine) = Some(Arc::new(engine));
+        {
+            let state = &mut lock(&core.replica).state;
+            state.apply(Event::Connected(Default::default()));
+            state.apply(Event::HarnessesFailed);
+            assert_eq!(state.harness_list(None), HarnessList::Failed);
+        }
+        core.load_harnesses(false);
+        let listed = lock(&core.replica).state.harness_list(None);
+        assert_eq!(listed, HarnessList::Loading);
+    }
+
+    #[test]
     fn disconnecting_forgets_what_the_replica_held() {
         let core = Core::new(Arc::new(Silent));
         let created = Event::Notification {
@@ -473,6 +503,39 @@ mod tests {
             after(ErrorKind::ConnectionLimitReached),
             Link::Disconnected { reason } if reason == DEVICE_CONNECTION_LIMIT
         ));
+    }
+
+    /// The history of a terminal nobody looks at waits, up to what may wait (ADR 0224).
+    #[test]
+    fn the_history_of_a_hidden_terminal_is_drawn_when_more_of_it_waits_than_may() {
+        let mut replica = Replica::default();
+        let pane = serde_json::json!({
+            "paneId": "t", "workspaceId": "w", "name": "t", "cwd": "/work", "mode": "terminal",
+            "state": "idle", "source": "none", "confidence": 0.0, "phrase": "", "generation": 1,
+            "cols": 80, "rows": 24, "record": false
+        });
+        replica.take(Event::Connected(soyeht_client::Snapshot {
+            panes: vec![serde_json::from_value(pane).unwrap()],
+            ..soyeht_client::Snapshot::default()
+        }));
+        let pane_id = || "t".to_owned();
+        let size = Some((24, 120));
+        replica.take(Event::Terminal(StreamOutput::WrittenAt {
+            pane_id: pane_id(),
+            size,
+        }));
+        let drawn = |replica: &Replica| {
+            let screen = replica.state.screen("t").unwrap();
+            screen.contents().contains("line")
+        };
+        let bytes = b"line\r\n".repeat(limits::TAIL_BYTES / 10);
+        for expected in [false, false, true] {
+            replica.take(Event::Terminal(StreamOutput::Bytes {
+                pane_id: pane_id(),
+                bytes: bytes.clone(),
+            }));
+            assert_eq!(drawn(&replica), expected);
+        }
     }
 
     #[test]

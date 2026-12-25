@@ -213,6 +213,8 @@ impl Runtime {
                     self.replay_prompt(&session, index, prompt);
                     if let Some(script) = subagents::script(prompt, &session.id, index) {
                         subagents::emit(self, &session.id, script);
+                    } else if prompt.starts_with("long-command:") {
+                        turns::replay_long_command(self, &session.id);
                     } else if prompt == "separate-message-ids" {
                         for (message_id, chunk) in [
                             ("first", "Failed to authenticate: OAuth session expired"),
@@ -403,6 +405,13 @@ impl Runtime {
             let turn = saved.history.len();
             saved.attached.insert(turn, attached);
         }
+        let mut package = None;
+        if turns::is_continuation(&text)
+            && let Ok(script) = std::fs::read_to_string(self.settings.directory.join("first-turn"))
+        {
+            // A test says what the turn that answers a harness switch's package does.
+            package = Some(std::mem::replace(&mut text, script.trim().to_owned()));
+        }
         if text == "report-blocks" {
             // Every block after the text, as the agent received it.
             let blocks: Vec<_> = prompt.iter().skip(1).cloned().collect();
@@ -413,6 +422,11 @@ impl Runtime {
             return;
         }
         if text == "refuse-generic-error" {
+            self.error(id, -32603, "Internal error: Temporary upstream failure");
+            return;
+        }
+        if text == "fail-after-output" {
+            self.update(&session, json!({"sessionUpdate":"agent_message_chunk","messageId":"partial","content":{"type":"text","text":"Started on it."}}));
             self.error(id, -32603, "Internal error: Temporary upstream failure");
             return;
         }
@@ -447,7 +461,8 @@ impl Runtime {
         let cancelled = Arc::new(AtomicBool::new(false));
         active.insert(session.clone(), cancelled.clone());
         let runtime = self.clone();
-        std::thread::spawn(move || turns::run(runtime, id, session, text, cancelled));
+        let asked = package.unwrap_or_else(|| text.clone());
+        std::thread::spawn(move || turns::run(runtime, id, session, text, asked, cancelled));
     }
 
     fn request(self: &Arc<Self>, id: Value, method: String, params: Value) {

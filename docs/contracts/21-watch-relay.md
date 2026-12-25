@@ -107,7 +107,7 @@ The watch sends these. Each has a reply in the same call: `ack` unless it says o
 | `hello` | `watchId`, `version`, `minVersion`, `codecs` | begins a session. Reply: `welcome` | ids up to `watchIdChars`; codecs: 1 to 8 names; `wav` is among them |
 | `select` | `workspaceId` | the workspace the watch shows. Reply: `state` of that workspace | |
 | `prompt` | `workspaceId`, `key`, `text` | the person's words, which become the workspace pane's next prompt (origin the person's) | `watchPromptChars`, not blank |
-| `stop` | `workspaceId` | the person stopped the avatar: the phone cancels the agent's turn and its own speech for the watch, as the phone's own stop does | |
+| `stop` | `workspaceId` | the person stopped the avatar: the phone stops the agent's turn, or the person's words that still wait, and its own speech for the watch, as the phone's own stop does | |
 | `permissionAnswer` | `workspaceId`, `requestId`, `optionId` | the answer to a question of the agent | |
 | `faceRequest` | `faceId` | asks for the face package of a face id of `workspaces` | |
 | `speechPlayed` | `n` | sentence `n` was played to its end or dropped, which frees `n` and every sentence below it: the phone may send more | |
@@ -179,8 +179,9 @@ for a watch that did not send `hello`, and it stops when the session ends (secti
   was dropped is still shown as text. The numbers can skip (a sentence the phone could not send, a workspace that was not
   shown): the watch never waits for a number it does not hold, only for the audio of a sentence it was announced, and a
   sentence announced below one that already played is not played. It does not play a sentence whose `n` is at or under a `speechStop`'s.
-- **Stop.** The person taps stop: the watch stops playing and sends `stop`. The phone cancels the agent's turn as its
-  own stop does, stops sending, and sends `speechStop` with the last `n` it sent, and the watch drops what it holds up
+- **Stop.** The person taps stop: the watch stops playing and sends `stop`. The phone decides what that
+  stops, in the same place as its own stop (contract 20 section 6: words that still wait are taken out, a turn that
+  runs is cancelled, and nothing is when only the voice plays), stops sending, and sends `speechStop` with the last `n` it sent, and the watch drops what it holds up
   to it. What the agent says after that, from the same turn, is not spoken, and its text is still shown.
 - **History.** Nothing that was said before the session began or while the watch was away is replayed. The watch
   shows the state it is told and the text of the reply that is current.
@@ -306,8 +307,11 @@ stage.
   dropped, the app left; not when it is only inactive, as it is under the system's text sheet), and a `ping` each
   `watchKeepAliveMs` while active. Nothing plays when it is in the background. Becoming active again closes
   the text input the face listened for.
-- **The face.** The stage of `SoyehtAvatar` at a side of at most `watchFaceMaxSide` and the frame intervals of
-  `watchFaceIdleMs` and `watchFaceSpeakingMs`; the package is the phone's, reduced as it loads. The stage does not draw
+- **The face.** The stage of `SoyehtAvatar` at a side of at most `watchFaceMaxSide`, moving by the rule of
+  `docs/avatar-runtime.md` ("When a face moves") with two intervals of its own: `watchFaceIdleMs` between the steps of
+  a face that listens or thinks, and of one that has just begun to wait, and `watchFaceSpeakingMs` while it speaks. A
+  face that waits goes at the idle rate of `x-clientPolicy.avatar`, or at `watchFaceIdleMs` when that is slower. The
+  package is the phone's, reduced as it loads. The stage does not draw
   while the watch is dimmed (the always-on display), and a face that cannot reach its phone is drawn still. The
   face is drawn at `watchFaceHeightShare` of the height of the scrolling area (it is not the whole screen), so that the
   name of the workspace and the button to reply are in view on every size of watch, and the first lines of a question

@@ -263,7 +263,7 @@ import SoyehtVoice
 
   /// What the bar under the screen says: a failure, that the connection is down, or what stops Save.
   public var statusText: String? {
-    failure ?? (client.connected ? blocker?.explanation : "Reconnecting to the engine…")
+    failure ?? (client.connected ? blocker?.explanation : PaneMenuAvailability.waitsForEngine)
   }
 
   public var canSave: Bool { blocker == nil && hasChanges && !isSaving && client.connected }

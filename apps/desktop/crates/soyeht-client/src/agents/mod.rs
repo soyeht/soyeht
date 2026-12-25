@@ -141,16 +141,7 @@ impl State {
         shows: impl Fn(&Pane) -> bool,
     ) -> Option<WorkspacePaneLayoutNode> {
         let workspace = self.workspace(workspace_id)?;
-        let waiting = self.waiting_for_place(workspace_id);
-        let panes: Vec<&Pane> = self
-            .panes_of(workspace_id)
-            .filter(|pane| shows(pane) && !waiting.contains(&pane.pane_id.as_str()))
-            .filter(|pane| {
-                // Every editor pane of the workspace shares one slot, which shows the active tab.
-                let selected = self.focused_pane().map(|focused| focused.pane_id.as_str());
-                self.editors.shows(pane, selected, &self.panes)
-            })
-            .collect();
+        let panes = self.drawn_panes(workspace_id, shows);
         let resolved = layout::resolve(&workspace.layout, &panes, &self.sizing_of(workspace_id))?;
         // A dragged arrangement shows while it still has the panes that are on show.
         match &self.layout_draft {
@@ -161,6 +152,23 @@ impl State {
             }
             _ => Some(resolved),
         }
+    }
+
+    /// The panes of a workspace that `shows`, less those that are not drawn in a slot of their own.
+    pub(crate) fn drawn_panes<'a>(
+        &'a self,
+        workspace_id: &'a str,
+        shows: impl Fn(&Pane) -> bool,
+    ) -> Vec<&'a Pane> {
+        let waiting = self.waiting_for_place(workspace_id);
+        self.panes_of(workspace_id)
+            .filter(|pane| shows(pane) && !waiting.contains(&pane.pane_id.as_str()))
+            .filter(|pane| {
+                // Every editor pane of the workspace shares one slot, which shows the active tab.
+                let selected = self.focused_pane().map(|focused| focused.pane_id.as_str());
+                self.editors.shows(pane, selected, &self.panes)
+            })
+            .collect()
     }
 
     /// The panes of `workspace_id` that wait to be told whether they are the one a split is
@@ -198,6 +206,7 @@ impl State {
             pane_id: None,
             arrivals: Vec::new(),
             start: None,
+            asked_from: self.selected_workspace_id(),
         });
     }
 
@@ -222,17 +231,6 @@ impl State {
         Some(workspace_id)
     }
 
-    /// What a pane split from `pane_id` is made like: the same kind (the harness of an agent, none
-    /// for a terminal) and the folder the pane is in, when it has one.
-    pub fn split_template(&self, pane_id: &str) -> (Option<String>, Option<String>) {
-        let pane = self.pane(pane_id);
-        let harness = pane.and_then(|pane| pane.agent.as_ref().map(|agent| agent.harness.clone()));
-        let cwd = pane
-            .map(|pane| pane.cwd.clone())
-            .filter(|cwd| !cwd.is_empty());
-        (harness, cwd)
-    }
-
     /// The request that opens the pane `ticket` waits for: an agent running `harness`, else a
     /// terminal. A pane starts in the folder it is asked for (a split's: that of the pane it
     /// splits), else in the folder of its workspace, as the Mac asks.
@@ -255,6 +253,7 @@ impl State {
                 cwd: self.pane_folder(&workspace_id, cwd),
                 workspace_id,
                 harness: None,
+                size: None,
                 ticket,
             },
         }
@@ -276,6 +275,7 @@ impl State {
                 workspace_id,
                 harness: Some(harness),
                 cwd,
+                size: None,
                 ticket,
             })
     }
@@ -316,7 +316,8 @@ impl State {
             return Vec::new();
         };
         let expected = self.expected.remove(at);
-        let mut effects = vec![Effect::FocusPane(pane_id.to_owned())];
+        let mut effects = Vec::new();
+        effects.extend(self.focus_answered(pane_id, expected.asked_from.as_deref()));
         if let Some(start) = &expected.start
             && !start.first_prompt().is_empty()
         {
@@ -450,7 +451,10 @@ impl State {
                         to: running.to_harness.clone(),
                         phase: Phase::Switching,
                         reason: None,
+                        restored: false,
                     });
+                // An answer still on its way was lost with the old connection.
+                view.switch_request = None;
             }
         }
         for entry in requests {
@@ -782,5 +786,8 @@ pub(crate) fn observe_turn(view: &mut AgentView, pane: &Pane) {
 mod hidden_tests;
 #[cfg(test)]
 mod session_tests;
+mod split;
+#[cfg(test)]
+mod split_tests;
 #[cfg(test)]
 mod tests;

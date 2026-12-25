@@ -24,6 +24,8 @@ use std::{
     },
 };
 
+pub(crate) mod stuck_disk;
+
 const WORKSPACE: &str = "workspace-1";
 
 pub(crate) fn program(pid: u32, exe: &str, arguments: &[&str]) -> Program {
@@ -69,7 +71,7 @@ impl Programs {
     }
 
     /// A supervisor of this build, which lists the `foreground` feature.
-    fn supervisor(&self) -> Box<dyn crate::ports::SupervisorPort> {
+    pub(crate) fn supervisor(&self) -> Box<dyn crate::ports::SupervisorPort> {
         Box::new(Featured(self.answering(), vec![FEATURE_FOREGROUND.into()]))
     }
 
@@ -206,7 +208,9 @@ impl Rig {
         let (sender, receiver) = outbox::channel();
         self._receivers.push(receiver);
         let connection = self.core.connect(true, false, sender).unwrap();
-        self.core.clients.get_mut(&connection).unwrap().actor = Some(Actor {
+        let client = self.core.clients.get_mut(&connection).unwrap();
+        client.scope = format!("agent:{pane}");
+        client.actor = Some(Actor {
             role: Role::Agent,
             client: "test".into(),
             device_id: None,
@@ -489,6 +493,49 @@ fn agent_list_names_the_terminals_of_every_workspace_with_the_workspace() {
 }
 
 #[test]
+fn a_message_that_may_be_for_a_terminal_reads_what_the_terminals_run_first() {
+    let mut rig = Rig::new();
+    let sender = rig.agent_binding("chief");
+    insert_agent_pane(&mut rig.core, &rig.directory, "peer", WORKSPACE);
+    let (terminal, instance) = rig.terminal("Builder");
+    let send = |rig: &mut Rig, target: Value, key: &str| {
+        let mut params = json!({"text":"hello","idempotencyKey":key});
+        let fields = params.as_object_mut().unwrap();
+        fields.extend(target.as_object().unwrap().clone());
+        let outcome = rig
+            .core
+            .agent_peer(&sender, method::AGENT_MESSAGE, &params)?;
+        match outcome {
+            Outcome::Offload(offload) => offload.run_inline(&mut rig.core),
+            outcome => Ok(outcome),
+        }
+    };
+    // No terminal has the name: nothing is asked.
+    send(&mut rig, json!({"targetPaneId":"peer"}), "to-peer").unwrap();
+    assert_eq!(rig.programs.asked(), 0);
+
+    // Nobody had read the terminal, which runs a harness.
+    rig.programs.set(
+        &instance,
+        vec![program(12, "/nowhere/bin/opencode", &["opencode"])],
+    );
+    assert_eq!(rig.harness_of(&terminal), None);
+    let sent = send(&mut rig, json!({"targetName":"builder"}), "to-builder").unwrap();
+    let Outcome::Reply(sent) = sent else {
+        panic!("expected a reply");
+    };
+    assert_eq!(sent["delivery"], "held");
+    assert_eq!(rig.programs.asked(), 1);
+
+    // The harness left since: the message is refused, not stored for a shell.
+    rig.programs
+        .set(&instance, vec![program(1, "/bin/zsh", &["zsh"])]);
+    rig.advance(FRESH_MS);
+    assert!(send(&mut rig, json!({"targetPaneId":terminal}), "to-shell").is_err());
+    rig.finish();
+}
+
+#[test]
 fn a_supervisor_that_does_not_list_the_feature_is_never_asked() {
     let (mut rig, pane, _) =
         Rig::watching(vec![program(12, "/nowhere/bin/opencode", &["opencode"])]);
@@ -665,5 +712,33 @@ fn a_process_that_is_adopted_is_read_once_so_a_running_idle_harness_is_labelled(
     };
     rig.core.adopt(&pane, &process).unwrap();
     assert!(rig.core.foreground().printed.contains(&pane));
+    rig.finish();
+}
+
+#[test]
+fn the_version_of_an_npm_install_is_read_once_and_stays_while_the_pane_prints() {
+    let folder = crate::test_paths::scratch_folder("npm-pane");
+    let run = |version, pid| stuck_disk::installed(&folder, "@opencode/cli", version, pid);
+
+    let (mut rig, pane, instance) = Rig::scanned(run("2.2.5", 12));
+    let version = |rig: &Rig| rig.harness_of(&pane).unwrap().version;
+    assert_eq!(version(&rig).as_deref(), Some("2.2.5"));
+    // It is what the process was started with, whatever the package says by now.
+    run("2.2.6", 12);
+    rig.rescan(&pane);
+    assert_eq!(rig.programs.asked(), 2);
+    assert_eq!(version(&rig).as_deref(), Some("2.2.5"));
+    // The person puts it aside for the shell, and takes it up again.
+    rig.programs
+        .set(&instance, vec![program(1, "/bin/zsh", &["zsh"])]);
+    rig.rescan(&pane);
+    assert_eq!(rig.harness_of(&pane), None);
+    rig.programs.set(&instance, run("2.2.6", 12));
+    rig.rescan(&pane);
+    assert_eq!(version(&rig).as_deref(), Some("2.2.5"));
+    // The harness is started again.
+    rig.programs.set(&instance, run("2.2.6", 13));
+    rig.rescan(&pane);
+    assert_eq!(version(&rig).as_deref(), Some("2.2.6"));
     rig.finish();
 }

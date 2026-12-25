@@ -3,8 +3,10 @@
 
 use super::tests::*;
 use crate::{
-    Command, Effect, Event, State, layout,
-    testing::{pane, pane_json, stored_layout},
+    Command, Effect, Event, State,
+    editor::{Because, Unsent},
+    layout,
+    testing::{answer, fail_write, pane, pane_json, stored_layout, workspace},
 };
 use serde_json::json;
 use soyeht_protocol::{EventName, Pane, WorkspacePaneLayoutAxis};
@@ -37,11 +39,17 @@ fn two_editors(more: Vec<Pane>) -> State {
     editors_beside(2, more)
 }
 
-#[test]
-fn closing_a_tab_waits_for_the_edits_and_hands_the_view_to_the_tab_before_it() {
-    let mut state = two_editors(Vec::new());
+/// Two tabs, `a.rs` and `b.rs`, whose pages have been read.
+pub(super) fn two_read(more: Vec<Pane>) -> State {
+    let mut state = two_editors(more);
     state.apply(read("a", "e1", 1, 0, &["a"], 1));
     state.apply(read("b", "e2", 1, 0, &["b"], 1));
+    state
+}
+
+#[test]
+fn closing_a_tab_waits_for_the_edits_and_hands_the_view_to_the_tab_before_it() {
+    let mut state = two_read(Vec::new());
     state.focus_pane("e1");
     state.focus_pane("e2");
     assert_eq!(
@@ -56,8 +64,9 @@ fn closing_a_tab_waits_for_the_edits_and_hands_the_view_to_the_tab_before_it() {
             .iter()
             .all(|effect| !matches!(effect, Effect::Send(Command::ClosePane { .. })))
     );
-    assert!(closing.contains(&Effect::FocusPane("e1".into())));
-    let acknowledged = state.apply(written("b", "e2", 2, 1));
+    // And the view stays on it until then.
+    assert!(!closing.contains(&Effect::FocusPane("e1".into())));
+    let acknowledged = answer(&mut state, written("b", "e2", 2, 1));
     assert!(acknowledged.contains(&Effect::Send(Command::ClosePane {
         pane_id: "e2".into()
     })));
@@ -75,7 +84,7 @@ fn closing_the_pane_of_an_editor_waits_for_its_edits_and_any_other_pane_closes_a
     assert_eq!(state.close_pane_effects("t1"), [close("t1")]);
     state.editors.insert("e1", "x");
     assert!(!state.close_pane_effects("e1").contains(&close("e1")));
-    let acknowledged = state.apply(written("a", "e1", 2, 1));
+    let acknowledged = answer(&mut state, written("a", "e1", 2, 1));
     assert!(acknowledged.contains(&close("e1")));
     // A tab with nothing unsent goes at once, and a pane the replica does not know is left to
     // the engine to refuse.
@@ -107,11 +116,15 @@ fn a_refused_write_does_not_keep_the_pane_because_the_text_is_read_again() {
     });
     assert!(!state.close_pane_effects("e1").contains(&close));
 
-    let refused = state.apply(Event::Editor(super::EditorEvent::Failed(
-        super::Failure::Edit("a".into()),
-    )));
-    assert!(refused.contains(&close), "{refused:?}");
-    state.apply(read("a", "e1", 1, 0, &["a"], 1));
+    // What the engine refuses stays in the pane, which does not close: not then, and not when
+    // the person gives the text up later.
+    let refused = fail_write(&mut state, "a", Unsent::Refused(Because::Other));
+    assert!(!refused.contains(&close), "{refused:?}");
+    let file = state.editors.file_of_pane_mut("e1").unwrap();
+    file.ask_discard();
+    let (ask, _) = current_reads(&file.answer_discard(true))[0];
+    let discarded = state.apply(current(ask, read("a", "e1", 1, 0, &["a"], 1)));
+    assert!(!discarded.contains(&close), "{discarded:?}");
     assert_eq!(page(&state), "a");
 }
 
@@ -125,10 +138,13 @@ fn closing_a_workspace_waits_for_the_edits_of_its_documents() {
         })
     };
     // A workspace with nothing unsent goes at once, whichever it is.
-    assert_eq!(state.close_workspace_effects("other"), [close("other")]);
+    assert_eq!(
+        state.close_workspace_effects("other", &[]),
+        [close("other")]
+    );
     state.editors.insert("e1", "x");
-    assert!(state.close_workspace_effects("w").is_empty());
-    let acknowledged = state.apply(written("a", "e1", 2, 1));
+    assert!(state.close_workspace_effects("w", &[]).is_empty());
+    let acknowledged = answer(&mut state, written("a", "e1", 2, 1));
     assert!(acknowledged.contains(&close("w")), "{acknowledged:?}");
     // It was sent once: the next answer has nothing left to release.
     let later = state.apply(saved("a", "e1", 2, 1));
@@ -140,9 +156,9 @@ fn a_close_that_waited_for_edits_is_not_made_on_the_next_connection() {
     let mut state = two_editors(Vec::new());
     state.apply(read("a", "e1", 1, 0, &["a"], 1));
     state.editors.insert("e1", "x");
-    assert!(state.close_workspace_effects("w").is_empty());
+    assert!(state.close_workspace_effects("w", &[]).is_empty());
     state.apply(Event::Disconnected("lost".into()));
-    let acknowledged = state.apply(written("a", "e1", 2, 1));
+    let acknowledged = answer(&mut state, written("a", "e1", 2, 1));
     assert!(
         !acknowledged
             .iter()
@@ -188,10 +204,8 @@ fn every_editor_pane_of_a_workspace_shares_one_slot_that_shows_the_active_tab() 
     assert_eq!(shown(&state), ["e1", "t1"]);
 }
 
-#[test]
-fn opening_a_file_adds_its_pane_focuses_it_and_shows_its_page() {
-    let mut state = State::default();
-    state.apply(Event::Connected(snapshot(Vec::new(), Vec::new())));
+/// The engine's answer that opened a file in workspace `w`, in the pane `e9`.
+fn opened_in_e9() -> Event {
     let opened = serde_json::from_value(json!({
         "file": doc("main", "e9", 1, 2, false),
         "pane": serde_json::to_value(pane("e9", "w", "editor")).unwrap(),
@@ -204,11 +218,41 @@ fn opening_a_file_adds_its_pane_focuses_it_and_shows_its_page() {
         }
     }))
     .unwrap();
-    let effects = state.apply(Event::Editor(super::EditorEvent::Opened(Box::new(opened))));
+    Event::Editor(super::EditorEvent::Opened(Box::new(opened)))
+}
+
+#[test]
+fn opening_a_file_adds_its_pane_focuses_it_and_shows_its_page() {
+    let mut state = State::default();
+    state.apply(Event::Connected(snapshot(Vec::new(), Vec::new())));
+    let effects = state.apply(opened_in_e9());
     assert!(effects.contains(&Effect::FocusPane("e9".into())));
     assert!(state.panes().iter().any(|pane| pane.pane_id == "e9"));
     let file = state.editors.file_of_pane("e9").unwrap();
     assert_eq!(file.page.as_ref().unwrap().text(1), "world");
+}
+
+#[test]
+fn a_file_that_opens_after_the_person_went_elsewhere_does_not_pull_the_window() {
+    let mut state = State::default();
+    let mut connected = snapshot(Vec::new(), Vec::new());
+    connected.workspaces.push(workspace("x"));
+    state.apply(Event::Connected(connected));
+    state.select_workspace("x");
+
+    let effects = state.apply(opened_in_e9());
+
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::FocusPane(_)))
+    );
+    assert_eq!(state.selected_workspace_id().as_deref(), Some("x"));
+    state.select_workspace("w");
+    assert_eq!(
+        state.focused_pane().map(|pane| pane.pane_id.as_str()),
+        Some("e9")
+    );
 }
 
 /// What the engine asks of a stored layout (`workspace.layout.set`): the editor panes share one

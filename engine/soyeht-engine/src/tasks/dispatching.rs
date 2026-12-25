@@ -1,10 +1,7 @@
 //! Durable routing from task reservation to an agent pane.
 
 use super::{
-    api::parameters,
-    dispatch_checks::preflight,
-    events, looping, next_version, poll_once,
-    worktree::{self, PreparedWorktree, WorktreePort},
+    api::parameters, dispatch_checks::preflight, events, looping, next_version, poll_once, worktree,
 };
 use crate::{
     agents::{
@@ -18,7 +15,7 @@ use crate::{
     dispatch::Outcome,
     errors::{self, Result},
     model::{self, RunningPane},
-    offload::{Offload, SharedPort},
+    offload::Offload,
     panes::persist_new_pane,
     ports::StorePort,
 };
@@ -49,21 +46,6 @@ struct NewExecutor {
 
 /// A `wt list` and a `wt switch`, plus a wait behind other `wt` users.
 const WORKTREE_TIMEOUT: Duration = Duration::from_secs(300);
-
-/// A reserved dispatch whose worktree `wt` creates off the Core lock.
-struct WorktreeRequest {
-    repository: PathBuf,
-    branch: String,
-    reserved: DispatchCheckpoint,
-    worktrees: SharedPort<dyn WorktreePort>,
-}
-
-impl WorktreeRequest {
-    fn prepare(&self) -> Result<PreparedWorktree> {
-        self.worktrees
-            .with(|port| port.prepare(&self.repository, &self.branch))
-    }
-}
 
 pub(crate) struct TaskDispatchChange {
     current: Task,
@@ -148,20 +130,21 @@ impl Core {
         task_id: &str,
         result: Value,
     ) -> Result<Outcome> {
-        let Some(request) = self.worktree_request(workspace, task_id)? else {
+        let Some(request) = worktree_step::request(self, workspace, task_id)? else {
             self.advance_dispatches_for(workspace, task_id)?;
             retry::failure(self, workspace, task_id)?;
             return Ok(Outcome::Reply(result));
         };
-        let (workspace, task_id) = (workspace.to_owned(), task_id.to_owned());
+        let claimed = super::api::task(&self.store, workspace, task_id)?;
         let reserved = request.reserved.clone();
         Ok(Outcome::Offload(Offload::new(
             "Task worktree creation timed out",
             WORKTREE_TIMEOUT,
             move || request.prepare(),
             move |core, prepared| {
-                core.record_worktree(&workspace, &task_id, reserved, prepared?)?;
-                core.advance_dispatches_for(&workspace, &task_id)?;
+                worktree_step::record(core, &claimed, reserved, prepared)?
+                    .map_err(errors::Error::RecordedRpc)?;
+                core.advance_dispatches_for(&claimed.workspace_id, &claimed.task_id)?;
                 Ok(Outcome::Reply(result))
             },
         )))
@@ -335,7 +318,7 @@ impl Core {
             return unowned::end(self, workspace, task_id, &pane_id, checkpoint);
         }
         if checkpoint.stage == "reserved" {
-            return self.prepare_dispatch_worktree(workspace, task_id);
+            return worktree_step::prepare(self, &task);
         }
         if checkpoint.stage == "worktree_created" {
             if self.ptyd.is_none() {
@@ -356,75 +339,6 @@ impl Core {
             self.accept_task_prompt(task, checkpoint)?;
         }
         Ok(())
-    }
-
-    /// Creates the task's worktree off the Core lock (ADR 0079), records it,
-    /// and continues the dispatch under the lock on a later tick.
-    fn prepare_dispatch_worktree(&mut self, workspace: &str, task_id: &str) -> Result<()> {
-        let Some(request) = self.worktree_request(workspace, task_id)? else {
-            return Ok(());
-        };
-        let (workspace, task_id) = (workspace.to_owned(), task_id.to_owned());
-        let reserved = request.reserved.clone();
-        self.spawn_background(
-            format!("task_dispatch:{workspace}:{task_id}"),
-            move || request.prepare(),
-            move |core, prepared| match core
-                .record_worktree(&workspace, &task_id, reserved, prepared?)?
-            {
-                Some(checkpoint) => {
-                    core.advance_task_dispatch(&workspace, &task_id, checkpoint, None)
-                }
-                None => Ok(()),
-            },
-        )
-    }
-
-    /// The worktree a dispatch still waits for, if its checkpoint is reserved.
-    fn worktree_request(&self, workspace: &str, task_id: &str) -> Result<Option<WorktreeRequest>> {
-        let Some(reserved) = self
-            .store
-            .dispatch_checkpoint(workspace, task_id)
-            .map_err(errors::storage)?
-            .filter(|checkpoint| checkpoint.stage == "reserved")
-        else {
-            return Ok(None);
-        };
-        let branch = reserved
-            .branch
-            .clone()
-            .ok_or_else(|| errors::internal("Dispatch checkpoint has no branch"))?;
-        Ok(Some(WorktreeRequest {
-            repository: PathBuf::from(model::workspace(&self.store, workspace)?.path),
-            branch,
-            reserved,
-            worktrees: self.worktrees.clone(),
-        }))
-    }
-
-    /// Records a created worktree unless the dispatch moved on meanwhile.
-    fn record_worktree(
-        &mut self,
-        workspace: &str,
-        task_id: &str,
-        reserved: DispatchCheckpoint,
-        prepared: PreparedWorktree,
-    ) -> Result<Option<DispatchCheckpoint>> {
-        let current = self
-            .store
-            .dispatch_checkpoint(workspace, task_id)
-            .map_err(errors::storage)?;
-        if current.as_ref() != Some(&reserved) {
-            return Ok(None);
-        }
-        let mut checkpoint = reserved;
-        checkpoint.stage = "worktree_created".into();
-        checkpoint.worktree_path = Some(prepared.path);
-        checkpoint.branch = Some(prepared.branch);
-        self.store
-            .record_dispatch_checkpoint(workspace, task_id, &checkpoint)
-            .map_err(errors::storage)?;
-        Ok(Some(checkpoint))
     }
 }
 
@@ -730,12 +644,13 @@ impl Core {
             pane_id: pane_id.clone(),
         };
         let text = worktree::first_prompt(&request, &checkpoint)?;
-        let prompt_id = format!(
-            "task:{}:{}:{}",
-            current.workspace_id, current.task_id, current.current_attempt
-        );
         let mut state = self.agent_state(&pane_id)?;
-        state.enqueue_identified(prompt_id, text, PromptOrigin::Automatic, self.timestamp())?;
+        state.enqueue_identified(
+            first_prompt_id(&current),
+            text,
+            PromptOrigin::Automatic,
+            self.timestamp(),
+        )?;
         let mut updated = current.clone();
         updated.version = next_version(&updated)?;
         updated.executor = Some(request.preset);
@@ -777,6 +692,14 @@ impl Core {
     }
 }
 
+/// The id of the first prompt of the attempt `task` is on.
+pub(super) fn first_prompt_id(task: &Task) -> String {
+    format!(
+        "task:{}:{}:{}",
+        task.workspace_id, task.task_id, task.current_attempt
+    )
+}
+
 fn claimed_events(task: &Task, movement: &TaskMove, pane: &str) -> Vec<(String, Value)> {
     vec![
         events::moved(task, movement),
@@ -789,6 +712,7 @@ fn claimed_events(task: &Task, movement: &TaskMove, pane: &str) -> Vec<(String, 
 mod pane;
 mod retry;
 mod unowned;
+mod worktree_step;
 
 pub(crate) use retry::DispatchRetries;
 

@@ -8,13 +8,24 @@ struct NewPaneSheet: View {
   let workspaceId: String?
   /// The workspace the new pane must join (a split's), else the folder's workspace.
   let slotWorkspaceId: String?
+  /// Where the pane will be drawn, and the place a split holds for it: a terminal starts at the
+  /// size it will have there.
+  let room: NewTerminalRoom
+  let slot: PaneLayoutProvisionalInsertion
   @Binding var mode: PaneMode
   let onCancel: () -> Void
   let onCreated: (String, PaneLayoutKind) -> Void
   @State private var form = NewPaneForm()
   @State private var showsAgentPicker = false
   @State private var submitting = false
+  /// The person asked for the pane while it could not be made.
+  @State private var refused = false
+  @State private var promptWidth = Double.infinity
   @FocusState private var promptFocused: Bool
+  /// The prompt takes the keyboard when it first appears, and after the person asks for an agent here:
+  /// not when it is drawn again while they type in a pane beside the form.
+  @State private var asksForPrompt = true
+  @Environment(PaneMenuAvailability.self) private var menu
 
   /// The form with the kind the mode switch shows.
   private var current: NewPaneForm {
@@ -23,11 +34,15 @@ struct NewPaneSheet: View {
     value.workspaceId = slotWorkspaceId
     return value
   }
-  private var canCreate: Bool {
-    current.canCreate(harnesses: client.harnesses, submitting: submitting)
+  private var refusal: String? {
+    current.refusal(
+      harnesses: client.harnesses, engineAnswers: menu.engineAnswers,
+      choosesFolders: client.sharesHostFiles)
   }
+  private var canCreate: Bool { !submitting && refusal == nil }
   private var catalogue: AgentCatalogue? { client.agentCatalogues[form.harness] }
   private var effortOption: ConfigOption? { client.effortOption(harness: form.harness) }
+  private var hintRoom: Double? { NewPanePromptLayout.shortcutHintRoom(fieldWidth: promptWidth) }
 
   var body: some View {
     VStack(spacing: MacTheme.Space.x8) {
@@ -62,9 +77,13 @@ struct NewPaneSheet: View {
                   .font(MacTheme.ui(MacTheme.TypeScale.body))
                   .foregroundStyle(MacTheme.ink)
                   .focused($promptFocused)
+                  .onAppear {
+                    if asksForPrompt { promptFocused = true }
+                    asksForPrompt = false
+                  }
                   // Return creates the pane, as it sends in the agent's own composer.
                   .onSubmit(create)
-                  .padding(.trailing, PaneLayoutContentMetrics.newPanePromptTrailingInset)
+                  .padding(.trailing, hintRoom ?? 0)
                   .keepsHostPathsOut(of: $form.prompt, for: client)
                   .accessibilityLabel("Ask anything")
                   .accessibilityHint("Type the first message for the new agent")
@@ -72,23 +91,33 @@ struct NewPaneSheet: View {
                   Text("Ask anything. Choose a directory and an agent below.")
                     .font(MacTheme.ui(MacTheme.TypeScale.body))
                     .foregroundStyle(MacTheme.muted)
+                    .padding(.trailing, hintRoom ?? 0)
                     .allowsHitTesting(false)
                 }
                 HStack {
                   Spacer()
                   Button("⌘⇧C") { promptFocused = true }
                     .buttonStyle(.plain)
-                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                    .overlayShortcut(EditorShortcut(key: "c", shift: true)) { promptFocused = true }
                     .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
                     .foregroundStyle(MacTheme.muted)
                     .accessibilityLabel("Focus new agent message")
+                    // Not drawn where it does not fit; its shortcut still works.
+                    .opacity(hintRoom == nil ? 0 : 1)
+                    .allowsHitTesting(hintRoom != nil)
                 }
+              }
+              .onGeometryChange(for: Double.self) {
+                Double($0.size.width)
+              } action: {
+                promptWidth = $0
               }
               .contentShape(Rectangle())
               .onTapGesture { promptFocused = true }
             } else {
               HStack(alignment: .top) {
-                Text(current.terminalNote(harnesses: client.harnesses))
+                // Why it cannot open is `refusal`, under the form.
+                Text(TerminalHarnessModel.summary(client.harnesses, chosen: form.terminalHarness))
                   .font(MacTheme.ui(MacTheme.TypeScale.body))
                   .foregroundStyle(MacTheme.muted)
                 Spacer()
@@ -111,7 +140,9 @@ struct NewPaneSheet: View {
                       harnesses: client.harnesses, catalogue: catalogue),
                     detail: form.effort.capitalized)
                 }
-                .popover(isPresented: $showsAgentPicker, arrowEdge: .bottom) { agentPicker }
+                .popover(isPresented: $showsAgentPicker, arrowEdge: .bottom) {
+                  agentPicker.ignoresStrayKeys()
+                }
               } else {
                 terminalHarnessPicker
               }
@@ -121,7 +152,7 @@ struct NewPaneSheet: View {
               }
               .buttonStyle(.plain)
               .disabled(!canCreate)
-              .keyboardShortcut(.return, modifiers: [.command, .shift])
+              .overlayShortcut(EditorShortcut(key: "\r", shift: true), action: create)
             }
           }
           .padding(EdgeInsets(top: 14, leading: 16, bottom: 12, trailing: 16))
@@ -131,9 +162,9 @@ struct NewPaneSheet: View {
 
           metadata
             .frame(height: PaneLayoutContentMetrics.newPaneMetadataHeight)
-          if !client.sharesHostFiles && form.directory.isEmpty {
-            Text(directoryHelp).font(MacTheme.ui(MacTheme.TypeScale.small))
-              .foregroundStyle(MacTheme.muted)
+          if let refusal {
+            Text(refusal).font(MacTheme.ui(MacTheme.TypeScale.small))
+              .foregroundStyle(refused ? MacTheme.danger : MacTheme.muted)
           }
           ViewThatFits(in: .horizontal) {
             modeSwitch(horizontal: true)
@@ -158,6 +189,8 @@ struct NewPaneSheet: View {
       selectFirstHarness()
       selectWorkspaceDirectory()
     }
+    .overlayReturn(action: create)
+    .onChange(of: refusal) { _, _ in refused = false }
     .onChange(of: HarnessPickerModel.availabilityKeys(client.harnesses)) { _, _ in
       selectFirstHarness()
     }
@@ -196,7 +229,7 @@ struct NewPaneSheet: View {
     mode = mode == .agent ? .terminal : .agent
     if mode == .agent {
       showsAgentPicker = true
-      promptFocused = true
+      asksForPrompt = true
     }
   }
 
@@ -314,12 +347,15 @@ struct NewPaneSheet: View {
   }
 
   private func create() {
-    guard canCreate else { return }
+    guard canCreate else {
+      refused = refusal != nil
+      return
+    }
     let request = current
     submitting = true
     Task { @MainActor in
       do {
-        let paneId = try await client.createPane(request)
+        let paneId = try await client.createPane(request, room: room, slot: slot)
         onCreated(paneId, PaneLayoutKind(mode: mode))
         if request.kind == .agent, !request.firstPrompt.isEmpty {
           client.sendFirstPrompt(paneId, text: request.firstPrompt)

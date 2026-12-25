@@ -7,8 +7,9 @@ import SwiftUI
 import UserNotifications
 import os
 
-@main @MainActor
+@MainActor
 struct SoyehtMacApp: App {
+  @NSApplicationDelegateAdaptor private var quitDelegate: QuitDelegate
   @State private var client: EngineClient
   @State private var machines: MachineRegistry
   @State private var themeStore = SoyehtThemeStore.shared
@@ -16,35 +17,50 @@ struct SoyehtMacApp: App {
   @State private var editorInputPreferences = EditorInputPreferences()
   @State private var webLinkPreferences = WebLinkPreferences()
   @State private var engineService = EngineServiceSetup()
-  @State private var appRelocation = AppRelocation()
+  private static let quitRule = QuitRule(ask: QuitDelegate.ask)
+  @State private var appRelocation = AppRelocation(quitting: SoyehtMacApp.quitRule)
   @State private var updateChecker = UpdateChecker()
   @State private var diagnosticsCopy = DiagnosticsCopy()
   @State private var crashNotice = CrashNotice()
+  @State private var appUninstall = AppUninstall(quitting: SoyehtMacApp.quitRule)
   @State private var paneMenu = PaneMenuAvailability()
   private let webHost: MacWebHost
+  /// Held while the app runs, so that an uninstall asked from elsewhere waits for it to close.
+  private let windowMark = WindowMark.announce()
 
   init() {
+    SheetsNeverPreventQuit.install()
     let host = MacWebHost()
     let client = EngineClient(webHost: host)
     host.bind(client)
+    // The only registration of the power helper that touches the system. It registers after the
+    // person turns keep-awake on at this Mac and the engine says the lid needs it, or when the
+    // person clicks the approval button; never at launch.
+    client.power.helper = .forTheApp()
     webHost = host
     _client = State(initialValue: client)
     // The machines of this window are created once, here, with the one place the app starts `ssh`.
-    _machines = State(initialValue: Self.makeMachines(local: client))
+    let machines = Self.makeMachines(local: client)
+    _machines = State(initialValue: machines)
+    Self.quitRule.clients = { machines.clients }
     MacTheme.registerFonts()
+    FieldEditorSelection.install()
     DictationEngineStore.shared.install(DictationCatalogue.registry)
     AvatarVoiceKit.installCatalogues()
   }
 
+  private static let mainWindow = "main"
+
   private static func makeMachines(local: EngineClient) -> MachineRegistry {
     MachineRegistry(
       local: local,
-      store: FileMachineStore(url: ActiveProfile.dataDirectory.appending(path: "machines.json")),
+      store: FileMachineStore(
+        url: ActiveProfile.dataDirectory.appending(path: ClientPolicy.savedMachinesFile)),
       launcher: SSHProcessLauncher(), vault: KeychainMachineVault(), wake: SystemWakeSignals())
   }
 
   var body: some Scene {
-    Window(ActiveProfile.windowTitle, id: "main") {
+    Window(ActiveProfile.windowTitle, id: Self.mainWindow) {
       #if SOYEHT_PERFORMANCE_METER
         if let options = EditorPerformanceFixture.requestedOptions() {
           Color.clear.onAppear {
@@ -64,40 +80,31 @@ struct SoyehtMacApp: App {
       CommandGroup(replacing: .newItem) {}
       CommandGroup(after: .appInfo) {
         if appRelocation.canMove {
-          Button(ClientPolicy.appMoveMenu) { Task { await appRelocation.move() } }
+          WindowCommandItem(paneMenu, ClientPolicy.appMoveMenu, .showsSheet) {
+            Task { await appRelocation.move() }
+          }
+        }
+        if appUninstall.isAvailable {
+          UninstallMenuItem(uninstall: appUninstall, menu: paneMenu, window: Self.mainWindow)
         }
       }
       CommandGroup(after: .toolbar) {
-        Button("Command Palette") {
-          NotificationCenter.default.post(
-            name: .showSoyehtEditorPalette, object: EditorPaletteMode.commands)
-        }
-        .keyboardShortcut("p", modifiers: [.command, .shift])
-        Button("Open File") {
-          NotificationCenter.default.post(
-            name: .showSoyehtEditorPalette, object: EditorPaletteMode.files)
-        }
-        .keyboardShortcut("p", modifiers: .command)
-        Button("Search Project") {
-          NotificationCenter.default.post(
-            name: .showSoyehtEditorPalette, object: EditorPaletteMode.project)
-        }
-        .keyboardShortcut("f", modifiers: [.command, .shift])
-        Button("Go to Line") {
-          NotificationCenter.default.post(
-            name: .showSoyehtEditorPalette, object: EditorPaletteMode.line)
-        }
-        .keyboardShortcut("g", modifiers: .control)
+        paletteCommand("Command Palette", .commands, .init("p", modifiers: [.command, .shift]))
+        paletteCommand("Open File", .files, .init("p", modifiers: .command))
+        paletteCommand("Search Project", .project, .init("f", modifiers: [.command, .shift]))
+        paletteCommand("Go to Line", .line, .init("g", modifiers: .control))
         Divider()
-        Button("Toggle App Bar") {
+        WindowCommandItem(
+          paneMenu, "Toggle App Bar", .changesWindow, .init("b", modifiers: [.command, .shift])
+        ) {
           NotificationCenter.default.post(name: .toggleSoyehtAppBar, object: nil)
         }
-        .keyboardShortcut("b", modifiers: [.command, .shift])
         // Zed's project panel key. The visible editor toggles its workspace's panel.
-        Button("Toggle Project Panel") {
+        WindowCommandItem(
+          paneMenu, "Toggle Project Panel", .changesWindow, Self.keyboardShortcut(.projectPanel)
+        ) {
           NotificationCenter.default.post(name: .toggleSoyehtProjectPanel, object: nil)
         }
-        .keyboardShortcut(Self.keyboardShortcut(.projectPanel))
         // Cmd+Option+Z: a key equivalent, never text (see `EditorShortcut.softWrap`).
         Toggle(
           "Soft Wrap",
@@ -106,13 +113,18 @@ struct SoyehtMacApp: App {
             set: { editorInputPreferences.setSoftWrap($0) })
         )
         .keyboardShortcut(Self.keyboardShortcut(.softWrap))
-        Button("Switch Dictation Engine", action: Self.switchDictationEngine)
-          .keyboardShortcut(DictationShortcut.key, modifiers: DictationShortcut.modifiers)
-        Button("Needs You") {
+        // It may open Preferences, on the install step of an engine.
+        WindowCommandItem(
+          paneMenu, "Switch Dictation Engine", .showsOverlay(.preferences),
+          .init(DictationShortcut.key, modifiers: DictationShortcut.modifiers),
+          action: Self.switchDictationEngine)
+        WindowCommandItem(
+          paneMenu, "Needs You", .showsOverlay(.needsYou),
+          .init(KeyEquivalent(NeedsYouPolicy.shortcutKey), modifiers: [.command, .shift])
+        ) {
           NotificationCenter.default.post(name: .showSoyehtNeedsYou, object: nil)
         }
-        .keyboardShortcut(KeyEquivalent(NeedsYouPolicy.shortcutKey), modifiers: [.command, .shift])
-        Button("Avatar of This Workspace…") {
+        WindowCommandItem(paneMenu, "Avatar of This Workspace…", .showsSheet) {
           NotificationCenter.default.post(name: .showSoyehtAvatarSettings, object: nil)
         }
         Divider()
@@ -126,12 +138,16 @@ struct SoyehtMacApp: App {
         workspaceViewCommand("Presentations", destination: .presentations, key: "8")
         workspaceViewCommand("Screenplays", destination: .screenplays, key: "9")
       }
+      // The app ships no help book and the contracts name no documentation address: the
+      // system's item could only say that help is not available.
+      CommandGroup(replacing: .help) {}
       PaneCommands(menu: paneMenu)
       CommandGroup(replacing: .appSettings) {
-        Button("Preferences…") {
+        WindowCommandItem(
+          paneMenu, "Preferences…", .showsOverlay(.preferences), .init(",", modifiers: .command)
+        ) {
           NotificationCenter.default.post(name: .showSoyehtPreferences, object: nil)
         }
-        .keyboardShortcut(",", modifiers: .command)
       }
     }
   }
@@ -161,7 +177,11 @@ struct SoyehtMacApp: App {
       .task { await appRelocation.removeLeftovers() }
       .task { await crashNotice.start() }
       .modifier(
-        AppQuestions(relocation: appRelocation, engineService: engineService, client: client))
+        AppQuestions(relocation: appRelocation, engineService: engineService, client: client)
+      )
+      .modifier(QuitWiring(delegate: quitDelegate, rule: Self.quitRule))
+      .uninstallSheet(appUninstall, client: client, machines: machines)
+      .questionsNeverHoldQuit()
   }
 
   /// Cycles the installed engines. With only one installed, the install step of another opens
@@ -183,10 +203,17 @@ struct SoyehtMacApp: App {
   private func workspaceViewCommand(
     _ title: String, destination: WorkspaceDestination, key: KeyEquivalent
   ) -> some View {
-    Button(title) {
+    WindowCommandItem(paneMenu, title, .changesWindow, .init(key, modifiers: .command)) {
       NotificationCenter.default.post(name: .selectSoyehtWorkspaceView, object: destination)
     }
-    .keyboardShortcut(key, modifiers: .command)
+  }
+
+  private func paletteCommand(
+    _ title: String, _ mode: EditorPaletteMode, _ shortcut: KeyboardShortcut
+  ) -> some View {
+    WindowCommandItem(paneMenu, title, .showsOverlay(.editorPalette), shortcut) {
+      NotificationCenter.default.post(name: .showSoyehtEditorPalette, object: mode)
+    }
   }
 }
 

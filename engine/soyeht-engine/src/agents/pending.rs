@@ -1,6 +1,6 @@
 use crate::{
     core::Core,
-    dispatch::Outcome,
+    dispatch::{Outcome, uses_native_rpc_result},
     errors::{self, Result},
     model::{self, Waiter},
 };
@@ -29,6 +29,22 @@ impl Completion {
 }
 
 impl Core {
+    /// The reply that carries `result`, or for a method the harness itself answers, the wait for
+    /// its answer.
+    pub(crate) fn answered(
+        &mut self,
+        connection: &str,
+        request_id: Value,
+        method: &str,
+        params: &Value,
+        result: Value,
+    ) -> Result<Outcome> {
+        if uses_native_rpc_result(method) {
+            return self.native_rpc_result(connection, request_id, method, params, result);
+        }
+        Ok(Outcome::Reply(result))
+    }
+
     pub fn native_rpc_result(
         &mut self,
         connection: &str,

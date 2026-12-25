@@ -39,8 +39,15 @@ struct EditorNativeViewport: NSViewRepresentable {
   var softWrap = false
   @Environment(\.askToClosePane) private var askToClosePane
   var onToggleSoftWrap: (() -> Void)? = nil
+  var onDiscardRefusedEdits: (() -> Void)? = nil
 
-  func makeCoordinator() -> Coordinator { Coordinator(self) }
+  func makeCoordinator() -> Coordinator {
+    client.editorViews.view(for: view.file.paneId) { Coordinator(self) }
+  }
+
+  static func dismantleNSView(_ hostView: EditorViewportHostView, coordinator: Coordinator) {
+    coordinator.parent.client.editorViews.left(coordinator.parent.view.file.paneId)
+  }
 
   func makeNSView(context: Context) -> EditorViewportHostView {
     context.coordinator.makeHostView()
@@ -48,6 +55,8 @@ struct EditorNativeViewport: NSViewRepresentable {
 
   func updateNSView(_ hostView: EditorViewportHostView, context: Context) {
     context.coordinator.parent = self
+    let textView = context.coordinator.textView
+    textView.keyboard.update(textView, context.environment.paneKeyboard)
     hostView.layoutSubtreeIfNeeded()
     context.coordinator.update(view)
   }
@@ -57,11 +66,13 @@ struct EditorNativeViewport: NSViewRepresentable {
     var parent: EditorNativeViewport
     /// TextKit 1 on purpose: a plain text view starts on TextKit 2, which lays out every line
     /// of the page before the first draw, and the editor measurements run on TextKit 1.
-    private let textView = EditorTextView(usingTextLayoutManager: false)
+    let textView = EditorTextView(usingTextLayoutManager: false)
+    let caret = EditorCaretKeeper()
+    let pager = EditorPager()
+    private var hostView: EditorViewportHostView?
     private weak var scrollView: NSScrollView?
     private var gutter: EditorLineGutter?
     private var renderedIdentity: String?
-    private var appliedNavigationId: String?
     private var viewportStart: UInt32 = 0
     /// The first line of the loaded page the text view holds (`EditorDisplayWindow`), and the
     /// page it was placed for.
@@ -74,16 +85,18 @@ struct EditorNativeViewport: NSViewRepresentable {
     private var renderedTo: UInt32 = 0
     /// The first line of the selections on screen, so the window keeps them.
     private var selectionFloorLine: UInt32?
+    /// Where a view that is new, or whose lines wrap anew, scrolls to once it has a size.
+    private var owedTop: EditorPlace.Top?
+    private var places: EditorPlaces { parent.client.editorPlaces }
     private var wholePageRequested = false
     private var updating = false
     private var language = EditorLanguage.plain_text
     private var vim = EditorVimMachine()
     private var wasVimEnabled = false
-    private var requestedViewportStart: UInt32?
-    /// True from an undo or redo request until its text is on screen; edits
-    /// wait so they are never computed against text the engine replaced.
-    private var replayingHistory = false
-    private var replayRendersAfterRevision: String?
+    /// Undo and redo, and the keys that wait until the text of one is on screen.
+    let history = EditorHistoryKeys()
+    /// While the engine refuses what was typed the text is only read, selected and copied.
+    private var takesNoEdit: Bool { !textView.isEditable }
     private var documentHeight: CGFloat = 0
     /// Rows of the loaded page; one per line unless soft wrap is on.
     private var wrapLayout = EditorWrapLayout(text: "", columns: nil)
@@ -97,21 +110,18 @@ struct EditorNativeViewport: NSViewRepresentable {
 
     #if SOYEHT_PERFORMANCE_METER
       var performanceTextView: EditorTextView { textView }
-      var onPerformanceViewportRequested: ((UInt32) -> Void)?
       var isPerformanceLoadingViewport = false
     #endif
 
     func makeHostView() -> EditorViewportHostView {
-      let scroll = NSScrollView()
-      scroll.drawsBackground = true
-      scroll.backgroundColor = NSColor(MacTheme.face)
-      scroll.hasVerticalScroller = true
-      scroll.hasHorizontalScroller = true
-      scroll.autohidesScrollers = true
-      scroll.borderType = .noBorder
-      scroll.documentView = textView
-      scroll.contentView.postsBoundsChangedNotifications = true
-      scroll.contentView.postsFrameChangedNotifications = true
+      if let hostView {
+        // The pane is drawn at another place: its new status bar and find bar know nothing yet.
+        editorFocusRequest = 0
+        textView.keyboard.drawnAnew()
+        selectionChanged()
+        return hostView
+      }
+      let scroll = NSScrollView.editorScrollView(holding: textView)
       NotificationCenter.default.addObserver(
         self, selector: #selector(visibleBoundsChanged(_:)),
         name: NSView.boundsDidChangeNotification, object: scroll.contentView)
@@ -123,7 +133,9 @@ struct EditorNativeViewport: NSViewRepresentable {
       let gutter = EditorLineGutter(scrollView: scroll, textView: textView)
       self.gutter = gutter
       scrollView = scroll
+      pager.shown = { [weak self] in self?.shownLines() }
       let host = EditorViewportHostView(scrollView: scroll, gutter: gutter)
+      hostView = host
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         self.renderedIdentity = nil
@@ -140,7 +152,9 @@ struct EditorNativeViewport: NSViewRepresentable {
       language = view.file.language
       textView.inputDelegate = self
       textView.onToggleSoftWrap = parent.onToggleSoftWrap
+      textView.onDiscardRefusedEdits = parent.onDiscardRefusedEdits
       textView.vimEnabled = parent.vimEnabled
+      textView.takeEdits(as: view)
       if wasVimEnabled, !parent.vimEnabled { vim.reset() }
       wasVimEnabled = parent.vimEnabled
       publishVimState()
@@ -148,10 +162,16 @@ struct EditorNativeViewport: NSViewRepresentable {
       updating = true
       defer { updating = false }
       let content =
-        "\(page.file.fileId):\(page.file.revision):\(diagnosticIdentity(view.diagnostics)):\(SoyehtThemeStore.shared.activeTheme.rawValue)"
+        "\(view.pageIdentity):\(diagnosticIdentity(view.diagnostics)):\(SoyehtThemeStore.shared.activeTheme.rawValue)"
+      caret.follow(page.file.fileId, in: parent.client)
+      pager.follow(page.file.fileId, in: parent.client)
+      history.follow(page.file.fileId, in: parent.client)
+      let drawing = caret.drawing(
+        of: view.pageRead, isOnScreen: renderedContent == content && renderedTo == page.toLine)
+      if drawing == .keepsText { return }
       let viewport = placeWindow(page, content: content, diagnostics: view.diagnostics)
       viewportStart = viewport.fromLine
-      if requestedViewportStart == page.fromLine { requestedViewportStart = nil }
+      pager.drew(page)
       gutter?.update(
         startLine: viewport.fromLine, markers: parent.diffMarkers,
         agentReviewLines: parent.agentReviewLines,
@@ -160,33 +180,27 @@ struct EditorNativeViewport: NSViewRepresentable {
       updateVirtualGeometry(viewport)
       let identity = "\(content):\(viewport.fromLine):\(viewport.toLine)"
       if renderedIdentity != identity {
-        let selection = textView.selectedRanges
-        let carried = EditorDisplayWindow.carried(
-          selection.map(\.rangeValue), text: textView.string, from: previousViewportStart,
-          into: viewport)
         guard let storage = textView.textStorage else { return }
+        let selections = caret.selections(
+          in: viewport, previous: selectedRanges, text: textView.string,
+          from: previousViewportStart, lineMove: view.lineMove)
         storage.setAttributedString(attributed(viewport, diagnostics: view.diagnostics))
         renderedIdentity = identity
         renderedContent = content
         renderedTo = viewport.toLine
         measureWrap()
         updateVirtualGeometry(viewport)
-        textView.selectedRanges =
-          carried.map { $0.map(NSValue.init(range:)) }
-          ?? selections(
-            afterLoading: viewport, previousStart: previousViewportStart, previous: selection)
+        textView.selectedRanges = selections.map(NSValue.init(range:))
         textView.needsDisplay = true
         gutter?.needsDisplay = true
         // The text under the caret changed, so the status bar must re-read it.
         selectionChanged()
       }
-      applyNavigation(viewport)
+      if drawing == .draws { applyNavigation(viewport) }
       applyFind(viewport)
-      if let before = replayRendersAfterRevision, viewport.file.revision != before {
-        replayRendersAfterRevision = nil
-        replayingHistory = false
-      }
-      requestViewportIfNeeded()
+      history.drew(page: view.pageRead, target: parent.navigationTarget?.id)
+      settleTop()
+      pager.needsPage()
       if windowTop(page) != displayTop, !textView.hasMarkedText() {
         DispatchQueue.main.async { [weak self] in self?.moveWindowIfNeeded() }
       }
@@ -227,9 +241,8 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func presentFind(replace: Bool) {
-      let range = textView.selectedRange()
-      let text = range.length > 0 ? (textView.string as NSString).substring(with: range) : nil
-      parent.find?.present(replace: replace, selection: selectedTextRange(), selectedText: text)
+      guard let find = parent.find else { return }
+      textView.openFind(find, replace: replace, selection: selectedTextRange())
     }
 
     func findNext(backward: Bool) {
@@ -250,6 +263,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     private func selectedTextRange() -> SoyehtProtocol.TextRange? {
+      if let away = caret.away { return SoyehtProtocol.TextRange(start: away, end: away) }
       let range = textView.selectedRange()
       guard let start = position(at: range.location),
         let end = position(at: NSMaxRange(range))
@@ -267,8 +281,28 @@ struct EditorNativeViewport: NSViewRepresentable {
     @objc private func visibleBoundsChanged(_ notification: Notification) {
       // A render has not scrolled to where it goes until it ends; it asks for its page then.
       guard !updating else { return }
+      settleTop()
       moveWindowIfNeeded()
-      requestViewportIfNeeded()
+      pager.needsPage()
+    }
+
+    private var shownTop: EditorPlace.Top? {
+      guard let bounds = scrollView?.contentView.bounds, bounds.height > 0, bounds.width > 0,
+        let shownViewport
+      else { return nil }
+      return EditorPlace.Top(
+        y: bounds.minY - PaneLayoutContentMetrics.editorTextInset, left: bounds.minX,
+        in: wrapLayout, fromLine: shownViewport.fromLine, lineHeight: Self.lineHeight)
+    }
+
+    /// Scrolls to the place that is owed, and remembers where the view is.
+    private func settleTop() {
+      guard let top = shownTop else { return }
+      guard let owed = owedTop else { return places.scroll(to: top, in: parent.view.file) }
+      owedTop = nil
+      let y = owed.y(in: wrapLayout, fromLine: viewportStart, lineHeight: Self.lineHeight)
+      EditorTextLayout.scroll(
+        textView, to: NSPoint(x: owed.left, y: y + PaneLayoutContentMetrics.editorTextInset))
     }
 
     /// Moves the window up when the view scrolled back to its top, or a line that has to be held
@@ -292,12 +326,15 @@ struct EditorNativeViewport: NSViewRepresentable {
 
     @objc private func visibleFrameChanged(_ notification: Notification) {
       guard let scrollView else { return }
+      let top = owedTop ?? shownTop
       if applyWrap(), let viewport = shownViewport {
         updateVirtualGeometry(viewport)
-        return
+        owedTop = top
+      } else {
+        EditorTextLayout.fit(
+          textView, visible: scrollView.contentSize, documentHeight: documentHeight)
       }
-      EditorTextLayout.fit(
-        textView, visible: scrollView.contentSize, documentHeight: documentHeight)
+      if owedTop != nil { settleTop() }
     }
 
     /// Follows the soft wrap choice and the visible width; true when the cells per row
@@ -353,6 +390,8 @@ struct EditorNativeViewport: NSViewRepresentable {
         displayedFileId = page.file.fileId
         displayTop = nil
         renderedContent = nil
+        let place = places[page.file]
+        (owedTop, selectionFloorLine) = (place?.top, place?.firstSelectedLine)
       }
       let desired = windowTop(page)
       let change = EditorDisplayWindow.change(
@@ -389,10 +428,8 @@ struct EditorNativeViewport: NSViewRepresentable {
     /// Selections and a navigation target on the page stay in the window.
     private func windowTop(_ page: FileReadResult) -> UInt32 {
       guard wrapLayout.columns == nil else { return page.fromLine }
-      var required = wholePageRequested ? page.fromLine : selectionFloorLine
-      if let target = parent.navigationTarget, target.fileId == page.file.fileId,
-        target.id != appliedNavigationId
-      {
+      var required = wholePageRequested ? page.fromLine : caret.away?.line ?? selectionFloorLine
+      if let target = places.jump(parent.navigationTarget, in: page.file) {
         // The target lands with the window's lead above it, so that putting it in view does
         // not call for another move.
         let line = target.position.line
@@ -408,19 +445,19 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     private func firstVisibleLine() -> UInt32 {
+      if let owedTop { return owedTop.line }
       guard let scrollView else { return 0 }
       let top = max(
         0, scrollView.contentView.bounds.minY - PaneLayoutContentMetrics.editorTextInset)
       return UInt32(clamping: Int(top / Self.lineHeight))
     }
 
-    private func requestViewportIfNeeded() {
+    private func shownLines() -> EditorPager.Shown? {
       #if SOYEHT_PERFORMANCE_METER
-        if isPerformanceLoadingViewport { return }
+        if isPerformanceLoadingViewport { return nil }
       #endif
-      guard let scrollView, let viewport = parent.view.viewport,
-        requestedViewportStart == nil
-      else { return }
+      // A view that is owed its place is not where the person left it yet.
+      guard let scrollView, let viewport = parent.view.viewport, owedTop == nil else { return nil }
       let visibleTop = max(
         0, scrollView.contentView.bounds.minY - PaneLayoutContentMetrics.editorTextInset)
       let visibleFrom = wrapLayout.logicalLine(
@@ -428,33 +465,12 @@ struct EditorNativeViewport: NSViewRepresentable {
         fromLine: shownViewport?.fromLine ?? viewport.fromLine)
       let visibleLines = UInt32(
         clamping: Int(ceil(scrollView.contentSize.height / Self.lineHeight)) + 2)
-      guard
-        let start = EditorViewportPaging.requestedStart(
-          visibleFrom: visibleFrom, visibleLines: visibleLines,
-          loadedFrom: viewport.fromLine, loadedTo: viewport.toLine,
-          totalLines: viewport.file.lineCount,
-          askedLines: parent.view.viewportRequestedLines)
-      else { return }
-      requestedViewportStart = start
-      let fileId = viewport.file.fileId
-      #if SOYEHT_PERFORMANCE_METER
-        if let onPerformanceViewportRequested {
-          onPerformanceViewportRequested(start)
-          return
-        }
-      #endif
-      Task { @MainActor in
-        do {
-          try await parent.client.loadEditorViewport(fileId: fileId, fromLine: start)
-        } catch {
-          parent.client.problem = error.localizedDescription
-        }
-        requestedViewportStart = nil
-      }
+      return EditorPager.Shown(
+        visibleFrom: visibleFrom, visibleLines: visibleLines, of: parent.view)
     }
 
     func insert(_ inserted: String, ranges: [NSRange]) -> Bool {
-      if replayingHistory { return true }
+      if takesNoEdit || waits(ranges, { _ = $0.insert(inserted, ranges: $1) }) { return true }
       guard
         let plan = EditorEditing.insertionPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
@@ -465,7 +481,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func delete(_ ranges: [NSRange], backward: Bool) -> Bool {
-      if replayingHistory { return true }
+      if takesNoEdit || waits(ranges, { _ = $0.delete($1, backward: backward) }) { return true }
       guard
         let plan = EditorEditing.deletionPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
@@ -476,7 +492,9 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func replaceVerbatim(_ ranges: [NSRange], with strings: [String]) -> Bool {
-      guard !replayingHistory,
+      if takesNoEdit { return false }
+      if waits(ranges, { _ = $0.replaceVerbatim($1, with: strings) }) { return true }
+      guard
         let plan = EditorEditing.verbatimPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
           strings: strings)
@@ -485,30 +503,8 @@ struct EditorNativeViewport: NSViewRepresentable {
       return true
     }
 
-    func replayHistory(_ direction: EditorHistoryDirection, zoomWhenNothingToRedo: Bool = false) {
-      guard !replayingHistory else { return }
-      replayingHistory = true
-      let fileId = parent.view.file.fileId
-      let before = parent.view.file.revision
-      Task { @MainActor in
-        var applied: Bool?  // nil: the engine did not answer
-        await report {
-          applied = try await self.parent.client.replayEditorHistory(fileId, direction: direction)
-            .applied
-        }
-        if applied == true, parent.view.viewport?.file.revision == before {
-          replayRendersAfterRevision = before
-        } else {
-          replayingHistory = false
-        }
-        if applied == false, zoomWhenNothingToRedo {
-          NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)
-        }
-      }
-    }
-
     func toggleComment(_ ranges: [NSRange]) {
-      if replayingHistory { return }
+      if takesNoEdit || waits(ranges, { $0.toggleComment($1) }) { return }
       guard
         let plan = EditorEditing.toggleCommentPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
@@ -518,6 +514,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func selectNextOccurrence(_ ranges: [NSRange]) {
+      if waits(ranges, { $0.selectNextOccurrence($1) }) { return }
       var selections = ranges
       if selections.first?.length == 0, let offset = selections.first?.location,
         let word = EditorEditing.wordRange(text: textView.string, at: offset)
@@ -530,10 +527,23 @@ struct EditorNativeViewport: NSViewRepresentable {
       selectionChanged()
     }
 
+    func reach(_ boundary: EditorDocumentBoundary, extending: Bool, by own: () -> Void) -> Bool {
+      if boundary.move(
+        parent.client, from: shownViewport, shift: extending, own, selectedTextRange)
+      {
+        return true
+      }
+      // The text view moved the caret itself. Where it already showed it there, as at the start of
+      // a text that does not hold the caret, its selection is the same and nothing else says so.
+      caretWasPlaced()
+      return false
+    }
+
     func addCursor(at offset: Int) {
-      var selections = textView.selectedRanges.map(\.rangeValue)
+      var selections = caret.away == nil ? selectedRanges : []
       let added = NSRange(location: offset, length: 0)
       guard !selections.contains(added) else { return }
+      history.caretWasPlaced()
       selections.append(added)
       textView.selectedRanges = selections.sorted { $0.location < $1.location }.map(
         NSValue.init(range:))
@@ -550,13 +560,21 @@ struct EditorNativeViewport: NSViewRepresentable {
       parent.onReferences(position)
     }
 
-    func handleVim(_ key: EditorVimKey, ranges: [NSRange]) -> Bool {
+    func handleVim(_ key: EditorVimKey, ranges: [NSRange], event: NSEvent) -> Bool {
       guard parent.vimEnabled else { return false }
+      // An arrow is the text view's to move with while the caret is not on screen.
+      if caret.away != nil, event.modifierFlags.contains(.function) { return false }
+      // The whole press waits: in insert mode the machine leaves it to the text view.
+      if waits(ranges, { coordinator, _ in coordinator.textView.keyDown(with: event) }) {
+        return true
+      }
       let result = vim.handle(
         key, text: textView.string, viewportStartLine: viewportStart,
         selections: ranges, language: language)
       if let plan = result.plan { apply(plan) }
-      if let selections = result.selections {
+      if let selections = result.selections,
+        result.boundary.map({ reach($0, extending: false) {} }) != true
+      {
         EditorTextLayout.select(selections, in: textView)
         selectionChanged()
       }
@@ -566,11 +584,14 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
+      if !updating { caretWasPlaced() }
       selectionChanged()
     }
 
     private func configureTextView() {
       (textView.delegate, textView.documentEngine) = (self, parent.client)
+      // Drawn at a caret that is not on screen, a composition would be committed there.
+      textView.onCompose = { [weak self] in self?.bringsCaretBack() == true }
       textView.inputDelegate = self
       textView.isRichText = false
       textView.importsGraphics = false
@@ -593,9 +614,12 @@ struct EditorNativeViewport: NSViewRepresentable {
     private func apply(_ plan: EditorInputPlan) {
       // Queued first: following the caret may ask for a page, and that read waits for the edits.
       if !plan.edits.isEmpty {
-        parent.client.enqueueEditorEdits(fileId: parent.view.file.fileId, edits: plan.edits)
+        let fileId = parent.view.file.fileId
+        caret.edited()
+        parent.client.enqueueEditorEdits(fileId: fileId, edits: plan.edits)
       }
-      EditorTextLayout.apply(plan, to: textView)
+      EditorTextLayout.apply(
+        plan, to: textView, attributes: baseAttributes(wraps: wrapLayout.columns != nil))
       selectionChanged()
       measureWrap()
     }
@@ -660,34 +684,18 @@ struct EditorNativeViewport: NSViewRepresentable {
       }
     }
 
-    private func validSelections(_ values: [NSValue], length: Int) -> [NSValue] {
-      let valid = values.filter { NSMaxRange($0.rangeValue) <= length }
-      return valid.isEmpty ? [NSValue(range: NSRange(location: 0, length: 0))] : valid
-    }
-
-    private func selections(
-      afterLoading viewport: FileReadResult, previousStart: UInt32, previous: [NSValue]
-    ) -> [NSValue] {
-      guard previousStart != viewport.fromLine else {
-        return validSelections(previous, length: textView.string.utf16.count)
-      }
-      guard let position = parent.selectedPosition,
-        let offset = EditorViewportPaging.localOffset(position, in: viewport)
-      else { return [NSValue(range: NSRange(location: 0, length: 0))] }
-      return [NSValue(range: NSRange(location: offset, length: 0))]
-    }
-
     /// Lands an undo, redo, go-to or find target: the caret (or the match
     /// selection) clamped to the loaded text, scrolled into view.
     private func applyNavigation(_ viewport: FileReadResult) {
-      guard let target = parent.navigationTarget, target.fileId == viewport.file.fileId,
-        target.id != appliedNavigationId,
+      guard let target = places.jump(parent.navigationTarget, in: viewport.file),
         let range = EditorViewportPaging.landing(target, in: viewport),
         NSMaxRange(range) <= textView.string.utf16.count
       else { return }
-      appliedNavigationId = target.id
+      owedTop = nil
+      places.land(target, in: viewport.file)
       textView.setSelectedRange(range)
-      textView.scrollRangeToVisible(range)
+      caret.landed(on: caretPosition()?.line)
+      textView.scrollRangeToVisible(target.revealed(in: range))
       selectionChanged()
     }
 
@@ -700,9 +708,13 @@ struct EditorNativeViewport: NSViewRepresentable {
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         self.selectionPublishScheduled = false
-        let position = self.position(at: self.textView.selectedRange().location)
+        let position = self.caret.away ?? self.caretPosition()
         self.selectionFloorLine = self.floorLine(of: self.textView.selectedRanges, first: position)
         self.parent.selectedPosition = position
+        self.places.select(
+          self.caret.away == nil ? self.selectedRanges : [], caret: position,
+          in: self.parent.view.file, position: self.position(at:))
+        EditorSelectionNotice.follow(in: parent.client, parent.view.file.fileId, selectedTextRange)
         self.gutter?.selectedLine = position?.line
         self.gutter?.needsDisplay = true
       }
@@ -734,56 +746,22 @@ struct EditorNativeViewport: NSViewRepresentable {
       case .substitute(let pattern, let replacement, let everyMatch):
         Task { @MainActor in
           await report {
-            try await self.parent.client.reloadEditorFile(fileId)
-            guard let revision = self.parent.client.editorFiles[fileId]?.file.revision else {
-              throw ClientFailure.invalidSnapshot
-            }
             _ = try await self.parent.client.substituteEditorFile(
-              fileId: fileId, baseRevision: revision, pattern: pattern,
-              replacement: replacement, everyMatch: everyMatch)
+              fileId: fileId, pattern: pattern, replacement: replacement, everyMatch: everyMatch)
           }
         }
       }
     }
 
     private func report(_ operation: () async throws -> Void) async {
-      do { try await operation() } catch { parent.client.problem = error.localizedDescription }
+      do { try await operation() } catch {
+        parent.client.reportEditorFailure(error, fileId: parent.view.file.fileId)
+      }
     }
 
-    private func position(at offset: Int) -> TextPosition? {
+    func position(at offset: Int) -> TextPosition? {
       EditorEditing.textPosition(
         text: textView.string, viewportStartLine: viewportStart, utf16Offset: offset)
     }
-  }
-}
-
-@MainActor final class EditorViewportHostView: NSView {
-  let scrollView: NSScrollView
-  let gutter: EditorLineGutter
-
-  init(scrollView: NSScrollView, gutter: EditorLineGutter) {
-    self.scrollView = scrollView
-    self.gutter = gutter
-    super.init(frame: .zero)
-    wantsLayer = true
-    layer?.masksToBounds = true
-    scrollView.translatesAutoresizingMaskIntoConstraints = false
-    gutter.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(gutter)
-    addSubview(scrollView)
-    NSLayoutConstraint.activate([
-      gutter.leadingAnchor.constraint(equalTo: leadingAnchor),
-      gutter.topAnchor.constraint(equalTo: topAnchor),
-      gutter.bottomAnchor.constraint(equalTo: bottomAnchor),
-      gutter.widthConstraint,
-      scrollView.leadingAnchor.constraint(equalTo: gutter.trailingAnchor),
-      scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-      scrollView.topAnchor.constraint(equalTo: topAnchor),
-      scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-    ])
-  }
-
-  required init?(coder: NSCoder) {
-    nil
   }
 }

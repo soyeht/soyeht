@@ -5,7 +5,8 @@
 use super::{Effect, State};
 use crate::{
     Command,
-    editor::{EditorCommand, EditorEvent, Editors},
+    editor::{EditorCommand, EditorEvent, EditorFile, Editors, close_rule},
+    pane_close::{self, Closing},
 };
 use soyeht_protocol::{EventName, PaneMode, TextPosition};
 
@@ -15,7 +16,8 @@ impl State {
         if let EditorEvent::Opened(opened) = &event {
             // The file's pane may arrive before this answer, or after it.
             effects.extend(self.upsert_pane(opened.pane.clone()));
-            effects.push(Effect::FocusPane(opened.pane.pane_id.clone()));
+            effects
+                .extend(self.focus_answered(&opened.pane.pane_id, Some(&opened.pane.workspace_id)));
         }
         effects.extend(self.editors.apply(event, &self.panes));
         effects.extend(self.editors.settled_workspace_closes());
@@ -23,9 +25,79 @@ impl State {
     }
 
     /// Closes a workspace and its panes, once what was typed in its documents has reached the
-    /// engine, as `close_pane_effects` does for one pane.
-    pub fn close_workspace_effects(&mut self, workspace_id: &str) -> Vec<Effect> {
-        self.editors.close_workspace(workspace_id)
+    /// engine, as `close_pane_effects` does for one pane. `losing` are the panes its question
+    /// named.
+    pub fn close_workspace_effects(
+        &mut self,
+        workspace_id: &str,
+        losing: &[String],
+    ) -> Vec<Effect> {
+        self.editors.close_workspace(workspace_id, losing)
+    }
+
+    /// The panes of a workspace whose edits its close would lose, for its question to name.
+    pub fn panes_asked_about(&self, workspace_id: &str) -> Vec<String> {
+        self.editors.asked_about(workspace_id)
+    }
+
+    /// What closing the workspace asks, naming the files of `losing`; `None` for a workspace the
+    /// engine no longer lists.
+    pub fn workspace_close_question(
+        &self,
+        workspace_id: &str,
+        losing: &[String],
+    ) -> Option<Closing> {
+        let workspace = self.workspace(workspace_id)?;
+        let question = pane_close::workspace_confirmation(
+            &workspace.name,
+            self.panes_of(workspace_id).count(),
+        );
+        let names = losing
+            .iter()
+            .filter_map(|pane_id| self.editors.file_of_pane(pane_id))
+            .filter(|file| file.is_settling())
+            .map(|file| file.name())
+            .collect();
+        Some(match question {
+            Closing::Confirm {
+                title,
+                message,
+                confirm_title,
+            } => Closing::Confirm {
+                title,
+                message: close_rule::workspace_message(names, &message),
+                confirm_title,
+            },
+            Closing::Immediately => Closing::Immediately,
+        })
+    }
+
+    /// The question before a press of close, when the file of the pane asks for one, and whether
+    /// its yes loses what was typed. An editor tab in conflict with the disk asks too, which
+    /// loses nothing.
+    pub fn file_close_question(&self, pane_id: &str) -> Option<(Closing, bool)> {
+        let file = self.editors.file_of_pane(pane_id)?;
+        if file.close_asks() {
+            let (title, message) = close_rule::question(&file.name());
+            return Some((Closing::asking(title, message), true));
+        }
+        let tab = self.pane(pane_id)?.mode == PaneMode::Editor;
+        (tab && file.doc.conflicted).then(|| {
+            let (title, message) = close_rule::conflict_question(&file.name());
+            (Closing::asking(title, message), false)
+        })
+    }
+
+    /// Closes the pane whose edits the person answered are lost.
+    pub fn close_losing_effects(&mut self, pane_id: &str) -> Vec<Effect> {
+        if self.is_writing(pane_id) {
+            return self
+                .editors
+                .file_of_pane_mut(pane_id)
+                .map(EditorFile::close_losing)
+                .unwrap_or_default();
+        }
+        self.leave_tab(pane_id, true)
     }
 
     pub(super) fn editor_notification(
@@ -53,8 +125,11 @@ impl State {
     }
 
     /// Opens a file of the workspace in a tab: a preview that the next file replaces, or a
-    /// permanent tab.
+    /// permanent tab. While the engine lacks text typed in the preview tab, the new tab is
+    /// permanent: the engine closes a preview it has no draft of for the next one, with what was
+    /// typed.
     pub fn editor_open(&mut self, workspace_id: &str, path: &str, preview: bool) -> Vec<Effect> {
+        let preview = preview && !self.editors.lacks_text_of_preview(workspace_id);
         vec![Effect::Send(Command::Editor(EditorCommand::Open {
             workspace_id: workspace_id.to_owned(),
             path: path.to_owned(),
@@ -105,9 +180,9 @@ impl State {
 
     /// Closes a pane, as the close button of its header asks. An editor pane is a tab, which
     /// closes after its edits have reached the engine, and so does a writing pane; any other pane
-    /// closes at once. When the engine refuses an edit the close still goes on: the replica drops
-    /// the edits and reads the engine's text again, so the pane would show text that was never
-    /// saved, and the failure is on the problem line.
+    /// closes at once. When the engine refuses an edit of a writing pane the close still goes on:
+    /// the replica drops the edits and reads the engine's text again, and the failure is on the
+    /// problem line.
     pub fn close_pane_effects(&mut self, pane_id: &str) -> Vec<Effect> {
         if self
             .pane(pane_id)
@@ -126,6 +201,10 @@ impl State {
     /// Closes a tab. The edits that have not reached the engine go first, and the tab that was
     /// active before it takes over.
     pub fn editor_close_tab(&mut self, pane_id: &str) -> Vec<Effect> {
+        self.leave_tab(pane_id, false)
+    }
+
+    fn leave_tab(&mut self, pane_id: &str, losing: bool) -> Vec<Effect> {
         let Some(pane) = self
             .pane(pane_id)
             .filter(|pane| pane.mode == PaneMode::Editor)
@@ -134,9 +213,9 @@ impl State {
             return Vec::new();
         };
         let selected = self.focused_pane().map(|pane| pane.pane_id.clone());
-        let (mut effects, next) = self
-            .editors
-            .close_tab(&pane, selected.as_deref(), &self.panes);
+        let (mut effects, next) =
+            self.editors
+                .close_tab(&pane, selected.as_deref(), &self.panes, losing);
         effects.extend(next.map(Effect::FocusPane));
         effects
     }

@@ -66,6 +66,11 @@ public struct PanePillButtonStyle: ButtonStyle {
       well: style.well, danger: style.danger)
   }
 
+  /// The same pill in another role.
+  func with(_ role: Role) -> PanePillButtonStyle {
+    PanePillButtonStyle(role, font: font, ink: ink, face: face, well: well, danger: danger)
+  }
+
   public func makeBody(configuration: Configuration) -> some View {
     PanePill(
       label: configuration.label, pressed: configuration.isPressed, font: font,
@@ -147,5 +152,14 @@ extension View {
     overlay(alignment: .bottom) {
       Rectangle().fill(color).frame(height: PaneInteriorMetrics.separatorWidth)
     }
+  }
+}
+
+/// Draws the label as it is, also while disabled, and dims it only while pressed. `.plain` fades
+/// a disabled label: the composer's send keeps the approved full `ink`, and a row that cannot be
+/// chosen yet keeps words that can be read.
+struct UnfadedButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.opacity(configuration.isPressed ? PaneInteriorMetrics.pressedOpacity : 1)
   }
 }

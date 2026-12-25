@@ -1,5 +1,5 @@
 use super::super::tests::{
-    script::{Clock, Rig, locked},
+    script::{Clock, Rig, World, locked},
     vector::choice_of,
 };
 use super::*;
@@ -20,8 +20,15 @@ fn peer(name: &str) -> MovePeer {
 
 /// A mover over the scripted engines of the vector's first case, and what it tells.
 fn mover(case: Value) -> (Mover, mpsc::Receiver<Update>, Value) {
+    let (mover, told, world) = mover_in(case);
+    (mover, told, world.scenario.clone())
+}
+
+/// [`mover`], with what its two engines share: their log says what was asked of them.
+pub(in crate::r#move) fn mover_in(case: Value) -> (Mover, mpsc::Receiver<Update>, Arc<World>) {
     let scenario = vector("move")["carrier"]["scenario"].clone();
     let rig = Rig::new(&scenario, &case);
+    let world = Arc::clone(&rig.world);
     let (tell, told) = mpsc::channel();
     let tell = std::sync::Mutex::new(tell);
     let mover = Mover::open_timed(
@@ -38,7 +45,7 @@ fn mover(case: Value) -> (Mover, mpsc::Receiver<Update>, Value) {
             locked(&tell).send(update).unwrap_or_default();
         },
     );
-    (mover, told, scenario)
+    (mover, told, world)
 }
 
 fn next(told: &mpsc::Receiver<Update>) -> Update {
@@ -52,6 +59,7 @@ fn a_sheet_checks_the_computer_and_then_moves_the_session_to_it() {
     let choice = choice_of(&scenario);
     let mut sheet = Sheet::new(
         &choice.pane_id,
+        "Mac Studio",
         "Claude Code",
         &[("engine-server".into(), "server".into())],
     );

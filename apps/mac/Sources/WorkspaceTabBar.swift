@@ -49,6 +49,7 @@ struct WorkspaceTopBar: View {
   /// The bar's own width: what says which parts give way (`layout`).
   let width: Double
 
+  @Environment(PaneMenuAvailability.self) private var menu
   @State private var measurement = WorkspaceTabStripMeasurement.empty
   @State private var scrollOffset = 0.0
   @State private var scroller = HorizontalScrollController()
@@ -111,6 +112,9 @@ struct WorkspaceTopBar: View {
               MacTheme.face,
               in: RoundedRectangle(cornerRadius: MacTheme.Radius.control, style: .continuous))
         }
+        .paletteFocusRing(
+          RoundedRectangle(cornerRadius: MacTheme.Radius.control, style: .continuous)
+        )
         .help("Toggle app bar")
         .accessibilityLabel("Toggle app bar")
         .accessibilityIdentifier("toggle-app-bar")
@@ -128,6 +132,7 @@ struct WorkspaceTopBar: View {
               height: MacPaneLayoutMetrics.topBarControlHeight
             )
             .background(MacTheme.face, in: Capsule())
+            .paletteFocusRing(Capsule())
             .help("Show \(plan.hiddenCount) more workspaces")
             .accessibilityLabel("\(plan.hiddenCount) more workspaces")
             .accessibilityIdentifier("workspace-tabs-overflow")
@@ -138,12 +143,16 @@ struct WorkspaceTopBar: View {
                   overflowPresented = false
                   onSelectWorkspace(workspaceId)
                   reveal(workspaceId, edge: nil, using: proxy)
-                })
+                }
+              )
+              .ignoresStrayKeys()
             }
         }
 
         Button(action: onNewPane) { TopBarGlyph(name: "plus") }
-          .help("Open a terminal or agent pane").disabled(!client.connected)
+          .paletteFocusRing(Circle())
+          .help(menu.newPaneRefusal ?? "Open a terminal or agent pane")
+          .disabled(!menu.engineAnswers)
           .accessibilityLabel("Open a terminal or agent pane")
           .accessibilityIdentifier("new-pane")
         WorkspaceTrustChip(
@@ -164,6 +173,7 @@ struct WorkspaceTopBar: View {
           .accessibilityElement(children: .ignore)
           .accessibilityLabel("Reconnecting")
         }
+        KeepAwakeButton(client: client)
       }
       .frame(height: MacPaneLayoutMetrics.topBarHeight)
       .onChange(of: workspaceId) { _, selectedId in
@@ -689,6 +699,7 @@ private struct NeedsYouButton: View {
           }
         }
     }
+    .paletteFocusRing(Circle())
     .help("Needs you")
     .accessibilityLabel("Needs you")
     .accessibilityIdentifier("needs-you")
@@ -697,7 +708,7 @@ private struct NeedsYouButton: View {
 
 /// The flat glyph of a top bar button: the chrome is flat, only the pane shells and the active
 /// rail item are raised.
-private struct TopBarGlyph: View {
+struct TopBarGlyph: View {
   let name: String
 
   var body: some View {

@@ -49,10 +49,16 @@ ADDED_AFTER_GENERATION = {
     ("layout", "needsYouPickerWidth"),
     ("layout", "needsYouRowHeight"),
     ("layout", "needsYouListMaximumHeight"),
+    # The least the model and effort block of the popover that switches a pane's agent takes, so it
+    # keeps its place while the models load, on the Mac and in the Windows and Linux app.
+    ("layout", "switchConfigurationHeight"),
     ("paneLayout", "terminalFontSizeMinimum"),
     ("paneLayout", "terminalFontSizeMaximum"),
     ("paneLayout", "terminalFontSizeStep"),
-    ("composer", "chipsMinimumWidth"),
+    # The narrowest the composer's model and harness chips are cut to.
+    ("composer", "chipMinimumWidth"),
+    # The least the new-pane prompt's text keeps beside its shortcut hint, on the Mac.
+    ("paneLayout", "newPaneHintTextWidth"),
     ("composer", "contextPercentageWidth"),
     ("glyph", "taskToolbarIcon"),
     ("glyph", "taskToolbarChevron"),
@@ -467,7 +473,6 @@ INLINE_LITERALS = [
         "layout",
         "taskSheetHeight",
     ),
-    (MAC + "TaskWorkspaceViews.swift", ".padding(.top, {})", "layout", "newTaskSheetTopInset"),
     (
         MAC + "TaskWorkspaceViews.swift",
         "Circle().fill(indicatorColor).frame(width: {0}, height: {0})",

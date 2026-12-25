@@ -30,7 +30,7 @@ MONITORS = {
         "uv run python scripts/release_manifest.py check-expiry --allow-unpublished",
 }
 # What the hosted check runs beside the gate and is no step of it. Only its files may call it.
-HOSTED_HELPER = re.compile(r"\buv run python scripts/hosted_gate\.py (?:plan|event|unchanged|gate)\b")
+HOSTED_HELPER = re.compile(r"\buv run python scripts/hosted_gate\.py (?:plan|parts|event|unchanged|gate)\b")
 HOSTED_HELPER_FILES = ("check-all.yml", "pr-text/action.yml")
 MONITOR_TRIGGERS = {"schedule", "workflow_dispatch"}
 ON_KEY = re.compile(r"""^(?:on|"on"|'on')\s*:(?P<inline>.*)$""")
@@ -98,39 +98,89 @@ def evaluate(expression: str, contexts: dict[str, object]):
 
 class GateWorkflowTests(unittest.TestCase):
     def test_a_gate_starts_only_for_main_and_when_the_base_becomes_main(self):
+        """A gate only for main and when the base becomes main; into another branch the Mac parts alone; an edited
+        text neither, in a group of its own, so that it cancels none. A pull request that closes cancels its parts."""
         workflow = (WORKFLOWS / "check-all.yml").read_text()
-        condition = re.search(r"\n  plan:\n    if: (.*)\n", workflow)[1]
+        starts = {job: re.search(rf"\n  {job}:\n(?:    (?:#|name:|needs:).*\n)*    if: \"?(.*?)\"?\n", workflow)[1]
+                  for job in ("plan", "part", "stacked-part", "merge-gate")}
+        group = re.search(r"\n  group: check-all-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}\$\{\{ (.*) \}\}\n", workflow)[1]
+        self.assertIn("\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", workflow)
+        events = re.search(r"\n    types: \[(.*)\]\n", workflow)[1].split(", ")
+        scope = re.search(r"\n          SCOPE: \$\{\{ (.*?) \}\}\n", workflow)[1]
+        lookup = re.search(r"\n  pr-text:\n.*?\n          gate: \$\{\{ (.*?) \}\}\n", workflow, re.DOTALL)[1]
+        verdict = re.search(r"\n  check-all:\n.*?\n          gate: \$\{\{ (.*?) \}\}\n", workflow, re.DOTALL)[1]
         below = {"ref": {"from": "below"}}
-        for event, base, action, changed_base, starts in (
-            ("push", None, None, None, True),
-            ("pull_request", "main", "opened", None, True), ("pull_request", "below", "opened", None, False),
-            ("pull_request", "main", "synchronize", None, True), ("pull_request", "below", "synchronize", None, False),
-            ("pull_request", "main", "reopened", None, True), ("pull_request", "below", "reopened", None, False),
+        gate, macs, text, closed = ["part", "merge-gate"], ["stacked-part"], [], ()
+        for event, base, action, changed_base, expected in (
+            ("push", None, None, None, gate),
+            ("pull_request", "main", "opened", None, gate), ("pull_request", "below", "opened", None, macs),
+            ("pull_request", "main", "synchronize", None, gate), ("pull_request", "below", "synchronize", None, macs),
+            ("pull_request", "main", "reopened", None, gate), ("pull_request", "below", "reopened", None, macs),
             # An edit of the text, and one of the base: to main, and away from it or between two others.
-            ("pull_request", "main", "edited", None, False), ("pull_request", "below", "edited", None, False),
-            ("pull_request", "main", "edited", below, True), ("pull_request", "below", "edited", below, False),
+            ("pull_request", "main", "edited", None, text), ("pull_request", "below", "edited", None, text),
+            ("pull_request", "main", "edited", below, gate), ("pull_request", "below", "edited", below, macs),
+            ("pull_request", "main", "closed", None, closed), ("pull_request", "below", "closed", None, closed),
         ):
-            with self.subTest(event=event, base=base, action=action, changed_base=changed_base):
-                contexts = {"github.event_name": event, "github.event.pull_request.base.ref": base,
-                            "github.event.action": action, "github.event.changes.base": changed_base}
-                self.assertEqual(bool(evaluate(condition, contexts)), starts)
-                # A run without a gate cancels none, and `pr-text` looks for the gate of an earlier run.
-                group = re.search(r"\n  group: check-all-\$\{\{ github\.ref \}\}\$\{\{ (.*) \}\}\n", workflow)[1]
-                self.assertEqual(evaluate(group, contexts), "" if starts else "-text")
-                lookup = re.search(r"\n  pr-text:\n.*?\n          gate: \$\{\{ (.*?) \}\}\n", workflow, re.DOTALL)[1]
-                self.assertEqual(evaluate(lookup, contexts), "" if starts else "lookup")
-        self.assertEqual(workflow.count(condition), 3)
+            self.assertIn(action or events[0], events)
+            for parts in ("[]", "[{}]") if expected is macs else ("[{}]",):
+                with self.subTest(event=event, base=base, action=action, changed_base=changed_base, parts=parts):
+                    contexts = {"github.event_name": event, "github.event.pull_request.base.ref": base,
+                                "github.event.action": action, "github.event.changes.base": changed_base}
+                    planned = bool(evaluate(starts["plan"], contexts))
+                    self.assertEqual(planned, expected in (gate, macs))
+                    needs = {**contexts, "always()": True, "needs.plan.outputs.parts": parts,
+                             "needs.parts-outcome.outputs.untested": "",
+                             "needs.plan.result": "success" if planned else "skipped"}
+                    # A job whose `needs` was skipped is skipped, unless its condition says `always()`.
+                    ran = [job for job in ("part", "stacked-part", "merge-gate")
+                           if (planned or job == "merge-gate") and evaluate(starts[job], needs)]
+                    self.assertEqual(ran, list(expected) if parts != "[]" else [])
+                    self.assertEqual(evaluate(group, contexts), "-text" if expected is text else "")
+                    self.assertEqual(evaluate(scope, contexts), "--mac-only" if base == "below" else "")
+                    if expected is closed:  # `pr-text` and `check-all` do not run for it
+                        continue
+                    # Without a gate of its own, a run looks for the one of an earlier run.
+                    self.assertEqual(evaluate(lookup, contexts), "" if expected is gate else "lookup")
+                    merged = {"needs.merge-gate.result": "failure" if "merge-gate" in ran else "skipped"}
+                    self.assertEqual(evaluate(verdict, merged), "failure" if expected is gate else "lookup")
 
     def test_what_follows_the_plan_takes_the_decision_from_it(self):
         workflow = (WORKFLOWS / "check-all.yml").read_text()
-        gate = re.search(r"\n  merge-gate:\n.*?\n    if: always\(\) && (.*?)\n", workflow, re.DOTALL)[1]
-        verdict = re.search(r"\n  check-all:\n.*?\n          gate: \$\{\{ (.*?) \}\}\n", workflow, re.DOTALL)[1]
-        # A plan that failed or was cancelled is a gate that did not pass, never one that was not started.
-        for plan, runs in (("success", True), ("failure", True), ("cancelled", True), ("skipped", False)):
-            with self.subTest(plan=plan):
-                contexts = {"needs.plan.result": plan, "needs.merge-gate.result": "failure"}
+        gate = re.search(r"\n  merge-gate:\n.*?\n    if: (.*?)\n", workflow, re.DOTALL)[1]
+        for base, plan, runs in (("main", "success", True), ("main", "failure", True), ("main", "cancelled", True),
+                                 ("main", "skipped", False), ("below", "failure", False), ("below", "success", False)):
+            with self.subTest(base=base, plan=plan):
+                contexts = {"always()": True, "needs.parts-outcome.outputs.untested": "", "needs.plan.result": plan,
+                            "github.event_name": "pull_request",
+                            "github.event.pull_request.base.ref": base}
                 self.assertEqual(evaluate(gate, contexts), runs)
-                self.assertEqual(evaluate(verdict, contexts), "failure" if runs else "lookup")
+
+    def test_the_parts_of_a_stacked_pull_request_are_the_same_jobs_and_no_verdict_waits_for_them(self):
+        workflow = (WORKFLOWS / "check-all.yml").read_text()
+        part, stacked = (re.search(rf"\n  {job}:\n(.*?)\n  [a-z#]", workflow, re.DOTALL)[1] for job in ("part", "stacked-part"))
+        for key in ("strategy", "env", "steps"):
+            self.assertIn(f"\n    {key}: &part-{key}\n", part)
+            self.assertIn(f"\n    {key}: *part-{key}", stacked)
+        for line in ("name: gate ${{ matrix.part }}", "needs: plan", "runs-on: ${{ matrix.runner }}", "timeout-minutes: 120"):
+            self.assertIn(line, part)
+            self.assertIn(line, stacked)
+        self.assertFalse([needs for needs in re.findall(r"\n    needs: (.*)", workflow) if "stacked" in needs])
+
+    def test_a_hosted_mac_runs_three_swift_tests_at_a_time_and_says_when_xcode_lost_the_limit(self):
+        """Swift Testing reads the limit from an experimental variable: one it no longer knows, or one misspelled
+        here, changes nothing and says nothing. So the parts look for the same name in Xcode before the gate."""
+        workflow = (WORKFLOWS / "check-all.yml").read_text()
+        part = re.search(r"\n  part:\n(.*?)\n  [a-z#]", workflow, re.DOTALL)[1]
+        env, steps = part.split("\n    steps: &part-steps\n")
+        name, value = re.search(r"\n      (SWT_\w+): \$\{\{ (.*) \}\}", env.split("\n    env: &part-env\n")[1]).groups()
+        on_a_mac = "startsWith(matrix.runner, 'macos')"
+        self.assertEqual([evaluate(value, {on_a_mac: mac}) for mac in (True, False)], ["3", ""])
+        steps = re.split(r"\n(?=      - )", steps)
+        looks = [step for step in steps if f"grep -x {name}" in step.splitlines()[-1].strip().split(" | ")]
+        self.assertEqual(len(looks), 1)
+        self.assertIn(f"\n        if: {on_a_mac}\n", looks[0])
+        self.assertIn('strings -a "$DEVELOPER_DIR/', looks[0])
+        self.assertTrue(steps[steps.index(looks[0]) + 1].startswith("      - name: Gate\n"))
 
     def test_no_workflow_compares_with_the_base_commit_of_the_event(self):
         # GitHub leaves it where main was when the pull request was opened. The checkout merges into main as it is

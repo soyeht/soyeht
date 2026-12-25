@@ -3,12 +3,14 @@
 
 mod connect;
 mod packages;
+mod queues;
 mod remote;
 mod supervise;
 mod wire;
 
 use self::connect::Target;
 pub use self::packages::PackageFolder;
+use self::queues::Queues;
 use self::supervise::supervise;
 #[cfg(test)]
 use self::supervise::{connection_opened, note_connection, settle_service_change};
@@ -22,6 +24,7 @@ use crate::{
     device::Credential,
     editor,
     event::Event,
+    folder_picker,
     input_send::PaneInputs,
     keep_awake,
     machines::{self, Gate, Held},
@@ -29,6 +32,7 @@ use crate::{
     paging, pairing, preferences,
     rpc::Rpc,
     session::EventSink,
+    state::State,
     web_host::Host,
     writing,
 };
@@ -61,10 +65,6 @@ const WAIT_SLICE: Duration = Duration::from_millis(100);
 /// taking bytes off the socket, so output the interface cannot draw fast enough slows the
 /// engine down instead of growing memory.
 const EVENT_QUEUE: usize = 1024;
-/// Commands waiting for the worker. Keystrokes are merged, so reaching this means the engine
-/// has stopped answering.
-const COMMAND_QUEUE: usize = 1024;
-
 #[derive(Default)]
 struct Shared {
     rpc: Mutex<Option<Arc<Rpc>>>,
@@ -113,6 +113,8 @@ struct Shared {
     /// It comes from the `system` the remote engine's own welcome names, so it is that engine's
     /// word: it chooses the words of a refusal and nothing else.
     signed_app_machine: AtomicBool,
+    /// The last welcome named a Mac: like the above, it only chooses words.
+    on_a_mac: AtomicBool,
     /// The folder of avatar packages these commands work in.
     packages: PackageFolder,
     /// The set of machines is removing this one: the connection's end is its doing, and nothing is
@@ -178,9 +180,7 @@ fn probe(rpc: &Rpc, shared: &Shared) {
 
 pub struct Engine {
     shared: Arc<Shared>,
-    commands: mpsc::SyncSender<Command>,
-    /// Fetches wait in a queue of their own, served by a second worker.
-    fetches: mpsc::SyncSender<Command>,
+    queues: Queues,
 }
 
 impl Engine {
@@ -277,8 +277,6 @@ impl Engine {
         packages: PackageFolder,
     ) -> (Self, async_channel::Receiver<Event>) {
         let (events, inbox) = async_channel::bounded(EVENT_QUEUE);
-        let (commands, queue) = mpsc::sync_channel(COMMAND_QUEUE);
-        let (fetches, fetch_queue) = mpsc::sync_channel(COMMAND_QUEUE);
         let shared = Arc::new(Shared {
             host,
             gate,
@@ -290,20 +288,8 @@ impl Engine {
             let (shared, events) = (Arc::clone(&shared), events.clone());
             std::thread::spawn(move || supervise(&target, client, &autostart, &events, &shared));
         }
-        // One worker for what the person does, one for fetching: a transcript per pane, usage and
-        // the harness list queue up at every connection and must not delay a keystroke.
-        for queue in [queue, fetch_queue] {
-            let (shared, events) = (Arc::clone(&shared), events.clone());
-            std::thread::spawn(move || work(&queue, &events, &shared));
-        }
-        (
-            Self {
-                shared,
-                commands,
-                fetches,
-            },
-            inbox,
-        )
+        let queues = Queues::start(&shared, &events);
+        (Self { shared, queues }, inbox)
     }
 
     /// This engine as the carrier of a move reads it (contract 26, section 10.1).
@@ -314,12 +300,24 @@ impl Engine {
     /// Queues a command. It runs after the ones before it. Never blocks the interface: when the
     /// queue is full the command is refused and the caller tells the user.
     pub fn send(&self, command: Command) -> Result<()> {
-        let queue = if command.is_background() {
-            &self.fetches
-        } else {
-            &self.commands
-        };
-        Ok(queue.try_send(command)?)
+        self.queues.send(command)
+    }
+
+    /// [`send`](Self::send) for a command whose answer `state` waits for: a read of the harness
+    /// list is marked there as running, or as failed when the queue refuses it. A caller that
+    /// applies the answers on another thread holds `state` locked across this, so no answer is
+    /// applied before its read is marked.
+    pub fn send_for(&self, state: &mut State, command: Command) -> Result<()> {
+        let reads_harnesses = matches!(command, Command::LoadHarnesses { .. });
+        let sent = self.send(command);
+        if reads_harnesses {
+            if sent.is_ok() {
+                state.harness_read_started();
+            } else {
+                state.harness_read_refused();
+            }
+        }
+        sent
     }
 
     /// Drops the current connection so the supervisor reconnects and starts again from a fresh
@@ -525,8 +523,10 @@ fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Arc<Shared
                     events.send_blocking(Event::OpenFailed { ticket }).is_ok()
                 });
                 // An editor command that failed leaves the replica waiting for its answer.
+                let mac = shared.on_a_mac.load(Ordering::Relaxed);
                 let told = command
                     .failure(&error)
+                    .map(|event| folder_picker::told_of(event, &error, mac))
                     .is_none_or(|event| events.send_blocking(event).is_ok());
                 // What only the signed app of the engine's own machine may do is said as that,
                 // wherever the command would have shown its failure.
@@ -572,6 +572,7 @@ fn execute(rpc: &Rpc, command: &Command) -> Result<Option<Event>> {
         Command::KeepAwake(command) => return keep_awake::run(rpc, command),
         Command::LoadQueue { pane_id } => return paging::queue(rpc, pane_id).map(Some),
         Command::LoadTasks { workspace_id } => return paging::tasks(rpc, workspace_id).map(Some),
+        Command::LoadHarnesses { rescan } => return paging::harnesses(rpc, *rescan).map(Some),
         // A harness whose models cannot be read is told apart from a failed request: the
         // popover says so beside that harness and offers to try again.
         Command::LoadCatalogue { harness } => {

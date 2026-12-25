@@ -26,13 +26,16 @@ segments to maintain the 32 MiB limit per pane. A gap is an explicit record
 with the lost interval. An incomplete tail is detected during recovery.
 
 Opening a log flushes its newest file and owes the flush of the older ones. A record read at
-start may have been written and not flushed if the engine ended before its flush. A log written
-only by flushed appends (an agent pane) can hold such a record only in its newest file, so that
-file is flushed at once, before the pane's output can be acknowledged: one flush per pane at
-start, not one per retained segment. A log written by `append_unsynced` (a terminal) can hold
-one in any file, so the older files are owed (`Log::take_unsynced`), and the terminal path
-flushes them off the Core lock before it acknowledges the pane's output. A file whose torn tail
-was cut off is flushed once, as the newest. A flushed `append` flushes only the file it wrote.
+start may have been written and not flushed if the engine ended before its flush. Most often it is
+in the newest file, which is flushed at once: one flush per pane at start, not one per retained
+segment. The older files are owed (`Log::take_unsynced`), and the engine flushes them off the Core
+lock before it acknowledges more of the pane's output (ADR 0095). A file whose torn tail
+was cut off is flushed once, as the newest.
+
+A file that is damaged in any other way is set aside and replaced by a clean copy of what can be read of it
+(contract 07, section 5). The copy is written and flushed under a name of its own; then the damaged file gets its second
+name and the copy takes its place, so whenever the engine ends there is a file under that number and nothing is lost that the
+damage had left. The copy can be larger than 512 KiB by the size of one gap record.
 
 The log belongs to the pane. A new shell receives a new generation and streamId;
 replay of that stream includes the pane's previously recorded screen. Log offsets

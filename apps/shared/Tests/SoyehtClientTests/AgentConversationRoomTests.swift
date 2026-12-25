@@ -11,7 +11,10 @@
   /// is about out of sight. These tests draw the real conversation at several heights and read
   /// from the picture whether the message is there, and that the notice is whole, in one row or
   /// gone, and never cut.
-  @MainActor @Suite struct AgentConversationRoomTests {
+  ///
+  /// One case at a time: a drawing holds the main actor for about half a second, and every other
+  /// test of the package waits for it. Cases side by side put a dozen drawings in one line.
+  @MainActor @Suite(.serialized) struct AgentConversationRoomTests {
     private static let width: CGFloat = 420
     private static let sent = "reply with three short sentences"
     private static let other = "count every file in this folder"
@@ -34,7 +37,7 @@
     /// The conversation after a long reply and one sent message, `height` tall.
     private func conversation(
       sent: String = Self.sent, silent: Bool = true, queued: String? = nil, asks: Bool = false,
-      state: PaneState = .working
+      switchFailed: Bool = false, state: PaneState = .working
     ) throws -> some View {
       let paneId = PaneInteriorFixture.paneId
       let client = PaneInteriorFixture.client(messages: [
@@ -53,6 +56,11 @@
       // Not a time, so the notice has no clock and two drawings are the same.
       pane.agent?.silentSince = silent ? "unknown" : nil
       client.upsertPane(pane)
+      if switchFailed {
+        client.agentPanes[paneId]?.harnessSwitch = AgentHarnessSwitchView(
+          fromHarness: "first", toHarness: "second", phase: .failed,
+          reason: "The new agent did not start.", restored: true)
+      }
       return AgentConversationView(
         client: client, paneId: paneId, showsConfiguration: false, style: Self.style)
     }
@@ -61,14 +69,15 @@
     /// shares, is given back before each: a drawing holds it.
     private func picture(
       sent: String = Self.sent, height: CGFloat, silent: Bool = true, queued: String? = nil,
-      state: PaneState = .working, again: Bool = false
+      switchFailed: Bool = false, state: PaneState = .working, again: Bool = false
     ) async throws -> NSBitmapImageRep {
-      let key = "\(sent) \(height) \(silent) \(queued ?? "") \(state)"
+      let key = "\(sent) \(height) \(silent) \(queued ?? "") \(switchFailed) \(state)"
       if let known = Self.drawn[key], !again { return known }
       await Task.yield()
       let drawn = try #require(
         PaneInteriorRendering.bitmap(
-          conversation(sent: sent, silent: silent, queued: queued, state: state),
+          conversation(
+            sent: sent, silent: silent, queued: queued, switchFailed: switchFailed, state: state),
           size: CGSize(width: Self.width, height: height), turns: 2))
       Self.drawn[key] = drawn
       return drawn
@@ -100,15 +109,39 @@
       return count
     }
 
+    /// What the drawings are compared with, measured once in the conversation with room for all.
+    private struct Whole {
+      /// How many pixels change with the sent message's text.
+      let text: Int
+      let button: CGRect
+      let card: CGRect
+    }
+    private static var measured: Whole?
+
+    private func whole() async throws -> Whole {
+      if let measured = Self.measured { return measured }
+      let roomy = try await picture(height: Self.roomy)
+      let text = try difference(roomy, await picture(sent: Self.other, height: Self.roomy))
+      try #require(text > 100, "the text is drawn where there is room")
+      let (button, card) = try buttonAndCard(in: roomy)
+      let whole = Whole(text: text, button: button, card: card)
+      Self.measured = whole
+      return whole
+    }
+
+    /// The first button of the notice's kind in `drawn`, and the card it is in.
+    private func buttonAndCard(in drawn: NSBitmapImageRep) throws -> (CGRect, CGRect) {
+      let button = try #require(blocks(Self.button, in: drawn).first)
+      return (button, try #require(blocks(Self.card, in: drawn).first { $0.contains(button) }))
+    }
+
     /// How much of the sent message's text shows in `drawn`: 1 is all of it, 0 none. It is what
     /// changes in the drawing when the text does, against the same where there is room.
     private func shown(in drawn: NSBitmapImageRep, queued: String? = nil) async throws -> Double {
-      let whole = try difference(
-        await picture(height: Self.roomy), await picture(sent: Self.other, height: Self.roomy))
-      try #require(whole > 100, "the text is drawn where there is room")
       let here = try difference(
         drawn, await picture(sent: Self.other, height: drawn.size.height, queued: queued))
-      return Double(here) / Double(whole)
+      let whole = try await whole()
+      return Double(here) / Double(whole.text)
     }
 
     enum Notice { case whole, row, gone, cut }
@@ -121,16 +154,13 @@
     /// The form the notice has in `drawn`. The card is known by the button inside it, and compared
     /// with itself where there is room.
     private func notice(in drawn: NSBitmapImageRep) async throws -> Notice {
-      let roomy = try await picture(height: Self.roomy)
-      let wholeButton = try #require(blocks(Self.button, in: roomy).first)
-      let wholeCard = try #require(
-        blocks(Self.card, in: roomy).first { $0.contains(wholeButton) })
+      let whole = try await whole()
       guard let button = blocks(Self.button, in: drawn).first else { return .gone }
-      guard abs(button.height - wholeButton.height) < 1 else { return .cut }
+      guard abs(button.height - whole.button.height) < 1 else { return .cut }
       guard let card = blocks(Self.card, in: drawn).first(where: { $0.contains(button) }) else {
         return .row
       }
-      return abs(card.height - wholeCard.height) < 1 ? .whole : .cut
+      return abs(card.height - whole.card.height) < 1 ? .whole : .cut
     }
 
     @Test func twoDrawingsOfTheSamePaneAreTheSame() async throws {
@@ -173,6 +203,31 @@
       let other = try await picture(height: 290, queued: "and open a new file")
       let waiting = try difference(drawn, other)
       #expect(waiting > 100, "the message that waits shows")
+    }
+
+    /// The card of a switch that failed is only read, so the sent message keeps its room and the
+    /// card scrolls to its end: its button is whole and in the same place above the composer at
+    /// each height, down to the shortest the conversation can be. The card's title is above the
+    /// button, and is out of sight where the card is not whole.
+    @Test func theButtonOfAFailedSwitchStaysInSight() async throws {
+      let shortest = PaneContentMeasure.reportedSize(
+        of: try conversation(silent: false, switchFailed: true),
+        proposed: CGSize(width: Self.width, height: 1)
+      ).height.rounded(.up)
+      let (button, card) = try buttonAndCard(
+        in: await picture(height: Self.roomy, silent: false, switchFailed: true))
+      for (height, whole) in [(shortest, false), (290, false), (400, true)] {
+        let drawn = try await picture(height: height, silent: false, switchFailed: true)
+        let (here, around) = try buttonAndCard(in: drawn)
+        #expect(abs(here.height - button.height) < 1, "the button is cut at \(height)")
+        #expect(abs((height - here.maxY) - (Self.roomy - button.maxY)) < 1, "at \(height)")
+        #expect((abs(around.height - card.height) < 1) == whole, "\(around) at \(height)")
+      }
+      let (one, other) = (
+        try await picture(height: 290, silent: false, switchFailed: true),
+        try await picture(sent: Self.other, height: 290, silent: false, switchFailed: true)
+      )
+      #expect(try difference(one, other) > 100, "the sent message shows beside the card")
     }
 
     private func heights(

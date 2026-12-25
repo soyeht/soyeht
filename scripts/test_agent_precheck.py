@@ -34,7 +34,7 @@ STEPS = [
     ("always", "contracts:generate-check"),
     ("always", "contracts:unit"),
     ("engine", "engine:fmt"),
-    ("swift", "swift:format-lint"),
+    ("swift_format", "swift:format-lint"),
 ]
 UNITS = {
     "post-merge:unit": "test_post_merge.py",
