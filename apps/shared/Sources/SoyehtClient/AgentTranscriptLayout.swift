@@ -127,6 +127,19 @@ import SwiftUI
   func open(_ rows: AgentTranscriptRows, at place: AgentTranscriptScroll.Place) {
     if case .row(let id) = place, rows.ids.contains(id) { goal = id }
     lay(out: opening(rows, at: place), of: rows)
+    openAtGoal()
+  }
+
+  /// Puts a view that opens higher up at its row, in the layout that makes it. The row is measured,
+  /// asked for and in a scroll view of its full height in no fixed order, so each of the three
+  /// comes here. The layout asks the scroll view itself where it is: SwiftUI says so only once
+  /// that changes, which it may never do, and until then the trip would not end.
+  func openAtGoal() {
+    guard reported == nil, let goal, let drawn, let frame = ruler.frames[goal],
+      !scroller.isOnItsWay, let now = scroller.geometry, now.contentHeight >= frame.maxY
+    else { return }
+    report(now, of: drawn, isPinned: false)
+    scroller.movesAreReported()
   }
 
   /// Lays out the end and goes there, wherever the view is: the app takes it there.
@@ -237,6 +250,7 @@ import SwiftUI
       Task { look() }
     }
     if id == goal {
+      openAtGoal()
       scroller.move(lowerEdgeTo: frame.maxY)
       guard arrives, reported != nil, scroller.offset != nil else { return }
       arrives = false

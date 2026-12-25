@@ -243,6 +243,8 @@ func aMoveOfTheAppIsNotAScrollOfThePerson(inTwoReports: Bool, scrolled: CGFloat)
     private let host: NSView
     private let window: NSWindow
     let scroll: NSScrollView
+    /// The rows in view after the first layout, before anything done later has had a turn.
+    private(set) var opened: [String: CGFloat] = [:]
 
     /// `endsAtOnce`: the trip to `place` is over in the turn that lays the view out first.
     init(
@@ -253,6 +255,7 @@ func aMoveOfTheAppIsNotAScrollOfThePerson(inTwoReports: Bool, scrolled: CGFloat)
       host.layoutSubtreeIfNeeded()
       if endsAtOnce { layout.arrive(content.ruled, isPinned: false) }
       scroll = try #require(transcriptScrollView(in: host))
+      opened = inView
       try await turns(5)
     }
 
@@ -676,5 +679,47 @@ func aMoveOfTheAppIsNotAScrollOfThePerson(inTwoReports: Bool, scrolled: CGFloat)
         #expect(transcript.layout.frames.count < 30)
       }
     }
+
+    /// The legacy scroller makes the content narrower a moment after it is laid out, and SwiftUI
+    /// then applies the place again. With the overlay scroller nothing follows the first layout: on
+    /// macOS 26 the transcript opened at its top. Each in a process of its own, because AppKit takes
+    /// the preference up once.
+    @Test func aTranscriptLeftHigherUpOpensThereWithTheOverlayScroller() async {
+      await #expect(processExitsWith: .success) {
+        try await opensAtItsRow(scrollers: "WhenScrolling", .overlay)
+      }
+    }
+
+    @Test func aTranscriptLeftHigherUpOpensThereWithTheLegacyScroller() async {
+      await #expect(processExitsWith: .success) {
+        try await opensAtItsRow(scrollers: "Always", .legacy)
+      }
+    }
+  }
+
+  @MainActor private func opensAtItsRow(
+    scrollers: String, _ style: NSScroller.Style
+  ) async throws {
+    UserDefaults.standard.setVolatileDomain(
+      ["AppleShowScrollBars": scrollers], forName: UserDefaults.argumentDomain)
+    for _ in 1...2 {
+      let transcript = try await RuledTranscript(RuledTranscript.Content(200), at: .row("100"))
+      defer { transcript.close() }
+      #expect(transcript.scroll.scrollerStyle == style)
+      let top = RuledTranscript.side - transcript.content.rows[100].height
+      for rows in [transcript.opened, transcript.inView] {
+        #expect(abs(try #require(rows["100"]) - top) <= 1)
+      }
+    }
+    // Near the top there is nothing to move, so nothing to report either. The trip there is over all
+    // the same, and the person's first scroll is not taken back.
+    let transcript = try await RuledTranscript(RuledTranscript.Content(200), at: .row("0"))
+    defer { transcript.close() }
+    #expect(transcript.offset == 0)
+    try await transcript.live {
+      transcript.jump(to: 300)
+      try await transcript.turns(5)
+    }
+    #expect(abs(transcript.offset - 300) <= 1)
   }
 #endif
