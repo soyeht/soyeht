@@ -458,6 +458,9 @@ uv run python scripts/measure_memory.py --cycles 10 --report /tmp/memory.json
 Run it on the base and on the change with the same arguments, on a quiet host, and compare the two
 reports.
 
+`scripts/compare_stalls.sh MAIN_TREE BRANCH_TREE` compares what two builds made people wait: ten
+minutes of ordinary use (`engine/soyeht-engine/tests/stall_session.rs`) on both at the same time.
+
 ## Local quality ratchet
 
 Once per machine, with network access, install the pinned copy/paste detector

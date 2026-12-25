@@ -43,6 +43,9 @@ pub(super) fn answer<'a>(
             return Ok(response);
         }
         if !close::wait_for_a_release(&held, deadline) {
+            // `held` is read again on each turn and the deadline is not moved, so a process that a
+            // newer engine's connection closed meanwhile is marked after less than a full wait. It
+            // costs one start refused at once, which the engine makes again after 500 ms.
             close::waited_out(&held);
             return Ok(response);
         }

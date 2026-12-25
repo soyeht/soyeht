@@ -37,16 +37,22 @@ response is the end of the whole turn. So a switch lasted as long as the new age
    as it is. The other updates wait, within the bound of the updates held before `session/new` is
    answered, and are applied at the commit.
 5. **Before the commit nothing changed.** An error response, the end of the process (also in the
-   read that holds output), a request before the package was sent, or the deadline restores the old
-   agent. The deadline is looked at after the output that was read, so an agent that began in time is
-   not given up for being read late. It never ends a turn that has begun.
+   read that holds output), a request while the session is opened and configured, or the deadline
+   restores the old agent. Once the read with the last answer of that handshake has been taken in,
+   what the new agent sends counts as a sign, also in the moment before the package is written to it:
+   the two cannot be told apart in what was read, and an agent that speaks by itself then is at work.
+   The deadline is looked at after the output that was read, so an agent that began in time is not
+   given up for being read late. It never ends a turn that has begun.
 6. **The queued prompts in the package are held until the turn that answers it ends** (`carried` in
    the stored state of the agent; a state without it carries none, and there is no migration). They
    leave the queue at the commit, or they would run twice. A turn that ends with an answer has
    answered them. An error, a refusal, an interruption or a lost process puts them back at the front
    of the queue in their order, and the queue waits for the person: the agent may have acted on some of
    them, and running them again is the person's choice. They count against the queue's limit
-   meanwhile.
+   meanwhile. The commit writes them to the transcript after the marker, so the person sees them
+   while the new agent works on them (contract 04, R17); one that comes back keeps that row and gets
+   no second one when it runs. A later package leaves that row out while the prompt still waits
+   (contract 01), so no session is given it as delivered before it runs.
 7. **An engine restart** finds the switch either before the commit, and restores the old agent, or
    after it, with an ordinary pane of the new agent whose turn is running.
 8. **The answer to the package is in the transcript, also after a native replay.** Replay hid it, as
@@ -68,6 +74,11 @@ No method, event, field or error code changes, only the moment the events go out
   seen it start, the old conversation is in the transcript, and switching back is one switch.
 - The words for a held queue are those of an interruption, whatever ended the first turn. They tell
   the person what to do, and the transcript says what happened to the turn.
+- No `pane.queued` event says that the prompts in the package left the queue. The clients read the
+  pane again on `pane.harness_switch_done`, and the queue with it.
+- After the switch is stored, the engine still hands the new agent's output to the pane. An error there
+  would be taken for a failed switch and retire the process the pane now runs on. Nothing is known to
+  cause one: the output is placed at the end the pane has at that moment.
 - ADR 0067 says a task dispatch to a live pane uses this transaction. No dispatch path uses it today
   (a dispatch opens its own pane); one that did would have to expect a pane that is `working` on the
   package when the switch is done, and to queue its own prompt behind that turn.

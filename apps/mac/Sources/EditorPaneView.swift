@@ -48,16 +48,26 @@ struct EditorPaneView: View {
   var body: some View {
     VStack(spacing: PaneLayoutContentMetrics.paneStackSpacing) {
       EditorPaneHeader(
-        file: view?.file, branch: branch, projectPanelShown: showsProjectPanel,
-        toggleProjectPanel: toggleProjectPanel, showHistory: { showHistory = true },
+        file: view?.file, status: view?.headerStatus ?? .loading, branch: branch,
+        projectPanelShown: showsProjectPanel, toggleProjectPanel: toggleProjectPanel,
+        showHistory: { showHistory = true },
         showConflict: { showConflict = true }, showDiff: { showDiff = true },
         diffReady: currentDiff != nil, diffProblem: view?.diffProblem,
-        saveFailed: view?.saveStatus.failure != nil, headerDrag: headerDrag)
+        headerDrag: headerDrag)
       if let view {
         if view.file.conflicted {
           EditorBanner(
             text: "The file changed on disk while this draft was open.",
             actionTitle: "Compare versions", action: { showConflict = true })
+        }
+        if let refusal = view.refusal, let text = client.editorPauseText(view) {
+          EditorBanner(
+            text: text,
+            actionTitle: refusal.offersDiscard ? ClientPolicy.editorEditsDiscard : "",
+            actionHelp: "\(ClientPolicy.editorEditsDiscard) (⇧⌘⌫)",
+            retry: refusal.offersRetry
+              ? { client.retryRefusedEditorEdits(view.file.fileId) } : nil,
+            action: { client.askToDiscardRefusedEdits(in: view.file.fileId) })
         }
         if let text = view.saveStatus.text {
           EditorBanner(
@@ -81,18 +91,19 @@ struct EditorPaneView: View {
     .paneShell()
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .accessibilityIdentifier("editor-pane")
-    .sheet(isPresented: $showHistory) {
+    .editorDiscardSheet(client: client, view: view)
+    .appSheet(isPresented: $showHistory) {
       if let file = view?.file { EditorHistorySheet(client: client, file: file) }
     }
-    .sheet(isPresented: $showConflict) {
+    .appSheet(isPresented: $showConflict) {
       if let file = view?.file, file.conflicted {
         EditorConflictSheet(client: client, file: file)
       }
     }
-    .sheet(isPresented: $showReferences) {
+    .appSheet(isPresented: $showReferences) {
       EditorReferencesSheet(client: client, items: references, isPresented: $showReferences)
     }
-    .sheet(isPresented: $showDiff) {
+    .appSheet(isPresented: $showDiff) {
       if let file = view?.file, let diff = currentDiff {
         EditorDiffSheet(file: file, result: diff, isPresented: $showDiff)
       }
@@ -178,6 +189,7 @@ struct EditorPaneView: View {
 
 private struct EditorPaneHeader: View {
   let file: SoyehtProtocol.FileDocument?
+  let status: EditorHeaderStatus
   let branch: String?
   let projectPanelShown: Bool
   let toggleProjectPanel: () -> Void
@@ -186,7 +198,6 @@ private struct EditorPaneHeader: View {
   let showDiff: () -> Void
   let diffReady: Bool
   let diffProblem: String?
-  let saveFailed: Bool
   let headerDrag: PaneHeaderDragConfiguration?
 
   var body: some View {
@@ -248,42 +259,14 @@ private struct EditorPaneHeader: View {
     return file.path.split(separator: "/").joined(separator: " › ")
   }
 
-  private var statusLabel: String {
-    guard let file else { return "· loading" }
-    if file.conflicted { return "· conflict" }
-    if saveFailed { return "· not saved" }
-    return file.dirty ? "· unsaved" : "· saved"
-  }
+  private var statusLabel: String { "· \(status.rawValue)" }
 
   private var statusColor: Color {
-    if file?.conflicted == true || saveFailed { return MacTheme.danger }
-    if file?.dirty == true { return MacTheme.warning }
-    return MacTheme.muted
-  }
-}
-
-/// A line under the header with a reason and a button: a conflict to compare, or a save that
-/// failed and can be tried again. Closing the tab is the tab bar's.
-private struct EditorBanner: View {
-  let text: String
-  let actionTitle: String
-  let action: () -> Void
-
-  var body: some View {
-    HStack(spacing: MacTheme.Space.x8) {
-      Image(systemName: "exclamationmark.triangle.fill")
-        .font(.system(size: MacTheme.TypeScale.control, weight: .semibold)).foregroundStyle(
-          MacTheme.danger)
-      Text(text)
-        .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
-        .foregroundStyle(MacTheme.ink).lineLimit(2)
-      Spacer(minLength: 0)
-      Button(actionTitle, action: action)
-        .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
-        .buttonStyle(.paneSecondary)
+    switch status {
+    case .conflict, .notSaved: MacTheme.danger
+    case .unsaved: MacTheme.warning
+    case .loading, .saved: MacTheme.muted
     }
-    .padding(.horizontal, MacTheme.Space.x10).frame(minHeight: 34)
-    .paneWell(radius: MacTheme.Radius.compact)
   }
 }
 
@@ -328,7 +311,9 @@ private struct EditorPaneBody: View {
             client: client, view: view, selectedPosition: selectedPosition)
         }
         EditorStatusBar(
-          view: view, selectedPosition: selectedPosition, lsp: languageStatus, diff: diff,
+          view: view,
+          connectionNotice: client.editorConnectionNotice(view, caret: selectedPosition),
+          selectedPosition: selectedPosition, lsp: languageStatus, diff: diff,
           vimEnabled: vimEnabled, vimMode: vimMode, vimCommandLine: vimCommandLine,
           onReviewTrust: client.projectTrust.isRestricted(view.file.workspaceId)
             ? { client.projectTrust.requestReview(view.file.workspaceId) } : nil)
@@ -369,7 +354,8 @@ private struct EditorCodeViewport: View {
           vimEnabled: vimEnabled, vimMode: $vimMode, vimCommandLine: $vimCommandLine,
           onDefinition: definition, onReferences: findReferences, find: find,
           softWrap: inputPreferences.softWrap,
-          onToggleSoftWrap: { inputPreferences.setSoftWrap(!inputPreferences.softWrap) }
+          onToggleSoftWrap: { inputPreferences.setSoftWrap(!inputPreferences.softWrap) },
+          onDiscardRefusedEdits: { client.askToDiscardRefusedEdits(in: view.file.fileId) }
         )
         .background(MacTheme.face)
         if view.file.language == .markdown, let viewport = view.viewport,
@@ -409,6 +395,7 @@ struct EditorAgentReviewBar: View {
   @State private var resolvingHunkId: String?
   @State private var showComment = false
   @State private var commentBody = ""
+  @State private var commentFailure = SheetFailure()
 
   private var presentation: EditorAgentReviewPresentation? {
     view.review.map {
@@ -448,10 +435,10 @@ struct EditorAgentReviewBar: View {
       }
       .padding(.horizontal, MacTheme.Space.x10).padding(.vertical, MacTheme.Space.x8)
       .background(MacTheme.canvas)
-      .sheet(isPresented: $showComment) {
+      .appSheet(isPresented: $showComment) {
         EditorReviewCommentSheet(
           client: client, line: selectedPosition?.line, comment: $commentBody,
-          isPresented: $showComment, submit: submitComment)
+          isPresented: $showComment, failure: commentFailure, submit: submitComment)
       }
     }
   }
@@ -481,15 +468,13 @@ struct EditorAgentReviewBar: View {
     guard let position = selectedPosition else { return }
     let body = commentBody.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !body.isEmpty else { return }
-    Task { @MainActor in
-      do {
-        let range = SoyehtProtocol.TextRange(start: position, end: position)
-        let result = try await client.commentOnEditorReview(
-          fileId: view.file.fileId, range: range, body: body)
-        commentBody = ""
-        showComment = false
-        if !result.delivered { client.problem = "The author pane is no longer available." }
-      } catch { client.problem = error.localizedDescription }
+    commentFailure.run(in: client) {
+      let range = SoyehtProtocol.TextRange(start: position, end: position)
+      let result = try await client.commentOnEditorReview(
+        fileId: view.file.fileId, range: range, body: body)
+      commentBody = ""
+      showComment = false
+      if !result.delivered { client.problem = "The author pane is no longer available." }
     }
   }
 }
@@ -531,6 +516,7 @@ private struct EditorReviewCommentSheet: View {
   let line: UInt32?
   @Binding var comment: String
   @Binding var isPresented: Bool
+  let failure: SheetFailure
   let submit: () -> Void
 
   private var contentReady: Bool {
@@ -547,15 +533,16 @@ private struct EditorReviewCommentSheet: View {
         .font(MacTheme.ui(MacTheme.TypeScale.caption)).scrollContentBackground(.hidden)
         .floatingField(textArea: true).frame(minHeight: 120)
         .keepsHostPathsOut(of: $comment, for: client)
+      SheetFailureText(failure, style: MacTheme.agentConversation)
       HStack {
         Spacer()
-        Button("Cancel") { isPresented = false }.buttonStyle(.floatingSecondary)
+        Button("Cancel") { failure.close { isPresented = false } }.buttonStyle(.floatingSecondary)
         Button("Send request", action: submit)
           .buttonStyle(.floatingPrimary).disabled(!contentReady)
       }
     }
     .padding(MacTheme.Space.x16).macSheetSurface(.reviewComment)
-    .foregroundStyle(MacTheme.ink)
+    .foregroundStyle(MacTheme.ink).onDisappear { failure.close() }
   }
 }
 
@@ -709,6 +696,7 @@ private struct EditorReferencesSheet: View {
   @Bindable var client: EngineClient
   let items: [FileLocation]
   @Binding var isPresented: Bool
+  @State private var failure = SheetFailure()
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x12) {
@@ -716,8 +704,9 @@ private struct EditorReferencesSheet: View {
         Text("References")
           .font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .bold))
         Spacer()
-        Button("Done") { isPresented = false }.buttonStyle(.paneSecondary)
+        Button("Done") { failure.close { isPresented = false } }.buttonStyle(.paneSecondary)
       }
+      SheetFailureText(failure, style: MacTheme.agentConversation)
       if items.isEmpty {
         Text("No references found")
           .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
@@ -747,15 +736,13 @@ private struct EditorReferencesSheet: View {
       }
     }
     .padding(MacTheme.Space.x16).macSheetSurface(.editorReferences)
-    .foregroundStyle(MacTheme.ink)
+    .foregroundStyle(MacTheme.ink).onDisappear { failure.close() }
   }
 
   private func open(_ location: FileLocation) {
-    Task { @MainActor in
-      do {
-        _ = try await client.openEditorLocation(location)
-        isPresented = false
-      } catch { client.problem = error.localizedDescription }
+    failure.run(in: client) {
+      _ = try await client.openEditorLocation(location)
+      isPresented = false
     }
   }
 }
@@ -776,7 +763,7 @@ private struct EditorLoadStateView: View {
           .font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.secondary)
           .multilineTextAlignment(.center)
-        Button("Retry", action: retry)
+        Button(ClientPolicy.retry, action: retry)
           .buttonStyle(.paneSecondary)
           .accessibilityIdentifier("editor-load-retry")
       } else {

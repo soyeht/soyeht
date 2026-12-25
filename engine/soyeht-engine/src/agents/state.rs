@@ -4,10 +4,12 @@ use soyeht_acp::{Client, config::Options, session::Initialization};
 use soyeht_protocol::{
     AgentCommand, AgentHarnessSwitch, AgentPaneRole, AgentSession, ConfigOperation, ConfigValue,
     HarnessLaunch, PaneQueueListResult, PromptAttachment, PromptItem, PromptOrigin, PromptStatus,
-    QueuedPromptSummary, Role, TaskExecutor, limits,
+    QueuedPromptSummary, Role, TaskExecutor, ToolStatus, limits,
 };
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use uuid::Uuid;
+
+use super::early_rows::EarlyRows;
 
 pub(crate) use super::continuation::InternalContinuation;
 
@@ -160,10 +162,10 @@ pub struct State {
     #[serde(skip)]
     pub queue: VecDeque<PromptItem>,
     pub queue_revision: u64,
-    /// Queued prompts already written to the transcript because the agent could
-    /// not start them (it waits for sign-in). Starting one does not record it again.
-    #[serde(default)]
-    pub(crate) transcribed_prompts: BTreeSet<String>,
+    /// The prompts written to the transcript before their own turn, with their rows. It replaces
+    /// `transcribed_prompts`, a list of the prompts alone, and is read from one too.
+    #[serde(default, alias = "transcribed_prompts")]
+    pub(crate) early_rows: EarlyRows,
     /// The queued prompts the package of a harness switch gave the new agent, until the turn that
     /// answers the package ends (`agents::carried`).
     #[serde(default)]
@@ -193,6 +195,10 @@ pub struct State {
     pub discard_until_newline: bool,
     pub next_message_seq: u64,
     pub open_messages: BTreeMap<String, u64>,
+    /// How the adapter said a tool call ended while its turn was being cancelled, keyed as
+    /// `open_messages`, until the turn says how it ended (`tool_outcome`).
+    #[serde(default)]
+    pub(crate) held_tool_outcomes: BTreeMap<String, ToolStatus>,
     /// Subagent sessions the harness reported, by session ID.
     #[serde(default)]
     pub(crate) subagents: BTreeMap<String, super::subagents::Tracked>,
@@ -244,6 +250,12 @@ pub struct State {
 }
 
 impl State {
+    /// Forgets the transcript items still being written, and what was held of their tool calls.
+    pub(crate) fn forget_open_messages(&mut self) {
+        self.open_messages.clear();
+        self.held_tool_outcomes.clear();
+    }
+
     /// Forgets the updates held for a session that was never named: the open ended in an error, a
     /// sign-in, a fault or a restart, or a new open begins.
     pub(crate) fn release_held_updates(&mut self) {
@@ -289,7 +301,7 @@ impl State {
             initial_config_failed: false,
             queue: VecDeque::new(),
             queue_revision: 0,
-            transcribed_prompts: BTreeSet::new(),
+            early_rows: EarlyRows::default(),
             carried: Vec::new(),
             queue_paused: false,
             active: None,
@@ -304,6 +316,7 @@ impl State {
             discard_until_newline: false,
             next_message_seq: 0,
             open_messages: BTreeMap::new(),
+            held_tool_outcomes: BTreeMap::new(),
             subagents: BTreeMap::new(),
             folded_waits: VecDeque::new(),
             replay_role: None,
@@ -540,7 +553,7 @@ impl State {
     pub(crate) fn adopt_queue(&mut self, from: &State) {
         self.queue = from.queue.clone();
         self.queue_revision = from.queue_revision;
-        self.transcribed_prompts = from.transcribed_prompts.clone();
+        self.early_rows = from.early_rows.clone();
     }
 
     pub(crate) fn restore_queue(&mut self, queue: Vec<PromptItem>) {
@@ -558,7 +571,7 @@ impl State {
         };
         self.changed_queue()?;
         self.queue.remove(index);
-        self.transcribed_prompts.remove(id);
+        self.early_rows.forget(id);
         Ok(true)
     }
 
@@ -586,7 +599,7 @@ impl State {
     }
 
     /// The place in the queue of the prompt to take next, `held` while a draft holds the queue.
-    fn next_index(&self, held: bool) -> Option<usize> {
+    pub(super) fn next_index(&self, held: bool) -> Option<usize> {
         if self
             .queue
             .iter()

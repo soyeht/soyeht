@@ -65,7 +65,6 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
         Command::LoadAvatars => Some(Event::Avatars(serde_json::from_value::<AvatarListResult>(
             result,
         )?)),
-        Command::LoadHarnesses { .. } => Some(Event::Harnesses(harnesses(result)?)),
         Command::LoadReadiness => Some(Event::Readiness(serde_json::from_value::<
             EngineReadinessResult,
         >(result)?)),
@@ -105,8 +104,17 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
     })
 }
 
-fn harnesses(result: Value) -> Result<Vec<HarnessInfo>> {
+/// A page of the harness list: its harnesses, where the next page starts, and the engine's
+/// trouble with the machine's environment.
+type HarnessPage = (
+    Vec<HarnessInfo>,
+    Option<String>,
+    Option<soyeht_protocol::HarnessEnvironmentIssue>,
+);
+
+/// One page of the harness list (`paging` reads them all).
+pub(crate) fn harness_page(result: Value) -> Result<HarnessPage> {
     serde_json::from_value::<HarnessListResult>(result)
-        .map(|list| list.items)
+        .map(|list| (list.items, list.next_cursor, list.environment_issue))
         .map_err(Error::from)
 }

@@ -80,6 +80,12 @@ Included, in this order:
    messages that come before that prompt: with delivered history and any
    number of queued prompts it carries the last 6 delivered messages. It is
    empty only when nothing comes before that prompt.
+   A prompt that is still in the queue is never given as a delivered message,
+   also when the transcript holds its row already (contract 04, R17): the new
+   session could answer it, and it would run once more from the queue. The
+   engine knows those rows by their id. This is a rule of every package, the
+   one of a lost session included. Not yet of the package a moved session
+   starts from (contract 26): its rows get new ids on the other computer.
 4. The **file location** where the previous harness saved the conversation,
    when known (19 harnesses today; see
    (internal analysis, outside the repository)). Read-only.
@@ -111,6 +117,27 @@ the new agent may read if desired.
   taken the package and is `working` on it (`idle` when there was no package)
 - `pane.harness_switch_failed` {pane, from, to, reason} — the pane stays on
   the old harness, whose process and session never stopped.
+
+## What the person sees during a switch
+
+The same on the Mac, the iPhone and iPad and the Windows and Linux app. The words are
+`x-clientPolicy` texts and the cases are `contracts/vectors/harness-switch.json`.
+
+- The popover that asked closes when `pane.harness_switch_started` arrives, not on the answer of
+  the request, which comes only when the switch ends. A request the engine does not take starts
+  nothing: the popover stays and says why.
+- From `started` to `done` or `failed` the pane says "Starting <agent>..." above the composer, and
+  its header says "starting". The composer keeps what is typed and sends nothing; the model,
+  effort and permission menus take no press, and a choice made in one that was already open is
+  not sent. `done` does not mean the pane is idle.
+- A switch that started and failed is said in the same place, with the engine's reason, until the
+  person has read it.
+- An open popover of the harness chip keeps its rows' places: an event that would add or remove one
+  (the pane's agent changes, a sign-in completes) closes it, and the model and effort block keeps
+  its height while the models load.
+- A control of the popover that ends something does not act on the second click of a double click,
+  as the click itself counts it, never a timer of the app: a quick click somewhere else is a first
+  click and acts. Signing out is asked first.
 
 ## What other apps do that is already in the prompt
 
@@ -145,7 +172,7 @@ the new agent may read if desired.
 4. Message count: DECIDED, 6.
 
 ## Review applied (2026-09-10, findings R16, R17)
-See contract 04, sections R16 (frozen queue, the point where the package counts as accepted, restoration) and R17 (package built from normalized messages; render only the file body after `---`; error if metadata alone exceeds 16,000 characters). Returning to the original harness remains a new switch with a package (Caio's decision).
+See contract 04, sections R16 (frozen queue, the point where the package counts as accepted, restoration) and R17 (package built from normalized messages; render only the file body after `---`; error if metadata alone exceeds 16,000 characters). Returning to the original harness remains a new switch with a package.
 
 ## Open proposal (2026-09-11, from the benchmark; not a rule yet)
 Recap written by the outgoing model. One app in the benchmark asks the

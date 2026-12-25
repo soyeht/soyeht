@@ -135,15 +135,16 @@ impl Core {
             retry::failure(self, workspace, task_id)?;
             return Ok(Outcome::Reply(result));
         };
-        let (workspace, task_id) = (workspace.to_owned(), task_id.to_owned());
+        let claimed = super::api::task(&self.store, workspace, task_id)?;
         let reserved = request.reserved.clone();
         Ok(Outcome::Offload(Offload::new(
             "Task worktree creation timed out",
             WORKTREE_TIMEOUT,
             move || request.prepare(),
             move |core, prepared| {
-                worktree_step::record(core, &workspace, &task_id, reserved, prepared?)?;
-                core.advance_dispatches_for(&workspace, &task_id)?;
+                worktree_step::record(core, &claimed, reserved, prepared)?
+                    .map_err(errors::Error::RecordedRpc)?;
+                core.advance_dispatches_for(&claimed.workspace_id, &claimed.task_id)?;
                 Ok(Outcome::Reply(result))
             },
         )))
@@ -317,7 +318,7 @@ impl Core {
             return unowned::end(self, workspace, task_id, &pane_id, checkpoint);
         }
         if checkpoint.stage == "reserved" {
-            return worktree_step::prepare(self, workspace, task_id);
+            return worktree_step::prepare(self, &task);
         }
         if checkpoint.stage == "worktree_created" {
             if self.ptyd.is_none() {
@@ -643,12 +644,13 @@ impl Core {
             pane_id: pane_id.clone(),
         };
         let text = worktree::first_prompt(&request, &checkpoint)?;
-        let prompt_id = format!(
-            "task:{}:{}:{}",
-            current.workspace_id, current.task_id, current.current_attempt
-        );
         let mut state = self.agent_state(&pane_id)?;
-        state.enqueue_identified(prompt_id, text, PromptOrigin::Automatic, self.timestamp())?;
+        state.enqueue_identified(
+            first_prompt_id(&current),
+            text,
+            PromptOrigin::Automatic,
+            self.timestamp(),
+        )?;
         let mut updated = current.clone();
         updated.version = next_version(&updated)?;
         updated.executor = Some(request.preset);
@@ -688,6 +690,14 @@ impl Core {
         self.commit_agent(saved, state, changes, None, json!({}))?;
         Ok(())
     }
+}
+
+/// The id of the first prompt of the attempt `task` is on.
+pub(super) fn first_prompt_id(task: &Task) -> String {
+    format!(
+        "task:{}:{}:{}",
+        task.workspace_id, task.task_id, task.current_attempt
+    )
 }
 
 fn claimed_events(task: &Task, movement: &TaskMove, pane: &str) -> Vec<(String, Value)> {

@@ -342,6 +342,7 @@ step gate_scripts both e2e-swift-client:unit uv run python -m unittest discover 
 # Reads every Rust and Swift test for one that starts the engine programs without an empty home.
 step always both e2e-package-fetch:unit uv run python -m unittest discover -s scripts -p 'test_e2e_package_fetch.py'
 step gate_scripts both e2e-real-harnesses:unit uv run python -m unittest discover -s scripts -p 'test_e2e_real_harnesses.py'
+step gate_scripts both e2e-real-terminal-messaging:unit uv run python -m unittest discover -s scripts -p 'test_e2e_real_terminal_messaging.py'
 step gate_scripts both main-watch:unit uv run python -m unittest discover -s scripts -p 'test_main_watch.py'
 step gate_scripts both main-watch-baseline:unit uv run python -m unittest discover -s scripts -p 'test_main_watch_baseline.py'
 step always both require-one-rust-test:unit uv run python -m unittest discover -s scripts -p 'test_require_one_rust_test.py'
@@ -543,6 +544,20 @@ if [[ "${SOYEHT_REAL_ACP:-}" == 1 ]]; then
     step e2e full e2e:real-agent-messaging uv run python scripts/e2e_real_agent_messaging.py --report .cache/e2e-real-agent-messaging.json
     step e2e full e2e:real-harnesses uv run python scripts/e2e_real_harnesses.py --report .cache/e2e-real-harnesses.json
 fi
+# Real harness programs in terminal panes with a stand-in model: it spends no account, so the Linux
+# gate host runs it (`remote_gate.sh` opts in). Never on macOS: nothing there keeps the programs off
+# the network, and some look for a keychain in the scratch home they are given.
+terminal_messaging() {
+    if [[ "$(uname)" != Linux ]]; then
+        skip_note 'no harness ran in a terminal pane: only Linux can limit them to the loopback address'
+    elif [[ "${SOYEHT_TERMINAL_RIG:-}" != 1 ]]; then
+        skip_note 'no harness ran in a terminal pane: set SOYEHT_TERMINAL_RIG=1 to let this host fetch and run them'
+    else
+        uv run python scripts/e2e_real_terminal_messaging.py --install --require stand-in \
+            --require-loopback --report .cache/e2e-terminal-messaging.json
+    fi
+}
+step e2e full e2e:terminal-messaging terminal_messaging
 step e2e both e2e:tcc-check uv run python scripts/tcc_guard.py check .cache/tcc-guard.json
 
 step swift full swift:check-swift bash scripts/check_swift.sh
@@ -554,6 +569,8 @@ step always both mac-identifier-text:unit uv run python -m unittest discover -s 
 step always both mac-identifier-text:check uv run python scripts/check_mac_identifier_text.py
 step always both mac-path-fields:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_path_fields.py'
 step always both mac-path-fields:check uv run python scripts/check_mac_path_fields.py
+step always both mac-questions:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_questions.py'
+step always both mac-questions:check uv run python scripts/check_mac_questions.py
 step always both mac-view-colors:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_view_colors.py'
 step always both mac-view-colors:check uv run python scripts/check_mac_view_colors.py
 step always both representable-updates:unit uv run python -m unittest discover -s scripts -p 'test_check_representable_updates.py'

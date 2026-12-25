@@ -426,6 +426,7 @@ class ReviewTests(unittest.TestCase):
             "engine/soyeht-engine/src/ui_attestation.rs",
             "engine/soyeht-web/src/permissions.rs",
             "engine/soyeht-ptyd/src/lib.rs",
+            "engine/soyeht-powerd/src/server/mod.rs",
             "engine/soyeht-platform/src/anything.rs",
             "engine/soyeht-vcs/src/carry/clone.rs",
             "engine/soyeht-vcs/tests/carry_refusals.rs",

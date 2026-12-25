@@ -36,6 +36,7 @@ struct ScreenplayViewport: WritingScrollViewport {
     func makeScrollView() -> NSScrollView {
       let scroll = NSScrollView.writingScrollView(holding: textView)
       configure(scroll)
+      textView.onClick = { [weak self] in self?.text.placed() }
       NotificationCenter.default.addObserver(
         self, selector: #selector(viewportDidScroll(_:)),
         name: NSView.boundsDidChangeNotification, object: scroll.contentView)
@@ -46,15 +47,14 @@ struct ScreenplayViewport: WritingScrollViewport {
 
     func update(_ scrollView: NSScrollView) {
       guard let viewport = parent.view.viewport else { return }
-      textView.applyWritingPalette()
+      textView.follow(parent.view)
       applyPageGeometry(scrollView)
-      let next = WritingViewportText(lines: viewport.lines, firstLine: viewport.fromLine)
       let revision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       if revision != renderedRevision || renderedTheme != SoyehtThemeStore.shared.activeTheme {
-        text = next
+        let selection = text.show(viewport, selection: textView.selectedRange())
         renderedRevision = revision
         renderedTheme = SoyehtThemeStore.shared.activeTheme
-        render(selection: text.clamped(textView.selectedRange()))
+        render(selection: selection)
       } else if parent.activeLine != currentLine() || focusApplied != parent.document.focusMode {
         restyle(selection: text.clamped(textView.selectedRange()))
       }
@@ -113,8 +113,7 @@ struct ScreenplayViewport: WritingScrollViewport {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-      guard !applying, let position = text.position(utf16Offset: textView.selectedRange().location)
-      else { return }
+      guard !applying, let position = text.selected(textView.selectedRange()) else { return }
       if parent.activeLine != position.line {
         parent.activeLine = position.line
         restyle(selection: textView.selectedRange())
@@ -125,7 +124,8 @@ struct ScreenplayViewport: WritingScrollViewport {
     func textView(
       _ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?
     ) -> Bool {
-      replace(range, with: replacementString ?? "")
+      make(
+        parent.view.screenplayTyping(in: text, range: range, replacement: replacementString ?? ""))
       return false
     }
 
@@ -153,32 +153,22 @@ struct ScreenplayViewport: WritingScrollViewport {
     private func advance(tab: Bool) {
       let line = currentLine()
       let kind = ScreenplayInteraction.element(at: line, in: parent.structure)?.kind ?? .action
-      guard
-        let edit = ScreenplayInteraction.advanceEdit(
-          source: text.source, cursor: textView.selectedRange().location, kind: kind, tab: tab)
-      else { return }
-      replace(edit.range, with: edit.replacement)
+      make(
+        parent.view.screenplayAdvance(
+          in: text, cursor: textView.selectedRange().location, kind: kind, tab: tab))
     }
 
     private func apply(_ request: ScreenplayEditRequest) {
-      replaceCurrentLine(with: request.text, as: request.kind)
+      let line = text.contentRange(atLocation: textView.selectedRange().location)
+      make(
+        parent.view.screenplayLine(in: text, range: line, words: request.text, as: request.kind))
     }
 
-    private func replaceCurrentLine(with newText: String?, as kind: ScreenplayElementKind) {
-      let contentRange = text.contentRange(atLocation: textView.selectedRange().location)
-      let current = (text.source as NSString).substring(with: contentRange)
-      let formatted = ScreenplayInteraction.formattedLine(newText ?? current, as: kind)
-      replace(contentRange, with: formatted)
-    }
-
-    private func replace(_ range: NSRange, with replacement: String) {
-      guard
-        let edit = ScreenplayInteraction.typingEdit(
-          source: text.source, firstLine: text.firstLine, range: range, replacement: replacement)
-      else { return }
+    private func make(_ edit: ScreenplayTypingEdit?) {
+      guard let edit else { return }
       parent.onEditingActivity()
       text.source = edit.source
-      applyLocalReplacement(range, with: replacement)
+      applyLocalReplacement(edit.range, with: edit.wireEdit.text)
       parent.client.enqueueEditorEdits(
         fileId: parent.view.file.fileId, edits: [edit.wireEdit])
       parent.activeLine = edit.activeLine
