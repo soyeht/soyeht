@@ -1,7 +1,7 @@
 //! The find bar's search against what the engine answers, refuses and leaves unanswered.
 
 use super::{
-    EditorCommand, EditorEvent, Unsent,
+    Because, EditorCommand, EditorEvent, Unsent,
     tests::{caret, doc, open, page_text, read, sent, snapshot, type_text, written},
 };
 use crate::{
@@ -143,6 +143,20 @@ fn words_typed_while_edits_are_on_their_way_are_searched_once_the_engine_has_the
     found(&mut state, &effects, 0, 8);
     let file = state.editors.file_of_pane("e1").unwrap();
     assert_eq!(file.selection.range().start, at(8));
+}
+
+#[test]
+fn a_search_that_waits_for_edits_the_engine_refuses_says_why_there_is_no_count() {
+    let mut state = file();
+    type_text(&mut state, "x");
+    assert_eq!(asked(&search(&mut state, "two", true)), None);
+    let effects = fail_write(&mut state, "main", Unsent::Refused(Because::Other));
+    assert_eq!(asked(&effects), None);
+    assert_eq!(bar(&state), (None, Some(EDITOR_EDITS_HELD)));
+    // Tried again and taken: it is searched.
+    state.editors.file_of_pane_mut("e1").unwrap().try_again();
+    let effects = taken(&mut state, 2);
+    assert!(asked(&effects).is_some(), "{effects:?}");
 }
 
 #[test]

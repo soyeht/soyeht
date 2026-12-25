@@ -144,6 +144,8 @@ impl EditorFile {
                 return self.drop_refused();
             }
             self.pause(*because, reason);
+            // A search that waits for these edits gets no count while they are not taken.
+            self.search_held();
             return Vec::new();
         }
         self.give_up_commands();
