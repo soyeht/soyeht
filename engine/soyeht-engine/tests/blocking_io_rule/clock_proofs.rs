@@ -18,37 +18,6 @@ use std::{
 /// A file under `src`, a function of it, how many bounds it has, and why they are listed.
 type Listed = (&'static str, &'static str, usize, &'static str);
 
-/// The bounds that are owed, each with what removes it. The list only shrinks.
-const LEFT: &[Listed] = &[
-    (
-        "agents/environment/cache.rs",
-        "a_refresh_leaves_readers_the_previous_path_until_the_shell_answers",
-        1,
-        "a follow-up that drops it: a reader that waited would never return, since the shell \
-         answers only after the reader, so the bound finds nothing and can fail on a stalled host",
-    ),
-    (
-        "agents/idle.rs",
-        "a_slow_supervisor_does_not_hold_the_tick_of_an_agent",
-        2,
-        "a follow-up that holds the stand-in at a gate: the time is what shows the tick did not \
-         wait",
-    ),
-    (
-        "agents/recovery.rs",
-        "the_requests_a_gap_hides_are_read_off_the_lock",
-        1,
-        "a follow-up that holds the stand-in at a gate",
-    ),
-    (
-        "last_follow_ups.rs",
-        "a_supervisor_that_does_not_answer_holds_the_exit_for_one_bound_not_one_a_round",
-        1,
-        "a follow-up that loosens it: the exit is bounded in time, but 500 ms of slack fails on a \
-         stalled host, and a supervisor that takes 8 s leaves room for more",
-    ),
-];
-
 /// The bounds that stay: they only end a wait that would not end, or the time is what the test
 /// is about, with room for a stalled host.
 const KEPT: &[Listed] = &[
@@ -64,6 +33,13 @@ const KEPT: &[Listed] = &[
         "a_program_runs_no_longer_than_the_time_the_job_has_left",
         1,
         "the time is the property: the program would run 30 s and the job has 1 s left",
+    ),
+    (
+        "last_follow_ups.rs",
+        "a_supervisor_that_does_not_answer_holds_the_exit_for_one_bound_not_one_a_round",
+        1,
+        "the time is the property: one wait of 2 s in all, and the bound of twice that is under \
+         the 6 s of a wait in each round",
     ),
     (
         "pairing/peer_tests/revoked_tests.rs",
@@ -196,12 +172,11 @@ fn every_upper_bound_on_an_elapsed_time_in_an_engine_test_is_listed() {
                 .or_insert(0) += bounds;
         }
     }
-    let listed: BTreeMap<_, _> = LEFT
+    let listed: BTreeMap<_, _> = KEPT
         .iter()
-        .chain(KEPT)
         .map(|(file, function, bounds, _)| (((*file).to_owned(), (*function).to_owned()), *bounds))
         .collect();
-    assert_eq!(listed.len(), LEFT.len() + KEPT.len(), "listed twice");
+    assert_eq!(listed.len(), KEPT.len(), "listed twice");
     assert_eq!(
         found, listed,
         "a test of soyeht-engine bounds an elapsed time and is not listed, or a listed bound is no \
