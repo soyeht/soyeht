@@ -98,7 +98,7 @@ extension EngineClient {
       editorWriteQueues[fileId]?.halt = connected ? nil : .unanswered
     }
     if editorWriteQueues[fileId]?.isFull == true { pauseFull(fileId, view.file) }
-    if editorWriteQueues[fileId]?.halt == nil {
+    if editorWriteQueues[fileId]?.sends == true {
       startEditorWriteTask(fileId)
     } else {
       showInPage(edits, of: fileId)
@@ -161,7 +161,7 @@ extension EngineClient {
       guard let self else { return }
       await self.drainEditorEdits(fileId)
       self.editorWriteTasks[fileId] = nil
-      if self.editorWriteQueues[fileId]?.halt == nil, self.hasUnacknowledgedEdits(fileId),
+      if self.editorWriteQueues[fileId]?.sends == true, self.hasUnacknowledgedEdits(fileId),
         self.editorFiles[fileId] != nil
       {
         self.startEditorWriteTask(fileId)
@@ -170,7 +170,7 @@ extension EngineClient {
   }
 
   private func drainEditorEdits(_ fileId: String) async {
-    while editorWriteQueues[fileId]?.halt == nil, let batch = editorWriteQueues[fileId]?.next,
+    while editorWriteQueues[fileId]?.sends == true, let batch = editorWriteQueues[fileId]?.next,
       let base = editorWriteQueues[fileId]?.base, let file = editorFiles[fileId]?.file
     {
       if editorWriteQueues[fileId]?.meetsUnseenConflict(file) == true, !isWriting(file) {
@@ -185,7 +185,7 @@ extension EngineClient {
         // The queue the answer belongs to is gone when the person discarded it meanwhile.
         guard editorWriteQueues[fileId]?.next?.key == batch.key else { return }
         editorWriteQueues[fileId]?.acknowledge(revision: result.file.revision)
-        upsertEditor(result.file) {
+        upsertAnswered(result.file) {
           $0.changedLines = result.changedLines
           $0.textRevision = nil
         }
@@ -337,13 +337,45 @@ extension EngineClient {
     guard let page = try await readHeldEditorPage(fileId) else {
       throw ClientFailure.editorCommand(ClientPolicy.editorDiscardFailed)
     }
+    forgetEditorEditsGivenUp(fileId)
+    acceptEditorRead(page, requested: EditorViewportPaging.pageLines)
+  }
+
+  /// Drops the typed text the engine never took, which the person gave up, and has the page drawn
+  /// again.
+  func forgetEditorEditsGivenUp(_ fileId: String) {
     editorWriteQueues[fileId] = nil
     updateEditor(fileId) {
       $0.refusal = nil
       $0.asksToDiscard = false
       $0.textDiscards += 1
     }
-    acceptEditorRead(page, requested: EditorViewportPaging.pageLines)
+  }
+
+  /// Takes the file a mutation answered. The engine answers one sent again after a reconnect as
+  /// it answered it first, and an answer from before the disk version held takes nothing back:
+  /// the page is read again. Reads and events are never that old.
+  func upsertAnswered(
+    _ answered: FileDocument, update: (inout EditorFileView) -> Void = { _ in }
+  ) {
+    guard let held = editorFiles[answered.fileId]?.file, answered.predates(held) else {
+      return upsertEditor(answered, update: update)
+    }
+    upsertEditor(held, update: update)
+    scheduleEditorReload(held.fileId)
+  }
+
+  func holdEditorEditsForChoice(_ fileId: String) {
+    editorWriteQueues[fileId]?.heldForChoice = true
+  }
+
+  /// Ends the hold of a choice, however the choice ended: what is still here can be sent again.
+  func liftEditorChoiceHold(_ fileId: String) {
+    guard editorWriteQueues[fileId]?.heldForChoice == true else { return }
+    editorWriteQueues[fileId]?.heldForChoice = false
+    if editorWriteQueues[fileId]?.sends == true, hasUnacknowledgedEdits(fileId) {
+      startEditorWriteTask(fileId)
+    }
   }
 
   /// The button and the key ask to give up what the engine refused: the pane asks once first.

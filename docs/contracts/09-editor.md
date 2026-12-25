@@ -238,8 +238,8 @@ watches the disk, keeps history); the app renders and edits.
       a preview opens as a permanent tab, so that no preview takes the place of that text. A tab
       the client does not know to be permanent counts as the preview. A preview that another
       client opens in the same workspace still takes the place of such a tab.
-    - The pane of a writing document offers no choice in a conflict and shows no refusal: it
-      says that the file changed (item 15), its draft goes on over the conflict, and an edit the
+    - The pane of a writing document offers the choice of a conflict in its banner (item 15)
+      and shows no refusal: its draft goes on over the conflict, and an edit the
       engine refuses is told and dropped, with what was typed after it. The pane then shows the
       text the engine has, also when the refusal left the file
       at the same revision (`disk_full`), and takes no key until that text is on screen: a key
@@ -322,11 +322,13 @@ watches the disk, keeps history); the app renders and edits.
     the file again and finds it without a conflict. So a client
     that lost the answer sends the choice again without an idempotency key (the
     method is no `mutation` in the contract: that flag asks for a key), and on
-    `stale_version` reads the file again and says `editorConflictChanged`. An
+    `stale_version` reads the file again and, when the conflict is still open,
+    says `editorConflictChanged`. An
     engine that takes `keep` lists `conflict-choice` in its `capabilities`. For
     one that does not, by its latest greeting, a client sends no `keep` and
-    shows `editorConflictNotTaken` in place of the choices (ADR 0047).
-    A writing pane says that the file changed; comparing the two versions is the editor's.
+    shows `editorConflictNotTaken` in place of the choices (ADR 0047). Until the person
+    chooses, the pane says that the draft is not saved. The editor offers the
+    choice where the two versions are compared; a writing pane, in its banner.
 16. Local history for every file, even without git: every write becomes a
     version in the engine, with who wrote it (you or which agent); "restore
     this version".
@@ -365,7 +367,9 @@ collaboration, extensions.
   `editor.tabs_updated`, `project.entry_renamed`, `project.tree_changed`.
   `file.changed_on_disk` says that the disk text the file is based on is another one. It is also
   sent when a person ends a conflict: by keeping the disk text, and by keeping the draft, then
-  with the same revision and no `changedLines`. A client sends the edits it still holds, reads
+  with the same revision and no `changedLines`. The client whose person chose the disk text
+  sends none of the edits it still holds and drops them once the choice is taken. A client
+  sends the edits it still holds, reads
   the file again and drops the conflict it showed.
   `file.open` and `pane.create` with `mode: "editor"` (`soyeht pane create --editor`) take a
   `path` relative to the workspace or an absolute path inside it; a path outside is refused.

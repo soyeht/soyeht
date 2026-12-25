@@ -11,6 +11,8 @@ import SoyehtProtocol
   var diskRevision = 1
   var dirty = false
   var conflicted = false
+  /// What another program wrote over a draft.
+  private(set) var theirs: [String] = []
   var paneOpen = true
   /// The next write is taken, and the connection ends before its answer.
   var losesNextAnswer = false
@@ -39,6 +41,7 @@ import SoyehtProtocol
     self.lines = lines
     self.path = path
     client.requestStub = { [unowned self] in try self.answer($0, $1) }
+    client.lastOffered = [EngineCapability.conflict_choice.rawValue]
   }
 
   var document: FileDocument {
@@ -85,6 +88,7 @@ import SoyehtProtocol
       }
       return .object([:])
     case .fileSave:
+      if let keep = params["keep"].string { return try choose(keep, params) }
       commands.append((method, params["baseRevision"].string ?? "", lines))
       dirty = false
       return .object([:])
@@ -122,11 +126,33 @@ import SoyehtProtocol
     return result
   }
 
+  private func choose(_ keep: String, _ params: JsonValue) throws -> JsonValue {
+    guard conflicted, params["baseRevision"].string == "\(revision)",
+      params["diskRevision"].string == "\(diskRevision)"
+    else { throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "Stale choice") }
+    commands.append((.fileSave, "\(revision)", lines))
+    conflicted = false
+    if keep == FileConflictChoice.disk.rawValue {
+      lines = theirs
+      revision += 1
+      dirty = false
+    }
+    return try .encoded(FileSaveResult(file: document))
+  }
+
+  /// The person keeps the draft, shown to them at `revision`.
+  func keepDraft(at revision: String) async throws {
+    var shown = document
+    shown.revision = revision
+    try await client.resolveEditorConflict(keeping: .draft, of: shown)
+  }
+
   /// Another program writes the file. With a draft the engine keeps both versions; without one it
   /// takes the new text.
   func changeOnDisk(_ text: [String]) {
     diskRevision += 1
     if dirty {
+      theirs = text
       conflicted = true
     } else {
       lines = text

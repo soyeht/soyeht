@@ -171,8 +171,7 @@ import Testing
   await engine.client.closePaneSavingEdits("pane-1")
   #expect(engine.client.problem == "a.txt: \(ClientPolicy.editorEditsCloseConflict)")
 
-  try await engine.client.keepEditorDraft(
-    fileId: "file-1", baseRevision: engine.document.revision)
+  try await engine.keepDraft(at: engine.document.revision)
   #expect(engine.view?.takesEdits == true)
   #expect(engine.lines == [engine.fullPaste + engine.fullPaste + "one!"])
 }
@@ -380,8 +379,7 @@ import Testing
     engine.client.closeConfirmation(forPane: "pane-1")?.message
       == ClientPolicy.editorEditsLostOnClose)
 
-  try await engine.client.keepEditorDraft(
-    fileId: "file-1", baseRevision: engine.document.revision)
+  try await engine.keepDraft(at: engine.document.revision)
 
   #expect(engine.lines == ["one!?"])
   #expect(!engine.conflicted)
