@@ -1,7 +1,7 @@
 use soyeht_protocol::HarnessEnvironmentVariable;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
 };
 
@@ -10,6 +10,10 @@ mod cache;
 mod probe;
 
 static LAUNCH_PATH: cache::Cache = cache::Cache::new();
+
+/// The system's program folders, for when nothing else names one.
+#[cfg(unix)]
+const SYSTEM_FOLDERS: &str = "/usr/bin:/bin";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LaunchPath {
@@ -50,7 +54,7 @@ fn resolve_launch_path() -> LaunchPath {
     match probe::login_shell_path() {
         Ok(value) => LaunchPath { value, issue: None },
         Err(issue) => LaunchPath {
-            value: std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()),
+            value: std::env::var("PATH").unwrap_or_else(|_| SYSTEM_FOLDERS.into()),
             issue: Some(issue),
         },
     }
@@ -89,9 +93,54 @@ pub fn refresh_launch_path() -> LaunchPath {
 /// The launch `PATH` as the search path of a program the engine starts itself (`wt`, `git`,
 /// `lsof`). Those looked at the engine's own process `PATH`, which for an engine started at login
 /// is the user manager's and lacks the folders a login shell adds (`~/.local/bin`, `~/.cargo/bin`).
+/// Only the absolute entries stay: an empty or relative one names the folder the program runs
+/// in, which may be a repository someone else wrote. What the person starts gets the `PATH` as
+/// it is ([`launch_environment`]).
 /// Waits for the shell when no answer is known yet, so it never runs under the Core lock.
 pub fn launch_search_path() -> OsString {
-    launch_path().into()
+    absolute_entries(launch_path().as_ref())
+}
+
+/// The entries of `path` that are absolute, in their order, and the system's program folder when
+/// there is none: a program takes an empty `PATH` for the folder it runs in.
+fn absolute_entries(path: &OsStr) -> OsString {
+    let absolute: Vec<_> = std::env::split_paths(path)
+        .filter(|entry| entry.is_absolute())
+        .collect();
+    match std::env::join_paths(&absolute) {
+        Ok(joined) if !absolute.is_empty() => joined,
+        // No entry is left, or one holds a character no `PATH` can: entries split from a `PATH`
+        // cannot, so there is no failure here to report.
+        _ => system_folders(),
+    }
+}
+
+#[cfg(unix)]
+fn system_folders() -> OsString {
+    SYSTEM_FOLDERS.into()
+}
+
+#[cfg(windows)]
+fn system_folders() -> OsString {
+    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    Path::new(&windows).join("System32").into()
+}
+
+/// The environment of a git command the engine runs on the person's behalf: git, and every program
+/// git itself starts (a filter driver, a credential helper), are looked up on the launch `PATH`,
+/// so they are found where the person's shell finds them (ADR 0135). On Windows, and where no
+/// login shell answers, the launch `PATH` is the engine's own.
+/// Waits for the shell when no answer is known yet, so it never runs under the Core lock.
+pub fn git_probe() -> soyeht_platform::git::Probe {
+    git_probe_on(&launch_search_path())
+}
+
+/// [`git_probe`] with `path` as the launch `PATH`.
+pub fn git_probe_on(path: &OsStr) -> soyeht_platform::git::Probe {
+    soyeht_platform::git::Probe {
+        path: path.to_owned(),
+        ..soyeht_platform::git::Probe::system()
+    }
 }
 
 pub fn launch_environment() -> BTreeMap<String, String> {
@@ -131,6 +180,32 @@ pub fn candidate_directories(recipe_directories: &[PathBuf]) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_search_path_of_the_engines_programs_keeps_only_absolute_entries() {
+        let (absolute, relative): (&[&str], &[&str]) = if cfg!(windows) {
+            (
+                &[r"C:\Program Files\Git\cmd", r"\\server\share\bin"],
+                &["", ".", r".\bin", "bin", r"~\bin", "C:bin", r"\bin"],
+            )
+        } else {
+            (
+                &["/opt/a folder/bin", "/usr/bin"],
+                &["", ".", "./bin", "bin", "~/bin"],
+            )
+        };
+        for entry in relative {
+            let mixed = std::env::join_paths([entry, absolute[0], entry, absolute[1], entry]);
+            assert_eq!(
+                absolute_entries(&mixed.unwrap()),
+                std::env::join_paths(absolute).unwrap(),
+                "{entry:?}"
+            );
+        }
+        let nothing = absolute_entries(&std::env::join_paths(relative).unwrap());
+        assert_eq!(nothing, system_folders());
+        assert!(std::env::split_paths(&nothing).all(|entry| entry.is_absolute()));
+    }
 
     #[test]
     fn launch_environment_carries_the_resolved_path_to_the_child() {

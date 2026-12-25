@@ -7,6 +7,7 @@
 
 pub mod repeats;
 pub mod rotating;
+pub mod stderr_rotation;
 pub mod streak;
 
 use crate::fs::set_private_dir;

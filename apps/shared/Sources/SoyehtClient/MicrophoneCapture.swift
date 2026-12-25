@@ -78,11 +78,9 @@ import SoyehtVoice
     #endif
   }
 
-  /// The permission outcome as the dictation flow reports it.
+  /// The permission outcome as a recognizer reports it.
   public static func authorization() async -> DictationAuthorization {
-    await requestAccess()
-      ? .authorized
-      : .denied("Allow the microphone for Soyeht in System Settings to dictate.")
+    await requestAccess() ? .authorized : .denied(.microphone)
   }
 
   /// Starts delivering buffers to `sink`. Replaces a capture that is already running. While a

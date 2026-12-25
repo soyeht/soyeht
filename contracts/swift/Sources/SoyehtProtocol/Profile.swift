@@ -8,6 +8,7 @@ public struct ProfileValues: Sendable {
     public let appBundleId: String
     public let engineLaunchdLabel: String
     public let ptydLaunchdLabel: String
+    public let powerdLaunchdLabel: String
 
     public static let dev = ProfileValues(
         name: "dev",
@@ -17,7 +18,8 @@ public struct ProfileValues: Sendable {
         windowTitle: "Soyeht · Dev",
         appBundleId: "com.soyeht.next.dev.mac",
         engineLaunchdLabel: "com.soyeht.next.dev.engine",
-        ptydLaunchdLabel: "com.soyeht.next.dev.ptyd"
+        ptydLaunchdLabel: "com.soyeht.next.dev.ptyd",
+        powerdLaunchdLabel: "com.soyeht.next.dev.powerd"
     )
     public static let prod = ProfileValues(
         name: "prod",
@@ -27,7 +29,8 @@ public struct ProfileValues: Sendable {
         windowTitle: "Soyeht",
         appBundleId: "com.soyeht.next.mac",
         engineLaunchdLabel: "com.soyeht.next.engine",
-        ptydLaunchdLabel: "com.soyeht.next.ptyd"
+        ptydLaunchdLabel: "com.soyeht.next.ptyd",
+        powerdLaunchdLabel: "com.soyeht.next.powerd"
     )
 
     public static let all = [dev, prod]

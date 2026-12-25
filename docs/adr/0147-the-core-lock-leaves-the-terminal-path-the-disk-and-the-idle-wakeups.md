@@ -559,7 +559,9 @@ calls per record under the lock, 6 to 15% of the hold time in the session.
   (the active segment is never the one removed, and a log with a single segment closes its handle
   before it rotates) nor the deletion of a closed pane's folder (the handle is closed first, and the
   file is opened with delete sharing).
-- **3b (conditional, not scheduled).** Moving the append into the flush job. It is not as simple as
+- **3b (built on 2026-12-23, ADR 0095).** On a busy spinning disk the append held the lock for seconds, so
+  it was done before 3a, and with it off the lock 3a has nothing left to gain there. The write is a job of
+  its own, not part of the flush. The plan was: moving the append into the flush job. It is not as simple as
   it looked: the live window trims inside the append (`TAIL_BYTES` or 1024 records), not at
   `take_in_through`, and `Screen::read` reports a range that is outside the window and past what is on
   disk as a **gap**, so data still waiting in a write queue would be reported missing. It would need a
@@ -648,7 +650,8 @@ The rule test grows with the work, so a regression is a red test.
    segment log, the writers of `soyeht_platform::fs` and the editor's port can refuse to run on a marked
    thread (`Error::UnderLock`, as `run` does). The few operations that must stay under the lock (a
    settings file, a registry file) take a named `allow_under_lock(reason)` that the test lists. Until the
-   moves are done these calls only count (step 0).
+   moves are done these calls only count (step 0). Built for the write of the segment log
+   (`Append::write`, `hold_cost::is_holding`), with the table of the writes that are still under the lock.
 4. `tests/core_lock.rs` keeps its cases and gains the held-Core case of step 2c and the slow-port cases
    of steps 4 and 5.
 
