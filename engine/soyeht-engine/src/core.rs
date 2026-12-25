@@ -77,7 +77,7 @@ pub struct Core {
     /// The folder of each workspace whose files the editor watches, until it is closed.
     pub(crate) workspace_roots: BTreeMap<String, PathBuf>,
     /// The commits that were made and are durable (ADR 0227).
-    pub(crate) marks: crate::commit_marks::Marks,
+    marks: crate::commit_marks::Marks,
     /// What the supervisor says about its processes' output (ADR 0147, step 1a).
     pub(crate) watch: crate::supervisor_watch::Watch,
     pub clock: Arc<dyn Clock>,
@@ -167,6 +167,11 @@ fn engine_signing_key(store: &Store) -> Result<ed25519_dalek::SigningKey> {
 }
 
 impl Core {
+    /// Which commits are durable, for what waits for one (ADR 0227).
+    pub(crate) fn marks(&self) -> &crate::commit_marks::Marks {
+        &self.marks
+    }
+
     /// What the tick remembers between its runs (see `tick_due`).
     pub(crate) fn tick_state(&self) -> &crate::tick_due::State {
         &self.tick

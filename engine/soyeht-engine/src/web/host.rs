@@ -260,7 +260,7 @@ impl Core {
             Ok(result) => Ok(result),
             Err(error) => Err(error),
         };
-        let wait = self.marks.wait_for(self.marks.now());
+        let wait = self.marks().wait_for(self.marks().now());
         for (caller, request) in waiter.callers {
             if let Some(client) = self.clients.get(&caller) {
                 let frame = match &result {

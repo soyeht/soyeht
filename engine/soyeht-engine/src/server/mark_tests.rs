@@ -43,7 +43,7 @@ impl Served {
         let folder = test_paths::scratch_folder("answer-marks");
         let hooks = Arc::new(CommitsMeanwhile::default());
         let core = Core::open_with(&folder, Arc::clone(&hooks) as Arc<dyn Hooks>).unwrap();
-        let marks = core.marks.clone();
+        let marks = core.marks().clone();
         let core = Arc::new(Mutex::new(core));
         let (engine, app) = soyeht_platform::local::asynchronous::pair().unwrap();
         let (from_app, to_app) = transport::local(engine);

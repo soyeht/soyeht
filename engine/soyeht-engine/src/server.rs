@@ -198,7 +198,7 @@ pub(crate) async fn connection(
 ) {
     let local = origin.is_local();
     let connecting = core_lock::with(&core, "connect", move |state| {
-        let (outbox, receiver) = outbox::channel_of(state.marks.clone());
+        let (outbox, receiver) = outbox::channel_of(state.marks().clone());
         let id = origin.connect(state, outbox.clone())?;
         Ok((id, outbox, receiver))
     });

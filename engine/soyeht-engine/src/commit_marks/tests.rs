@@ -116,11 +116,11 @@ fn engine() -> (Arc<Mutex<Core>>, std::path::PathBuf) {
 
 /// The commits that the hold which runs `change` adds, as the next hold counts them.
 fn commits_of(core: &Arc<Mutex<Core>>, change: impl FnOnce(&mut Core)) -> u64 {
-    let before = core_lock::lock(core, "before").unwrap().marks.now();
+    let before = core_lock::lock(core, "before").unwrap().marks().now();
     change(&mut core_lock::lock(core, "change").unwrap());
     let core = core_lock::lock(core, "after").unwrap();
-    assert!(core.marks.wait_for(core.marks.now()).is_over());
-    core.marks.now().0 - before.0
+    assert!(core.marks().wait_for(core.marks().now()).is_over());
+    core.marks().now().0 - before.0
 }
 
 fn change(core: &mut Core, key: &str, fails: bool) {
@@ -159,10 +159,10 @@ fn a_commit_raises_the_mark_and_a_read_or_a_change_that_failed_does_not() {
 async fn a_frame_and_an_answer_have_the_mark_of_their_moment_and_wait_for_nothing() {
     let (core, directory) = engine();
     let hold = core_lock::with_mark(&core, "test", |core| {
-        let first = core.marks.now();
+        let first = core.marks().now();
         change(core, "one", false);
-        let second = core.marks.now();
-        assert!(core.marks.wait_for(second).is_over());
+        let second = core.marks().now();
+        assert!(core.marks().wait_for(second).is_over());
         change(core, "two", false);
         Ok((first, second))
     });

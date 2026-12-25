@@ -146,7 +146,7 @@ where
     tokio::task::spawn_blocking(move || match lock_requested(&shared, purpose, requested) {
         Ok(mut core) => {
             let result = operation(&mut core);
-            (result, core.marks.now())
+            (result, core.marks().now())
         }
         // There was no hold, and so no commit.
         Err(error) => (Err(error), Mark::NONE),
@@ -158,7 +158,7 @@ where
 impl Drop for CoreGuard<'_> {
     fn drop(&mut self) {
         // The lock is still held: a hold that begins after this one counts its commits.
-        self.core.marks.hold_ends();
+        self.core.marks().hold_ends();
     }
 }
 
