@@ -201,6 +201,7 @@ pub enum Command {
         name: String,
         description: String,
         instructions: String,
+        ticket: u64,
     },
     DeleteSkill {
         name: String,
@@ -274,6 +275,7 @@ pub enum Command {
         max_rounds: u32,
         stop_when: LoopStopWhen,
         enabled: bool,
+        ticket: u64,
     },
     SetRole {
         pane_id: String,
@@ -397,7 +399,9 @@ impl Command {
             | Self::OpenWeb { ticket, .. }
             | Self::CreateWorkspace { ticket, .. }
             | Self::CreateTask { ticket, .. }
-            | Self::DispatchTask { ticket, .. } => Some(*ticket),
+            | Self::DispatchTask { ticket, .. }
+            | Self::CreateSkill { ticket, .. }
+            | Self::SetLoop { ticket, .. } => Some(*ticket),
             _ => None,
         }
     }

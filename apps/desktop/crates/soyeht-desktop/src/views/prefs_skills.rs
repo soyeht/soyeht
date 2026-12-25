@@ -159,8 +159,9 @@ impl Workbench {
             ),
             (&form.instructions, "Instructions"),
         ];
-        let ready =
-            !form.name.read(cx).draft().is_blank() && !form.description.read(cx).draft().is_blank();
+        let ready = form.submitting.is_none()
+            && !form.name.read(cx).draft().is_blank()
+            && !form.description.read(cx).draft().is_blank();
         let wells = wells(fields, palette, cx);
         Some(
             column()

@@ -88,7 +88,13 @@ struct WritingTextPane: View {
           .selectionActions,
         connected: client.connected, hasSelection: hasSelection,
         destinationKind: $destinationKind, destination: $destination,
-        apply: { kind, value in apply(kind, value: value) }
+        apply: { kind, value in apply(kind, value: value) },
+        formatDestination: { kind, value in
+          guard let target = formatTarget(range: nil) else { return nil }
+          return {
+            try await format(kind, value: value, fileId: target.fileId, range: target.range)
+          }
+        }
       )
       .writingFrame(toolbarRect)
       .zIndex(2)
@@ -206,17 +212,31 @@ struct WritingTextPane: View {
       selection: selectionInSurface, within: plan.contentRect)
   }
 
+  private func formatTarget(
+    range explicitRange: SoyehtProtocol.TextRange?
+  ) -> (fileId: String, range: SoyehtProtocol.TextRange)? {
+    guard let fileId = context.writing?.document.file.fileId,
+      let range = explicitRange ?? selection,
+      range.start.line != range.end.line || range.start.column != range.end.column
+    else { return nil }
+    return (fileId, range)
+  }
+
+  private func format(
+    _ kind: WritingFormatKind, value: String? = nil,
+    fileId: String, range: SoyehtProtocol.TextRange
+  ) async throws {
+    _ = try await client.formatWritingDocument(
+      fileId: fileId, range: range, kind: kind, value: value)
+  }
+
   private func apply(
     _ kind: WritingFormatKind, value: String? = nil,
     range explicitRange: SoyehtProtocol.TextRange? = nil
   ) {
-    guard let fileId = context.writing?.document.file.fileId,
-      let range = explicitRange ?? selection,
-      range.start.line != range.end.line || range.start.column != range.end.column
-    else { return }
+    guard let target = formatTarget(range: explicitRange) else { return }
     client.perform {
-      _ = try await client.formatWritingDocument(
-        fileId: fileId, range: range, kind: kind, value: value)
+      try await format(kind, value: value, fileId: target.fileId, range: target.range)
     }
   }
 }
@@ -231,6 +251,11 @@ private struct WritingSelectionToolbar: View {
   @Binding var destinationKind: WritingFormatKind?
   @Binding var destination: String
   let apply: (WritingFormatKind, String?) -> Void
+  let formatDestination: (WritingFormatKind, String) -> (@MainActor () async throws -> Void)?
+  @State private var destinationFailure = SheetFailure()
+  /// Counts popover openings so an in-flight call closes only the form that asked.
+  @State private var destinationOpening = 0
+  @State private var applyingOpening: Int?
   /// Its keys work only in the pane that has the keyboard: a button behind another tab, or beside
   /// the pane typed in, would take them too.
   @Environment(\.paneKeyboard) private var keyboard
@@ -260,6 +285,8 @@ private struct WritingSelectionToolbar: View {
     } else if let kind = action.destinationFormat {
       button(action) {
         guard hasSelection else { return }
+        destinationFailure.close()
+        destinationOpening &+= 1
         destination = ""
         destinationKind = kind
       }
@@ -267,10 +294,14 @@ private struct WritingSelectionToolbar: View {
       .popover(
         isPresented: Binding(
           get: { destinationKind == kind },
-          set: { if !$0, destinationKind == kind { destinationKind = nil } }),
+          set: {
+            if !$0, destinationKind == kind {
+              destinationFailure.close { destinationKind = nil }
+            }
+          }),
         arrowEdge: .bottom
       ) {
-        destinationPopover
+        destinationPopover(for: kind, opening: destinationOpening)
       }
     } else {
       Menu {
@@ -319,7 +350,7 @@ private struct WritingSelectionToolbar: View {
       .help(action.title())
   }
 
-  private var destinationPopover: some View {
+  private func destinationPopover(for kind: WritingFormatKind, opening: Int) -> some View {
     let prompt = destinationKind?.destinationPrompt
     return VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
       Text(prompt?.title ?? "")
@@ -328,17 +359,38 @@ private struct WritingSelectionToolbar: View {
         .textFieldStyle(.plain).font(MacTheme.mono(MacTheme.TypeScale.control))
         .floatingField()
         .keepsHostPathsOut(of: $destination, for: client)
+      SheetFailureText(destinationFailure, style: MacTheme.agentConversation)
       HStack {
-        Button("Cancel") { destinationKind = nil }.buttonStyle(.floatingSecondary)
+        Button("Cancel") { destinationFailure.close { destinationKind = nil } }
+          .buttonStyle(.floatingSecondary)
         Spacer()
-        Button("Apply") {
-          if let kind = destinationKind { apply(kind, destination) }
-          destinationKind = nil
-        }
-        .buttonStyle(.floatingPrimary).disabled(destination.isEmpty)
+        Button("Apply") { applyDestination(kind: kind, opening: opening) }
+          .buttonStyle(.floatingPrimary)
+          .disabled(destination.isEmpty || applyingOpening == opening)
       }
     }
     .padding(MacTheme.Space.x16).frame(width: 320).background(MacTheme.face)
+    .onDisappear {
+      if destinationKind == kind { destinationFailure.close() }
+    }
+  }
+
+  private func applyDestination(kind: WritingFormatKind, opening: Int) {
+    guard !destination.isEmpty, applyingOpening != opening,
+      let send = formatDestination(kind, destination)
+    else { return }
+    applyingOpening = opening
+    destinationFailure.run(in: client) {
+      do {
+        try await send()
+        if destinationOpening == opening, destinationKind == kind {
+          destinationFailure.close { destinationKind = nil }
+        }
+      } catch {
+        if applyingOpening == opening { applyingOpening = nil }
+        throw error
+      }
+    }
   }
 }
 

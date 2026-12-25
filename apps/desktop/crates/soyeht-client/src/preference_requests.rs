@@ -55,6 +55,7 @@ pub(crate) fn request(command: &Command) -> Option<Request> {
             name,
             description,
             instructions,
+            ..
         } => Request::SkillsCreate(SkillsCreateParams {
             name: name.clone(),
             description: description.clone(),
