@@ -26,7 +26,7 @@ use soyeht_client::{
     catalogue::{self, ModelState},
     harness_picker, switch,
 };
-use soyeht_protocol::{ConfigOption, HarnessInfo, Pane};
+use soyeht_protocol::{ConfigOption, HarnessInfo, Pane, client_policy};
 use std::rc::Rc;
 
 impl Workbench {
@@ -82,7 +82,14 @@ impl Workbench {
                 .agent(&pane_id)
                 .and_then(|view| view.harness_switch.as_ref()),
         );
-        let ready = allowed && target.as_ref().is_some_and(|target| target.available);
+        let ready = allowed
+            && !self.state.switch_is_sent(&pane_id)
+            && target.as_ref().is_some_and(|target| target.available);
+        let refusal = self.state.switch_refusal(&pane_id).map(|reason| {
+            warning_row(palette)
+                .debug_selector(|| "switch-harness-refusal".to_owned())
+                .child(div().flex_1().min_w_0().child(reason.to_owned()))
+        });
         let account = AccountActions::new(pane.agent.as_ref(), Some(&pane.state), connected)
             .map(|actions| account_section(&pane_id, &actions, palette, cx));
 
@@ -126,7 +133,15 @@ impl Workbench {
                     .child(menus::stack(rows)),
             )
             .child(rule(palette.well, desktop::HAIRLINE))
-            .child(configuration)
+            // The block keeps its place while the models of a harness load, so nothing moves
+            // under the pointer when they arrive.
+            .child(
+                column()
+                    .flex_none()
+                    .min_h(px(layout::SWITCH_CONFIGURATION_HEIGHT))
+                    .child(configuration),
+            )
+            .children(refusal)
             .child(confirm_button(
                 &pane_id,
                 target.as_ref(),
@@ -343,7 +358,7 @@ fn model_notes(
                 .child(div().flex_1().child("The models could not be loaded."))
                 .child(
                     role_button(palette, id("retry-models", &harness), Role::Secondary)
-                        .child("Retry")
+                        .child(client_policy::RETRY)
                         .own_press()
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.retry_catalogue(&harness, cx)
@@ -418,11 +433,12 @@ fn confirm_button(
         harness_picker::switch_label(target),
         palette,
         cx,
-        move |this, cx| this.confirm_switch(&pane, cx),
+        move |this, clicks, cx| this.confirm_switch(&pane, clicks, cx),
     )
 }
 
-/// A full-width pill of `role` that runs `press` unless it is dimmed.
+/// A full-width pill of `role` that runs `press` unless it is dimmed, telling it how many clicks
+/// in a row this one is.
 pub(super) fn action_pill(
     key: SharedString,
     role: Role,
@@ -430,9 +446,11 @@ pub(super) fn action_pill(
     label: String,
     palette: &Palette,
     cx: &mut Context<Workbench>,
-    press: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
+    press: impl Fn(&mut Workbench, usize, &mut Context<Workbench>) + 'static,
 ) -> AnyElement {
+    let selector = key.to_string();
     role_button(palette, key, role)
+        .debug_selector(move || selector)
         .child(label)
         .w_full()
         .when(!enabled, |button| {
@@ -441,9 +459,9 @@ pub(super) fn action_pill(
                 .cursor_default()
         })
         .own_press()
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
             if enabled {
-                press(this, cx);
+                press(this, event.click_count(), cx);
             }
         }))
         .into_any_element()
@@ -476,7 +494,7 @@ fn account_section(
                 item.title,
                 palette,
                 cx,
-                move |this, cx| this.run_account_action(&pane, &action, cx),
+                move |this, clicks, cx| this.run_account_action(&pane, &action, clicks, cx),
             )
         })
         .collect();

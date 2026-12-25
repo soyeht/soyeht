@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtProtocol
 
 /// A list the app loads on its own when a screen opens, not because the person asked
 /// for it. A load that is slow or fails is a state of that list, never a modal alert.
@@ -14,7 +15,7 @@ public enum BackgroundLoad: Hashable, Sendable {
   /// reason stays available through `EngineClient.loadFailure`.
   public var failureText: String {
     switch self {
-    case .harnesses: "Could not load the agent list. The engine may be busy."
+    case .harnesses: ClientPolicy.harnessesLoadFailed
     case .customHarnesses: "Could not load your custom agents."
     case .readiness: "Could not check this machine. The engine may be busy."
     case .defaultPermissionModes: "Could not load the default permission modes."

@@ -145,43 +145,48 @@ pub fn run(notice: Notice) {
     });
 }
 
+/// Binds the keys of every action of the application.
+pub(crate) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new(&shortcuts::QUIT.binding(), Quit, None),
+        KeyBinding::new(
+            &shortcuts::OPEN_FOLDER.binding(),
+            OpenFolder,
+            Some("Workbench"),
+        ),
+        KeyBinding::new(
+            &shortcuts::NEW_TERMINAL.binding(),
+            NewTerminal,
+            Some("Workbench"),
+        ),
+        KeyBinding::new(
+            &shortcuts::NEEDS_YOU.binding(),
+            ToggleInbox,
+            Some("Workbench"),
+        ),
+        KeyBinding::new(&shortcuts::PASTE.binding(), Paste, Some("Workbench")),
+        KeyBinding::new(&shortcuts::COPY.binding(), CopySelection, Some("Workbench")),
+        KeyBinding::new(
+            &shortcuts::CREATE_TASK.binding(),
+            CreateTask,
+            Some("Workbench"),
+        ),
+        KeyBinding::new(
+            &shortcuts::CREATE_AND_DISPATCH_TASK.binding(),
+            CreateAndDispatchTask,
+            Some("Workbench"),
+        ),
+    ]);
+    cx.bind_keys(crate::workbench::pane_key_bindings());
+}
+
 /// Opens the window on what `setup` says, once the application is running.
 pub(crate) fn launch(notice: Notice, setup: impl FnOnce() -> Setup + 'static) {
     application().with_assets(Assets).run(move |cx: &mut App| {
         fonts::register(cx);
         let setup = setup();
         cx.on_action(|_: &Quit, cx| cx.quit());
-        cx.bind_keys([
-            KeyBinding::new(&shortcuts::QUIT.binding(), Quit, None),
-            KeyBinding::new(
-                &shortcuts::OPEN_FOLDER.binding(),
-                OpenFolder,
-                Some("Workbench"),
-            ),
-            KeyBinding::new(
-                &shortcuts::NEW_TERMINAL.binding(),
-                NewTerminal,
-                Some("Workbench"),
-            ),
-            KeyBinding::new(
-                &shortcuts::NEEDS_YOU.binding(),
-                ToggleInbox,
-                Some("Workbench"),
-            ),
-            KeyBinding::new(&shortcuts::PASTE.binding(), Paste, Some("Workbench")),
-            KeyBinding::new(&shortcuts::COPY.binding(), CopySelection, Some("Workbench")),
-            KeyBinding::new(
-                &shortcuts::CREATE_TASK.binding(),
-                CreateTask,
-                Some("Workbench"),
-            ),
-            KeyBinding::new(
-                &shortcuts::CREATE_AND_DISPATCH_TASK.binding(),
-                CreateAndDispatchTask,
-                Some("Workbench"),
-            ),
-        ]);
-        cx.bind_keys(crate::workbench::pane_key_bindings());
+        bind_keys(cx);
         cx.set_menus([
             Menu::new("Soyeht").items([MenuItem::action("Quit Soyeht", Quit)]),
             Menu::new("File").items([MenuItem::action("Open Folder\u{2026}", OpenFolder)]),

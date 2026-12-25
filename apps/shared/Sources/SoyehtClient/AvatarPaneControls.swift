@@ -40,7 +40,7 @@ public struct AvatarPaneControls: View {
   public var body: some View {
     HStack(spacing: PaneInteriorMetrics.compactSpacing) {
       if let line = AvatarPaneCaption.line(state: session.state, notice: session.notice) {
-        AvatarCaptionText(line: line, style: style)
+        AvatarCaptionText(line: line, style: style, dismiss: session.dismissNotice)
       }
       Spacer(minLength: 0)
       AvatarVoiceButtons(session: session, style: style, openSettings: openSettings)
@@ -51,19 +51,30 @@ public struct AvatarPaneControls: View {
   }
 }
 
-/// What the avatar is doing, or why its voice is not running.
+/// What the avatar is doing, in one line, or why its voice is not running: a sentence the person
+/// has to read whole, so it takes the lines it needs, and has a button that closes it.
 struct AvatarCaptionText: View {
   let line: (text: String, isNotice: Bool)
   let style: AgentConversationStyle
-  var lines = 2
+  let dismiss: () -> Void
 
   var body: some View {
-    Text(line.text)
-      .font(style.captionFont)
-      .foregroundStyle(line.isNotice ? style.warning : style.secondary)
-      .lineLimit(lines)
-      .help(line.text)
-      .accessibilityIdentifier("avatar-caption")
+    HStack(alignment: .firstTextBaseline, spacing: PaneInteriorMetrics.tightSpacing) {
+      Text(line.text)
+        .foregroundStyle(line.isNotice ? style.warning : style.secondary)
+        .lineLimit(line.isNotice ? nil : 1)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("avatar-caption")
+      if line.isNotice {
+        Button(action: dismiss) {
+          Image(systemName: "xmark").foregroundStyle(style.secondary).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Close the notice")
+        .accessibilityIdentifier("avatar-notice-close")
+      }
+    }
+    .font(style.captionFont)
   }
 }
 
@@ -95,9 +106,9 @@ struct AvatarVoiceButtons: View {
 }
 
 /// The line and the buttons of an avatar that is docked in a pane: under its square, or beside it
-/// when the pane has no room under it. The line is one line, cut where it does not fit (the
-/// whole text is its help), and keeps its height when it has nothing to say, so the layout that
-/// measured it holds and the conversation does not move when the avatar starts to listen.
+/// when the pane has no room under it. What the avatar is doing is one line, which keeps its height
+/// when it has nothing to say, so that the conversation does not move when the avatar starts to
+/// listen. A notice takes the lines it needs, and the layout gives them to it (`AgentPaneLayout`).
 struct AvatarDockControls: View {
   let session: AvatarPaneSession
   let style: AgentConversationStyle
@@ -106,7 +117,8 @@ struct AvatarDockControls: View {
   var body: some View {
     VStack(spacing: PaneInteriorMetrics.compactSpacing) {
       if let line = AvatarPaneCaption.line(state: session.state, notice: session.notice) {
-        AvatarCaptionText(line: line, style: style, lines: 1).multilineTextAlignment(.center)
+        AvatarCaptionText(line: line, style: style, dismiss: session.dismissNotice)
+          .multilineTextAlignment(.center)
       } else {
         Text(verbatim: " ").font(style.captionFont).hidden().accessibilityHidden(true)
       }

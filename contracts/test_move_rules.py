@@ -85,7 +85,8 @@ class MoveRulesTests(unittest.TestCase):
             self.assertEqual(said(texts["moveUnfinished"], machine), case["text"])
         self.assertEqual({case["side"] for case in VECTOR["unfinished"]}, set(SCHEMA["$defs"]["MoveSide"]["enum"]))
         for case in VECTOR["warnings"]:
-            self.assertEqual(said(texts["moveWarning" + pascal(case["kind"])], case["here"]), case["text"])
+            template = texts["moveWarning" + pascal(case["kind"])].replace("{mode}", case.get("subject", ""))
+            self.assertEqual(said(template, case["here"]), case["text"])
 
     def test_a_missing_word_or_an_unknown_value_fails_the_generator(self):
         for key in ("moveRefusalTooLarge", "moveWarningFolderShared", "moveProgressPacking", "moveRefusalOther"):
@@ -115,13 +116,15 @@ class MoveRulesTests(unittest.TestCase):
     def test_the_rules_both_carriers_share_are_the_contracts(self):
         self.assertEqual(
             SCHEMA["x-clientPolicy"]["move"],
-            {"partsInFlight": 2, "partRetries": 3, "progressMs": 250, "forceReleaseAfterMs": 120000,
-             "commitWaitMs": 30000},
+            {"partsInFlight": 2, "partRetries": 3, "partPauseMs": 500, "progressMs": 250,
+             "forceReleaseAfterMs": 120000, "commitWaitMs": 30000, "retryPauseMs": 1000,
+             "updateWaitMs": 1000},
         )
 
     def test_the_carriers_cases_name_the_methods_states_and_reasons_the_schema_has(self):
         """Contract 26, section 10.1: the order of the carrier's calls is the vector's, so a name it
-        uses must be one the schema has, and every part of a case must be one the scenario makes."""
+        uses must be one the schema has, and every part of a case must be one the scenario makes. The
+        cases with nobody to ask at the other end (`alone`) are read by the same rules."""
         carrier = VECTOR["carrier"]
         methods = {name for name in SCHEMA["x-methods"] if name.startswith("move.")}
         states = set(SCHEMA["$defs"]["MoveState"]["enum"])
@@ -132,9 +135,12 @@ class MoveRulesTests(unittest.TestCase):
             for index in range(count)
         }
         actions = {"check", "run", "finish", "cancel", "force"}
-        names = [case["name"] for case in carrier["cases"]]
+        alone = VECTOR["alone"]["cases"]
+        cases = [(case, actions) for case in carrier["cases"]]
+        cases += [(case, actions | {"cancelAlone", "forceAlone"}) for case in alone]
+        names = [case["name"] for case, _ in cases]
         self.assertEqual(len(names), len(set(names)), "a case name is used twice")
-        for case in carrier["cases"]:
+        for case, actions in cases:
             name = case["name"]
             for call in case["calls"]:
                 if call != "parts":
@@ -158,6 +164,14 @@ class MoveRulesTests(unittest.TestCase):
                 end, method, *_ = fault["on"].split(" ")
                 self.assertIn(end, ("source", "target"), name)
                 self.assertIn(method, methods, name)
+        for offer in VECTOR["alone"]["offers"]:
+            self.assertIn(offer["state"], states, offer)
+            self.assertIn(offer["side"], SCHEMA["$defs"]["MoveSide"]["enum"], offer)
+        pauses = {outcome.get("at") for case, _ in cases for outcome in case["outcomes"]}
+        for offer in VECTOR["alone"]["pauses"]:
+            self.assertIn(offer["at"], pauses, offer)
+        for offer in (*VECTOR["alone"]["offers"], *VECTOR["alone"]["pauses"]):
+            self.assertLessEqual(set(offer["offers"]), {"finish", "cancel", "force"}, offer)
         # Every method the carrier sends is in a case, so the vector is the whole of its order.
         sent = {call.split(" ")[1] for case in carrier["cases"] for call in case["calls"] if call != "parts"}
         carried = {"move.check", "move.target.check", "move.prepare", "move.receive", "move.materialize",

@@ -36,6 +36,15 @@ public enum MoveAction: Sendable, Equatable {
   /// "Release it here anyway": the target cannot be asked.
   case force
 
+  /// The words of its button on the sheet and on the banner.
+  public var title: String {
+    switch self {
+    case .finish: ClientPolicy.moveFinish
+    case .cancelMove: ClientPolicy.moveCancelMove
+    case .force: ClientPolicy.moveForce
+    }
+  }
+
   public var decision: MoveDecision {
     switch self {
     case .finish: .finish
@@ -55,9 +64,9 @@ public enum MoveEnded: Sendable {
   case refused(lines: [String], turnRunning: Bool, tooLarge: Bool)
   /// The session is where it was; `lines` say what happened.
   case stopped(lines: [String], tryAgain: Bool)
-  /// The person decides: what happened, and what they can do. `moveId` is the move the actions
-  /// name; it is not known only for a pause the sheet did not see begin.
-  case paused(moveId: String?, lines: [String], actions: [MoveAction])
+  /// The person decides (`MoveSheetModel.paused` has what happened and what they can do). `moveId` is
+  /// the move the actions name; it is not known only for a pause the sheet did not see begin.
+  case paused(moveId: String?, MovePause)
 }
 
 /// What a running move waits for.
@@ -92,6 +101,8 @@ public enum MoveSheetUpdate: Sendable {
 /// forwards the person's choices, so every rule here runs in a test without a window.
 public struct MoveSheet: Sendable {
   public let paneId: String
+  /// What the words of the move call the source, whose pane this is.
+  let source: String
   /// The agent's harness as the person knows it, for the refusals that name it.
   public let harness: String
   public private(set) var candidates: [MoveCandidate]
@@ -108,9 +119,14 @@ public struct MoveSheet: Sendable {
   public private(set) var moveId: String?
   public private(set) var stage = MoveStage.choosing
 
-  /// A sheet over the computers `(engine id, name)` the person could move `paneId` to.
-  public init(paneId: String, harness: String, computers: [(engineId: String, name: String)]) {
+  /// A sheet over the computers `(engine id, name)` the person could move `paneId` to, from the one
+  /// called `source`.
+  public init(
+    paneId: String, source: String, harness: String,
+    computers: [(engineId: String, name: String)]
+  ) {
     self.paneId = paneId
+    self.source = source
     self.harness = harness
     candidates = computers.map { MoveCandidate(engineId: $0.engineId, name: $0.name) }
   }
@@ -118,10 +134,10 @@ public struct MoveSheet: Sendable {
   /// The sheet over a move that is open (the banner of section 10.5 finishes it): it is already on
   /// the computer that holds the other end, and shows the progress of the call that follows.
   public init(
-    paneId: String, harness: String, computers: [(engineId: String, name: String)],
-    chosen: Int, moveId: String
+    paneId: String, source: String, harness: String,
+    computers: [(engineId: String, name: String)], chosen: Int, moveId: String
   ) {
-    self.init(paneId: paneId, harness: harness, computers: computers)
+    self.init(paneId: paneId, source: source, harness: harness, computers: computers)
     self.chosen = candidates.indices.contains(chosen) ? chosen : nil
     self.moveId = moveId
     begin()
@@ -272,15 +288,11 @@ public struct MoveSheet: Sendable {
     }
   }
 
-  /// Whether the sheet may be closed now. A move that runs, or that stopped half way and waits for
-  /// the person's answer, is held by this sheet's model: closing would lose it (contract 26,
-  /// section 10.5), so the sheet closes after "Cancel" or after the answer. The model lets a pause
-  /// go when the banner finds the move again (`MoveSheetModel.canDismiss`).
+  /// Whether the sheet may be closed now. A move that runs is held by this sheet's model, so it closes
+  /// after "Cancel". A paused one always closes, whichever computer does not answer or has left the
+  /// window (contract 26, section 10.2): closing sends nothing, and the pane shows the move again.
   public var canDismiss: Bool {
-    switch stage {
-    case .moving, .ended(.paused): false
-    default: true
-    }
+    if case .moving = stage { false } else { true }
   }
 
   /// "Stop the turn and move" on the page of a refusal because the turn runs: the sheet is the first
@@ -296,7 +308,8 @@ public struct MoveSheet: Sendable {
   public mutating func begin() { stage = .moving(phase: nil, sent: nil, notice: nil) }
 
   private func names(_ index: Int) -> MoveWords.Names {
-    MoveWords.Names(machine: candidates[safe: index]?.name ?? "", harness: harness)
+    MoveWords.Names(
+      machine: candidates[safe: index]?.name ?? "", source: source, harness: harness)
   }
 
   private func lines(_ index: Int, _ findings: [MoveFinding]) -> [String] {
@@ -334,7 +347,8 @@ public struct MoveSheet: Sendable {
       // a failure, and asking again soon is the way on.
       case .stopped(.failed(let kind), _) where kind == ErrorKind.pane_busy.rawValue:
         lines = [ClientPolicy.movePushBusy]
-      default: lines = [ClientPolicy.moveRefusalPushFailed]
+      default:
+        lines = [MoveWords.fill(ClientPolicy.moveRefusalPushFailed, [("source", source)])]
       }
       stage = .ended(.stopped(lines: lines, tryAgain: true))
     }
@@ -397,22 +411,22 @@ public struct MoveSheet: Sendable {
         tooLarge: refused.findings.contains { $0.reason == .too_large })
     case .stopped(let cause, let tryAgain):
       return .stopped(lines: Self.stoppedLines(cause, names), tryAgain: tryAgain)
-    case .paused(let pause): return Self.paused(pause, names, moveId)
+    case .paused(let pause): return .paused(moveId: moveId, pause)
     }
   }
 
   /// The words that say which computer does not answer, while one does not.
   public var silent: String? {
-    guard case .moving(_, _, .silent?) = stage else { return nil }
-    return MoveWords.fill(ClientPolicy.moveUnreachable, [("machine", chosenName)])
+    guard case .moving(let phase, _, .silent(let end)?) = stage, let chosen else { return nil }
+    return MoveWords.silent(end, after: phase, names(chosen))
   }
 
-  /// The words that say what the carrier waits for while an engine finishes: this computer, which
-  /// is the source, or the computer the session goes to.
+  /// The words that say what the carrier waits for while an engine finishes: the source, or the
+  /// computer the session goes to.
   public var waiting: String? {
     guard case .moving(_, _, .waiting(let end)?) = stage else { return nil }
     return end == .source
-      ? ClientPolicy.moveWaitingSource
+      ? MoveWords.fill(ClientPolicy.moveWaitingSource, [("source", source)])
       : MoveWords.fill(ClientPolicy.moveWaitingTarget, [("machine", chosenName)])
   }
 
@@ -453,26 +467,53 @@ public struct MoveSheet: Sendable {
     if case .unknown = reason { true } else { false }
   }
 
-  private static func paused(
-    _ pause: MovePause, _ names: MoveWords.Names, _ moveId: String?
-  ) -> MoveEnded {
-    let text: String
-    let actions: [MoveAction]
+  /// What a paused sheet says and offers, by where the two ends of the move are for the window now
+  /// (sections 8.3 and 10.2). With nobody to ask at the other end the move cannot be finished: what did
+  /// not commit is cancelled on the source, and what did is released by force.
+  func paused(_ ends: MoveEnds, now: Date) -> MovePausedPage? {
+    guard case .ended(.paused(_, let pause)) = stage else { return nil }
+    let (text, actions) = Self.said(pause)
+    let why = MoveWords.fill(text, [("source", source), ("machine", chosenName)])
+    let stays = [staysOpen(ends)].compactMap { $0 }
+    if ends.reaches { return MovePausedPage(lines: [why] + stays, actions: actions) }
     switch pause {
-    case .copying:
-      (text, actions) = (ClientPolicy.movePausedCopying, [.finish, .cancelMove])
-    case .nowhere:
-      (text, actions) = (ClientPolicy.movePausedNowhere, [.finish, .cancelMove, .force])
-    case .cannotFinish: (text, actions) = (ClientPolicy.movePausedCannotFinish, [.cancelMove])
-    case .tooSoon: (text, actions) = (ClientPolicy.moveRefusalLeaseRunning, [.force])
-    case .cancelling: (text, actions) = (ClientPolicy.movePausedCancelling, [.cancelMove])
-    case .cancellingHere:
-      (text, actions) = (ClientPolicy.movePausedCancellingHere, [.cancelMove])
-    case .committing: (text, actions) = (ClientPolicy.movePausedCommitting, [.cancelMove])
+    // The window cannot know that the other computer did not start the session.
+    case .nowhere: return MovePausedPage(lines: stays, actions: [.force])
+    case .tooSoon:
+      let at = ends.committedAt.flatMap(UsageTimestamp.date(from:))?.timeIntervalSince1970
+      let when = MoveWords.releaseIn(
+        at: at, now: now.timeIntervalSince1970, source: ends.source)
+      return MovePausedPage(lines: [when] + stays, actions: [.force])
+    default: return MovePausedPage(lines: [why] + stays, actions: [.cancelMove])
     }
-    return .paused(
-      moveId: moveId, lines: [MoveWords.fill(text, [("machine", names.machine)])],
-      actions: actions)
+  }
+
+  /// What stays open and where, for the person who closes a paused sheet: said when the source does
+  /// not answer or the other end left the window. The one reading of both texts (section 10.2).
+  private func staysOpen(_ ends: MoveEnds) -> String? {
+    guard !ends.answers || !ends.reaches else { return nil }
+    let text =
+      ends.answers ? ClientPolicy.movePausedComputerGone : ClientPolicy.movePausedSourceAway
+    return MoveWords.fill(text, [("source", ends.source), ("machine", chosenName)])
+  }
+
+  /// The question before a release that nobody but the source is asked about: the window cannot know
+  /// whether the other computer runs the session.
+  func releaseQuestion(_ ends: MoveEnds) -> String {
+    MoveWords.fill(
+      ClientPolicy.moveReleaseQuestion, [("machine", chosenName), ("source", ends.source)])
+  }
+
+  private static func said(_ pause: MovePause) -> (text: String, actions: [MoveAction]) {
+    switch pause {
+    case .copying: (ClientPolicy.movePausedCopying, [.finish, .cancelMove])
+    case .nowhere: (ClientPolicy.movePausedNowhere, [.finish, .cancelMove, .force])
+    case .cannotFinish: (ClientPolicy.movePausedCannotFinish, [.cancelMove])
+    case .tooSoon: (ClientPolicy.moveRefusalLeaseRunning, [.force])
+    case .cancelling: (ClientPolicy.movePausedCancelling, [.cancelMove])
+    case .cancellingHere: (ClientPolicy.movePausedCancellingHere, [.cancelMove])
+    case .committing: (ClientPolicy.movePausedCommitting, [.cancelMove])
+    }
   }
 }
 
