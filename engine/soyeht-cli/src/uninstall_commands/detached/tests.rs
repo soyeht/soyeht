@@ -1,10 +1,16 @@
-use super::super::tests::{Rig, Yes, linux_with_no_manager};
+use super::super::{
+    tests::{Rig, Yes, linux_with_no_manager},
+    window_marks,
+};
 use super::*;
 use soyeht_service::System;
 use std::cell::RefCell;
 
 const DELETE_AFTER: Options = Options {
     delete_data: true,
+    delete_projects: true,
+    list_projects: false,
+    list_windows: false,
     yes: true,
     remove_app: true,
     detach: false,
@@ -138,6 +144,7 @@ fn the_program_it_starts_waits_for_the_window_and_logs_in_a_private_folder() {
             "--after",
             "42",
             "--delete-data",
+            "--delete-projects",
             "--yes",
             "--remove-app",
         ]
@@ -285,6 +292,22 @@ fn a_run_that_stopped_part_way_says_what_was_done_and_not_only_that_it_failed() 
 }
 
 #[test]
+fn a_window_opened_while_the_run_waited_stops_it_and_nothing_changes() {
+    let (rig, commands, executable) = mac("another");
+    let window = soyeht_platform::fs::announce_window(&window_marks(&rig.layout), 7).unwrap();
+    assert!(ran(&rig, &commands, &executable, Ok(true)).is_err());
+    assert!(told(&commands, &format!("{UNINSTALL_OTHER_WINDOW} 7")));
+    let calls = commands.asked.borrow().join("\n");
+    assert!(
+        !calls.contains("launchctl") && !calls.contains("/usr/bin/trash"),
+        "{calls}"
+    );
+    assert!(commands.reached.borrow().is_empty());
+    assert!(rig.layout.data.join("soyeht.db").is_file());
+    drop(window);
+}
+
+#[test]
 fn a_run_a_terminal_handed_over_gives_time_to_read_and_keeps_its_log() {
     let (rig, mut commands, executable) = mac("handed");
     commands.account = Some(rig.layout.home.clone());
@@ -315,4 +338,42 @@ fn a_run_a_terminal_handed_over_gives_time_to_read_and_keeps_its_log() {
             .iter()
             .any(|call| call.starts_with("/usr/bin/osascript"))
     );
+}
+
+/// The terminal the command was typed in is often shown in a window: the run waits for the
+/// person to close it, and gives up, changing nothing, on one that stays.
+#[test]
+fn a_handed_over_run_waits_for_the_window_to_close() {
+    let run_handed = |rig: &Rig, commands: &Yes, executable: &Path| {
+        let log = log_of(rig);
+        fs::create_dir_all(log.parent().unwrap()).unwrap();
+        run(
+            &rig.layout,
+            commands,
+            &DELETE_AFTER,
+            (&rig.root.join("base"), Duration::ZERO),
+            executable,
+            |_, _| Ok(true),
+            &Telling {
+                log: &log,
+                alert: true,
+                keep: true,
+            },
+        )
+    };
+    let (rig, mut commands, executable) = mac("closes");
+    commands.account = Some(rig.layout.home.clone());
+    let window = soyeht_platform::fs::announce_window(&window_marks(&rig.layout), 7).unwrap();
+    commands.window.replace(Some(window));
+    let result = run_handed(&rig, &commands, &executable).unwrap();
+    assert_eq!(result["dataDeleted"], json!(true));
+
+    let (rig, commands, executable) = mac("stays");
+    let window = soyeht_platform::fs::announce_window(&window_marks(&rig.layout), 9).unwrap();
+    assert!(run_handed(&rig, &commands, &executable).is_err());
+    assert!(told(&commands, &format!("{UNINSTALL_OTHER_WINDOW} 9")));
+    // One wait to read, then every look.
+    assert_eq!(commands.reached.borrow().len(), 1 + WINDOW_LOOKS as usize);
+    assert!(rig.layout.data.join("soyeht.db").is_file());
+    drop(window);
 }

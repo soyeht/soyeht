@@ -47,6 +47,7 @@ use windows_sys::Win32::{
 
 mod programs;
 
+pub(crate) use programs::executable_of;
 pub(super) use programs::parent_of_process;
 
 /// Ends the process `pid` at once, which [`super::terminate`] has checked is neither 0, 1 nor this

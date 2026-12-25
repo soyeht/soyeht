@@ -21,6 +21,8 @@ pub(super) struct Yes {
     /// The processes asked to end and the folders whose power settings were put back: a rig
     /// ends nothing and changes no setting.
     pub(super) reached: RefCell<Vec<String>>,
+    /// The mark of an open window, which the person closes while the run waits for it.
+    pub(super) window: RefCell<Option<fs::File>>,
 }
 
 impl Commands for Yes {
@@ -64,6 +66,9 @@ impl Commands for Yes {
     }
 
     fn pause(&self, duration: Duration) {
+        if duration.as_secs() == 1 {
+            drop(self.window.borrow_mut().take());
+        }
         self.reached
             .borrow_mut()
             .push(format!("pause {}", duration.as_secs()));
@@ -151,6 +156,20 @@ fn no_question(_: &Layout) -> Result<String> {
 }
 
 #[test]
+fn an_open_window_refuses_a_typed_uninstall_before_anything_is_touched() {
+    let rig = Rig::new("openwindow");
+    let commands = Yes::default();
+    let window = soyeht_platform::fs::announce_window(&window_marks(&rig.layout), 7).unwrap();
+    for options in [Options::default(), DELETE_YES] {
+        let message = rig.refusal(&commands, &options);
+        assert_eq!(message, format!("{UNINSTALL_OTHER_WINDOW} 7"));
+    }
+    assert!(commands.asked.borrow().is_empty());
+    assert!(rig.layout.data.join("soyeht.db").is_file());
+    drop(window);
+}
+
+#[test]
 fn the_options_are_two_flags_and_yes_needs_delete_data() {
     assert_eq!(parse(&[]).unwrap(), Options::default());
     assert_eq!(parse(&["--delete-data", "--yes"]).unwrap(), DELETE_YES);
@@ -174,6 +193,10 @@ fn a_detached_run_needs_a_window_and_asks_no_question() {
         &["--after"],
         &["--after", "me"],
         &["--delete-data", "--after", "42"],
+        &["--delete-projects"],
+        &["--list-projects", "--delete-data"],
+        &["--list-windows", "--delete-data"],
+        &["--list-projects", "--list-windows"],
     ] {
         assert!(parse(refused).is_err(), "{refused:?}");
     }
@@ -199,6 +222,9 @@ fn only_the_profile_name_confirms() {
 
 const DELETE: Options = Options {
     delete_data: true,
+    delete_projects: false,
+    list_projects: false,
+    list_windows: false,
     yes: false,
     remove_app: false,
     detach: false,
@@ -333,7 +359,7 @@ fn delete_data_also_removes_what_the_mac_app_keeps_outside_the_data() {
 }
 
 #[test]
-fn the_warning_names_the_project_folders_and_on_the_mac_the_apps_own_data() {
+fn the_warning_says_what_happens_to_the_projects_and_on_the_mac_to_the_apps_own_data() {
     let mut rig = Rig::new("warning");
     for (system, mac) in [
         (System::Macos, true),
@@ -341,11 +367,51 @@ fn the_warning_names_the_project_folders_and_on_the_mac_the_apps_own_data() {
         (System::Windows, false),
     ] {
         rig.layout.system = system;
-        let text = warning(&rig.layout, "prod");
-        assert!(text.contains("project folders"), "{text}");
+        let text = warning(&rig.layout, "prod", "");
+        assert!(!text.contains("project folders"), "{text}");
         assert_eq!(text.contains("voice provider keys"), mac, "{text}");
         assert!(text.ends_with("(prod) to confirm: "), "{text}");
     }
+    let found = ProjectFolders {
+        path: rig.layout.data.join("projects"),
+        folders: 2,
+    };
+    let kept = projects_sentence(Some(&found), false);
+    assert!(kept.contains("folders there: 2") && kept.contains("stay"));
+    assert!(kept.contains(&found.path.display().to_string()), "{kept}");
+    assert!(projects_sentence(Some(&found), true).contains("also deletes"));
+    assert_eq!(projects_sentence(None, true), "");
+}
+
+#[test]
+fn the_project_folders_stay_unless_asked_for_and_are_listed_without_changing_anything() {
+    let rig = Rig::new("projects");
+    let commands = Yes::default();
+    assert_eq!(projects_of(&rig.layout).unwrap()["projects"], Value::Null);
+    let projects = rig.layout.data.join("projects");
+    fs::create_dir_all(projects.join("site")).unwrap();
+    let listed = projects_of(&rig.layout).unwrap();
+    assert_eq!(listed["projects"]["folders"], json!(1));
+    assert_eq!(
+        listed["projects"]["path"],
+        json!(projects.display().to_string())
+    );
+
+    let result = rig.run(&commands, &DELETE_YES, no_question).unwrap();
+    assert_eq!(
+        result["projectsKept"],
+        json!(projects.display().to_string())
+    );
+    assert!(projects.join("site").is_dir());
+    assert!(!rig.layout.data.join("soyeht.db").exists());
+
+    let all = Options {
+        delete_projects: true,
+        ..DELETE_YES
+    };
+    let result = rig.run(&commands, &all, no_question).unwrap();
+    assert!(result.get("projectsKept").is_none());
+    assert!(!rig.layout.data.exists());
 }
 
 #[test]

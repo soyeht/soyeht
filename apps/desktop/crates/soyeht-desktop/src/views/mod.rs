@@ -76,6 +76,8 @@ mod terminal_menu;
 mod theme_swatch;
 mod tiles;
 mod trust_prompt;
+mod uninstall;
+pub(crate) use uninstall::Act as UninstallAct;
 mod web;
 
 pub(crate) use tiles::sizing;
@@ -185,6 +187,14 @@ impl Render for Workbench {
             )
             .children(self.trust_prompt_sheet(cx, palette))
             .children(move_sheet::move_sheet(self, cx, palette))
+            .children(uninstall::question(
+                palette,
+                cx,
+                &self.uninstall,
+                soyeht_client::uninstall::open_sessions(self.state.panes()),
+                (self.window.width, self.window.height),
+                crate::uninstall_ui::act,
+            ))
             .children(pairing::pairing_sheet(self, cx, palette))
             .children(machine_sheet::machine_sheet(self, cx))
             .children(avatar_settings::sheet(self, palette, cx))

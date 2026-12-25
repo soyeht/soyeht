@@ -17,6 +17,7 @@ mod publish;
 mod sddl;
 #[cfg(unix)]
 mod unix;
+mod window_marks;
 #[cfg(windows)]
 mod windows;
 
@@ -26,6 +27,7 @@ pub use atomic::{
 
 pub use private_dir::{PrivateDirError, check_private_dir, ensure_private_dir};
 pub use publish::publish_new;
+pub use window_marks::{announce_window, open_windows};
 
 #[cfg(unix)]
 use unix as system;

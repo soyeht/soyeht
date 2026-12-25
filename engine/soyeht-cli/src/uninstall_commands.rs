@@ -1,6 +1,8 @@
 //! `soyeht uninstall`: stops and unregisters the engine and the supervisor of the profile, and
-//! keeps the person's data unless `--delete-data` asks for it (ADR 0118). Like the service
-//! commands it never connects to the engine.
+//! keeps the person's data unless `--delete-data` asks for it (ADR 0118). The project folders
+//! inside the data stay even then, unless `--delete-projects` asks for them too;
+//! `--list-projects` only says where they are and `--list-windows` which windows of the profile
+//! are open. Like the service commands it never connects to the engine.
 //!
 //! A window that uninstalls itself adds `--detach --after PID` and, with `--remove-app`, has the
 //! app's own files removed too (`detached`, `app`). Typed in a Soyeht terminal, which the
@@ -14,10 +16,13 @@ mod notice;
 use crate::{args::invalid, service_commands::report_uninstalled};
 use serde_json::{Value, json};
 use soyeht_cli::Result;
-use soyeht_protocol::profile::Profile;
+use soyeht_protocol::{
+    client_policy::{UNINSTALL_OTHER_WINDOW, WINDOW_MARKS_FOLDER, WINDOW_MARKS_PROGRAM},
+    profile::Profile,
+};
 use soyeht_service::{
-    Commands, Component, Layout, MacAppData, Manager, Real, System, plan_removal,
-    remove_mac_app_data,
+    Commands, Component, Layout, MacAppData, Manager, ProjectFolders, Projects, Real, Removal,
+    System, plan_removal, project_folders, remove_mac_app_data,
 };
 use std::{
     ffi::OsStr,
@@ -40,6 +45,12 @@ const SKIPPED: &str = "skipped";
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Options {
     delete_data: bool,
+    /// Delete the project folders with the data.
+    delete_projects: bool,
+    /// Only say where the project folders are.
+    list_projects: bool,
+    /// Only say which windows of the profile are open.
+    list_windows: bool,
     yes: bool,
     /// Remove the app's own files after the uninstall.
     remove_app: bool,
@@ -57,6 +68,9 @@ fn parse(args: &[&str]) -> Result<Options> {
     while let Some(arg) = args.next() {
         match *arg {
             "--delete-data" => options.delete_data = true,
+            "--delete-projects" => options.delete_projects = true,
+            "--list-projects" => options.list_projects = true,
+            "--list-windows" => options.list_windows = true,
             "--yes" => options.yes = true,
             "--remove-app" => options.remove_app = true,
             "--detach" => options.detach = true,
@@ -70,6 +84,25 @@ fn parse(args: &[&str]) -> Result<Options> {
             }
             other => return Err(invalid(format!("Unknown option: {other}"))),
         }
+    }
+    if options.list_projects || options.list_windows {
+        let alone = Options {
+            list_projects: options.list_projects,
+            list_windows: options.list_windows,
+            ..Options::default()
+        };
+        return if options == alone && !(options.list_projects && options.list_windows) {
+            Ok(options)
+        } else {
+            Err(invalid(
+                "--list-projects and --list-windows change nothing and take no other option",
+            ))
+        };
+    }
+    if options.delete_projects && !options.delete_data {
+        return Err(invalid(
+            "--delete-projects goes with --delete-data; pass both",
+        ));
     }
     if options.yes && !options.delete_data {
         return Err(invalid("--yes confirms --delete-data; pass both"));
@@ -92,6 +125,13 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let options = parse(&args)?;
     let layout = Layout::current(profile, directory)?;
+    if options.list_projects {
+        return projects_of(&layout);
+    }
+    if options.list_windows {
+        let windows = open_windows(&layout, 0)?;
+        return Ok(json!({ "windows": windows }));
+    }
     let base = soyeht_platform::dirs::data_base()
         .ok_or(soyeht_service::Error::Environment("the data folder"))?;
     let place = (base.as_path(), STOP_WAIT);
@@ -101,23 +141,17 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
             .ok_or(soyeht_service::Error::Environment("the log folder"))
     };
     let Some(after) = options.after else {
+        let ask = |layout: &Layout| ask_on_terminal(layout, options.delete_projects);
         return match handover::current(&layout) {
-            handover::Way::Stays => complete(
-                &layout,
-                &Real,
-                &options,
-                place,
-                &executable,
-                ask_on_terminal,
-            )
-            .map_err(Failure::into_error),
+            handover::Way::Stays => complete(&layout, &Real, &options, place, &executable, ask)
+                .map_err(Failure::into_error),
             from => handover::hand_over(
                 from,
                 &layout,
                 &Real,
                 &options,
                 (&base, &executable, &logs()?),
-                ask_on_terminal,
+                ask,
                 handover::in_a_session,
             ),
         };
@@ -154,11 +188,23 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
     )
 }
 
+/// The report of `--list-projects`: the `projects` folder when something of the person's is in
+/// it, and how many folders it holds.
+fn projects_of(layout: &Layout) -> Result<Value> {
+    let found = project_folders(&layout.data)?;
+    Ok(json!({ "projects": found.map(|found| json!({
+        "path": found.path.display().to_string(),
+        "folders": found.folders,
+    })) }))
+}
+
 /// Which part of [`complete`] did not work, which a window's uninstall tells the person.
 #[derive(Debug)]
 enum Failure {
     /// Nothing was changed.
     Unchanged(soyeht_cli::Error),
+    /// Nothing was changed: the window of this process is open.
+    OtherWindow(u32),
     /// The uninstall had begun: a service may be unregistered and some of the data gone.
     Partly(soyeht_cli::Error),
     /// The services and the data are as asked, and the app's own files are still there.
@@ -169,6 +215,7 @@ impl Failure {
     fn into_error(self) -> soyeht_cli::Error {
         match self {
             Self::Unchanged(error) | Self::Partly(error) | Self::App(error) => error,
+            Self::OtherWindow(process) => invalid(format!("{UNINSTALL_OTHER_WINDOW} {process}")),
         }
     }
 
@@ -219,23 +266,19 @@ fn uninstall(
     ask: impl FnOnce(&Layout) -> Result<String>,
 ) -> std::result::Result<Value, Failure> {
     let (base, wait) = place;
-    let removal = if options.delete_data {
-        plan_removal(layout, base).map_err(Failure::unchanged)?
-    } else {
-        None
-    };
+    let removal = plan(layout, options, base).map_err(Failure::Unchanged)?;
     let manager = Manager::new(layout, commands);
     confirm(layout, options, ask).map_err(Failure::Unchanged)?;
+    refuse_other_windows(layout, options)?;
     let unseen = manager
         .uninstall(&Component::START_ORDER)
         .map_err(Failure::partly)?;
-    let deleted = match removal {
-        Some(removal) => {
-            removal.execute(wait).map_err(Failure::partly)?;
-            true
-        }
-        None => false,
-    };
+    let (mut deleted, mut projects_kept) = (false, None);
+    if let Some(removal) = removal {
+        let kept = removal.execute(wait).map_err(Failure::partly)?;
+        projects_kept = kept.map(|path| path.display().to_string());
+        deleted = true;
+    }
     // The Mac app keeps its settings and its web panes' storage outside the data directory. What
     // stays of it goes in the report: the data is gone by now.
     let app = if options.delete_data {
@@ -246,6 +289,9 @@ fn uninstall(
     let mut result =
         report_uninstalled(&manager, &Component::START_ORDER, unseen).map_err(Failure::partly)?;
     result["dataDeleted"] = json!(deleted);
+    if let Some(kept) = projects_kept {
+        result["projectsKept"] = json!(kept);
+    }
     if let Some(skipped) = app.skipped {
         result[SKIPPED] = json!(skipped);
     }
@@ -253,6 +299,41 @@ fn uninstall(
         result[LEFT_BEHIND] = json!(app.left);
     }
     Ok(result)
+}
+
+/// Refuses while a window of the profile is open: it would start the programs again and write the
+/// data back. The window that asked, `--after`, has ended by now. It is looked for last, so that a
+/// window opened while the person was answering is seen.
+fn refuse_other_windows(layout: &Layout, options: &Options) -> std::result::Result<(), Failure> {
+    let asked_by = options.after.unwrap_or_default(); // No window has the id 0.
+    let open = open_windows(layout, asked_by).map_err(Failure::unchanged)?;
+    open.first()
+        .map_or(Ok(()), |process| Err(Failure::OtherWindow(*process)))
+}
+
+/// The open windows of the profile other than `except`. The window of Linux and Windows and the
+/// Mac app are the programs that mark one.
+fn open_windows(layout: &Layout, except: u32) -> io::Result<Vec<u32>> {
+    let programs = [WINDOW_MARKS_PROGRAM, layout.profile.mac_app_name];
+    soyeht_platform::fs::open_windows(&window_marks(layout), except, &programs)
+}
+
+/// Where the open windows of the profile are marked.
+fn window_marks(layout: &Layout) -> PathBuf {
+    layout.data.join(WINDOW_MARKS_FOLDER)
+}
+
+/// The deletion the options ask for, checked and not yet run.
+fn plan(layout: &Layout, options: &Options, base: &Path) -> Result<Option<Removal>> {
+    if !options.delete_data {
+        return Ok(None);
+    }
+    let projects = if options.delete_projects {
+        Projects::Delete
+    } else {
+        Projects::Keep
+    };
+    Ok(plan_removal(layout, base, projects)?)
 }
 
 /// Asks before the data is deleted, unless `--yes` said so already.
@@ -274,32 +355,55 @@ fn confirms(answer: &str, profile: &str) -> bool {
 
 /// The question, on standard error, and the line the person types. Without a terminal there is
 /// nobody to ask, and a script says `--yes`.
-fn ask_on_terminal(layout: &Layout) -> Result<String> {
+fn ask_on_terminal(layout: &Layout, delete_projects: bool) -> Result<String> {
     if !io::stdin().is_terminal() {
         return Err(invalid(
             "--delete-data asks for confirmation on a terminal; pass --yes to confirm without one",
         ));
     }
     let profile = layout.profile.name;
-    write!(io::stderr(), "{}", warning(layout, profile))?;
+    let projects = project_folders(&layout.data)?;
+    let projects = projects_sentence(projects.as_ref(), delete_projects);
+    write!(io::stderr(), "{}", warning(layout, profile, &projects))?;
     io::stderr().flush()?;
     let mut answer = String::new();
     io::stdin().read_line(&mut answer)?;
     Ok(answer)
 }
 
+/// What happens to the project folders, when there are any.
+fn projects_sentence(projects: Option<&ProjectFolders>, delete: bool) -> String {
+    let Some(ProjectFolders { path, folders }) = projects else {
+        return String::new();
+    };
+    let path = path.display();
+    if delete {
+        format!(
+            " It also deletes the project folders Soyeht made in {path}, with the files in them \
+             (folders there: {folders})."
+        )
+    } else {
+        format!(
+            " The project folders Soyeht made in {path} stay (folders there: {folders}; \
+             --delete-projects deletes them too)."
+        )
+    }
+}
+
 /// What the person is about to lose, and how to say yes.
-fn warning(layout: &Layout, profile: &str) -> String {
+fn warning(layout: &Layout, profile: &str, projects: &str) -> String {
     let outside = if layout.system == System::Macos {
-        " On this Mac it also deletes the app's settings, the logins of its web panes and the \
-         saved voice provider keys (quit the app first)."
+        " On this Mac it also deletes the app's settings and the logins of its web panes, and \
+         the saved voice provider keys, which stay while the other profile has data (quit the \
+         app first)."
     } else {
         ""
     };
     format!(
-        "This deletes ALL Soyeht data of the {profile} profile (workspaces, transcripts, \
-         settings, logs, and the project folders Soyeht made, with the files in them) in {}.\
-         {outside}\nIt cannot be undone. Type the profile name ({profile}) to confirm: ",
+        "This deletes the Soyeht data of the {profile} profile (workspaces, transcripts, \
+         settings, logs and everything else Soyeht saved there) in {}.{projects}{outside}\n\
+         It cannot be undone. Type the profile name \
+         ({profile}) to confirm: ",
         layout.data.display()
     )
 }

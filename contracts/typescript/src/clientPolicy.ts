@@ -91,6 +91,10 @@ export const clientPolicy = {
   "usageWindow": {
     "weeklyKeyword": "week"
   },
+  "windowMarks": {
+    "folder": "windows",
+    "program": "soyeht-desktop"
+  },
   "crashReports": {
     "folder": "crashes",
     "incomingPrefix": "incoming-"
@@ -404,11 +408,20 @@ export const clientPolicy = {
     "uninstallTitle": "Uninstall Soyeht?",
     "uninstallSummary": "Soyeht stops, which ends the terminals and agents running now, and it no longer starts when you log in.",
     "uninstallKeepSummary": "Keep my data leaves your workspaces, conversations, settings and project folders on this computer.",
-    "uninstallDeleteSummary": "Delete my data removes the workspaces, transcripts, settings, logs and the project folders Soyeht made, with the files in them. It cannot be undone.",
+    "uninstallDeleteSummary": "Delete my data removes the workspaces, transcripts, settings, logs and everything else Soyeht saved there. It cannot be undone.",
+    "uninstallProjectsKept": "Delete my data keeps the project folders Soyeht made. They are in:",
+    "uninstallProjectsCount": "Folders there:",
+    "uninstallSessionsCount": "Terminals and agents open now:",
+    "uninstallDeleteProjects": "Delete my data also removes my project folders",
+    "uninstallDeleteProjectsNote": "Those folders and every file in them are removed. It cannot be undone.",
     "uninstallDeleteMacNote": "On this Mac it also removes the app's settings, the logins of its web panes and the saved voice provider keys.",
+    "uninstallMacOldModelsNote": "Downloaded dictation models stay in ~/Library/Caches/qwen3-speech.",
     "uninstallMacAppNote": "The app then moves to the Trash.",
     "uninstallAppImageNote": "Afterwards, delete the AppImage file you downloaded.",
     "uninstallPackageNote": "Afterwards, remove the soyeht package in your software app, or with: sudo apt remove soyeht",
+    "uninstallProgramsNote": "The program files stay where they are. Delete their folder yourself afterwards.",
+    "uninstallHeading": "Uninstall",
+    "uninstallOtherWindow": "Another Soyeht window is open, so nothing was changed. Close it and try again. Its process id:",
     "uninstallKeep": "Keep my data",
     "uninstallDelete": "Delete my data",
     "uninstallWorking": "Uninstalling\u2026",
