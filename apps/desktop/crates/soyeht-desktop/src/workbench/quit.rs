@@ -298,9 +298,10 @@ mod tests {
         });
         let window = testing::draw(cx, &workbench);
         assert!(!may_close(window, &workbench));
-        // The engine refuses the second send, which only the quit can have made by now.
+        // The engine refuses the third send: the first try that waits is the second, and only the
+        // quit makes the third.
         workbench.update(window, |this, cx| {
-            let refused = not_taken(2, Unsent::Refused(Because::Other));
+            let refused = not_taken(3, Unsent::Refused(Because::Other));
             testing::tell(this, vec![refused], cx);
         });
         window
@@ -382,6 +383,9 @@ mod tests {
         let workbench = typed(cx, false);
         workbench.update(cx, |this, cx| testing::tell(this, vec![written()], cx));
         let window = testing::draw(cx, &workbench);
+        // A composition lives only in the window the person is at.
+        window.update(|window, _| window.activate_window());
+        window.run_until_parked();
         workbench.update_in(window, |this, window, cx| {
             assert!(this.state.editors.unsent().is_empty());
             this.state.focus_pane("t");
