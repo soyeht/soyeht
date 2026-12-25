@@ -23,8 +23,13 @@ struct AvatarReadEpoch: Equatable {
   func activePrompt(of paneId: String) -> String?
   /// What changes each time the pane is read again for a reason of its own.
   func readEpoch(of paneId: String) -> AvatarReadEpoch
-  /// Sends the person's words as the pane's next prompt; throws when the engine did not take them.
-  func submit(_ text: String, to paneId: String) async throws
+  /// Sends the person's words as the pane's next prompt and returns its id as soon as the engine
+  /// took them; throws when it did not. A session sends through its own `submit`.
+  func submit(_ text: String, to paneId: String) async throws -> String?
+  /// Takes one waiting prompt out of the queue; one that no longer waits changes nothing. False
+  /// when the request failed, which the person is shown.
+  func removeQueued(_ promptId: String, in paneId: String) async -> Bool
+  /// Asks the engine to cancel, also when no turn runs: a session stops with `stopTurn`.
   func cancelTurn(in paneId: String)
   /// Asks for the pane's growing replies to be delivered while `viewer` shows it: a pane nobody
   /// shows brings its text with the reload that follows the turn.
@@ -120,6 +125,12 @@ extension AvatarPaneHost {
   @ObservationIgnored private var caughtUp = false
   @ObservationIgnored private var gate = AvatarSpeechGate()
   @ObservationIgnored private var working = false
+  /// The prompt of the person's last words, until its turn is seen to run or they stop it, and how
+  /// many the engine has not answered for.
+  @ObservationIgnored private var sentPrompt: String?
+  @ObservationIgnored private var leaving = 0
+  /// Words the person stopped as they waited: if their turn begins all the same, it is cancelled.
+  @ObservationIgnored private var stopping: String?
   @ObservationIgnored private var following = false
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var watching = false
@@ -166,7 +177,7 @@ extension AvatarPaneHost {
   }
 
   /// The person closed the notice.
-  public func dismissNotice() {
+  func dismissNotice() {
     closedFailure = loop?.failure
     (voiceNotice, conversationNotice) = (nil, nil)
   }
@@ -343,10 +354,10 @@ extension AvatarPaneHost {
   }
 
   private func send(_ turn: VoiceTurn) {
-    let text = AvatarPaneRule.prompt(for: turn)
+    let sending = submit(AvatarPaneRule.prompt(for: turn))
     Task {
       do {
-        try await host.submit(text, to: paneId)
+        try await sending.value
       } catch {
         voiceNotice = error.localizedDescription
         loop?.replyEnded()
@@ -356,7 +367,46 @@ extension AvatarPaneHost {
 
   private func replyCancelled() {
     gate.cancel(over: host.transcript(of: paneId), activePrompt: host.activePrompt(of: paneId))
-    host.cancelTurn(in: paneId)
+    stopTurn()
+  }
+
+  /// Sends the person's words, said here or on the watch, as the pane's next prompt.
+  func submit(_ text: String) -> Task<Void, any Error> {
+    leaving += 1
+    return Task {
+      defer { leaving -= 1 }
+      sentPrompt = try await host.submit(text, to: paneId)
+    }
+  }
+
+  /// Whether the turn of `prompt` began, as far as it matters to a stop: with no turn running, to
+  /// take it out of the queue is right either way.
+  private func began(_ prompt: String, active: String?) -> Bool {
+    guard let active else { return false }
+    return active == prompt || host.transcript(of: paneId).contains { $0.promptId == prompt }
+  }
+
+  /// The person stopped the avatar, here or on the watch. Words of theirs that still wait are
+  /// taken out alone, so that no message in front of them is. Otherwise the turn that runs is
+  /// cancelled, or the words whose prompt has no id yet. Often there is neither and only the voice
+  /// plays: a cancel would then take the next waiting message, which nobody asked for.
+  ///
+  /// The turn may begin before the engine is asked to take the words out, which then takes
+  /// nothing. The wish to stop stays with that prompt, and `take` cancels it when it is seen to run.
+  func stopTurn() {
+    let active = host.activePrompt(of: paneId)
+    if leaving == 0, let words = sentPrompt, !began(words, active: active) {
+      (sentPrompt, stopping) = (nil, words)
+      Task {
+        guard await !host.removeQueued(words, in: paneId), stopping == words else { return }
+        // The person saw the failure and sees the words wait: their turn is not cancelled later.
+        stopping = nil
+        if sentPrompt == nil { sentPrompt = words }
+      }
+    } else if active != nil || leaving > 0 {
+      if stopping == active { stopping = nil }
+      host.cancelTurn(in: paneId)
+    }
   }
 
   // MARK: What is watched
@@ -426,6 +476,12 @@ extension AvatarPaneHost {
       Task { await catchUp() }
     }
     epoch = look.epoch
+    if sentPrompt == look.activePrompt { sentPrompt = nil }
+    if let stopping, stopping == look.activePrompt {
+      self.stopping = nil
+      gate.cancel(over: host.transcript(of: paneId), activePrompt: stopping)
+      host.cancelTurn(in: paneId)
+    }
     let hears = look.voice?.listens ?? false
     let new = AvatarPaneRule.state(
       voice: look.voice?.state ?? .idle, phase: look.voice?.phase ?? .off, hearsPerson: hears,
