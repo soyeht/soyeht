@@ -539,7 +539,9 @@ panes and the terminal panes that run a known harness other than Gemini CLI (con
 terminal and an agent of one name are ambiguous; `inReplyTo` is only a hint, so a stale or unknown one is ignored; a web page and a
 terminal pane that runs that one, a shell or any other program are never candidates, and a name or an id
 that is one is `not_found` with the reason: a page has no recorded creator to receive messages, and
-the terminal runs no harness Soyeht knows, or one that takes no message) and `agent.list` (the agent panes of every workspace
+the terminal runs no harness Soyeht knows, or one that takes no message; a sender in a terminal pane whose command
+was run by the server a harness shares between panes, or whose parent processes the engine cannot read, is
+`sender_unidentified`, on macOS and Linux, contract 29 H6) and `agent.list` (the agent panes of every workspace
 that the caller can message and the terminal panes that run a known harness (contract 05, "The harness a terminal
 pane runs"), its own workspace first, each as `{paneId, name, harness, kind, workspaceName, canReceive?, reason?}`
 with `kind` `agent` or `terminal`; a `terminal` item says with `canReceive` whether it takes a message and in
@@ -614,7 +616,9 @@ column pairs. Mutations name a base revision when they change existing text;
 the complete shapes and limits are generated from `contracts/protocol.json`.
 `file.save` is not a mutation of the contract: it asks the engine to save now and answers with the
 document as it is (accepted, not the outcome); the outcome is `file.saved`, or `saveFailure` on the
-next `file.read` and the `file.save_failed` event.
+next `file.read` and the `file.save_failed` event. During a conflict it writes nothing unless `keep`
+says which text stays (contract 09, item 15). With `keep` the conflict has ended when it answers:
+with `disk` the document is the outcome and its text has changed, with `draft` the save follows.
 
 **Experiment (contract 05 §4)**: `experiment.record.set {paneId, on}`,
 `experiment.export {from, to}` → `{path, bytes}`, `experiment.metrics`,
@@ -778,6 +782,9 @@ than its language server is given (contract 09, item 12); the file stays open an
 `too_many_open_files` (the supervisor had no descriptor left to start a pane's process with: the
 person's panes need more open files than the limit of the supervisor allows; the pane that could
 not start says so, and a start may pass when another pane closes, ADR 0169),
+`sender_unidentified` (`agent.message` from a terminal pane: the engine cannot tell that the binding is the one of the
+pane the command runs in; the message says how to start the harness so that it can send, and nothing is stored,
+contract 29 H6, ADR 0223),
 `push_unavailable` (`push.register` while the engine cannot send alerts, §2.3; nothing is stored),
 `terminal_only` (`pane.view.say` for a pane whose screen the engine cannot know: the person types in the terminal, contract 28 §5), `harness_busy` (`pane.view.say` while the engine is not told the harness waits at its prompt: the client keeps the message and sends it when the page says `idle`, contract 28 §5), `connection_limit_reached` (the `hello` of a known device that already holds the connections of section 8, §2.1),
 `pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),

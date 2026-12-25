@@ -130,32 +130,38 @@ struct AvatarDockControls: View {
 
 /// The avatar's stage in a pane: its face on a flat surface of the palette, or a line saying that
 /// this device has no picture for the avatar. A package that did not load says so by its kind. A
-/// click or a tap on it stops the avatar speaking. The host adds what is its own: the Mac stops
-/// the face while its window is covered, and each host says when the stage is shown.
+/// click or a tap on it stops the avatar speaking. The host adds what is its own: the Mac says
+/// when its window is covered and when the app is not the active one, and each host says when the
+/// stage is shown.
 public struct AvatarPaneStage: View {
   let session: AvatarPaneSession
   let style: AgentConversationStyle
   let background: Color
   let visible: Bool
+  let appActive: Bool
   let docked: Bool
 
   /// `docked` is a stage that fills the square its pane's column gives it, with the rounded
   /// corners of a card (`AgentPaneColumn`); otherwise it is a band of the stage's own height.
   public init(
     session: AvatarPaneSession, style: AgentConversationStyle, background: Color,
-    visible: Bool = true, docked: Bool = false
+    visible: Bool = true, appActive: Bool = true, docked: Bool = false
   ) {
     self.session = session
     self.style = style
     self.background = background
     self.visible = visible
+    self.appActive = appActive
     self.docked = docked
   }
 
   public var body: some View {
     ZStack {
       if let model = session.stage {
-        AvatarStageView(model: model, visible: visible)
+        // A face package that changed is another model: its own view, so that the old model
+        // loses its viewer and stops, and the new one gets one.
+        AvatarStageView(model: model, visible: visible, appActive: appActive)
+          .id(ObjectIdentifier(model))
         if let text = model.failureText { caption(text) }
       } else {
         caption(session.faceCaption)
