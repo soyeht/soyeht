@@ -203,6 +203,12 @@ fn a_face_at_rest_seen_again_in_the_middle_of_a_sentence_shows_that_moment() {
     let mut stage = rested();
     stage.heard = 3.0;
     assert!(matches!(stage.after(HIDDEN), Turn::CatchUp { .. }));
+    // What rested before is off the screen now: the next rest is drawn, also with no step between.
+    (stage.state, stage.heard, stage.reduced_motion) = (State::Idle, 0.0, true);
+    assert!(matches!(
+        stage.after(Duration::from_millis(10)),
+        Turn::Still { .. }
+    ));
     // A sentence that has just begun is moved into from the rest the person sees.
     let mut stage = rested();
     stage.heard = 0.02;

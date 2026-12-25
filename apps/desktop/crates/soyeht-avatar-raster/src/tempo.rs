@@ -173,7 +173,8 @@ impl Stepper {
             return Turn::Still { resting };
         };
         if unseen {
-            (self.stepped, self.due) = (Some(now), Some(now + interval));
+            // The picture that stayed is no longer the one on screen.
+            (self.stepped, self.due, self.still) = (Some(now), Some(now + interval), None);
             return Turn::CatchUp { interval };
         }
         if let Some(due) = self.due.filter(|due| now < *due) {
