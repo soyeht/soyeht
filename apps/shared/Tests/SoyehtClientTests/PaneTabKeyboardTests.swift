@@ -63,6 +63,9 @@
       self.kinds = kinds
       self.beside = beside
       client.selectedPaneId = kinds[0].paneId
+      // The shared ones hold the text and the caret of each pane by its id, and another test, or
+      // another case of this one, draws this pane at the same time.
+      client.drafts = AgentPromptDrafts()
       window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled],
         backing: .buffered, defer: false)
