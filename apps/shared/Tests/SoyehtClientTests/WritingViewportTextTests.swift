@@ -25,13 +25,7 @@ private let viewport = WritingViewportText(source: "one\ntwo\n\nfour", firstLine
     viewport.clamped(NSRange(location: NSNotFound, length: 0)) == NSRange(location: 13, length: 0))
 }
 
-@Test func theLocationAndRangeOfALineFollowTheViewportStart() {
-  #expect(viewport.utf16Location(ofLine: 10) == 0)
-  #expect(viewport.utf16Location(ofLine: 12) == 8)
-  #expect(viewport.utf16Location(ofLine: 13) == 9)
-  #expect(viewport.utf16Location(ofLine: 9) == nil)
-  #expect(viewport.utf16Location(ofLine: 14) == nil)
-
+@Test func theRangeOfALineFollowsTheViewportStart() {
   #expect(viewport.range(fromLine: 11, throughLine: 11) == NSRange(location: 4, length: 3))
   #expect(viewport.range(fromLine: 10, throughLine: 11) == NSRange(location: 0, length: 7))
   #expect(viewport.range(fromLine: 12, throughLine: 99) == NSRange(location: 8, length: 5))

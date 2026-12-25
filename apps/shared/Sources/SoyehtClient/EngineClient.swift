@@ -186,6 +186,9 @@ public final class EngineClient {
   @ObservationIgnored var editorCommandReads: [String: Int] = [:]
   /// The line a scroll asked for while a command was reading, and the page it was worked out from.
   @ObservationIgnored var editorDroppedScrolls: [String: (line: UInt32, page: UInt64)] = [:]
+  @ObservationIgnored var writingHistoryHolds: [String: WritingHistoryHold] = [:]
+  /// How many times an Undo or a Redo of a writing pane was asked, by file.
+  @ObservationIgnored var writingHistoryAsks: [String: Int] = [:]
   @ObservationIgnored lazy var writingCounts = WritingCounts(self)
   @ObservationIgnored let socket: String
   @ObservationIgnored let credential: DeviceCredential?
