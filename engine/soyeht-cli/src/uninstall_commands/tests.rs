@@ -26,6 +26,8 @@ pub(super) struct Yes {
     pub(super) reached: RefCell<Vec<String>>,
     /// The mark of an open window, which the person closes while the run waits for it.
     pub(super) window: RefCell<Option<fs::File>>,
+    /// The temporary folders: none, so that a rig never looks into the machine's own.
+    pub(super) temporary: Vec<PathBuf>,
 }
 
 impl Commands for Yes {
@@ -66,6 +68,10 @@ impl Commands for Yes {
         self.reached
             .borrow_mut()
             .push(format!("power {}", data.display()));
+    }
+
+    fn temporary_folders(&self) -> Vec<PathBuf> {
+        self.temporary.clone()
     }
 
     fn pause(&self, duration: Duration) {
@@ -209,13 +215,27 @@ fn a_detached_run_needs_a_window_and_asks_no_question() {
 fn the_log_of_a_handed_over_run_goes_with_the_process_it_follows() {
     let parsed = parse(&["--after", "42", "--log", "/state/prod-42.log"]).unwrap();
     assert_eq!(parsed.log, Some(PathBuf::from("/state/prod-42.log")));
-    let parsed = parse(&["--after", "42", "--saved-machine", "a b"]).unwrap();
-    assert_eq!(parsed.saved_machines, ["a b"]);
+    // A name is the value of its option whatever it looks like.
+    let parsed = parse(&[
+        "--after",
+        "42",
+        "--saved-machine",
+        "a b",
+        "--saved-machine",
+        "--remove-app",
+        "--saved-more",
+        "2",
+    ])
+    .unwrap();
+    assert_eq!(parsed.saved_machines, ["a b", "--remove-app"]);
+    assert!(!parsed.remove_app && parsed.saved_more == 2);
     for refused in [
         &["--log", "/state/a.log"][..],
         &["--after", "42", "--log"],
         &["--saved-machine", "a"],
         &["--after", "42", "--saved-machine"],
+        &["--saved-more", "1"],
+        &["--after", "42", "--saved-more", "many"],
     ] {
         assert!(parse(refused).is_err(), "{refused:?}");
     }
@@ -245,6 +265,7 @@ const fn delete(yes: bool) -> Options {
         after: None,
         log: None,
         saved_machines: Vec::new(),
+        saved_more: 0,
     }
 }
 

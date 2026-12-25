@@ -69,6 +69,13 @@ pub fn file_is_owner_only(file: &File) -> io::Result<bool> {
     system::file_is_owner_only(file)
 }
 
+/// Whether the current user owns what `metadata` describes. Always so on Windows, which keeps
+/// no owner in it.
+#[must_use]
+pub fn owned_by_current_user(metadata: &std::fs::Metadata) -> bool {
+    system::is_owned_by_current_user(metadata)
+}
+
 /// Flushes a directory's entries to disk after a rename into it. Windows has no directory
 /// flush; its file system journals renames, so there it does nothing.
 pub fn sync_directory(path: &Path) -> io::Result<()> {

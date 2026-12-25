@@ -6,12 +6,14 @@
 //! knows how to end "a process and what it started". [`detached::spawn_detached`] starts a
 //! program that outlives the process that started it. [`end_child`] kills a `std::process::Child`
 //! that still runs and reaps it within a bound, the same on every system. [`inspect`] reads what a
-//! process runs and which program is in a terminal's foreground.
+//! process runs and which program is in a terminal's foreground. [`places_of_own_processes`] says
+//! which folders the processes of this user are from.
 
 pub mod detached;
 mod dump;
 mod end;
 pub mod inspect;
+mod places;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -25,6 +27,7 @@ use std::{
 
 pub use dump::non_dumpable;
 pub use end::end_child;
+pub use places::places_of_own_processes;
 #[cfg(unix)]
 pub use unix::{GroupSignal, has_exited, kill_tree, kill_trees, lead_new_session, signal_group};
 

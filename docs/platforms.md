@@ -199,8 +199,9 @@ this computer. It touches only the profile's own names and directory, all of whi
 (docs/contracts/13-service-seam.md, section 7, which lists what stays).
 
 When the window itself asks for the removal, what that run could not do is shown in a message, and
-its log stays in `soyeht-next-uninstall/` under `~/Library/Logs` on macOS, `%LOCALAPPDATA%` on
-Windows and `~/.local/state` (or `$XDG_STATE_HOME`) on Linux (contract 13, section 7).
+its log is kept in `soyeht-next-uninstall/` under `~/Library/Logs` on macOS, `%LOCALAPPDATA%` on
+Windows and `~/.local/state` (or `$XDG_STATE_HOME`) on Linux until an uninstall finishes
+(contract 13, section 7).
 
 When something breaks, `soyeht diagnostics` prints a report to paste into an issue: the product
 version, the system, the profile, whether the engine and the supervisor run, the readiness
@@ -334,6 +335,19 @@ private folder, maintainer scripts included; `desktop-file-validate` and `appstr
 | Login start | `soyeht service install` once, as the person | `./Soyeht.AppImage soyeht service install` once |
 | Command line | `soyeht ...` | `./Soyeht.AppImage soyeht ...` |
 | Remove | Preferences > Setup > Uninstall Soyeht… (or `soyeht uninstall`), then `sudo apt remove soyeht` | Preferences > Setup > Uninstall Soyeht… (or `./Soyeht.AppImage soyeht uninstall`), then delete the file |
+
+**Removing a `.deb` and leaving nothing**, in this order:
+
+1. Each person who used it, before the package goes: Preferences > Setup > Uninstall Soyeht… with
+   "Delete my data" (or `soyeht uninstall --delete-data`). The project folders Soyeht made are kept
+   unless the box for them is checked (`--delete-projects`).
+2. `sudo apt remove soyeht`.
+3. `sudo apt autoremove` removes the tools that came with the package (`git`, `nodejs`, `npm` and
+   what they pull) when nothing else uses them. The product never runs it.
+
+A person who did not do step 1 still has the data, in `~/.local/share/soyeht-next` (under
+`XDG_DATA_HOME` when that is set), and no program left to delete it: delete that folder by hand,
+with the project folders in it.
 
 Neither format registers the login services by itself, and both keep the person's data on removal
 (`soyeht uninstall --delete-data` deletes it). Because the units hold the path of the programs and

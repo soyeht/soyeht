@@ -12,6 +12,106 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// How the AppImage runtime names a folder it unpacks itself into.
+const EXTRACTED_PREFIX: &str = "appimage_extracted_";
+/// A file that only this product's AppImage unpacks. A path inside the package, not an
+/// identifier of this machine.
+const EXTRACTED_MARKER: &str = "usr/lib/soyeht/BUILD_ID";
+/// The variable the runtime gives what it starts, naming the folder it unpacked into.
+const EXTRACTED_VARIABLE: &str = "APPDIR";
+
+/// Removes, below `temporary`, what an AppImage of this product unpacked and left there: where it
+/// cannot mount, its runtime unpacks and removes the folder when the program ends, which a kill
+/// of the whole control group (a logout, a shutdown) prevents. A folder that a process of this
+/// person still uses is left, to its runtime: the window of another profile may be such a
+/// process, and so may this run. Returns what could not be removed.
+// Known limit: an AppImage starting or still unpacking during an uninstall can lose its folder.
+pub(super) fn forget_extracted(temporary: &[PathBuf]) -> Vec<String> {
+    forget_unused(temporary, || {
+        soyeht_platform::process::places_of_own_processes(EXTRACTED_VARIABLE)
+    })
+}
+
+/// [`forget_extracted`], with what says where the processes of this person are from. When that
+/// cannot be said, nothing is removed and each folder is returned.
+fn forget_unused(
+    temporary: &[PathBuf],
+    places: impl FnOnce() -> io::Result<Vec<PathBuf>>,
+) -> Vec<String> {
+    let mut found = Vec::new();
+    for folder in temporary {
+        match fs::read_dir(folder) {
+            Ok(entries) => found.extend(
+                entries
+                    // ignored: an entry that cannot be listed is left where it is.
+                    .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                    .filter(|path| unpacked_here(path)),
+            ),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                soyeht_platform::log::failure("uninstall.temporary_unreadable", &error);
+            }
+        }
+    }
+    let mut left = Vec::new();
+    if found.is_empty() {
+        return left;
+    }
+    // The programs run from the copy of them, not from the unpacked folder: what names it is the
+    // environment they were started with. A program run from inside it is caught by its file.
+    let used = match places() {
+        Ok(places) => places
+            .iter()
+            .map(|place| resolved(place))
+            .collect::<Vec<_>>(),
+        // Not knowing what is in use, nothing is removed, and the person is told what stayed.
+        Err(error) => {
+            soyeht_platform::log::failure("uninstall.processes_unreadable", &error);
+            left.extend(found.iter().map(|path| {
+                format!(
+                    "the folder the AppImage unpacked, {} (the running programs could not all be read)",
+                    path.display()
+                )
+            }));
+            return left;
+        }
+    };
+    for path in found {
+        let folder = resolved(&path);
+        if used.iter().any(|place| place.starts_with(&folder)) {
+            continue;
+        }
+        match fs::remove_dir_all(&path) {
+            Ok(()) => {}
+            // ignored: its runtime was removing it at the same time.
+            Err(_) if !path.exists() => {}
+            Err(error) => left.push(format!(
+                "the folder the AppImage unpacked, {} ({})",
+                path.display(),
+                error.kind()
+            )),
+        }
+    }
+    left
+}
+
+/// `path` as the system names it, or as given when it cannot be resolved (it is gone).
+fn resolved(path: &Path) -> PathBuf {
+    soyeht_platform::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+}
+
+/// Whether `path` is a folder of this person that this product's AppImage unpacked into. A link
+/// is never one, and `/tmp` is shared: another account's folder is not ours to look into.
+fn unpacked_here(path: &Path) -> bool {
+    let named = path
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with(EXTRACTED_PREFIX));
+    named
+        && fs::symlink_metadata(path)
+            .is_ok_and(|found| found.is_dir() && soyeht_platform::fs::owned_by_current_user(&found))
+        && fs::symlink_metadata(path.join(EXTRACTED_MARKER)).is_ok_and(|found| found.is_file())
+}
+
 /// The files of the app that this run removes.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum AppFiles {

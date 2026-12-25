@@ -68,6 +68,17 @@ fn reconnect_adopts_the_same_shell_and_spawn_and_close_are_idempotent() {
     );
 }
 
+/// An orderly end leaves no socket behind in the data directory, which an uninstall may keep.
+#[test]
+fn a_supervisor_asked_to_stop_takes_its_socket_and_secret_with_it() {
+    let (mut daemon, _client) = Daemon::start();
+    let files = ["ptyd.sock", "ptyd.sock.secret"].map(|name| daemon.directory.join(name));
+    assert!(files.iter().all(|file| file.exists()));
+    soyeht_platform::process::terminate(daemon.child.id()).unwrap();
+    assert!(daemon.child.wait().unwrap().success());
+    assert!(!files.iter().any(|file| file.exists()));
+}
+
 #[test]
 fn killing_a_command_preserves_its_output_until_explicit_release() {
     let (daemon, mut client) = Daemon::start();

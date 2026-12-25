@@ -62,11 +62,13 @@ struct Options {
     detach: bool,
     /// The window to wait for before anything changes.
     after: Option<u32>,
-    /// The log of a run handed over from a terminal, which stays for the person to read.
+    /// The log of a run handed over from a terminal, whose person waits to be told how it ended.
     log: Option<PathBuf>,
     /// The names of the paired machines saved when a window asked, before it takes this computer
     /// off any: what the run after it says of them, if it has to refuse.
     saved_machines: Vec<String>,
+    /// How many more were saved than the names passed.
+    saved_more: usize,
 }
 
 fn parse(args: &[&str]) -> Result<Options> {
@@ -84,6 +86,10 @@ fn parse(args: &[&str]) -> Result<Options> {
             "--after" => {
                 let pid = args.next().and_then(|pid| pid.parse().ok());
                 options.after = Some(pid.ok_or_else(|| invalid("--after needs a process id"))?);
+            }
+            "--saved-more" => {
+                let more = args.next().and_then(|more| more.parse().ok());
+                options.saved_more = more.ok_or_else(|| invalid("--saved-more needs a number"))?;
             }
             "--saved-machine" => {
                 let name = args
@@ -123,7 +129,7 @@ fn parse(args: &[&str]) -> Result<Options> {
     if options.log.is_some() && options.after.is_none() {
         return Err(invalid("--log goes with --after PID"));
     }
-    if !options.saved_machines.is_empty() && options.after.is_none() {
+    if (!options.saved_machines.is_empty() || options.saved_more > 0) && options.after.is_none() {
         return Err(invalid("--saved-machine goes with --after PID"));
     }
     if options.detach && options.after.is_none() {
@@ -159,8 +165,14 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
     let Some(after) = options.after else {
         let ask = |layout: &Layout| ask_on_terminal(layout, options.delete_projects);
         return match handover::current(&layout) {
-            handover::Way::Stays => complete(&layout, &Real, &options, place, &executable, ask)
-                .map_err(Failure::into_error),
+            handover::Way::Stays => {
+                let report = complete(&layout, &Real, &options, place, &executable, ask)
+                    .map_err(Failure::into_error)?;
+                if let Some(logs) = soyeht_platform::dirs::log_base() {
+                    detached::forget_after(&report, &logs, profile.name);
+                }
+                Ok(report)
+            }
             from => handover::hand_over(
                 from,
                 &layout,
@@ -191,7 +203,7 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
         log: &log,
         // Someone who typed the command reads it where they typed it.
         alert: !io::stderr().is_terminal(),
-        keep: options.log.is_some(),
+        handed: options.log.is_some(),
     };
     detached::run(
         &layout,
@@ -322,6 +334,10 @@ fn uninstall(
         let mac = remove_mac_app_data(layout, base, commands, ids.as_deref());
         app.left.extend(mac.left);
         app.skipped = mac.skipped;
+    }
+    if layout.system == System::Linux {
+        let temporary = commands.temporary_folders();
+        app.left.extend(app::forget_extracted(&temporary));
     }
     let mut result =
         report_uninstalled(&manager, &Component::START_ORDER, unseen).map_err(Failure::partly)?;

@@ -1,6 +1,8 @@
 use super::super::tests::{Rig, Yes};
 use super::*;
 
+mod running;
+
 /// A program in `folders` below the rig's root.
 fn program(rig: &Rig, folders: &str) -> PathBuf {
     let folder = rig.root.join(folders);
@@ -115,4 +117,59 @@ fn the_folder_is_the_one_the_appimage_launcher_copies_into() {
     let launcher = include_str!("../../../../../apps/desktop/packaging/linux/AppRun");
     assert!(launcher.contains(&format!("/{APPIMAGE_FOLDER}\n")));
     assert!(launcher.contains("programs=$base/programs\n"));
+}
+
+/// A folder below `temporary` that holds what this product's AppImage unpacks.
+#[cfg(unix)]
+fn unpacked(temporary: &Path, name: &str) -> PathBuf {
+    let folder = temporary.join(name);
+    fs::create_dir_all(folder.join("usr/lib/soyeht")).unwrap();
+    fs::write(folder.join(EXTRACTED_MARKER), "build").unwrap();
+    folder
+}
+
+/// What the runtime left unpacked goes with an uninstall, and nothing else that is named like it.
+#[cfg(unix)]
+#[test]
+fn a_folder_this_appimage_unpacked_and_left_is_removed_and_no_other() {
+    let rig = Rig::new("extracted");
+    let temporary = rig.root.join("tmp");
+    let left = unpacked(&temporary, "appimage_extracted_9e60f46d");
+    let named_otherwise = unpacked(&temporary, "appimage-build");
+    let another = temporary.join("appimage_extracted_another");
+    fs::create_dir_all(another.join("usr/lib")).unwrap();
+    let elsewhere = unpacked(&rig.root, "elsewhere");
+    let link = temporary.join("appimage_extracted_link");
+    std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+
+    let folders = [temporary.clone(), rig.root.join("missing")];
+    assert_eq!(forget_extracted(&folders), Vec::<String>::new());
+    assert!(!left.exists());
+    for kept in [&named_otherwise, &another, &link, &elsewhere] {
+        assert!(kept.exists(), "{}", kept.display());
+    }
+    let launcher = include_str!("../../../../../apps/desktop/packaging/linux/AppRun");
+    assert!(launcher.contains("source_folder=$appdir/usr/lib/soyeht\n"));
+    assert!(EXTRACTED_MARKER.starts_with("usr/lib/soyeht/"));
+}
+
+#[cfg(unix)]
+#[test]
+fn no_folder_is_removed_when_the_processes_cannot_all_be_read() {
+    let rig = Rig::new("unread");
+    let temporary = rig.root.join("tmp");
+    let folder = unpacked(&temporary, "appimage_extracted_unread");
+    let folders = [temporary];
+    let unread = || Err(io::Error::other("past a bound"));
+    let named = format!(
+        "the folder the AppImage unpacked, {} (the running programs could not all be read)",
+        folder.display()
+    );
+    assert_eq!(forget_unused(&folders, unread), [named]);
+    assert!(folder.is_dir());
+    assert_eq!(
+        forget_unused(&folders, || Ok(Vec::new())),
+        Vec::<String>::new()
+    );
+    assert!(!folder.exists());
 }
