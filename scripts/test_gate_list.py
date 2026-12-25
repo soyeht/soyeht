@@ -17,14 +17,14 @@ import gate_vectors
 import hardening_gate
 import post_merge_gate
 import post_merge_hosts
+from hosted_gate import STAND_IN
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# A fast step that stands in for a full one is named `<full id>-changed`, `-fast` or `-build`.
-STAND_IN = re.compile(r"^(?P<full>.+)-(?:changed|fast|build)$")
-# An area that runs the part of another area's full step which reads the shared vector files.
-SUB_AREAS = {"swift_vectors": "swift", "protocol_vectors": "engine"}
+# An area that runs a part of another area's full step: the tests which read the shared vector files, and
+# those of the Swift client against the engine.
+SUB_AREAS = {"swift_vectors": "swift", "swift_client": "swift", "protocol_vectors": "engine"}
 # The steps that only the full tier (after the merge) runs, whichever area they belong to.
 # (`desktop:test` and the e2e steps run before the merge too.)
 AFTER_MERGE = (
@@ -303,9 +303,9 @@ class StepListTests(unittest.TestCase):
         self.assertEqual(post_merge_gate.REMOTE_PREREQUISITES["security:attacks"], "engine:build")
 
     def test_the_fast_swift_client_test_builds_the_programs_it_starts_itself(self):
-        # It sits in the `swift` area, so the e2e builds may have run on another host.
+        # It is in no remote area, so the e2e builds may have run on another host.
         text = (ROOT / "scripts/check_all.sh").read_text()
-        self.assertRegex(text, r"(?m)^step swift fast swift:test-shared-fast swift_client_fast$")
+        self.assertRegex(text, r"(?m)^step swift_client fast swift:test-shared-fast swift_client_fast$")
         self.assertRegex(
             text, r"(?m)^swift_client_fast\(\) {\n    build_engine_programs && uv run python scripts/e2e_swift_client\.py\n}$")
         # The step runs the client's whole surface, the paired device's pairing and the many-terminals test.
@@ -620,8 +620,8 @@ class WindowsLintTests(unittest.TestCase):
         )
         script = (f'skip_file={self.skips}; current_step=the:step; CC_x86_64_pc_windows_msvc={self.bin}/fake-cc\n'
                   f'{definitions}\n{function}')
-        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
-                                env={"PATH": f"{self.bin}:/usr/bin:/bin"})
+        # The stand-ins alone: a host may have a real `rustc` in `/usr/bin`. The functions need no other program.
+        result = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, env={"PATH": str(self.bin)})
         return result.returncode, result.stdout
 
     def test_the_target_is_found_with_rustup_and_without_it(self):

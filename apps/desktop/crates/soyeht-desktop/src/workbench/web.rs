@@ -29,16 +29,13 @@ impl Workbench {
         }));
     }
 
-    /// Whether something of the window is drawn over the panes: a menu or a popover, or a divider
-    /// being dragged. A page that is a window of its own would show above it.
+    /// Whether something of the window is drawn over the panes: a menu or a popover, a sheet, or a
+    /// divider being dragged. A page that is a window of its own would show above it. The sheets are
+    /// the ones [`Workbench::sheet_is_modal`] counts, so one is in both rules or in neither.
     pub(crate) fn web_covered(&self) -> bool {
         self.menus.any_open()
             || self.switch.is_some()
-            || self.state.trust_prompt().is_some()
-            || self.uninstall.shown()
-            || self.state.avatar_settings().is_some()
-            || self.window_sheet_open()
-            || self.quit.asks()
+            || self.sheet_is_modal()
             || self.stage.gestures.dragging_divider()
     }
 
@@ -270,10 +267,88 @@ pub(crate) mod noted {
 #[cfg(test)]
 mod tests {
     use super::noted;
-    use crate::workbench::machines::testing;
-    use gpui::TestAppContext;
-    use soyeht_client::web_host::PersonInput;
-    use soyeht_protocol::WebNavigationAction;
+    use crate::{
+        avatar_settings_ui, folder_flow,
+        workbench::{
+            Workbench,
+            machines::{form, testing},
+            quit,
+        },
+    };
+    use gpui::{Context, TestAppContext};
+    use soyeht_client::{
+        Event,
+        r#move::{Held, Sheet},
+        quit_rule::Quit,
+        uninstall::{Uninstall, Way},
+        web_host::PersonInput,
+    };
+    use soyeht_protocol::{ProjectTrust, WebNavigationAction};
+
+    type Step = fn(&mut Workbench, &mut Context<Workbench>);
+
+    #[gpui::test]
+    fn a_page_is_covered_while_any_sheet_of_the_window_is_shown(cx: &mut TestAppContext) {
+        let sheets: [(&str, Step, Step); 8] = [
+            (
+                "trust",
+                |this, cx| {
+                    let undecided = Event::ProjectTrust {
+                        workspace_ids: vec!["w".to_owned()],
+                        trust: ProjectTrust::Undecided,
+                    };
+                    testing::tell(this, vec![undecided], cx);
+                },
+                |this, _| this.state.defer_trust_prompt(),
+            ),
+            (
+                "uninstall",
+                |this, _| {
+                    this.uninstall = Uninstall::of(Way::Ask { afterwards: None });
+                    this.uninstall.ask();
+                },
+                |this, _| this.uninstall.cancel(),
+            ),
+            (
+                "pairing",
+                |this, _| {
+                    this.state.open_pairing();
+                },
+                |this, _| this.state.pairing.close(),
+            ),
+            (
+                "avatar",
+                |this, cx| avatar_settings_ui::open_sheet(this, "w", cx),
+                avatar_settings_ui::close,
+            ),
+            (
+                "folder picker",
+                |this, cx| folder_flow::open(this, |_, _, _| {}, cx),
+                folder_flow::close,
+            ),
+            ("add a machine", form::open, form::cancel),
+            (
+                "move",
+                |this, _| this.moving = Some(Held::shown(Sheet::new("t", "Laptop", "", &[]), "t")),
+                |this, _| this.moving = None,
+            ),
+            (
+                "quit",
+                |this, _| this.quit.rule = Quit::Asking(String::new()),
+                |this, cx| quit::answer(this, false, cx),
+            ),
+        ];
+        let workbench = testing::window(cx, false);
+        workbench.update(cx, |this, cx| {
+            assert!(!this.web_covered());
+            for (name, open, close) in sheets {
+                open(this, cx);
+                assert!(this.web_covered(), "{name} is shown");
+                close(this, cx);
+                assert!(!this.web_covered(), "{name} is closed");
+            }
+        });
+    }
 
     #[gpui::test]
     fn an_address_sent_is_the_persons_use_of_the_pane(cx: &mut TestAppContext) {

@@ -70,7 +70,7 @@ UNIT_STEP = re.compile(r"^\s*step\s+(?:always|gate_scripts)\s+\S+\s+(\S+)\s+.*-p
 IMPORT = re.compile(r"^\s*(?:import|from)\s+(\w+)", re.MULTILINE)
 # The directories the gate's `swift:format-lint` step lints (Package.swift and the generated
 # Swift are not among them and fail `--strict`).
-FORMAT_STEP = re.compile(r"^\s*step\s+swift\s+\S+\s+swift:format-lint\s+swift format lint --strict "
+FORMAT_STEP = re.compile(r"^\s*step\s+swift_format\s+\S+\s+swift:format-lint\s+swift format lint --strict "
                          r"--recursive (.+)$", re.MULTILINE)
 # Unit steps that build repositories and take from several seconds to minutes: they run only when the
 # script they test, or a module that script imports (at any depth), changed. The other unit steps run

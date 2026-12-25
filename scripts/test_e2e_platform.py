@@ -1,3 +1,4 @@
+import contextlib
 import hmac
 import io
 import json
@@ -599,6 +600,44 @@ class WaitEvent(unittest.TestCase):
         self.assertIsNone(self.near.gettimeout())
 
 
+class ServicesClose(unittest.TestCase):
+    def test_services_that_cannot_be_made_leave_no_folder(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                mock.patch.object(e2e, "short_temp_root", return_value=Path(temporary)), \
+                mock.patch.object(e2e, "stage_programs", side_effect=lambda programs, _: programs), \
+                self.assertRaises(FileNotFoundError):
+            try:
+                e2e.Services(Path(temporary) / "not-built")
+            finally:
+                self.assertEqual(list(Path(temporary).iterdir()), [])
+
+    def test_every_step_runs_and_the_first_failure_is_the_one_raised(self):
+        # The step that fails first; the folder is removed and `last` runs whichever it is.
+        for failing in ("client", "engine", "log", "ptyd", "last"):
+            with self.subTest(failing=failing), tempfile.TemporaryDirectory() as temporary:
+                services, ran = e2e.Services.__new__(e2e.Services), []
+
+                def step(name, *_):
+                    ran.append(name)
+                    if name in (failing, "ptyd"):
+                        raise OSError(name)
+                    return []
+
+                services.data = Path(temporary) / "run"
+                services.data.mkdir()
+                services.clients = [mock.Mock(close=lambda: step("client"))]
+                services.launcher = mock.Mock(exists=lambda _: True, stop=step)
+                services.contract_mismatches = lambda: step("log")
+                services.close_supervised_processes = lambda: step("processes")
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), self.assertRaises(OSError) as raised:
+                    services.close(lambda: step("last"))
+                self.assertEqual(ran, ["client", "engine", "log", "processes", "ptyd", "last"])
+                self.assertFalse(services.data.exists())
+                self.assertEqual(str(raised.exception), "ptyd" if failing == "last" else failing)
+                self.assertEqual(output.getvalue().count("also failed"), int(failing != "ptyd"))
+
+
 class FakeServices:
     """What `run_suite` asks of the services: start two components, then close."""
 
@@ -671,6 +710,15 @@ class SuiteReport(unittest.TestCase):
             services, lambda results: results.extend([{}, {}]))
         self.assertEqual(code, 1)
         self.assertEqual(report["error"], "cleanup failed: still running")
+
+    def test_a_failed_cleanup_does_not_hide_why_the_run_failed(self):
+        def run(results):
+            raise AssertionError("no pane")
+
+        code, report = self.run_suite(FakeServices(close_error=RuntimeError("still running")), run)
+        self.assertEqual(code, 1)
+        self.assertEqual((report["error"], report["cleanupError"]),
+                         ("AssertionError: no pane", "cleanup failed: still running"))
 
     def test_a_report_without_a_path_is_only_printed(self):
         with mock.patch("builtins.print") as printed:
