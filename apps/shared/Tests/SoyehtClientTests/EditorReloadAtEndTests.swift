@@ -59,4 +59,15 @@
 
     #expect(shown(engine) == ["top", "a", "b", "c"])
   }
+
+  @MainActor @Test func aRedoOfNothingRightAfterAWriteStillReadsThePage() async throws {
+    let engine = try await opened("one")
+    let end = TextPosition(line: 0, column: 3)
+    let edit = TextEdit(range: .init(start: end, end: end), text: "!")
+    engine.client.enqueueEditorEdits(fileId: "file-1", edits: [edit])
+
+    let result = try await engine.client.replayEditorHistory("file-1", direction: .redo)
+    #expect(!result.applied)
+    try await until { shown(engine) == ["one!"] }
+  }
 #endif

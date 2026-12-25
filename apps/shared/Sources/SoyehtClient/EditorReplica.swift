@@ -448,6 +448,9 @@ extension EngineClient {
     _ fileId: String, direction: EditorHistoryDirection
   ) async throws -> FileUndoResult {
     try await takeEditorCommand(fileId)
+    // The read that waited after a write is still owed when nothing is undone.
+    var owed = editorRefreshTasks[fileId] != nil
+    defer { if owed { scheduleEditorReload(fileId) } }
     invalidateEditorRefresh(fileId)
     guard let revision = editorFiles[fileId]?.file.revision else {
       throw ClientFailure.invalidSnapshot
@@ -460,6 +463,7 @@ extension EngineClient {
     upsertEditor(result.file) { $0.changedLines = result.changedLines }
     guard result.applied else { return result }
     try await reloadEditorPage(fileId, showing: result.cursor?.line)
+    owed = false
     if let cursor = result.cursor {
       editorNavigationTarget = EditorNavigationTarget(
         id: UUID().uuidString, fileId: fileId, position: cursor)
