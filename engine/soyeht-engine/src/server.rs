@@ -7,12 +7,12 @@ use crate::{
     dispatch::Outcome,
     errors::{self, Error},
     hooks::Hooks,
-    listeners::{Accept, serve_local, serve_tcp},
+    listeners::{Accept, Origin, serve_local, serve_tcp},
     model, network,
     offload::Offload,
     operation_log::{OperationTimer, connection_close_record, logged_method, operation_pane_id},
     outbox::{self, CloseReason, Outbox},
-    pairing_peers::{ListenerKind, Peer},
+    pairing_peers::ListenerKind,
     transport,
 };
 use serde_json::Value;
@@ -103,6 +103,7 @@ pub async fn run(config: Config) -> crate::errors::Result<Stop> {
     let _lock = singleton(&config.directory)?;
     let mut core = Core::open_with(&config.directory, config.hooks)?;
     core.use_port_of(config.profile);
+    core.host.power.use_helper_of(config.profile);
     if let Some(program) = config.supervisor_program {
         core.restart_supervisor_with(program);
     }
@@ -191,18 +192,14 @@ pub async fn run(config: Config) -> crate::errors::Result<Stop> {
 pub(crate) async fn connection(
     core: Shared,
     catalog_tx: mpsc::Sender<CatalogJob>,
-    local: bool,
-    signed_ui: bool,
-    peer: Option<Peer>,
+    origin: Origin,
     mut reader: transport::Reader,
     writer: transport::Writer,
 ) {
+    let local = origin.is_local();
     let connecting = core_lock::with(&core, "connect", move |state| {
         let (outbox, receiver) = outbox::channel_of(state.marks.clone());
-        let id = state.connect(local, signed_ui, outbox.clone())?;
-        if let Some(peer) = peer {
-            crate::pairing_gate::note_peer(state, &id, peer);
-        }
+        let id = origin.connect(state, outbox.clone())?;
         Ok((id, outbox, receiver))
     });
     let (id, outbox, receiver) = match connecting.await {

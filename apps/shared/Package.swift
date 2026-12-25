@@ -28,7 +28,10 @@ let package = Package(
       name: "SoyehtAvatarRaster",
       swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]
     ),
-    .target(name: "SoyehtAvatar", dependencies: ["SoyehtAvatarRaster"]),
+    .target(
+      name: "SoyehtAvatar",
+      dependencies: ["SoyehtAvatarRaster", .product(name: "SoyehtProtocol", package: "swift")]
+    ),
     .target(
       name: "SoyehtVoice",
       dependencies: [

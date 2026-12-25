@@ -65,12 +65,12 @@ pub enum Error {
     InvalidTranscriptPageLimit,
     TranscriptPageTooLarge,
     InvalidSegmentEntry,
-    InvalidSegmentName,
     InvalidSegmentHeader,
     SegmentHole,
     InvalidTerminalRecord,
     SegmentIndexMissing,
     SegmentWriteUnderLock,
+    SegmentsNotWritable,
     CursorOutOfRange,
     TerminalRecordTooLarge,
     MalformedRecordOffset,
@@ -171,7 +171,6 @@ impl fmt::Display for Error {
             Self::InvalidTranscriptPageLimit => f.write_str("invalid transcript page limit"),
             Self::TranscriptPageTooLarge => f.write_str("transcript message exceeds page bounds"),
             Self::InvalidSegmentEntry => f.write_str("invalid segment filename or type"),
-            Self::InvalidSegmentName => f.write_str("invalid segment filename"),
             Self::InvalidSegmentHeader => f.write_str("invalid segment header or size"),
             Self::SegmentHole => f.write_str("unmarked hole in terminal segments"),
             Self::InvalidTerminalRecord => f.write_str("noncontiguous or empty terminal record"),
@@ -179,6 +178,7 @@ impl fmt::Display for Error {
             Self::SegmentWriteUnderLock => {
                 f.write_str("terminal segment written while a lock is held")
             }
+            Self::SegmentsNotWritable => f.write_str("the terminal segments take no write"),
             Self::CursorOutOfRange => f.write_str("terminal cursor outside retained range"),
             Self::TerminalRecordTooLarge => f.write_str("terminal record too large"),
             Self::MalformedRecordOffset => f.write_str("terminal record offset is malformed"),

@@ -118,19 +118,23 @@ class SwallowedErrorTests(unittest.TestCase):
             "#[cfg(test)]\nmod catalog_tests;\n"
             "#[cfg(all(test, unix))]\n#[allow(dead_code)]\npub(crate) mod socket_checks;\n"
             "mod shutdown;\n"
+            "#[cfg(any(test, feature = \"x\"))]\nmod shared;\n"
             "// #[cfg(test)] mod commented_out;\nmod commented_out;\n"
         )
         dropped = "fn f() { let _ = close(); }\n"
         (source / "server/catalog_tests.rs").write_text("mod gate;\n" + dropped)
         (source / "server/catalog_tests/gate.rs").write_text(dropped)
         (source / "server/socket_checks.rs").write_text(dropped)
-        # Production modules beside them, one of them named only in a comment as test code.
+        # Production modules beside them: one is also compiled with a feature, one is named as test
+        # code only in a comment.
+        (source / "server/shared.rs").write_text(dropped)
         (source / "server/shutdown.rs").write_text(dropped)
         (source / "server/commented_out.rs").write_text(dropped)
         self.assertEqual(
             sorted(path for _, path, _ in sites(root)),
             [
                 "engine/crate/src/server/commented_out.rs",
+                "engine/crate/src/server/shared.rs",
                 "engine/crate/src/server/shutdown.rs",
             ],
         )

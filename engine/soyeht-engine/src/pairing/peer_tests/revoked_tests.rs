@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     commit_marks::Mark,
     core_lock::Shared,
+    listeners::Origin,
     model, outbox, server,
     test_panes::insert_terminal_pane,
     transport::{self, Reader, Writer},
@@ -215,9 +216,7 @@ impl Served {
         let serving = tokio::spawn(server::connection(
             Arc::clone(&core),
             catalog,
-            false,
-            false,
-            None,
+            Origin::Network(Peer::new(ListenerKind::Tailnet, phone_address())),
             from_device,
             to_device,
         ));

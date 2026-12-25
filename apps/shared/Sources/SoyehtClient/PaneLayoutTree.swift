@@ -455,34 +455,3 @@ public enum PaneLayoutArrangement {
         children: try sizing.branches(for: trees, along: axis)))
   }
 }
-
-public enum PaneLayoutMinimumSize {
-  public static func require(
-    for tree: PaneLayoutTree,
-    floors: [PaneLayoutKind: PaneLayoutSize],
-    gaps: PaneLayoutGaps
-  ) throws -> PaneLayoutSize {
-    switch tree {
-    case .leaf(let leaf):
-      guard let floor = floors[leaf.kind] else {
-        throw PaneLayoutSizingError.missingFloor(leaf.kind)
-      }
-      return floor
-    case .split(let split):
-      let childSizes = try split.children.map {
-        try require(for: $0.tree, floors: floors, gaps: gaps)
-      }
-      let gapCount = Double(max(0, childSizes.count - 1))
-      switch split.axis {
-      case .horizontal:
-        return PaneLayoutSize(
-          width: childSizes.reduce(0) { $0 + $1.width } + gaps.horizontal * gapCount,
-          height: childSizes.map(\.height).max() ?? 0)
-      case .vertical:
-        return PaneLayoutSize(
-          width: childSizes.map(\.width).max() ?? 0,
-          height: childSizes.reduce(0) { $0 + $1.height } + gaps.vertical * gapCount)
-      }
-    }
-  }
-}

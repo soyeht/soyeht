@@ -4,7 +4,7 @@
 //! waits, so a path that lost its mark on the way would show nowhere else.
 
 use super::*;
-use crate::{commit_marks::Marks, test_paths};
+use crate::{agents::sender_line::PeerProcess, commit_marks::Marks, test_paths};
 use serde_json::json;
 use soyeht_protocol::{AvatarPackageReadResult, event};
 use std::{
@@ -51,9 +51,11 @@ impl Served {
         // Nothing asks for a catalogue here.
         let (catalog, _) = mpsc::channel(1);
         let shared = Arc::clone(&core);
-        tokio::spawn(connection(
-            shared, catalog, true, false, None, from_app, to_app,
-        ));
+        let origin = Origin::Local {
+            signed_ui: false,
+            process: PeerProcess::Unnamed,
+        };
+        tokio::spawn(connection(shared, catalog, origin, from_app, to_app));
         let mut served = Self {
             core,
             marks: marks.clone(),

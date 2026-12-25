@@ -21,6 +21,7 @@ import os
   var stoppedPlayback = 0
   var playbackPosition = 0.0
   private var waiting: CheckedContinuation<Void, Never>?
+  var playError: (any Error)?
   /// The system holds the start of a sentence until the test lets it go.
   var holdsStart = false
   private(set) var heldStart: CheckedContinuation<Void, Never>?
@@ -51,6 +52,7 @@ import os
   }
 
   func play(_ speech: SynthesizedSpeech, started: @escaping @MainActor () -> Void) async throws {
+    if let playError { throw playError }
     played.append(speech)
     if holdsStart { await withCheckedContinuation { heldStart = $0 } }
     let stops = stoppedPlayback
@@ -514,11 +516,13 @@ private let reply = "Hi there, friend. How can I help you today?"
 
 // MARK: - Starting, stopping, failing
 
+let refusedMicrophone = "Allow the microphone for Soyeht in System Settings to talk by voice."
+
 @MainActor @Test func theLoopDoesNotStartWithoutPermission() async throws {
   let recognizer = LoopFakeRecognizer()
-  recognizer.authorization = .denied("Allow the microphone.")
+  recognizer.authorization = .denied(.microphone)
   let rig = Rig(recognizer: recognizer)
-  await #expect(throws: VoiceLoopError.notAuthorized("Allow the microphone.")) {
+  await #expect(throws: VoiceLoopError.notAuthorized(refusedMicrophone)) {
     try await rig.controller.start()
   }
   #expect(!rig.audio.started)

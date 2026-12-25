@@ -35,7 +35,6 @@ mod last_follow_ups;
 pub mod launch;
 mod listeners;
 mod lock_usage;
-pub mod log_rotation;
 mod machine;
 #[cfg(feature = "test-hooks")]
 mod measuring;
@@ -43,6 +42,7 @@ pub mod model;
 mod moves;
 pub use moves::native::{Layout, SessionFile, same_version};
 pub mod network;
+mod npm_manifest;
 pub mod offload;
 mod operation_log;
 pub mod outbox;

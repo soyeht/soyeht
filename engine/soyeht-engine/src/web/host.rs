@@ -12,12 +12,10 @@ use soyeht_protocol::{
     WebCommandKind, WebCommandParams, WebCommandResult, WebConsoleResult, WebEvaluateResult,
     WebNavigateResult, WebNetworkResult, WebOpenResult, WebReadResult, WebResizeResult,
     WebScreenshotResult, WebSnapshotResult, WebWaitResult, attachment::attachment_frames,
-    error_code, event, frame::Frame, method::*,
+    error_code, event, frame::Frame, limits, method::*,
 };
 use soyeht_web::{command_response_budget, validate_command};
 use uuid::Uuid;
-
-const WEB_WAITER_LIMIT: usize = 128;
 
 pub struct WebWaiter {
     pub(super) host: String,
@@ -134,7 +132,7 @@ impl Core {
                 .iter()
                 .any(|(owner, request)| owner == caller && request == &caller_request)
             {
-                if waiter.callers.len() >= WEB_WAITER_LIMIT {
+                if waiter.callers.len() >= limits::WEB_COMMAND_WAITERS {
                     return Err(errors::pane_busy("Web operation waiter limit reached"));
                 }
                 waiter.callers.push((caller.into(), caller_request));
@@ -148,7 +146,7 @@ impl Core {
         if !pane_live {
             return Err(errors::not_found("Web pane not found"));
         }
-        if self.web_waiters.len() >= WEB_WAITER_LIMIT {
+        if self.web_waiters.len() >= limits::WEB_COMMAND_WAITERS {
             return Err(errors::pane_busy("Web command waiter limit reached"));
         }
         let reverse_id = Uuid::new_v4().to_string();
