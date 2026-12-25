@@ -143,6 +143,10 @@ Raw terminal panes continue to exist and do not use this path.
    it ended. A turn that ends cancelled gives that status to every call that had not ended when the
    cancel was sent; an agent that dropped the cancel and ran its turn to the end keeps what it
    reported.
+   A session load replaces the stored transcript with the harness's own record, which may hold the
+   interrupted command as completed: a call the stored transcript holds as `cancelled` stays
+   `cancelled`, matched by its tool call id. An id that the transcript also holds as `completed` or
+   `failed` names more than one call, and keeps what the replay says.
 10. **Resume** (§6) and **close** (`session/close`, then terminate the process).
 
 ## 3. Prompt while the agent is busy
