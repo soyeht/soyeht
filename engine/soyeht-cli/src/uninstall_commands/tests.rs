@@ -133,7 +133,6 @@ impl Rig {
             commands,
             options,
             (&self.root.join("base"), Duration::ZERO),
-            &self.root.join("bin/soyeht"),
             ask,
         )
         .map_err(Failure::into_error)

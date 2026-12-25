@@ -505,10 +505,14 @@ mod tests {
 
     #[test]
     fn a_remove_with_a_flag_that_cannot_be_cleared_deletes_nothing() {
-        let world = Arc::default();
+        // A flag of the helper's that the system will not clear.
+        let world = Arc::new(Mutex::new(World {
+            flag: true,
+            marker: true,
+            fail_set: true,
+            ..World::default()
+        }));
         let mut controller = controller(&world);
-        controller.hold(1, 20, mains());
-        world.lock().unwrap().fail_set = true;
         assert_eq!(controller.remove(), Reply::Error);
         assert_eq!(
             state(&world),

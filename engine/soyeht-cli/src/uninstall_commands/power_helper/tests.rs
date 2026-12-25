@@ -1,8 +1,7 @@
 use super::*;
 use crate::uninstall_commands::{
-    LEFT_BEHIND, Options,
+    LEFT_BEHIND, Options, complete,
     tests::{Rig, Yes},
-    uninstall,
 };
 use soyeht_protocol::profile::PROD;
 use soyeht_service::{CommandOutput, System};
@@ -70,9 +69,8 @@ impl Mac {
 
 impl Commands for Mac {
     fn run(&self, program: &str, arguments: &[&str]) -> soyeht_service::Result<CommandOutput> {
-        self.asked
-            .borrow_mut()
-            .push(format!("{program} {}", arguments.join(" ")));
+        let line = [&[program], arguments].concat().join(" ");
+        self.asked.borrow_mut().push(line);
         let success = if arguments.contains(&REMOVE_ARGUMENT) {
             if self.removes {
                 // What a helper deletes while it runs.
@@ -195,7 +193,7 @@ fn an_uninstall_removes_the_helper_after_the_services_and_reports_what_stayed() 
         helper_folders: mac.folders(),
         ..Yes::default()
     };
-    let report = uninstall(
+    let report = complete(
         &mac.rig.layout,
         &commands,
         &Options::default(),
@@ -220,7 +218,7 @@ fn an_uninstall_removes_the_helper_after_the_services_and_reports_what_stayed() 
         helper_folders: other.folders(),
         ..Yes::default()
     };
-    let report = uninstall(
+    let report = complete(
         &other.rig.layout,
         &commands,
         &Options::default(),

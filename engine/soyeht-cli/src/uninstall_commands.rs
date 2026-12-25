@@ -274,7 +274,15 @@ fn complete(
     } else {
         None
     };
-    let mut result = uninstall(layout, commands, options, place, executable, ask)?;
+    let mut result = uninstall(layout, commands, options, place, ask)?;
+    // The services are stopped, so a Mac's power helper has let go: now it goes, and its
+    // registration, before the app that holds both does.
+    if layout.system == System::Macos {
+        report_left(
+            &mut result,
+            power_helper::forget(layout, commands, executable),
+        );
+    }
     let removed = match &app {
         Some(app) => app.remove(commands).map_err(Failure::App)?,
         None => false,
@@ -283,17 +291,25 @@ fn complete(
     Ok(result)
 }
 
+/// Adds what else stayed to what the report names as left behind.
+fn report_left(report: &mut Value, more: Vec<String>) {
+    if more.is_empty() {
+        return;
+    }
+    let mut left = report[LEFT_BEHIND].as_array().cloned().unwrap_or_default();
+    left.extend(more.into_iter().map(Value::String));
+    report[LEFT_BEHIND] = Value::Array(left);
+}
+
 /// The steps: check the deletion, which changes nothing; confirm, so a "no" changes nothing
 /// either; then unregister, engine first; then delete. A deletion that would be refused is
 /// refused before any service is touched. `place` is the system's folder for application data
-/// and how long the programs get to stop. `executable` is this program, beside which a Mac's app
-/// keeps the programs that remove its power helper.
+/// and how long the programs get to stop.
 fn uninstall(
     layout: &Layout,
     commands: &impl Commands,
     options: &Options,
     place: (&Path, Duration),
-    executable: &Path,
     ask: impl FnOnce(&Layout) -> Result<String>,
 ) -> std::result::Result<Value, Failure> {
     let (base, wait) = place;
@@ -304,11 +320,6 @@ fn uninstall(
     let unseen = manager
         .uninstall(&Component::START_ORDER)
         .map_err(Failure::partly)?;
-    let helper_left = if layout.system == System::Macos {
-        power_helper::forget(layout, commands, executable)
-    } else {
-        Vec::new()
-    };
     // Read before the data goes: the file is in it.
     let paired = options.delete_data.then(|| machines::paired(&layout.data));
     let (mut deleted, mut projects_kept) = (false, None);
@@ -320,7 +331,6 @@ fn uninstall(
     // The Mac app keeps its settings and its web panes' storage outside the data directory. What
     // stays of it goes in the report: the data is gone by now.
     let mut app = MacAppData::default();
-    app.left.extend(helper_left);
     let mut listed = Vec::new();
     if let Some(found) = paired {
         let found = found
