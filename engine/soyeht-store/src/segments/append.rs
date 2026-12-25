@@ -6,6 +6,7 @@
 
 use super::{
     CHECKSUM, Entry, Error, HEADER, Log, MAGIC, Record, Result, Segment, SharedRecord, filename,
+    sizes,
 };
 use soyeht_platform::{fs::OpenOptionsPrivateExt, hold_cost};
 use soyeht_protocol::limits;
@@ -18,6 +19,8 @@ use std::{
 /// Records with their place in the segment files, ready to be written with no lock held.
 pub struct Append {
     directory: PathBuf,
+    /// Where the log ended, which is where the first record goes on.
+    from: u64,
     /// Segments retention let go of, whose files go before the new records are written.
     expired: Vec<u64>,
     /// Segments past the first one written, newest first, whose files a write that failed may have
@@ -25,6 +28,8 @@ pub struct Append {
     /// whole, so whoever opens the log finds a torn record in the newest file or nowhere.
     leftovers: Vec<u64>,
     parts: Vec<Part>,
+    /// What the write changes in the sizes the output was written at.
+    sizes: Option<sizes::Change>,
 }
 
 /// The records one write puts in one segment file.
@@ -42,7 +47,13 @@ impl Log {
     /// Gives `records`, which go on from the end of the log, their place in the segment files.
     /// Retention is applied here: what it lets go of is not read any more, and the write removes
     /// its files. The records are the log's once [`Log::commit`] has the write that succeeded.
+    /// The sizes of that output go with it (ADR 0224). With no records the write says the ones the
+    /// log owes (see [`Log::owes_size`]).
+    /// A log whose files take no write refuses them (see [`Log::is_writable`]).
     pub fn prepare(&mut self, records: Vec<SharedRecord>) -> Result<Append> {
+        if !self.is_writable() {
+            return Err(Error::SegmentsNotWritable);
+        }
         let mut parts: Vec<Part> = Vec::new();
         let mut open = self.segments.back().map(|last| (last.number, last.size));
         let mut next = self.next;
@@ -72,6 +83,7 @@ impl Log {
                 position,
                 from: record.from(),
                 end: next,
+                gap: matches!(record, Record::Gap { .. }),
             };
             part.records.push((entry, record));
             part.end = position + size;
@@ -85,6 +97,8 @@ impl Log {
             .map_or(first, |part| part.number.max(self.attempted));
         Ok(Append {
             directory: self.directory.clone(),
+            from: self.next,
+            sizes: self.sizes.prepare(self.first_offset(), next),
             expired: self.expired.clone(),
             leftovers,
             parts,
@@ -120,7 +134,7 @@ impl Log {
     /// and owe their flush (see [`Log::take_unsynced`]). One write at a time: a write prepared
     /// before another was taken in is refused.
     pub fn commit(&mut self, append: &Append) -> Result<()> {
-        if append.from() != Some(self.next) {
+        if append.from != self.next {
             return Err(Error::InvalidTerminalRecord);
         }
         for part in &append.parts {
@@ -139,7 +153,12 @@ impl Log {
         }
         self.directory_unsynced |= append.changes_directory();
         self.expired.clear();
-        self.attempted = append.parts.last().map_or(0, |part| part.number);
+        if let Some(last) = append.parts.last() {
+            self.attempted = last.number;
+        }
+        if let Some(change) = &append.sizes {
+            self.sizes.commit(change);
+        }
         Ok(())
     }
 }
@@ -159,15 +178,14 @@ impl Append {
                 Err(error) => return Err(error.into()),
             }
         }
-        self.parts
-            .iter()
-            .try_for_each(|part| part.write(&self.directory))
-    }
-
-    /// Where the first record starts.
-    fn from(&self) -> Option<u64> {
-        let (entry, _) = self.parts.first()?.records.first()?;
-        Some(entry.from)
+        for part in &self.parts {
+            part.write(&self.directory)?;
+        }
+        // Last, so nothing that is made again writes a line twice.
+        if let Some(sizes) = &self.sizes {
+            sizes.write();
+        }
+        Ok(())
     }
 
     /// Whether the write creates or removes a file.
@@ -203,7 +221,7 @@ impl Part {
     }
 }
 
-fn put(file: &mut File, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn put(file: &mut File, bytes: &[u8]) -> io::Result<()> {
     #[cfg(feature = "test-support")]
     if let Some(room) = super::full_disk::room_for(bytes.len()) {
         file.write_all(&bytes[..room])?;
@@ -211,6 +229,9 @@ fn put(file: &mut File, bytes: &[u8]) -> io::Result<()> {
     }
     file.write_all(bytes)
 }
+
+/// The size of a gap in a segment file.
+pub(super) const GAP_SIZE: u64 = (HEADER + size_of::<u64>() + CHECKSUM) as u64;
 
 /// The size of `record` in a segment file.
 fn encoded_size(record: &SharedRecord) -> Result<u64> {
@@ -221,13 +242,13 @@ fn encoded_size(record: &SharedRecord) -> Result<u64> {
         {
             bytes.len()
         }
-        Record::Gap { .. } => size_of::<u64>(),
+        Record::Gap { .. } => return Ok(GAP_SIZE),
         Record::Data { .. } => return Err(Error::TerminalRecordTooLarge),
     };
     Ok((HEADER + payload + CHECKSUM) as u64)
 }
 
-fn encode(record: &SharedRecord, into: &mut Vec<u8>) {
+pub(super) fn encode(record: &SharedRecord, into: &mut Vec<u8>) {
     let start = into.len();
     let gap_end;
     let (kind, payload): (u8, &[u8]) = match record {

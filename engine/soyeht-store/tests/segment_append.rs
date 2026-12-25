@@ -12,40 +12,10 @@ use soyeht_store::{
     test_support::append_unsynced,
 };
 use std::{fs, io::Write};
-use support::Profile;
-
-const CHUNK: usize = 65536;
-
-/// The record `n` of a log of whole chunks, each of one byte repeated.
-fn chunk(n: u64) -> SharedRecord {
-    Record::Data {
-        offset: n * CHUNK as u64,
-        bytes: vec![n as u8; CHUNK],
-    }
-    .into()
-}
-
-/// A log that holds the chunks up to `count`.
-fn log_of(count: u64) -> (Profile, Log) {
-    let directory = Profile::new();
-    let mut log = Log::open(&directory.0).unwrap();
-    for n in 0..count {
-        append_unsynced(&mut log, chunk(n)).unwrap();
-    }
-    (directory, log)
-}
-
-/// Checks that the log holds the chunks up to `count`, whole and in order.
-fn assert_holds(log: &Log, count: u64) {
-    assert_eq!(log.next_offset(), count * CHUNK as u64);
-    let read: Vec<SharedRecord> = log
-        .read(0, log.next_offset(), usize::MAX)
-        .unwrap()
-        .into_iter()
-        .map(Into::into)
-        .collect();
-    assert_eq!(read, (0..count).map(chunk).collect::<Vec<_>>());
-}
+use support::{
+    Profile,
+    segments::{CHUNK, assert_holds, chunk, log_of},
+};
 
 #[test]
 fn unsynced_records_are_readable_and_owe_one_flush_per_segment_until_it_is_taken() {

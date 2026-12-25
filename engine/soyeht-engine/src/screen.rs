@@ -1,6 +1,6 @@
 use crate::errors::{self, Result};
 use soyeht_protocol::limits;
-use soyeht_store::segments::{Log, Reader, Record, SharedRecord, Unsynced};
+use soyeht_store::segments::{Damage, Log, Reader, Record, SharedRecord, Size, Unsynced};
 use std::{collections::VecDeque, path::Path, sync::Arc};
 
 mod recorder;
@@ -40,7 +40,11 @@ pub struct Screen {
     /// Where the output ends whose flush this engine did, or 0: files of an engine before it can owe
     /// theirs.
     flushed: u64,
+    /// Whether the person has the output recorded. It is not while the files take no write
+    /// (see [`Screen::records`]).
     pub recording: bool,
+    /// The pane's folder has damaged files set aside, which go with the pane.
+    keeps_damaged_files: bool,
 }
 
 /// What one slice of a replay is read from: the memory of the screen, read already, or the
@@ -88,16 +92,25 @@ fn closed_screen() -> errors::Error {
 
 impl Screen {
     pub fn open(directory: &Path, recording: bool) -> Result<Self> {
-        let disk = Log::open(directory)?;
-        Ok(Self {
+        Ok(Self::over(Log::open(directory)?, recording))
+    }
+
+    /// The screen of a pane whose folder cannot be used: its output is kept in memory only.
+    pub fn in_memory(directory: &Path, recording: bool) -> Self {
+        Self::over(Log::unwritable(directory), recording)
+    }
+
+    fn over(disk: Log, recording: bool) -> Self {
+        Self {
             next: disk.next_offset(),
             acknowledged: disk.next_offset(),
             flushed: 0,
+            keeps_damaged_files: disk.keeps_set_aside(),
             disk: Some(Recorder::new(disk)),
             live: VecDeque::new(),
             live_bytes: 0,
             recording,
-        })
+        }
     }
 
     /// The screen of a pane that is already closed: it holds no output and never takes any.
@@ -110,7 +123,24 @@ impl Screen {
             acknowledged: 0,
             flushed: 0,
             recording: false,
+            keeps_damaged_files: false,
         }
+    }
+
+    /// What was damaged in the files of the pane when they were opened.
+    pub fn damage(&self) -> Option<&Damage> {
+        self.log()?.damage.as_ref()
+    }
+
+    /// Whether the output goes to the disk.
+    pub fn records(&self) -> bool {
+        self.recording && self.log().is_some_and(Log::is_writable)
+    }
+
+    /// Whether the pane's folder has damaged files that are still to be removed; asked once, by who
+    /// removes them.
+    pub fn take_damaged_files(&mut self) -> bool {
+        std::mem::take(&mut self.keeps_damaged_files)
     }
 
     /// Lets go of everything the screen holds in memory (the tail and the index of the segment
@@ -121,6 +151,20 @@ impl Screen {
         self.live = VecDeque::new();
         self.live_bytes = 0;
         self.disk.take().filter(Recorder::has_waiting)
+    }
+
+    /// Notes the size the output from `size.from` on is written at. False when nothing changed, as
+    /// for a closed pane.
+    pub(crate) fn note_size(&mut self, size: Size) -> bool {
+        self.disk
+            .as_mut()
+            .is_some_and(|disk| disk.log.note_size(size))
+    }
+
+    /// The sizes the output from `from` on was written at, oldest first.
+    pub(crate) fn sizes_since(&self, from: u64) -> Vec<Size> {
+        self.log()
+            .map_or_else(Vec::new, |log| log.sizes_since(from))
     }
 
     /// The bytes of output held in memory.
@@ -140,11 +184,12 @@ impl Screen {
     /// Takes in `record` without the disk: it is readable at once, and is written off the Core
     /// lock (see [`Recorder`]). The caller asks [`Screen::has_room`] first.
     pub fn append_deferred(&mut self, record: SharedRecord) -> Result<()> {
+        let records = self.records();
         let disk = self.disk.as_mut().ok_or_else(closed_screen)?;
         if record.from() != self.next {
             return Err(errors::internal("Noncontiguous screen record"));
         }
-        if self.recording {
+        if records {
             disk.queue(record.clone());
         }
         self.next = record.end();
@@ -220,9 +265,10 @@ impl Screen {
     /// every record stays as it came, which is the unit an agent's output is decoded in. Output that
     /// waits to be written stays, whatever its size: only memory has it.
     fn keep_live(&mut self, record: LiveRecord) {
+        let records = self.records();
         let merged = match (&record, self.live.back_mut()) {
             (LiveRecord::Data { bytes, .. }, Some(LiveRecord::Data { bytes: last, .. }))
-                if !self.recording && last.len() + bytes.len() <= MERGED_RECORD_BYTES =>
+                if !records && last.len() + bytes.len() <= MERGED_RECORD_BYTES =>
             {
                 let last = Arc::make_mut(last);
                 last.reserve_exact(bytes.len());

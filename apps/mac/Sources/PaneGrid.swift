@@ -164,8 +164,10 @@ struct PaneGrid: View {
         Button("New pane", action: onNewPane).buttonStyle(NeoPillButtonStyle(accent: true))
       }
       if showsSetup {
-        ReadinessChecklistView(client: client, engine: engine, offersDiagnostics: true)
-          .frame(maxWidth: DesignTokens.Layout.readinessWidth)
+        ReadinessChecklistView(
+          client: client, engine: engine, offersDiagnostics: true, onPane: true
+        )
+        .frame(maxWidth: DesignTokens.Layout.readinessWidth)
       }
     }
   }
@@ -179,7 +181,7 @@ struct PaneGrid: View {
     panel.canChooseDirectories = false
     panel.canChooseFiles = true
     panel.allowsMultipleSelection = false
-    guard panel.runModal() == .OK, let file = panel.url,
+    guard panel.runModalLettingQuit() == .OK, let file = panel.url,
       let relative = relativePath(file, within: root)
     else { return }
     Task { @MainActor in
@@ -366,6 +368,7 @@ private struct PaneLayoutTreeSurface: View {
 }
 
 struct PaneLayoutNodeSurface: View {
+  @Environment(EditorInputPreferences.self) private var editorPreferences
   @Bindable var client: EngineClient
   let webHost: MacWebHost
   let panesById: [String: PaneOutline]
@@ -430,6 +433,9 @@ struct PaneLayoutNodeSurface: View {
     return NewPaneSheet(
       client: client, workspaceId: presentation.draft.workspaceId,
       slotWorkspaceId: presentation.draft.slotWorkspaceId,
+      room: MacPaneLayoutMetrics.newTerminalRoom(
+        viewport: viewportSize, projectPanel: editorPreferences.projectPanel(for: workspaceId)),
+      slot: presentation.draft.insertion,
       mode: Binding(
         get: {
           presentation.draft.insertion.placeholder.kind == .agent ? .agent : .terminal

@@ -132,6 +132,11 @@ fn exit_code_of(supervisor: &Supervisor, instance_id: &str) -> Result<Option<i64
 }
 
 impl Core {
+    /// Whether no read of the output of pane `id` is under way or waits to be applied.
+    pub(crate) fn drain_idle(&self, id: &str) -> bool {
+        self.background.accepts(&drain_job(id))
+    }
+
     /// Starts reading what the supervisor holds for the shell pane `id`, unless the last read
     /// of the pane has not been applied yet. The read is applied by
     /// [`Core::finish_terminal_drain`].

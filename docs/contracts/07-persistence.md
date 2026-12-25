@@ -57,9 +57,57 @@ with a protocol version on the socket).
 3. Recorded screen: enabled by default, capped, with an off button
    (assumed, not contested).
 
+## 5. History that is damaged
+
+A power cut, a failing disk or another program can leave a pane's history files such that they cannot be
+read in full. **The engine always starts**, and the damage costs what cannot be read and nothing else: no other
+pane, and not the same pane's newer files.
+
+**What is restored.** The files of a pane are read in the order of their numbers.
+- A damaged file gives its whole records up to the damage. What comes after the damage in that file is not used.
+- **The files after it are kept.** What is missing between the last record before the damage and the first record of
+  the next file is a declared gap, shown as any other missing section (contract 08 section 6). The offsets in
+  every record say exactly how much is missing, so no order is guessed. A file that already ended in a gap gets one longer gap. The same holds for a file that is
+  shorter than it was but ends at a record, or that is not there.
+- A file is unusable for its order in one case: it starts before the end of what the files before it hold. It would
+  tell the same output twice, so it is set aside whole.
+- With no file after the damage, the history ends there. How much was lost is not known, and is not guessed.
+  A terminal whose process is still alive gets from `ptyd` what `ptyd` still holds, after a gap for the rest; the output of an agent goes on
+  at the offset up to which the engine had decoded it, after a gap.
+- A record at the end of the newest file that was never written in full, or a newest file shorter than its header, is what an
+  engine that was killed leaves, not damage: it was never acknowledged, and is cut off (ADR 0004).
+  Known limit: a damaged length in one of the last records of the newest file cannot be told from it, and is cut off too (at most 64 KiB).
+
+**What is set aside.** A damaged file is never deleted by the engine at that moment and never written to. It stays in the
+pane's folder as `<its name>.damaged-<n>`, and a clean copy of its whole records, with the gap, takes its place; new
+output goes to clean files only. It is not read again. A pane keeps the last **4**; one more replaces the oldest. They are removed when
+the pane closes (its history files are not: they stay in the data folder, as before) and with the data folder.
+
+**Whatever else is wrong with a file** (it may not be opened, it is of zero length, its header is damaged, a folder or a link is in its place)
+is treated the same way. A file that may be read and not written is copied whole. A file in the place of the pane's folder
+is set aside inside the new folder.
+
+**When the files cannot be put right.** The clean copy cannot be made (a full or read-only disk), the disk fails to read a
+file for a reason that says nothing of the file (it is busy, it gives a passing error), or the folder cannot be used at
+all. The pane then shows what can be read, its new output is kept in memory only, as for a pane that is not recorded, and
+the next start tries again.
+- A file is replaced only once its clean copy is whole and flushed, and each on its own: with several damaged files, those before
+  the copy that failed are put right already, and the others are as they were.
+- After a failed read no file is changed at all, so a healthy file is never set aside for a passing error.
+- A copy that was not finished (`<its name>.clean`) goes at the next start, or when the pane closes. One whose file is not
+  there was whole (the engine ended between the two moves, on a file system with no hard links) and takes the place at the
+  next start.
+
+**What is logged.** One line for each pane with damage at each start that finds it: `engine.pane_history_damaged` with the kind
+of the first damage, the number of files that could not be read in full, whether the pane's output is recorded and, when the
+files could not be put right, the kind of what refused it; or `engine.pane_history_unavailable` when the folder cannot be
+used. Never a message text or a path. A start after the repair finds nothing and logs nothing.
+
 ## Review applied (2026-09-10, findings R04, R09, R24)
 
 **Engine ↔ ptyd channel (R04).** Its own local socket, with a protocol version. For each process, `ptyd` stores: `instanceId`, `instanceKey` (spawn idempotency key supplied by the engine), `generation`, type (pty | pipes-ACP | pipes-LSP), cwd, argv, filtered env, and an **8 MiB retention buffer per process** (terminal bytes, ACP messages or LSP frames) with sequence numbers. Retention owner: `ptyd`, only until `ack`. Owner of durable segments (recorded screen, 512 KiB × 32 MiB per pane (sic)): the engine, which writes and flushes them before sending `ack {seq}`. The engine shows output before it is written: what waits for the disk is kept in its memory, at most the live window of the pane (2 MiB), and past that it stops reading the process until the disk has caught up; an engine that dies reads it again from `ptyd` (ADR 0095). If retention fills without `ack` (engine absent too long), `ptyd` does NOT block the child process: it discards the oldest bytes and records a `gap {fromSeq, toSeq}` marker; on reconnecting, the engine turns that marker into a segment gap record and the client sees “missing section” (contract 08 §6). Declared loss, never silent. Spawn is idempotent by `instanceKey` (a second request with the same key returns the same process); `close {instanceId}` is idempotent (closing an already closed process returns ok and never relaunches it). `ptyd` also closes several processes in one request, `close_many {instanceIds}` (at most 256; the supervisor lists the `close-many` feature in its welcome, ADR 0171): the registry is written once, every process is killed and collected before the answer, and the engine falls back to one `close` each for a supervisor that does not list the feature. The engine records “spawn requested {instanceKey}” BEFORE calling `ptyd` and reconciles on reconnection: a process with that key exists → adopt; no process → repeat the request. On reconnecting, the engine presents `engineGeneration` (increasing, persisted in the database); `ptyd` accepts ONE engine at a time and **refuses a generation lower than the last accepted** (`stale_engine_generation`), so an old engine cannot evict the current one. There is no upper bound on a higher one: the engine takes its number at each start, before it reaches `ptyd`, so a crash loop can leave any distance (ADR 0160). On Mac and Linux a connection first proves that it can read the supervisor's secret file (contract 08 §2.6). `ptyd` replays everything since the last `ack` and the list of unanswered ACP harness requests; LSP request correlation belongs to the engine. `ptyd` registry in a file (not only RAM). Incompatible version: the engine reports `ptyd_unavailable` and does NOT open another `ptyd`; never two live `ptyd` generations.
+
+**The size of a terminal (ADR 0224).** `resize {instanceId, cols, rows, read_through}` answers `resized {end_seq}`: the output position of the process when the size took effect, read while no output is taken in, so what is before it was written at the old size. `read_through` is the position the engine has read to; `ptyd` reads only that the field is there, and the position is what the engine falls back on. A supervisor from before this answer ignores the field and answers `ok`, and the engine then takes the position it sent; an engine that does not send the field gets `ok`. The record is part of the pane's output log, and `soyeht_store::segments` writes and reads it: the file `sizes` beside the segments, owner-only, one line `offset cols rows` for each size. A line is added in the write that has the first byte of that size, off the Core lock and after the bytes, so a size at which nothing was written (a window edge being dragged) leaves none; the lines of a segment are dropped in the write that drops the segment. A size the engine is told of after its output was written gets a write of its own. As a record of the output it is not flushed where it is written, and it is never waited for. A power loss can take the newest lines while their output stays: that output is then of the size before them. A last line that is cut short or says a size no pane has ends what is read, and a file that is missing, empty, not readable or too long is history of no known size: it stops no pane from opening. The file is written anew when it has four lines for each size that is kept, so it stays short in a pane that is resized all day. It has the life of the segments, which stay until the data directory goes (`soyeht uninstall --delete-data`). At most `limits.terminalSizes` of them are read back.
 
 **The environment of a process.** `ptyd` starts every process with an empty environment and adds names from fixed lists, never everything it has: its own environment, and the user's service manager's, hold what is not a pane's. (1) Every process: the person's identity, `PATH`, language, temporary folder and shell, on Linux the XDG folders of the person (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`), on Windows the folders of the system and the account. (2) What the engine asks for in the spawn, each name checked against what that type of process may be given; any other name refuses the spawn. (3) A terminal only: the variables of the person's login session, so that a program behaves as in any other terminal (the session's bus and runtime folder, the screen, the key agent; on macOS the key agent; on Windows none). A terminal an agent asks for (a command it runs, a delegated or background agent's too, or its sign-in) is a terminal and gets them all; the adapter that drives the agent and a language server, started on pipes, get none. On Linux their values are read when the terminal starts, from the systemd user manager, else from `ptyd`'s own environment. The lists, the sources and the reasons are in ADR 0210. No variable of Soyeht's own is passed except the pane's binding (contract 08), which the engine gives to that pane alone.
 

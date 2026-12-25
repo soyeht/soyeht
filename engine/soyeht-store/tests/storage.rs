@@ -123,10 +123,10 @@ fn events_are_kept_to_the_contracts_count_and_age() {
     assert_eq!((limits::EVENT_COUNT, limits::EVENT_DAYS), (10_000, 7));
     let directory = Profile::new();
     let mut store = Store::open(&directory.0).unwrap();
-    // Two events more than the count keeps. Of the newer ones, one is a day inside the age the
-    // contract keeps and one a day past it.
+    // Two events more than the count keeps. Of the newer ones, one is an hour inside the age the
+    // contract keeps and one an hour past it.
     let now = chrono::Utc::now().timestamp();
-    let days = limits::EVENT_DAYS as i64;
+    let age = limits::EVENT_DAYS as i64 * 86400;
     let written = limits::EVENT_COUNT as i64 + 2;
     store
         .connection()
@@ -135,12 +135,7 @@ fn events_are_kept_to_the_contracts_count_and_age() {
              INSERT INTO events(id,method,params,created_unix) \
              SELECT i,'engine.restarted','{}', \
              CASE i WHEN 3 THEN ?3 WHEN 4 THEN ?4 ELSE ?2 END FROM n",
-            rusqlite::params![
-                written,
-                now,
-                now - (days - 1) * 86400,
-                now - (days + 1) * 86400
-            ],
+            rusqlite::params![written, now, now - age + 3600, now - age - 3600],
         )
         .unwrap();
     store.prune().unwrap();
@@ -490,7 +485,7 @@ fn a_reader_holds_what_it_needs_so_the_log_can_go_on_while_it_reads() {
 }
 
 #[test]
-fn incomplete_last_record_is_truncated_but_checksum_corruption_is_refused() {
+fn an_incomplete_last_record_is_truncated() {
     let directory = Profile::new();
     let mut log = Log::open(&directory.0).unwrap();
     append(&mut log, data(0, b"stable".to_vec())).unwrap();
@@ -514,11 +509,8 @@ fn incomplete_last_record_is_truncated_but_checksum_corruption_is_refused() {
     assert!(log.recovered_truncated_tail);
     assert_eq!(log.next_offset(), 6);
     assert!(!partial_header.exists());
-    drop(log);
-    let mut bytes = fs::read(&path).unwrap();
-    bytes[21] ^= 1;
-    fs::write(&path, bytes).unwrap();
-    assert!(Log::open(&directory.0).is_err());
+    // This is how an engine that was killed leaves a file: nothing in it is damaged.
+    assert!(log.damage.is_none());
 }
 
 #[test]

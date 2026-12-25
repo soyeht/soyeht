@@ -209,8 +209,12 @@ pub enum ErrorKind {
     TerminalOnly,
     #[serde(rename = "harness_busy")]
     HarnessBusy,
+    #[serde(rename = "sender_unidentified")]
+    SenderUnidentified,
     #[serde(rename = "connection_limit_reached")]
     ConnectionLimitReached,
+    #[serde(rename = "input_left")]
+    InputLeft,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -1177,6 +1181,8 @@ pub enum PowerState {
     Unsupported,
     #[serde(rename = "failed")]
     Failed,
+    #[serde(rename = "needs_approval")]
+    NeedsApproval,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -1286,6 +1292,8 @@ pub struct PaneViewBindParams {
     pub transcript_path: Option<String>,
     #[serde(rename = "source", skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    #[serde(rename = "attemptId", skip_serializing_if = "Option::is_none")]
+    pub attempt_id: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewBindResult {
@@ -1317,6 +1325,8 @@ pub struct PaneViewAskParams {
     pub truncated: Option<bool>,
     #[serde(rename = "turnEnded", skip_serializing_if = "Option::is_none")]
     pub turn_ended: Option<bool>,
+    #[serde(rename = "promptSent", skip_serializing_if = "Option::is_none")]
+    pub prompt_sent: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewAskResult {
@@ -1519,6 +1529,24 @@ pub struct PaneStateChangedEvent {
     pub source: StateSource,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StreamSize {
+    #[serde(rename = "fromOffset")]
+    pub from_offset: Decimal,
+    #[serde(rename = "cols")]
+    pub cols: u32,
+    #[serde(rename = "rows")]
+    pub rows: u32,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StreamResizedEvent {
+    #[serde(rename = "streamId")]
+    pub stream_id: Id,
+    #[serde(rename = "generation")]
+    pub generation: u32,
+    #[serde(rename = "size")]
+    pub size: StreamSize,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StreamReplayStartEvent {
     #[serde(rename = "streamId")]
     pub stream_id: Id,
@@ -1530,6 +1558,8 @@ pub struct StreamReplayStartEvent {
     pub to_offset: Decimal,
     #[serde(rename = "reset")]
     pub reset: bool,
+    #[serde(rename = "sizes", skip_serializing_if = "Option::is_none")]
+    pub sizes: Option<Vec<StreamSize>>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StreamReplayDoneEvent {
@@ -5159,6 +5189,12 @@ pub struct FileWriteResult {
 pub struct FileSaveParams {
     #[serde(rename = "fileId")]
     pub file_id: Id,
+    #[serde(rename = "keep", skip_serializing_if = "Option::is_none")]
+    pub keep: Option<FileConflictChoice>,
+    #[serde(rename = "baseRevision", skip_serializing_if = "Option::is_none")]
+    pub base_revision: Option<Decimal>,
+    #[serde(rename = "diskRevision", skip_serializing_if = "Option::is_none")]
+    pub disk_revision: Option<Decimal>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FileSaveResult {
@@ -5814,6 +5850,13 @@ pub struct FileSaveFailedEvent {
     pub reason: EditorSaveFailure,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum FileConflictChoice {
+    #[serde(rename = "draft")]
+    Draft,
+    #[serde(rename = "disk")]
+    Disk,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FileConflictEvent {
     #[serde(rename = "eventId")]
     pub event_id: Decimal,
@@ -5914,6 +5957,8 @@ pub enum EngineCapability {
     SessionMove,
     #[serde(rename = "view-say")]
     ViewSay,
+    #[serde(rename = "conflict-choice")]
+    ConflictChoice,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WebInteractionMode {
@@ -9532,6 +9577,8 @@ pub enum EventName {
     StreamReplayStart,
     #[serde(rename = "stream.replay_done")]
     StreamReplayDone,
+    #[serde(rename = "stream.resized")]
+    StreamResized,
     #[serde(rename = "stream.gap")]
     StreamGap,
     #[serde(rename = "device.pair_requested")]
@@ -9696,6 +9743,7 @@ impl EventName {
             Self::PaneStateChanged => "pane.state_changed",
             Self::StreamReplayStart => "stream.replay_start",
             Self::StreamReplayDone => "stream.replay_done",
+            Self::StreamResized => "stream.resized",
             Self::StreamGap => "stream.gap",
             Self::DevicePairRequested => "device.pair_requested",
             Self::DevicePaired => "device.paired",
@@ -9838,6 +9886,11 @@ pub const EVENTS: &[EventDescriptor] = &[
     EventDescriptor {
         name: EventName::StreamReplayDone,
         params_type: "StreamReplayDoneEvent",
+        durable: false,
+    },
+    EventDescriptor {
+        name: EventName::StreamResized,
+        params_type: "StreamResizedEvent",
         durable: false,
     },
     EventDescriptor {
@@ -10311,6 +10364,9 @@ impl EventParams for StreamReplayStartEvent {
 }
 impl EventParams for StreamReplayDoneEvent {
     const NAME: EventName = EventName::StreamReplayDone;
+}
+impl EventParams for StreamResizedEvent {
+    const NAME: EventName = EventName::StreamResized;
 }
 impl EventParams for StreamGapEvent {
     const NAME: EventName = EventName::StreamGap;
@@ -11349,6 +11405,7 @@ pub mod event {
     pub const PANE_STATE_CHANGED: &str = "pane.state_changed";
     pub const STREAM_REPLAY_START: &str = "stream.replay_start";
     pub const STREAM_REPLAY_DONE: &str = "stream.replay_done";
+    pub const STREAM_RESIZED: &str = "stream.resized";
     pub const STREAM_GAP: &str = "stream.gap";
     pub const DEVICE_PAIR_REQUESTED: &str = "device.pair_requested";
     pub const DEVICE_PAIRED: &str = "device.paired";
@@ -11552,7 +11609,9 @@ pub fn error_code(kind: &ErrorKind) -> i64 {
         ErrorKind::MoveRefused => -32050,
         ErrorKind::TerminalOnly => -32051,
         ErrorKind::HarnessBusy => -32052,
+        ErrorKind::SenderUnidentified => -32054,
         ErrorKind::ConnectionLimitReached => -32055,
+        ErrorKind::InputLeft => -32056,
         #[cfg(feature = "open-enums")]
         ErrorKind::Unknown => -32018,
     }

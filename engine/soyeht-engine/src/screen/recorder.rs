@@ -40,8 +40,9 @@ impl Recorder {
         self.waiting.push_back(record);
     }
 
+    /// Whether there is a write to make: of output, or of the size of output that is written.
     pub fn has_waiting(&self) -> bool {
-        !self.waiting.is_empty()
+        !self.waiting.is_empty() || self.log.owes_size()
     }
 
     /// Where the output starts that only memory holds. A gap has nothing to hold.

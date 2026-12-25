@@ -32,6 +32,11 @@ segment. The older files are owed (`Log::take_unsynced`), and the engine flushes
 lock before it acknowledges more of the pane's output (ADR 0095). A file whose torn tail
 was cut off is flushed once, as the newest.
 
+A file that is damaged in any other way is set aside and replaced by a clean copy of what can be read of it
+(contract 07, section 5). The copy is written and flushed under a name of its own; then the damaged file gets its second
+name and the copy takes its place, so whenever the engine ends there is a file under that number and nothing is lost that the
+damage had left. The copy can be larger than 512 KiB by the size of one gap record.
+
 The log belongs to the pane. A new shell receives a new generation and streamId;
 replay of that stream includes the pane's previously recorded screen. Log offsets
 keep increasing; the new process's sequence zero uses the previous log end as

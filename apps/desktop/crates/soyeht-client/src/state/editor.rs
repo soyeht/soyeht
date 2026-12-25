@@ -53,8 +53,11 @@ impl State {
     }
 
     /// Opens a file of the workspace in a tab: a preview that the next file replaces, or a
-    /// permanent tab.
+    /// permanent tab. While the engine lacks text typed in the preview tab, the new tab is
+    /// permanent: the engine closes a preview it has no draft of for the next one, with what was
+    /// typed.
     pub fn editor_open(&mut self, workspace_id: &str, path: &str, preview: bool) -> Vec<Effect> {
+        let preview = preview && !self.editors.lacks_text_of_preview(workspace_id);
         vec![Effect::Send(Command::Editor(EditorCommand::Open {
             workspace_id: workspace_id.to_owned(),
             path: path.to_owned(),

@@ -1,8 +1,17 @@
 //! Fixtures shared by the unit tests of this crate.
 
-use crate::Effect;
+use crate::{
+    Effect, Event, State,
+    editor::{EditorEvent, EditorFile, Failure, Unsent},
+};
 use serde_json::{Value, json};
 use soyeht_protocol::{AgentSession, Pane, Workspace, WorkspacePaneLayoutNode};
+
+/// The lines a vector lists, or none.
+pub fn texts(list: &Value) -> Vec<&str> {
+    let lines = list.as_array().into_iter().flatten();
+    lines.map(|line| line.as_str().unwrap()).collect()
+}
 
 pub fn workspace_json(id: &str) -> Value {
     json!({"workspaceId": id, "name": id, "path": "/work", "layout": {}})
@@ -48,6 +57,15 @@ pub fn screen(rows: u16, cols: u16, output: &str) -> crate::screen::TerminalScre
     let mut screen = crate::screen::TerminalScreen::new(rows, cols);
     screen.feed(output.as_bytes());
     screen
+}
+
+/// The rows of the view of `screen`, without the blanks that end them.
+pub fn rows(screen: &crate::screen::TerminalScreen) -> Vec<String> {
+    let (rows, _) = screen.size();
+    let runs = (0..rows).map(|row| screen.row_runs(row));
+    runs.map(|runs| runs.iter().map(|run| run.text.as_str()).collect::<String>())
+        .map(|row| row.trim_end().to_owned())
+        .collect()
 }
 
 /// The listing of the folder `path`, as `project.tree.list` answers: each entry is a name and
@@ -204,4 +222,30 @@ pub fn refused(kind: soyeht_protocol::ErrorKind) -> crate::Error {
             side: None,
         },
     })
+}
+
+/// The engine's answer to the write that is on its way: `event`, a `Written` made by a test,
+/// under the key that write carries.
+pub(crate) fn answer(state: &mut State, mut event: Event) -> Vec<Effect> {
+    if let Event::Editor(EditorEvent::Written { file_id, key, .. }) = &mut event
+        && let Some((sent, _)) = state.editors.file(file_id).and_then(EditorFile::on_its_way)
+    {
+        sent.clone_into(key);
+    }
+    state.apply(event)
+}
+
+/// The write of `file_id` that is on its way does not come through, for `why`.
+pub(crate) fn fail_write(state: &mut State, file_id: &str, why: Unsent) -> Vec<Effect> {
+    let send = state
+        .editors
+        .file(file_id)
+        .and_then(EditorFile::on_its_way)
+        .map_or(0, |(_, send)| send);
+    state.apply(Event::Editor(EditorEvent::Failed(Failure::Write {
+        file_id: file_id.into(),
+        send,
+        why,
+        reason: "The engine said no.".into(),
+    })))
 }

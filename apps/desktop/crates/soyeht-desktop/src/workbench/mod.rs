@@ -44,6 +44,8 @@ pub(crate) use pane_keys::{
     SplitDown, SplitRight, ZoomPane, bindings as pane_key_bindings, handlers as pane_key_handlers,
 };
 pub(crate) use text_input::input_surface;
+#[cfg(test)]
+pub(crate) use web::noted;
 
 actions!(
     soyeht,
@@ -269,6 +271,17 @@ impl Workbench {
             if let Event::PromptReturned(returned) = &event {
                 crate::avatar_actions::prompt_returned(self, &returned.pane_id, &returned.typed);
             }
+            if let Event::PromptTaken {
+                pane_id,
+                typed,
+                prompt_id,
+            } = &event
+            {
+                crate::avatar_actions::prompt_taken(self, pane_id, typed, prompt_id);
+            }
+            if let Event::RemovalFailed { pane_id, prompt_id } = &event {
+                crate::avatar_actions::removal_failed(self, pane_id, prompt_id);
+            }
             if let Event::AvatarPackage(report) = &event
                 && report.outcome == PackageOutcome::Kept
             {
@@ -278,6 +291,7 @@ impl Workbench {
             let effects = self.state.apply(event);
             self.run_effects(effects);
         }
+        self.state.draw_one_overdue_history();
         if web_panes_may_change {
             self.sync_web();
         }
@@ -301,8 +315,9 @@ impl Workbench {
     /// Queues a command for the engine. Typing and clicking never wait for the engine, so a
     /// command the queue cannot take is reported to the user instead; false means it was not taken.
     pub(crate) fn send(&mut self, command: Command) -> bool {
+        let command = self.sized(command);
         let sent = match self.machines.engine() {
-            Some(engine) => engine.send(command),
+            Some(engine) => engine.send_for(&mut self.state, command),
             None => Err(soyeht_client::Error::Disconnected),
         };
         match sent {

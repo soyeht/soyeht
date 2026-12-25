@@ -235,7 +235,9 @@ impl Core {
             ink: crate::ink::Service::new(
                 hooks.ink_recognizer().map_or_else(soyeht_ink::system, Ok),
             ),
-            vcs: soyeht_vcs::Service::new(Box::new(soyeht_vcs::SystemGit)),
+            vcs: soyeht_vcs::Service::new(Box::new(soyeht_vcs::SystemGit(
+                crate::agents::environment::git_probe,
+            ))),
             editor: crate::editor::Service::new(Box::new(crate::editor::timed_files::TimedFiles(
                 hooks
                     .editor_disk()
@@ -481,7 +483,7 @@ impl Core {
             if pending {
                 self.watch_orphan_input(operation_key);
             } else if !crate::agents::delivery::receipt_pending(&self.store, &operation_key)?
-                && !self.languages.has_pending_write(&operation_key)
+                && !self.languages.keeps_receipt(&operation_key)
             {
                 // Nobody waits for it: an unconfirmed receipt is reconciled at the next link.
                 self.send_later(Request::ConfirmInput { operation_key });
@@ -638,12 +640,10 @@ impl Core {
             crate::terminal_status::SHELL_ACTIVE
         }
         .into();
+        self.terminal_sizes()
+            .note_start(id, &saved, &instance.spawn);
         // The size is durable: nobody waits for the supervisor to take it.
-        self.send_later(Request::Resize {
-            instance_id: instance.instance_id.clone(),
-            cols: saved.pane.cols as u16,
-            rows: saved.pane.rows as u16,
-        });
+        self.send_size(id, &saved);
         self.save_runtime(id, saved)
     }
 
