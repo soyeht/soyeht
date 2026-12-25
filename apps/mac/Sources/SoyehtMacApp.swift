@@ -24,6 +24,7 @@ struct SoyehtMacApp: App {
   private let webHost: MacWebHost
 
   init() {
+    SheetsNeverPreventQuit.install()
     let host = MacWebHost()
     let client = EngineClient(webHost: host)
     host.bind(client)
@@ -165,7 +166,9 @@ struct SoyehtMacApp: App {
       .task { await appRelocation.removeLeftovers() }
       .task { await crashNotice.start() }
       .modifier(
-        AppQuestions(relocation: appRelocation, engineService: engineService, client: client))
+        AppQuestions(relocation: appRelocation, engineService: engineService, client: client)
+      )
+      .questionsNeverHoldQuit()
   }
 
   /// Cycles the installed engines. With only one installed, the install step of another opens

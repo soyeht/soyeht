@@ -213,6 +213,10 @@ pub const PROJECT_TRUST_RESTRICT: &str = "Keep restricted";
 pub const PROJECT_TRUST_RESTRICTED_NOTE: &str =
     "This folder is restricted: language servers run with code execution off, or do not start.";
 pub const PROJECT_TRUST_FAILED: &str = "Soyeht could not save this choice.";
+pub const PROJECT_TRUST_REFUSED_RESTRICTED: &str =
+    "Soyeht cannot record your answer here, so this folder stays restricted.";
+pub const PROJECT_TRUST_REFUSED_TRUSTED: &str =
+    "Soyeht cannot record your answer here, so this folder stays trusted.";
 pub const PROJECT_TRUST_STATE_TRUSTED: &str = "Trusted";
 pub const PROJECT_TRUST_STATE_RESTRICTED: &str = "Restricted";
 pub const PROJECT_TRUST_TRUSTED_NOTE: &str =

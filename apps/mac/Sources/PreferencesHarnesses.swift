@@ -47,7 +47,7 @@ struct PreferencesHarnesses: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
     .onAppear { client.refreshCustomHarnesses() }
-    .sheet(isPresented: $showingEditor) {
+    .appSheet(isPresented: $showingEditor) {
       CustomHarnessEditor(
         client: client, original: editingHarness, isPresented: $showingEditor)
     }

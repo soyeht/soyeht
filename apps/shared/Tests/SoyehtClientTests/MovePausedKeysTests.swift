@@ -27,12 +27,7 @@
 
     private func window(_ view: some View) -> NSWindow {
       _ = NSApplication.shared
-      let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 520, height: 200), styleMask: [.titled],
-        backing: .buffered, defer: false)
-      window.isReleasedWhenClosed = false
-      window.contentView = NSHostingView(rootView: view)
-      window.contentView?.layoutSubtreeIfNeeded()
+      let window = offscreenWindow(view, width: 520, height: 200)
       RunLoop.current.run(until: Date().addingTimeInterval(0.05))
       return window
     }
