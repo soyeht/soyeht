@@ -78,6 +78,9 @@ struct Inner {
     /// When a woken tick may read a process again after a read that found output.
     paced: BTreeMap<String, Instant>,
     last_sweep: Option<Instant>,
+    /// The processes of which a read was applied to the end of their output since this watch of
+    /// the link connected.
+    read_through: BTreeSet<String>,
     missed: u64,
     closer: Option<Stream>,
     failures: crate::streak::Streak,
@@ -96,6 +99,7 @@ impl Default for Inner {
             repeats: BTreeMap::new(),
             paced: BTreeMap::new(),
             last_sweep: None,
+            read_through: BTreeSet::new(),
             missed: 0,
             closer: None,
             failures: crate::streak::Streak::once(),
@@ -140,6 +144,7 @@ impl Watch {
             inner.unsupported = false;
             inner.retry_at = None;
             inner.marks.clear();
+            inner.read_through.clear();
             inner.repeats.clear();
             inner.paced.clear();
             if let Some(stream) = inner.closer.take() {
@@ -160,6 +165,13 @@ impl Watch {
             .with(|inner| inner.active && inner.marks.contains_key(instance_id))
     }
 
+    /// Whether the watch is up and a read of `instance_id` was applied through the end of its
+    /// output since it connected.
+    fn has_read(&self, instance_id: &str) -> bool {
+        self.shared
+            .with(|inner| inner.active && inner.read_through.contains(instance_id))
+    }
+
     /// Whether the tick should read `instance_id` now. A tick woken by a notice reads a process
     /// that keeps truncating at once, up to [`IMMEDIATE_REPEATS`] times in a row, and leaves one
     /// that has just been read to the end for [`PACE`]; the regular tick always may.
@@ -178,6 +190,9 @@ impl Watch {
     /// A read of `instance_id` ended and was applied.
     pub(crate) fn note_read(&self, instance_id: &str, read: &ReadSummary) {
         let missed = self.shared.with(|inner| {
+            if read.next_seq >= read.end_seq {
+                inner.read_through.insert(instance_id.to_owned());
+            }
             let mut mark = inner.marks.get(instance_id).copied()?;
             let mut missed = false;
             if mark.swept && read.found {
@@ -258,6 +273,7 @@ impl Watch {
             inner.repeats.retain(|id, _| live.contains(id.as_str()));
             inner.paced.retain(|id, _| live.contains(id.as_str()));
             inner.last_notice.retain(|id, _| live.contains(id.as_str()));
+            inner.read_through.retain(|id| live.contains(id.as_str()));
             for instance_id in live {
                 inner.marks.entry(instance_id.to_owned()).or_insert(Mark {
                     end_seq: u64::MAX,
@@ -373,6 +389,20 @@ impl crate::core::Core {
             .and_then(|pane| pane.stored.instance_id.as_deref())
             .is_some_and(|instance_id| self.watch.is_marked(instance_id))
     }
+
+    /// Whether the screen of pane `id` is known to hold what the supervisor has of it: a read of
+    /// its process was applied to the end since the watch of the link connected, nothing was
+    /// announced since and no read is under way. With no watch nothing says so.
+    pub(crate) fn screen_is_read(&self, id: &str) -> bool {
+        self.ptyd.is_some()
+            && !self.pane_marked(id)
+            && self.drain_idle(id)
+            && self
+                .panes
+                .get(id)
+                .and_then(|pane| pane.stored.instance_id.as_deref())
+                .is_some_and(|instance_id| self.watch.has_read(instance_id))
+    }
 }
 
 fn mark(inner: &mut Inner, instance_id: &str, end_seq: u64, exited: bool) {
@@ -468,6 +498,8 @@ fn watch(
             mark(inner, instance_id, *end_seq, *exited);
         }
         inner.active = true;
+        // What was read before says nothing of the output since the watch dropped.
+        inner.read_through.clear();
         inner.failures.succeed();
         true
     });

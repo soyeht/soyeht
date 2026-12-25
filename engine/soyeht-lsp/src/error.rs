@@ -8,14 +8,32 @@ pub enum Error {
     MissingContentLength,
     DuplicateContentLength,
     InvalidJson(serde_json::Error),
-    InvalidMessage,
-    InvalidResponseId,
-    UnmatchedResponse,
-    Remote { code: i64, message: String },
     RequestLimit,
     RequestIdExhausted,
     InvalidPayload(&'static str),
     Transport(String),
+    /// The server took nothing of what it was sent for too long.
+    Stalled,
+    /// The server did not start: its answer to `initialize` was an error.
+    Refused(String),
+}
+
+impl Error {
+    /// The kind of the failure, for a log line: it names no path and no text of the server.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::HeaderTooLarge
+            | Self::InvalidHeader
+            | Self::MissingContentLength
+            | Self::DuplicateContentLength => "lsp_header",
+            Self::MessageTooLarge => "lsp_message_too_large",
+            Self::InvalidJson(_) | Self::InvalidPayload(_) => "lsp_payload",
+            Self::RequestLimit | Self::RequestIdExhausted => "lsp_request_limit",
+            Self::Transport(_) => "lsp_transport",
+            Self::Stalled => "lsp_stalled",
+            Self::Refused(_) => "lsp_refused",
+        }
+    }
 }
 
 impl fmt::Display for Error {
@@ -29,13 +47,13 @@ impl fmt::Display for Error {
                 formatter.write_str("LSP message repeats content length")
             }
             Self::InvalidJson(error) => write!(formatter, "invalid LSP JSON: {error}"),
-            Self::InvalidMessage => formatter.write_str("LSP JSON-RPC message is malformed"),
-            Self::InvalidResponseId => formatter.write_str("LSP response ID is malformed"),
-            Self::UnmatchedResponse => formatter.write_str("LSP response has no pending request"),
-            Self::Remote { code, message } => write!(formatter, "LSP error {code}: {message}"),
             Self::RequestLimit => formatter.write_str("too many LSP requests are pending"),
             Self::RequestIdExhausted => formatter.write_str("LSP request ID space is exhausted"),
             Self::InvalidPayload(field) => write!(formatter, "LSP payload has an invalid {field}"),
+            Self::Stalled => formatter.write_str("the language server stopped reading its input"),
+            Self::Refused(message) => {
+                write!(formatter, "the language server refused to start: {message}")
+            }
             Self::Transport(message) => write!(formatter, "LSP transport failed: {message}"),
         }
     }

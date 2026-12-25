@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use serde_json::Value;
-use soyeht_lsp::{Client, Decoder, Incoming, RequestKind, encode};
+use soyeht_lsp::{Client, Decoder, Incoming, Message, RequestKind, encode};
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 
@@ -28,18 +27,18 @@ fn deterministic_server_handles_language_operations_and_diagnostics() {
     input.write_all(&encode(&initialize).unwrap()).unwrap();
     let response = read_one(&mut output);
     assert!(
-        matches!(client.accept(response).unwrap(), Incoming::Response { call, .. } if call.kind == RequestKind::Initialize)
+        matches!(client.read(response), Incoming::Response { call, .. } if call.kind == RequestKind::Initialize)
     );
     let opened = soyeht_lsp::did_open("file:///workspace/main.rs", "rust", 1, "fn main() {}");
     input.write_all(&encode(&opened).unwrap()).unwrap();
-    let event = client.accept(read_one(&mut output)).unwrap();
+    let event = client.read(read_one(&mut output));
     assert!(matches!(event, Incoming::Diagnostics(published) if published.diagnostics.len() == 1));
     let mut ask = |name: &str| {
         let request = client.symbols(&format!("file:///workspace/{name}"), name);
         input
             .write_all(&encode(&request.unwrap()).unwrap())
             .unwrap();
-        match client.accept(read_one(&mut output)).unwrap() {
+        match client.read(read_one(&mut output)) {
             Incoming::Response { result, .. } => soyeht_lsp::symbols(&result).unwrap(),
             other => panic!("not an answer: {other:?}"),
         }
@@ -63,7 +62,7 @@ fn deterministic_server_handles_language_operations_and_diagnostics() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
-fn read_one(reader: &mut impl Read) -> Value {
+fn read_one(reader: &mut impl Read) -> Message {
     let mut decoder = Decoder::default();
     let mut bytes = [0_u8; 128];
     loop {
