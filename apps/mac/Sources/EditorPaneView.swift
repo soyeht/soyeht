@@ -762,7 +762,7 @@ private struct EditorLoadStateView: View {
           .font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.secondary)
           .multilineTextAlignment(.center)
-        Button("Retry", action: retry)
+        Button(ClientPolicy.retry, action: retry)
           .buttonStyle(.paneSecondary)
           .accessibilityIdentifier("editor-load-retry")
       } else {

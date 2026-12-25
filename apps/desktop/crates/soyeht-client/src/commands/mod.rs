@@ -398,6 +398,13 @@ impl Command {
             Self::Editor(editor) => crate::editor::commands::refused(editor, error)
                 .or_else(|| crate::editor::commands::failure(editor, &error.to_string())),
             Self::Writing(writing) => writing.failure(),
+            // The lists say so and offer to read again; the failure is reported too. A read the
+            // queue refused is no answer: `Engine::send_for` has said it.
+            // Every read counted must be answered, here or by the worker: one lost answer would
+            // drop every later list of that machine.
+            Self::LoadHarnesses { .. } => {
+                (!matches!(error, crate::Error::Busy)).then_some(Event::HarnessesFailed)
+            }
             Self::SetProjectTrust { .. } => Some(Event::ProjectTrustFailed {
                 refusal: match error {
                     crate::Error::Remote(refusal)
