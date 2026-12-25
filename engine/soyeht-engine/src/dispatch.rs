@@ -1,4 +1,5 @@
 use crate::{
+    agents::{self, prompt},
     auth,
     core::Core,
     editor::project_tree,
@@ -76,7 +77,7 @@ pub(crate) fn log_refused_handshake(connection: &str, params: &Value, error: &er
     refused_handshake_record(connection, params, error).emit();
 }
 
-fn uses_native_rpc_result(method: &str) -> bool {
+pub(crate) fn uses_native_rpc_result(method: &str) -> bool {
     matches!(
         method,
         method::PANE_CONFIG_SET | method::PANE_HARNESS_SWITCH
@@ -179,9 +180,12 @@ impl Core {
             .values()
             .filter(|c| c.actor.as_ref().and_then(|a| a.device_id.as_ref()) == Some(&id))
             .count()
-            >= 8
+            >= limits::DEVICE_CONNECTIONS
         {
-            return Err(errors::unauthorized("Device connection limit reached"));
+            // Only a device that has just proved who it is reads this code.
+            return Err(errors::connection_limit_reached(
+                client_policy::DEVICE_CONNECTION_LIMIT,
+            ));
         }
         Ok((id, engine_proof))
     }
@@ -321,11 +325,7 @@ impl Core {
     }
 
     fn authenticated_scope(&self, connection: &str, method: &str) -> Result<String> {
-        let client = self
-            .clients
-            .get(connection)
-            .filter(|c| !c.outbox.is_closing())
-            .ok_or_else(|| errors::unauthorized("Connection closed"))?;
+        let client = self.open_client(connection)?;
         let actor = client
             .actor
             .as_ref()
@@ -443,7 +443,7 @@ impl Core {
             m if rendered_view::handles(m) => {
                 return rendered_view::request(self, connection, m, params);
             }
-            method::PANE_HARNESS_SWITCH => self.agent_harness_switch(connection, params)?,
+            method::PANE_HARNESS_SWITCH => return self.pane_switch(connection, request_id, params),
             method::PANE_ROLE_SET => self.pane_role_set(connection, params)?,
             method::PANE_AUTH_START | method::PANE_AUTH_CANCEL | method::PANE_AUTH_LOGOUT => {
                 return self.agent_auth(connection, method, params);
@@ -451,9 +451,8 @@ impl Core {
             method if method_family::HARNESS_CUSTOM.contains(&method) => {
                 self.agent_custom_harness(connection, method, params)?
             }
-            method if crate::agents::methods::handles(method) => {
-                self.agent_method(connection, method, params, attachments.prompt)?
-            }
+            method::PANE_PROMPT => return prompt(self, connection, params, attachments.prompt),
+            m if agents::methods::handles(m) => self.agent_method(connection, m, params)?,
             method if crate::agents::methods::handles_peer(method) => {
                 return self.agent_peer(connection, method, params);
             }
@@ -464,7 +463,7 @@ impl Core {
             }
             method::PANE_COMMANDS_LIST => self.pane_commands_list(params)?,
             method if crate::skills::handles(method) => {
-                self.skills_request(connection, method, params)?
+                return self.skills_request(connection, method, params);
             }
             method::USAGE_LIST => self.usage_list()?,
             method::USAGE_REFRESH => return self.usage_refresh(connection, params),
@@ -489,6 +488,7 @@ impl Core {
             method::FILE_DIFF => return self.file_diff(params),
             method::WRITING_ASSET_READ => return self.writing_asset_read(params),
             method::WRITING_SECTION_LIST => return self.writing_section_list(params),
+            method::WRITING_STRUCTURE => return self.writing_structure(connection, params),
             method::FILE_SEARCH => return self.file_search(connection, params),
             m if project_tree::handles(m) => return self.project_tree(connection, m, params),
             method::PROJECT_FOLDER_CREATE => project_folder::create(self, connection, params)?,
@@ -575,6 +575,7 @@ impl Core {
         let mut params = request.get("params").cloned().unwrap_or(json!({}));
         soyeht_protocol::validate::parameters(method, &params)
             .map_err(|error| errors::invalid(error.to_string()))?;
+        self.open_client(connection)?;
         if method == method::HELLO {
             return crate::pairing_gate::hello_request(self, connection, &request["id"], params);
         }

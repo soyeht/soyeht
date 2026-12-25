@@ -186,6 +186,18 @@ pub(crate) fn new_pane(
     }
 }
 
+/// A pane as it is stored when it is made: open, with a key of its own and no process yet.
+pub(crate) fn stored_pane(pane: Pane) -> StoredPane {
+    StoredPane {
+        pane,
+        closed: false,
+        instance_key: uuid::Uuid::new_v4().to_string(),
+        instance_id: None,
+        supervisor_id: None,
+        sequence_base: 0,
+    }
+}
+
 /// What several kinds of pane are set up with after `new_pane`.
 pub(crate) trait PaneSetup: Sized {
     /// The pane id, when the caller already holds it.
@@ -247,18 +259,9 @@ pub fn attention_changed(workspace: &str, items: &[AttentionItem]) -> (String, V
     )
 }
 
-/// `pane.queued`: `n` prompts wait in the pane; `prompt_ids` are the ones this event names.
-pub fn pane_queued(
-    pane_id: &str,
-    n: usize,
-    prompt_ids: Vec<String>,
-    draft: bool,
-) -> Result<(String, Value)> {
-    pane_queued_from(pane_id, n, prompt_ids, draft, None)
-}
-
-/// `pane.queued` for a message another pane sent: it also names the sender and the recipient's
-/// own name, so a client can show the message flowing between the two panes (ADR 0188).
+/// `pane.queued`: `n` prompts wait in the pane, `prompt_ids`. For a message another pane sent it
+/// also names the sender and the recipient's own name, so a client can show the message flowing
+/// between the two panes (ADR 0188). `agents::methods::queued` builds it from an agent's state.
 pub fn pane_queued_from(
     pane_id: &str,
     n: usize,

@@ -74,6 +74,14 @@ pub fn vector(name: &str) -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
+/// The harnesses a new-pane case lists, by name from its vector's catalogue.
+pub fn case_harnesses(vector: &Value, case: &Value) -> Vec<soyeht_protocol::HarnessInfo> {
+    strings(&case["harnesses"])
+        .iter()
+        .map(|name| serde_json::from_value(vector["catalogue"][name].clone()).unwrap())
+        .collect()
+}
+
 /// The numbers of a vector's array of milliseconds.
 pub fn millis(value: &Value) -> Vec<u128> {
     value
@@ -137,6 +145,27 @@ pub fn agent_pane(id: &str, workspace: &str, fields: Value) -> Pane {
     let mut value = pane_json(id, workspace, "agent");
     value["agent"] = serde_json::to_value(agent_session(fields)).unwrap();
     serde_json::from_value(value).unwrap()
+}
+
+/// A state that lists workspace `w` with the agent pane `a`, whose session carries `session`.
+pub fn state_with_agent(session: Value) -> crate::State {
+    let mut state = crate::State::default();
+    state.apply(crate::Event::Connected(crate::Snapshot {
+        workspaces: vec![workspace("w")],
+        panes: vec![agent_pane("a", "w", session)],
+        ..crate::Snapshot::default()
+    }));
+    state
+}
+
+/// The phase of a switch that a shared vector names.
+pub fn switch_phase(name: &str) -> crate::switch::Phase {
+    match name {
+        "switching" => crate::switch::Phase::Switching,
+        "restarted" => crate::switch::Phase::Restarted,
+        "failed" => crate::switch::Phase::Failed,
+        other => panic!("unknown switch {other}"),
+    }
 }
 
 /// An avatar of the library.

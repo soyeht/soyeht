@@ -50,6 +50,18 @@ into view; scrolled away by hand, the active tab stays pinned at the edge it
 left from. "+N" lists the workspaces whose tabs are hidden. The rules live in
 `WorkspaceTabStripPolicy` (apps/shared).
 
+In a narrow window the top bar keeps room for one tab whose title is readable, and gives way in
+this order, only as far as needed: the gaps tighten, the trust chip becomes its glyph,
+"Reconnecting" becomes its dot, the machine's name is cut with an ellipsis down to a minimum, and
+the tab's title truncates to the strip. A strip too narrow to show a tab between its edge fades
+and their chevrons draws a narrower fade alone on each side that hides tabs, so it never ends on a
+tab cut hard; "+N" says there are more. The window is never narrower than the bar with all of that
+given way (`TopBarLayoutPolicy`).
+
+What the window draws over itself (the command palette and searches, Needs You, a request to
+pair, the crash notice, the new-task form) is its designed width, or the window's width less a
+margin on each side when that is narrower (`MacCoverFit`).
+
 An agent pane's composer follows the approved design (`DCzvR` in
 design/soyeht-desktop.pen): the message line, then one row of "+" (attach),
 the harness chip ("Claude ▾", accessibility label "Switch harness"), the
@@ -63,8 +75,12 @@ apps/shared). While the agent runs, send becomes stop, the placeholder reads
 "Queue a message for …" and Return queues. The mic dictates with Apple's
 Speech framework, on the device when possible; the microphone and speech
 recognition prompts appear on its first tap. The iPhone and iPad show the same
-composer; on a narrow width the chips scroll sideways. The context ring shows for every
-agent session: an empty track and a dash until the harness reports its context use (ACP
+composer. No control is ever drawn over another: as the row narrows, the context gauge loses its
+percentage, the model chip shortens, the permission, effort and model selectors move, in that
+order, into a "more" menu that offers the same choices, one section for each selector (the control
+shows a shield while a mode that approves everything is inside it), and the harness chip
+shortens; "+", the ring, the mic and send stay whole (`AgentComposerRowPlan`, apps/shared). The
+context ring shows for every agent session: an empty track and a dash until the harness reports its context use (ACP
 `usage_update`, sent after a turn), then the share in use. Menu items carry a title only; a
 choice's description is its tooltip. The model chip uses the catalogue's model name
 (`model.list`) when the client has it, without the provider a harness puts in front of it

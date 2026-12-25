@@ -109,7 +109,7 @@ LAYERS: dict[str, set[str]] = {
     "soyeht-voice": {"soyeht-client", "soyeht-protocol", "soyeht-platform"},
     # The microphone and the loudspeaker of the voice loop (ADR 0166, slice 8a), through cpal: the one
     # crate that talks to the system's audio, behind the loop's `Microphone` and `Speaker`.
-    "soyeht-voice-audio": {"soyeht-voice"},
+    "soyeht-voice-audio": {"soyeht-voice", "soyeht-protocol", "soyeht-platform"},
     # Silero VAD and Smart Turn on the ONNX Runtime (`soyeht-onnx-runtime`'s, loaded at run time), and
     # the pinned download of their files: the loop's `VoiceActivity` and `EndOfTurn`. The download goes
     # through the bounded runner (`soyeht-onnx-runtime`'s), the install into the user's own folder.

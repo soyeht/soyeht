@@ -1,14 +1,17 @@
 //! A disk job runs while the person acts: a rename, a delete, a closed tab, a second workspace
 //! on the same folder. Each of these once lost an edit or wrote over another one (ADR 0097).
 
-use super::{Gate, Rig, job_running};
-use crate::{dispatch::Outcome, editor::disk_effects::job_key, errors::Error, offload::Background};
+use super::{Rig, job_running};
+use crate::{
+    dispatch::Outcome,
+    editor::disk_effects::{close_key, job_key},
+    errors::Error,
+    offload::{Background, Offload},
+};
 use serde_json::{Value, json};
 use soyeht_platform::testing::load_scaled;
 use std::{
-    fs,
-    sync::Arc,
-    thread,
+    fs, thread,
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -18,7 +21,7 @@ fn key() -> String {
 }
 
 /// Closes the tab of the rig's file, as the person does.
-fn close_tab(rig: &mut Rig) {
+pub(super) fn close_tab(rig: &mut Rig) {
     let pane_id = rig.file().pane_id.unwrap();
     rig.fixture.call(
         "pane.close",
@@ -26,30 +29,37 @@ fn close_tab(rig: &mut Rig) {
     );
 }
 
+/// Lets the job in flight for `key` reach the disk, but leaves its result unapplied.
+fn finish_the_job(rig: &Rig, key: &str) {
+    let job = rig.fixture.core.background.done_of(key).unwrap();
+    rig.writes.release();
+    assert!(job.wait(load_scaled(Duration::from_secs(10))));
+}
+
 /// Lets the save in flight reach the disk, but leaves its result unapplied and holds the next
 /// write at the gate again.
 fn finish_first_save_and_hold_the_disk(rig: &Rig) {
-    let first = rig
-        .fixture
-        .core
-        .background
-        .done_of(&job_key(&rig.file_id))
-        .unwrap();
-    rig.writes.release();
-    assert!(first.wait(Duration::from_secs(5)));
+    finish_the_job(rig, &job_key(&rig.file_id));
     rig.writes.hold_again();
 }
 
-fn release_later(gate: &Arc<Gate>, after: Duration) {
-    let gate = Arc::clone(gate);
-    thread::spawn(move || {
-        thread::sleep(after);
-        gate.release();
+/// The rename of `main.rs` to `moved.rs` while a job works on the file: it is not made under the
+/// lock but waits off it.
+fn rename_that_waits(rig: &mut Rig) -> Offload {
+    let request = json!({
+        "jsonrpc":"2.0","id":9001,"method":"project.entry.rename",
+        "params":{"workspaceId":rig.fixture.workspace_id,"from":"main.rs","to":"moved.rs",
+            "idempotencyKey":key()}
     });
+    let connection = rig.fixture.connection.clone();
+    let Outcome::Offload(offload) = rig.fixture.core.dispatch(&connection, request).unwrap() else {
+        panic!("a rename that meets a save waits off the lock")
+    };
+    offload
 }
 
 /// Applies finished jobs the way the tick does, until `done` holds.
-fn tick_until(rig: &mut Rig, what: &str, done: impl Fn(&mut Rig) -> bool) {
+pub(super) fn tick_until(rig: &mut Rig, what: &str, done: impl Fn(&mut Rig) -> bool) {
     let deadline = Instant::now() + load_scaled(Duration::from_secs(10));
     while !done(rig) {
         assert!(Instant::now() < deadline, "{what}");
@@ -69,9 +79,11 @@ fn rename(rig: &mut Rig, from: &str, to: &str) -> crate::errors::Result<Value> {
 #[tokio::test]
 async fn a_rename_waits_for_the_save_in_flight_instead_of_losing_the_edit() {
     let mut rig = Rig::saving().await.0;
-    release_later(&rig.writes, Duration::from_millis(300));
-
-    rename(&mut rig, "main.rs", "moved.rs").unwrap();
+    let waiting = rename_that_waits(&mut rig);
+    assert!(rig.path().exists(), "it moved a file that is being written");
+    let job = job_key(&rig.file_id);
+    finish_the_job(&rig, &job);
+    waiting.run_inline(&mut rig.fixture.core).unwrap();
 
     // The write reached the file before it moved; nothing was recreated at the old name.
     let project = rig.fixture.project();
@@ -228,15 +240,7 @@ async fn two_workspaces_on_one_folder_saving_at_once_leave_one_conflict_not_an_o
 async fn a_rename_that_finds_another_save_started_is_refused_not_offloaded_again() {
     let mut rig = Rig::saving().await.0;
     rig.type_at(10, " gamma");
-    let workspace_id = rig.fixture.workspace_id.clone();
-    let connection = rig.fixture.connection.clone();
-    let request = json!({
-        "jsonrpc":"2.0","id":9001,"method":"project.entry.rename",
-        "params":{"workspaceId":workspace_id,"from":"main.rs","to":"moved.rs","idempotencyKey":key()}
-    });
-    let Outcome::Offload(offload) = rig.fixture.core.dispatch(&connection, request).unwrap() else {
-        panic!("a rename that meets a save waits off the lock")
-    };
+    let offload = rename_that_waits(&mut rig);
 
     finish_first_save_and_hold_the_disk(&rig);
     rig.fixture.core.apply_background();
@@ -268,9 +272,10 @@ async fn a_rename_waits_for_the_job_that_saves_a_closed_tab() {
     rig.fixture.core.apply_background();
     rig.writes.wait_for_visitors(2);
     assert!(job_running(&rig.fixture.core, &rig.file_id));
-    release_later(&rig.writes, Duration::from_millis(300));
-
-    rename(&mut rig, "main.rs", "moved.rs").unwrap();
+    let waiting = rename_that_waits(&mut rig);
+    let job = close_key(&rig.file_id);
+    finish_the_job(&rig, &job);
+    waiting.run_inline(&mut rig.fixture.core).unwrap();
 
     let project = rig.fixture.project();
     assert!(

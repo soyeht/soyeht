@@ -24,13 +24,14 @@ Each layer depends only on the layers listed above it.
    `engine/soyeht-platform` sits at the same level: the operating-system seams
    (the local endpoint, owner-only files, process launch and termination, the user's
    identity, whether what the account started outlives its last session, the native data directory,
-   the structured log line, the limit of open files, and the program's own file with the Linux login
-   units that name it: `program` and `program::unit`). It has no Soyeht dependencies, and these system
+   the structured log line, the limit on the size of a program's standard-error log
+   (`log::stderr_rotation`, ADR 0082), the limit of open files, and the program's own file with the
+   Linux login units that name it: `program` and `program::unit`). It has no Soyeht dependencies, and these system
    calls live there (ADR 0086). It also holds `hold_cost`, an accounting facility like `log`
    and not an operating-system seam: the time a hold of the engine's Core lock spent on
    statements, segment files and the file port (ADR 0147). A crate above it may keep a `cfg` module for a concern
-   specific to its own job (`soyeht-ptyd`'s child, pty and login session, the engine's log rotation, the
-   desktop's `os_notify`), under the rule below: the same public shape on every system.
+   specific to its own job (`soyeht-ptyd`'s child, pty and login session, the desktop's
+   `os_notify`), under the rule below: the same public shape on every system.
    `engine/soyeht-process`, the bounded runner for every external command the engine
    starts, depends on nothing but `soyeht-platform` (ADR 0079). Its `curl` module is the engine's
    one place that builds a request for the system's `curl` (no `.curlrc`, no globbing, no redirect
@@ -152,7 +153,10 @@ Each layer depends only on the layers listed above it.
    pane) and the loop that drives them, which reaches the microphone, the
    speaker, the recognizer and the voice only through its own traits, with no audio, no model
    and no device of its own. `soyeht-voice-audio` implements the microphone and the speaker with
-   cpal (the one crate that talks to the system's audio); `soyeht-voice-models` implements the
+   cpal (the one crate that talks to the system's audio; besides `soyeht-voice` it may depend only on
+   `soyeht-protocol`, for the deadline of a device's start from the shared policy, and on
+   `soyeht-platform`, for the log line through `soyeht_platform::log` and its panic guard, ADR 0229);
+   `soyeht-voice-models` implements the
    voice-activity and end-of-turn models, Whisper and Kokoro on the ONNX Runtime, which is
    `soyeht-onnx-runtime`'s (loaded at run time from a file the person installs with the models; its
    folder is the one the avatar build reads), and the pinned, checked, opt-in download of those
@@ -219,7 +223,9 @@ ADR when you change a boundary.
   form of the codes; the supervisor's own kinds live in `soyeht_ptyd::wire_kind`).
   `scripts/check_doc_names.py` fails when a document in `docs/` or `contracts/` (dated
   `docs/reports/` and `docs/archive/` excepted) names a method, event, setting or field
-  that does not exist.
+  that does not exist. A limit the contract names has a reader: `contracts/test_limit_readers.py`
+  fails on a constant of `limits.rs` that no production Rust reads through `limits::`, unless it
+  lists the constant with the reason.
 - The engine builds an event from the generated type of its schema: the `...Draft` types
   (without the `eventId`, `at` and `actor` the store assigns) and `model::pending`, never a new
   `json!` literal with a `"paneId"` key. `scripts/check_event_literals.py` holds the count of
@@ -245,7 +251,8 @@ ADR when you change a boundary.
   (`remote`, contract 22; `contracts/vectors/ssh-route.json` holds its cases), the Mac client's apply
   slice, the web read's settle poll
   and deadline share, the terminal input chunk, the `caps` (waiting messages read, links found in one
-  text, pages of a model catalogue, tool calls the ticker lists, the bytes the client's backlog of
+  text, pages of a model catalogue, tool calls the ticker lists, characters of a subject the pane
+  header shows, the bytes the client's backlog of
   unapplied frames may hold, the requests it lets wait for the engine at once and the deadline windows
   a request waits while the engine answers others), the usage and context band thresholds and ring opacities,
   the weekly-window rule, provider names, which configuration selector is the model, effort or
@@ -292,11 +299,13 @@ ADR when you change a boundary.
   desktop (and its views at a smaller window), the Android core and the Kotlin of the Android app
   (`android_core`, `android`; the generated `DesignTokens.kt` is not scanned), each Swift package,
   and the Python of `scripts/` and `contracts/`.
-- A new Rust, Swift or Python file may not exceed 800 lines, tests included. A file already
-  above 800 lines may not grow past its recorded cap. Split it instead. The Python measured
-  is that of `scripts/` and `contracts/` (a generated output, whose first line starts with
-  `# Generated from contracts/`, is exempt). The check does not measure TypeScript yet: the
-  rule still applies to it, but nothing enforces it.
+- A new Rust, Swift or Python file may not exceed 800 lines, tests included. A file already above
+  800 lines may not grow past its recorded cap. Split it instead. A generated output is not counted
+  by this rule in any language: its first line is the header, or its name is `generated.rs`,
+  `Generated.swift` or `generated.ts`. `contracts/generate.py --check` fails on a file that has the
+  header or one of these names and that the generator does not write. The Python measured is that of
+  `scripts/` and `contracts/`. The check does not measure TypeScript yet: the rule still applies to
+  it, but nothing enforces it.
 - Loose Swift padding, corner-radius, system font-size and font-name literals, and the
   numbers `4096` and `512` anywhere in a Rust line of the engine, `apps/desktop` or `apps/android/core` (code, test
   or comment; `limits.rs` and generated files are exempt), may not grow per file. Use a
@@ -314,8 +323,11 @@ ADR when you change a boundary.
   (`parse`, `try_from`, `from_utf8`, `parse_from_rfc3339`, ... the `CONVERSIONS` of the script;
   the call does no IO, and `None` says all it can fail with), and a site that carries a
   `// ignored: <reason>` comment at the end of its line or alone on the line(s) directly above
-  it, saying why dropping the error is correct. `uv run python scripts/check_swallowed_errors.py`
-  lists every counted site, and `--exempt` the others with the form that exempts them.
+  it, saying why dropping the error is correct. Test code is not counted: crate
+  `tests/`, inline `#[cfg(test)]` items, modules declared `#[cfg(test)] mod x;` with their
+  submodules, the file names of `IGNORED_FILES`, and Swift `Tests` directories.
+  `uv run python scripts/check_swallowed_errors.py` lists every counted site, and `--exempt` the
+  others with the form that exempts them.
 - The four counts of `central_objects` may not grow: the engine files that hold an inherent
   `impl Core`, including a path-qualified one such as `impl crate::core::Core`, the `pub`,
   `pub(crate)` and `pub(super)` fields of `struct Core`, the shared-client files with an
@@ -331,6 +343,9 @@ ADR when you change a boundary.
   its message text, which can carry paths. A failure that can repeat keeps a
   `Streak` (`soyeht_platform::log::streak`): it carries the retry backoff and says when to log, which is the
   first failure and each change of kind; the caller logs the recovery when it wants to.
+  A `Streak` is for what this program retries; a failure that a peer causes, where a change of kind
+  must not buy a line, keeps a `Repeats` (`soyeht_platform::log::repeats`): the first of each kind,
+  then one line a minute with the count.
   A repeating condition that is not a failure follows the same idea: a slow Core lock hold
   logs the first, a hold twice as long, and a summary each minute with the count and the
   worst (`slow_holds.rs`).
@@ -391,7 +406,8 @@ non-blank lines of Rust files under a `tests` or `benches` directory, of Rust mo
 `androidTest` source set; of TypeScript `*.test.ts` and `test` directories. Generated files
 never count, and neither do the shared vectors of `contracts/vectors/` (JSON), `scripts/e2e*.py`
 or a test-support module that no `#[cfg(test)] mod x;` declares. (`check_quality.py` and
-`check_swallowed_errors.py` tell test code from production code by their own path lists;
+`check_swallowed_errors.py` find those modules with the same function,
+`hardening_gate.test_module_files`, but keep their own lists of directories and file names;
 sharing one is a follow-up.) More than 400 needs a line in the PR body that says why:
 `Test growth allowance: <N> lines because <reason>`, with N from the net to the net plus
 10% (at least 50) and a reason of at least three words. The pre-merge gate reads it from the
@@ -420,8 +436,13 @@ The tick sleeps until the earliest deadline its subsystems report (`tick_due.rs`
 by an event, so new work in `poll_output` reports when it needs the tick, or starts only from an
 event that raises it (ADR 0147, step 1b); `tests/tick_deadlines.rs` runs the engine with the
 ceiling at a minute to show that none relies on the safety net.
+The helpers that walk a project folder, hash a program or prepare a harness, listed in ADR 0079
+("Enforcement"), refuse a thread that holds the lock (`disk_walk::refuse_under_lock`); a new helper of
+that kind does too. `disk_walk::Accepted` lists the walks the ADR accepts there.
+A write to a file waits as well, for as long as the disk does. A terminal's output is queued with
+`Screen::append_deferred` and written off the lock by `terminal_writes` (ADR 0095).
 `tests/blocking_io_rule.rs` and `tests/core_lock.rs` enforce this; the first counts the callers
-of `pty_request` that have not moved yet, and the count may not grow.
+of `pty_request` and the segment writes that have not moved yet, and the counts may not grow.
 
 ## Test hooks
 
@@ -543,6 +564,12 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   `--pr-text FILE`, the PR title and body you are about to give `gh pr create`) for AI
   attribution, `swift format lint --strict` (100 columns, `.swift-format`) on the changed Swift
   files, `contracts/generate.py --check` with the contracts tests, then `check_quality.py`.
+  The checks run 4 at a time (`SOYEHT_PRECHECK_JOBS`, from 1 to 16; anything else is an error)
+  with the report in the same order, and `check_quality.py` runs alone at the end; a new check must
+  be able to run beside the others, or it goes in `RUN_ALONE` or `NOT_TOGETHER` of the script with
+  its reason. The bound is there because the longest check sets the wall time long before it, and
+  checks started beyond the cores only slow tests that have deadlines of their own. The precheck
+  does not look at the host load: where several run at once, set the variable lower.
   Do not skip the forbidden-terms step: with no vocabulary it still scans messages. With a
   vocabulary (see "The vocabulary lookup" below) it runs the full scan too.
 - Fast check, also run by the pre-push hook

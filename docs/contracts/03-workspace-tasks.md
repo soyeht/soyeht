@@ -92,7 +92,12 @@ the first prompt (title, description, must not change, how to verify, existing s
 comments, worktree). The prompt never exceeds the prompt limit: a long description or subitem
 list is cut with a marker, and the newest comments are kept, with a line that says how many
 earlier ones were left out. A dispatch that cannot advance is logged and does not hold back
-the dispatches of other tasks. A dispatch made while the engine has no link to the process
+the dispatches of other tasks. When the worktree cannot be created, or the harness of a pane that has to
+start (or be made) again for its task cannot be found or read, the engine tries again a few times at
+growing intervals: the task gets a comment at the first failure, and a repeat of the request is answered
+with the failure. After the last try the task returns to `todo` and its attempt closes as “returned” with
+the reason. A pane that the dispatch made for the task and that never ran closes then; a pane that was
+there before stays open without the task. A dispatch made while the engine has no link to the process
 supervisor (it has just started, or is reconnecting) is accepted like the opening of any pane:
 the task is claimed, and its pane starts when the link is back. Until then the pane shows as
 starting and can be closed. If the task is taken back before the first prompt (the pane is closed,
@@ -196,7 +201,8 @@ permissions, failed CI without a live pane, refused moves. Each item has
 sends the prompt if the pane is idle; if it is in a turn, it waits. Typical
 use: prompt “pull the next task with task_next; if empty, reply 'nothing to do'”.
 Stop when: rounds exhausted, `task_next` returned empty 3 consecutive times,
-or you turned it off. The prompt is at most the prompt limit (the same bound as a typed
+or you turned it off. Three tasks in a row that the pane lost because it could not start for them
+(section 5) end the loop too. The prompt is at most the prompt limit (the same bound as a typed
 prompt). A loop that cannot send its prompt is logged and held back for one interval; the
 loops of other panes go on.
 Maximum rounds: PENDING Q1 (assumed 10, configurable, 0 = unlimited).
@@ -235,6 +241,14 @@ different workspace even when the caller supplies its identifier directly.
 {n}`, `loop.tick`, `loop.stopped {reason}`. The client board is a view of
 these events; it does not calculate state.
 
+**The board's controls (Mac).** Filter (one state), Priority (one priority) and, in the list,
+Group (by state, priority or owner) are a view over the tasks the client already holds: they send
+nothing to the engine and are not remembered. While a filter is on, the surface says how many
+tasks it shows and offers to clear it.
+
+**One "New task" (Mac, Linux/Windows).** The surface draws it once: in the toolbar while the
+workspace has tasks, in the empty state while it has none.
+
 ## 13. Outside v1
 Cross-workspace board; automatic priority; event-driven recurring tasks;
 sub-subitems; PR contract (if Q4 = later); agent review (if Q3 = later).
@@ -255,7 +269,7 @@ sub-subitems; PR contract (if Q4 = later); agent review (if Q3 = later).
 
 **R13 · one table, per operation.** Correction to §3: red CI or a change request does NOT move the task out of `in_review`; it remains in `in_review` with the SYSTEM'S TURN badge, and feedback goes to the owning pane (§6). It returns to `in_progress` only through `task_release`, your dragging, or death of the owning pane. Blocking is a FIELD (`blocking {kind, reason}`), not a state: a blocked task remains in `todo` (or its current state), cannot be claimed, and the card shows “blocked: …” ahead of “available to claim”. Dragging is allowed only along the rows of the §3 table; dragging `todo → completed` is refused (`transition_refused`). Cancelling an `in_progress` task cancels the pane's turn and closes the attempt before moving it.
 
-**R21 · durable prompt queue and human draft.** Every prompt source (you, loop, CI feedback, lead, continuation package) enters a durable per-pane queue with origin, priority (human > feedback > loop) and `promptId`. The client sends `pane.draft {active: true|false}` with a 10 s validity while you type; the engine injects no automatic prompt while a draft is active or a permission dialog is open. Sending the typed text as a human prompt ends the draft in the same commit, so a held automatic prompt, including a message from another agent, follows it as its own turn. Loop ticks do not accumulate while busy or while the engine is stopped; rounds count on actual dispatch; feedback counters and fingerprints are persisted; the “3 empty results” counter resets when a task is claimed.
+**R21 · durable prompt queue and human draft.** Every prompt source (you, loop, CI feedback, lead, continuation package) enters a durable per-pane queue with origin, priority (human > feedback > loop) and `promptId`. The client sends `pane.draft {active: true|false}` with a 10 s validity while you type; the engine injects no automatic prompt while a draft is active or a permission dialog is open. A report that renews a running hold is silent: nothing is stored or published, so `pane.queued` says only that the hold began or ended (by `active: false`, or because the reports stopped), and a restarted engine holds a stored draft for one more 10 s. Sending the typed text as a human prompt ends the draft in the same commit, so a held automatic prompt, including a message from another agent, follows it as its own turn. Loop ticks do not accumulate while busy or while the engine is stopped; rounds count on actual dispatch; feedback counters and fingerprints are persisted; the “3 empty results” counter resets when a task is claimed.
 
 **R22 · attempt end and worktree.** Every attempt closes with a result (`completed | returned | failed | cancelled`) and unbinds the pane. An `in_review` task whose pane died keeps its card, marks “no executor”, and accepts new dispatch or correction by another pane (attempt n+1). Worktree cleanup in v1 is MANUAL (“clean worktree” button), with checks: no process using it, clean tree, and HEAD reachable from a branch outside the worktree; otherwise refuse with a reason. Branches are never deleted automatically.
 
