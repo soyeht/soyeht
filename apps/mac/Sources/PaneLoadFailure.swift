@@ -1,4 +1,5 @@
 import SoyehtClient
+import SoyehtProtocol
 import SwiftUI
 
 /// Why an editor or writing pane has no text to show, with a retry.
