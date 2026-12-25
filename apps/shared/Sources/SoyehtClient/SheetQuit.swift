@@ -69,14 +69,21 @@ private struct NeverHoldsQuit: ViewModifier {
   public enum SheetsNeverPreventQuit {
     /// Watches `center`. The observations last until they are removed from it; the app keeps them
     /// for as long as it runs.
+    /// The same notices say when the last sheet of `windows` has gone, which ends the count of
+    /// sheets on screen (`QuestionTurns`).
     @MainActor @discardableResult
-    public static func install(on center: NotificationCenter = .default) -> [any NSObjectProtocol] {
+    public static func install(
+      on center: NotificationCenter = .default, turns: QuestionTurns = .shared,
+      windows: @escaping @MainActor () -> [NSWindow] = { NSApplication.shared.windows }
+    ) -> [any NSObjectProtocol] {
       let changes = [NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification].map {
         center.addObserver(forName: $0, object: nil, queue: nil) { notice in
           guard let window = notice.object as? NSWindow else { return }
+          let ended = notice.name == NSWindow.didEndSheetNotification
           // The notice comes before the sheets change: they are read on the next turn.
           Task { @MainActor in
             for sheet in window.sheets { sheet.preventsApplicationTerminationWhenModal = false }
+            if ended, windows().allSatisfy({ $0.sheets.isEmpty }) { turns.noSheetIsLeft() }
           }
         }
       }

@@ -41,6 +41,13 @@ import SwiftUI
     if shown.index(forKey: key) != nil { shown[key] = nil }
   }
 
+  /// The third way a sheet stops counting, for one SwiftUI keeps alive without ever saying it
+  /// went: AppKit reports that no window has a sheet (`SheetsNeverPreventQuit`). One that shows
+  /// again appears again.
+  func noSheetIsLeft() {
+    if !shown.isEmpty { shown = [:] }
+  }
+
   /// `message`, once no other sheet is on screen; one already up stays up. What raised it keeps
   /// it until it is answered, so waiting never loses it.
   public func turn(of message: QuestionPresentation?) -> QuestionPresentation? {
