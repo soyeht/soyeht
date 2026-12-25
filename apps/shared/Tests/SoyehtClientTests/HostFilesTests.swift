@@ -151,8 +151,8 @@
       #expect(added("/Users/ana/a.png and/or more", to: "/Users/ana/a.png") == [])
     }
 
-    /// A pane drawn in two windows has one draft and one set of attachments: both fields see the
-    /// change, and one of them takes the file.
+    /// A pane drawn in two windows has one draft and one set of attachments: one of the fields
+    /// takes the file, whether the other saw the path or drew the text only after it was gone.
     @Test func aPathPutIntoATextShownByTwoFieldsIsTakenOnce() async throws {
       try await puttingAPathIn(sendsBytes: true, windows: 2)
     }
@@ -184,13 +184,21 @@
       field = try typing(into: opened[0].1, of: opened[0].0)
       field.moveToEndOfDocument(nil)
       field.insertText(path, replacementRange: field.selectedRange())
-      // A view's guard is an `onChange` of the same update as its other one, which records the
-      // path: once every view has, every guard has run.
       #expect(
         await settles(within: 10000) {
-          model.seen.filter { $0.contains(path) }.count >= windows && model.text == "ask"
+          !(model.taken.isEmpty && remote.problem == nil) && model.text == "ask"
             && opened.allSatisfy { $0.1.stringValue == "ask" }
-        })
+        }, "\(model.seen)")
+      // A view that was not drawn meanwhile never sees the path, but every view sees a text that
+      // stays. Its guard is an `onChange` of the same update as the one that records the text, so
+      // no guard has the path still to come.
+      model.text = "ask again"
+      #expect(
+        await settles(within: 10000) {
+          model.seen.filter { $0 == "ask again" }.count >= windows
+            && opened.allSatisfy { $0.1.stringValue == "ask again" }
+        }, "\(model.seen)")
+      #expect(model.text == "ask again")
       if sendsBytes {
         #expect(model.taken.map(\.path) == [path] && remote.problem == nil, "\(model.seen)")
       } else {
