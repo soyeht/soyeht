@@ -14,6 +14,7 @@ pub mod gutter;
 pub mod keys;
 mod load;
 pub mod page;
+mod quit;
 pub mod refusal;
 pub mod save_status;
 pub mod selection;
@@ -721,6 +722,8 @@ mod load_tests;
 mod open_at_tests;
 #[cfg(test)]
 mod preview_tests;
+#[cfg(test)]
+mod quit_tests;
 #[cfg(test)]
 mod refusal_tests;
 #[cfg(test)]

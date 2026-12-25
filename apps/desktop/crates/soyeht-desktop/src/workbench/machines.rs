@@ -7,6 +7,7 @@
 
 pub(crate) mod form;
 mod press;
+pub(crate) mod unsent;
 
 use super::Workbench;
 use crate::{
@@ -467,6 +468,13 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
         .get(id)
         .and_then(|presence| presence.changed_to().map(str::to_owned));
     if let Some(answered) = answered {
+        // The replica goes with the old engine, and text only it holds with it.
+        if unsent::change_note(window, id).is_some()
+            && !window.menus.confirm(&unsent::change_key(id))
+        {
+            cx.notify();
+            return;
+        }
         let replaced = window.machines.set.confirm(id, &answered);
         end_moves_of(window, id, replaced.as_deref());
         show_dialling(window, id, cx);

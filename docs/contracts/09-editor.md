@@ -121,7 +121,7 @@ watches the disk, keeps history); the app renders and edits.
 14a. Text typed without a connection to the engine stays in the pane and in the client, and the
     next connection sends it, with the revision it was typed on and the same idempotency key, so
     an edit whose answer was lost is made once. The client holds it in memory only: until the
-    engine has it, quitting the app loses it. The page, the scroll position, the caret and the
+    engine has it, it ends with the app (item 14b). The page, the scroll position, the caret and the
     keyboard stay where they were; the status bar says that there is no connection, with no
     dialog, and the header says "saved" only of text the engine has and wrote to the disk.
     - The caret can be off the page the pane has, which no connection can bring (item 9e). A key
@@ -186,6 +186,22 @@ watches the disk, keeps history); the app renders and edits.
       covered: text typed without a connection, and an engine that does not answer the pin.
     - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
       over a conflict, and an edit the engine refuses is told and dropped.
+14b. The Windows and Linux app does not quit with text of 14a that no engine has without
+    asking: from its shortcut or menu, its close button or the window system's own close. It sends
+    the text first, for at most `x-clientPolicy.timeouts.machineProbeMs`, and quits when all of it
+    arrived, or when there was none. An edit the engine refuses in that time has not arrived, and is
+    not dropped, in a writing document either; one refused before the request is not sent again.
+    Text an input method is still composing is committed first. Otherwise one question over the
+    window gives the engine's words for what it refused and names the files
+    (`x-clientPolicy.caps.quitFilesNamed` of them, then how many more; files that share a name each
+    behind its folder). Keeping the app open is the primary answer, given by Return and Escape; only
+    the button that says so quits and loses the text, so the app can always be quit. Removing a saved
+    machine, and going on with a changed engine of one, say which files of that machine lose their
+    changes; a removal sends them first, in the same time, and the change of engine asks for a second
+    press. Not covered: signing out, restarting or shutting down the computer, and ending the
+    process. Windows and Linux then end the app without asking. The question's words and what each
+    send leads to are the cases of `contracts/vectors/quit-unsent-edits.json`, for every client that
+    asks.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently.

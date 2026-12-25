@@ -4,7 +4,12 @@ use super::{Render, capture::Frame};
 use crate::{fixture, open_menu::Menu, theme::ThemeName, workbench::Workbench};
 use gpui::Context;
 use serde_json::{Value, json};
-use soyeht_client::{Event, keep_awake::Event as KeepAwakeEvent, login_start::Registration};
+use soyeht_client::{
+    Event,
+    keep_awake::Event as KeepAwakeEvent,
+    login_start::Registration,
+    quit_rule::{Quit, UnsentFile},
+};
 use soyeht_protocol::EventName;
 use std::path::{Path, PathBuf};
 
@@ -305,6 +310,24 @@ fn move_scenes() -> Vec<Scene> {
     scenes
 }
 
+/// The question before a quit, at its longest: as many files as it names, more, and the
+/// engine's words.
+fn quit_scene() -> Scene {
+    Scene::new("the question before a quit", false, "ws-ci")
+        .showing(&["Keep Soyeht open"])
+        .prepared(|wb, _, _| {
+            let mut quit = Quit::Open;
+            quit.requested(true);
+            let files = ["release-notes-draft.md", "a.rs", "b.rs", "c.rs"].map(|path| UnsentFile {
+                path: path.into(),
+                refusal: Some("The disk is full. Free some space, then save again.".into()),
+                may_arrive: false,
+            });
+            quit.sent(&files);
+            wb.quit.rule = quit;
+        })
+}
+
 /// The avatar settings of a workspace.
 fn avatar_scene() -> Scene {
     Scene::new("avatar of the workspace", false, "ws-ci").prepared(|wb, scratch, cx| {
@@ -433,6 +456,7 @@ pub(super) fn all() -> Vec<Scene> {
     scenes.extend(opened_scenes());
     scenes.extend(move_scenes());
     scenes.push(avatar_scene());
+    scenes.push(quit_scene());
     scenes.extend(new_terminal_scenes());
     scenes.extend(power_scenes());
     scenes.extend(window_scenes());

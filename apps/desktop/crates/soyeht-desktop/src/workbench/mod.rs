@@ -37,6 +37,7 @@ mod login_start;
 pub(crate) mod machines;
 mod menus;
 mod pane_keys;
+pub(crate) mod quit;
 mod text_input;
 mod web;
 pub(crate) use pane_keys::{
@@ -104,6 +105,8 @@ pub struct Workbench {
     pub(crate) field_request: Option<FocusHandle>,
     /// Whether the "Trust this folder?" sheet holds the keyboard (`hold_trust_keys`).
     pub(crate) trust_sheet_holds_keys: bool,
+    /// Where a request to quit stands.
+    pub(crate) quit: quit::QuitUi,
     /// The workspace whose close waits for the person's answer to its question.
     /// The workspace whose close waits for an answer, and the panes its question names.
     pub(crate) closing_workspace: Option<(String, Vec<String>)>,
@@ -217,6 +220,7 @@ impl Workbench {
             focus_request: None,
             field_request: None,
             trust_sheet_holds_keys: false,
+            quit: quit::QuitUi::default(),
             closing_workspace: None,
             rename: None,
             panels: ProjectPanels::default(),

@@ -15,6 +15,8 @@ use soyeht_protocol::{
 #[derive(Debug, Clone)]
 pub(super) struct Refusal {
     text: String,
+    /// Why the engine refused, in its words.
+    reason: String,
     /// False when the text the edits were typed on is gone: sent again, they are refused again.
     retry: bool,
     asked: bool,
@@ -36,6 +38,16 @@ pub struct Paused {
     pub load_failed: bool,
 }
 
+/// Why edits the engine refused are not in the file: its words, apart from a file that changed
+/// under them, which has words of its own.
+pub(super) fn reason_of(because: Because, reason: &str) -> &str {
+    if because == Because::FileChanged {
+        EDITOR_EDITS_STALE
+    } else {
+        reason
+    }
+}
+
 impl EditorFile {
     pub fn paused(&self) -> Option<Paused> {
         self.refusal.as_ref().map(|refusal| Paused {
@@ -46,14 +58,14 @@ impl EditorFile {
         })
     }
 
+    pub(super) fn refusal_reason(&self) -> Option<&str> {
+        self.refusal.as_ref().map(|refusal| refusal.reason.as_str())
+    }
+
     /// The engine will not take the edits, for `reason`: they stay, and so does the text.
     pub(super) fn pause(&mut self, because: Because, reason: &str) {
         let retry = because == Because::Other;
-        let reason = if because == Because::FileChanged {
-            EDITOR_EDITS_STALE
-        } else {
-            reason
-        };
+        let reason = reason_of(because, reason);
         let advice = if retry {
             EDITOR_EDITS_PAUSED_RETRY
         } else {
@@ -61,6 +73,7 @@ impl EditorFile {
         };
         self.refusal = Some(Refusal {
             text: format!("{reason} {advice}"),
+            reason: reason.to_owned(),
             retry,
             asked: false,
             loading: None,

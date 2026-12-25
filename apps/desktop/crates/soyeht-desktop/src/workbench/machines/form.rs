@@ -2,10 +2,10 @@
 //! person types, which must be a target of the grammar before it reaches `ssh`, and the machine is
 //! kept and dialled. Forgetting one drops its replica and its listener with it.
 
-use super::{Roster, attach, end_moves_of, hand_to_moves, switch};
+use super::{Roster, attach, end_moves_of, hand_to_moves, switch, unsent};
 use crate::{
     composer_field::{ComposerEvent, ComposerField, new_form_field},
-    workbench::Workbench,
+    workbench::{Workbench, quit},
 };
 use gpui::{Context, Entity};
 use soyeht_client::{
@@ -148,6 +148,28 @@ pub(crate) fn remove(
     }
     // The list may have no button left to close it with.
     window.menus.close();
+    // What was typed there goes first: the replica that holds it goes with the machine.
+    if unsent::may_arrive_from(window, id) {
+        unsent::send(window, id);
+        let (waited, removed) = (id.clone(), id.clone());
+        quit::after_sends(
+            cx,
+            move |window| unsent::may_arrive_from(window, &waited),
+            move |window, cx| forget(window, &removed, cx),
+        )
+        .detach();
+        cx.notify();
+        return;
+    }
+    forget(window, id, cx);
+}
+
+fn forget(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
+    // It may have gone, or a move opened on it, while what it held was sent.
+    if window.machines.set.target(id).is_none() || removal(window, id) == RemovalRule::Refuse {
+        cx.notify();
+        return;
+    }
     if id == window.machines.in_view() {
         switch(window, &MachineId::local(), cx);
     }

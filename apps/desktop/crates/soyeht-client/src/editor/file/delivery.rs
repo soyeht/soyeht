@@ -3,7 +3,7 @@
 //! does not come refuses nothing: the batch is sent again, on the revision it was typed on and
 //! with its key. Only an answer of the engine that refuses it drops it.
 
-use super::{Deferred, EditorFile, send};
+use super::{Deferred, EditorFile, refusal, send};
 use crate::{
     Effect,
     editor::{at_least, close_rule::Ended, commands::EditorCommand, commands::Unsent},
@@ -134,6 +134,7 @@ impl EditorFile {
         // The engine took after all what it had refused, and nothing is left to decide.
         if !self.has_unsent() {
             self.refusal = None;
+            self.kept = None;
         }
         let mut effects = self.flush();
         if !self.has_unsent() {
@@ -157,6 +158,10 @@ impl EditorFile {
             return (None, Vec::new());
         }
         if let Unsent::Refused(because) = why {
+            if self.writing && self.quitting {
+                self.kept = Some(refusal::reason_of(*because, reason).to_owned());
+                return (Some(Ended::Refused), Vec::new());
+            }
             if self.writing {
                 return (None, self.drop_refused());
             }
@@ -187,6 +192,7 @@ impl EditorFile {
     /// read again.
     fn drop_refused(&mut self) -> Vec<Effect> {
         self.queue.discard();
+        self.kept = None;
         self.pending = None;
         self.replaying = false;
         self.abandon();
@@ -249,6 +255,7 @@ impl EditorFile {
     /// read again once it has.
     pub fn reconnect(&mut self, doc: FileDocument) -> Vec<Effect> {
         self.offline = false;
+        self.kept = None;
         self.queue.stop();
         self.reading = None;
         self.pending = None;

@@ -213,7 +213,7 @@ impl Workbench {
     /// sheet. No action that changes a pane or a workspace runs under it, whichever way it
     /// arrives (its key, or the menu item, which no key handler sees); a copy may.
     pub(crate) fn sheet_is_modal(&self) -> bool {
-        modal_sheet_shown(&self.state) || self.machines.adding().is_some()
+        modal_sheet_shown(&self.state) || self.machines.adding().is_some() || self.asks_to_quit()
     }
 
     /// A sheet or form is on the stage and owns the keyboard: the new-task sheet, the
@@ -221,7 +221,8 @@ impl Workbench {
     /// question. A pane that asks for the keyboard meanwhile (a terminal that finished opening,
     /// say) waits.
     fn form_open(&self) -> bool {
-        self.state.trust_prompt().is_some()
+        self.asks_to_quit()
+            || self.state.trust_prompt().is_some()
             || self.state.pairing.shown()
             || self.state.avatar_settings().is_some()
             || self.machines.adding().is_some()

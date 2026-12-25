@@ -52,6 +52,14 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let keystroke = &event.keystroke;
+        // Return and Escape keep the app open; no other key does anything under the question.
+        if self.asks_to_quit() {
+            if matches!(keystroke.key.as_str(), "escape" | "enter") {
+                self.answer_quit(false, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         // A name being edited takes the keys its field does not handle: they are not the pane's.
         if self.rename.is_some() {
             return;
