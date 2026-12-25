@@ -47,7 +47,7 @@ struct PreferenceSheetField: View {
       Text(label).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
         .foregroundStyle(MacTheme.secondary)
       if lines {
-        editor.keepsHostPathsOut(of: $text, for: client)
+        editor
       } else {
         TextField(prompt, text: $text).textFieldStyle(.plain).floatingField()
           .keepsHostPathsOut(of: $text, for: client)
@@ -69,5 +69,6 @@ struct PreferenceSheetField: View {
       }
       .floatingField(textArea: true)
       .frame(minHeight: height, maxHeight: fills ? .infinity : height)
+      .keepsHostPathsOut(of: $text, for: client)
   }
 }
