@@ -61,8 +61,10 @@ byte stream every client reads.
      size at which nothing was written leaves no line: a window edge dragged across five hundred sizes
      with no output between them leaves one, when the next byte comes.
    - It is not flushed where it is written, and nothing waits for it. A size past the end of the log
-     (a power loss took the output) is dropped when the pane opens, and so is a last line that is cut
-     short or says a size no pane has. A file that is missing, empty, not readable or longer than the
+     (a power loss or a damaged file took the output) is dropped when the pane opens, and so is a last
+     line that is cut short or says a size no pane has. The next write takes such lines out of the
+     file, so they are never of the output that comes in that place. A log that takes no write
+     (contract 07, section 5) leaves the file as it is. A file that is missing, empty, not readable or longer than the
      log ever writes is history of no known size, drawn as today. It never stops a pane from opening
      or from taking output: a refused write is logged once, and the sizes are then kept in memory only.
    - **So a line can be lost while its output is kept**: after a power loss, and after a refused write

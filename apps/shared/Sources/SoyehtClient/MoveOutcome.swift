@@ -55,7 +55,7 @@ public enum MovePause: Sendable, Equatable {
   case tooSoon
   /// An engine did not answer the cancel: the move is not undone there yet.
   case cancelling
-  /// This computer, the source, did not answer the cancel: the move is not undone here yet.
+  /// The source did not answer the cancel: the move is not undone there yet.
   case cancellingHere
   /// The cancel of a source that was still committing waited as long as `commitWaitMs` and the
   /// commit did not end. The target is cancelled; "Cancel the move" asks the source again.

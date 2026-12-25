@@ -44,6 +44,8 @@ pub(crate) use pane_keys::{
     SplitDown, SplitRight, ZoomPane, bindings as pane_key_bindings, handlers as pane_key_handlers,
 };
 pub(crate) use text_input::input_surface;
+#[cfg(test)]
+pub(crate) use web::noted;
 
 actions!(
     soyeht,
@@ -304,7 +306,7 @@ impl Workbench {
     pub(crate) fn send(&mut self, command: Command) -> bool {
         let command = self.sized(command);
         let sent = match self.machines.engine() {
-            Some(engine) => engine.send(command),
+            Some(engine) => engine.send_for(&mut self.state, command),
             None => Err(soyeht_client::Error::Disconnected),
         };
         match sent {

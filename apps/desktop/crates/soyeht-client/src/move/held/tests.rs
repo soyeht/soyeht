@@ -64,7 +64,10 @@ fn peer(id: &str) -> Value {
 
 fn held() -> Held {
     let names = [("e1".to_owned(), "Computer e1".to_owned())];
-    Held::shown(Sheet::new("p", "Claude Code", &names), "Agent")
+    Held::shown(
+        Sheet::new("p", "Mac Studio", "Claude Code", &names),
+        "Agent",
+    )
 }
 
 fn checked() -> Checked {
@@ -487,6 +490,16 @@ fn a_release_with_nobody_to_ask_is_done_at_the_second_press() {
 }
 
 #[test]
+fn the_sheet_calls_the_source_what_the_window_calls_it() {
+    let (free, all) = (state_with("agent", Value::Null, json!([])), computers());
+    let opened = Held::open(&free, &all, "p", |_| {}).unwrap();
+    assert_eq!(opened.sheet.source, "Computer e0");
+    let state = banner_state("source", "prepared", "e1");
+    let over = Held::over_unfinished(&state, &all, ("m1", Action::CancelMove), |_| {}).unwrap();
+    assert_eq!(over.sheet.source, "Computer e0");
+}
+
+#[test]
 fn a_move_that_did_not_commit_is_cancelled_with_nobody_to_ask() {
     let away = without_e1();
     let over = |state: &str, action| {
@@ -572,7 +585,7 @@ fn a_sheet_over_an_engine_that_was_replaced_is_over_with_unless_its_move_has_beg
 fn a_computer_that_is_no_end_of_the_move_changes_its_engine_and_the_move_keeps_its_choices() {
     let began = || {
         let mut held = Held::shown(
-            Sheet::new("p", "Claude Code", &computers().names()),
+            Sheet::new("p", "Mac Studio", "Claude Code", &computers().names()),
             "Agent",
         );
         ready(&mut held);

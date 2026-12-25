@@ -42,6 +42,9 @@ pub(super) struct Sizes {
     /// The lines of the file, when the next one can be added to it. None when the file has to be
     /// written anew: it is not all lines, as after a write that was cut short.
     lines: Option<usize>,
+    /// The file was read and has more than the lines of this output. The next write takes that out:
+    /// what comes in the place of lost output is not of its sizes.
+    stale: bool,
     /// The file refused a write. The sizes are kept in memory from there on.
     refused: bool,
 }
@@ -53,6 +56,7 @@ impl Sizes {
         let file = directory.join(FILE);
         let mut written = Vec::new();
         let mut lines = Some(0);
+        let mut stale = false;
         let text = match read(&file) {
             Ok(text) => text,
             Err(error) => {
@@ -71,6 +75,7 @@ impl Sizes {
                 }
                 _ => {
                     lines = None;
+                    stale = true;
                     break;
                 }
             }
@@ -80,6 +85,7 @@ impl Sizes {
             waiting: Vec::new(),
             file,
             lines,
+            stale,
             refused: false,
         }
     }
@@ -98,10 +104,11 @@ impl Sizes {
     }
 
     /// What a write changes that leaves the log with output from `first` up to `next`: the sizes of
-    /// that output are written, and the ones of what is before it go. None when that is nothing.
+    /// that output are written, and the ones of what is before it go. None when there is nothing
+    /// to change.
     pub(super) fn prepare(&self, first: u64, next: u64) -> Option<Change> {
         let ended = |sizes: &[Size]| sizes.iter().skip(1).take_while(|s| s.from <= first).count();
-        if !self.owes(next) && ended(&self.written) == 0 {
+        if !self.stale && !self.owes(next) && ended(&self.written) == 0 {
             return None;
         }
         let reached = self.waiting.iter().take_while(|size| size.from < next);
@@ -131,6 +138,7 @@ impl Sizes {
         self.waiting.retain(|size| !change.taken.contains(size));
         self.written.clone_from(&change.sizes);
         self.lines = Some(change.lines);
+        self.stale = false;
         self.refused = change.refused.get();
     }
 
@@ -176,7 +184,7 @@ impl Change {
     /// loss a line can be missing, and its output is then taken to have the size before it (ADR
     /// 0224). A file that refuses them fails nothing.
     pub(super) fn write(&self) {
-        if self.refused.get() || self.text.is_empty() {
+        if self.refused.get() || (self.text.is_empty() && !self.anew) {
             return;
         }
         let written = OpenOptions::new()

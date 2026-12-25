@@ -209,6 +209,32 @@ fn a_line_cut_short_is_left_out_and_the_next_one_is_whole() {
     assert_eq!(pane.open().sizes_since(0), sizes[..1]);
 }
 
+/// The output that comes in the place of what was lost may go on at the size before it.
+#[test]
+fn a_line_of_lost_output_goes_with_the_next_write() {
+    for (kept, sizes) in [("", vec![]), ("0 80 24\n", vec![size(0, 80)])] {
+        let pane = Pane::new();
+        write(&mut pane.open(), 10);
+        fs::write(pane.file(), format!("{kept}15 119 24\n")).unwrap();
+        write(&mut pane.open(), 10);
+        assert_eq!(pane.open().sizes_since(0), sizes);
+    }
+}
+
+/// Its files stay as they are for the next start (contract 07, section 5), and nobody waits for a
+/// write that is always refused.
+#[test]
+fn a_log_that_takes_no_write_owes_no_size() {
+    let pane = Pane::new();
+    let mut log = pane.begun();
+    log.writable = false;
+    assert!(log.note_size(size(4, 119)));
+    assert!(!log.owes_size());
+    assert!(log.prepare(Vec::new()).is_err());
+    assert_eq!(log.sizes_since(0), [size(0, 80), size(4, 119)]);
+    assert_eq!(pane.lines(), ["0 80 24"]);
+}
+
 #[test]
 fn a_line_with_a_size_no_terminal_is_given_ends_what_is_read() {
     let pane = Pane::new();
@@ -254,7 +280,11 @@ fn no_file_an_empty_one_and_one_that_is_not_text_are_history_of_no_known_size() 
     };
     fs::write(pane.file(), "").unwrap();
     reopened();
-    fs::write(pane.file(), [0xff, 0xfe, 0]).unwrap();
+    let unread = [0xff, 0xfe, 0];
+    fs::write(pane.file(), unread).unwrap();
+    write(&mut pane.open(), 10);
+    let kept = fs::read(pane.file()).unwrap();
+    assert_eq!(kept, unread, "a read that failed is no reason to write");
     reopened();
     fs::remove_file(pane.file()).unwrap();
     reopened();

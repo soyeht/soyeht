@@ -181,9 +181,18 @@ impl Core {
                 };
                 for effect in effects {
                     for command in effect.commands() {
+                        let sent = {
+                            let mut replica = lock(&replica);
+                            // A newer connection has a replica of its own, which waits for
+                            // nothing this one asks.
+                            if epoch.load(Ordering::Acquire) != mine {
+                                break;
+                            }
+                            engine.send_for(&mut replica.state, command)
+                        };
                         // A command the queue refuses is a connection that stopped answering; the
                         // engine reconnects and the replica starts again from a snapshot.
-                        if engine.send(command).is_err() {
+                        if sent.is_err() {
                             engine.resync();
                         }
                     }
@@ -339,8 +348,10 @@ impl Core {
 
 impl Core {
     fn send(&self, command: Command) {
-        let engine = lock(&self.engine).clone();
-        let sent = engine.as_ref().map(|engine| engine.send(command));
+        // The engine is held across the send, so no new connection replaces the replica meanwhile.
+        let sent = lock(&self.engine)
+            .as_ref()
+            .map(|engine| engine.send_for(&mut lock(&self.replica).state, command));
         if !matches!(sent, Some(Ok(()))) {
             // A command nobody could take is a connection that is not there: the views show the
             // link, and the person tries again.
@@ -353,11 +364,12 @@ impl Core {
 mod tests {
     use super::*;
     use crate::overview::Link;
-    use soyeht_client::streams::StreamOutput;
+    use soyeht_client::{HarnessList, streams::StreamOutput};
     use soyeht_protocol::{
         ErrorKind,
         client_policy::{DEVICE_CONNECTION_LIMIT, DEVICE_REVOKED},
     };
+    use std::path::PathBuf;
 
     struct Silent;
 
@@ -430,6 +442,22 @@ mod tests {
         until("a dropped core left its event thread running", || {
             Arc::strong_count(&listener) == 1
         });
+    }
+
+    #[test]
+    fn a_harness_list_asked_for_again_says_that_it_loads() {
+        let core = Core::new(Arc::new(Silent));
+        let (engine, _inbox) = Engine::start(PathBuf::from("no-engine.sock"));
+        *lock(&core.engine) = Some(Arc::new(engine));
+        {
+            let state = &mut lock(&core.replica).state;
+            state.apply(Event::Connected(Default::default()));
+            state.apply(Event::HarnessesFailed);
+            assert_eq!(state.harness_list(None), HarnessList::Failed);
+        }
+        core.load_harnesses(false);
+        let listed = lock(&core.replica).state.harness_list(None);
+        assert_eq!(listed, HarnessList::Loading);
     }
 
     #[test]
