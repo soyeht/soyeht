@@ -34,7 +34,8 @@ impl Workbench {
             held.panel.choice,
         );
         let prompt = held.prompt.clone();
-        let can_apply = loops::can_apply(form.enabled, prompt.read(cx).draft().text());
+        let can_apply = held.submitting.is_none()
+            && loops::can_apply(form.enabled, prompt.read(cx).draft().text());
         let pane_id = pane.pane_id.clone();
         let applied = pane.clone();
         column()

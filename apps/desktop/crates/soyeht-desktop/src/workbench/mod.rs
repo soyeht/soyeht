@@ -32,6 +32,7 @@ use soyeht_platform::log::Failure;
 mod crash_notice;
 mod effects;
 mod focus;
+mod forms;
 mod input;
 mod lifecycle;
 mod login_start;
@@ -320,6 +321,7 @@ impl Workbench {
             if let Event::RemovalFailed { pane_id, prompt_id } = &event {
                 crate::avatar_actions::removal_failed(self, pane_id, prompt_id);
             }
+            self.tell_waiting_forms(&event, cx);
             if let Event::AvatarPackage(report) = &event
                 && report.outcome == PackageOutcome::Kept
             {

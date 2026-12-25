@@ -60,7 +60,11 @@ pub enum Event {
         pane_id: Option<String>,
     },
     /// The loop the engine accepted for a pane.
-    LoopSet { pane_id: String, config: LoopConfig },
+    LoopSet {
+        pane_id: String,
+        config: LoopConfig,
+        ticket: u64,
+    },
     /// The messages waiting for an agent pane, as the engine holds them.
     Queue {
         pane_id: String,
@@ -128,6 +132,8 @@ pub enum Event {
         workspace_id: Option<String>,
         listing: SkillsListResult,
     },
+    /// The skill `ticket` asked for was created.
+    SkillCreated { ticket: u64 },
     /// The commands an agent pane's harness advertised.
     PaneCommands {
         pane_id: String,

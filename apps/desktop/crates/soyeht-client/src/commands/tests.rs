@@ -331,7 +331,9 @@ fn the_loop_the_role_and_the_draft_use_the_engines_methods() {
         max_rounds: 25,
         stop_when: LoopStopWhen::RoundLimit,
         enabled: true,
+        ticket: 7,
     };
+    assert_eq!(set.ticket(), Some(7));
     let sent = body(set.clone());
     assert_eq!(sent["method"], "loop.set");
     assert_eq!(sent["params"]["stopWhen"], "round_limit");
@@ -339,7 +341,23 @@ fn the_loop_the_role_and_the_draft_use_the_engines_methods() {
     let config = serde_json::json!({"prompt": "go", "interval": 300, "maxRounds": 25,
                                     "stopWhen": "round_limit", "enabled": true});
     let event = outcome(&set, serde_json::json!({"config": config})).unwrap();
-    assert!(matches!(event, Some(Event::LoopSet { pane_id, .. }) if pane_id == "p"));
+    assert!(matches!(
+        event,
+        Some(Event::LoopSet { pane_id, ticket: 7, .. }) if pane_id == "p"
+    ));
+    let refusal = crate::Error::Remote(soyeht_protocol::RpcError {
+        code: soyeht_protocol::error_code(&soyeht_protocol::ErrorKind::NotFound),
+        message: "Pane not found".into(),
+        data: soyeht_protocol::ErrorData {
+            kind: soyeht_protocol::ErrorKind::NotFound,
+            detail: None,
+            retry_after_sec: None,
+            move_reason: None,
+            side: None,
+        },
+    });
+    assert!(set.failure(&refusal).is_none());
+    assert!(!set.failure_is_shown_in_place(&refusal));
     let role = body(Command::SetRole {
         pane_id: "p".into(),
         role: AgentPaneRole::Chief,
@@ -725,5 +743,21 @@ fn a_trust_request_refused_for_the_role_carries_the_engines_sentence() {
         command.failure(&error),
         Some(Event::ProjectTrustFailed { refusal: Some(text) })
             if text == "This engine does not carry the Soyeht signature"
+    ));
+}
+
+#[test]
+fn creating_a_skill_carries_its_ticket_in_the_answer() {
+    let create = Command::CreateSkill {
+        name: "review".into(),
+        description: "Checks a diff".into(),
+        instructions: "Read every file.".into(),
+        ticket: 9,
+    };
+    assert_eq!(create.ticket(), Some(9));
+    assert!(request(&create).is_some());
+    assert!(matches!(
+        outcome(&create, serde_json::json!({})).unwrap(),
+        Some(Event::SkillCreated { ticket: 9 })
     ));
 }

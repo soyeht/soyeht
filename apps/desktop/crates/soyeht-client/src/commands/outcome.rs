@@ -71,9 +71,12 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
                 pane_id: Some(dispatched.pane_id),
             })
         }
-        Command::SetLoop { pane_id, .. } => Some(Event::LoopSet {
+        Command::SetLoop {
+            pane_id, ticket, ..
+        } => Some(Event::LoopSet {
             pane_id: pane_id.clone(),
             config: serde_json::from_value::<LoopSetResult>(result)?.config,
+            ticket: *ticket,
         }),
         Command::LoadUsage => Some(Event::Usage(
             serde_json::from_value::<UsageListResult>(result)?.providers,
@@ -95,6 +98,7 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
             workspace_id: workspace_id.clone(),
             listing: serde_json::from_value::<SkillsListResult>(result)?,
         }),
+        Command::CreateSkill { ticket, .. } => Some(Event::SkillCreated { ticket: *ticket }),
         Command::LoadCommands { pane_id } => Some(Event::PaneCommands {
             pane_id: pane_id.clone(),
             items: serde_json::from_value::<PaneCommandsListResult>(result)?.items,
