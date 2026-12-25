@@ -165,7 +165,7 @@ func stoppingTheVoiceCancelsTheTurnOnlyWhileItRuns(running: Bool) async throws {
     bench.host.active = nil
     try await bench.eventually { bench.replies.last?.final == true }
   }
-  #expect(bench.audio.started && bench.session.state == .speaking)
+  try await bench.eventually { bench.audio.started && bench.session.state == .speaking }
   let stops = bench.audio.stoppedPlayback
   bench.session.interrupt()
   try await bench.eventually { bench.audio.stoppedPlayback > stops }
