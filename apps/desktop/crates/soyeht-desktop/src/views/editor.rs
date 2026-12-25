@@ -512,12 +512,14 @@ fn status_bar(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::ThemeName;
+    use crate::{theme::ThemeName, workbench::machines::testing};
     use soyeht_client::{
         Event, State,
         editor::{Because, EditorEvent, Failure, Unsent},
     };
-    use soyeht_protocol::{EditorSaveFailure, FileDocument, client_policy::EDITOR_NOT_CONNECTED};
+    use soyeht_protocol::{
+        EditorSaveFailure, FileDocument, FileReadResult, client_policy::EDITOR_NOT_CONNECTED,
+    };
 
     fn file(dirty: bool) -> EditorFile {
         let doc: FileDocument = serde_json::from_value(serde_json::json!({
@@ -527,6 +529,15 @@ mod tests {
         }))
         .unwrap();
         EditorFile::new(doc)
+    }
+
+    /// The page of `doc` that holds its one line, `a`.
+    fn page_of(doc: &FileDocument) -> FileReadResult {
+        serde_json::from_value(serde_json::json!({
+            "file": doc, "source": "buffer", "fromLine": 0, "toLine": 1,
+            "lines": [{"line": 0, "text": "a", "highlights": []}]
+        }))
+        .unwrap()
     }
 
     #[test]
@@ -550,11 +561,7 @@ mod tests {
     fn text_the_engine_does_not_have_is_not_said_saved_and_the_strip_says_why() {
         let palette = ThemeName::DEFAULT.palette();
         let mut file = file(false);
-        let page = serde_json::from_value(serde_json::json!({
-            "file": file.doc, "source": "buffer", "fromLine": 0, "toLine": 1,
-            "lines": [{"line": 0, "text": "a", "highlights": []}]
-        }))
-        .unwrap();
+        let page = page_of(&file.doc);
         file.install(&page, 1);
         assert!(file.retype("ax", (2, 2)).is_ok());
         file.doc.dirty = false;
@@ -568,18 +575,9 @@ mod tests {
     #[test]
     fn text_the_engine_refused_is_said_not_saved_and_the_line_has_the_say() {
         let palette = ThemeName::DEFAULT.palette();
-        let doc = file(false).doc;
-        let page = serde_json::from_value(serde_json::json!({
-            "file": doc, "source": "buffer", "fromLine": 0, "toLine": 1,
-            "lines": [{"line": 0, "text": "a", "highlights": []}]
-        }))
-        .unwrap();
-        let pane: Pane = serde_json::from_value(serde_json::json!({
-            "paneId": "p", "workspaceId": "w", "name": "p", "cwd": "/w", "mode": "editor",
-            "state": "idle", "source": "none", "confidence": 0.0, "phrase": "", "generation": 1,
-            "cols": 80, "rows": 24, "record": false
-        }))
-        .unwrap();
+        let page = page_of(&file(false).doc);
+        let mut pane = testing::snapshot("editor").panes.remove(0);
+        pane.pane_id = "p".into();
         let mut state = State::default();
         state
             .editors
