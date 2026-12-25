@@ -12,7 +12,7 @@ import Testing
   #expect(client.problem == nil)
   #expect(
     client.loadFailure(.catalogue(harness: "registry.opencode"))
-      == "The engine did not respond to model.list in time.")
+      == ClientPolicy.requestNotAnswered)
   #expect(client.loadFailure(.catalogue(harness: "registry.codex-acp")) == nil)
   #expect(client.loadFailure(.harnesses) == nil)
 }
@@ -63,7 +63,7 @@ import Testing
   let client = EngineClient(socket: "/tmp/background-load-action.sock")
   client.perform { throw ClientFailure.requestTimeout("pane.close") }
   await settle { client.problem != nil }
-  #expect(client.problem == "The engine did not respond to pane.close in time.")
+  #expect(client.problem == ClientPolicy.requestNotAnswered)
 }
 
 /// Holds a load open until the test lets it finish.
