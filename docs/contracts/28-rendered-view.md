@@ -229,7 +229,7 @@ The terminal is the one place input goes, so a harness sees the same bytes whoev
 
 - **A message.** Bracketed paste around the text, then Enter: `ESC [ 2 0 0 ~`, the text,
   `ESC [ 2 0 1 ~`, then `CR`. The paste keeps a newline inside the text from sending it early.
-  With `pane.view.say` **the engine types it** (below).
+  **The engine types it** (`pane.view.say`, below), not the client.
 - **An answer to a question** (`permission_request`): `pane.view.answer` (section 7). The
   `optionId` of the option the person chose is the text typed into the pane: the hotkey the
   harness's own dialog names or a digit of its list, with no terminator (the keys of the dialogs
@@ -246,8 +246,10 @@ The terminal is the one place input goes, so a harness sees the same bytes whoev
   which the engine passes: CRLF and CR become LF, every control character (C0, DEL, C1) but LF and
   tab is left out, and the blanks at both ends go.
 - **When a client types from a rendered view.** A message ends in `CR`, which a dialog takes as
-  the choice it highlights, and the engine does not see the screen. So a client types a message or
-  the stop key from a view only when all of this holds, and otherwise types nothing and offers the
+  the choice it highlights, and a client does not see the screen. So a client sends a message only
+  with `pane.view.say`, never with `pane.input`; against an engine that does not offer `view-say`,
+  a client types no message from this view and says to type in the terminal. It sends the message
+  or the stop key only when all of this holds, and otherwise types nothing and offers the
   terminal: the view is shown, `live` and its last read did not fail; nothing the engine told of it
   is still unread; no question waits; and the harness is one whose dialogs the engine reports
   (`renderedDialogHarnesses` of `x-clientPolicy`, which a test of `soyeht-transcript` holds to the
@@ -256,16 +258,43 @@ The terminal is the one place input goes, so a harness sees the same bytes whoev
   before 0.60.0: from that release its view is `live` and no question is ever told (section 3),
   and a client does not know the release. A view that is `pending` in particular takes no
   message: before its first record a harness may be asking to trust a folder or to sign in. A
-  message longer than one piece of terminal input (`inputChunkBytes`) is refused whole, so no
-  failure part way leaves a paste open.
-- **What this does not close.** A question is known only once its hook told the engine and the
-  client read it, and it ends at any input even when the dialog stays on the screen. An engine that
-  refused a view's message while it holds a question, or a flag on the page that says no dialog is
-  shown, would close this better than the client can. `pane.view.say` below is that refusal; the
-  clients that type from a view do not call it yet.
-- What the phone sends with `pane.input` while the harness is busy is held by the harness's own
-  input line, as it is for a person at the computer. `pane.view.say` refuses it instead
-  (`harness_busy`), and its client sends it when the page says `idle`.
+  message also waits for the page to say `reportsQuestions` and `started`. A message longer than
+  one piece of terminal input (`inputChunkBytes`) is refused whole, so no failure part way leaves
+  a paste open.
+- **Stop is a key, not a message.** It goes with `pane.input` under the rule above, against an
+  older engine too: `ESC` chooses nothing that runs, though it does dismiss a menu or deny a
+  dialog that no hook reported. It is offered while a message waits, whose text is still in the
+  field. Stopping does not drop it: the message goes by itself once a page says the harness is
+  back at its prompt. "Don't send" drops it.
+- **One message at a time.** The client keeps the text in its field while it is on its way, and
+  empties the field once the engine says it was typed whole. It gives each message one
+  idempotency key, so a try after a lost connection or `pane_busy` types it once.
+- **A message submitted after all.** A message that was not said to have arrived (its Enter
+  withheld, cut short, left in the line, or an outcome nobody knows) may be submitted later: the
+  person opens the terminal and presses Enter on it, say. When the view shows a message of the
+  person that reads what the field's message is typed as, **after** the item the view ended at when
+  that message was typed (for one that waited, when it went), the client empties the field and drops
+  the notice, so a tap does not type it a second time. Another text leaves the field as it is. So
+  does a view that cannot tell: one of another `epoch` (another conversation may hold the same
+  words), one that no longer holds that item, and a field the person changed since. The item is
+  found by its `localId`: a record read again numbers its items anew. One case is not told apart:
+  the same words sent again before the view shows the first ones, when that second send ends in
+  doubt. The first one's record may then empty the field although the second was never typed;
+  nothing is typed twice.
+- **A busy harness.** A message refused with `harness_busy` waits in its field, and the client sends
+  it, with a new key, when a page says the harness is back at its prompt. There is **no time
+  limit** while the view is shown and connected and the notice with "Don't send" is on screen: a
+  message written during a turn goes at its end, as the harness's own queued messages do. So after
+  a draft or a menu at the computer it waits until the next turn ends.
+- **A wait that ends otherwise.** The person's own change of the field or "Don't send" drops the
+  message with no word. A view that closes, a connection that drops, a view the engine starts
+  again, a pane that ends or that no longer runs the program viewed give it up: the client says it
+  was not sent, beside the field, until the field changes. A message on its way when one of these
+  happens never starts to wait.
+- **What a client says** of a refusal, of a message and of why it takes none are the sentences of
+  `x-clientPolicy.texts`, the same in every client. A message whose Enter was withheld (`refused`)
+  may be in the program's input line, and one cut short (`complete` false with no `refused`) is
+  `texts.terminalNotTakingInput`: the two are not one.
 
 ### `pane.view.say`
 
@@ -319,7 +348,7 @@ input too. A change of `idle` is announced by `pane.view.changed`.
 | --- | --- | --- |
 | `terminal_only` | the engine runs on Windows; `reportsQuestions` or `started` of the page is false; the harness's prompt was not seen to take a paste; or the screen does not show its input prompt (a dialog, a menu, an empty screen, a shape the engine does not know, a pane too large to look at) | says "Type in the terminal" |
 | `pane_busy` | the screen was not read in time, or changed each time it was read | sends it again; the same key may be used |
-| `harness_busy` | `idle` of the page is false, or the screen says a turn runs | keeps the message and sends it, with a new key, when a page says `idle` |
+| `harness_busy` | `idle` of the page is false, or the screen says a turn runs | keeps the message in its field and sends it, with a new key, when a page says `idle` (above) |
 | `input_left` | a message the engine pasted and did not submit may still be in the input line (below) | says that it is there, not sent, and what to do: open the terminal and press Enter to send it, or erase it |
 | `stale_reference` | the process of the pane ended; a question is held; `epoch` is not the view's, the view started again since `afterSeq` or is not `live`; or a question appeared or changed after `afterSeq` | reads the view and shows it; the message stays in its field |
 | `invalid_params` | nothing is left of the text, or what would be typed is longer than one input piece (`inputChunkBytes`) | says so |
@@ -712,8 +741,13 @@ never read the wire.
   held), unless the person chose the terminal for that pane (`PaneFaceStore`, kept on the device);
   otherwise the terminal. A pane that runs a harness waits for the first answer before it shows
   either.
-- **Typing.** `renderedInputBlock` names what stops a view from typing (section 5);
-  `sendRenderedMessage` and `interruptRenderedTurn` type nothing while it names something.
+- **Typing.** `renderedMessageBlock` names what stops a view from sending a message and
+  `renderedInputBlock` what stops it from typing the stop key (section 5); `sendRenderedMessage`
+  and `interruptRenderedTurn` do nothing while theirs names something. `sendRenderedMessage` asks
+  `pane.view.say`; what became of a message that is not in the pane is
+  `renderedViews.message(of:)`, which the view says beside the field. A `pane.view.changed` while
+  a message waits reads the view even when its `state` and `lastSeq` did not change, since a
+  harness back at its prompt changes neither.
 - **The size.** `PaneSizeClaims` (`EngineClient.paneSizes`) claims the screen's grid while a view
   shows the terminal and releases it when the last one stops, one request at a time per pane. It
   releases nothing another device holds and asks a release that failed again until it goes
@@ -743,10 +777,10 @@ the visit.
   over the composer with its options; a question with none says to answer in the terminal and
   offers the button. `truncated` messages and `earlier` history say the terminal or the computer
   has the rest, and `mayBeIncomplete` says so.
-- **The composer** types a message into the pane and takes dictation, under the rule of section 5:
-  when something blocks typing it says what, and offers "Type in the terminal" where the terminal
-  would take it (`RenderedComposerState`). It offers stop while the pane's turn runs and nothing is
-  typed.
+- **The composer** sends a message to the pane and takes dictation, under the rule of section 5:
+  when something blocks it, or a message was not typed, it says why, and offers "Type in the
+  terminal" where the terminal would take it (`RenderedComposerState`). A message that waits says
+  so and offers "Don't send". It offers stop while the pane's turn runs and nothing is typed.
 - **The terminal** face sizes the pane to the screen (section 6) as soon as it appears, because a
   scaled-down grid of the computer's size is not readable on a phone, unless the person chose the
   computer's size in the pane's menu; it says which device holds the size when another does. That

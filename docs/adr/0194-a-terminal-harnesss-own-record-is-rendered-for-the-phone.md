@@ -105,7 +105,9 @@ nothing:
   into what is on the screen now.
 
 A busy harness is refused with `harness_busy`, which the client can retry, so a message written on
-the phone while the agent works is sent when its turn ends. No hook tells an interrupt, so after
+the phone while the agent works is sent when its turn ends. The wait has no time limit while the
+view is shown and connected with the message and its "Don't send" on screen, as the harness's own
+queued messages have none; anything else that ends it is said. No hook tells an interrupt, so after
 one the screen says when the prompt is back, empty and with no turn running. It costs refusals that
 are not needed: after a command that runs no turn or a draft at the computer, the phone waits for
 the next turn end.
