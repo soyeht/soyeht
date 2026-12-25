@@ -159,6 +159,7 @@
       #expect(route.targets.map(\.engineId) == ["e0", "e2"])
       #expect(route.targets.map(\.party.peer.name) == ["Studio", "Laptop"])
       #expect(sheet(box) == ["Studio", "Laptop"])
+      #expect(MoveSheetEntry.model(for: "p", in: box)?.sheet.source == "Linux box")
     }
 
     @Test func finishAsksTheMachineTheBannerFoundAndTheOneInView() async throws {

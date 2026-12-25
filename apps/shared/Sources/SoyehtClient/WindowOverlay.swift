@@ -52,6 +52,8 @@ public enum WindowCommand: Equatable, Sendable {
   func paneStays(selected: Bool)
   /// What drew it is out of the window, a moment later.
   func overlayLeft(_ overlay: WindowOverlay)
+  /// The menu of a pane is up and has the keys.
+  func paneMenuOpened()
   /// The menu of a pane is gone. The form of a new one has the keys again, unless a pane has them.
   func paneMenuClosed()
 }

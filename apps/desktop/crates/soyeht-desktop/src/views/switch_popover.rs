@@ -26,7 +26,7 @@ use soyeht_client::{
     catalogue::{self, ModelState},
     harness_picker, switch,
 };
-use soyeht_protocol::{ConfigOption, HarnessInfo, Pane};
+use soyeht_protocol::{ConfigOption, HarnessInfo, Pane, client_policy};
 use std::rc::Rc;
 
 impl Workbench {
@@ -358,7 +358,7 @@ fn model_notes(
                 .child(div().flex_1().child("The models could not be loaded."))
                 .child(
                     role_button(palette, id("retry-models", &harness), Role::Secondary)
-                        .child("Retry")
+                        .child(client_policy::RETRY)
                         .own_press()
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.retry_catalogue(&harness, cx)

@@ -44,7 +44,7 @@ struct SkillsPreferencesPanel: View {
       }
     }
     .task { await run { try await client.loadSkills(workspaceId: nil) } }
-    .sheet(isPresented: $drafting) { SkillDraftSheet(client: client, isPresented: $drafting) }
+    .appSheet(isPresented: $drafting) { SkillDraftSheet(client: client, isPresented: $drafting) }
     .confirmationDialog(
       "Delete the skill \u{201C}\(pendingDelete?.name ?? "")\u{201D} and its folder?",
       isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })

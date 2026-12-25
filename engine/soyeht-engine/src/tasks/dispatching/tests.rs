@@ -7,6 +7,7 @@ use soyeht_protocol::{Attempt, Comment, TaskMove, TaskState, event, limits};
 use soyeht_ptyd::wire::{Instance, Request, Response};
 use std::sync::{Arc, Mutex};
 
+mod moved_away;
 mod retry;
 mod worktree_step;
 

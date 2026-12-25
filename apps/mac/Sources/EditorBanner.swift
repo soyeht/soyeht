@@ -44,7 +44,7 @@ private struct EditorDiscardSheet: ViewModifier {
   let view: EditorFileView?
 
   func body(content: Content) -> some View {
-    content.sheet(
+    content.appSheet(
       isPresented: Binding(
         get: { view?.asksToDiscard == true }, set: { if !$0 { answer(discards: false) } })
     ) {

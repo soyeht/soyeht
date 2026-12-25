@@ -12,14 +12,10 @@ use std::{
 /// What a person is told when `git` is not started. It names the cause and the way out, and
 /// says Soyeht did not open the installer.
 pub const GIT_UNAVAILABLE_MESSAGE: &str = "Git is not available on this computer. Soyeht did not start it, because on a Mac without the Command Line Tools that opens the system installer. Install Git or the Command Line Tools when you choose, then try again.";
-/// Fails with [`Error::GitUnavailable`] when `git` cannot run on this machine, without
-/// starting it. On a Mac without the Command Line Tools, starting `/usr/bin/git` opens the
-/// system installer, so every path that starts `git`, or a program that starts it, calls this
-/// first (or uses [`run_git`]).
-pub fn require_git() -> Result<()> {
-    require_git_with(&Probe::system())
-}
-
+/// Fails with [`Error::GitUnavailable`] when the `git` that `probe` looks for cannot run on this
+/// machine, without starting it. On a Mac without the Command Line Tools, starting `/usr/bin/git`
+/// opens the system installer, so every path that starts `git`, or a program that starts it, calls
+/// this first (or uses [`run_git_with`]).
 pub fn require_git_with(probe: &Probe) -> Result<()> {
     match probe.availability() {
         Availability::Available => Ok(()),
@@ -27,12 +23,8 @@ pub fn require_git_with(probe: &Probe) -> Result<()> {
     }
 }
 
-/// [`run`] for a `git` command, after [`require_git`].
-pub fn run_git(command: Command, limits: Limits) -> Result<Output> {
-    run_git_with(&Probe::system(), command, limits)
-}
-
-/// [`run_git`] with the `git` that `probe` looks for.
+/// [`run`] for a `git` command, after [`require_git_with`]: the `git`, and every program it
+/// starts, are looked up on the probe's search path.
 pub fn run_git_with(probe: &Probe, command: Command, limits: Limits) -> Result<Output> {
     run(on_probe(probe, command)?, limits)
 }
@@ -162,11 +154,6 @@ impl ReadOnlyGit {
             settings,
             environment,
         })
-    }
-
-    /// [`prepare_with`](Self::prepare_with) for this machine's `git`.
-    pub fn prepare(repository: &Path, limits: Limits) -> Result<Self> {
-        Self::prepare_with(&Probe::system(), repository, limits)
     }
 
     /// A `git` command for the repository, with no arguments yet.

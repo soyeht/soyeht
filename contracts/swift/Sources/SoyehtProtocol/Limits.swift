@@ -56,6 +56,8 @@ public enum ProtocolLimits {
     /// The longest path a client links as a file reference in text (`path:line`). It bounds the clients' detector; the engine does not enforce it, and `file.open` takes the path the schema allows.
     public static let editorPathBytes = 4096
     public static let diagnosticMessageChars = 4096
+    /// The longest name (in characters) of a symbol of a file: the `maxLength` of `FileSymbol.name`. The engine cuts a longer one, with a `…` as its last character.
+    public static let fileSymbolNameChars = 512
     public static let editorSearchResults = 500
     public static let editorHistoryVersions = 200
     public static let editorHistoryBytes = 52428800

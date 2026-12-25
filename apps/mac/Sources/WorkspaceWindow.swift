@@ -35,8 +35,8 @@ struct WorkspaceWindow: View {
     .background(MacTheme.window).foregroundStyle(MacTheme.ink).buttonStyle(.plain)
     .environment(\.terminalKeyboardInputEnabled, menu.keyboardOverlay == nil)
     .environment(\.askToClosePane, askToClosePane)
-    .sheet(isPresented: $showPairing, onDismiss: { client.clearPairCode() }) { pairing }
-    .sheet(isPresented: $addingMachine) {
+    .appSheet(isPresented: $showPairing, onDismiss: { client.clearPairCode() }) { pairing }
+    .appSheet(isPresented: $addingMachine) {
       AddMachineSheet(machines: machines, close: { addingMachine = false })
     }
     .projectTrustSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
@@ -592,16 +592,19 @@ struct WorkspaceWindow: View {
     navigation.select(destination)
   }
   private var pairing: some View {
-    ScrollView { pairingContent }.macSheetSurface(.pairing).closesOnEscape { showPairing = false }
+    ScrollView { pairingContent }.macSheetSurface(.pairing).closesOnEscape(closePairing)
   }
   private var pairingContent: some View {
     VStack(spacing: 20) {
       Text(PairingCopy.continueTitle).font(
         MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
       let guidance = client.pairingGuidance
-      Text(guidance.text)
-        .multilineTextAlignment(.center)
-        .foregroundStyle(guidance.isProblem ? MacTheme.danger : MacTheme.secondary)
+      let window = client.pairingSheetCode
+      if window != .failed {
+        Text(guidance.text)
+          .multilineTextAlignment(.center)
+          .foregroundStyle(guidance.isProblem ? MacTheme.danger : MacTheme.secondary)
+      }
       if let code = client.pairCode, let image = qr(code.qr ?? code.uri) {
         Image(nsImage: image).interpolation(.none).resizable().frame(width: 260, height: 260)
           .padding(MacTheme.Space.x16)
@@ -609,13 +612,15 @@ struct WorkspaceWindow: View {
             MacTheme.onAccent, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
         Text("Code valid for 10 minutes.").font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.secondary)
-      } else {
+      } else if window != .failed {
         ProgressView().frame(width: 292, height: 292)
       }
+      SheetFailureText(client.pairingStart, style: MacTheme.agentConversation)
+      SheetFailureText(client.pairingFailure, style: MacTheme.agentConversation)
       if let request = client.pairRequests.first {
         PairApprovalView(request: request) { approve in
-          client.decidePairing(request, approve: approve)
-          if approve { showPairing = false }
+          client.decidePairing(request, approve: approve, from: client.pairingFailure)
+          if approve { closePairing() }
         }
       }
       if !client.devices.isEmpty {
@@ -631,14 +636,22 @@ struct WorkspaceWindow: View {
           }
         }.padding(.vertical, 12)
       }
-      Button("Close") { showPairing = false }.buttonStyle(.floatingSecondary)
+      Button("Close", action: closePairing).buttonStyle(.floatingSecondary)
     }.padding(32).frame(maxWidth: .infinity).foregroundStyle(
       MacTheme.ink
     )
     .questionSheet(deviceToRevoke == nil ? nil : .revokingDevice) { answer in
-      if answer == .confirm, let id = deviceToRevoke { client.revokeDevice(id) }
+      if answer == .confirm, let id = deviceToRevoke {
+        client.revokeDevice(id, from: client.pairingFailure)
+      }
       deviceToRevoke = nil
     }
+  }
+
+  private func closePairing() {
+    // Before the sheet leaves the screen, while it can still be told apart from one that stays.
+    client.closePairingSheet()
+    showPairing = false
   }
 
   private var phoneWorkspace: some View {

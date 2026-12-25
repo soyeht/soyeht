@@ -92,7 +92,7 @@ struct AgentComposer<HarnessControl: View>: View {
     .onAppear { dictation.onTranscript = insert }
     .endsDictationUnderCover(dictation)
     #if os(macOS)
-      .sheet(isPresented: $showingRace) {
+      .appSheet(isPresented: $showingRace) {
         if let workspaceId = pane?.workspaceId {
           HarnessRaceSheet(
             client: client, workspaceId: workspaceId, prompt: prompt, style: style,

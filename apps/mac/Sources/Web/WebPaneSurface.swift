@@ -296,7 +296,7 @@ private struct WebNavigationBar: View {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [.png]
     panel.nameFieldStringValue = "screenshot.png"
-    guard panel.runModal() == .OK, let url = panel.url else { return }
+    guard panel.runModalLettingQuit() == .OK, let url = panel.url else { return }
     try data.write(to: url, options: .atomic)
   }
 
