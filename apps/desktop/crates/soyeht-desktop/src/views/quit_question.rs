@@ -1,4 +1,4 @@
-//! The question before a quit loses what was typed (contract 09, item 14c), over everything else
+//! The question before a quit loses what was typed (contract 09, item 14a), over everything else
 //! of the window. Keeping the app open is the primary answer, which Return and Escape give.
 
 use super::{cards::Role, prelude::*, sheet, trust_prompt::sheet_extent};
