@@ -11,7 +11,7 @@
   /// The engine's side of one file: it applies writes, and answers reads from the text it then
   /// has, as `file.read` does.
   @MainActor final class TextEngine {
-    let client = EngineClient(socket: "/tmp/sn-editor-caret/engine.sock")
+    let client: EngineClient
     private(set) var lines: [String]
     private(set) var revision = 1
     /// What every write is answered with, when the engine does not take it.
@@ -25,7 +25,12 @@
     /// Another program wrote the file while it had a draft.
     var conflicted = false
 
-    init(_ text: String, opened: UInt32 = 200) throws {
+    /// `onPhone`: the client is the iPhone's, whose Mac this engine is on.
+    init(_ text: String, opened: UInt32 = 200, onPhone: Bool = false) throws {
+      client =
+        onPhone
+        ? EngineClient(credential: try savedAccess())
+        : EngineClient(socket: "/tmp/sn-editor-caret/engine.sock")
       lines = text.components(separatedBy: "\n")
       client.connected = true
       client.connectionActor = Actor(role: .human_local, client: "test")

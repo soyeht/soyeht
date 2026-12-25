@@ -141,10 +141,10 @@ extension EngineClient {
   /// Reads what a pane shows besides the text: the count, the elements, the scenes, the slides.
   /// Nil when the document is past what the engine reads, which the pane says in place, and when
   /// its text went on changing, for which it is asked again once it is still. Neither is a failure.
-  /// While the engine refuses what was typed it is the structure of the page on screen, if any.
+  /// While the engine refuses what was typed it is the kept structure of the page on screen.
   @discardableResult
   public func loadWritingStructure(fileId: String) async throws -> WritingStructureResult? {
-    if holdsRefusedEdits(fileId) { return writingDocuments[fileId]?.structure }
+    if holdsRefusedEdits(fileId), let kept = writingDocuments[fileId]?.structure { return kept }
     do {
       let result: WritingStructureResult = try await withWritingRevision(fileId) { revision in
         let value = try await self.request(

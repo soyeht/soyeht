@@ -290,8 +290,10 @@ public final class EngineClient {
       attentionByWorkspace = [:]
       paneLoops = [:]
       for replica in replicas { replica.reset() }
-      editorFiles = [:]
-      writingDocuments = [:]
+      // Text the engine never got is only here, so its page stays, with the structure it is drawn
+      // from: refused on the next connection, it has to be on screen to be copied.
+      editorFiles = editorFiles.filter { hasUnacknowledgedEdits($0.key) }
+      writingDocuments = writingDocuments.filter { hasUnacknowledgedEdits($0.key) }
       webPanes = [:]
       localServers = []
       terminalOutput?(Data(), true)

@@ -340,6 +340,8 @@ extension EngineClient {
     guard let page = try await readHeldEditorPage(fileId) else {
       throw ClientFailure.editorCommand(ClientPolicy.editorDiscardFailed)
     }
+    // Another discard was done during the read: what waits now was typed after it.
+    guard editorWriteQueues[fileId]?.halt == .refused else { return }
     editorWriteQueues[fileId] = nil
     updateEditor(fileId) {
       $0.refusal = nil

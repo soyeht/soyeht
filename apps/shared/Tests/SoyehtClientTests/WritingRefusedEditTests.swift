@@ -10,8 +10,10 @@
   // pauses.
 
   /// "abc" is in the file.
-  @MainActor private func writingPane(_ kind: WritingSurfaceKind) async throws -> WritingSurface {
-    let pane = try WritingSurface("", kind)
+  @MainActor private func writingPane(
+    _ kind: WritingSurfaceKind, onPhone: Bool = false
+  ) async throws -> WritingSurface {
+    let pane = try WritingSurface("", kind, onPhone: onPhone)
     pane.engine.mode = .writing
     pane.engine.client.disconnect()
     try await pane.engine.connect()
@@ -32,14 +34,17 @@
   }
 
   /// "abc" is in the file, " and more" was typed after the connection ended, and another program
-  /// wrote the file before the next one.
+  /// wrote the file before the next one. The iPhone shows no pane without a connection, so there
+  /// it was typed right before, and never sent.
   @MainActor private func paneWithTextTypedOnAnotherFile(
-    _ kind: WritingSurfaceKind
+    _ kind: WritingSurfaceKind, onPhone: Bool = false
   ) async throws -> (pane: WritingSurface, client: EngineClient) {
-    let pane = try await writingPane(kind)
+    let pane = try await writingPane(kind, onPhone: onPhone)
     let client = pane.engine.client
-    client.disconnect()
+    try await client.loadWritingStructure(fileId: "file-1")
+    if !onPhone { client.disconnect() }
     try pane.type(" and more")
+    if onPhone { client.disconnect() }
     pane.engine.rewriteUnseen(["theirs"])
     try await pane.engine.connect()
     try await until { pane.engine.view?.refusal != nil }
@@ -85,15 +90,18 @@
 
   /// Text typed without a connection on a file another program wrote meanwhile stays on screen, to
   /// be copied, and only the button that discards it loads the file's.
-  @MainActor @Test(arguments: WritingSurfaceKind.allCases)
-  func whatWasTypedOnAFileThatChangedStaysUntilItIsDiscarded(kind: WritingSurfaceKind) async throws
-  {
-    let (pane, client) = try await paneWithTextTypedOnAnotherFile(kind)
+  @MainActor @Test(arguments: WritingSurfaceKind.allCases, [false, true])
+  func whatWasTypedOnAFileThatChangedStaysUntilItIsDiscarded(
+    kind: WritingSurfaceKind, onPhone: Bool
+  ) async throws {
+    let (pane, client) = try await paneWithTextTypedOnAnotherFile(kind, onPhone: onPhone)
     func structure() -> String? {
       client.writingDocuments["file-1"]?.structure?.document.file.revision
     }
     let kept = structure()
     #expect(pane.source == "abc and more")
+    // What a pane that is made again shows, as the one of the iPhone is.
+    #expect(pane.engine.view?.viewport?.lines.map(\.text) == ["abc and more"])
     #expect(pane.engine.text == "theirs")
     #expect(client.problem == nil, "the pane says it, not an alert")
     let said = "\(ClientPolicy.editorEditsStale) \(ClientPolicy.editorEditsPaused)"
@@ -140,6 +148,37 @@
     try pane.type("!")
     try await pane.settle()
     #expect(pane.engine.text.contains("!") && pane.engine.text == pane.source)
+  }
+
+  /// Without a structure a screenplay and a presentation show nothing, so the engine is asked.
+  @MainActor @Test func aPausedPaneThatHasNoStructureAsksForOne() async throws {
+    let (_, client) = try await paneWithTextTypedOnAnotherFile(.screenplay)
+    client.writingDocuments["file-1"]?.structure = nil
+    #expect(try await client.loadWritingStructure(fileId: "file-1") != nil)
+  }
+
+  /// The person confirms twice while the file is read slowly, and types after the first one is
+  /// done: the second gives up nothing of that.
+  @MainActor @Test func aSecondDiscardTakesNothingTypedAfterTheFirst() async throws {
+    let (pane, client) = try await paneWithTextTypedOnAnotherFile(.text)
+    let read = HeldRead()
+    pane.engine.beforeRead = { _ in try await read.hold() }
+    let second = Task { try await client.discardRefusedEditorEdits("file-1") }
+    try await until { read.isAsked }
+    pane.engine.beforeRead = nil
+    try await client.discardRefusedEditorEdits("file-1")
+    try pane.draw()
+    #expect(pane.source == "theirs")
+
+    // The letter waits for the engine when the slow read ends.
+    pane.engine.refusal = .timeout
+    try pane.type("!")
+    read.resume()
+    try await second.value
+    #expect(client.hasUnacknowledgedEdits("file-1"))
+    pane.engine.refusal = nil
+    try await until { !client.hasUnacknowledgedEdits("file-1") }
+    #expect(pane.engine.text.contains("!"))
   }
 
   /// The text view of the Mac is only read then, and its text can still be selected, to be copied.
