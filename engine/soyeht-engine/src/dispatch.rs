@@ -4,6 +4,7 @@ use crate::{
     core::Core,
     editor::{self, project_tree},
     errors::{self, Result},
+    folder_list,
     model::{self, Connected},
     moves,
     outbox::Outbox,
@@ -387,12 +388,9 @@ impl Core {
                     ));
                 }
                 let value = previous.result;
-                if uses_native_rpc_result(method) {
-                    return self
-                        .native_rpc_result(connection, request_id.clone(), method, params, value)
-                        .map(Some);
-                }
-                return Ok(Some(Outcome::Reply(value)));
+                return self
+                    .answered(connection, request_id.clone(), method, params, value)
+                    .map(Some);
             }
         }
         Ok(None)
@@ -475,6 +473,7 @@ impl Core {
             m if editor::shows_a_page(m) => return editor::file_page(self, connection, m, params),
             m if project_tree::handles(m) => return self.project_tree(connection, m, params),
             method::PROJECT_FOLDER_CREATE => project_folder::create(self, connection, params)?,
+            method::FOLDER_LIST => return folder_list::request(params),
             method::PROJECT_ENTRY_RENAME | method::PROJECT_ENTRY_DELETE => {
                 return self.project_entry_request(connection, method, params, None);
             }
@@ -513,10 +512,7 @@ impl Core {
             }
             _ => return Err(errors::invalid("Method unavailable")),
         };
-        if uses_native_rpc_result(method) {
-            return self.native_rpc_result(connection, request_id, method, params, result);
-        }
-        Ok(Outcome::Reply(result))
+        self.answered(connection, request_id, method, params, result)
     }
 
     fn snapshot_section(&mut self, section: &str) -> Result<Value> {
@@ -701,6 +697,7 @@ impl Core {
             EngineCapability::SessionMove,
             EngineCapability::ViewSay,
             EngineCapability::ConflictChoice,
+            EngineCapability::FolderList,
         ];
         if self.push.enabled() {
             offered.push(EngineCapability::Push);

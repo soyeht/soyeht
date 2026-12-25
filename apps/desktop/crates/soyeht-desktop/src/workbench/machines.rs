@@ -6,6 +6,8 @@
 //! machine in view and on no other.
 
 pub(crate) mod form;
+#[cfg(test)]
+mod listing;
 mod press;
 mod unseen;
 
@@ -118,14 +120,16 @@ impl Parked {
         // leaves the view must not keep a sheet open that nothing draws.
         self.state.close_avatar_settings();
         // What is open about a machine's ids (a harness whose status is explained, a skill being
-        // made, an avatar sheet, text being composed, a field waiting for the keyboard) is of the
-        // machine that was in view: it is closed, not carried over to one it does not belong to.
+        // made, an avatar sheet, a folder picker, text being composed, a field waiting for the
+        // keyboard) is of the machine that was in view: it is closed, not carried over to one it
+        // does not belong to.
         let prefs = &mut window.prefs;
         prefs.status_open = None;
         prefs.mode_menu = None;
         prefs.skill_form = None;
         prefs.skill_to_delete = None;
         window.avatar_ui = None;
+        window.folder_choice = None;
         window.preedit = None;
         window.field_request = None;
     }
@@ -549,6 +553,8 @@ pub(crate) mod testing {
     use soyeht_protocol::{EngineCapability, EventName};
     use std::path::PathBuf;
 
+    pub(crate) use super::listing::{empty_listing_snapshot, last_ticket, listing_window};
+
     /// This computer alone, with nothing to reach.
     pub(super) fn replayed() -> Set {
         let (engine, unreached) = Engine::start(PathBuf::from("no-engine.sock"));
@@ -585,6 +591,12 @@ pub(crate) mod testing {
             }))],
             ..Snapshot::default()
         }
+    }
+
+    /// Lets `time` pass on the clock of the test, with what the window does meanwhile.
+    pub(crate) fn pass(cx: &mut gpui::TestAppContext, time: std::time::Duration) {
+        cx.executor().advance_clock(time);
+        cx.run_until_parked();
     }
 
     /// What the engine of the machine in view tells the window.

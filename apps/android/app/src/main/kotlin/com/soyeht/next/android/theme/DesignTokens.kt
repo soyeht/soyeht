@@ -487,7 +487,6 @@ object Layout {
     const val switchConfigurationHeight: Float = 132.0f
     const val searchFieldHeight: Float = 32.0f
     const val modelFieldHeight: Float = 30.0f
-    const val newTaskSheetTopInset: Float = 47.0f
     const val taskDot: Float = 6.0f
     const val newTaskSheetWidth: Float = 560.0f
     const val taskListMinimumWidth: Float = 960.0f

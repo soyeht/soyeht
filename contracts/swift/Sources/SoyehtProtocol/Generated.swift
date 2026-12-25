@@ -167,12 +167,13 @@ public enum ErrorKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterab
     case `move_refused`
     case `terminal_only`
     case `harness_busy`
+    case `folder_unanswered`
     case `sender_unidentified`
     case `connection_limit_reached`
     case `input_left`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [ErrorKind] = [.`not_found`, .`invalid_params`, .`unauthorized`, .`forbidden_role`, .`pane_busy`, .`task_has_owner`, .`transition_refused`, .`stale_version`, .`idempotency_conflict`, .`harness_unavailable`, .`needs_login`, .`cursor_too_old`, .`resync_required`, .`slow_consumer`, .`protocol_version_unsupported`, .`disk_full`, .`ptyd_unavailable`, .`stale_engine_generation`, .`internal_error`, .`snapshot_too_large`, .`engine_identity_changed`, .`stale_attempt`, .`dependency_cycle`, .`dependency_open`, .`rate_limited`, .`stale_reference`, .`human_took_over`, .`web_host_unavailable`, .`navigation_refused`, .`writing_kind_refused`, .`writing_limit_exceeded`, .`writing_sidecar_conflict`, .`writing_line_not_found`, .`writing_scene_not_found`, .`writing_section_refused`, .`harness_switch_failed`, .`attachment_limit_exceeded`, .`platform_unsupported`, .`git_unavailable`, .`file_not_text`, .`file_too_large`, .`adapter_not_acknowledged`, .`workspace_folder_missing`, .`push_unavailable`, .`ink_unsupported`, .`ink_language_unavailable`, .`ink_limit_exceeded`, .`ink_recognition_failed`, .`pairing_code_invalid`, .`too_many_open_files`, .`move_refused`, .`terminal_only`, .`harness_busy`, .`sender_unidentified`, .`connection_limit_reached`, .`input_left`]
+    public static let allCases: [ErrorKind] = [.`not_found`, .`invalid_params`, .`unauthorized`, .`forbidden_role`, .`pane_busy`, .`task_has_owner`, .`transition_refused`, .`stale_version`, .`idempotency_conflict`, .`harness_unavailable`, .`needs_login`, .`cursor_too_old`, .`resync_required`, .`slow_consumer`, .`protocol_version_unsupported`, .`disk_full`, .`ptyd_unavailable`, .`stale_engine_generation`, .`internal_error`, .`snapshot_too_large`, .`engine_identity_changed`, .`stale_attempt`, .`dependency_cycle`, .`dependency_open`, .`rate_limited`, .`stale_reference`, .`human_took_over`, .`web_host_unavailable`, .`navigation_refused`, .`writing_kind_refused`, .`writing_limit_exceeded`, .`writing_sidecar_conflict`, .`writing_line_not_found`, .`writing_scene_not_found`, .`writing_section_refused`, .`harness_switch_failed`, .`attachment_limit_exceeded`, .`platform_unsupported`, .`git_unavailable`, .`file_not_text`, .`file_too_large`, .`adapter_not_acknowledged`, .`workspace_folder_missing`, .`push_unavailable`, .`ink_unsupported`, .`ink_language_unavailable`, .`ink_limit_exceeded`, .`ink_recognition_failed`, .`pairing_code_invalid`, .`too_many_open_files`, .`move_refused`, .`terminal_only`, .`harness_busy`, .`folder_unanswered`, .`sender_unidentified`, .`connection_limit_reached`, .`input_left`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
@@ -229,6 +230,7 @@ public enum ErrorKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterab
         case "move_refused": self = .`move_refused`
         case "terminal_only": self = .`terminal_only`
         case "harness_busy": self = .`harness_busy`
+        case "folder_unanswered": self = .`folder_unanswered`
         case "sender_unidentified": self = .`sender_unidentified`
         case "connection_limit_reached": self = .`connection_limit_reached`
         case "input_left": self = .`input_left`
@@ -290,6 +292,7 @@ public enum ErrorKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterab
         case .`move_refused`: "move_refused"
         case .`terminal_only`: "terminal_only"
         case .`harness_busy`: "harness_busy"
+        case .`folder_unanswered`: "folder_unanswered"
         case .`sender_unidentified`: "sender_unidentified"
         case .`connection_limit_reached`: "connection_limit_reached"
         case .`input_left`: "input_left"
@@ -6664,6 +6667,28 @@ public struct ProjectFolderCreateResult: Codable, Sendable {
     }
 }
 
+public struct FolderListParams: Codable, Sendable {
+    public var `path`: String?
+    public var `name`: String?
+    public init(`path`: String? = nil, `name`: String? = nil) {
+        self.`path` = `path`
+        self.`name` = `name`
+    }
+}
+
+public struct FolderListResult: Codable, Sendable {
+    public var `path`: String
+    public var `parent`: String?
+    public var `folders`: [String]
+    public var `truncated`: Bool
+    public init(`path`: String, `parent`: String? = nil, `folders`: [String], `truncated`: Bool) {
+        self.`path` = `path`
+        self.`parent` = `parent`
+        self.`folders` = `folders`
+        self.`truncated` = `truncated`
+    }
+}
+
 public struct ProjectEntryRenameParams: Codable, Sendable {
     public var `workspaceId`: Id
     public var `from`: String
@@ -7326,6 +7351,7 @@ public enum EngineCapability: String, Codable, Sendable, CaseIterable {
     case `session_move` = "session-move"
     case `view_say` = "view-say"
     case `conflict_choice` = "conflict-choice"
+    case `folder_list` = "folder-list"
 }
 
 public enum WebInteractionMode: String, Codable, Sendable, CaseIterable {
@@ -10291,6 +10317,7 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case fileFormat = "file.format"
     case projectTreeList = "project.tree.list"
     case projectTreeWatch = "project.tree.watch"
+    case folderList = "folder.list"
     case projectFolderCreate = "project.folder.create"
     case projectEntryCreate = "project.entry.create"
     case projectEntryRename = "project.entry.rename"

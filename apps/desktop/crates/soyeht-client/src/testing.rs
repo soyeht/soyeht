@@ -83,6 +83,20 @@ pub fn listing(path: &str, entries: &[(&str, bool)]) -> soyeht_protocol::Project
     .unwrap()
 }
 
+/// The listing of the folder `path` under `parent`, as `folder.list` answers.
+pub fn folders(
+    path: &str,
+    parent: Option<&str>,
+    names: &[&str],
+) -> soyeht_protocol::FolderListResult {
+    soyeht_protocol::FolderListResult {
+        path: path.to_owned(),
+        parent: parent.map(str::to_owned),
+        folders: names.iter().map(|name| (*name).to_owned()).collect(),
+        truncated: false,
+    }
+}
+
 /// A file of `contracts/vectors`: the cases the Mac client and this one both pass.
 pub fn vector(name: &str) -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -112,7 +126,9 @@ pub fn millis(value: &Value) -> Vec<u128> {
 
 /// The cases listed under `key` in a file of `contracts/vectors`.
 pub fn cases(file: &str, key: &str) -> Vec<Value> {
-    vector(file)[key].as_array().unwrap().clone()
+    let cases = vector(file)[key].as_array().unwrap().clone();
+    assert!(!cases.is_empty(), "{file} has no cases of {key}");
+    cases
 }
 
 /// The strings of a JSON array of strings.

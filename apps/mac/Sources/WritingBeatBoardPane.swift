@@ -304,7 +304,7 @@ private struct BeatEditorSheet: View {
       }
     }
     .padding(MacTheme.Space.x18).macSheetSurface(.ideaEditor)
-    .onDisappear { failure.close() }
+    .closesOnEscape { failure.close { dismiss() } }.onDisappear { failure.close() }
   }
 
   private var categoryPicker: some View {

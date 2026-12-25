@@ -308,6 +308,7 @@ struct WritingScreenplayPane: View {
       .background(MacTheme.face)
       .accessibilityElement(children: .contain)
       .accessibilityLabel("Screenplay elements")
+      .ignoresStrayKeys()
     }
     .accessibilityLabel("Screenplay element")
     .accessibilityIdentifier("writing-screenplay-element-\(pane.paneId)")

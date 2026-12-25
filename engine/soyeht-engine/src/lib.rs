@@ -24,6 +24,7 @@ mod experiment_export;
 #[cfg(test)]
 mod failed_commits_tests;
 mod file_events;
+mod folder_list;
 mod frames;
 pub mod hooks;
 mod immutable_file;

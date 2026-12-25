@@ -389,7 +389,6 @@
     "switchConfigurationHeight": 132,
     "searchFieldHeight": 32,
     "modelFieldHeight": 30,
-    "newTaskSheetTopInset": 47,
     "taskDot": 6,
     "newTaskSheetWidth": 560,
     "taskListMinimumWidth": 960,
@@ -710,6 +709,7 @@
     "webAddressMinimumWidth": 160,
     "pairingQrSide": 260,
     "checkboxSide": 18,
-    "checkboxRadius": 4
+    "checkboxRadius": 4,
+    "folderListHeight": 336
   }
 }

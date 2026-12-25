@@ -400,6 +400,7 @@ only from the engine of its own computer (contract 22, section 7).
 | `settings.set`, `harness.custom.*`, `skills.*` | yes | yes | no | no |
 | `project.trust.set` (trust a folder, contract 18) | yes, in the signed app where the system can attest it (macOS) | yes | no | no |
 | `avatar.*` (the avatar library and a workspace's avatar, contract 19), `project.folder.create` | yes | yes | no | no |
+| `folder.list` (the folders of the engine's machine, to choose a workspace's folder from another computer, contract 22, section 6) | yes | yes | no | no |
 | `task.worktree.clean`, closing web panes | yes | yes | no (web close: own workspace) | no (web close: own workspace) |
 
 **2.5 The local endpoint on Windows (ADR 0086).** Windows has no Unix socket in the
@@ -815,6 +816,8 @@ than its language server is given (contract 09, item 12); the file stays open an
 `too_many_open_files` (the supervisor had no descriptor left to start a pane's process with: the
 person's panes need more open files than the limit of the supervisor allows; the pane that could
 not start says so, and a start may pass when another pane closes, ADR 0169),
+`folder_unanswered` (`folder.list` did not read the folder within `folderListTimeoutSec`; on a Mac
+the engine may be waiting on a permission question on that Mac's screen, contract 22, section 6),
 `sender_unidentified` (`agent.message` from a terminal pane: the engine cannot tell that the binding is the one of the
 pane the command runs in; the message says how to start the harness so that it can send, and nothing is stored,
 contract 29 H6, ADR 0223),

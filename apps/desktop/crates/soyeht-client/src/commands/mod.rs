@@ -111,6 +111,13 @@ pub enum Command {
         workspace_id: String,
         name: String,
     },
+    /// The folders of the engine's machine (`folder.list`): those of the folder `name` inside
+    /// `path`, both optional. The answer (`Event::FolderListed`) carries the ticket.
+    ListFolder {
+        path: Option<String>,
+        name: Option<String>,
+        ticket: u64,
+    },
     RenamePane {
         pane_id: String,
         name: String,
@@ -409,6 +416,10 @@ impl Command {
             Self::LoadHarnesses { .. } => {
                 (!matches!(error, crate::Error::Busy)).then_some(Event::HarnessesFailed)
             }
+            Self::ListFolder { ticket, .. } => Some(Event::FolderListFailed {
+                ticket: *ticket,
+                why: crate::folder_picker::why(error),
+            }),
             Self::SetProjectTrust { .. } => Some(Event::ProjectTrustFailed {
                 refusal: match error {
                     crate::Error::Remote(refusal)
@@ -484,6 +495,7 @@ impl Command {
             Self::SetLayout { .. }
                 | Self::SwitchHarness { .. }
                 | Self::SetProjectTrust { .. }
+                | Self::ListFolder { .. }
                 | Self::Pairing(_)
                 | Self::Avatar(_)
         ) || matches!(self, Self::Editor(crate::editor::EditorCommand::Find { .. }))
@@ -527,6 +539,7 @@ impl Command {
                 | Self::LoadCommands { .. }
                 | Self::LoadReadiness
                 | Self::LoadSupervisor
+                | Self::ListFolder { .. }
         ) || matches!(self, Self::Editor(editor) if editor.is_background())
             || matches!(self, Self::Writing(writing) if writing.is_background())
     }

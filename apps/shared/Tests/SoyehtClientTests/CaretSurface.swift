@@ -19,6 +19,8 @@
     /// Runs before a read is answered, which waits for it and fails when it throws.
     var beforeRead: ((FileReadParams) async throws -> Void)?
     private(set) var reads = 0
+    /// The text of each edit it was sent, taken or not.
+    private(set) var sent: [String] = []
     var history = FakeEditHistory()
     /// The Undo and Redo requests, in order.
     private(set) var replays: [RequestMethod] = []
@@ -102,6 +104,7 @@
         return try .encoded(try page(from: asked.fromLine, count: asked.lineCount))
       case .fileWrite:
         let write = try params.decoded(FileWriteParams.self)
+        sent += write.edits.map(\.text)
         if let refusal { throw refusal }
         #expect(write.baseRevision == "\(revision)")
         guard write.edits.allSatisfy({ FakeEditHistory.fits($0, in: lines) }) else {

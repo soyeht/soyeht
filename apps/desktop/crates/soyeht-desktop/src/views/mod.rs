@@ -39,6 +39,7 @@ pub(crate) use markdown::Replies;
 mod avatar_face;
 mod avatar_settings;
 mod avatar_voice_sections;
+mod folder_picker;
 mod machine_sheet;
 mod machines;
 pub(crate) mod menus;
@@ -185,6 +186,7 @@ impl Render for Workbench {
                 self.prefs_open()
                     .then(|| self.preferences_overlay(palette, window.viewport_size(), cx)),
             )
+            .children(folder_picker::sheet(self, cx))
             .children(self.trust_prompt_sheet(cx, palette))
             .children(move_sheet::move_sheet(self, cx, palette))
             .children(uninstall::question(

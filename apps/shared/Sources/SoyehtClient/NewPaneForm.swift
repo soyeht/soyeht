@@ -132,6 +132,17 @@ public struct NewPaneForm: Equatable, Sendable {
     !submitting && blocker(harnesses: harnesses) == nil
   }
 
+  /// What the form says while it cannot create the pane, or `nil` when it can: Return and the send
+  /// button answer with these words, never with nothing.
+  public func refusal(
+    harnesses: [HarnessInfo], engineAnswers: Bool, choosesFolders: Bool
+  ) -> String? {
+    guard engineAnswers else { return PaneMenuAvailability.waitsForEngine }
+    guard let blocker = blocker(harnesses: harnesses) else { return nil }
+    return blocker == .noFolder && !choosesFolders
+      ? ClientPolicy.machineFolderNotChoosable : blocker.explanation
+  }
+
   /// The line a terminal form shows: what it opens, or why the chosen harness cannot.
   public func terminalNote(harnesses: [HarnessInfo]) -> String {
     let blocked = blocker(harnesses: harnesses)

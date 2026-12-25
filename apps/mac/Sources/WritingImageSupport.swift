@@ -43,6 +43,7 @@ struct WritingAssetImage: View {
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    guard mayAnswerCommandKeys else { return false }
     if keepsPaneArrowChord(event) { return true }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
     let conflictingModifiers: NSEvent.ModifierFlags = [.control, .option, .shift]

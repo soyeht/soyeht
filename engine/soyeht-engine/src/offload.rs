@@ -64,6 +64,24 @@ impl<P: ?Sized> SharedPort<P> {
     }
 }
 
+/// What a request is answered with when its work is late: an internal error saying
+/// the message, or the typed error a client has words for.
+pub(crate) trait Late {
+    fn error(self) -> errors::Error;
+}
+
+impl Late for &'static str {
+    fn error(self) -> errors::Error {
+        errors::internal(self)
+    }
+}
+
+impl Late for errors::Error {
+    fn error(self) -> errors::Error {
+        self
+    }
+}
+
 /// The off-lock part of one request and the step that answers it.
 pub struct Offload {
     /// The reply may come after the replies to the requests behind this one.
@@ -75,14 +93,9 @@ pub struct Offload {
 
 impl Offload {
     /// `apply` always runs once under the lock: with the work's result, or
-    /// with an internal error saying `timeout_message` when the work outlives
-    /// `timeout` or fails. It can release what the request reserved.
-    pub(crate) fn new<T, W, A>(
-        timeout_message: &'static str,
-        timeout: Duration,
-        work: W,
-        apply: A,
-    ) -> Self
+    /// with the error of `late` when the work outlives `timeout` or fails. It
+    /// can release what the request reserved.
+    pub(crate) fn new<T, W, A>(late: impl Late, timeout: Duration, work: W, apply: A) -> Self
     where
         T: Send + 'static,
         W: FnOnce() -> Result<T> + Send + 'static,
@@ -97,7 +110,7 @@ impl Offload {
                 let result = work();
                 answer(&worker_slot, result)
             }),
-            expire: answer(&slot, Err(errors::internal(timeout_message))),
+            expire: answer(&slot, Err(late.error())),
         }
     }
 

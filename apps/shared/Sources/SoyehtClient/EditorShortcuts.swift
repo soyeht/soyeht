@@ -33,6 +33,7 @@ public struct EditorShortcut: Equatable, Sendable {
 
 #if os(macOS)
   import AppKit
+  import SoyehtProtocol
 
   extension EditorShortcut {
     public var modifierFlags: NSEvent.ModifierFlags {
@@ -58,8 +59,35 @@ public struct EditorShortcut: Equatable, Sendable {
     public var onToggleSoftWrap: (() -> Void)?
     /// Runs for `EditorShortcut.discardRefusedEdits`, only while the text cannot be edited.
     public var onDiscardRefusedEdits: (() -> Void)?
+    /// The pane whose text this is, for the keyboard to find it by.
+    public var paneId: String? {
+      didSet { if paneId != oldValue { tellKeyboard() } }
+    }
+
+    open override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      tellKeyboard()
+    }
+
+    private func tellKeyboard() {
+      guard let window, paneId != nil else { return }
+      OverlayKeyboardView.rules.object(forKey: window)?.keyboard?.paneTextShown()
+    }
+
+    /// Opens the find bar for what is selected. Its field is drawn a moment later, and the keys are
+    /// the field's from this call on.
+    public func openFind(
+      _ find: EditorFindController, replace: Bool, selection: SoyehtProtocol.TextRange?
+    ) {
+      let range = selectedRange()
+      let text = range.length > 0 ? (string as NSString).substring(with: range) : nil
+      find.present(replace: replace, selection: selection, selectedText: text)
+      guard let window, window.firstResponder === self else { return }
+      OverlayKeyboardView.rules.object(forKey: window)?.keyboard?.fieldComing()
+    }
 
     public final override func performKeyEquivalent(with event: NSEvent) -> Bool {
+      guard mayAnswerCommandKeys else { return false }
       if window?.firstResponder === self, EditorShortcut.softWrap.matches(event),
         let onToggleSoftWrap
       {

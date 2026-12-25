@@ -273,10 +273,12 @@ watches the disk, keeps history); the app renders and edits.
       holds the line: no later drawing of the pane moves the caret again.
     - A writing pane has no status bar: without a connection, a key for a caret that is not on
       the page is not typed, and the client says so at each key.
-    - A page does not replace text that is being composed. On the Mac an accent of a dead key and
-      the text of an input method stay in the pane until the composition ends, and are then one
-      edit, after the selection they replace is deleted. The edit goes to the caret's place (9e) in
-      the page that waited.
+    - A page does not replace text that is being composed. An accent of a dead key and the text of
+      an input method stay in the pane until the composition ends, and are then one edit, after the
+      selection they replace is deleted. The edit goes to the caret's place (9e) in the page that
+      waited. The iPhone and the iPad send the deletion in the same edit.
+    - What the text view of the iPhone or the iPad changes without asking first (a correction, a
+      chosen candidate) reaches the document as one edit too.
     - A pane that is loaded again (chosen again, a new connection) stays on its page.
     - A screenplay past `writingElements` or `writingScenes`, for which the engine gives no
       structure, says so with those limits in place of the page, and so does a presentation past
