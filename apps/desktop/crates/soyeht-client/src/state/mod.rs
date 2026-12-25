@@ -286,6 +286,23 @@ impl State {
         self.screens.get(pane_id)
     }
 
+    /// The screen of a pane a view is about to show: a replay that waited for it is drawn now
+    /// (ADR 0224).
+    pub fn shown_screen(&mut self, pane_id: &str) -> Option<&TerminalScreen> {
+        let screen = self.screens.get_mut(pane_id)?;
+        screen.draw_whole_replay();
+        Some(screen)
+    }
+
+    /// Draws the history of one pane nobody looks at, if more of it waits than may. Called once in
+    /// each turn of the loop that applies events, so that the loop is held for one history at most.
+    pub fn draw_one_overdue_history(&mut self) {
+        let overdue = self.screens.values_mut().find(|screen| screen.is_overdue());
+        if let Some(screen) = overdue {
+            screen.draw_overdue();
+        }
+    }
+
     pub fn screen_mut(&mut self, pane_id: &str) -> Option<&mut TerminalScreen> {
         self.screens.get_mut(pane_id)
     }

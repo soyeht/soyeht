@@ -77,7 +77,7 @@ impl Workbench {
         (rows, cols): (u16, u16),
         cx: &mut Context<Self>,
     ) {
-        let Some(current) = self.state.screen(pane_id).map(TerminalScreen::size) else {
+        let Some(current) = self.state.shown_screen(pane_id).map(TerminalScreen::size) else {
             return;
         };
         // A view smaller than the least screen the parser holds asks for that screen, so it is

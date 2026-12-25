@@ -291,6 +291,7 @@ impl Workbench {
             let effects = self.state.apply(event);
             self.run_effects(effects);
         }
+        self.state.draw_one_overdue_history();
         if web_panes_may_change {
             self.sync_web();
         }
