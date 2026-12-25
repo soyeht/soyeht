@@ -54,7 +54,7 @@ public enum FileNoticeAction: String, Equatable, Sendable {
 
   public var title: String {
     switch self {
-    case .compareVersions: FileStateWords.compareVersions
+    case .compareVersions: ClientPolicy.editorConflictCompare
     case .saveAgain: ClientPolicy.editorSaveAgain
     }
   }
@@ -82,7 +82,7 @@ extension EditorFileView {
     if file.conflicted {
       notices.append(
         FileNotice(
-          kind: .conflict, text: FileStateWords.conflict,
+          kind: .conflict, text: ClientPolicy.editorConflict,
           actions: canCompare ? [.compareVersions] : []))
     }
     if let text = saveStatus.text {
