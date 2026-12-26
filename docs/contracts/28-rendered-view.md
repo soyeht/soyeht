@@ -542,7 +542,8 @@ While a device holds the size, a `pane.resize` from another client is the size t
 to: the pane keeps the holder's size, the answer says so, and `sizedBy.cols` and `sizedBy.rows`
 become the new size. A `pane.resize` from the holder (a rotation) is the pane's size.
 
-The computer shows a chip on the pane while `sizedBy` is present ("sized by <device> · take back").
+The computer shows a chip in the pane's header while another device holds `sizedBy` ("Sized by
+<device>"); clicking it takes the size back.
 It never scales the grid: the pane changes size and the program draws for the screen that shows it.
 
 ## 7. A question the harness waits on
