@@ -53,6 +53,15 @@ pub(crate) enum Outcome {
     Closed,
 }
 
+/// Why the window stopped waiting on a notification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stop {
+    /// Its request was settled: withdraw the banner from the system where supported.
+    Withdraw,
+    /// Its slot was given to a newer request: stop listening, leave the banner alone.
+    Detach,
+}
+
 /// A notification the system has taken.
 pub(crate) struct Shown(imp::Shown);
 
@@ -62,9 +71,9 @@ pub(crate) fn show(toast: &Toast) -> Result<Shown, Error> {
 }
 
 impl Shown {
-    /// Blocks until the person clicks the notification or it goes away.
-    pub(crate) fn wait(self) -> Outcome {
-        self.0.wait()
+    /// Blocks until the person clicks the notification, it goes away, or `stop` arrives.
+    pub(crate) fn wait(self, stop: async_channel::Receiver<Stop>) -> Outcome {
+        self.0.wait(stop)
     }
 }
 

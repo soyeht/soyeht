@@ -25,6 +25,7 @@ struct WorkspaceWindow: View {
   @State private var selectedUsageProvider: UsageProvider?
   @State private var editorPaletteMode: EditorPaletteMode?
   @State private var slideShow = MacWritingSlideShowCoordinator()
+  @State private var hostWindow = WorkspaceWindowRef()
   var body: some View {
     GeometryReader { geometry in
       workspaceChrome(windowSize: geometry.size)
@@ -98,6 +99,7 @@ struct WorkspaceWindow: View {
       if !up, newPaneFormShown { newPaneDraft = nil }
     }
     .background(EditorDoubleShiftMonitor { showPalette(.everywhere) })
+    .background(WorkspaceWindowReader { hostWindow.window = $0 })
     .environment(
       \.filePathOpenAction,
       FilePathOpenAction(dialect: client.filePathDialect) { workspaceId, reference in
@@ -544,10 +546,18 @@ struct WorkspaceWindow: View {
       attentionNotifications.clearPendingRoute()
       return
     }
+    if let overlay = menu.overlay {
+      if overlay == .editorPalette { editorPaletteMode = nil }
+      menu.close(overlay, choosing: route.paneId)
+    }
+    dropNewPane(choosing: route.paneId)
     navigation.select(.agents)
     client.select(route.paneId)
     NSApp.activate(ignoringOtherApps: true)
-    NSApp.windows.first(where: \.isVisible)?.makeKeyAndOrderFront(nil)
+    if let window = hostWindow.window {
+      if window.isMiniaturized { window.deminiaturize(nil) }
+      window.makeKeyAndOrderFront(nil)
+    }
     attentionNotifications.clearPendingRoute()
   }
   private func openFileReference(workspaceId: String, reference: FilePathReference) {

@@ -113,23 +113,32 @@ public enum AgentAttentionPolicy {
 /// Retaining observed IDs also prevents repeat notices after reconnect.
 public struct AgentAttentionNotificationCursor: Sendable {
   private var observedRequestIds: Set<String> = []
+  private var activeRequestIds: Set<String> = []
   private var seeded = false
 
   public init() {}
 
-  public mutating func newRequests(
+  public mutating func update(
     in requests: [AgentAttentionRequest], connected: Bool
-  ) -> [AgentAttentionRequest] {
-    guard connected else { return [] }
+  ) -> (new: [AgentAttentionRequest], settled: [String]) {
+    guard connected else { return ([], []) }
     let currentIds = Set(requests.map(\.identity))
     guard seeded else {
       observedRequestIds.formUnion(currentIds)
+      activeRequestIds = currentIds
       seeded = true
-      return []
+      return ([], [])
     }
     let new = requests.filter { !observedRequestIds.contains($0.identity) }
+    let settled = activeRequestIds.subtracting(currentIds).sorted()
     observedRequestIds.formUnion(currentIds)
-    return new
+    activeRequestIds = currentIds
+    return (new, settled)
+  }
+
+  /// Whether `identity` is still in the last connected set of pending requests.
+  public func isActive(_ identity: String) -> Bool {
+    activeRequestIds.contains(identity)
   }
 }
 
@@ -158,6 +167,11 @@ public final class AgentAttentionNotificationSettings {
 
   public func shouldPost(appIsActive: Bool) -> Bool {
     enabled && !appIsActive
+  }
+
+  /// Whether the person turned notifications on while the system refuses them.
+  public func isBlockedBySystem(permission: Permission) -> Bool {
+    enabled && permission == .denied
   }
 
   /// What the person told the system about this app's notifications.

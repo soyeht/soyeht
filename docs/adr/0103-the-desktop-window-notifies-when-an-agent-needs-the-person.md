@@ -52,13 +52,15 @@ failure logs its kind only, and a repeat of the same kind is logged once until a
 succeeds again (ADR 0088).
 
 **A click.** Each notification has a thread that shows it, waits for the click and reports to
-the window, which checks that the request is still pending, selects the pane and asks the window
-system to bring the window forward. At most 16 notifications wait at once. On Linux each also owns a
-D-Bus connection and, with `async-io`, an executor thread, so that is up to about 32 threads. A
-slot is released when its thread ends, also when the system call panics (the panic becomes a
-failure report). A notification beyond the limit is not raised and is lost, not deferred: its
-request was already seen, so it is never retried. The skip is logged once until a slot is taken
-again.
+the window, which switches to this computer when another machine is in view, checks that the
+request is still pending, selects the pane and asks the window system to bring the window forward.
+Only this computer's engine raises this computer's notifications (contract 22, section 7). At most
+16 waiting requests hold a slot at once: when a request is settled, its notification is withdrawn
+(on Linux) and its slot is freed; when all 16 slots are taken by waiting requests, the oldest gives
+its slot to the new one. On Windows `notify-rust` cannot wake `wait_for_response` early, so a
+higher bound of 64 caps live threads; a notification beyond that bound is skipped and logged once
+until a thread slot is taken again. A thread slot is released when its thread ends, also when the
+system call panics (the panic becomes a failure report).
 
 ## What it does not do
 

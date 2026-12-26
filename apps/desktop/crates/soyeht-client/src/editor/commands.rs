@@ -91,6 +91,9 @@ pub enum EditorCommand {
         workspace_id: String,
         path: String,
         show_ignored: bool,
+        /// Which view of the tree this listing was asked for; an answer to another view is
+        /// dropped.
+        view: u64,
     },
     Watch {
         workspace_id: String,
@@ -183,7 +186,11 @@ pub enum Failure {
         reason: String,
     },
     /// A folder that could not be listed.
-    List { workspace_id: String, path: String },
+    List {
+        workspace_id: String,
+        path: String,
+        view: u64,
+    },
     /// An open that failed for a reason other than a refusal as text: it is the problem banner's,
     /// and an earlier refusal of the workspace no longer describes what the person tried.
     OpenFailed(String),
@@ -286,7 +293,11 @@ pub enum EditorEvent {
         file: Box<FileDocument>,
     },
     Tabs(EditorTabsListResult),
-    Listed(Box<ProjectTreeListResult>),
+    /// A folder listing, with the view of the tree it was asked for (none when nobody asked).
+    Listed {
+        view: Option<u64>,
+        listing: Box<ProjectTreeListResult>,
+    },
     Found {
         seq: u64,
         file_id: String,
@@ -388,6 +399,7 @@ fn request(command: &EditorCommand, author: &FileAuthor) -> Option<Request> {
             workspace_id,
             path,
             show_ignored,
+            ..
         } => Request::ProjectTreeList(ProjectTreeListParams {
             workspace_id: workspace_id.clone(),
             path: path.clone(),
@@ -475,9 +487,10 @@ fn outcome(command: &EditorCommand, result: Value) -> Result<Option<Event>> {
             file: Box::new(serde_json::from_value::<FileSaveResult>(result)?.file),
         },
         EditorCommand::Tabs { .. } => EditorEvent::Tabs(serde_json::from_value(result)?),
-        EditorCommand::List { .. } => {
-            EditorEvent::Listed(Box::new(serde_json::from_value(result)?))
-        }
+        EditorCommand::List { view, .. } => EditorEvent::Listed {
+            view: Some(*view),
+            listing: Box::new(serde_json::from_value(result)?),
+        },
         EditorCommand::Pin { .. } | EditorCommand::Watch { .. } => return Ok(None),
         EditorCommand::Find { seq, file_id, .. } => EditorEvent::Found {
             seq: *seq,
@@ -575,10 +588,14 @@ pub(crate) fn failure(command: &EditorCommand, error: &Error) -> Option<Event> {
             reason,
         },
         EditorCommand::List {
-            workspace_id, path, ..
+            workspace_id,
+            path,
+            view,
+            ..
         } => Failure::List {
             workspace_id: workspace_id.clone(),
             path: path.clone(),
+            view: *view,
         },
         EditorCommand::Find { seq, file_id, .. } => Failure::Find {
             file_id: file_id.clone(),
