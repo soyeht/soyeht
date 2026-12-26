@@ -241,9 +241,9 @@ pub struct RpcCall {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RpcRun {
-    /// The `result` of every call that has an id, in call order; `null` for a call the server
-    /// answered with an error.
-    Results(Vec<serde_json::Value>),
+    /// The `result` of every call that has an id, in call order; `Err` holds the error message
+    /// for a call the server answered with an error.
+    Results(Vec<Result<serde_json::Value, String>>),
     ToolNotFound,
     Failed,
 }

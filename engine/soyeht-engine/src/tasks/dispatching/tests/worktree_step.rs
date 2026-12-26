@@ -257,3 +257,87 @@ fn a_dispatch_request_and_the_tick_share_one_worktree_job_for_the_attempt() {
         crate::test_paths::remove_after(core, directory);
     }
 }
+
+#[test]
+fn a_created_worktree_is_recorded_on_the_task_even_if_cancelled_before_prompt() {
+    let (mut core, directory, _) = core_waiting_for_a_worktree(0);
+    // No supervisor link: worktree succeeds, pane cannot start yet, then task is cancelled.
+    core.ptyd = None;
+    try_again(&mut core);
+
+    assert_eq!(stage(&core, "A-1"), "worktree_created");
+    let wt = claimed(&core).worktree.expect("worktree recorded on task");
+    assert_eq!(wt.path, "/work/task");
+    assert_eq!(wt.branch, "task/work");
+
+    take_back(
+        &mut core,
+        method::TASK_MOVE,
+        json!({"workspaceId":WORKSPACE,"taskId":"A-1","state":"todo","reason":"cancel"}),
+    );
+    assert_eq!(claimed(&core).worktree, Some(wt));
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn a_worktree_finished_after_the_task_was_cancelled_is_still_recorded_on_the_task() {
+    let (mut core, directory, started) = core_waiting_for_a_worktree(0);
+    let gate = Gate::new("worktree-cancel");
+    let calls = Arc::new(AtomicUsize::new(0));
+    core.worktrees = SharedPort::new(Box::new(GatedWorktrees {
+        gate: gate.clone(),
+        calls,
+    }));
+    core.background = crate::offload::Background::default();
+
+    core.advance_task_dispatches().unwrap();
+    gate.wait_for_arrivals(1);
+    take_back(
+        &mut core,
+        method::TASK_MOVE,
+        json!({"workspaceId":WORKSPACE,"taskId":"A-1","state":"todo","reason":"cancel"}),
+    );
+    // Advancing while unowned closes the reserved pane without starting it in the main folder.
+    core.advance_task_dispatches().unwrap();
+    assert!(core.panes["pane-1"].stored.closed);
+    assert!(started.lock().unwrap().is_empty());
+
+    gate.open();
+    core.background
+        .done_of(&super::super::retry::Step::Worktree.job(&claimed(&core)))
+        .unwrap()
+        .wait(std::time::Duration::from_secs(5));
+    core.apply_background();
+
+    let wt = claimed(&core)
+        .worktree
+        .expect("worktree recorded despite cancellation");
+    assert_eq!(wt.path, "/work/task");
+    assert!(started.lock().unwrap().is_empty());
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn a_subfolder_workspace_opens_its_pane_in_that_subfolder_of_the_worktree_when_present() {
+    let root = std::env::temp_dir().join(format!("sn-subfolder-{}", uuid::Uuid::new_v4()));
+    let repo = root.join("repo");
+    let sub = repo.join("site").join("pages");
+    let wt = root.join("wt");
+    let wt_sub = wt.join("site").join("pages");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::create_dir_all(&wt_sub).unwrap();
+
+    let found = super::super::worktree_step::pane_folder(&sub, &wt);
+    assert_eq!(
+        PathBuf::from(found),
+        soyeht_platform::fs::canonicalize(&wt_sub).unwrap()
+    );
+
+    std::fs::remove_dir_all(&wt_sub).unwrap();
+    let fallback = super::super::worktree_step::pane_folder(&sub, &wt);
+    assert_eq!(PathBuf::from(fallback), wt);
+
+    // ignored: temporary test directory cleanup
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -27,11 +27,12 @@ pub(super) fn popover(
         return column();
     };
     let candidates = race::candidates(workbench.state.harnesses());
+    let selected = race::selected(&candidates, chosen);
     let rows: Vec<AnyElement> = candidates
         .iter()
         .map(|harness| {
             let picked = chosen.contains(&harness.id);
-            let full = !picked && chosen.len() >= race::most_harnesses();
+            let full = !picked && selected.len() >= race::most_harnesses();
             let harness_id = harness.id.clone();
             let row = menus::choice(
                 palette,
@@ -41,7 +42,11 @@ pub(super) fn popover(
             )
             .when(full, |row| row.opacity(pane_interior::DISABLED_OPACITY));
             menus::on_pick(row, cx, move |this, cx| {
-                this.race.toggle(&harness_id);
+                let ready: Vec<&str> = race::candidates(this.state.harnesses())
+                    .into_iter()
+                    .map(|h| h.id.as_str())
+                    .collect();
+                this.race.toggle(&harness_id, &ready);
                 cx.notify();
             })
         })
@@ -50,7 +55,7 @@ pub(super) fn popover(
     let unlisted = not_listed(list, palette, "retry-race-harnesses", cx);
     let few = unlisted.is_none()
         && candidates.len() < usize::try_from(RACE_MIN_HARNESSES).unwrap_or(usize::MAX);
-    let ready = race::can_start(prompt, chosen.len());
+    let ready = race::can_start(prompt, selected.len());
     let label = race::label(prompt);
     let pane = pane_id.to_owned();
     column()

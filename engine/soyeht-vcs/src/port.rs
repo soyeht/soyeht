@@ -133,8 +133,25 @@ fn head_has_path(repository: &Folder, path: &Path) -> Result<bool> {
 }
 
 fn object_spec(path: &Path) -> Result<OsString> {
-    let path = path.to_str().ok_or(Error::InvalidUtf8)?;
-    Ok(OsString::from(format!("HEAD:{path}")))
+    let mut spec = String::from("HEAD:");
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => {
+                if spec.len() > "HEAD:".len() {
+                    spec.push('/');
+                }
+                spec.push_str(part.to_str().ok_or(Error::InvalidUtf8)?);
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(Error::InvalidPath);
+            }
+        }
+    }
+    if spec.len() == "HEAD:".len() {
+        return Err(Error::InvalidPath);
+    }
+    Ok(OsString::from(spec))
 }
 
 fn validate_relative(path: &Path) -> Result<()> {
@@ -223,6 +240,21 @@ mod tests {
             Err(Error::InvalidPath)
         );
         assert_eq!(validate_relative(Path::new("")), Err(Error::InvalidPath));
+    }
+
+    #[test]
+    fn object_spec_uses_forward_slashes_and_rejects_empty_or_escaping_paths() {
+        let joined = Path::new("nested").join("src").join("lib.rs");
+        assert_eq!(
+            object_spec(&joined).unwrap(),
+            OsString::from("HEAD:nested/src/lib.rs")
+        );
+        assert_eq!(
+            object_spec(Path::new("./nested/src/lib.rs")).unwrap(),
+            OsString::from("HEAD:nested/src/lib.rs")
+        );
+        assert_eq!(object_spec(Path::new(".")), Err(Error::InvalidPath));
+        assert_eq!(object_spec(Path::new("../a")), Err(Error::InvalidPath));
     }
 
     #[cfg(unix)]

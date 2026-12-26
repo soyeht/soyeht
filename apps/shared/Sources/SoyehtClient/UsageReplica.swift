@@ -10,19 +10,26 @@ enum UsageDetailsRefreshPolicy {
 }
 
 /// What the engine last said about each provider's usage, and the rules that keep the readings
-/// fresh: one reading per provider in catalogue order, one refresh in flight per request, and no
-/// refresh inside the wire's minimum interval. It owns no connection: `EngineClient` hands it the
-/// engine's answers and the request to refresh with.
+/// fresh: one reading per provider in catalogue order, and one refresh in flight per request. The
+/// engine owns the 30-second manual refresh limit. It owns no connection: `EngineClient` hands it
+/// the engine's answers and the request to refresh with.
 @MainActor @Observable
 public final class UsageReplica: ClientReplica {
   public internal(set) var readings: [UsageReading] = []
   @ObservationIgnored private var refreshes: [String: InFlightRefresh] = [:]
+  @ObservationIgnored private var retries: [String: InFlightRetry] = [:]
 
   /// A refresh under its key. The identity tells a refresh that finishes after a cancellation and
   /// a reconnect from the newer one that took its key.
   private struct InFlightRefresh {
     let id = UUID()
     let task: Task<UsageRefreshResult, Error>
+  }
+
+  /// A delayed rate-limit retry under its key: at most one waits per provider at a time.
+  private struct InFlightRetry {
+    let id = UUID()
+    let task: Task<Void, Error>
   }
 
   /// Replaces every reading with the engine's list.
@@ -58,6 +65,8 @@ public final class UsageReplica: ClientReplica {
   func cancelInFlight() {
     for refresh in refreshes.values { refresh.task.cancel() }
     refreshes.removeAll()
+    for retry in retries.values { retry.task.cancel() }
+    retries.removeAll()
   }
 
   /// Whether opening the details of `provider` should refresh its reading.
@@ -66,17 +75,53 @@ public final class UsageReplica: ClientReplica {
     return UsageDetailsRefreshPolicy.shouldRefresh(reading)
   }
 
+  /// Runs `operation`; when the engine rate-limits it with a delay, waits that long and runs it
+  /// once more. At most one delayed retry waits per provider; another call joins it.
+  func refreshAfterRateLimitOnce(
+    _ provider: UsageProvider?,
+    wait: @escaping @MainActor @Sendable (UInt32) async throws -> Void,
+    operation: @escaping @MainActor @Sendable () async throws -> Void
+  ) async throws {
+    let key = provider?.rawValue ?? "all"
+    if let active = retries[key] {
+      try await active.task.value
+      return
+    }
+    do {
+      try await operation()
+    } catch let error as ClientFailure {
+      guard case .remote(let kind, _, let delay?) = error,
+        kind == ErrorKind.rate_limited.rawValue
+      else {
+        throw error
+      }
+      if let active = retries[key] {
+        try await active.task.value
+        return
+      }
+      let task = Task<Void, Error> { @MainActor in
+        try await wait(delay)
+        try await operation()
+      }
+      let retry = InFlightRetry(task: task)
+      retries[key] = retry
+      defer {
+        if retries[key]?.id == retry.id { retries.removeValue(forKey: key) }
+      }
+      try await task.value
+    }
+  }
+
   /// Refreshes `provider` (every provider for `nil`) with `operation`, joining a refresh already
-  /// in flight and skipping one the wire's minimum interval forbids.
+  /// in flight. The engine enforces the per-provider 30-second limit on manual refreshes only.
   func refresh(
-    _ provider: UsageProvider?, now: Date,
+    _ provider: UsageProvider?,
     operation: @escaping @MainActor @Sendable (UsageProvider?) async throws -> UsageRefreshResult
   ) async throws {
     if let active = activeRefresh(for: provider) {
       apply(try await active.task.value)
       return
     }
-    guard refreshIsDue(provider, now: now) else { return }
 
     let key = provider?.rawValue ?? "all"
     let task = Task<UsageRefreshResult, Error> { @MainActor in
@@ -94,6 +139,22 @@ public final class UsageReplica: ClientReplica {
     }
   }
 
+  /// Plain-words notice shown in Preferences when a manual refresh is refused or fails.
+  nonisolated public static func refreshNotice(for error: Error) -> String {
+    if case ClientFailure.remote(let kind, _, let retryAfterSec) = error,
+      kind == ErrorKind.rate_limited.rawValue
+    {
+      if let seconds = retryAfterSec, seconds > 0 {
+        return "Wait \(seconds)s before refreshing again."
+      }
+      return "Wait a moment before refreshing again."
+    }
+    if case ClientFailure.disconnected = error {
+      return "Not connected to the engine."
+    }
+    return "Could not refresh usage."
+  }
+
   /// Forgets `refresh` unless a newer one has taken its key since.
   private func finish(_ refresh: InFlightRefresh, key: String) {
     if refreshes[key]?.id == refresh.id { refreshes.removeValue(forKey: key) }
@@ -103,17 +164,6 @@ public final class UsageReplica: ClientReplica {
     if let all = refreshes["all"] { return all }
     if let provider { return refreshes[provider.rawValue] }
     return refreshes.values.first
-  }
-
-  private func refreshIsDue(_ provider: UsageProvider?, now: Date) -> Bool {
-    let candidates =
-      provider.map { wanted in
-        readings.filter { $0.provider == wanted }
-      } ?? readings
-    return !candidates.contains { reading in
-      guard let fetched = UsageTimestamp.date(from: reading.fetchedAt) else { return false }
-      return now.timeIntervalSince(fetched) < Double(ProtocolLimits.usageRefreshMinIntervalSec)
-    }
   }
 }
 

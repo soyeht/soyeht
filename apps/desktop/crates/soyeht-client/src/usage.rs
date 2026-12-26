@@ -148,7 +148,11 @@ impl Presentation<'_> {
 
     fn reason_message(&self) -> Option<String> {
         let provider = self.0.provider.display_name();
-        Some(match self.0.unavailable_reason.as_ref()? {
+        let Some(reason) = self.0.unavailable_reason.as_ref() else {
+            return (self.0.state == UsageState::NoAccess)
+                .then(|| format!("Soyeht is not allowed to read your {provider} sign-in."));
+        };
+        Some(match reason {
             UsageUnavailableReason::NotChecked => "Usage has not been checked yet.".to_owned(),
             UsageUnavailableReason::NoData => format!("{provider} has no usage data yet."),
             UsageUnavailableReason::ToolNotFound => {
@@ -431,6 +435,11 @@ mod tests {
         assert_eq!(age_text(&current, now + 5.0), "updated just now");
         let stale = reading("claude", "stale", &[("Weekly", 0.1)]);
         assert_eq!(age_text(&stale, now + 300.0), "as of 10:00");
+        let no_access = reading("claude", "no_access", &[]);
+        assert_eq!(
+            Presentation(&no_access).unavailable_message(),
+            "Soyeht is not allowed to read your Claude sign-in."
+        );
     }
 
     #[test]

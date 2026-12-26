@@ -61,7 +61,7 @@ impl Core {
         params: &Value,
         earlier: Option<Settling>,
     ) -> Result<Outcome> {
-        let (workspace_id, path) = project_entry_target(method, params)?;
+        let (workspace_id, path) = self.project_entry_target(method, params)?;
         let deleting = method == method::PROJECT_ENTRY_DELETE;
         if deleting {
             // The same request may have started the delete, or ended it, since this one was read.
@@ -169,8 +169,24 @@ impl Core {
 
     pub fn project_entry_rename(&mut self, connection: &str, params: &Value) -> Result<Value> {
         let request: ProjectEntryRenameParams = parameters(params, "project entry rename")?;
-        let from = normalized(&request.from).map_err(project_error)?;
-        let to = normalized(&request.to).map_err(project_error)?;
+        let from = self.resolve_entry_path(&request.workspace_id, &request.from)?;
+        let to = self.resolve_entry_path(&request.workspace_id, &request.to)?;
+        let root = self.project_root(&request.workspace_id)?;
+        if from == to {
+            root.entry(&from).map_err(project_error)?;
+            let result = serde_json::to_value(ProjectEntryRenameResult {
+                workspace_id: request.workspace_id,
+                from,
+                to,
+                files: Vec::new(),
+            })
+            .map_err(|_| errors::internal("Project rename serialization failed"))?;
+            return Ok(self
+                .mutate(connection, method::PROJECT_ENTRY_RENAME, params, |_| {
+                    Ok((result, Vec::new()))
+                })?
+                .result);
+        }
         project_delete::refuse_while_deleting(self, &request.workspace_id, &to)?;
         if !self
             .live_files_under(&request.workspace_id, &to)?
@@ -184,9 +200,34 @@ impl Core {
         self.refuse_open_writing(&moving)?;
         // `project_entry_request` waited for the jobs; one that started since is refused.
         self.refuse_while_saving(&request.workspace_id, &from)?;
-        self.project_root(&request.workspace_id)?
-            .rename(&from, &to)
-            .map_err(project_error)?;
+        root.rename(&from, &to).map_err(project_error)?;
+        match self.record_rename(
+            connection,
+            params,
+            &request.workspace_id,
+            &from,
+            &to,
+            moving,
+        ) {
+            Ok(result) => Ok(result),
+            Err(error) => match root.rename(&to, &from).map_err(project_error) {
+                Ok(()) => Err(error),
+                Err(rollback) => Err(errors::internal(format!(
+                    "Moved {from} to {to} on disk, but updating editor state failed ({error}) and moving it back failed ({rollback})"
+                ))),
+            },
+        }
+    }
+
+    fn record_rename(
+        &mut self,
+        connection: &str,
+        params: &Value,
+        workspace_id: &str,
+        from: &str,
+        to: &str,
+        moving: Vec<EditorFile>,
+    ) -> Result<Value> {
         let now = self.now_ms();
         let mut files = Vec::new();
         let mut panes = Vec::new();
@@ -218,13 +259,15 @@ impl Core {
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(errors::storage)?;
         let result = serde_json::to_value(ProjectEntryRenameResult {
-            workspace_id: request.workspace_id.clone(),
-            from: from.clone(),
-            to: to.clone(),
+            workspace_id: workspace_id.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
             files: documents,
         })
         .map_err(|_| errors::internal("Project rename serialization failed"))?;
-        let workspace_id = request.workspace_id.clone();
+        let workspace_id = workspace_id.to_owned();
+        let from = from.to_owned();
+        let to = to.to_owned();
         let mutation = self.mutate(connection, method::PROJECT_ENTRY_RENAME, params, |change| {
             change.move_editor_paths(&workspace_id, &from, &to)?;
             let mut events = Vec::new();
@@ -265,7 +308,7 @@ impl Core {
 
     fn project_entry_delete(&mut self, connection: &str, params: &Value) -> Result<Outcome> {
         let request: ProjectEntryDeleteParams = parameters(params, "project entry delete")?;
-        let path = normalized(&request.path).map_err(project_error)?;
+        let path = self.resolve_entry_path(&request.workspace_id, &request.path)?;
         let open = self.live_files_under(&request.workspace_id, &path)?;
         self.refuse_open_writing(&open)?;
         self.refuse_while_saving(&request.workspace_id, &path)?;
@@ -399,28 +442,37 @@ impl Core {
             })
             .collect())
     }
+
+    /// Resolves `path` with its parent folder canonicalized and its final name
+    /// kept, so open files reached through a symlinked folder are found.
+    fn resolve_entry_path(&self, workspace_id: &str, path: &str) -> Result<String> {
+        let path = normalized(path).map_err(project_error)?;
+        self.project_root(workspace_id)?
+            .canonical_parent_relative(&path)
+            .map_err(project_error)
+    }
+
+    /// The workspace and the resolved path a rename or a delete acts on.
+    fn project_entry_target(&self, method: &str, params: &Value) -> Result<(String, String)> {
+        if method == method::PROJECT_ENTRY_RENAME {
+            let request: ProjectEntryRenameParams = parameters(params, "project entry rename")?;
+            let from = self.resolve_entry_path(&request.workspace_id, &request.from)?;
+            return Ok((request.workspace_id, from));
+        }
+        let request: ProjectEntryDeleteParams = parameters(params, "project entry delete")?;
+        let path = self.resolve_entry_path(&request.workspace_id, &request.path)?;
+        Ok((request.workspace_id, path))
+    }
 }
 
 /// What a client is told about a save that failed.
-fn save_failure_reason(failure: &EditorSaveFailure) -> &'static str {
+pub(super) fn save_failure_reason(failure: &EditorSaveFailure) -> &'static str {
     match failure {
         EditorSaveFailure::Missing => "the file is gone",
         EditorSaveFailure::Denied => "permission was denied",
         EditorSaveFailure::Full => "the disk is full",
         EditorSaveFailure::Other => "the disk refused it",
     }
-}
-
-/// The workspace and the normalized path a rename or a delete acts on.
-fn project_entry_target(method: &str, params: &Value) -> Result<(String, String)> {
-    if method == method::PROJECT_ENTRY_RENAME {
-        let request: ProjectEntryRenameParams = parameters(params, "project entry rename")?;
-        let from = normalized(&request.from).map_err(project_error)?;
-        return Ok((request.workspace_id, from));
-    }
-    let request: ProjectEntryDeleteParams = parameters(params, "project entry delete")?;
-    let path = normalized(&request.path).map_err(project_error)?;
-    Ok((request.workspace_id, path))
 }
 
 /// A pane named after its file follows the rename; a name the person chose stays.
