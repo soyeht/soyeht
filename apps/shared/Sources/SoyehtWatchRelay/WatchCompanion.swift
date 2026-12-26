@@ -26,8 +26,14 @@ public final class WatchCompanion {
   public private(set) var unsent: String?
   /// The folder of the selected workspace's face package, once the watch has it.
   public private(set) var faceFolder: URL?
+  /// Why the selected workspace's face could not be installed, when a retry did not clear it.
+  public private(set) var faceNotice: String?
   /// The text input is open (the view says so).
-  public var inputOpen = false
+  public var inputOpen = false {
+    didSet {
+      if inputOpen, !oldValue { stopForReply() }
+    }
+  }
 
   /// The face's state.
   public var mood: WatchMood {
@@ -79,9 +85,13 @@ public final class WatchCompanion {
   @ObservationIgnored private var unsentKey: String?
   /// The workspace shown (picked by the person or by the watch) was not yet told to the phone.
   @ObservationIgnored private var selectUnconfirmed = false
+  @ObservationIgnored private var confirmingPick = false
+  /// Counts the sessions whose sentences were played.
+  @ObservationIgnored private var playback = 0
   /// The workspace the unsent text was typed for; nil when there was none to type it for.
   @ObservationIgnored private var unsentWorkspace: String?
   @ObservationIgnored private var sentenceTimings: [Int: [WatchTiming]] = [:]
+  @ObservationIgnored private var faceAvatarId: String?
   @ObservationIgnored private var faceIds: [String: URL] = [:]
   @ObservationIgnored private var requestedFaces: [String: Int64] = [:]
   @ObservationIgnored private var retriedFaces: Set<String> = []
@@ -174,20 +184,38 @@ public final class WatchCompanion {
       watchId: watchId, version: ClientPolicy.watchVersion,
       minVersion: ClientPolicy.watchMinVersion,
       codecs: WatchCodec.supported)
-    guard let reply = await exchange(.hello(hello), session: session) else {
+    guard let reply = await exchange(.hello(hello), session: session)?.message else {
       connection = .phoneUnreachable
       inbound.end()
       return
     }
     switch reply {
     case .welcome(let welcome):
+      // A new session starts sentence numbering from 1 on both sides.
+      resetPlayback()
       self.session = session
       version = welcome.version
       engine = welcome.engine
       connection = .ready
-      apply(workspaces: welcome.workspaces)
-      if let chosen = welcome.selected { select(locally: chosen) }
-      pickWhenNoneSelected()
+      workspaces = welcome.workspaces
+      if let current = selected {
+        if !welcome.workspaces.contains(where: { $0.workspaceId == current }) {
+          select(locally: welcome.selected ?? welcome.workspaces.first?.workspaceId)
+        }
+      } else if let chosen = welcome.selected {
+        select(locally: chosen)
+      } else {
+        pickWhenNoneSelected()
+      }
+      ensureFace()
+      if let selected {
+        if selected != welcome.selected {
+          selectUnconfirmed = true
+          Task { await confirmPick() }
+        } else {
+          selectUnconfirmed = false
+        }
+      }
       welcome.state.map(apply(state:))
       if let reply = welcome.reply, reply.workspaceId == selected { replyText = reply.text }
       startKeepAlive()
@@ -217,7 +245,9 @@ public final class WatchCompanion {
   }
 
   /// Sends a message and reads the phone's answer; nil when the phone did not answer.
-  private func exchange(_ message: WatchMessage, session: String) async -> WatchMessage? {
+  private func exchange(_ message: WatchMessage, session: String) async -> (
+    envelope: WatchEnvelope, message: WatchMessage
+  )? {
     do {
       // The version is not agreed until the phone answers a `hello`.
       let isHello: Bool
@@ -225,26 +255,39 @@ public final class WatchCompanion {
       let sent = try message.envelope(
         version: isHello ? ClientPolicy.watchVersion : version, session: session,
         sequence: message.orderKey != nil ? outbound.next() : nil)
-      guard let answer = try await link.send(sent) else { return .ack(.accepted) }
-      return try WatchMessage(envelope: answer)
+      guard let answer = try await link.send(sent) else {
+        return (WatchEnvelope(kind: WatchKind.ack.rawValue, session: session), .ack(.accepted))
+      }
+      return (answer, try WatchMessage(envelope: answer))
     } catch {
       return nil
     }
   }
 
+  private func targetsOtherWorkspace(_ message: WatchMessage) -> Bool {
+    switch message {
+    case .select(let value), .stop(let value): value.workspaceId != selected
+    case .prompt(let value): value.workspaceId != selected
+    case .permissionAnswer(let value): value.workspaceId != selected
+    default: false
+    }
+  }
+
   /// A command in the current session. When the phone has lost the session it is asked for again
-  /// and the command is sent once more.
-  private func command(_ message: WatchMessage) async -> WatchMessage? {
-    guard let session = await ensureSession() else { return nil }
+  /// and the command is sent once more, only if it still targets the shown workspace.
+  private func command(_ message: WatchMessage) async -> (
+    envelope: WatchEnvelope, message: WatchMessage
+  )? {
+    guard let session = await ensureSession(), !targetsOtherWorkspace(message) else { return nil }
     let reply = await exchange(message, session: session)
-    guard case .ack(let ack)? = reply, ack.code == WatchAck.Code.helloNeeded else {
+    guard case .ack(let ack)? = reply?.message, ack.code == WatchAck.Code.helloNeeded else {
       // The phone answered in a live session: it is there, whatever failed before.
       if reply != nil, connection == .phoneUnreachable { connection = .ready }
       return reply
     }
     self.session = nil
     await hello()
-    guard let renewed = self.session else { return nil }
+    guard let renewed = self.session, !targetsOtherWorkspace(message) else { return nil }
     return await exchange(message, session: renewed)
   }
 
@@ -335,7 +378,12 @@ public final class WatchCompanion {
   private func apply(workspaces list: [WatchWorkspace]) {
     workspaces = list
     if let selected, !list.contains(where: { $0.workspaceId == selected }) {
-      select(locally: list.first?.workspaceId)
+      let fallback = list.first?.workspaceId
+      select(locally: fallback)
+      if session != nil, fallback != nil {
+        selectUnconfirmed = true
+        Task { await confirmPick() }
+      }
     }
     ensureFace()
   }
@@ -356,16 +404,20 @@ public final class WatchCompanion {
     Task { await confirmPick() }
   }
 
-  /// Tells the phone which workspace the pick chose, unless the person has chosen another since.
+  /// Tells the phone which workspace is shown, one message at a time.
   /// When the phone does not answer it is told again on the next beat.
   private func confirmPick() async {
-    guard selectUnconfirmed, let workspaceId = selected else { return }
-    guard case .state(let state)? = await command(.select(WatchSelect(workspaceId: workspaceId)))
-    else { return }
-    // A person's own choice meanwhile has told the phone already.
-    guard selected == workspaceId else { return }
-    selectUnconfirmed = false
-    apply(state: state)
+    guard !confirmingPick else { return }
+    confirmingPick = true
+    defer { confirmingPick = false }
+    while selectUnconfirmed, let workspaceId = selected {
+      let answer = await command(.select(WatchSelect(workspaceId: workspaceId)))
+      // Another was chosen meanwhile: the phone is told that one now.
+      if selected != workspaceId { continue }
+      guard let answer, case .state(let state) = answer.message else { return }
+      selectUnconfirmed = false
+      if inbound.admit(answer.envelope, answer.message) { apply(state: state) }
+    }
   }
 
   private func apply(state: WatchState) {
@@ -390,6 +442,8 @@ public final class WatchCompanion {
     replyText = ""
     stopPlayback()
     faceFolder = nil
+    faceAvatarId = nil
+    faceNotice = nil
     ensureFace()
   }
 
@@ -404,13 +458,31 @@ public final class WatchCompanion {
     await confirmPick()
   }
 
+  private func promptFits(_ words: String, workspaceId: String, key: String) -> Bool {
+    guard WatchText.length(words) <= ClientPolicy.watchPromptChars else { return false }
+    do {
+      _ = try WatchMessage.prompt(WatchPrompt(workspaceId: workspaceId, key: key, text: words))
+        .envelope(version: version, session: session ?? UUID().uuidString)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   /// The person's words become the workspace's next prompt. What does not get there is kept in
   /// `unsent`, to be sent again.
   public func send(_ text: String) async {
     let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !words.isEmpty else { return }
+    let key = unsent == words ? (unsentKey ?? UUID().uuidString) : UUID().uuidString
+    guard promptFits(words, workspaceId: selected ?? "w", key: key) else {
+      notice = WatchWording.promptTooLong
+      return
+    }
+    if notice == WatchWording.promptTooLong { notice = nil }
+    stopPlayback()
     if unsent != words {
-      unsentKey = UUID().uuidString
+      unsentKey = key
       unsentWorkspace = nil
     }
     unsent = words
@@ -418,12 +490,11 @@ public final class WatchCompanion {
     // person sends it again once the list is there.
     guard let workspaceId = selected else { return }
     unsentWorkspace = workspaceId
-    let key = unsentKey ?? UUID().uuidString
     unsentKey = key
     let prompt = WatchPrompt(workspaceId: workspaceId, key: key, text: words)
-    guard case .ack(let ack)? = await command(.prompt(prompt)) else {
-      // The phone did not answer: the same prompt is sent again with its key, and taken once.
-      connection = .phoneUnreachable
+    guard case .ack(let ack)? = await command(.prompt(prompt))?.message else {
+      // Only mark unreachable if the workspace is still shown; a workspace change drops the send.
+      if selected == workspaceId { connection = .phoneUnreachable }
       return
     }
     if ack.ok {
@@ -464,7 +535,9 @@ public final class WatchCompanion {
     guard let workspaceId = selected, let ask else { return }
     let answer = WatchPermissionAnswer(
       workspaceId: workspaceId, requestId: ask.requestId, optionId: optionId)
-    guard case .ack(let result)? = await command(.permissionAnswer(answer)) else { return }
+    guard case .ack(let result)? = await command(.permissionAnswer(answer))?.message else {
+      return
+    }
     // Answered, or no longer open: either way the question is closed on the watch.
     if result.ok || result.code == WatchAck.Code.unknownRequest { self.ask = nil }
   }
@@ -510,8 +583,11 @@ public final class WatchCompanion {
       case .play(let n, _, let audio):
         speakingFlag = true
         timings = sentenceTimings.removeValue(forKey: n) ?? []
+        let begun = playback
         Task {
           let outcome = await player.play(audio)
+          // The numbers of an earlier session are not those of this one.
+          guard playback == begun else { return }
           queue.finished(n)
           // A sentence that could not play is still resolved, or the phone would wait for it.
           if outcome != .stopped { sendPlayed(n) }
@@ -536,6 +612,25 @@ public final class WatchCompanion {
     }
   }
 
+  /// Opening reply silences playback and frees the phone's window in case the person cancels.
+  private func stopForReply() {
+    guard speaking else { return }
+    let highest = queue.highest
+    stopPlayback()
+    if highest > 0 { sendPlayed(highest) }
+  }
+
+  /// A new session numbers its sentences from 1.
+  private func resetPlayback() {
+    playback += 1
+    sentenceTimings = [:]
+    timings = []
+    queue = WatchPlaybackQueue()
+    assembler = WatchSpeechAssembler()
+    player.stop()
+    speakingFlag = false
+  }
+
   private func stopPlayback() {
     sentenceTimings = [:]
     queue.stop(upTo: queue.highest)
@@ -554,17 +649,44 @@ public final class WatchCompanion {
   private func ensureFace() {
     guard let selected, let entry = workspaces.first(where: { $0.workspaceId == selected }),
       let faceId = entry.faceId
-    else { return }
+    else {
+      faceFolder = nil
+      faceAvatarId = nil
+      faceNotice = nil
+      return
+    }
     if let folder = faceIds[faceId] ?? installer.folder(of: faceId) {
       faceIds[faceId] = folder
       faceFolder = folder
+      faceAvatarId = entry.avatarId
+      faceNotice = nil
       return
     }
-    faceFolder = nil
+    if faceAvatarId != entry.avatarId {
+      faceFolder = nil
+      faceAvatarId = nil
+    }
     let waited = now() - (requestedFaces[faceId] ?? -Int64(ClientPolicy.watchIdleMs))
     guard session != nil, waited >= Int64(ClientPolicy.watchIdleMs) else { return }
     requestedFaces[faceId] = now()
     Task { _ = await command(.faceRequest(WatchFaceRequest(faceId: faceId))) }
+  }
+
+  /// Asks the phone for the selected workspace's face again after a failure.
+  public func retryFace() {
+    guard let selected, let entry = workspaces.first(where: { $0.workspaceId == selected }),
+      let faceId = entry.faceId
+    else { return }
+    faceNotice = nil
+    retriedFaces.remove(faceId)
+    requestedFaces[faceId] = nil
+    ensureFace()
+  }
+
+  private func keptFaceIds() -> Set<String> {
+    var kept = Set(workspaces.compactMap(\.faceId))
+    if let shown = faceFolder?.lastPathComponent { kept.insert(shown) }
+    return kept
   }
 
   private func receiveFile(_ url: URL, _ metadata: WatchEnvelope) {
@@ -572,10 +694,13 @@ public final class WatchCompanion {
       Self.remove(url)
       return
     }
+    let kept = keptFaceIds()
+    faceIds = faceIds.filter { kept.contains($0.key) }
     let installer = installer
     Task {
       let result = await Task.detached {
-        Result { try installer.install(bundleAt: url, faceId: face.faceId) }
+        installer.prune(keeping: kept)
+        return Result { try installer.install(bundleAt: url, faceId: face.faceId) }
       }.value
       self.faceInstalled(face, result)
       Self.remove(url)
@@ -592,13 +717,21 @@ public final class WatchCompanion {
     switch result {
     case .success(let folder):
       faceIds[face.faceId] = folder
-      installer.prune(keeping: Set(workspaces.compactMap(\.faceId)))
+      faceNotice = nil
       ensureFace()
-    case .failure:
+      let kept = keptFaceIds()
+      faceIds = faceIds.filter { kept.contains($0.key) }
+      installer.prune(keeping: kept)
+    case .failure(let error):
       // A package that fails a check is thrown away, and asked for once more.
-      guard retriedFaces.insert(face.faceId).inserted else { return }
-      requestedFaces[face.faceId] = nil
-      ensureFace()
+      if retriedFaces.insert(face.faceId).inserted {
+        requestedFaces[face.faceId] = nil
+        ensureFace()
+      } else if workspaces.first(where: { $0.workspaceId == selected })?.faceId == face.faceId {
+        faceNotice =
+          (error as? WatchFaceInstaller.Failure)?.reason
+          ?? WatchFaceInstaller.Failure.invalidPackage.reason
+      }
     }
   }
 }

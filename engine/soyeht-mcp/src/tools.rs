@@ -626,6 +626,7 @@ fn mutating(method: &str) -> bool {
         method,
         method::TASK_SHOW
             | method::AGENT_LIST
+            | method::HARNESS_LIST
             | method::TASK_LIST
             | method::WRITING_STRUCTURE
             | method::WEB_SNAPSHOT

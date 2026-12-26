@@ -76,3 +76,21 @@ private func task(_ entry: JsonValue) throws -> TaskRecord {
     if let confirm = entry["confirm"].string { #expect(plan?.confirmTitle == confirm, "\(name)") }
   }
 }
+
+@Test func selectedHarnessesExcludeThoseNoLongerReady() {
+  let ready = HarnessRace.candidates([
+    HarnessInfo(
+      id: "a", name: "Alpha", available: true, installed: true, capabilities: [], options: [],
+      authMethods: [], setupState: HarnessSetupState(rawValue: "ready")),
+    HarnessInfo(
+      id: "b", name: "Beta", available: false, installed: true, capabilities: [], options: [],
+      authMethods: [], setupState: HarnessSetupState(rawValue: "sign_in")),
+    HarnessInfo(
+      id: "c", name: "Charlie", available: true, installed: true, capabilities: [], options: [],
+      authMethods: [], setupState: HarnessSetupState(rawValue: "ready")),
+  ])
+  let chosen: Set<String> = ["a", "b"]
+  let kept = HarnessRace.selected(chosen, among: ready)
+  #expect(kept.map(\.id) == ["a"])
+  #expect(!HarnessRace.canStart(prompt: "Fix it", selected: kept.count))
+}

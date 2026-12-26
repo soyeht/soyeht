@@ -339,3 +339,398 @@ async fn a_deleted_workspace_folder_is_a_typed_error_not_an_io_failure() {
         soyeht_protocol::ErrorKind::NotFound
     );
 }
+
+#[tokio::test]
+async fn stopped_project_replacement_keeps_journal_resumes_and_new_plan_drops_it() {
+    use super::interfered_files::{InterferedFiles, Interference};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct FailAt(AtomicUsize, AtomicUsize);
+    impl Interference for FailAt {
+        fn before_write(&self, _path: &std::path::Path) -> std::io::Result<()> {
+            if self.0.fetch_add(1, Ordering::SeqCst) == self.1.load(Ordering::SeqCst) {
+                return Err(std::io::ErrorKind::StorageFull.into());
+            }
+            Ok(())
+        }
+    }
+
+    let port = InterferedFiles(FailAt(AtomicUsize::new(0), AtomicUsize::new(1)));
+    let mut fixture =
+        EditorFixture::over(&[("a.rs", "old\n"), ("b.rs", "old\n")], Box::new(port)).await;
+    let workspace_id = fixture.workspace_id.clone();
+
+    let first_params = json!({"workspaceId":workspace_id,"query":"old","replacement":"old_new",
+        "caseSensitive":true,"limit":10,"idempotencyKey":key()});
+    let error = fixture
+        .try_call("file.search", first_params.clone())
+        .unwrap_err();
+    assert_eq!(
+        crate::errors::kind(&error),
+        soyeht_protocol::ErrorKind::DiskFull
+    );
+    let message = crate::errors::wire(error).message;
+    assert!(
+        message.contains("stopped")
+            && message.contains("a.rs")
+            && message.contains("the disk is full"),
+        "{message}"
+    );
+    assert_eq!(
+        fixture.core.store.active_file_replacements().unwrap().len(),
+        1
+    );
+
+    // An invalid new request does not drop the kept journal.
+    assert!(
+        fixture
+            .try_call(
+                "file.search",
+                json!({"workspaceId":workspace_id,"query":"old","replacement":"x",
+                    "caseSensitive":true,"limit":1,"idempotencyKey":key()}),
+            )
+            .is_err()
+    );
+    assert_eq!(
+        fixture.core.store.active_file_replacements().unwrap().len(),
+        1
+    );
+
+    // Resending the same request resumes from the journal and never replaces a.rs twice.
+    let resumed = fixture.call("file.search", first_params);
+    assert_eq!(resumed["replaced"], 2);
+    assert_eq!(
+        fs::read_to_string(fixture.project().join("a.rs")).unwrap(),
+        "old_new\n"
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.project().join("b.rs")).unwrap(),
+        "old_new\n"
+    );
+    assert!(
+        fixture
+            .core
+            .store
+            .active_file_replacements()
+            .unwrap()
+            .is_empty()
+    );
+
+    // A second stop followed by a different valid replacement drops the old journal.
+    let port2 = InterferedFiles(FailAt(AtomicUsize::new(0), AtomicUsize::new(1)));
+    let mut fixture2 =
+        EditorFixture::over(&[("a.rs", "old\n"), ("b.rs", "old\n")], Box::new(port2)).await;
+    let ws2 = fixture2.workspace_id.clone();
+    assert!(
+        fixture2
+            .try_call(
+                "file.search",
+                json!({"workspaceId":ws2,"query":"old","replacement":"new",
+                    "caseSensitive":true,"limit":10,"idempotencyKey":key()}),
+            )
+            .is_err()
+    );
+    let replaced = fixture2.call(
+        "file.search",
+        json!({"workspaceId":ws2,"query":"old","replacement":"other",
+            "caseSensitive":true,"limit":10,"idempotencyKey":key()}),
+    );
+    assert_eq!(replaced["replaced"], 1);
+    assert_eq!(
+        fs::read_to_string(fixture2.project().join("b.rs")).unwrap(),
+        "other\n"
+    );
+}
+
+#[tokio::test]
+async fn detached_file_with_drifted_disk_text_plans_from_disk() {
+    let mut fixture = EditorFixture::new(&[("a.rs", "old\n")]).await;
+    let workspace_id = fixture.workspace_id.clone();
+    fixture.call(
+        "file.search",
+        json!({"workspaceId":workspace_id,"query":"old","replacement":"new",
+            "caseSensitive":true,"limit":10,"idempotencyKey":key()}),
+    );
+    fs::write(fixture.project().join("a.rs"), "drifted\n").unwrap();
+    let after_drift = fixture.call(
+        "file.search",
+        json!({"workspaceId":workspace_id,"query":"drifted","replacement":"synced",
+            "caseSensitive":true,"limit":10,"idempotencyKey":key()}),
+    );
+    assert_eq!(after_drift["replaced"], 1);
+    assert_eq!(
+        fs::read_to_string(fixture.project().join("a.rs")).unwrap(),
+        "synced\n"
+    );
+}
+
+#[tokio::test]
+async fn project_replacement_refuses_when_matches_exceed_limit_and_records_undo_step() {
+    let mut fixture = EditorFixture::new(&[("a.rs", "foo foo\n"), ("b.rs", "foo\n")]).await;
+    let workspace_id = fixture.workspace_id.clone();
+    let opened = fixture.open("a.rs", false);
+    let file_id = file_of(&opened);
+
+    // A plain search is cut at the caller's limit.
+    let found = fixture.call(
+        "file.search",
+        json!({"workspaceId":workspace_id,"query":"foo",
+            "caseSensitive":true,"limit":2,"idempotencyKey":key()}),
+    );
+    assert_eq!(found["items"].as_array().unwrap().len(), 2);
+
+    // A replacement with more matches than the caller's limit is refused before any file changes.
+    let refused = fixture
+        .try_call(
+            "file.search",
+            json!({"workspaceId":workspace_id,"query":"foo","replacement":"bar",
+                "caseSensitive":true,"limit":2,"idempotencyKey":key()}),
+        )
+        .unwrap_err();
+    let message = crate::errors::wire(refused).message;
+    assert!(
+        message.contains("2") && message.contains("narrow"),
+        "{message}"
+    );
+    assert_eq!(fixture.text(&file_id), "foo foo\n");
+    assert_eq!(
+        fs::read_to_string(fixture.project().join("b.rs")).unwrap(),
+        "foo\n"
+    );
+
+    let replaced = fixture.call(
+        "file.search",
+        json!({"workspaceId":workspace_id,"query":"foo","replacement":"bar",
+            "caseSensitive":true,"limit":10,"idempotencyKey":key()}),
+    );
+    assert_eq!(replaced["replaced"], 3);
+    assert_eq!(fixture.text(&file_id), "bar bar\n");
+
+    let rev = fixture.read(&file_id)["file"]["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let undone = fixture.call(
+        "file.undo",
+        json!({"fileId":file_id,"baseRevision":rev,"idempotencyKey":key()}),
+    );
+    assert_eq!(undone["applied"], true);
+    assert_eq!(fixture.text(&file_id), "foo foo\n");
+}
+
+#[tokio::test]
+async fn symlink_parent_matches_open_file_on_rename_and_delete_while_link_itself_stays_separate() {
+    let mut fixture = EditorFixture::new(&[("src/main.rs", "fn main() {}\n")]).await;
+    let workspace_id = fixture.workspace_id.clone();
+    soyeht_platform::fs::symlink(
+        fixture.project().join("src"),
+        fixture.project().join("src-link"),
+    )
+    .unwrap();
+    let opened = fixture.open("src/main.rs", false);
+    let file_id = file_of(&opened);
+    fixture.pause_autosave(true);
+    fixture.type_at(&file_id, 0, 0, "// draft\n");
+
+    // Deleting through the symlinked parent sees the unsaved draft and refuses.
+    let refused = fixture
+        .try_call(
+            "project.entry.delete",
+            json!({"workspaceId":workspace_id,"path":"src-link/main.rs","permanent":true,
+                "idempotencyKey":key()}),
+        )
+        .unwrap_err();
+    assert!(refused.to_string().contains("unsaved changes"), "{refused}");
+    assert!(fixture.project().join("src/main.rs").is_file());
+
+    // Renaming through the symlinked parent moves the open tab and buffer.
+    fixture.call(
+        "project.entry.rename",
+        json!({"workspaceId":workspace_id,"from":"src-link/main.rs","to":"src-link/lib.rs",
+            "idempotencyKey":key()}),
+    );
+    assert_eq!(tabs(&mut fixture), vec![tab("src/lib.rs", false)]);
+    assert_eq!(fixture.read(&file_id)["file"]["path"], "src/lib.rs");
+
+    // Renaming to its own resolved path (through the symlink) changes nothing and keeps the tab.
+    let same = fixture.call(
+        "project.entry.rename",
+        json!({"workspaceId":workspace_id,"from":"src-link/lib.rs","to":"src/lib.rs",
+            "idempotencyKey":key()}),
+    );
+    assert_eq!(same["files"].as_array().unwrap().len(), 0);
+    assert_eq!(tabs(&mut fixture), vec![tab("src/lib.rs", false)]);
+
+    // Deleting the symlink itself removes only the link and leaves src/lib.rs open.
+    fixture.call(
+        "project.entry.delete",
+        json!({"workspaceId":workspace_id,"path":"src-link","permanent":true,
+            "idempotencyKey":key()}),
+    );
+    assert!(!fixture.project().join("src-link").exists());
+    assert!(fixture.project().join("src/lib.rs").is_file());
+    assert_eq!(tabs(&mut fixture), vec![tab("src/lib.rs", false)]);
+}
+
+#[tokio::test]
+async fn rename_over_detached_row_succeeds_and_db_failure_rolls_back_disk_rename() {
+    let mut fixture = EditorFixture::new(&[("a.rs", "old\n"), ("b.rs", "old\n")]).await;
+    let workspace_id = fixture.workspace_id.clone();
+    // Project replacement creates a detached row (pane_id NULL) for b.rs.
+    fixture.call(
+        "file.search",
+        json!({"workspaceId":workspace_id,"query":"old","replacement":"new",
+            "caseSensitive":true,"limit":10,"idempotencyKey":key()}),
+    );
+    // Renaming a detached file to itself keeps its row and history intact.
+    let detached = fixture
+        .core
+        .store
+        .editor_file_for_path(&workspace_id, "b.rs")
+        .unwrap()
+        .unwrap();
+    fixture.call(
+        "project.entry.rename",
+        json!({"workspaceId":workspace_id,"from":"b.rs","to":"b.rs","idempotencyKey":key()}),
+    );
+    assert!(
+        fixture
+            .core
+            .store
+            .editor_file(&detached.file_id)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        fixture
+            .core
+            .store
+            .file_history(&detached.file_id, None, 10)
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    fs::remove_file(fixture.project().join("b.rs")).unwrap();
+
+    let opened = fixture.open("a.rs", false);
+    fixture.call(
+        "project.entry.rename",
+        json!({"workspaceId":workspace_id,"from":"a.rs","to":"b.rs","idempotencyKey":key()}),
+    );
+    assert!(fixture.project().join("b.rs").is_file());
+    assert!(!fixture.project().join("a.rs").exists());
+    assert_eq!(tabs(&mut fixture), vec![tab("b.rs", false)]);
+    assert_eq!(fixture.read(&file_of(&opened))["file"]["path"], "b.rs");
+
+    // Reusing an existing idempotency key makes the DB mutation fail; the file moves back.
+    let failed = fixture.try_call(
+        "project.entry.rename",
+        json!({"workspaceId":workspace_id,"from":"b.rs","to":"c.rs","idempotencyKey":"workspace"}),
+    );
+    assert!(failed.is_err());
+    assert!(fixture.project().join("b.rs").is_file());
+    assert!(!fixture.project().join("c.rs").exists());
+}
+
+#[tokio::test]
+async fn rejecting_one_review_hunk_allows_next_decision_while_human_draft_still_refuses() {
+    use crate::ports::StorePort;
+    use soyeht_protocol::{Actor, FileAuthor, Role};
+    use soyeht_store::editor::EditorAgentReview;
+
+    let baseline = "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\n";
+    let agent_text = "changed 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nchanged 12\n";
+    let mut fixture = EditorFixture::new(&[("main.rs", agent_text)]).await;
+    fixture.pause_autosave(true);
+    let opened = fixture.open("main.rs", false);
+    let file_id = file_of(&opened);
+    let pane_id = pane_of(&opened);
+    let review = EditorAgentReview {
+        file_id: file_id.clone(),
+        revision: 1,
+        pane_id: pane_id.clone(),
+        author: FileAuthor {
+            actor: Actor {
+                role: Role::Agent,
+                client: "agent-session".into(),
+                device_id: None,
+                pane_id: Some(pane_id),
+            },
+            name: "aria".into(),
+        },
+        baseline_text: baseline.into(),
+        updated_ms: 1_000,
+    };
+    StorePort::mutate(
+        &mut fixture.core.store,
+        "test",
+        "seed-review",
+        "seed-review",
+        |change| {
+            change.save_editor_agent_review(&review)?;
+            Ok((json!({}), Vec::new()))
+        },
+    )
+    .unwrap();
+
+    let hunks = fixture.core.vcs.review(agent_text, baseline).unwrap().hunks;
+    assert_eq!(hunks.len(), 2);
+
+    // Reject hunk 1 while autosave is paused (draft stays pending).
+    let rejected = fixture.call(
+        "editor.review.reject",
+        json!({"fileId":file_id,"baseRevision":"1","hunkId":hunks[0].hunk_id,"idempotencyKey":key()}),
+    );
+    let rev = rejected["file"]["revision"].as_str().unwrap().to_owned();
+    assert_eq!(rejected["file"]["dirty"], true);
+
+    // Commenting and accepting hunk 2 both succeed on the review-rejection draft.
+    fixture.call(
+        "editor.review.comment",
+        json!({"fileId":file_id,"range":{"start":{"line":11,"column":0},"end":{"line":11,"column":7}},
+            "body":"check this","idempotencyKey":key()}),
+    );
+    let after_reject = fixture.text(&file_id);
+    let next_hunks = fixture
+        .core
+        .vcs
+        .review(&after_reject, baseline)
+        .unwrap()
+        .hunks;
+    assert_eq!(next_hunks.len(), 1);
+    fixture.call(
+        "editor.review.accept",
+        json!({"fileId":file_id,"baseRevision":rev,"hunkId":next_hunks[0].hunk_id,"idempotencyKey":key()}),
+    );
+
+    // A human draft at a review revision is still refused as not clean.
+    let human_rev = fixture.read(&file_id)["file"]["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let human_review = EditorAgentReview {
+        revision: human_rev.parse::<u64>().unwrap() + 1,
+        ..review
+    };
+    fixture.type_at(&file_id, 0, 0, "// mine\n");
+    StorePort::mutate(
+        &mut fixture.core.store,
+        "test",
+        "seed-review-2",
+        "seed-review-2",
+        |change| {
+            change.save_editor_agent_review(&human_review)?;
+            Ok((json!({}), Vec::new()))
+        },
+    )
+    .unwrap();
+    let refused = fixture
+        .try_call(
+            "editor.review.accept",
+            json!({"fileId":file_id,"baseRevision":human_review.revision.to_string(),
+                "hunkId":"any","idempotencyKey":key()}),
+        )
+        .unwrap_err();
+    assert!(refused.to_string().contains("not clean"), "{refused}");
+}

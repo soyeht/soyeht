@@ -257,7 +257,7 @@ fn a_snapshot_asks_again_for_every_agents_commands_and_every_workspaces_skills()
 }
 
 #[test]
-fn changed_skills_and_commands_are_listed_again_only_where_they_were_listed() {
+fn changed_skills_are_listed_again_where_they_were_and_the_commands_of_every_agent() {
     let mut state = state_with_agent("w");
     let notify = |state: &mut State, name, params| state.apply(event(name, params));
     assert_eq!(
@@ -268,18 +268,17 @@ fn changed_skills_and_commands_are_listed_again_only_where_they_were_listed() {
         ),
         []
     );
-    assert_eq!(
-        notify(
-            &mut state,
-            EventName::PaneCommandsChanged,
-            json!({"paneId": "a"})
-        ),
-        []
-    );
-    state.apply(Event::PaneCommands {
-        pane_id: "a".into(),
-        items: Vec::new(),
-    });
+    // An agent's commands are read also when no list of them came yet.
+    for (pane, wanted) in [
+        ("a", vec![Effect::LoadCommands("a".into())]),
+        ("gone", Vec::new()),
+    ] {
+        let changed = json!({"paneId": pane});
+        assert_eq!(
+            notify(&mut state, EventName::PaneCommandsChanged, changed),
+            wanted
+        );
+    }
     for key in [None, Some("w".to_owned()), Some("v".to_owned())] {
         state.apply(Event::Skills {
             workspace_id: key,
@@ -306,14 +305,6 @@ fn changed_skills_and_commands_are_listed_again_only_where_they_were_listed() {
         ),
         [Effect::LoadSkills(Some("w".into()))]
     );
-    assert_eq!(
-        notify(
-            &mut state,
-            EventName::PaneCommandsChanged,
-            json!({"paneId": "a"})
-        ),
-        [Effect::LoadCommands("a".into())]
-    );
 }
 
 #[test]
@@ -337,4 +328,25 @@ fn a_closed_pane_and_a_closed_workspace_leave_nothing_listed() {
     ));
     assert!(state.commands.is_empty());
     assert!(state.skills.is_empty());
+}
+
+#[test]
+fn a_snapshot_reloads_preferences_skills_and_drops_closed_workspaces() {
+    let mut state = state_with_agent("w");
+    for key in [None, Some("w".to_owned())] {
+        state.apply(Event::Skills {
+            workspace_id: key,
+            listing: skill_listing(json!([])),
+        });
+    }
+    let effects = state.apply(Event::Connected(Snapshot {
+        workspaces: vec![workspace("v")],
+        ..Snapshot::default()
+    }));
+    assert!(effects.contains(&Effect::LoadSkills(None)));
+    assert!(!state.skills.contains_key("w"));
+    assert_eq!(
+        state.apply(event(EventName::SkillsChanged, json!({"scope": "user"}))),
+        [Effect::LoadSkills(None)]
+    );
 }

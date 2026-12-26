@@ -19,7 +19,7 @@ struct AvatarLoadedPackage: Sendable {
 /// in any directory above it inside the folder), measured with `fstat`, and read up to its limit:
 /// the bytes that are measured are the bytes that are decoded, and a file larger than its limit
 /// is reported with its true size and never read.
-enum AvatarPackageFolder {
+public enum AvatarPackageFolder {
   static let documentName = AvatarPackageFetch.document
 
   /// Just the paths a document lists, to find the files to measure before it is validated.
@@ -71,6 +71,11 @@ enum AvatarPackageFolder {
       }
     }
     return Found(size: size, picture: picture, data: data)
+  }
+
+  /// Validate that `folder` holds a loadable avatar package.
+  public static func validate(_ folder: URL) throws {
+    _ = try load(folder)
   }
 
   /// Read and validate the package in `folder`. A failure is an `AvatarPackageError`.

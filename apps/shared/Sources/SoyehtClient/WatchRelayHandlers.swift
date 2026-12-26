@@ -215,6 +215,8 @@ extension WatchRelay {
       // A prompt the phone has taken is not sent again when the watch repeats it, even in a new
       // session of the same watch.
       let result = await once(watchId + "/prompt", value.key) { [self] in
+        // Replying stops any earlier answer still being read aloud, without cancelling the turn.
+        stopSpeech(for: value.workspaceId)
         do {
           try await avatar.submit(value.text).value
           notices[value.workspaceId] = nil
@@ -229,14 +231,18 @@ extension WatchRelay {
     }
   }
 
-  private func stop(_ workspaceId: String, _ envelope: WatchEnvelope) -> WatchEnvelope? {
-    guard let (_, avatar) = target(of: workspaceId) else { return unknown(envelope) }
+  private func stopSpeech(for workspaceId: String) {
     feeds[workspaceId]?.stop()
-    avatar.stopTurn()
     for (id, peer) in peers where peer.selected == workspaceId {
       guard let upTo = peers[id]?.speech.stop(), upTo > 0 else { continue }
       Task { _ = await send(.speechStop(WatchSpeechStop(upTo: upTo)), to: id) }
     }
+  }
+
+  private func stop(_ workspaceId: String, _ envelope: WatchEnvelope) -> WatchEnvelope? {
+    guard let (_, avatar) = target(of: workspaceId) else { return unknown(envelope) }
+    avatar.stopTurn()
+    stopSpeech(for: workspaceId)
     return ack(.accepted, to: envelope)
   }
 

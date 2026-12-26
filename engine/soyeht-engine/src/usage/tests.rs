@@ -61,6 +61,10 @@ impl ScriptedHost {
         *self.opencode_usage.lock().unwrap() = read;
     }
 
+    pub(super) fn set_panic_http(&self, value: bool) {
+        self.panic_http.store(value, Ordering::Relaxed);
+    }
+
     fn sign_in_claude(&self, expires_ms: u64) {
         *self.claude_login.lock().unwrap() = Some(expires_ms);
     }

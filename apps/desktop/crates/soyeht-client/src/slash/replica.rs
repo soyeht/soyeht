@@ -55,11 +55,17 @@ impl State {
     }
 
     /// After a snapshot, what may have changed while the connection was gone: the commands of
-    /// every agent pane and the skills of every workspace that has one.
+    /// every agent pane, the skills of every workspace that has one, and the user's skills when
+    /// Preferences has already listed them.
     pub(crate) fn adopt_slash_sources(&mut self) -> Vec<Effect> {
         self.commands
             .retain(|id, _| self.agents.contains_key(id.as_str()));
+        self.skills
+            .retain(|id, _| id.is_empty() || self.workspaces.iter().any(|w| w.workspace_id == *id));
         let mut effects = Vec::new();
+        if self.skills.contains_key("") {
+            effects.push(Effect::LoadSkills(None));
+        }
         let mut workspaces: Vec<&str> = Vec::new();
         for pane in self
             .panes
@@ -75,8 +81,8 @@ impl State {
         effects
     }
 
-    /// Events about the skills and about a harness's commands: whatever was listed is listed
-    /// again. What was never listed is not asked for.
+    /// Events about the skills and about a harness's commands: listed skill scopes are listed
+    /// again, and any live agent pane asks for its commands again.
     pub(crate) fn slash_notification(
         &mut self,
         name: EventName,
@@ -100,7 +106,7 @@ impl State {
             }
             EventName::PaneCommandsChanged => {
                 let event = serde_json::from_value::<PaneCommandsChangedEvent>(params)?;
-                if self.commands.contains_key(&event.pane_id) {
+                if self.agents.contains_key(&event.pane_id) {
                     vec![Effect::LoadCommands(event.pane_id)]
                 } else {
                     Vec::new()
