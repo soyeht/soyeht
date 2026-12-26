@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The e-ink refresh adapter a view keeps (ScreenRefresh.forView). -->
+    <item name="screen_refresh" type="id" />
+</resources>

@@ -4,7 +4,9 @@ import android.view.KeyCharacterMap
 import androidx.compose.ui.graphics.Color
 import com.soyeht.next.android.theme.Palettes
 import com.soyeht.next.android.theme.resolve
+import com.soyeht.next.android.ui.SoftInputKind
 import com.soyeht.next.android.ui.TerminalInput
+import com.soyeht.next.android.ui.softTerminalInput
 import com.soyeht.next.android.ui.terminalKeyInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -107,5 +109,18 @@ class TerminalColorsTest {
             TerminalInput.Press(TerminalKey.Character(" "), control = true, alt = true),
             terminalKeyInput(null, 32, 32, control = true, alt = true, shift = false),
         )
+    }
+
+    @Test
+    fun softKeyboardMultiCharTextIsTypedAndOnlyLineBreaksArePasted() {
+        assertNull(softTerminalInput("", control = false))
+        assertEquals(SoftInputKind.Type, softTerminalInput("a", control = false))
+        assertEquals(SoftInputKind.ControlKey, softTerminalInput("c", control = true))
+        assertEquals(SoftInputKind.Type, softTerminalInput("hello", control = false))
+        assertEquals(SoftInputKind.Type, softTerminalInput("😀", control = false))
+        assertEquals(SoftInputKind.Type, softTerminalInput("hello", control = true))
+        assertEquals(SoftInputKind.Enter, softTerminalInput("\n", control = false))
+        assertEquals(SoftInputKind.Paste, softTerminalInput("first\nsecond", control = false))
+        assertEquals(SoftInputKind.Paste, softTerminalInput("first\rsecond", control = true))
     }
 }

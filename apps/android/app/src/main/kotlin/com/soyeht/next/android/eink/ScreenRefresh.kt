@@ -3,6 +3,7 @@ package com.soyeht.next.android.eink
 import android.os.Build
 import android.util.Log
 import android.view.View
+import com.soyeht.next.android.R
 import java.lang.reflect.InvocationTargetException
 
 /**
@@ -17,6 +18,9 @@ interface ScreenRefresh {
     /** The view's usual mode: partial, optimised for text pages, with the least ghosting for its speed. */
     fun textMode()
 
+    /** Puts the view in its usual text mode when nothing else holds the fast mode. */
+    fun ensureTextMode() = textMode()
+
     /** Output is streaming: the fastest mode, which draws in black and white and leaves ghosts. */
     fun fastMode()
 
@@ -24,9 +28,50 @@ interface ScreenRefresh {
     fun fullRefresh()
 
     companion object {
-        /** The adapter of [view] on [manufacturer]'s device: a Boox's, or one that does nothing. */
-        fun forView(view: View, manufacturer: String = Build.MANUFACTURER): ScreenRefresh =
-            if (manufacturer.equals(BOOX_MANUFACTURER, ignoreCase = true)) BooxRefresh.of(view) ?: NoRefresh else NoRefresh
+        /**
+         * The adapter of [view] on [manufacturer]'s device: a Boox's, or one that does nothing. The view keeps it, so
+         * the terminal and the pen, which draw on the same view, share one.
+         */
+        fun forView(view: View, manufacturer: String = Build.MANUFACTURER): ScreenRefresh {
+            if (!manufacturer.equals(BOOX_MANUFACTURER, ignoreCase = true)) return NoRefresh
+            (view.getTag(R.id.screen_refresh) as? ScreenRefresh)?.let { return it }
+            val boox = BooxRefresh.of(view) ?: return NoRefresh
+            return SharedRefresh(boox).also { view.setTag(R.id.screen_refresh, it) }
+        }
+    }
+}
+
+/**
+ * Coordinates the shared panel mode of one view so a terminal losing focus does not undo the fast mode
+ * the pen has just asked for.
+ */
+internal class SharedRefresh(private val inner: ScreenRefresh) : ScreenRefresh {
+    private var fastHolders = 0
+
+    /** A full refresh was asked for while the fast mode was held: it is made when that ends. */
+    private var owed = false
+
+    override val available get() = inner.available
+
+    override fun ensureTextMode() {
+        if (fastHolders == 0) inner.textMode()
+    }
+
+    override fun fastMode() {
+        if (fastHolders == 0) inner.fastMode()
+        fastHolders += 1
+    }
+
+    override fun textMode() {
+        if (fastHolders > 0) fastHolders -= 1
+        if (fastHolders > 0) return
+        inner.textMode()
+        if (owed) fullRefresh()
+    }
+
+    override fun fullRefresh() {
+        owed = fastHolders > 0
+        if (!owed) inner.fullRefresh()
     }
 }
 

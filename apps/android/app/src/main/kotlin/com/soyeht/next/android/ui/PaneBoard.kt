@@ -90,7 +90,10 @@ private fun PaneTabs(model: AppModel, panes: List<PaneRow>, shown: String) {
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = PaneLayout.paneStackSpacing.dp),
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState(), flingBehavior = flingBehavior())
+            .padding(horizontal = PaneLayout.paneStackSpacing.dp),
         horizontalArrangement = Arrangement.spacedBy(PaneInterior.compactSpacing.dp),
     ) {
         panes.forEach { row ->
