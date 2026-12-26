@@ -9,6 +9,7 @@ mod lines;
 pub mod links;
 #[cfg(test)]
 mod minimum;
+pub mod mouse;
 mod pointer;
 mod reflow;
 mod replay;
@@ -350,15 +351,31 @@ impl TerminalScreen {
         });
     }
 
+    /// Accumulates `lines` into the leftover wheel fraction and returns how many whole steps of
+    /// `lines_per_step` lines it made, keeping the rest for the next call.
+    pub fn take_scroll_steps(&mut self, lines: f32, lines_per_step: u8) -> i32 {
+        if !lines.is_finite() {
+            return 0;
+        }
+        let step = f32::from(lines_per_step.max(1));
+        // What was left of a longer step makes no whole one of these.
+        let total = self.scroll_remainder % step + lines;
+        let steps = (total / step).trunc();
+        if !steps.is_finite() {
+            self.scroll_remainder = 0.0;
+            return 0;
+        }
+        self.scroll_remainder = total - steps * step;
+        steps as i32
+    }
+
     /// Scrolls by a fractional number of lines, as a trackpad reports it. What does not make a
     /// whole line is kept for the next call, so slow scrolling still moves. Returns whether the
     /// view moved.
     pub fn scroll_by(&mut self, lines: f32) -> bool {
-        let total = self.scroll_remainder + lines;
-        let whole = total.trunc();
-        self.scroll_remainder = total - whole;
+        let whole = self.take_scroll_steps(lines, 1);
         let before = self.read(0, |parser| parser.screen().scrollback());
-        self.scroll(whole as i32);
+        self.scroll(whole);
         self.read(0, |parser| parser.screen().scrollback()) != before
     }
 
@@ -528,6 +545,17 @@ mod tests {
         assert!(!screen.scroll_by(-0.3));
         assert!(screen.scroll_by(-1.0));
         assert!(!screen.scrolled_back());
+    }
+
+    #[test]
+    fn wheel_steps_keep_the_leftover_for_the_next_event() {
+        let mut screen = screen(5, 20, "");
+        assert_eq!(screen.take_scroll_steps(1.0, 3), 0);
+        assert_eq!(screen.take_scroll_steps(1.0, 3), 0);
+        assert_eq!(screen.take_scroll_steps(1.0, 3), 1);
+        assert_eq!(screen.take_scroll_steps(5.0, 3), 1);
+        assert_eq!(screen.take_scroll_steps(1.0, 3), 1);
+        assert_eq!(screen.take_scroll_steps(-3.0, 3), -1);
     }
 
     #[test]
