@@ -102,7 +102,9 @@ extension EngineClient: TerminalStreamControl {
     }
   }
   func unsubscribeStream(_ paneId: String) async throws {
-    _ = try await request(.paneStreamUnsubscribe, .object(["paneId": .string(paneId)]))
+    // In the line of the subscribes: the end of a stream never overtakes the next one's start.
+    _ = try await request(
+      .paneStreamUnsubscribe, .object(["paneId": .string(paneId)]), lane: .priority)
   }
   func dropStream(_ paneId: String) { discardTerminalPane(paneId) }
   func run(_ action: @escaping @MainActor () async throws -> Void) { perform(action) }
@@ -218,8 +220,10 @@ extension EngineClient: TerminalStreamControl {
   /// The selection left `old`. A pane's stream is kept while a view still presents it.
   func unsubscribeAfterSelecting(from old: String) async throws {
     guard isTerminal(old), !terminalPresenters.isPresented(old) else { return }
-    try await unsubscribeStream(old)
+    // Forgotten before the engine answers: a return to the pane meanwhile asks for a new stream.
+    terminalSubscriptionsInFlight.remove(old)
     forgetTerminalStream(old)
+    try await unsubscribeStream(old)
   }
 
   /// The agent panes among `paneIds`, as the surfaces `hydratePresentedAgentPanes` loads: every
@@ -372,7 +376,9 @@ extension EngineClient: TerminalStreamControl {
             paneId: pane,
             cols: UInt32(min(cols, 1000)), rows: UInt32(min(rows, 1000)),
             idempotencyKey: UUID().uuidString))
-      } catch is CancellationError {} catch { tell(error) }
+      } catch is CancellationError {} catch {
+        if !absorbMissingPane(pane, error) { tell(error) }
+      }
       if resizeGenerations[pane] == generation {
         resizeTasks.removeValue(forKey: pane)
         resizeGenerations.removeValue(forKey: pane)

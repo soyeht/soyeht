@@ -150,3 +150,23 @@ private let notFound = ClientFailure.remote(ErrorKind.not_found.rawValue, "Pane 
   #expect(client.panes.map(\.paneId) == ["a"])
   #expect(client.problem == nil)
 }
+
+@MainActor @Test func aSizeRefusedForAPaneThatIsGoneSaysNothingAndAnyOtherFailureIsSaid()
+  async throws
+{
+  let panes = ["a", "gone"].map { PaneLayoutFixture.pane($0, workspace: "work", mode: .terminal) }
+  let client = try client(holding: panes)
+  client.connected = true
+  client.requestStub = { _, params in
+    if params["paneId"].string == "gone" { throw notFound }
+    throw ClientFailure.remote("internal_error", "Engine failed")
+  }
+
+  client.resize(paneId: "gone", cols: 80, rows: 24)
+  try await waitUntil { client.panes.map(\.paneId) == ["a"] }
+  #expect(client.problem == nil)
+
+  client.resize(paneId: "a", cols: 80, rows: 24)
+  try await waitUntil { client.problem == "Engine failed" }
+  #expect(client.panes.map(\.paneId) == ["a"])
+}

@@ -51,7 +51,7 @@ struct PhoneNewWorkspaceSheet: View {
         }
       }
       .phoneCreatePage(
-        title: "New workspace", canCreate: !path.isEmpty && !creating,
+        title: "New workspace", canCreate: !path.isEmpty && !creating, submitting: creating,
         identifier: "workspace-create", create: create
       )
       .phoneFolderDestinations(client: client, selected: path) { chosen in
@@ -61,6 +61,9 @@ struct PhoneNewWorkspaceSheet: View {
     }
     .tint(PhonePalette.accent)
     .foregroundStyle(PhonePalette.ink)
+    .interactiveDismissDisabled(
+      creating
+        || existing == nil && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
   }
 
   private func create() {
