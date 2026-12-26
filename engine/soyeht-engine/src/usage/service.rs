@@ -80,8 +80,7 @@ pub struct RefreshBatch {
 pub struct Committed {
     pub shown: Reading,
     pub fresh: bool,
-    /// Whether `shown` replaces what is stored on disk (a fresh reading, or a sign-out / expired
-    /// plan that clears the old numbers across a restart).
+    /// Whether `shown` replaces what is stored on disk: a fresh reading, or an expired plan.
     pub persist: bool,
     pub changed: bool,
     /// This answer is to be logged as a signed-out provider: the first one of a streak, and
@@ -505,36 +504,27 @@ impl Service {
     }
 }
 
-/// States that contract 10 says show no reading (not the last reading as stale): signing out
-/// or an expired plan clears the old numbers (and persists the clearing across a restart).
+/// Whether `reading` clears the old numbers, also across a restart (contract 10): the account has
+/// no active plan. Every other failure keeps them as last known.
 fn clears_last_reading(reading: &Reading) -> bool {
-    reading.state == UsageState::LoginNeeded
-        || reading.unavailable_reason == Some(UsageUnavailableReason::PlanExpired)
+    reading.unavailable_reason == Some(UsageUnavailableReason::PlanExpired)
 }
 
 /// The failure's reading, or the last good one kept as last known. A current reading survives
-/// its first failure unchanged (including a single mistaken sign-in), except for an expired plan,
-/// which clears the last reading at once.
+/// its first failure unchanged. An expired plan clears the last reading at once.
 pub(super) fn kept_or_failed(
     previous: Option<&Reading>,
     failure: Reading,
     streak: u32,
     now_sec: u64,
 ) -> Reading {
-    if failure.unavailable_reason == Some(UsageUnavailableReason::PlanExpired) {
+    if clears_last_reading(&failure) {
         return failure;
     }
-    let previous = previous.filter(|reading| reading.has_data());
-    if let Some(previous) = previous
-        && streak == 1
-        && previous.for_display(now_sec).state == UsageState::Ok
-    {
-        return previous.clone();
-    }
-    if failure.state == UsageState::LoginNeeded {
-        return failure;
-    }
-    match previous {
+    match previous.filter(|reading| reading.has_data()) {
+        Some(previous) if streak == 1 && previous.for_display(now_sec).state == UsageState::Ok => {
+            previous.clone()
+        }
         Some(previous) => previous.kept_after_failure(failure.unavailable_reason),
         None => failure,
     }

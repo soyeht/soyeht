@@ -135,15 +135,10 @@ impl Planner {
                 Err(failure) => {
                     self.remember_failure(source.as_ref(), &failure, trigger, now_sec);
                     let continues = source.falls_back(&failure);
-                    // A source that answered with no usage yet is the answer, and so is a sign-in
-                    // that is needed when a later tool is not installed. A later source that was
-                    // tried and failed, or that the person declined, replaces the sign-in.
-                    let keep_previous = matches!(
-                        (&last, &failure),
-                        (Some((_, Failure::NoData)), _)
-                            | (Some((_, Failure::LoginNeeded)), Failure::ToolNotFound)
-                    );
-                    if failure.attempted() && !keep_previous {
+                    // A source that answered with no usage yet is the answer: a later source
+                    // that is missing or fails must not turn it into a tool or login error.
+                    let answered_empty = matches!(last, Some((_, Failure::NoData)));
+                    if failure.attempted() && !answered_empty {
                         last = Some((id, failure));
                     }
                     if !continues {

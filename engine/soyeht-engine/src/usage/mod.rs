@@ -336,8 +336,8 @@ fn log_streaks(committed: &[Committed]) {
     }
 }
 
-/// Readings to store on disk, with the time they were read: fresh successes and states that
-/// clear the previous reading across a restart.
+/// Readings to store on disk, with the time they were read: fresh successes, and an expired plan,
+/// which clears the previous reading.
 fn readings_to_store(committed: &[Committed]) -> Vec<(UsageReading, i64)> {
     committed
         .iter()

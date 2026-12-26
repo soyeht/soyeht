@@ -178,7 +178,7 @@ fn run_background(core: &mut crate::core::Core) {
 }
 
 #[test]
-fn sign_out_has_one_failure_grace_and_expired_plan_clears_at_once() {
+fn a_sign_out_keeps_the_last_reading_and_an_expired_plan_clears_it_at_once() {
     use crate::ports::testing::FixedClock;
     use soyeht_protocol::UsageUnavailableReason;
     use soyeht_usage::host::{HttpResult, LocalUsageRead};
@@ -221,19 +221,22 @@ fn sign_out_has_one_failure_grace_and_expired_plan_clears_at_once() {
         0.4
     );
 
-    // Second 401 in a row (after the 10-minute signed-out hold, still inside the 15-minute
-    // freshness window) clears the numbers and persists the clearing across restart.
+    // The second 401 in a row (after the 10-minute signed-out hold, still inside the 15-minute
+    // freshness window) shows it as last known, with the last thing tried as the reason: the
+    // program that would renew the sign-in is not installed. A restart shows it until the next
+    // read.
     core.clock = Arc::new(FixedClock(100_900_000));
     run_background(&mut core);
     let codex = &core.usage_list().unwrap()["providers"][1];
-    assert_eq!(codex["state"], "login_needed");
-    assert!(codex.get("primary").is_none());
+    assert_eq!(codex["state"], "stale");
+    assert_eq!(codex["unavailableReason"], "tool_not_found");
+    assert_eq!(codex["primary"]["used"], 0.4);
 
     drop(core);
     let restored = crate::core::Core::open(&directory).unwrap();
     let codex = &restored.usage_list().unwrap()["providers"][1];
-    assert_eq!(codex["state"], "login_needed");
-    assert!(codex.get("primary").is_none());
+    assert_eq!(codex["state"], "stale");
+    assert_eq!(codex["primary"]["used"], 0.4);
     drop(restored);
     std::fs::remove_dir_all(directory).unwrap();
 

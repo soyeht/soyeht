@@ -318,10 +318,10 @@ fn the_app_server_refreshes_its_login_before_reading_the_limits() {
     assert!(calls[2].id < calls[3].id, "the refresh is answered first");
 }
 
-/// An expired login is replaced when the app server is tried and fails, and kept when the app
-/// server is absent.
+/// A token still refused after the refresh, with an error that says nothing of a sign-in, gives no
+/// limits: the reading says the app server failed.
 #[test]
-fn an_expired_login_is_replaced_by_a_failed_app_server_and_kept_when_absent() {
+fn an_error_answer_to_the_limits_is_an_app_server_failure() {
     let (_, failed) = app_server_reading(vec![
         Ok(json!({})),
         Err("internal failure".into()),
@@ -331,22 +331,6 @@ fn an_expired_login_is_replaced_by_a_failed_app_server_and_kept_when_absent() {
     assert_eq!(
         failed.unavailable_reason,
         Some(UsageUnavailableReason::AppServerFailed)
-    );
-
-    let host = FakeHost::new(Platform::Linux).file(".codex/auth.json", &login(NOW + 60));
-    host.rpc.lock().unwrap().push_back(RpcRun::ToolNotFound);
-    let absent = support::read_once(
-        &Arc::new(host),
-        UsageProvider::Codex,
-        Trigger::Automatic,
-        NOW,
-        "now",
-    )
-    .reading;
-    assert_eq!(absent.state, UsageState::LoginNeeded);
-    assert_eq!(
-        absent.unavailable_reason,
-        Some(UsageUnavailableReason::LoginNeeded)
     );
 }
 
