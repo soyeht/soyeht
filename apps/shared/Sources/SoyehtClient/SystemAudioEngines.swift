@@ -8,7 +8,20 @@ import SoyehtVoice
   /// Opens the microphone. `checkWanted` throws when the start was given up meanwhile: it is asked
   /// before each step the system can hold.
   func start(_ sink: @escaping MicrophoneCapture.Sink, checkWanted: () throws -> Void) throws
+  /// Opens the microphone, notifying `changed` when the system changes the engine under it.
+  func start(
+    _ sink: @escaping MicrophoneCapture.Sink, changed: @escaping @Sendable () -> Void,
+    checkWanted: () throws -> Void) throws
   func stop()
+}
+
+@SystemAudio extension MicrophoneEngine {
+  func start(
+    _ sink: @escaping MicrophoneCapture.Sink, changed: @escaping @Sendable () -> Void,
+    checkWanted: () throws -> Void
+  ) throws {
+    try start(sink, checkWanted: checkWanted)
+  }
 }
 
 /// The audio engine of a conversation: the microphone with the system's voice processing, and the
@@ -52,8 +65,16 @@ typealias SpeechPlayerFactory =
 @SystemAudio final class SystemMicrophoneEngine: MicrophoneEngine {
   private let engine = AVAudioEngine()
   private var tapped = false
+  private var observer: (any NSObjectProtocol)?
 
   func start(_ sink: @escaping MicrophoneCapture.Sink, checkWanted: () throws -> Void) throws {
+    try start(sink, changed: {}, checkWanted: checkWanted)
+  }
+
+  func start(
+    _ sink: @escaping MicrophoneCapture.Sink, changed: @escaping @Sendable () -> Void,
+    checkWanted: () throws -> Void
+  ) throws {
     #if os(iOS)
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(.record, mode: .measurement, options: .duckOthers)
@@ -62,9 +83,17 @@ typealias SpeechPlayerFactory =
     #endif
     try listen(with: engine, sink, checkWanted: checkWanted)
     tapped = true
+    observer = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+    ) { notification in
+      if (notification.object as? AVAudioEngine)?.isRunning == true { return }
+      changed()
+    }
   }
 
   func stop() {
+    if let observer { NotificationCenter.default.removeObserver(observer) }
+    observer = nil
     engine.stop()
     if tapped { engine.inputNode.removeTap(onBus: 0) }
     tapped = false

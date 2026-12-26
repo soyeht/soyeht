@@ -1,6 +1,5 @@
 use super::schedule::{WATCH_INTERVAL_MS, save_backoff, watch_backoff};
 use super::{
-    persistence::outside_version,
     project_files::ProjectFile,
     project_reader::{ProjectReader, disk_text, list_project_files},
     save_failure::ReadOnly,
@@ -13,10 +12,7 @@ use soyeht_editor::{
     TextBuffer, Tree,
 };
 use soyeht_protocol::{FileAuthor, FileDocument, TextEdit, TextPosition, shared_text::SharedText};
-use soyeht_store::{
-    database::Change,
-    editor::{EditorFile, StoredFileVersion, document_of_lines},
-};
+use soyeht_store::editor::{EditorFile, document_of_lines};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -91,20 +87,9 @@ pub struct PreparedEdit {
     applied: Vec<Vec<AppliedEdit>>,
     history: HistoryChange,
     pub cursor: Option<TextPosition>,
-    /// The text the disk held, when the change ends a conflict and will be saved over it.
-    replaced: Option<StoredFileVersion>,
 }
 
 impl PreparedEdit {
-    /// Stores the changed file in the transaction of the request that made the change, after the
-    /// text it replaces on the disk: every request that prepares an edit stores it this way.
-    pub(crate) fn persist(&self, change: &Change<'_>) -> soyeht_store::database::Result<()> {
-        if let Some(replaced) = &self.replaced {
-            change.record_file_version(replaced)?;
-        }
-        change.save_editor_file(&self.file)
-    }
-
     /// What the clients are told about the file. The lines are counted already.
     pub fn document(&self) -> Result<FileDocument> {
         document_of_lines(&self.file, self.buffer.line_count()).map_err(errors::storage)
@@ -128,8 +113,7 @@ impl Service {
     }
 
     pub fn restore(&mut self, file: EditorFile, now_ms: i64) {
-        let save_due_ms = (file.draft_text.is_some() && file.conflict_text.is_none())
-            .then_some(now_ms.saturating_add(autosave_ms()));
+        let save_due_ms = autosave_due(&file, now_ms);
         self.insert_open(file, None, save_due_ms);
     }
 
@@ -336,7 +320,6 @@ impl Service {
                 applied: Vec::new(),
                 history,
                 cursor: None,
-                replaced: None,
             });
         }
         let replay = Replay {
@@ -402,7 +385,7 @@ impl Service {
                 .syntax
                 .edited(prepared.buffer, &prepared.applied, now_ms);
             self.retired_trees.extend(unused);
-            item.save_due_ms = Some(now_ms.saturating_add(autosave_ms()));
+            item.save_due_ms = autosave_due(&prepared.file, now_ms);
         }
         item.file = prepared.file;
     }
@@ -411,10 +394,9 @@ impl Service {
     /// version. The colors stay when the text is the one it had.
     pub fn replace(&mut self, file: EditorFile, now_ms: i64) {
         if let Some(item) = self.open.get_mut(&file.file_id) {
-            item.save_due_ms = (file.draft_text.is_some() && file.conflict_text.is_none())
-                .then_some(now_ms.saturating_add(autosave_ms()));
-            if file.draft_text.is_none() {
-                // Nothing is left to save, so there is no failed save to tell about.
+            item.save_due_ms = autosave_due(&file, now_ms);
+            if item.save_due_ms.is_none() {
+                // Nothing is to be saved, so there is no failed save to tell about.
                 item.save_state = Default::default();
             }
             item.watch_due_ms = now_ms.saturating_add(WATCH_INTERVAL_MS);
@@ -515,6 +497,12 @@ pub(super) fn text_of(file: &EditorFile) -> &SharedText {
     file.draft_text.as_ref().unwrap_or(&file.disk_text)
 }
 
+/// When `file` is next saved: a draft after the autosave delay, unless it is in a conflict.
+fn autosave_due(file: &EditorFile, now_ms: i64) -> Option<i64> {
+    (file.draft_text.is_some() && file.conflict_text.is_none())
+        .then_some(now_ms.saturating_add(autosave_ms()))
+}
+
 pub(super) fn autosave_ms() -> i64 {
     i64::try_from(soyeht_protocol::limits::EDITOR_AUTOSAVE_MS).unwrap_or(i64::MAX)
 }
@@ -545,11 +533,8 @@ fn prepared_text(
     if next_text.len() > soyeht_protocol::limits::EDITOR_HISTORY_BYTES {
         return Err(errors::invalid("Edited file exceeds the editor size limit"));
     }
-    let replaced = outside_version(current, crate::model::timestamp_of(now_ms));
+    // An edit changes the draft only: a conflict stays until the person chooses (ADR 0047).
     let mut file = current.clone();
-    if let Some(disk) = file.conflict_text.take() {
-        file.disk_text = disk;
-    }
     file.revision = file
         .revision
         .checked_add(1)
@@ -564,7 +549,6 @@ fn prepared_text(
         applied: replay.applied,
         history,
         cursor: replay.cursor,
-        replaced,
     })
 }
 

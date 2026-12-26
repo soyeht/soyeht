@@ -345,7 +345,9 @@ impl Workbench {
         }
         self.forget_closed_panes();
         self.close_menu_of_gone_pane(cx);
-        self.raise_alerts(cx);
+        if self.machines.in_view_is_local() {
+            self.raise_alerts(cx);
+        }
         self.restore_failed_start(cx);
         self.restore_returned_prompts(cx);
         if library_grew {

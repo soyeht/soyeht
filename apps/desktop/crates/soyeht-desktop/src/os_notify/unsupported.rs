@@ -1,6 +1,6 @@
 //! Systems the client has no notification for.
 
-use super::{Error, Outcome, Toast};
+use super::{Error, Outcome, Stop, Toast};
 
 pub(super) struct Shown;
 
@@ -9,7 +9,7 @@ pub(super) fn show(_toast: &Toast) -> Result<Shown, Error> {
 }
 
 impl Shown {
-    pub(super) fn wait(self) -> Outcome {
+    pub(super) fn wait(self, _stop: async_channel::Receiver<Stop>) -> Outcome {
         Outcome::Closed
     }
 }

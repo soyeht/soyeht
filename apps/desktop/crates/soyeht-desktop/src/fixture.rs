@@ -199,7 +199,10 @@ fn editors(fixture: &Value) -> Result<Vec<Event>, String> {
     if let Some(Value::Array(listings)) = fixture.get("trees") {
         for listing in listings {
             let listing = serde_json::from_value(listing.clone()).map_err(describe("trees"))?;
-            events.push(Event::Editor(EditorEvent::Listed(Box::new(listing))));
+            events.push(Event::Editor(EditorEvent::Listed {
+                view: None,
+                listing: Box::new(listing),
+            }));
         }
     }
     Ok(events)
