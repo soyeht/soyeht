@@ -242,24 +242,36 @@ struct HostPathGuard: ViewModifier {
   func body(content: Content) -> some View {
     #if os(macOS)
       content.onChange(of: text) { old, _ in
-        guard !client.sharesHostFiles else { return }
-        // Read as it is now, not as this change made it: another `onChange` may have written over
-        // it, and a text shown by two views (a pane in two windows has one draft) is seen by two
-        // guards, the second of which finds that the first left nothing to take.
-        let added = HostPathText.files(added: text, to: old) {
-          pasteboards().flatMap { pasteboard in
-            pasteboard.readObjects(
-              forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-          }
-        }
-        guard !added.isEmpty else { return }
-        text = old
-        if let take { take(added) } else { client.reportHostFileRefused() }
+        guard !client.sharesHostFiles, !added(to: old).isEmpty else { return }
+        // A field that has not been drawn with the path keeps showing it when the text goes back
+        // to what the field last knew, so every view of the text (a pane in two windows has one
+        // draft) sees the path before it is taken out.
+        DispatchQueue.main.async { takeOut(to: old) }
       }
     #else
       content
     #endif
   }
+
+  #if os(macOS)
+    /// The text is read as it is now, not as the change made it: another `onChange` may have
+    /// written over it, and the guard of another view may have left nothing to take.
+    private func added(to old: String) -> [URL] {
+      HostPathText.files(added: text, to: old) {
+        pasteboards().flatMap { pasteboard in
+          pasteboard.readObjects(
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        }
+      }
+    }
+
+    private func takeOut(to old: String) {
+      let files = added(to: old)
+      guard !files.isEmpty else { return }
+      text = old
+      if let take { take(files) } else { client.reportHostFileRefused() }
+    }
+  #endif
 }
 
 extension View {
