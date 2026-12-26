@@ -378,6 +378,7 @@ extension EngineClient {
         fromHarness: event.fromHarness, toHarness: event.toHarness, phase: .restarted)
       view.notice = nil
       view.authMethods = []
+      view.signInFailure = nil
       agentPanes[event.paneId] = view
       refreshAgent(event.paneId, replacing: false)
     case .paneHarnessSwitchFailed:

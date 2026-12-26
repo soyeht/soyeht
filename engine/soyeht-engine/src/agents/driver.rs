@@ -349,6 +349,15 @@ impl Core {
             self.poll_agent_authentication(pane)?;
             return self.close_agent_processes(pane);
         }
+        let shown = &self.pane(pane)?.stored.pane;
+        let state = &self.agents.require(pane)?.state;
+        if shown.state == PaneState::Dead && state.phase == Phase::RestartAfterProbe {
+            if shown.r#move.is_some() || state.harness_switch.is_some() {
+                return Ok(());
+            }
+            // Nothing is left to read of an agent that had stopped.
+            return self.restart_after_probe(pane);
+        }
         // An idle agent that said nothing is read at a slower pace (see `read_ahead`).
         let owner = crate::read_ahead::agent(pane);
         if self.agent_may_rest(pane) {
@@ -467,12 +476,19 @@ impl Core {
         state.replay_role = None;
         state.release_held_updates();
         state.phase = Phase::Initializing;
+        let mut remove_attention = Vec::new();
+        if saved.pane.state == PaneState::Dead {
+            saved.pane.state = PaneState::Starting;
+            saved.pane.phrase = "Starting agent session".into();
+            remove_attention.push(format!("{pane}:stopped"));
+        }
         self.commit_agent(
             saved,
             state,
             Changes {
                 retire_instance,
                 clear_replay: true,
+                remove_attention,
                 ..Changes::default()
             },
             None,
@@ -492,15 +508,18 @@ impl Core {
         self.run_native_terminals(pane)?;
         let mut state = self.agent_state(pane)?;
         match state.phase {
+            // The switch replaces this process, or gives the pane back and it restarts then.
+            Phase::RestartAfterProbe if state.harness_switch.is_some() => return Ok(()),
             Phase::RestartAfterProbe => return self.restart_after_probe(pane),
             Phase::Ready if state.needs_configuration() => {
                 return self.configure_initial_agent(pane);
             }
             _ => {}
         }
-        if state
-            .probe_started_ms
-            .is_some_and(|start| self.now_ms() - start >= PROBE_DEADLINE_MS)
+        if state.harness_switch.is_none()
+            && state
+                .probe_started_ms
+                .is_some_and(|start| self.now_ms() - start >= PROBE_DEADLINE_MS)
         {
             return self.restart_after_stalled_probe(pane, state);
         }

@@ -88,6 +88,38 @@ private func file(_ name: String) -> AgentAttachmentDraft {
   #expect(client.problem == "The agent is busy.")
 }
 
+private func picked(in page: String) -> AgentWebAttachmentDraft {
+  AgentWebAttachmentDraft(
+    sourcePaneId: page,
+    package: WebElementPackage(url: "https://example.test/", title: page, elements: []), images: [])
+}
+
+@MainActor @Test func aPickedElementLeavesWithItsPromptAndComesBackOnlyWithIt() async throws {
+  let engine = FakePromptEngine()
+  engine.held = true
+  let (client, drafts) = try composer(engine: engine)
+  client.agentWebDrafts[paneId] = picked(in: "first")
+  drafts.set("make it blue", for: paneId)
+  send(drafts, client)
+  #expect(client.agentWebDrafts[paneId] == nil, "a second prompt would take it again")
+  try await waitForPrompt(engine)
+  #expect(engine.prompts.first?.text.contains("https://example.test/") == true)
+
+  engine.failure = .remote(ErrorKind.pane_busy.rawValue, "The agent is busy.")
+  engine.held = false
+  await settle { client.agentWebDrafts[paneId] != nil }
+  #expect(client.agentWebDrafts[paneId]?.sourcePaneId == "first")
+  #expect(drafts.text(for: paneId) == "make it blue")
+
+  engine.held = true
+  send(drafts, client)
+  await settle { engine.prompts.count == 2 }
+  client.agentWebDrafts[paneId] = picked(in: "second")
+  engine.held = false
+  await settle { !drafts.text(for: paneId).isEmpty }
+  #expect(client.agentWebDrafts[paneId]?.sourcePaneId == "second", "the newer one stays")
+}
+
 @MainActor @Test func aPromptThatTimedOutComesBackWithItsFiles() async throws {
   let engine = FakePromptEngine()
   engine.failure = .requestTimeout(RequestMethod.panePrompt.rawValue)
