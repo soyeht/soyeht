@@ -136,6 +136,12 @@ fn embedded_auth(state: &mut super::state::State, method_id: &str, now_ms: i64) 
         sign_in: Some(SignInChange::remember(&state.launch.id, method_id)),
         ..Changes::default()
     };
+    if state.phase == Phase::Faulted {
+        state.auth_required = false;
+        state.phase = Phase::RestartAfterProbe;
+        changes.clear_failed_probes = true;
+        return Ok(changes);
+    }
     responses::call(
         state,
         &mut changes,
@@ -233,6 +239,9 @@ impl Core {
         params: &Value,
         harness: Option<SignInHarness>,
     ) -> Result<Outcome> {
+        if let Some(result) = self.repeated_mutation(connection, method::PANE_AUTH_START, params)? {
+            return Ok(Outcome::Reply(result));
+        }
         let id = errors::param_str(params, "paneId")?;
         let mut state = self.agent_state(id)?;
         let relogin = state.is_signed_in();
@@ -625,5 +634,64 @@ mod tests {
         );
         assert!(child.pane.arrival.is_none());
         assert_eq!(child.pane.mode, PaneMode::Terminal);
+    }
+
+    #[test]
+    fn protocol_sign_in_on_a_faulted_pane_restarts_with_the_chosen_method() {
+        use crate::ports::StorePort as _;
+        use soyeht_acp::session::Initialization;
+
+        let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+        let (connection, _receiver) = crate::test_panes::handshaken_connection(&mut core);
+        let agent = core.agents.get_mut("agent").unwrap();
+        agent.state.phase = super::Phase::Faulted;
+        agent.state.auth_required = true;
+        agent.state.initialized = Some(
+            Initialization::parse(&serde_json::json!({
+                "protocolVersion": 1,
+                "authMethods": [{"id": "existing-login", "name": "Existing login"}]
+            }))
+            .unwrap(),
+        );
+        let params = serde_json::json!({
+            "paneId": "agent",
+            "authMethodId": "existing-login",
+            "idempotencyKey": "auth-after-fault"
+        });
+        let outcome = core
+            .agent_auth(&connection, super::method::PANE_AUTH_START, &params)
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            super::Outcome::Reply(reply) if reply["paneId"] == "agent"
+        ));
+        let state = core.agent_state("agent").unwrap();
+        assert_eq!(state.phase, super::Phase::RestartAfterProbe);
+        assert!(!state.auth_required);
+        assert!(state.client.pending.is_empty());
+        assert!(core.store.agent_outbox("agent").unwrap().is_empty());
+        assert_eq!(
+            core.store
+                .harness_sign_in(&state.launch.id)
+                .unwrap()
+                .as_deref(),
+            Some("existing-login")
+        );
+
+        let again = core.agent_auth(&connection, super::method::PANE_AUTH_START, &params);
+        assert!(again.is_ok(), "the same request is answered as before");
+        let stored = &mut core.panes.get_mut("agent").unwrap().stored;
+        stored.pane.state = super::PaneState::Dead;
+        stored.instance_id = None;
+        core.poll_agent("agent").unwrap();
+        assert_eq!(
+            core.agent_state("agent").unwrap().phase,
+            super::Phase::Initializing
+        );
+        assert_eq!(
+            core.panes["agent"].stored.pane.state,
+            super::PaneState::Starting
+        );
+        crate::test_paths::remove_after(core, directory);
     }
 }
