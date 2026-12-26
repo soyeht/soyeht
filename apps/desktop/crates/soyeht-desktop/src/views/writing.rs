@@ -6,7 +6,8 @@
 //! `writing_flow` says.
 
 use super::{
-    editor::{conflict_banner, paused_banner, save_failure_banner},
+    conflict::{conflict_banner, disk_view},
+    editor::{paused_banner, save_failure_banner},
     menus,
     pane::{Action, notice_body},
     prelude::*,
@@ -118,7 +119,7 @@ impl Workbench {
                 PaneLoad::Loading | PaneLoad::Ready => notice_body(palette, LOADING),
             };
         }
-        let (lines, conflicted) = (file.lines.max(1), file.doc.conflicted);
+        let lines = file.lines.max(1);
         let save_failure = file.save_status.text();
         let paused = file.paused();
         // A document is edited whole: the lines the page does not hold yet are read, and the
@@ -131,17 +132,18 @@ impl Workbench {
             .editors
             .file_of_pane(&pane_id)
             .and_then(EditorFile::why_not_editable);
-        let content = match unfit {
-            None if self.writing_kind(&pane_id) == Some(WritingKind::Presentation) => {
+        let content = match (disk_view(self, cx, &pane_id), unfit) {
+            (Some(disk), _) => disk,
+            (None, None) if self.writing_kind(&pane_id) == Some(WritingKind::Presentation) => {
                 self.presentation_content((palette, &pane_id), cx)
             }
-            None => self.writing_text(cx, &pane_id, palette),
-            Some(reason) => notice_body(palette, reason),
+            (None, None) => self.writing_text(cx, &pane_id, palette),
+            (None, Some(reason)) => notice_body(palette, reason),
         };
         column()
             .flex_1()
             .min_h_0()
-            .children(conflicted.then(|| conflict_banner(palette)))
+            .children(conflict_banner(self, (palette, &pane_id), cx))
             .children(save_failure.map(|text| save_failure_banner(text, &pane_id, palette, cx)))
             .child(content)
             .children(paused.map(|paused| paused_banner(paused, &pane_id, palette, cx)))
