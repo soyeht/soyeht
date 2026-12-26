@@ -245,11 +245,16 @@ final class MoveEngine: MoveMachine {
     guard let text = start[name].string, let seeded = MoveState(rawValue: text) else { return }
     state.withLock { held in
       held.manifest = scenarioManifest(world.scenario)
+      if end == .source, let reason = start["reason"].string {
+        held.reason = reason
+      }
       switch seeded {
       case .prepared where end == .source:
         if start["manifestSeen"].bool != false {
           let manifest = (try? JsonValue.encoded(held.manifest)) ?? .null
-          push(&held, .prepared, json("{}").with("manifest", manifest))
+          var extra = json("{}").with("manifest", manifest)
+          if let reason = held.reason { extra = extra.with("reason", .string(reason)) }
+          push(&held, .prepared, extra)
         }
       case .committed:
         held.commitSeq = world.scenario["commitSeq"].string

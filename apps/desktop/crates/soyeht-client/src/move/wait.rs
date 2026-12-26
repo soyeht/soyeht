@@ -10,7 +10,7 @@ use crate::Error;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use soyeht_protocol::{
-    ErrorKind, MoveInfo, MoveStatusParams, MoveStatusResult, Request, client_policy,
+    ErrorKind, MoveInfo, MoveState, MoveStatusParams, MoveStatusResult, Request, client_policy,
 };
 use std::time::Duration;
 
@@ -162,10 +162,22 @@ impl Call<'_, '_> {
             move_id: Some(move_id.to_owned()),
         });
         match self.ask::<MoveStatusResult>(end, &request, persist) {
-            Ok(status) => Ok(status
-                .moves
-                .into_iter()
-                .find(|info| info.move_id == move_id)),
+            Ok(status) => {
+                let found = status
+                    .moves
+                    .into_iter()
+                    .find(|info| info.move_id == move_id);
+                if end == End::Source
+                    && let Some(info) = &found
+                {
+                    match info.state {
+                        MoveState::Committed => self.note_committed(move_id),
+                        MoveState::Released => self.clear_committed(move_id),
+                        _ => {}
+                    }
+                }
+                Ok(found)
+            }
             Err(Halt::Failed(Error::Remote(remote))) if remote.data.kind == ErrorKind::NotFound => {
                 Ok(None)
             }
@@ -175,7 +187,8 @@ impl Call<'_, '_> {
 
     /// Waits until `decide` accepts what `end` says of the move. An event is read as it arrives;
     /// when none comes, the engine's status is, so an event that was lost on a connection that
-    /// dropped does not stop the move.
+    /// dropped does not stop the move. If the engine answers that it no longer holds the move, the
+    /// wait ends with a failure.
     pub(super) fn wait_for<T>(
         &self,
         end: End,
@@ -192,10 +205,17 @@ impl Call<'_, '_> {
                     return Ok(found);
                 }
             }
-            if let Some(info) = self.status(end, move_id, Persist::Patient)?
-                && let Some(found) = decide(&Seen::from(info))
-            {
-                return Ok(found);
+            match self.status(end, move_id, Persist::Patient)? {
+                Some(info) => {
+                    if let Some(found) = decide(&Seen::from(info)) {
+                        return Ok(found);
+                    }
+                }
+                None => {
+                    return Err(Halt::Failed(Error::Invalid(
+                        "the engine does not hold this move",
+                    )));
+                }
             }
         }
     }

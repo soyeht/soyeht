@@ -122,6 +122,8 @@ pub struct Carrier<'a> {
     /// The move whose source the person is releasing by force: a run that is still sending
     /// `move.start` for it stops (section 8.3, "never sends `move.start` for that move").
     pub(super) forcing: Mutex<Option<String>>,
+    /// The move whose source this carrier has observed as `committed` (and not yet `released`).
+    pub(super) committed: Mutex<Option<String>>,
 }
 
 /// One call of the carrier: the carrier, and the person's hand on this call.
@@ -163,7 +165,33 @@ impl<'a> Carrier<'a> {
             report,
             failed_at: Mutex::new([None, None]),
             forcing: Mutex::new(None),
+            committed: Mutex::new(None),
         }
+    }
+
+    pub(super) fn note_committed(&self, move_id: &str) {
+        *self
+            .committed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(move_id.to_owned());
+    }
+
+    pub(super) fn clear_committed(&self, move_id: &str) {
+        let mut committed = self
+            .committed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if committed.as_deref() == Some(move_id) {
+            *committed = None;
+        }
+    }
+
+    pub(super) fn is_committed(&self, move_id: &str) -> bool {
+        self.committed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_deref()
+            == Some(move_id)
     }
 
     pub(super) fn party(&self, end: End) -> &Party<'a> {

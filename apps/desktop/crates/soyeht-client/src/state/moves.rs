@@ -63,6 +63,8 @@ pub struct Moves {
     /// The newest note of each move this window saw change, oldest first, up to `caps.heldMoveNotes`.
     notes: Vec<(String, Note)>,
     progress: HashMap<String, MoveProgressEvent>,
+    /// Choices remembered when a paused sheet closes, so Finish from the banner keeps them.
+    choices: HashMap<String, crate::r#move::Choice>,
 }
 
 /// A move that waits for the person (section 10.5), for the banner of its pane and of its machine.
@@ -155,6 +157,8 @@ impl State {
                 pane_id: event.pane_id,
                 peer: event.peer,
             });
+        } else {
+            held.choices.remove(&event.move_id);
         }
         Ok(())
     }
@@ -214,7 +218,11 @@ impl State {
         let held = self
             .move_of(pane_id)
             .filter(|held| held.state == MoveState::Committed)?;
-        let time = self.when(&held.move_id);
+        let time = held
+            .at
+            .as_deref()
+            .and_then(ago)
+            .or_else(|| self.when(&held.move_id));
         Some(Record {
             move_id: held.move_id.clone(),
             peer: held.peer.clone(),
@@ -262,6 +270,17 @@ impl State {
     /// How long ago the engine last wrote this move, when this window saw it.
     fn when(&self, move_id: &str) -> Option<String> {
         ago(self.moves.note(move_id)?.at.as_deref()?)
+    }
+
+    /// Remembers the person's choices for an open move when its paused sheet closes, so Finish
+    /// from the banner keeps the project, clone flag, trust decision, and run flags.
+    pub fn remember_move_choice(&mut self, move_id: &str, choice: crate::r#move::Choice) {
+        self.moves.choices.insert(move_id.to_owned(), choice);
+    }
+
+    /// The choices remembered for `move_id`, if a paused sheet closed with them.
+    pub fn move_choice(&self, move_id: &str) -> Option<crate::r#move::Choice> {
+        self.moves.choices.get(move_id).cloned()
     }
 
     /// The moves that wait for the person: the banner of their pane and of their machine. `driving`

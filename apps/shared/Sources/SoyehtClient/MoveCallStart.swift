@@ -4,6 +4,8 @@ import SoyehtProtocol
 /// What starting the target ended in.
 private enum MoveStarted: Sendable {
   case done(MoveSeen)
+  /// The target went back from `starting` to `arrived`, so the ordinary start step runs again.
+  case arrived
   case person
   /// The person is releasing the source by force: the target is not started.
   case forced
@@ -26,13 +28,16 @@ enum MoveResume: Sendable, Equatable {
 func moveResumeAt(source: MoveState?, target: MoveState?) -> MoveResume {
   switch (source, target) {
   case (_, .started): return .started
-  case (.committed, .arrived), (.committed, .starting): return .go(.start)
+  case (.committed, .arrived): return .go(.start)
+  case (.committed, .starting): return .go(.waitStarted)
   case (.committed, _): return .nowhere
   case (.committing, _): return .go(.commit)
-  case (.preparing, nil): return .go(.prepare)
+  case (.preparing, nil): return .go(.waitPrepared)
   case (.prepared, nil), (.prepared, .receiving): return .go(.receive)
-  case (.prepared, .received), (.prepared, .materializing): return .go(.materialize)
+  case (.prepared, .received): return .go(.materialize)
+  case (.prepared, .materializing): return .go(.waitMaterialized)
   case (.prepared, .arrived): return .go(.commit)
+  case (.prepared, .starting): return .nowhere
   case (.prepared, .cancelled), (.preparing, .cancelled): return .release(.source)
   case (.released, .cancelled), (nil, .cancelled), (nil, nil): return .nothing
   case (.released, .some), (nil, .some): return .release(.target)
@@ -55,8 +60,9 @@ extension MoveCall {
     let info: MoveInfo?
     switch looked {
     case .success(let found): info = found
-    case .failure(.person): return await bringBack(run, moveCancelled())
-    case .failure(let halt): return .end(endedBy(.source, halt, .cancelled))
+    case .failure(.person): return await bringBack(run, moveCancelled(), committed: true)
+    // The source already committed, so an unexpected status error never says "nothing was lost".
+    case .failure: return .end(.paused(.nowhere))
     }
     // The source did not commit (or someone released it): the target never starts.
     guard let committed = info, committed.state == .committed else {
@@ -69,9 +75,23 @@ extension MoveCall {
       return .end(.paused(.nowhere))
     }
     report(.phase(.starting))
-    switch await startTarget(run, seq) {
-    case .done(let started): return .end(.moved(moveStartedArrival(run.arrival, started)))
-    case .person: return await bringBack(run, moveCancelled())
+    return await finishStart(&run, await startTarget(run, seq))
+  }
+
+  func waitForStart(_ run: inout MoveRun) async -> MoveNext {
+    if carrier.isForcing(run.moveId) { return .end(forced()) }
+    report(.phase(.starting))
+    return await finishStart(&run, await waitStarted(run, lost: false))
+  }
+
+  private func finishStart(_ run: inout MoveRun, _ started: MoveStarted) async -> MoveNext {
+    switch started {
+    case .done(let seen): return .end(.moved(moveStartedArrival(run.arrival, seen)))
+    case .arrived:
+      if run.startRetried { return .end(.paused(.nowhere)) }
+      run.startRetried = true
+      return .go(.start)
+    case .person: return await bringBack(run, moveCancelled(), committed: true)
     case .forced: return .end(forced())
     case .nowhere: return .end(.paused(.nowhere))
     }
@@ -80,9 +100,10 @@ extension MoveCall {
   /// Sends `move.start` until the target answers, reading its status when an answer is lost, and
   /// waits for `started`.
   private func startTarget(_ run: MoveRun, _ seq: String) async -> MoveStarted {
+    let idempotencyKey = run.startRetried ? run.runKey("start.retry") : run.runKey("start")
     let params = MoveStartParams(
       moveId: run.moveId, commitSeq: seq, continue: run.choice.continueWork,
-      idempotencyKey: run.key("start"))
+      idempotencyKey: idempotencyKey)
     let value: JsonValue
     do { value = try JsonValue.encoded(params) } catch { return .nowhere }
     let machine = target.machine
@@ -122,16 +143,19 @@ extension MoveCall {
 
   private func waitStarted(_ run: MoveRun, lost: Bool) async -> MoveStarted {
     if lost { report(.reached(.target)) }
-    let started = await waitFor(.target, run.moveId) { (seen: MoveSeen) -> MoveSeen?? in
+    let started = await waitFor(.target, run.moveId) { (seen: MoveSeen) -> MoveStarted? in
       switch seen.state {
-      case .started: .some(seen)
-      case .cancelled: .some(nil)
+      case .started: .done(seen)
+      // Only a current status read of `arrived` proves a regression from `starting`; an older
+      // `move.updated(arrived)` from before `move.start` may still sit in the inbox.
+      case .arrived where seen.fromStatus: .arrived
+      case .cancelled: .nowhere
       default: nil
       }
     }
     switch started {
-    case .success(.some(let seen)): return .done(seen)
-    case .success(.none), .failure(.failed): return .nowhere
+    case .success(let result): return result
+    case .failure(.failed): return .nowhere
     case .failure(.person): return .person
     }
   }
@@ -165,7 +189,16 @@ extension MoveCall {
   private func takeUp(_ moveId: String, _ choice: MoveChoice) async -> MoveOutcome {
     await open(moveId, choice, reach: .wait) { opened, source, target in
       var run = opened
-      run.manifest = self.source.machine.preparedManifest(moveId: moveId)
+      run.manifest = source?.manifest ?? self.source.machine.preparedManifest(moveId: moveId)
+      // A move whose source is back at `prepared` because a commit failed or the folder changed is
+      // over while the target is still before `starting`: cancel both ends at once and offer
+      // "Try again" without committing again.
+      if target?.state != .starting, target?.state != .started, source?.state == .prepared,
+        let outcome = moveCommitStopped(source?.reason)
+      {
+        let undo: MoveUndo = target.map { !isFinal($0.state) } == true ? .both : .source
+        return await finishRelease(run, undo, outcome)
+      }
       switch moveResumeAt(source: source?.state, target: target?.state) {
       case .go(let step):
         run.commitSeq = source?.commitSeq
@@ -186,8 +219,10 @@ extension MoveCall {
   private func cancelMove(_ moveId: String, _ choice: MoveChoice) async -> MoveOutcome {
     await open(moveId, choice, reach: .cancelling) { run, source, target in
       let next: MoveNext
-      if source?.state == .committed || source?.state == .committing {
-        next = await bringBack(run, moveCancelled())
+      if source?.state == .committed {
+        next = await bringBack(run, moveCancelled(), committed: true)
+      } else if source?.state == .committing {
+        next = await bringBack(run, moveCancelled(), committed: false)
       } else if let state = source?.state, !isFinal(state) {
         next = await release(run, target != nil ? .both : .source, moveCancelled())
       } else if let state = target?.state, !isFinal(state) {
@@ -209,7 +244,7 @@ extension MoveCall {
     let source: MoveInfo?
     switch await status(.source, moveId, MoveReach.cancelling.source) {
     case .success(let info): source = info
-    case .failure(let halt): return unread(halt, .cancelling)
+    case .failure(let halt): return unread(halt, .cancelling, moveId: moveId)
     }
     switch source?.state {
     case .committed: return .paused(.nowhere)
@@ -220,7 +255,7 @@ extension MoveCall {
     let run = MoveRun(moveId: moveId, nonce: time.newId(), choice: choice)
     switch await cancel(.source, run, .times(UInt64(ClientPolicy.movePartRetries))) {
     case .success: return moveCancelled()
-    case .failure(let halt): return unreleased(halt)
+    case .failure(let halt): return unreleased(halt, committed: false)
     }
   }
 
@@ -234,11 +269,12 @@ extension MoveCall {
   }
 
   /// The person forces the source's release because the target cannot be asked (section 8.3). The
-  /// carrier looks at the target first: a target that runs the session is not forced against, and
-  /// one that holds no move (it answers `not_found`, or the move is `cancelled` there) leaves only
-  /// the force, which waits for nothing of the carrier's. A target that does not answer is waited
-  /// for: `forceReleaseAfterMs` after the carrier first failed to reach it, or after its last
-  /// failed try. The source engine refuses the force until its own lease has passed.
+  /// carrier looks at the target first: a target that runs the session is not forced against, one
+  /// that holds no move (it answers `not_found`) leaves only the force which waits for nothing of
+  /// the carrier's, and one that holds the move or already cancelled it brings the session back
+  /// with `targetCancelled` instead of forcing. A target that does not answer is waited for:
+  /// `forceReleaseAfterMs` after the carrier first failed to reach it, or after its last failed
+  /// try. The source engine refuses the force until its own lease has passed.
   private func forceRelease(_ moveId: String) async -> MoveOutcome {
     let gone: Bool
     switch await status(.target, moveId, .probe) {
@@ -247,13 +283,14 @@ extension MoveCall {
       switch info.state {
       case .started:
         return .moved(moveStartedArrival(MoveArrival(), MoveSeen(info)))
-      case .cancelled, .released: gone = true
-      // The target answers and holds the move: it is asked, not forced against, and the source is
-      // released after its own answer (section 8.3, "Bring it back").
+      case .released: gone = true
+      // The target answers and holds the move (or already cancelled it): it is asked, not forced
+      // against, and the source is released after its own answer (section 8.3, "Bring it back").
       default: return await bringBackUnasked(moveId)
       }
     case .failure(.failed(let failure)) where failure.isLost: gone = false
-    case .failure(let halt): return endedBy(.target, halt, .cancelled)
+    // The source already committed, so an unexpected error never says "nothing was lost".
+    case .failure: return .paused(.nowhere)
     }
     let after = UInt64(ClientPolicy.moveForceReleaseAfterMs)
     let waited =
@@ -267,29 +304,32 @@ extension MoveCall {
   /// passed, and that is the whole guard when the window has no computer to ask at the other end. A
   /// source that does not take it still holds the move (`unreleased`).
   private func forceSource(_ moveId: String) async -> MoveOutcome {
+    carrier.noteCommitted(moveId)
     carrier.setForcing(moveId)
     let (method, params) = moveCancelRequest(moveId, .source, .force)
     let answer: Result<MoveStateResult, MoveHalt> = await ask(
       .source, method, params, .times(UInt64(ClientPolicy.movePartRetries)))
     if case .failure = answer { carrier.setForcing(nil) }
     switch answer {
-    case .success: return forced()
+    case .success:
+      carrier.clearCommitted(moveId)
+      return forced()
     case .failure(.failed(let failure)):
       switch carrier.refusal(of: .source, failure) {
       case .some(.refused(let refused))
       where refused.findings.contains { $0.reason == .lease_running }:
         return .paused(.tooSoon)
       case .some(let outcome): return outcome
-      case .none: return unreleased(.failed(failure))
+      case .none: return unreleased(.failed(failure), committed: true)
       }
-    case .failure(let halt): return unreleased(halt)
+    case .failure(let halt): return unreleased(halt, committed: true)
     }
   }
 
   /// "Bring it back" for a move this call did not run, from its id alone.
   private func bringBackUnasked(_ moveId: String) async -> MoveOutcome {
     let run = MoveRun(moveId: moveId, nonce: time.newId(), choice: MoveChoice())
-    switch await bringBack(run, moveCancelled()) {
+    switch await bringBack(run, moveCancelled(), committed: true) {
     case .end(let outcome): return outcome
     case .go: return .paused(.cancelling)
     }
@@ -325,7 +365,7 @@ extension MoveCall {
     let source: MoveInfo?
     switch await status(.source, moveId, reach.source) {
     case .success(let info): source = info
-    case .failure(let halt): return unread(halt, reach)
+    case .failure(let halt): return unread(halt, reach, moveId: moveId)
     }
     let beforeCommit = source?.state == .preparing || source?.state == .prepared
     let bounded = reach == .cancelling && beforeCommit
@@ -334,8 +374,13 @@ extension MoveCall {
     switch await status(.target, moveId, bounded ? tries : .patient) {
     case .success(let info): target = info
     case .failure(.failed(let failure)) where bounded && failure.isLost: target = nil
+    // Source is still held at preparing/prepared: never say "nothing was lost".
+    case .failure where bounded: return .paused(.cancelling)
     // A bounded ask does not wait for the person, so its halt is never theirs.
-    case .failure(.person) where !bounded: return pauseWhileReading(source)
+    case .failure(.person): return pauseWhileReading(source)
+    case .failure where source?.state == .committed || source?.state == .committing:
+      return .paused(.nowhere)
+    case .failure where beforeCommit: return .paused(.copying)
     case .failure(let halt): return endedBy(.target, halt, .cancelled)
     }
     return await next(
@@ -343,13 +388,14 @@ extension MoveCall {
   }
 
   /// How a call ends that could not read where the source holds the move. One that finishes the move
-  /// waits for the source until the person gives up, and the move waits at its copy; one that cancels
-  /// it says that the source did not answer.
-  private func unread(_ halt: MoveHalt, _ reach: MoveReach) -> MoveOutcome {
+  /// waits for the source until the person gives up, and the move waits at its copy (or nowhere if
+  /// already known committed); one that cancels it says that the source did not answer.
+  private func unread(_ halt: MoveHalt, _ reach: MoveReach, moveId: String) -> MoveOutcome {
+    let committed = carrier.isCommitted(moveId)
+    if reach == .wait { return .paused(committed ? .nowhere : .copying) }
     switch halt {
-    case .person: return .paused(reach == .cancelling ? .cancellingHere : .copying)
-    case .failed:
-      return reach == .cancelling ? unreleased(halt) : endedBy(.source, halt, .cancelled)
+    case .person: return .paused(.cancellingHere(committed: committed))
+    case .failed: return unreleased(halt, committed: committed)
     }
   }
 

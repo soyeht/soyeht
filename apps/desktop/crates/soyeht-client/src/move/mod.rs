@@ -40,7 +40,7 @@ pub(crate) mod words;
 
 pub use alone::offers;
 pub use carrier::{Carrier, Checked, Choice, Control, End, Party};
-pub use held::{Act, Computer, Computers, Held, begin, pane_entry};
+pub use held::{Act, Computer, Computers, Held, begin, chip_text, pane_entry};
 pub use machine::{Inbox, Machine, Time, Wall};
 pub use mover::{Mover, Side, Update};
 pub use outcome::{Arrival, Cause, Outcome, Pause, Refused, Report};

@@ -136,7 +136,8 @@ struct MoveWordsTests {
       #expect(sheet.waiting == found["text"].string && sheet.silent == nil)
     }
     let pauses: [String: MovePause] = [
-      "nowhere": .nowhere, "cancelling_here": .cancellingHere, "committing": .committing,
+      "nowhere": .nowhere, "cancelling_here": .cancellingHere(committed: false),
+      "committing": .committing,
     ]
     for found in ContractVector.cases(vector, "pauses") {
       var sheet = moving(found)

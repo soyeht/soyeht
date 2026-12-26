@@ -447,7 +447,9 @@ fn a_pause_with_nobody_to_ask_offers_what_the_vector_says() {
             "cannot_finish" => Pause::CannotFinish,
             "too_soon" => Pause::TooSoon,
             "cancelling" => Pause::Cancelling,
-            "cancelling_here" => Pause::CancellingHere,
+            "cancelling_here" => Pause::CancellingHere {
+                committed: case["committed"].as_bool().unwrap_or(false),
+            },
             "committing" => Pause::Committing,
             other => panic!("unknown pause {other}"),
         };
@@ -545,6 +547,43 @@ fn a_hidden_sheet_has_a_chip_on_its_pane_before_the_engine_tells_a_phase() {
         report: crate::r#move::Report::Phase(soyeht_protocol::MovePhase::Packing),
     });
     assert_eq!(held.chip("p"), held.sheet.progress());
+}
+
+#[test]
+fn the_header_chip_prefers_the_carriers_live_progress_over_the_panes_phrase() {
+    let state = state_with(
+        "agent",
+        json!({"moveId": "m1", "state": "prepared", "peer": peer("e1")}),
+        json!([]),
+    );
+    assert_eq!(state.move_chip("p").as_deref(), Some(""));
+    let mut held = held();
+    ready(&mut held);
+    held.sheet.begin();
+    held.press(Act::Close);
+    held.sheet.apply(Update::Report {
+        index: 0,
+        report: crate::r#move::Report::Phase(soyeht_protocol::MovePhase::Sending),
+    });
+    held.sheet.apply(Update::Report {
+        index: 0,
+        report: crate::r#move::Report::Sent {
+            done: 12_000_000,
+            total: 40_000_000,
+        },
+    });
+    assert_eq!(
+        chip_text(&state, Some(&held), "p").as_deref(),
+        Some("Sending 12 of 40 MB")
+    );
+    held.sheet.apply(Update::Report {
+        index: 0,
+        report: crate::r#move::Report::Phase(soyeht_protocol::MovePhase::Unpacking),
+    });
+    assert_eq!(
+        chip_text(&state, Some(&held), "p").as_deref(),
+        Some("Setting it up on Computer e1")
+    );
 }
 
 #[test]
@@ -704,4 +743,55 @@ fn with_nobody_to_ask_the_carrier_asks_the_source_alone() {
         .map(|(_, params)| &params["force"])
         .collect();
     assert_eq!(releases, [&json!(true)]);
+}
+
+#[test]
+fn a_failed_forced_release_offers_force_again_whether_or_not_peer_is_in_window() {
+    let mut away = Held::releasing(&record_of("e1"), &without_e1(), "p", |_| {}).unwrap();
+    assert!(!away.press(Act::Decide(Action::Force)));
+    ends(
+        &mut away,
+        Outcome::Paused(Pause::CancellingHere { committed: true }),
+    );
+    assert_eq!(offered(&away), [Action::Force]);
+
+    let mut present = waiting();
+    ends(
+        &mut present,
+        Outcome::Paused(Pause::CancellingHere { committed: true }),
+    );
+    assert_eq!(offered(&present), [Action::Force]);
+}
+
+#[test]
+fn a_closed_paused_sheet_remembers_its_choice_for_reopening_from_the_banner() {
+    let mut state = banner_state("source", "prepared", "e1");
+    let mut held = held();
+    ready(&mut held);
+    named(&mut held);
+    held.sheet.begin();
+    ends(&mut held, Outcome::Paused(Pause::Copying));
+    let (move_id, choice) = held.paused_choice().unwrap();
+    assert_eq!(move_id, "m1");
+    assert_eq!(choice.workspace_id, "one");
+    assert!(choice.trust_worktree);
+    state.remember_move_choice(&move_id, choice.clone());
+    let reopened =
+        Held::over_unfinished(&state, &computers(), ("m1", Action::Finish), |_| {}).unwrap();
+    assert_eq!(reopened.sheet.active_choice(), Some(choice));
+}
+
+#[test]
+fn bring_it_back_from_record_seeds_committed_for_source_pause() {
+    let mut scenario = vector("move")["carrier"]["scenario"].clone();
+    scenario["moveId"] = json!("m1");
+    let case = json!({"start": {"source": "committed", "target": "arrived"},
+        "faults": [{"on": "source move.status", "do": "fail", "times": 1}]});
+    let mut all = computers();
+    all.source.as_mut().unwrap().machine = Arc::new(Rig::new(&scenario, &case).source);
+    let (tell, told) = std::sync::mpsc::channel();
+    let _held = Held::bringing_back(&record_of("e1"), &all, "p", move |u| _ = tell.send(u));
+    let outcome = Outcome::Paused(Pause::CancellingHere { committed: true });
+    let update = told.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(update, Update::Ended { index: 0, outcome });
 }

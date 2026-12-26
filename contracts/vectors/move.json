@@ -900,7 +900,7 @@
     ]
   },
   "preselected": {
-    "description": "The computer the sheet of \"Move to…\" chooses by itself (section 10.2): the first of the list that is ready, once every one before it has answered, and never the one that answers first. Each step is what one computer of the list (counted from 0) does (`ready`, `refused`, or `failed` when it did not answer) or what the person does (`picked` a computer, or `asksAgain`, which asks every one that did not answer), with the computer that is chosen after it.",
+    "description": "The computer the sheet of \"Move to…\" chooses by itself (section 10.2): the first of the list that is ready, once every one before it has answered, and never the one that answers first. Each step is what one computer of the list (counted from 0) does (`ready`, `refused`, or `failed` when it did not answer) or what the person does (`picked` a computer, or `asksAgain`, which asks every one that is not ready), with the computer that is chosen after it.",
     "cases": [
       {
         "name": "the first of the list answers first",
@@ -1035,6 +1035,32 @@
         ]
       },
       {
+        "name": "a computer that refused is asked again and waited for again",
+        "computers": 2,
+        "steps": [
+          {
+            "computer": 0,
+            "does": "refused",
+            "chosen": null
+          },
+          {
+            "computer": null,
+            "does": "asksAgain",
+            "chosen": null
+          },
+          {
+            "computer": 1,
+            "does": "ready",
+            "chosen": null
+          },
+          {
+            "computer": 0,
+            "does": "ready",
+            "chosen": 0
+          }
+        ]
+      },
+      {
         "name": "nobody is ready",
         "computers": 2,
         "steps": [
@@ -1053,7 +1079,7 @@
     ]
   },
   "carrier": {
-    "description": "The order of the carrier's calls and what it does at each failure (contract 26, sections 8.3 and 10.1). A case is run on two scripted engines. `actions` are what the person and the application do, in order: `check` (the sheet's check), `run` (Move), `finish` (Finish, or Try again), `cancel` (Cancel the move, or Bring it back), `force` (force the release) and `wait:<ms>` (time passes); `outcomes` is what each one ends in. `calls` is every request the carrier sent, as `<end> <method>`, in order; the copy of the parts is the one entry `parts`, which `parts` then describes for each part (`get` and `put` in the order they happened, `!` after a call that failed). `start` seeds the engines with a move already begun (a `held` part is one the target holds); without it they hold nothing. `capabilities`, `source` and `target` change what an engine does (`refuse`, `releaseAtPrepare`, `stayPreparing`, `changedAtCommit`, `releasedBeforeGuard`, `cancelOnMaterialize`, `dropArtifact` {artifact: times}, `continuation`, `reason`, `lostEvents`: states whose event is not sent, `statusCommitSeq`: a `commitSeq` that its status gives and its event did not); `faults` fail a call (`refuse` with a `reason`, `disconnect` before the engine acts, `lose-answer` after it, `gone` for `not_found`, `fail` for an error that says nothing, `corrupt` for a part read), `times` times, after letting `after` calls of that name through; `person` cancels after the n-th call. `states` are the engines' own states at the end. In every case the target never starts before the source has committed. An engine keeps the answer to each `idempotencyKey` and, as contract 08 R09 says, answers the same key and request with the first answer and a key with another request with `idempotency_conflict`, so a case fails when the carrier reuses a key for a request that is not the same.",
+    "description": "The order of the carrier's calls and what it does at each failure (contract 26, sections 8.3 and 10.1). A case is run on two scripted engines. `actions` are what the person and the application do, in order: `check` (the sheet's check), `run` (Move), `finish` (Finish, or Try again), `cancel` (Cancel the move, or Bring it back), `force` (force the release) and `wait:<ms>` (time passes); `outcomes` is what each one ends in. `calls` is every request the carrier sent, as `<end> <method>`, in order; the copy of the parts is the one entry `parts`, which `parts` then describes for each part (`get` and `put` in the order they happened, `!` after a call that failed). `start` seeds the engines with a move already begun (a `held` part is one the target holds); without it they hold nothing. `noChoice` runs the actions with no chosen project or clone flag (a banner finish after a restart). `capabilities`, `source` and `target` change what an engine does (`refuse`, `releaseAtPrepare`, `stayPreparing`, `stayMaterializing`, `changedAtCommit`, `commitFails`, `finishOnStatus`, `workspaceId`, `releasedBeforeGuard`, `cancelOnMaterialize`, `dropArtifact` {artifact: times}, `continuation`, `reason`, `lostEvents`: states whose event is not sent, `statusCommitSeq`: a `commitSeq` that its status gives and its event did not); `faults` fail a call (`refuse` with a `reason`, `disconnect` before the engine acts, `lose-answer` after it, `gone` for `not_found`, `fail` for an error that says nothing, `busy` for `pane_busy`, `corrupt` for a part read), `times` times, after letting `after` calls of that name through; `person` cancels after the n-th call. `states` are the engines' own states at the end. In every case the target never starts before the source has committed. An engine keeps the answer to each `idempotencyKey` and, as contract 08 R09 says, answers the same key and request with the first answer and a key with another request with `idempotency_conflict`, so a case fails when the carrier reuses a key for a request that is not the same.",
     "scenario": {
       "moveId": "move-1",
       "paneId": "pane-source",
@@ -3773,7 +3799,8 @@
         "outcomes": [
           {
             "kind": "paused",
-            "at": "cancelling_here"
+            "at": "cancelling_here",
+            "committed": true
           },
           {
             "kind": "paused",
@@ -3802,6 +3829,807 @@
         ],
         "states": {
           "source": "released"
+        }
+      },
+      {
+        "name": "finishing a move whose source is preparing waits for prepared, then pauses without a target choice",
+        "section": "10.5",
+        "start": {
+          "source": "preparing"
+        },
+        "source": {
+          "finishOnStatus": true
+        },
+        "noChoice": true,
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cannot_finish"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "source move.status"
+        ],
+        "states": {
+          "source": "prepared"
+        }
+      },
+      {
+        "name": "finishing a move whose target is materializing waits for arrived and completes without a target choice",
+        "section": "10.5",
+        "start": {
+          "source": "prepared",
+          "target": "materializing"
+        },
+        "target": {
+          "finishOnStatus": true
+        },
+        "noChoice": true,
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.status",
+          "source move.commit",
+          "source move.status",
+          "target move.start"
+        ],
+        "states": {
+          "source": "committed",
+          "target": "started"
+        }
+      },
+      {
+        "name": "finishing a move whose target is starting waits for started without resending start",
+        "section": "10.5",
+        "start": {
+          "source": "committed",
+          "target": "starting"
+        },
+        "target": {
+          "finishOnStatus": true
+        },
+        "noChoice": true,
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.status"
+        ],
+        "states": {
+          "source": "committed",
+          "target": "started"
+        }
+      },
+      {
+        "name": "finishing a prepared move without a target choice pauses at cannot finish",
+        "section": "10.5",
+        "start": {
+          "source": "prepared"
+        },
+        "noChoice": true,
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cannot_finish"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status"
+        ],
+        "states": {
+          "source": "prepared"
+        }
+      },
+      {
+        "name": "finishing a receiving move without a choice pauses at cannot finish without copying",
+        "section": "10.5",
+        "start": {
+          "source": "prepared",
+          "target": "receiving"
+        },
+        "noChoice": true,
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cannot_finish"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status"
+        ],
+        "states": {
+          "source": "prepared",
+          "target": "receiving"
+        }
+      },
+      {
+        "name": "finishing a received move without a choice pauses at cannot finish without materializing",
+        "section": "10.5",
+        "start": {
+          "source": "prepared",
+          "target": "received"
+        },
+        "noChoice": true,
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cannot_finish"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status"
+        ],
+        "states": {
+          "source": "prepared",
+          "target": "received"
+        }
+      },
+      {
+        "name": "finishing an arrived move without a choice commits and starts",
+        "section": "10.5",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "noChoice": true,
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "source move.commit",
+          "source move.status",
+          "target move.start"
+        ],
+        "states": {
+          "source": "committed",
+          "target": "started"
+        }
+      },
+      {
+        "name": "cancelling while the target is busy before commit still releases the source",
+        "section": "8.3",
+        "start": {
+          "source": "prepared",
+          "target": "materializing"
+        },
+        "faults": [
+          {
+            "on": "target move.cancel",
+            "do": "busy",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "materializing"
+        }
+      },
+      {
+        "name": "cancelling a running move while the target stays busy materializing releases the source",
+        "section": "8.3",
+        "target": {
+          "stayMaterializing": true
+        },
+        "person": {
+          "cancelAfter": {
+            "call": "target move.status",
+            "count": 1
+          }
+        },
+        "faults": [
+          {
+            "on": "target move.cancel",
+            "do": "busy",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        },
+        "states": {
+          "source": "released",
+          "target": "materializing"
+        }
+      },
+      {
+        "name": "cancelling before commit when the target fails unexpectedly pauses at cancelling",
+        "section": "8.3",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "target move.cancel",
+            "do": "fail",
+            "times": 1
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel"
+        ],
+        "states": {
+          "source": "prepared",
+          "target": "arrived"
+        }
+      },
+      {
+        "name": "a commit that fails releases both ends and offers to try again",
+        "section": "8.3",
+        "source": {
+          "commitFails": true
+        },
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "failed",
+            "tryAgain": true
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        },
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "an unexpected error on target cancel after commit pauses nowhere",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "target move.cancel",
+            "do": "fail",
+            "times": 1
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "nowhere"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel"
+        ],
+        "states": {
+          "source": "committed",
+          "target": "arrived"
+        }
+      },
+      {
+        "name": "an unexpected error on source status before start pauses nowhere",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.status",
+            "after": 1,
+            "do": "fail",
+            "times": 1
+          }
+        ],
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "nowhere"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "source move.status"
+        ],
+        "states": {
+          "source": "committed",
+          "target": "arrived"
+        }
+      },
+      {
+        "name": "finishing a move whose commit failed cancels both ends without committing again",
+        "section": "10.5",
+        "start": {
+          "source": "prepared",
+          "target": "arrived",
+          "reason": "commit_failed"
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "failed",
+            "tryAgain": true
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "finishing a move whose folder changed at commit cancels both ends without committing again",
+        "section": "10.5",
+        "start": {
+          "source": "prepared",
+          "target": "arrived",
+          "reason": "changed_since_prepare"
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "changed_since_prepare",
+            "tryAgain": true
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "waiting for materializing ends when the target no longer holds the move",
+        "section": "10.5",
+        "start": {
+          "source": "prepared",
+          "target": "materializing"
+        },
+        "faults": [
+          {
+            "on": "target move.status",
+            "after": 1,
+            "do": "gone",
+            "times": 1
+          }
+        ],
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "failed",
+            "tryAgain": true
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "waiting for starting ends nowhere when the target no longer holds the move",
+        "section": "10.5",
+        "start": {
+          "source": "committed",
+          "target": "starting"
+        },
+        "faults": [
+          {
+            "on": "target move.status",
+            "after": 1,
+            "do": "gone",
+            "times": 1
+          }
+        ],
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "nowhere"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.status"
+        ],
+        "states": {
+          "source": "committed",
+          "target": "starting"
+        }
+      },
+      {
+        "name": "finishing a starting move whose target went back to arrived starts it again",
+        "section": "10.5",
+        "start": {
+          "source": "committed",
+          "target": "starting"
+        },
+        "target": {
+          "regressOnStatus": true
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.status",
+          "source move.status",
+          "target move.start"
+        ],
+        "states": {
+          "source": "committed",
+          "target": "started"
+        }
+      },
+      {
+        "name": "an unexpected error on forced release pauses at cancelling here as committed",
+        "section": "8.3",
+        "start": {
+          "source": "committed"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "fail",
+            "times": 1
+          }
+        ],
+        "actions": [
+          "force"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here",
+            "committed": true
+          }
+        ],
+        "calls": [
+          "target move.status",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "committed"
+        }
+      },
+      {
+        "name": "an unexpected error on source cancel while bringing back pauses at cancelling here as committed",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "fail",
+            "times": 1
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here",
+            "committed": true
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "committed",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "cancelling Finish while reading a source already known as committed pauses nowhere",
+        "section": "10.5",
+        "start": {
+          "source": "committed"
+        },
+        "faults": [
+          {
+            "on": "source move.status",
+            "after": 1,
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "person": {
+          "cancelAfter": {
+            "call": "source move.status",
+            "count": 2
+          }
+        },
+        "actions": [
+          "finish",
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "nowhere"
+          },
+          {
+            "kind": "paused",
+            "at": "nowhere"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "source move.status"
+        ],
+        "states": {
+          "source": "committed"
+        }
+      },
+      {
+        "name": "an unexpected error reading a source already known as committed pauses nowhere",
+        "section": "10.5",
+        "start": {
+          "source": "committed"
+        },
+        "faults": [
+          {
+            "on": "source move.status",
+            "after": 1,
+            "do": "fail",
+            "times": 1
+          }
+        ],
+        "actions": [
+          "finish",
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "nowhere"
+          },
+          {
+            "kind": "paused",
+            "at": "nowhere"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "source move.status"
+        ],
+        "states": {
+          "source": "committed"
+        }
+      },
+      {
+        "name": "a forced release against a target that already cancelled brings the session back without waiting for the lease",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "cancelled"
+        },
+        "actions": [
+          "force"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "finishing a move whose commit failed while the target is starting pauses nowhere without releasing",
+        "section": "10.5",
+        "start": {
+          "source": "prepared",
+          "target": "starting",
+          "reason": "commit_failed"
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "nowhere"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status"
+        ],
+        "states": {
+          "source": "prepared",
+          "target": "starting"
         }
       }
     ]
@@ -4041,8 +4869,16 @@
       },
       {
         "at": "cancelling_here",
+        "committed": false,
         "offers": [
           "cancel"
+        ]
+      },
+      {
+        "at": "cancelling_here",
+        "committed": true,
+        "offers": [
+          "force"
         ]
       },
       {
@@ -4264,7 +5100,8 @@
         "outcomes": [
           {
             "kind": "paused",
-            "at": "cancelling_here"
+            "at": "cancelling_here",
+            "committed": false
           }
         ],
         "calls": [
@@ -4330,7 +5167,8 @@
         "outcomes": [
           {
             "kind": "paused",
-            "at": "cancelling_here"
+            "at": "cancelling_here",
+            "committed": true
           }
         ],
         "calls": [

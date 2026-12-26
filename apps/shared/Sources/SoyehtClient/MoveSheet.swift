@@ -117,6 +117,8 @@ public struct MoveSheet: Sendable {
   public var continueWork = false
   /// The move the last run began, as the carrier reported it.
   public private(set) var moveId: String?
+  /// The choices remembered from a paused sheet that was closed before reopening from the banner.
+  private var resumedChoice: MoveChoice?
   public private(set) var stage = MoveStage.choosing
 
   /// A sheet over the computers `(engine id, name)` the person could move `paneId` to, from the one
@@ -135,11 +137,13 @@ public struct MoveSheet: Sendable {
   /// the computer that holds the other end, and shows the progress of the call that follows.
   public init(
     paneId: String, source: String, harness: String,
-    computers: [(engineId: String, name: String)], chosen: Int, moveId: String
+    computers: [(engineId: String, name: String)], chosen: Int, moveId: String,
+    choice: MoveChoice? = nil
   ) {
     self.init(paneId: paneId, source: source, harness: harness, computers: computers)
     self.chosen = candidates.indices.contains(chosen) ? chosen : nil
     self.moveId = moveId
+    self.resumedChoice = choice
     begin()
   }
 
@@ -159,6 +163,18 @@ public struct MoveSheet: Sendable {
     guard let checked else { return [] }
     return checked.target.workspaces.map { MoveProject(workspace: $0, otherOrigin: false) }
       + checked.target.otherOrigins.map { MoveProject(workspace: $0, otherOrigin: true) }
+  }
+
+  /// The folder of `project`, and when it is over another origin, what origin it has.
+  public func projectLines(_ project: MoveProject) -> [String] {
+    var lines = [project.workspace.folder]
+    if project.otherOrigin {
+      lines.append(
+        MoveWords.fill(
+          ClientPolicy.moveDifferentOrigin,
+          [("machine", chosenName), ("origin", project.workspace.origin ?? "")]))
+    }
+    return lines
   }
 
   /// Chooses a computer; its first project is the choice until the person picks another.
@@ -232,6 +248,9 @@ public struct MoveSheet: Sendable {
   /// What the person chose, for the carrier; none until "Move" does something.
   public var choice: (index: Int, choice: MoveChoice)? { canMove ? made : nil }
 
+  /// The choices for the current move, whether made on this sheet or carried from a closed one.
+  public var activeChoice: MoveChoice? { made?.choice ?? resumedChoice }
+
   /// What the person chose for a move that has begun, with the move and the decision of a button of
   /// its last page. A sheet that is not over the move it finishes (the banner of section 10.5) has
   /// no project chosen: the carrier takes the states of the engines and asks the project of
@@ -242,7 +261,7 @@ public struct MoveSheet: Sendable {
     guard let index = chosen, let moveId else { return nil }
     var fallback = MoveChoice()
     fallback.paneId = paneId
-    return (index, moveId, made?.choice ?? fallback, action.decision)
+    return (index, moveId, activeChoice ?? fallback, action.decision)
   }
 
   private var made: (index: Int, choice: MoveChoice)? {
@@ -277,14 +296,20 @@ public struct MoveSheet: Sendable {
     cloneIt = false
     confirmSameRepository = false
     moveId = nil
+    resumedChoice = nil
     stage = .choosing
   }
 
-  /// "Try again" on a computer that did not answer: it is asked again, and the others keep what
-  /// they said.
+  /// "Try again" on a computer that did not answer or refused: those are asked again, and ready
+  /// ones keep what they said.
   public mutating func checkAgain() {
     for index in candidates.indices {
-      if case .failed = candidates[index].readiness { candidates[index].readiness = .checking }
+      switch candidates[index].readiness {
+      case .failed, .refused:
+        candidates[index].readiness = .checking
+        candidates[index].tooLarge = false
+      case .checking, .ready: break
+      }
     }
   }
 
@@ -484,6 +509,8 @@ public struct MoveSheet: Sendable {
       let when = MoveWords.releaseIn(
         at: at, now: now.timeIntervalSince1970, source: ends.source)
       return MovePausedPage(lines: [when] + stays, actions: [.force])
+    case .cancellingHere(let committed):
+      return MovePausedPage(lines: [why] + stays, actions: [committed ? .force : .cancelMove])
     default: return MovePausedPage(lines: [why] + stays, actions: [.cancelMove])
     }
   }
@@ -511,7 +538,8 @@ public struct MoveSheet: Sendable {
     case .cannotFinish: (ClientPolicy.movePausedCannotFinish, [.cancelMove])
     case .tooSoon: (ClientPolicy.moveRefusalLeaseRunning, [.force])
     case .cancelling: (ClientPolicy.movePausedCancelling, [.cancelMove])
-    case .cancellingHere: (ClientPolicy.movePausedCancellingHere, [.cancelMove])
+    case .cancellingHere(let committed):
+      (ClientPolicy.movePausedCancellingHere, [committed ? .force : .cancelMove])
     case .committing: (ClientPolicy.movePausedCommitting, [.cancelMove])
     }
   }

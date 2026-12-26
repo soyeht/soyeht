@@ -7,9 +7,10 @@ import Testing
 /// What the sheet of "Move to…" shows and does, with no window: the cases of `sheet/tests.rs` of
 /// the Windows and Linux app.
 
-private func workspace(_ id: String) -> MoveWorkspace {
+private func workspace(_ id: String, origin: String? = nil) -> MoveWorkspace {
   MoveWorkspace(
-    workspaceId: id, name: id, folder: "/work/\(id)", trust: .trusted, harness: .ready)
+    workspaceId: id, name: id, folder: "/work/\(id)", trust: .trusted, harness: .ready,
+    origin: origin)
 }
 
 private func checked(
@@ -24,8 +25,9 @@ private func checked(
       secret: MoveFileList(names: [], count: 0)),
     estimatedBytes: "2048", harness: "claude", turnRunning: turnRunning, nativeLikely: true)
   let target = MoveTargetCheckResult(
-    ready: true, refusals: [], workspaces: projects.map(workspace),
-    otherOrigins: others.map(workspace), cloneable: cloneable)
+    ready: true, refusals: [], workspaces: projects.map { workspace($0) },
+    otherOrigins: others.map { workspace($0, origin: "https://fork.example/\($0)") },
+    cloneable: cloneable)
   return MoveChecked(summary: summary, warnings: [], target: target)
 }
 
@@ -77,6 +79,10 @@ struct MoveSheetTests {
     sheet.chooseProject(1)
     #expect(sheet.needsConfirmation)
     #expect(!sheet.canMove)
+    let lines = sheet.projectLines(sheet.projects[1])
+    #expect(lines.count == 2)
+    #expect(lines[1].contains("https://fork.example/two"), "\(lines[1])")
+    #expect(!lines[1].contains("https://host/a/b"), "\(lines[1])")
     sheet.confirmSameRepository = true
     #expect(sheet.canMove)
   }
@@ -193,10 +199,14 @@ struct MoveSheetTests {
     #expect(
       page.lines.first?.hasPrefix("Laptop is still finishing the move to Linux box") == true)
     #expect(page.actions == [.cancelMove])
-    sheet.apply(.ended(index: 0, .paused(.cancellingHere)))
+    sheet.apply(.ended(index: 0, .paused(.cancellingHere(committed: false))))
     let here = try #require(sheet.paused(MoveEnds(), now: Date()))
     #expect(here.lines.first?.hasPrefix("Laptop did not answer the cancel") == true)
     #expect(here.actions == [.cancelMove])
+    sheet.apply(.ended(index: 0, .paused(.cancellingHere(committed: true))))
+    let forced = try #require(sheet.paused(MoveEnds(), now: Date()))
+    #expect(forced.lines.first?.hasPrefix("Laptop did not answer the cancel") == true)
+    #expect(forced.actions == [.force])
   }
 
   @Test("the progress says the phase and the bytes, and which computer is silent")
@@ -294,6 +304,17 @@ struct MoveSheetTests {
     }
     #expect(sheet.deciding(.finish)?.moveId == "m1")
     #expect(sheet.deciding(.finish)?.choice.paneId == "p")
+
+    var saved = MoveChoice()
+    saved.paneId = "p"
+    saved.cloneProject = true
+    saved.trustWorktree = true
+    saved.stopTurn = true
+    saved.continueWork = true
+    let resumed = MoveSheet(
+      paneId: "p", source: "Laptop", harness: "Claude Code",
+      computers: [(engineId: "e1", name: "Linux box")], chosen: 0, moveId: "m1", choice: saved)
+    #expect(resumed.deciding(.finish)?.choice == saved)
   }
 
   /// The `preselected` section of `contracts/vectors/move.json`, which the Windows and Linux app
@@ -344,14 +365,21 @@ struct MoveSheetTests {
     #expect(sheet.canDismiss)
   }
 
-  @Test("a computer that did not answer is the only one asked again")
+  @Test("computers that failed or refused are asked again, while ready ones keep their answer")
   func checkAgain() {
-    var sheet = newSheet()
+    var sheet = MoveSheet(
+      paneId: "p", source: "Laptop", harness: "Claude Code",
+      computers: [
+        (engineId: "e1", name: "Linux box"), (engineId: "e2", name: "Mac Studio"),
+        (engineId: "e3", name: "Mini"),
+      ])
     sheet.apply(.checked(index: 0, .stopped(.stopped(cause: .failed("x"), tryAgain: true))))
-    ready(&sheet, 1, checked())
+    sheet.apply(.checked(index: 1, .stopped(refused(.harness_needs_login))))
+    ready(&sheet, 2, checked())
     sheet.checkAgain()
     guard case .checking = sheet.candidates[0].readiness,
-      case .ready = sheet.candidates[1].readiness
+      case .checking = sheet.candidates[1].readiness,
+      case .ready = sheet.candidates[2].readiness
     else {
       Issue.record("\(sheet.candidates.map(\.readiness))")
       return

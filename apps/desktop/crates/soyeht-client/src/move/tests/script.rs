@@ -260,14 +260,20 @@ impl Engine {
         let state: MoveState = serde_json::from_value(json!(state)).unwrap();
         let mut held = locked(&self.state);
         held.manifest = Some(manifest(&self.world.scenario));
+        if self.end == End::Source
+            && let Some(reason) = start["reason"].as_str()
+        {
+            held.reason = Some(reason.to_owned());
+        }
         match state {
             MoveState::Prepared if self.end == End::Source => {
                 if start["manifestSeen"].as_bool() != Some(false) {
                     let manifest = held.manifest.clone();
+                    let reason = held.reason.clone();
                     self.push(
                         &mut held,
                         MoveState::Prepared,
-                        json!({"manifest": manifest}),
+                        json!({"manifest": manifest, "reason": reason}),
                     );
                 }
             }

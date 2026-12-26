@@ -374,3 +374,70 @@ fn pushing_the_branch_asks_the_source_alone_and_says_why_it_did_not_work() {
         soyeht_protocol::MoveRefusal::PushFailed
     );
 }
+
+#[test]
+fn a_target_that_regresses_from_starting_to_arrived_retries_once_with_a_new_key_then_pauses() {
+    struct RegressingTarget(Mutex<Vec<String>>);
+    impl crate::r#move::Machine for RegressingTarget {
+        fn call(&self, request: &soyeht_protocol::Request) -> crate::Result<Value> {
+            match request {
+                soyeht_protocol::Request::MoveStart(params) => {
+                    locked(&self.0).push(params.idempotency_key.clone());
+                    Ok(json!({"state": "starting"}))
+                }
+                soyeht_protocol::Request::MoveStatus(_) => Ok(json!({
+                    "moves": [{"moveId": "move-1", "side": "target", "state": "arrived"}]
+                })),
+                _ => panic!("unexpected target call: {request:?}"),
+            }
+        }
+        fn upload(
+            &self,
+            _: &soyeht_protocol::Request,
+            _: &crate::attachments::Upload,
+        ) -> crate::Result<Value> {
+            unreachable!()
+        }
+        fn download(&self, _: &soyeht_protocol::Request) -> crate::Result<(Value, Vec<u8>)> {
+            unreachable!()
+        }
+        fn capabilities(&self) -> Option<Vec<Value>> {
+            Some(vec![json!("session-move")])
+        }
+        fn next_update(&self, _: &str, _: Duration) -> Option<soyeht_protocol::MoveUpdatedEvent> {
+            None
+        }
+        fn prepared_manifest(&self, _: &str) -> Option<soyeht_protocol::MoveManifest> {
+            None
+        }
+    }
+
+    let (rig, scenario) = rig(json!({"start": {"source": "committed"}}));
+    let target = RegressingTarget(Mutex::new(Vec::new()));
+    let clock = Clock(Arc::clone(&rig.world));
+    let report = |_: &Control, _: Report| {};
+    let carrier = Carrier::new(
+        crate::r#move::Party {
+            machine: &rig.source,
+            peer: MovePeer {
+                engine_id: "e-source".into(),
+                name: "laptop".into(),
+            },
+        },
+        crate::r#move::Party {
+            machine: &target,
+            peer: MovePeer {
+                engine_id: "e-target".into(),
+                name: "server".into(),
+            },
+        },
+        &clock,
+        &report,
+    );
+    let choice = super::vector::choice_of(&scenario);
+    let outcome = carrier.finish(&Control::default(), "move-1", &choice, Decision::Finish);
+    assert_eq!(outcome, Outcome::Paused(crate::r#move::Pause::Nowhere));
+    let keys = locked(&target.0);
+    assert_eq!(keys.len(), 2, "expected one retry of move.start: {keys:?}");
+    assert_ne!(keys[0], keys[1], "second start must use a new key");
+}
