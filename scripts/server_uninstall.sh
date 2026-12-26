@@ -1,7 +1,7 @@
 #!/bin/sh
 # Removes what install.sh put on this machine.
 #
-#   ~/.local/lib/soyeht-next/uninstall.sh [--delete-data [--yes]] [--keep-linger]
+#   ~/.local/lib/soyeht-next/uninstall.sh [--delete-data [--delete-projects] [--yes]] [--keep-linger]
 #
 # It runs `soyeht uninstall`, which stops and unregisters the engine and the supervisor (ending the
 # terminals they hold), then removes the programs, the `soyeht` link and the folders install.sh made
@@ -20,7 +20,7 @@ data=""
 linger=restore
 while [ $# -gt 0 ]; do
     case "$1" in
-    --delete-data | --yes) data="$data $1" ;;
+    --delete-data | --delete-projects | --yes) data="$data $1" ;;
     --keep-linger) linger=keep ;;
     -h | --help)
         sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
@@ -41,9 +41,15 @@ esac
 prefix=${programs%/lib/soyeht-next}
 
 # A refused or cancelled --delete-data, or a hand-over from a Soyeht terminal, leaves the
-# programs in place. $data holds only the two flags accepted above, so it is split on purpose.
-output=$("$programs/soyeht" uninstall $data) ||
+# programs in place. $data holds only the flags accepted above, so it is split on purpose.
+status=0
+output=$("$programs/soyeht" --profile prod uninstall $data) || status=$?
+if [ -n "$output" ]; then
+    printf '%s\n' "$output"
+fi
+if [ "$status" -ne 0 ]; then
     fail "'soyeht uninstall' failed (see above); the programs were left in place"
+fi
 case "$output" in
 *'"handedOver": true'*)
     echo "The programs stay for that run; run the same command again from a terminal outside Soyeht to remove them." >&2

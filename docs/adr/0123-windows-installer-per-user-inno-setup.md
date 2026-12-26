@@ -143,7 +143,8 @@ and the folder carries it with `PRIVACY.md`.
 
 The uninstaller first waits a few seconds for the windows of its folder to end (the window whose button
 opened it closes itself). While one stays it asks Retry or Cancel, saying that unsaved text would be lost;
-a silent run asks nobody and ends the programs by force. Then, after Inno's own "are you sure", it asks one
+if that check does not work (PowerShell cannot start), it tells the person Soyeht may still be open and asks to close it and retry or
+cancel; a silent run asks nobody, logs when PowerShell could not start, and ends the programs by force. Then, after Inno's own "are you sure", it asks one
 question, "Also delete your data?", with No as the default (a silent removal keeps the data unless
 `/DELETEDATA` is given). In order: `soyeht uninstall` (stops and unregisters the profile's tasks, puts back
 the lid action, keeps the data; ADR 0118, skipped when `soyeht.exe` is gone); if it fails, the programs of

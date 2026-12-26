@@ -3,8 +3,10 @@
 //! Keychain. The Mac app writes the file as a list and the window of Linux and Windows under
 //! `machines` (`contracts/vectors/saved-machines.json`).
 
-use serde_json::Value;
+use serde_json::{Value, json};
+use soyeht_platform::fs::{WriteMode, ensure_private_dir, write_atomic};
 use soyeht_protocol::{client_policy::SAVED_MACHINES_FILE, text::scrub};
+use soyeht_service::UNINSTALL_RETRY_FILE;
 use std::{fs, io, path::Path};
 
 /// The longest name of a machine passed on and shown: the other computer chose it.
@@ -22,10 +24,17 @@ pub(super) struct Paired {
     pub(super) name: String,
 }
 
-/// The paired machines still saved in `data`. A window that uninstalls takes the ones that
-/// revoked this computer off the list first, so what is here still lists it. No file is none.
+/// The paired machines still saved in `data`, and those an earlier uninstall kept for a second
+/// try ([`keep_failed`]). A window that uninstalls takes the ones that revoked this computer off
+/// the list first, so what is here still lists it. No file is none.
 pub(super) fn paired(data: &Path) -> io::Result<Vec<Paired>> {
-    let text = match fs::read(data.join(SAVED_MACHINES_FILE)) {
+    let mut found = paired_in(&data.join(SAVED_MACHINES_FILE))?;
+    found.extend(paired_in(&data.join(UNINSTALL_RETRY_FILE))?);
+    Ok(found)
+}
+
+fn paired_in(file: &Path) -> io::Result<Vec<Paired>> {
+    let text = match fs::read(file) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error),
@@ -47,6 +56,22 @@ pub(super) fn paired(data: &Path) -> io::Result<Vec<Paired>> {
             })
         })
         .collect())
+}
+
+/// Writes the machines whose access is still in the Keychain into a file of their own in `data`,
+/// for the next uninstall. The app does not read it: started again, it is paired with none.
+pub(super) fn keep_failed(data: &Path, remaining: &[Paired]) -> io::Result<()> {
+    ensure_private_dir(data)?;
+    let records: Vec<Value> = remaining
+        .iter()
+        .map(|machine| json!({ "id": machine.id, "name": machine.name, "route": "paired" }))
+        .collect();
+    let bytes = serde_json::to_vec(&records).map_err(io::Error::other)?;
+    write_atomic(
+        &data.join(UNINSTALL_RETRY_FILE),
+        &bytes,
+        WriteMode::OwnerOnly,
+    )
 }
 
 fn said(name: &str) -> String {

@@ -63,32 +63,59 @@ refresh() {
     fi
 }
 
-current || refresh
+# True when `soyeht` is asked to run `uninstall` after any leading options `soyeht` accepts.
+is_uninstall() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --profile | --data-dir)
+                [ $# -ge 2 ] || return 1
+                shift 2
+                ;;
+            --bound)
+                shift
+                ;;
+            --*)
+                return 1
+                ;;
+            uninstall)
+                return 0
+                ;;
+            *)
+                return 1
+                ;;
+        esac
+    done
+    return 1
+}
+
+# True when `soyeht uninstall` should also remove the copied programs folder.
+wants_remove_app() {
+    for arg in "$@"; do
+        case "$arg" in
+            --list-projects | --list-windows | --remove-app) return 1 ;;
+        esac
+    done
+    return 0
+}
 
 if [ "${1:-}" = soyeht ]; then
     shift
-    if [ "${1:-}" = uninstall ]; then
-        status=0
-        output=$("$programs/soyeht" "$@") || status=$?
-        if [ -n "$output" ]; then
-            printf '%s\n' "$output"
+    if is_uninstall "$@"; then
+        if [ -x "$programs/soyeht" ]; then
+            runner=$programs/soyeht
+        else
+            runner=$source_folder/soyeht
         fi
-        # Only an uninstall that finished here removes the programs: a read-only `--list-*`, a
-        # refused or cancelled `--delete-data`, or a hand-over from a Soyeht terminal keeps them.
-        if [ "$status" -eq 0 ]; then
-            case "$output" in
-                *'"handedOver": true'*)
-                    printf '%s\n' "The programs stay for that run; run the same command again from a terminal outside Soyeht to remove them." >&2
-                    ;;
-                *'"dataDeleted":'*)
-                    rm -rf "$base"
-                    ;;
-            esac
+        if wants_remove_app "$@"; then
+            exec "$runner" "$@" --remove-app
         fi
-        exit "$status"
+        exec "$runner" "$@"
     fi
+    current || refresh
     exec "$programs/soyeht" "$@"
 fi
+
+current || refresh
 
 # The window links the system's sound library (ALSA: the voice, ADR 0174), and a program whose
 # library is missing does not start at all. An AppImage opened from a menu has no terminal to say

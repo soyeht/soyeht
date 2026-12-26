@@ -30,7 +30,8 @@ fn on_a_mac_only_the_app_of_this_profile_around_the_program_is_moved_to_the_tras
         panic!("{app:?}");
     };
     assert!(bundle.ends_with("Applications/Soyeht Next.app"));
-    app.remove(&commands).unwrap();
+    app.remove(&rig.layout, &rig.root.join("base"), &commands)
+        .unwrap();
     assert_eq!(
         commands.asked.borrow().last().unwrap(),
         &format!("/usr/bin/trash {}", bundle.display())
@@ -73,6 +74,11 @@ fn an_app_of_another_bundle_identifier_and_the_legacy_app_are_never_touched() {
     assert!(commands.asked.borrow().is_empty());
 }
 
+fn removed(rig: &Rig, app: &AppFiles, commands: &Yes) -> (bool, Option<String>) {
+    let base = rig.root.join("base");
+    app.remove(&rig.layout, &base, commands).unwrap()
+}
+
 #[test]
 fn on_linux_the_programs_the_appimage_copied_go_and_a_packages_files_stay() {
     let mut rig = Rig::new("appimage");
@@ -83,7 +89,7 @@ fn on_linux_the_programs_the_appimage_copied_go_and_a_packages_files_stay() {
 
     let copied = program(&rig, "base/soyeht-next-appimage/programs");
     let app = planned(&rig, &commands, &copied).unwrap().unwrap();
-    assert!(app.remove(&commands).unwrap());
+    assert_eq!(removed(&rig, &app, &commands), (true, None));
     assert!(!rig.root.join("base/soyeht-next-appimage").exists());
     assert!(packaged.is_file());
     assert!(commands.asked.borrow().is_empty());
@@ -100,8 +106,70 @@ fn an_appimage_folder_that_is_a_link_is_left_and_the_report_says_so() {
     let link = rig.root.join("base/soyeht-next-appimage");
     std::os::unix::fs::symlink(rig.root.join("elsewhere"), &link).unwrap();
     let app = planned(&rig, &commands, &copied).unwrap().unwrap();
-    assert!(!app.remove(&commands).unwrap(), "nothing was removed");
+    assert_eq!(
+        removed(&rig, &app, &commands),
+        (false, None),
+        "nothing was removed"
+    );
     assert!(copied.is_file());
+}
+
+#[test]
+fn copied_programs_stay_while_another_profile_uses_them() {
+    let mut rig = Rig::new("other-profile");
+    rig.layout.system = System::Linux;
+    rig.layout.profile = &soyeht_protocol::profile::DEV;
+    let base = rig.root.join("base");
+    let copied = program(&rig, "base/soyeht-next-appimage/programs");
+    let programs_dir = copied.parent().unwrap().to_path_buf();
+    let commands = Yes::default();
+    let app = planned(&rig, &commands, &copied).unwrap().unwrap();
+
+    // Another profile's registered unit points into the copied programs.
+    let unit_dir = rig.layout.home.join(".config/systemd/user");
+    fs::create_dir_all(&unit_dir).unwrap();
+    let unit = unit_dir.join(soyeht_protocol::profile::PROD.engine_systemd_unit);
+    fs::write(
+        &unit,
+        format!(
+            "[Unit]\nConditionPathExists={}/soyeht-engine\n",
+            programs_dir.display()
+        ),
+    )
+    .unwrap();
+    let (removed, kept) = app
+        .remove_checking(&rig.layout, &base, &commands, |_| None)
+        .unwrap();
+    assert!(!removed);
+    assert!(kept.unwrap().contains("prod"));
+    assert!(copied.is_file());
+    fs::remove_file(&unit).unwrap();
+
+    // No unit, but another profile's running program points into the copied programs.
+    let prod_data = soyeht_protocol::data_directory::data_directory(
+        &soyeht_protocol::profile::PROD,
+        Some(base.clone()),
+    )
+    .unwrap();
+    fs::create_dir_all(&prod_data).unwrap();
+    let lock =
+        soyeht_platform::fs::lock_singleton(&prod_data, soyeht_platform::fs::ENGINE_LOCK).unwrap();
+    let (removed, kept) = app
+        .remove_checking(&rig.layout, &base, &commands, |_| {
+            Some(programs_dir.join("soyeht-engine"))
+        })
+        .unwrap();
+    assert!(!removed);
+    assert!(kept.unwrap().contains("prod"));
+    assert!(copied.is_file());
+    drop(lock);
+
+    // Once the other profile no longer uses it, the folder goes.
+    let (removed, kept) = app
+        .remove_checking(&rig.layout, &base, &commands, |_| None)
+        .unwrap();
+    assert!(removed && kept.is_none());
+    assert!(!rig.root.join("base/soyeht-next-appimage").exists());
 }
 
 #[test]
