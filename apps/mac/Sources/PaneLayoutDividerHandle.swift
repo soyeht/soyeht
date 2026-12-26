@@ -15,7 +15,7 @@ struct PaneLayoutDividerHandle: View {
     Color.clear
       .contentShape(Rectangle())
       .gesture(
-        DragGesture(minimumDistance: 2)
+        DragGesture(minimumDistance: 2, coordinateSpace: .global)
           .onChanged { onChanged($0.translation) }
           .onEnded { _ in onEnded() }
       )

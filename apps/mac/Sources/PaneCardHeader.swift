@@ -191,6 +191,8 @@ struct PaneCardHeader: View {
         .frame(width: PaneLayoutContentMetrics.genericPaneHeaderActionWidth)
     }
     .buttonStyle(.plain)
+    // The loop panel covers the place of the menu, and holds text not yet applied.
+    .disabled(showingAutomation)
     .help(title)
     .accessibilityLabel(title)
     .accessibilityIdentifier("pane-header-actions-\(pane.paneId)")

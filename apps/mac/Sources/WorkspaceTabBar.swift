@@ -123,7 +123,7 @@ struct WorkspaceTopBar: View {
           machines: machines, onAdd: onAddMachine, nameWidth: layout.machineNameWidth)
         workspaceStrip(proxy)
 
-        if showsOverflowControl, plan.hiddenCount > 0 {
+        if showsOverflowButton {
           Button("+\(plan.hiddenCount)") { overflowPresented.toggle() }
             .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
             .foregroundStyle(MacTheme.accent)
@@ -190,7 +190,14 @@ struct WorkspaceTopBar: View {
           updatePlan(from: measurement)
         }
       }
+      .onChange(of: showsOverflowButton) { _, shown in
+        if !shown { overflowPresented = false }
+      }
     }
+  }
+
+  private var showsOverflowButton: Bool {
+    showsOverflowControl && plan.hiddenCount > 0
   }
 
   private var hiddenWorkspaces: [Workspace] {
